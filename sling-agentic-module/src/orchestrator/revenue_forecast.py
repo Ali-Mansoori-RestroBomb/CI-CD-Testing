@@ -42,6 +42,7 @@ async def get_revenue_forecast(restaurant_id: str, days: int = 7) -> dict:
             "restaurantId": rid,
             "createdAt": {"$gte": lookback},
             "status": {"$in": ["served", "delivered"]},
+            "internal.isInternal": {"$ne": True},
         }},
         {"$group": {
             "_id": {

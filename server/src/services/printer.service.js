@@ -62,11 +62,13 @@ function currencyLabel(restaurant) {
   return `${c} `;
 }
 
-function escPosOrderBody(order, restaurant) {
+export function escPosOrderBody(order, restaurant) {
   const o = order?.toObject?.() ?? order;
   const sym = currencyLabel(restaurant);
   const parts = [];
-  parts.push(bufLine(`Order #${o.orderNumber || o._id}`));
+  const checkNo = o.checkNumber || o.orderNumber || o._id;
+  parts.push(bufLine(`Order #${checkNo}`));
+  if (o.roundSeq && o.roundSeq > 1) parts.push(bufLine(`Round ${o.roundSeq}`));
   // Render in the restaurant's timezone (default IST) — the prod server runs UTC, so a bare
   // toLocaleString would print ~5.5h behind local time on the receipt.
   const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
@@ -174,10 +176,12 @@ export function buildEscPosSessionInvoice({
   if (layout.addressLine) {
     parts.push(bufLine(layout.addressLine));
   }
+  const checkNo = orders?.[0]?.checkNumber || orders?.[0]?.orderNumber || invoiceNumber;
   parts.push(
     bufAlign(0),
     bufLine('--------------------------------'),
     bufLine(`Invoice: ${invoiceNumber}`),
+    bufLine(`Bill: ${checkNo}`),
     bufLine(
       `Date: ${new Date().toLocaleDateString('en-IN', { timeZone: restaurant?.settings?.timezone || 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })}`
     ),

@@ -138,6 +138,7 @@ async def _check_slow_items_trigger(restaurant_id: str) -> tuple[list[dict], dic
                 "restaurantId": rid,
                 "status": {"$in": ["served", "delivered"]},
                 "createdAt": {"$gte": week_ago},
+                "internal.isInternal": {"$ne": True},
             }
         },
         {"$unwind": "$items"},
@@ -156,6 +157,7 @@ async def _check_slow_items_trigger(restaurant_id: str) -> tuple[list[dict], dic
                 "restaurantId": rid,
                 "status": {"$in": ["served", "delivered"]},
                 "createdAt": {"$gte": month_ago},
+                "internal.isInternal": {"$ne": True},
             }
         },
         {"$unwind": "$items"},
@@ -211,6 +213,7 @@ async def _check_dead_hours_trigger(restaurant_id: str) -> tuple[list[dict], dic
                 "restaurantId": rid,
                 "status": {"$in": ["served", "delivered"]},
                 "createdAt": {"$gte": week_ago},
+                "internal.isInternal": {"$ne": True},
             }
         },
         {
@@ -249,6 +252,7 @@ async def _check_dead_hours_trigger(restaurant_id: str) -> tuple[list[dict], dic
                 "restaurantId": rid,
                 "status": {"$in": ["served", "delivered"]},
                 "createdAt": {"$gte": week_ago},
+                "internal.isInternal": {"$ne": True},
             }
         },
         {"$unwind": "$items"},

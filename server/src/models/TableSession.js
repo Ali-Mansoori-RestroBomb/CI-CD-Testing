@@ -32,6 +32,8 @@ const TableSessionSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table', required: true },
+    checkNumber: { type: String, default: null }, // base order number of this table's bill
+    roundCount: { type: Number, default: 0 },      // rounds punched on this session so far
     startedAt: { type: Date, default: Date.now },
     /** Last customer-side activity (scan, ping, order); drives idle session auto-close */
     lastActivityAt: { type: Date },

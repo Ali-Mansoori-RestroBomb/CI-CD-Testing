@@ -256,14 +256,14 @@ export default function OrderConfirmation({
                     )}
                 </>
               ) : (
-                <p className="text-sm font-medium text-gray-500">#{orderResult.orderNumber}</p>
+                <p className="text-sm font-medium text-gray-500">#{orderResult.checkNumber || orderResult.orderNumber}</p>
               )}
             </div>
           )}
           {isPendingApproval && (
             <>
               <h2 className="mb-1 text-xl font-semibold text-gray-900">Order submitted</h2>
-              <p className="mb-4 text-sm font-medium text-gray-500">#{orderResult.orderNumber}</p>
+              <p className="mb-4 text-sm font-medium text-gray-500">#{orderResult.checkNumber || orderResult.orderNumber}</p>
             </>
           )}
 

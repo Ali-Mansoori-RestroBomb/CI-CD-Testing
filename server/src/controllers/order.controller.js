@@ -35,11 +35,13 @@ import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
+import { computeInternalValues } from '../utils/internalPunch.js';
 import { deductPackaging, restorePackaging } from '../services/packaging.service.js';
 import { comparePassword } from '../services/auth.service.js';
 import Staff from '../models/Staff.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
+import { reserveRoundNumbering, finalizeFirstCheck } from '../services/checkNumber.service.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
@@ -538,8 +540,9 @@ export async function createOrder(req, res, next) {
     }
 
     let sessionId = null;
+    let session = null;
     if (!isDelivery && table && !isCounter) {
-      const session = await upsertOpenSession({ restaurantId, tableId: table._id, now: new Date() });
+      session = await upsertOpenSession({ restaurantId, tableId: table._id, now: new Date() });
       sessionId = session._id;
     }
 
@@ -633,8 +636,21 @@ export async function createOrder(req, res, next) {
       const tz = settings.timezone || 'Asia/Kolkata';
       orderData.tokenNumber = await getNextToken(restaurantId, tz);
     }
+
+    // Dine-in check numbering: a later round on an open session gets a suffixed number sharing the
+    // session's check; the first round / standalone orders fall through to the base generator.
+    // Safe: roundSeq is reserved atomically ($inc) + checkNumber is immutable once set, so a round's
+    // suffixed orderNumber can never collide → never hits the base-regen E11000 retry.
+    const roundNumbering = await reserveRoundNumbering(session);
+    if (roundNumbering) {
+      orderData.orderNumber = roundNumbering.orderNumber;
+      orderData.checkNumber = roundNumbering.checkNumber;
+      orderData.roundSeq = roundNumbering.roundSeq;
+    }
+
     const order = new Order(orderData);
     await order.save();
+    await finalizeFirstCheck(session, order); // first round → record the session's check number
 
     if (appliedOffer?.offerId) {
       Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
@@ -734,11 +750,30 @@ export async function createManualOrder(req, res, next) {
 
     // Pay-&-punch inputs
     const skipKot = Boolean(req.body?.skipKot);
-    const paymentMethodBody = req.body?.paymentMethod || null;
-    const paymentSplitsBody = req.body?.paymentSplits || null;
-    const manualDiscountBody = req.body?.manualDiscount || null;
-    const offerIdBody = req.body?.offerId || null;
-    const offerCodeBody = req.body?.offerCode || null;
+    let paymentMethodBody = req.body?.paymentMethod || null;
+    let paymentSplitsBody = req.body?.paymentSplits || null;
+    let manualDiscountBody = req.body?.manualDiscount || null;
+    let offerIdBody = req.body?.offerId || null;
+    let offerCodeBody = req.body?.offerCode || null;
+
+    // Bogus / internal punch — whole order is free and NOT a sale.
+    const internalBody = req.body?.internal;
+    const isInternalPunch = internalBody?.isInternal === true;
+    if (isInternalPunch) {
+      const REASONS = ['staff_meal', 'complimentary', 'tasting', 'owner', 'remake'];
+      if (!REASONS.includes(internalBody.reason)) return res.status(400).json({ error: 'A reason is required for a bogus punch' });
+      if (!internalBody.staffId || !mongoose.Types.ObjectId.isValid(String(internalBody.staffId))) {
+        return res.status(400).json({ error: 'A staff member is required for a bogus punch' });
+      }
+      // Internal punches are always free and already marked paid — make any
+      // payment/offer/discount inputs the caller sent inert so the pay-&-punch
+      // and offer-resolution blocks below never re-monetize the order.
+      paymentMethodBody = null;
+      paymentSplitsBody = null;
+      manualDiscountBody = null;
+      offerIdBody = null;
+      offerCodeBody = null;
+    }
 
     // Mutual exclusivity: offer + other discount at the same time is disallowed.
     if ((offerIdBody || offerCodeBody) && (manualDiscountBody || (req.body?.loyaltyRedeemPoints != null && Number(req.body.loyaltyRedeemPoints) > 0))) {
@@ -777,7 +812,9 @@ export async function createManualOrder(req, res, next) {
       }
     }
 
-    const isCounter = orderTypeBody === 'counter';
+    // Bogus/internal punches are standalone — route them through the counter path so they never
+    // create/join a TableSession or mark a dine-in table occupied, even when started from a table.
+    const isCounter = orderTypeBody === 'counter' || isInternalPunch;
     let table;
     if (isCounter) {
       table = await Table.findOne({ restaurantId, tableType: 'counter', isActive: true });
@@ -798,7 +835,7 @@ export async function createManualOrder(req, res, next) {
         ? MenuItem.find({
             _id: { $in: menuItemIds },
             restaurantId,
-            isAvailable: true,
+            ...(isInternalPunch ? {} : { isAvailable: true }), // bogus/internal punch: allow unavailable items
           }).lean()
         : Promise.resolve([]),
     ]);
@@ -839,7 +876,7 @@ export async function createManualOrder(req, res, next) {
       if (isBuildYourComboRequestLine(line)) continue;
       const menuItem = menuMap.get(line.menuItemId?.toString());
       if (!menuItem || !line.quantity || line.quantity < 1) continue;
-      if (currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
+      if (!isInternalPunch && currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
         return res.status(400).json({
           error: 'One or more items are not available in the current service slot. Please check the menu.',
         });
@@ -920,6 +957,16 @@ export async function createManualOrder(req, res, next) {
     }
 
     if (orderItems.length === 0) {
+      // Name the culprit when the requested items were dropped for being unavailable — the bare
+      // "No valid items" is confusing when the item looked orderable (e.g. a stale Fast POS grid).
+      if (!isInternalPunch && menuItemIds.length) {
+        const requested = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).select('name isAvailable').lean();
+        const off = requested.filter((m) => m.isAvailable === false).map((m) => m.name);
+        if (off.length) {
+          const plural = off.length > 1;
+          return res.status(400).json({ error: `${off.join(', ')} ${plural ? 'are' : 'is'} currently unavailable. Mark ${plural ? 'them' : 'it'} available to sell, or use a Bogus punch.` });
+        }
+      }
       return res.status(400).json({ error: 'No valid items' });
     }
 
@@ -1005,6 +1052,7 @@ export async function createManualOrder(req, res, next) {
       subtotal,
       deliveryCharge: 0,
       total: finalTotal,
+      ...(isInternalPunch ? { total: 0, subtotal: 0, paymentMethod: null } : {}),
       charges: orderCharges,
       roundOff,
       ...(manualAppliedOffer && { appliedOffer: manualAppliedOffer }),
@@ -1021,8 +1069,36 @@ export async function createManualOrder(req, res, next) {
       const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
       orderData.tokenNumber = await getNextToken(restaurantId, tz);
     }
+
+    // Dine-in check numbering: a later round on an open session gets a suffixed number sharing the
+    // session's check; the first round / standalone orders fall through to the base generator.
+    // Safe: roundSeq is reserved atomically ($inc) + checkNumber is immutable once set, so a round's
+    // suffixed orderNumber can never collide → never hits the base-regen E11000 retry.
+    const roundNumbering = await reserveRoundNumbering(session);
+    if (roundNumbering) {
+      orderData.orderNumber = roundNumbering.orderNumber;
+      orderData.checkNumber = roundNumbering.checkNumber;
+      orderData.roundSeq = roundNumbering.roundSeq;
+    }
+
     const order = new Order(orderData);
+    if (isInternalPunch) {
+      const { menuValue, costValue } = await computeInternalValues(orderItems, restaurantId);
+      order.internal = {
+        isInternal: true,
+        reason: internalBody.reason,
+        staffId: internalBody.staffId,
+        staffName: String(internalBody.staffName || '').slice(0, 80),
+        menuValue, costValue,
+      };
+      order.payment = order.payment || {};
+      order.payment.status = 'paid';
+      order.payment.method = 'cash'; // enum-safe placeholder; total is 0
+      order.markModified('internal');
+      order.markModified('payment');
+    }
     await order.save();
+    await finalizeFirstCheck(session, order); // first round → record the session's check number
 
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (manualAppliedOffer?.offerId) {
@@ -1615,6 +1691,13 @@ export async function listOrders(req, res, next) {
     }
     if (paymentStatus === 'unpaid') filter['payment.status'] = { $ne: 'paid' };
     else if (paymentStatus === 'paid') filter['payment.status'] = 'paid';
+    // Bogus/internal punches are a separate section: shown only under the Internal tab, kept out
+    // of the normal management tabs. The kitchen view (KDS) is exempt — internal punches still cook.
+    if (scope === 'internal') {
+      filter['internal.isInternal'] = true;
+    } else if (view !== 'kitchen') {
+      filter['internal.isInternal'] = { $ne: true };
+    }
     if (startDate && endDate) {
       filter.createdAt = {
         $gte: new Date(String(startDate)),
@@ -1687,8 +1770,11 @@ export async function ordersSummary(req, res, next) {
         $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
       };
     }
+    // Bogus/internal punches aren't sales — count them separately and keep them out of the totals.
+    const internalMatch = { ...match, 'internal.isInternal': true };
+    match['internal.isInternal'] = { $ne: true };
 
-    const [totals, byKind, topItem] = await Promise.all([
+    const [totals, byKind, topItem, internalCount] = await Promise.all([
       Order.aggregate([
         { $match: match },
         { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
@@ -1712,10 +1798,11 @@ export async function ordersSummary(req, res, next) {
         { $sort: { qty: -1 } },
         { $limit: 1 },
       ]),
+      Order.countDocuments(internalMatch),
     ]);
 
     const t = totals[0] || { count: 0, revenue: 0 };
-    const countsByTab = { all: t.count, dine_in: 0, delivery: 0, counter: 0, room: 0 };
+    const countsByTab = { all: t.count, dine_in: 0, delivery: 0, counter: 0, room: 0, internal: internalCount };
     const revenueByTab = { dine_in: 0, delivery: 0, counter: 0, room: 0 };
     for (const b of byKind) {
       const k = b._id;
@@ -2113,7 +2200,7 @@ export async function updateOrderStatus(req, res, next) {
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin)
+        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin, order.checkNumber)
           .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
       }
     }
@@ -2127,7 +2214,7 @@ export async function updateOrderStatus(req, res, next) {
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready')
+        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber)
           .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
       }
     }

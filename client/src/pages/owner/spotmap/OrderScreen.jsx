@@ -29,6 +29,7 @@ import {
 } from './spotIcons.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
+import BogusPunchSheet from './BogusPunchSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
 import { isValidPhone, isValidCustomerName } from '../../../utils/phone.js';
 import CustomerAutocomplete from './CustomerAutocomplete.jsx';
@@ -164,6 +165,7 @@ export default function OrderScreen({
   const [skipKot, setSkipKot] = useState(false);
   // Counter-only: Pay & punch settle sheet
   const [showSettleSheet, setShowSettleSheet] = useState(false);
+  const [bogusOpen, setBogusOpen] = useState(false);
   // E9: controls narrow-viewport slide-up cart sheet
   const [showCartSheet, setShowCartSheet] = useState(false);
   // Offers: the selected offer _id (sent in punch payload as offerId)
@@ -585,10 +587,11 @@ export default function OrderScreen({
    *   paymentFields : { paymentMethod } | { paymentSplits } | {}  (pay later → empty)
    *   manualDiscount: discount preset | null
    */
-  async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null } = {}) {
+  async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null, internal = null } = {}) {
     if (placing || cart.length === 0) return;
     // Validate captured contact when present (format must be a real mobile / name).
-    if (captureCustomer) {
+    // Bogus/internal punches never capture a customer — skip the gate entirely.
+    if (captureCustomer && !internal) {
       if (customerPhone.trim() && !isValidPhone(customerPhone)) {
         alert('Enter a valid 10-digit mobile number, or clear the phone field.');
         return;
@@ -641,12 +644,16 @@ export default function OrderScreen({
       // OrderScreen-level chip selection since SettleSheet enforces mutual exclusivity).
       const effectiveOfferId = overrideOfferId || selectedOfferId;
       if (effectiveOfferId) payload.offerId = effectiveOfferId;
-      if (captureCustomer && customerName.trim())
+      // Bogus/internal punches carry no customer (staff meal / comp — not a customer visit).
+      if (captureCustomer && !internal && customerName.trim())
         payload.customerName = customerName.trim();
-      if (captureCustomer && customerPhone.trim())
+      if (captureCustomer && !internal && customerPhone.trim())
         payload.customerPhone = customerPhone.trim();
       if (charges.length)
         payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
+      // Bogus punch — internal (₹0, non-sale) order. Server forces total: 0 and
+      // ignores payment fields when internal.isInternal is true.
+      if (internal) payload.internal = internal;
 
       const { data } = await axios.post(
         `/restaurants/${restaurantId}/orders/manual`,
@@ -1499,27 +1506,49 @@ export default function OrderScreen({
                     Punch (pay later)
                   </button>
                 </div>
+                {cart.length > 0 && (
+                  <button
+                    onClick={() => setBogusOpen(true)}
+                    className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                    style={{ minHeight: 44 }}
+                    aria-label="Bogus punch — internal, not a sale"
+                  >
+                    Bogus punch
+                  </button>
+                )}
               </>
             ) : (
               /* ── Dine-in footer: Hold + Punch (unchanged) ── */
-              <div className="flex gap-2">
-                <button
-                  onClick={hold}
-                  className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
-                  aria-label="Hold order"
-                >
-                  Hold
-                </button>
-                <button
-                  onClick={punch}
-                  disabled={placing || cart.length === 0}
-                  className="flex-1 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                  aria-label="Punch order"
-                >
-                  <CheckIcon className="w-4 h-4" />
-                  {placing ? 'Punching…' : 'Punch'}
-                </button>
-              </div>
+              <>
+                <div className="flex gap-2">
+                  <button
+                    onClick={hold}
+                    className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
+                    aria-label="Hold order"
+                  >
+                    Hold
+                  </button>
+                  <button
+                    onClick={punch}
+                    disabled={placing || cart.length === 0}
+                    className="flex-1 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                    aria-label="Punch order"
+                  >
+                    <CheckIcon className="w-4 h-4" />
+                    {placing ? 'Punching…' : 'Punch'}
+                  </button>
+                </div>
+                {cart.length > 0 && (
+                  <button
+                    onClick={() => setBogusOpen(true)}
+                    className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                    style={{ minHeight: 44 }}
+                    aria-label="Bogus punch — internal, not a sale"
+                  >
+                    Bogus punch
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -1769,27 +1798,49 @@ export default function OrderScreen({
                       Punch (pay later)
                     </button>
                   </div>
+                  {cart.length > 0 && (
+                    <button
+                      onClick={() => { setShowCartSheet(false); setBogusOpen(true); }}
+                      className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                      style={{ minHeight: 44 }}
+                      aria-label="Bogus punch — internal, not a sale"
+                    >
+                      Bogus punch
+                    </button>
+                  )}
                 </>
               ) : (
                 /* ── Dine-in footer (sheet) ── */
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => { hold(); setShowCartSheet(false); }}
-                    className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                    aria-label="Hold order"
-                  >
-                    Hold
-                  </button>
-                  <button
-                    onClick={() => { punch(); setShowCartSheet(false); }}
-                    disabled={placing || cart.length === 0}
-                    className="flex-1 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                    aria-label="Punch order"
-                  >
-                    <CheckIcon className="w-4 h-4" />
-                    {placing ? 'Punching…' : 'Punch'}
-                  </button>
-                </div>
+                <>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => { hold(); setShowCartSheet(false); }}
+                      className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                      aria-label="Hold order"
+                    >
+                      Hold
+                    </button>
+                    <button
+                      onClick={() => { punch(); setShowCartSheet(false); }}
+                      disabled={placing || cart.length === 0}
+                      className="flex-1 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                      aria-label="Punch order"
+                    >
+                      <CheckIcon className="w-4 h-4" />
+                      {placing ? 'Punching…' : 'Punch'}
+                    </button>
+                  </div>
+                  {cart.length > 0 && (
+                    <button
+                      onClick={() => { setShowCartSheet(false); setBogusOpen(true); }}
+                      className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                      style={{ minHeight: 44 }}
+                      aria-label="Bogus punch — internal, not a sale"
+                    >
+                      Bogus punch
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1824,6 +1875,15 @@ export default function OrderScreen({
           globalZoneCfg={globalZoneCfg}
           onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}
           onClose={() => setPickerItem(null)}
+        />
+      )}
+
+      {/* ── Bogus punch (internal, ₹0, non-sale order) ── */}
+      {bogusOpen && (
+        <BogusPunchSheet
+          rid={restaurantId}
+          onCancel={() => setBogusOpen(false)}
+          onConfirm={(internal) => { setBogusOpen(false); punchWithPayload({ internal }); }}
         />
       )}
     </div>

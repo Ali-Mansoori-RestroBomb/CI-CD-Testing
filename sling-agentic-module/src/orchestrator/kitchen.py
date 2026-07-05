@@ -44,6 +44,7 @@ async def get_bottlenecks(restaurant_id: str) -> dict:
             "restaurantId": rid,
             "createdAt": {"$gte": since},
             "status": {"$in": ["served", "delivered", "ready"]},
+            "internal.isInternal": {"$ne": True},
         }},
         {"$unwind": "$items"},
         {"$group": {
@@ -134,7 +135,7 @@ async def sequence_orders(restaurant_id: str, order_ids: list[str]) -> dict:
         return {"sequence": order_ids, "rationale": "No valid order IDs"}
 
     orders = await orders_col.find(
-        {"_id": {"$in": oid_filter}, "restaurantId": rid},
+        {"_id": {"$in": oid_filter}, "restaurantId": rid, "internal.isInternal": {"$ne": True}},
         {"_id": 1, "items": 1, "createdAt": 1, "orderNumber": 1},
     ).to_list(length=50)
 

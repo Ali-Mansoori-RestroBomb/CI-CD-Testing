@@ -343,7 +343,7 @@ export default function CustomerDetailDrawer({ customerId, restaurantId, onClose
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-[12px] font-semibold text-gray-900">
-                            {o.orderType === 'counter' && o.tokenNumber ? `Token #${o.tokenNumber}` : `#${o.orderNumber}`}
+                            {o.orderType === 'counter' && o.tokenNumber ? `Token #${o.tokenNumber}` : `#${o.checkNumber || o.orderNumber}`}
                           </span>
                           <Badge variant={o.status === 'served' || o.status === 'delivered' ? 'success' : o.status === 'cancelled' ? 'danger' : 'neutral'}>
                             {o.status?.replace(/_/g, ' ')}

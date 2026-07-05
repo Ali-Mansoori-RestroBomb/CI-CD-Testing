@@ -34,6 +34,7 @@ export async function closeShift(req, res, next) {
     const orders = await Order.find({
       restaurantId,
       createdAt: { $gte: shiftStart, $lte: shiftEnd },
+      'internal.isInternal': { $ne: true },
     }).lean();
 
     let cashExpected = 0;
@@ -220,18 +221,27 @@ export async function getCurrentShift(req, res, next) {
     const from = shift.openedAt || shift.createdAt;
     const to = new Date();
 
-    // Orders in window (exclude cancelled) → cash sales + digital totals.
-    const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to } })
-      .select('total paymentMethod status').lean();
+    // Orders in window (exclude cancelled) → cash sales + digital totals + sale entries.
+    const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
+      .select('total paymentMethod status orderNumber createdAt tableNumber').lean();
     let cashSales = 0, upi = 0, card = 0, online = 0, revenue = 0, count = 0;
+    const saleEntries = [];
     for (const o of orders) {
       if (o.status === 'cancelled') continue;
       const amt = o.total || 0;
       revenue += amt; count += 1;
-      if (o.paymentMethod === 'cash' || o.paymentMethod === 'manual') cashSales += amt;
+      const isCashSale = o.paymentMethod === 'cash' || o.paymentMethod === 'manual';
+      if (isCashSale) cashSales += amt;
       else if (o.paymentMethod === 'upi') upi += amt;
       else if (o.paymentMethod === 'card') card += amt;
       else online += amt;
+      saleEntries.push({
+        id: String(o._id), kind: 'sale', channel: isCashSale ? 'cash' : 'online',
+        title: o.tableNumber != null ? `Table ${o.tableNumber}` : (o.orderNumber || 'Sale'),
+        label: o.orderNumber || 'Sale',
+        method: o.paymentMethod || 'online',
+        amount: amt, at: o.createdAt,
+      });
     }
 
     // Cash ledger rows in window (approved, not voided).
@@ -256,7 +266,7 @@ export async function getCurrentShift(req, res, next) {
         || (e.type === 'withdrawal' ? (e.subCategory || e.notes || e.paidTo || 'Personal use') : null)
         || e.subCategory || e.paidTo || categoryName || (e.type === 'deposit' ? 'Cash deposit' : 'Expense');
       entries.push({
-        id: String(e._id), kind: e.type,
+        id: String(e._id), kind: e.type, channel: 'cash',
         label: title, title,
         category: categoryName,
         vendor: e.paidTo || '',
@@ -265,7 +275,8 @@ export async function getCurrentShift(req, res, next) {
         amount: amt, at: e.occurredAt, poId: e.poId ? String(e.poId) : null,
       });
     }
-    entries.sort((a, b) => new Date(b.at) - new Date(a.at));
+    // Unified feed: sales (cash/online) + cash ledger movements, newest first.
+    const allEntries = [...saleEntries, ...entries].sort((a, b) => new Date(b.at) - new Date(a.at));
 
     // Discounts on cash-settled bills (incl. lucky free bills) — cash sales count orders at
     // full total, so net the give-away out or a free bill shows as a false shortage at count.
@@ -294,8 +305,9 @@ export async function getCurrentShift(req, res, next) {
       openedAt: shift.openedAt, openedByName: shift.openedByName || '',
       openingFloat,
       cash: { sales: cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, expected },
-      digital: { upi, card, online },
-      entries, creditPOs,
+      digital: { upi, card, online, total: Math.round((upi + card + online) * 100) / 100 },
+      inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
+      entries: allEntries, creditPOs,
       orders: { count, revenue },
     });
   } catch (err) { next(err); }
@@ -321,7 +333,7 @@ export async function getDailyReport(req, res, next) {
     const restaurant = await Restaurant.findById(rid).select('name').lean();
 
     // ---- Sales (exclude cancelled) ----
-    const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' } })
+    const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' }, 'internal.isInternal': { $ne: true } })
       .select('total paymentMethod source').lean();
     const dining = { total: 0, cash: 0, upi: 0, card: 0, online: 0 };
     const online = { swiggy: 0, zomato: 0 };
@@ -374,6 +386,31 @@ export async function getDailyReport(req, res, next) {
     const cashInHand = Math.round((openingFloat + cashSales - discounts + depositTotal - expenseTotal - personalTotal) * 100) / 100;
     const counted = shift.status === 'closed' ? (shift.paymentSummary?.cash?.actual ?? null) : null;
 
+    // Internal / given-away (bogus punches) in the window — by reason and by staff.
+    const internalOrders = await Order.find({
+      restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' }, 'internal.isInternal': true,
+    }).select('internal').lean();
+    const reasonMap = new Map();
+    const staffMap = new Map();
+    let intCount = 0, intCost = 0, intMenu = 0;
+    for (const o of internalOrders) {
+      const i = o.internal || {};
+      const cost = Number(i.costValue) || 0, menu = Number(i.menuValue) || 0;
+      intCount += 1; intCost += cost; intMenu += menu;
+      const rk = i.reason || 'other';
+      const r = reasonMap.get(rk) || { reason: rk, count: 0, cost: 0, menu: 0 };
+      r.count += 1; r.cost += cost; r.menu += menu; reasonMap.set(rk, r);
+      const sk = i.staffId ? String(i.staffId) : 'unknown';
+      const s = staffMap.get(sk) || { staffId: sk, staffName: i.staffName || 'Unknown', count: 0, cost: 0, menu: 0 };
+      s.count += 1; s.cost += cost; s.menu += menu; staffMap.set(sk, s);
+    }
+    const round2 = (n) => Math.round(n * 100) / 100;
+    const internal = {
+      total: { count: intCount, cost: round2(intCost), menu: round2(intMenu) },
+      byReason: [...reasonMap.values()].map((r) => ({ ...r, cost: round2(r.cost), menu: round2(r.menu) })).sort((a, b) => b.menu - a.menu),
+      byStaff: [...staffMap.values()].map((s) => ({ ...s, cost: round2(s.cost), menu: round2(s.menu) })).sort((a, b) => b.menu - a.menu),
+    };
+
     res.json({
       hasData: true,
       restaurantName: restaurant?.name || '',
@@ -386,6 +423,7 @@ export async function getDailyReport(req, res, next) {
       personalUse: { items: personalUse, total: personalTotal },
       deposits: depositTotal,
       discounts,
+      internal,
       cash: {
         openingFloat, cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, personalUse: personalTotal,
         cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,

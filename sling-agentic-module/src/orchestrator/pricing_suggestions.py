@@ -56,6 +56,7 @@ async def get_pricing_suggestions(restaurant_id: str) -> dict:
             "restaurantId": rid,
             "createdAt": {"$gte": since},
             "status": {"$in": ["served", "delivered"]},
+            "internal.isInternal": {"$ne": True},
         }},
         {"$unwind": "$items"},
         {"$group": {

@@ -73,6 +73,10 @@ const OrderSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     orderNumber: { type: String },
+    // Dine-in check numbering: a table's bill number (one per session). Null on standalone
+    // orders → reads fall back to orderNumber. Later rounds set it to the session's base number.
+    checkNumber: { type: String, index: true },
+    roundSeq: { type: Number, default: 1 }, // 1 = first round / standalone; 2,3… = later rounds
     tokenNumber: { type: Number },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
@@ -260,6 +264,16 @@ const OrderSchema = new Schema(
      * because counter orders are not wrapped in a session.
      */
     manualDiscount: { type: ManualDiscountSchema, default: undefined },
+    // Bogus / internal punch — food that hit the kitchen but is NOT a sale
+    // (staff meals, complimentary, tasting, owner, remake). Excluded from all revenue.
+    internal: {
+      isInternal: { type: Boolean, default: false },
+      reason: { type: String, enum: ['staff_meal', 'complimentary', 'tasting', 'owner', 'remake'] },
+      staffId: { type: Schema.Types.ObjectId, ref: 'Staff', default: null },
+      staffName: { type: String, default: '' },
+      costValue: { type: Number, default: 0 },
+      menuValue: { type: Number, default: 0 },
+    },
   },
   { timestamps: true }
 );

@@ -303,7 +303,7 @@ export default function BillManagementModal({ restaurantId, table, onClose, onRe
                   bill.orders.map((order) => (
                     <div key={order._id} className="rounded-lg border border-gray-100 bg-gray-50 p-3 space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="text-sm font-medium text-gray-800">Order #{order.orderNumber}</div>
+                        <div className="text-sm font-medium text-gray-800">Order #{order.checkNumber || order.orderNumber}</div>
                         <KotReprintMenu
                           order={{ ...order, restaurantId }}
                           restaurant={restaurant}

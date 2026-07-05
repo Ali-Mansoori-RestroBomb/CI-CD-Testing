@@ -189,6 +189,7 @@ export async function getTodaySummary(req, res, next) {
       // but keeps us safe if they're added later via a schema migration.
       isPlaceholder: { $ne: true },
       isDummy: { $ne: true },
+      'internal.isInternal': { $ne: true },
     };
 
     // Build $facet aggregation

@@ -7,7 +7,14 @@ async def suggest_combos(restaurant_id: str, mongo_db, anthropic_client) -> list
     since = datetime.utcnow() - timedelta(days=14)
 
     pipeline = [
-        {"$match": {"restaurantId": restaurant_id, "createdAt": {"$gte": since}, "status": {"$in": ["served", "delivered"]}}},
+        {
+            "$match": {
+                "restaurantId": restaurant_id,
+                "createdAt": {"$gte": since},
+                "status": {"$in": ["served", "delivered"]},
+                "internal.isInternal": {"$ne": True},
+            }
+        },
         {"$unwind": "$items"},
         {"$group": {"_id": "$_id", "itemNames": {"$push": "$items.name"}}},
         {"$match": {"itemNames.1": {"$exists": True}}},
