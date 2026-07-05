@@ -93,7 +93,8 @@ export async function queueWrite(config) {
   };
   config._queuedOpId = clientOpId;
   config._optimistic = optimistic;
-  // Let the offline printer attempt a KOT (server auto-print is unavailable offline).
-  try { window.dispatchEvent(new CustomEvent('rb-offline-order-queued', { detail: { order: optimistic } })); } catch { /* ignore */ }
+  // NOTE: no auto-print here. Web Bluetooth requestDevice() would pop a pairing dialog on
+  // every offline punch. Offline KOT/bill printing stays MANUAL (a user gesture provides the
+  // pairing consent) and, in Phase 2, silent via the counter relay.
   return optimistic;
 }
