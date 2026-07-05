@@ -8,7 +8,7 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import { jsPDF } from 'jspdf';
-import 'jspdf-autotable';
+import autoTable from 'jspdf-autotable';
 
 import { resolvePreset, weekdayName } from './analytics/periodPresets.js';
 import PeriodSwitch from './analytics/PeriodSwitch.jsx';
@@ -45,9 +45,12 @@ export default function AnalyticsPage() {
     : period.preset === 'yesterday' ? 'yesterday'
     : period.preset === 'week' ? 'this week'
     : period.preset === 'month' ? 'this month'
-    : `on ${from}`;
+    : granularity === 'day' ? `on ${from}`
+    : `${from} to ${to}`;
   const comparisonLabel = granularity === 'day' ? `last ${weekdayName(from)}`
-    : period.preset === 'week' ? 'last week' : 'last month';
+    : period.preset === 'week' ? 'last week'
+    : period.preset === 'month' ? 'last month'
+    : 'the previous period';
 
   useEffect(() => {
     if (!restaurantId) return;
@@ -88,17 +91,19 @@ export default function AnalyticsPage() {
     doc.text('Analytics Report', 14, 20);
     doc.setFontSize(10);
     doc.text(`Period: ${from} to ${to}`, 14, 28);
+    // jsPDF's core font has no ₹ glyph — use "Rs." so amounts render.
     if (overview) {
-      doc.text(`Total revenue: ₹${(overview.totalRevenue ?? 0).toFixed(2)}`, 14, 36);
+      doc.text(`Total revenue: Rs. ${(overview.totalRevenue ?? 0).toFixed(2)}`, 14, 36);
       doc.text(`Orders: ${overview.orderCount ?? 0}`, 14, 42);
-      doc.text(`${labels.aov}: ₹${(overview.aov ?? 0).toFixed(2)}`, 14, 48);
+      doc.text(`${labels.aov}: Rs. ${(overview.aov ?? 0).toFixed(2)}`, 14, 48);
     }
     if (dishes.length > 0) {
       doc.text('Top dishes', 14, 58);
-      doc.autoTable({
+      // jspdf-autotable v5 uses the functional API: autoTable(doc, {...}) (doc.autoTable was removed).
+      autoTable(doc, {
         startY: 62,
         head: [['Dish', 'Qty', 'Revenue', 'Labels']],
-        body: dishes.slice(0, 15).map((d) => [d.name?.slice(0, 25) ?? '', d.quantity ?? 0, `₹${(d.revenue ?? 0).toFixed(0)}`, (d.labels || []).join(', ') || '—']),
+        body: dishes.slice(0, 15).map((d) => [d.name?.slice(0, 25) ?? '', d.quantity ?? 0, `Rs. ${(d.revenue ?? 0).toFixed(0)}`, (d.labels || []).join(', ') || '—']),
       });
     }
     doc.save(`analytics-${from}-${to}.pdf`);

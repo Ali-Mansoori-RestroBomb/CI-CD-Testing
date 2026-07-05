@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { resolvePreset } from './periodPresets.js';
 
 const PRESETS = [
@@ -16,10 +17,22 @@ function CalendarIcon() {
 }
 
 export default function PeriodSwitch({ value, onChange }) {
+  const isCustom = value?.preset === 'custom';
+  const [cFrom, setCFrom] = useState(isCustom ? value.from : '');
+  const [cTo, setCTo] = useState(isCustom ? value.to : '');
+
   const pick = (id) => onChange({ preset: id, ...resolvePreset(id) });
-  const pickDate = (dateStr) => { if (dateStr) onChange({ preset: 'custom', from: dateStr, to: dateStr, granularity: 'day' }); };
+
+  const applyCustom = (f, t) => {
+    if (!f || !t) return;
+    const [lo, hi] = f <= t ? [f, t] : [t, f]; // tolerate reversed picks
+    onChange({ preset: 'custom', from: lo, to: hi, granularity: lo === hi ? 'day' : 'range' });
+  };
+
+  const dateInput = 'rounded-lg border border-gray-200 bg-white px-2.5 text-[13px] text-gray-700 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/30';
+
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-1.5 rounded-2xl bg-gray-100 p-1.5">
+    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl bg-gray-100 p-1.5">
       {PRESETS.map((p) => {
         const on = value?.preset === p.id;
         return (
@@ -37,21 +50,31 @@ export default function PeriodSwitch({ value, onChange }) {
           </button>
         );
       })}
-      <label
+
+      {/* Custom range: From → To */}
+      <div
         style={{ minHeight: 44 }}
-        className={`ml-auto flex cursor-pointer items-center gap-2 rounded-xl border px-3 text-[13px] font-semibold transition ${
-          value?.preset === 'custom' ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
-        }`}
+        className={`ml-auto flex items-center gap-1.5 rounded-xl border px-2.5 ${isCustom ? 'border-gray-900 bg-white' : 'border-gray-200 bg-white'}`}
       >
-        <CalendarIcon />
+        <span className={isCustom ? 'text-gray-900' : 'text-gray-400'}><CalendarIcon /></span>
         <input
           type="date"
-          className="w-[7.5rem] bg-transparent text-[13px] outline-none"
-          value={value?.preset === 'custom' ? value.from : ''}
-          onChange={(e) => pickDate(e.target.value)}
-          aria-label="Pick a date"
+          className={dateInput}
+          value={cFrom}
+          max={cTo || undefined}
+          onChange={(e) => { setCFrom(e.target.value); applyCustom(e.target.value, cTo); }}
+          aria-label="Start date"
         />
-      </label>
+        <span className="text-gray-400">→</span>
+        <input
+          type="date"
+          className={dateInput}
+          value={cTo}
+          min={cFrom || undefined}
+          onChange={(e) => { setCTo(e.target.value); applyCustom(cFrom, e.target.value); }}
+          aria-label="End date"
+        />
+      </div>
     </div>
   );
 }
