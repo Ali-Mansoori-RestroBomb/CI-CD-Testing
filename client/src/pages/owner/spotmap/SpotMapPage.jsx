@@ -250,6 +250,47 @@ export default function SpotMapPage({ fullscreen = false }) {
   }
 
   // ── Takeaway mode ────────────────────────────────────────────────────────
+  // Shared across the spot-grid home and the takeaway-only home.
+  const takeawayTilesGrid = (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+      {takeawayOrders.map((o) => (
+        <button
+          key={o._id}
+          onClick={() => setSettlingOrder(o)}
+          aria-label={`Settle takeaway ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
+          className="flex flex-col items-start rounded-xl border border-amber-300 bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100"
+        >
+          <span className="text-sm font-black text-amber-800">{o.tokenNumber ? `#${o.tokenNumber}` : o.orderNumber}</span>
+          <span className="w-full truncate text-xs text-slate-600">{o.customerName || 'Walk-in'}</span>
+          <span className="mt-1 text-sm font-bold text-slate-800">₹{Number(o.total ?? 0).toFixed(0)}</span>
+        </button>
+      ))}
+    </div>
+  );
+  const takeawaySettleSheet = settlingOrder ? (
+    <SettleSheet
+      mode="order"
+      restaurantId={restaurantId}
+      table={{ tableId: null, tableNumber: settlingOrder.tokenNumber ? `Token #${settlingOrder.tokenNumber}` : settlingOrder.orderNumber }}
+      lineItems={(settlingOrder.items || []).map((it) => ({ name: it.name, quantity: it.quantity, price: it.price }))}
+      total={settlingOrder.total}
+      discounts={discounts}
+      charges={presetCharges}
+      upiId={upiId}
+      primaryLabel="Pay & print bill"
+      customerPhone={settlingOrder.customerPhone || undefined}
+      ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
+      offers={offers}
+      onConfirm={(payment, manualDiscount, offerPayload) => {
+        const extra = offerPayload?.offerId
+          ? { offerId: offerPayload.offerId, ...(offerPayload.offerCode ? { offerCode: offerPayload.offerCode } : {}) }
+          : manualDiscount ? { manualDiscount } : {};
+        settleTakeaway(settlingOrder._id, { ...payment, ...extra });
+      }}
+      onClose={() => setSettlingOrder(null)}
+    />
+  ) : null;
+
   if (fastOrderMode === 'takeaway') {
     if (ordering) {
       return (
@@ -276,7 +317,25 @@ export default function SpotMapPage({ fullscreen = false }) {
     }
     return (
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
-        <TakeawayHome onNew={() => setOrdering(takeawayTarget)} />
+        {takeawayOrders.length === 0 ? (
+          <TakeawayHome onNew={() => setOrdering(takeawayTarget)} />
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="shrink-0 p-3">
+              <button
+                onClick={() => setOrdering(takeawayTarget)}
+                className="min-h-[52px] w-full rounded-2xl bg-blue-600 px-6 py-3.5 text-base font-extrabold text-white shadow-md transition-colors hover:bg-blue-700"
+              >
+                + New takeaway order
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto rounded-xl bg-slate-50 p-3">
+              <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>
+              {takeawayTilesGrid}
+            </div>
+          </div>
+        )}
+        {takeawaySettleSheet}
       </div>
     );
   }
@@ -350,20 +409,7 @@ export default function SpotMapPage({ fullscreen = false }) {
         {takeawayOrders.length > 0 && (
           <div className="mb-3">
             <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-              {takeawayOrders.map((o) => (
-                <button
-                  key={o._id}
-                  onClick={() => setSettlingOrder(o)}
-                  aria-label={`Settle takeaway ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
-                  className="flex flex-col items-start rounded-xl border border-amber-300 bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100"
-                >
-                  <span className="text-sm font-black text-amber-800">{o.tokenNumber ? `#${o.tokenNumber}` : o.orderNumber}</span>
-                  <span className="w-full truncate text-xs text-slate-600">{o.customerName || 'Walk-in'}</span>
-                  <span className="mt-1 text-sm font-bold text-slate-800">₹{Number(o.total ?? 0).toFixed(0)}</span>
-                </button>
-              ))}
-            </div>
+            {takeawayTilesGrid}
           </div>
         )}
         {loading ? (
@@ -413,29 +459,7 @@ export default function SpotMapPage({ fullscreen = false }) {
       )}
 
       {/* SettleSheet — takeaway/counter order (order mode) */}
-      {settlingOrder && (
-        <SettleSheet
-          mode="order"
-          restaurantId={restaurantId}
-          table={{ tableId: null, tableNumber: settlingOrder.tokenNumber ? `Token #${settlingOrder.tokenNumber}` : settlingOrder.orderNumber }}
-          lineItems={(settlingOrder.items || []).map((it) => ({ name: it.name, quantity: it.quantity, price: it.price }))}
-          total={settlingOrder.total}
-          discounts={discounts}
-          charges={presetCharges}
-          upiId={upiId}
-          primaryLabel="Pay & print bill"
-          customerPhone={settlingOrder.customerPhone || undefined}
-          ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
-          offers={offers}
-          onConfirm={(payment, manualDiscount, offerPayload) => {
-            const extra = offerPayload?.offerId
-              ? { offerId: offerPayload.offerId, ...(offerPayload.offerCode ? { offerCode: offerPayload.offerCode } : {}) }
-              : manualDiscount ? { manualDiscount } : {};
-            settleTakeaway(settlingOrder._id, { ...payment, ...extra });
-          }}
-          onClose={() => setSettlingOrder(null)}
-        />
-      )}
+      {takeawaySettleSheet}
 
       {/* AddSpotModal */}
       {addSpotOpen && (
