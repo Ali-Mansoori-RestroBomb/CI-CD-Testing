@@ -270,13 +270,13 @@ export default function SpotMapPage({ fullscreen = false }) {
             onClick={() => setSettlingOrder(o)}
             aria-label={`Settle takeaway ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
             className={`relative flex flex-col items-start rounded-xl border bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100 ${
-              overdue ? 'border-red-400 ring-2 ring-red-500 motion-safe:animate-pulse' : 'border-amber-300'
+              overdue ? 'snake-border border-red-400' : 'border-amber-300'
             }`}
           >
             {startedAt && (
               <span
-                className={`pointer-events-none absolute top-1 right-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none shadow-sm ${
-                  overdue ? 'bg-red-600 text-white motion-safe:animate-pulse' : 'bg-white/90 text-gray-500 border border-gray-200'
+                className={`pointer-events-none absolute bottom-1 right-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none shadow-sm ${
+                  overdue ? 'bg-red-600 text-white' : 'bg-white/90 text-gray-500 border border-gray-200'
                 }`}
               >
                 {elapsedLabel(startedAt, now)}

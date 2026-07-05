@@ -25,3 +25,36 @@
 @media (prefers-reduced-motion: reduce) {
   .inv-fade { animation: none; }
 }
+
+/* Overdue spot/takeaway tiles: a red beam that travels around the border like a snake. */
+@property --snake-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes snake-rotate {
+  to { --snake-angle: 360deg; }
+}
+.snake-border { position: relative; }
+.snake-border::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 2.5px;
+  background: conic-gradient(from var(--snake-angle), transparent 0deg, transparent 250deg, #ef4444 320deg, #fca5a5 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: snake-rotate 1.8s linear infinite;
+  pointer-events: none;
+  z-index: 5;
+}
+/* Fallback for browsers without @property (no angle animation) — steady red ring. */
+@supports not (background: conic-gradient(from var(--snake-angle), red, red)) {
+  .snake-border::before { background: #ef4444; animation: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .snake-border::before { animation: none; background: #ef4444; }
+}
