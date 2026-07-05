@@ -1669,6 +1669,16 @@ export async function listOrders(req, res, next) {
         return res.json({ orders, total, ...cafeMakeNext });
       }
     }
+    // Takeaway tiles show a prep-aware timer — attach each order's prep estimate.
+    if (scope === 'counter' && orders.length) {
+      const ids = [...new Set(orders.flatMap((o) => (o.items || []).map((it) => it.menuItemId)).filter(Boolean).map(String))];
+      const prep = await MenuItem.find({ restaurantId, _id: { $in: ids } }).select('_id prepTime').lean();
+      const prepMap = new Map(prep.map((m) => [String(m._id), Number(m.prepTime) || 10]));
+      orders = orders.map((o) => ({
+        ...o,
+        prepMinutes: (o.items || []).reduce((s, it) => s + (prepMap.get(String(it.menuItemId)) || 0), 0),
+      }));
+    }
     res.json({ orders, total });
   } catch (err) {
     next(err);
@@ -1856,6 +1866,10 @@ export async function getActiveOrdersByTable(req, res, next) {
       sessionsByTableId.get(key).push(s);
     }
 
+    // Item prep-time map for the spot-map timer's "prep + buffer" allowance.
+    const menuPrep = await MenuItem.find({ restaurantId }).select('_id prepTime').lean();
+    const prepMap = new Map(menuPrep.map((m) => [String(m._id), Number(m.prepTime) || 10]));
+
     const result = await Promise.all(
       tables.map(async (table) => {
         const tableSessions = sessionsByTableId.get(table._id.toString());
@@ -1905,8 +1919,12 @@ export async function getActiveOrdersByTable(req, res, next) {
           tableId: table._id,
           sessionId: { $in: sessionIds },
           status: { $nin: ['cancelled'] },
-        }).select('total').lean();
+        }).select('total items').lean();
         const runningTotal = sessionOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+        const prepMinutes = sessionOrders.reduce(
+          (sum, o) => sum + (o.items || []).reduce((s, it) => s + (prepMap.get(String(it.menuItemId)) || 0), 0),
+          0,
+        );
         let status = activeOrder ? activeOrder.status : 'pending_bill';
         if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
         // Primary session: the one containing the most recent order, or the
@@ -1935,6 +1953,7 @@ export async function getActiveOrdersByTable(req, res, next) {
           _customerId: latestOrder?.customerId,
           customerName: latestOrder?.customerName || null,
           runningTotal: Math.round(runningTotal * 100) / 100,
+          prepMinutes,
           hasManualDiscount: !!primarySession.manualDiscount,
           manualDiscountAmount: primarySession.manualDiscount?.amount ?? null,
         };

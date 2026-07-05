@@ -212,6 +212,11 @@ const RestaurantSchema = new Schema(
       fastPos: {
         captureCustomer: { type: Boolean, default: true },
         showImages: { type: Boolean, default: false },
+        // Spot-map timer: a table/takeaway older than this (minutes) shows red + blinks.
+        // When the order's items have a prep-time estimate, allowed = prepMinutes + buffer;
+        // otherwise allowed = tableTimeLimitMinutes.
+        tableTimeLimitMinutes: { type: Number, default: 30, min: 1, max: 480 },
+        prepBufferMinutes: { type: Number, default: 5, min: 0, max: 120 },
       },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
       // Whether the Customer PWA asks for name + mobile while ordering.

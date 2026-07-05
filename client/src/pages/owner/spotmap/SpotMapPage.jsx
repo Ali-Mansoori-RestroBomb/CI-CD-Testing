@@ -15,7 +15,7 @@ import { useSearchParams } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
-import { useSpotMapData, flattenBillOrders } from './useSpotMapData.js';
+import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue } from './useSpotMapData.js';
 import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
 import OrderScreen from './OrderScreen.jsx';
@@ -98,6 +98,9 @@ export default function SpotMapPage({ fullscreen = false }) {
   const [settling, setSettling] = useState(null);       // { table } — shows SettleSheet
   const [takeawayOrders, setTakeawayOrders] = useState([]); // unpaid counter/takeaway orders
   const [settlingOrder, setSettlingOrder] = useState(null); // counter order — order-mode SettleSheet
+  const [now, setNow] = useState(Date.now()); // ticks so the elapsed timers climb live
+  const tableLimitMin = restaurant?.settings?.fastPos?.tableTimeLimitMinutes ?? 30;
+  const prepBufferMin = restaurant?.settings?.fastPos?.prepBufferMinutes ?? 5;
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
   const [resumedCart, setResumedCart] = useState(null); // cart to resume in OrderScreen
@@ -160,6 +163,11 @@ export default function SpotMapPage({ fullscreen = false }) {
     const id = setInterval(fetchTakeaway, 8000);
     return () => clearInterval(id);
   }, [fetchTakeaway]);
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   const settleTakeaway = (orderId, payment) =>
     axios.post(`/restaurants/${restaurantId}/orders/${orderId}/settle`, payment)
@@ -242,18 +250,33 @@ export default function SpotMapPage({ fullscreen = false }) {
   // Shared across the spot-grid home and the takeaway-only home.
   const takeawayTilesGrid = (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-      {takeawayOrders.map((o) => (
-        <button
-          key={o._id}
-          onClick={() => setSettlingOrder(o)}
-          aria-label={`Settle takeaway ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
-          className="flex flex-col items-start rounded-xl border border-amber-300 bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100"
-        >
-          <span className="text-sm font-black text-amber-800">{o.tokenNumber ? `#${o.tokenNumber}` : o.orderNumber}</span>
-          <span className="w-full truncate text-xs text-slate-600">{o.customerName || 'Walk-in'}</span>
-          <span className="mt-1 text-sm font-bold text-slate-800">₹{Number(o.total ?? 0).toFixed(0)}</span>
-        </button>
-      ))}
+      {takeawayOrders.map((o) => {
+        const startedAt = o.createdAt ? new Date(o.createdAt).getTime() : null;
+        const overdue = startedAt ? isOverdue(startedAt, now, o.prepMinutes, tableLimitMin, prepBufferMin) : false;
+        return (
+          <button
+            key={o._id}
+            onClick={() => setSettlingOrder(o)}
+            aria-label={`Settle takeaway ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
+            className={`relative flex flex-col items-start rounded-xl border bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100 ${
+              overdue ? 'border-red-400 ring-2 ring-red-500 motion-safe:animate-pulse' : 'border-amber-300'
+            }`}
+          >
+            {startedAt && (
+              <span
+                className={`pointer-events-none absolute top-1 right-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none shadow-sm ${
+                  overdue ? 'bg-red-600 text-white motion-safe:animate-pulse' : 'bg-white/90 text-gray-500 border border-gray-200'
+                }`}
+              >
+                {elapsedLabel(startedAt, now)}
+              </span>
+            )}
+            <span className="text-sm font-black text-amber-800">{o.tokenNumber ? `#${o.tokenNumber}` : o.orderNumber}</span>
+            <span className="w-full truncate text-xs text-slate-600">{o.customerName || 'Walk-in'}</span>
+            <span className="mt-1 text-sm font-bold text-slate-800">₹{Number(o.total ?? 0).toFixed(0)}</span>
+          </button>
+        );
+      })}
     </div>
   );
   const takeawaySettleSheet = settlingOrder ? (
@@ -413,6 +436,9 @@ export default function SpotMapPage({ fullscreen = false }) {
             onOpenParked={() => setParkedOpen(true)}
             onDeleteSpot={handleDeleteSpot}
             highlightTableNumber={highlightTableNumber}
+            now={now}
+            limitMin={tableLimitMin}
+            bufferMin={prepBufferMin}
           />
         )}
       </div>

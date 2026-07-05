@@ -1,65 +1,54 @@
 /**
- * FastPosTogglesSection — captureCustomer + showImages toggles for Fast POS.
+ * FastPosTogglesSection — captureCustomer + showImages toggles + spot-map timer
+ * settings (table time limit, prep buffer) for Fast POS.
  *
- * Source: original SettingsPage.jsx ~322-403
  * Gate: hasPlanFeature(r, 'fastPos') — enforced at the category level in the registry.
- *
  * Props: { restaurant, save, refetch, notify }
  *   save(patchBody) — PATCH /restaurants/me, then refetch + success toast (from shell).
  *
- * Each toggle fires an immediate save with the complete fastPos sub-object
- * (both flags always sent together, matching the original behaviour).
- *
- * ui-ux-pro-max guidance:
- *   - Checkbox labels are fully clickable (cursor-pointer, full label wrapping)
- *   - focus-visible ring via standard class — doesn't override browser default
- *   - disabled during save to prevent double-submit (loading-buttons, Priority 2)
- *   - 44px min touch target via p-4 label padding (touch-target-size, Priority 2)
- *   - Orange/slate palette consistent with the owner dashboard (style-match, Priority 4)
- *   - No emoji — description text only (no-emoji-icons, Priority 4)
+ * Every save sends the COMPLETE fastPos sub-object so no field is dropped.
  */
 import { useState, useEffect } from 'react';
 
 export default function FastPosTogglesSection({ restaurant, save, refetch }) {
-  const [captureCustomer, setCaptureCustomer] = useState(
-    restaurant?.settings?.fastPos?.captureCustomer ?? true,
-  );
-  const [showImages, setShowImages] = useState(
-    restaurant?.settings?.fastPos?.showImages ?? false,
-  );
+  const fp = restaurant?.settings?.fastPos || {};
+  const [captureCustomer, setCaptureCustomer] = useState(fp.captureCustomer ?? true);
+  const [showImages, setShowImages] = useState(fp.showImages ?? false);
+  const [tableLimit, setTableLimit] = useState(fp.tableTimeLimitMinutes ?? 30);
+  const [prepBuffer, setPrepBuffer] = useState(fp.prepBufferMinutes ?? 5);
   const [saving, setSaving] = useState(false);
 
-  // Re-sync when restaurant prop refreshes (e.g. after background refetch)
   useEffect(() => {
-    setCaptureCustomer(restaurant?.settings?.fastPos?.captureCustomer ?? true);
-    setShowImages(restaurant?.settings?.fastPos?.showImages ?? false);
-  }, [restaurant?.settings?.fastPos?.captureCustomer, restaurant?.settings?.fastPos?.showImages]);
+    const f = restaurant?.settings?.fastPos || {};
+    setCaptureCustomer(f.captureCustomer ?? true);
+    setShowImages(f.showImages ?? false);
+    setTableLimit(f.tableTimeLimitMinutes ?? 30);
+    setPrepBuffer(f.prepBufferMinutes ?? 5);
+  }, [restaurant?.settings?.fastPos]);
 
-  /**
-   * Optimistic toggle: update local state, then persist via save().
-   * Always sends both flags to avoid partial writes on the fastPos sub-object.
-   */
-  const handleToggle = async (field, next) => {
-    const nextCapture = field === 'captureCustomer' ? next : captureCustomer;
-    const nextImages = field === 'showImages' ? next : showImages;
+  // Persist the full fastPos object (never a partial write).
+  const persist = async (over) => {
+    const next = {
+      captureCustomer, showImages,
+      tableTimeLimitMinutes: tableLimit, prepBufferMinutes: prepBuffer,
+      ...over,
+    };
+    setSaving(true);
+    try { if (save) await save({ settings: { fastPos: next } }); }
+    finally { refetch?.(); setSaving(false); }
+  };
 
-    // Optimistic UI update
+  const toggle = (field, next) => {
     if (field === 'captureCustomer') setCaptureCustomer(next);
     else setShowImages(next);
+    persist({ [field]: next });
+  };
 
-    setSaving(true);
-    try {
-      if (save) {
-        await save({
-          settings: {
-            fastPos: { captureCustomer: nextCapture, showImages: nextImages },
-          },
-        });
-      }
-    } finally {
-      refetch?.();
-      setSaving(false);
-    }
+  const saveNumber = (field, raw, min, max, fallback) => {
+    const n = Math.max(min, Math.min(max, Math.round(Number(raw) || fallback)));
+    if (field === 'tableTimeLimitMinutes') setTableLimit(n);
+    else setPrepBuffer(n);
+    persist({ [field]: n });
   };
 
   return (
@@ -71,16 +60,13 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
           className="mt-0.5 h-4 w-4 rounded border-slate-300 text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
           checked={captureCustomer}
           disabled={saving}
-          onChange={(e) => handleToggle('captureCustomer', e.target.checked)}
+          onChange={(e) => toggle('captureCustomer', e.target.checked)}
           aria-label="Capture customer name and phone"
         />
         <span>
-          <span className="block text-sm font-medium text-slate-800">
-            Capture customer name &amp; phone
-          </span>
+          <span className="block text-sm font-medium text-slate-800">Capture customer name &amp; phone</span>
           <span className="mt-0.5 block text-xs text-slate-500">
-            Shows a name&nbsp;+&nbsp;phone row at the top of Fast POS. Turn off for
-            high-volume counters where typing slows staff down.
+            Shows a name&nbsp;+&nbsp;phone row at the top of Fast POS. Turn off for high-volume counters.
           </span>
         </span>
       </label>
@@ -92,19 +78,45 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
           className="mt-0.5 h-4 w-4 rounded border-slate-300 text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
           checked={showImages}
           disabled={saving}
-          onChange={(e) => handleToggle('showImages', e.target.checked)}
+          onChange={(e) => toggle('showImages', e.target.checked)}
           aria-label="Show item images on tiles"
         />
         <span>
-          <span className="block text-sm font-medium text-slate-800">
-            Show item images on tiles
-          </span>
+          <span className="block text-sm font-medium text-slate-800">Show item images on tiles</span>
           <span className="mt-0.5 block text-xs text-slate-500">
-            Adds a thumbnail to each menu tile. Best for visual menus; turn off for
-            dense, text-only counters.
+            Adds a thumbnail to each menu tile. Best for visual menus.
           </span>
         </span>
       </label>
+
+      {/* Spot-map timer */}
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+        <p className="text-sm font-medium text-slate-800">Table timer</p>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Each spot &amp; takeaway shows how long it's been open. Past the allowed time it turns red and blinks.
+          When the order's items have a prep‑time estimate we use <b>prep&nbsp;+&nbsp;buffer</b>; otherwise the table limit below.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-4">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-slate-700">Table time limit (min)</span>
+            <input
+              type="number" min={1} max={480} value={tableLimit} disabled={saving}
+              onChange={(e) => setTableLimit(e.target.value)}
+              onBlur={(e) => saveNumber('tableTimeLimitMinutes', e.target.value, 1, 480, 30)}
+              className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-slate-700">Prep buffer (min)</span>
+            <input
+              type="number" min={0} max={120} value={prepBuffer} disabled={saving}
+              onChange={(e) => setPrepBuffer(e.target.value)}
+              onBlur={(e) => saveNumber('prepBufferMinutes', e.target.value, 0, 120, 5)}
+              className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
+            />
+          </label>
+        </div>
+      </div>
     </div>
   );
 }
