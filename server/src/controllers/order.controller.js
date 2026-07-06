@@ -2782,7 +2782,7 @@ export async function cancelOrder(req, res, next) {
  * Body: { paymentMethod } | { paymentSplits } (+ optional manualDiscount)
  *
  * Guards:
- *   - orderType !== 'counter' → 409
+ *   - orderType not in {counter, delivery} → 409
  *   - payment.status === 'paid' → 409 "Order already settled"
  *   - order not found → 404
  *
@@ -2798,8 +2798,8 @@ export async function settleCounterOrder(req, res, next) {
       return res.status(404).json({ error: 'Order not found' });
     }
 
-    if (order.orderType !== 'counter') {
-      return res.status(409).json({ error: 'Only counter/takeaway orders use per-order settle' });
+    if (order.orderType !== 'counter' && order.orderType !== 'delivery') {
+      return res.status(409).json({ error: 'Only counter/takeaway/delivery orders use per-order settle' });
     }
 
     if (order.payment?.status === 'paid') {
