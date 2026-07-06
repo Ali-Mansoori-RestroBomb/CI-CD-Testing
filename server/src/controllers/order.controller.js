@@ -2181,6 +2181,7 @@ export async function updateOrderStatus(req, res, next) {
     // Fetch pre-update state: status (for ring cancel logic) + items (for ETA on preparing).
     const preUpdateOrder = await Order.findOne({ _id: orderId, restaurantId }).select('status items source').lean();
     const wasPendingApproval = preUpdateOrder?.status === 'pending_approval';
+    const prevStatus = preUpdateOrder?.status ?? null;
     if (status === 'preparing') {
       update.preparingAt = new Date();
       if (preUpdateOrder?.items?.length) {
@@ -2217,6 +2218,13 @@ export async function updateOrderStatus(req, res, next) {
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
     }
+
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'status_change',
+      changes: [{ field: 'status', from: prevStatus, to: order.status }],
+    });
 
     // Aggregator sync: record target Dyno status code + cancel any pending ring.
     if (order.source === 'swiggy' || order.source === 'zomato') {
@@ -2383,6 +2391,13 @@ export async function assignRider(req, res, next) {
     order.delivery.pickedUpAt = new Date();
     order.status = 'out_for_delivery';
     await order.save();
+
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'assign_rider',
+      changes: [{ field: 'delivery.riderName', from: null, to: rider.name }],
+    });
 
     const io = req.app.get('io');
     if (io) {
@@ -2720,11 +2735,20 @@ export async function cancelOrder(req, res, next) {
     }
 
     // 5. Cancel the order
+    const prevStatus = order.status;
     order.status = 'cancelled';
     order.cancelReason = reason ? String(reason).trim().slice(0, 200) : 'Cancelled by manager';
     order.cancelledBy = req.user.role;
     order.cancelledAt = new Date();
     await order.save();
+
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'cancel',
+      changes: [{ field: 'status', from: prevStatus, to: 'cancelled' }],
+      note: order.cancelReason || '',
+    });
 
     // 6. Restore ingredient stock (best-effort; no-op if no Recipe exists)
     await restoreRecipeStock(order.items, restaurantId, {
@@ -2938,6 +2962,14 @@ export async function settleCounterOrder(req, res, next) {
     order.markModified('payment');
     await order.save();
 
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'settle',
+      changes: [{ field: 'payment.status', from: 'unpaid', to: 'paid' }],
+      note: `${order.paymentMethod || 'paid'} ₹${order.payment.amount ?? order.total}`,
+    });
+
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (settleAppliedOffer?.offerId) {
       Offer.updateOne({ _id: settleAppliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
@@ -3128,6 +3160,14 @@ export async function voidOrderItem(req, res, next) {
 
     order.markModified('items');
     await order.save();
+
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'void_item',
+      changes: [{ field: 'item', from: `${item.name}×${item.billAdjustment?.originalQty ?? item.quantity}`, to: 'voided' }],
+      note: trimmedNote || '',
+    });
 
     // 10. Emit socket update (safe — io may be null in tests)
     const io = req.app.get('io');
