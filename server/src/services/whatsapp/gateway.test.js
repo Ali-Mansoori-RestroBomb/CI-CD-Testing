@@ -41,6 +41,27 @@ test('sends when connected + opted in; writes a send log and increments warmup',
   assert.equal(await WhatsappSendLog.countDocuments({ instanceKey: 'r1', status: 'sent' }), 1);
 });
 
+test('safe mode (new number) blocks a recipient without an EXPLICIT opt-in', async () => {
+  await WhatsappInstance.create({ instanceKey: 'r1', restaurantId: rid, purpose: 'restaurant', status: 'connected', linkedAt: new Date(noon) }); // age 0 → safe mode
+  // no consent record → opt-out model would allow, but safe mode requires explicit 'in'
+  const r = await whatsappGateway.whatsappSend({ instanceKey: 'r1', restaurantId: rid, to: '9876543210', kind: 'text', payload: { text: 'hi' }, now: noon, rng: () => 0.5 });
+  assert.equal(r.status, 'blocked'); assert.equal(r.reason, 'safe_mode_no_optin');
+});
+
+test('safe mode allows a recipient with an explicit opt-in', async () => {
+  await WhatsappInstance.create({ instanceKey: 'r1', restaurantId: rid, purpose: 'restaurant', status: 'connected', linkedAt: new Date(noon) });
+  await setConsent(rid, '9876543210', 'in', 'fast_pos');
+  const r = await whatsappGateway.whatsappSend({ instanceKey: 'r1', restaurantId: rid, to: '9876543210', kind: 'text', payload: { text: 'hi' }, now: noon, rng: () => 0.5 });
+  assert.equal(r.status, 'sent');
+});
+
+test('isInSafeMode reflects the number age', async () => {
+  await WhatsappInstance.create({ instanceKey: 'new1', restaurantId: rid, purpose: 'restaurant', status: 'connected', linkedAt: new Date(noon) });
+  await WhatsappInstance.create({ instanceKey: 'old1', restaurantId: rid, purpose: 'restaurant', status: 'connected', linkedAt: new Date(noon - 30 * 86400000) });
+  assert.equal(await whatsappGateway.isInSafeMode('new1', noon), true);
+  assert.equal(await whatsappGateway.isInSafeMode('old1', noon), false);
+});
+
 test('a failed send decays health and auto-pauses (cooling) past the floor', async () => {
   await WhatsappInstance.create({ instanceKey: 'r1', restaurantId: rid, purpose: 'restaurant', status: 'connected', linkedAt: new Date(noon - 30 * 86400000), healthScore: 50 });
   await setConsent(rid, '9876543210', 'in', 'test');

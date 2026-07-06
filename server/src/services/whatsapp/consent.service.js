@@ -17,3 +17,12 @@ export async function isOptedIn(restaurantId, phone) {
   const rec = await WhatsappOptIn.findOne({ restaurantId, phone: p }).lean();
   return rec?.status !== 'out';
 }
+
+// Stricter gate used during a new number's safe mode: require a DELIBERATE opt-in
+// record (status 'in'), not just the absence of an opt-out. Prevents a cold new
+// number from blasting business media to recipients who never engaged.
+export async function hasExplicitOptIn(restaurantId, phone) {
+  const p = normalizePhone(phone);
+  const rec = await WhatsappOptIn.findOne({ restaurantId, phone: p }).lean();
+  return rec?.status === 'in';
+}

@@ -1,7 +1,7 @@
 import { sessionManager } from './sessionManager.js';
-import { evaluateSend, DEFAULT_POLICY } from './antiBanPolicy.js';
+import { evaluateSend, isInSafeMode, DEFAULT_POLICY } from './antiBanPolicy.js';
 import { updateHealth, shouldPause } from './health.js';
-import { isOptedIn } from './consent.service.js';
+import { isOptedIn, hasExplicitOptIn } from './consent.service.js';
 import { normalizePhone } from './phone.js';
 import WhatsappInstance from '../../models/WhatsappInstance.js';
 import WhatsappSendLog from '../../models/WhatsappSendLog.js';
@@ -29,6 +29,13 @@ class Gateway {
   on(...a) { return sessionManager.on(...a); }
   off(...a) { return sessionManager.off(...a); }
 
+  /** True while a number is in its first-N-days safe mode (used to soften message content). */
+  async isInSafeMode(instanceKey, now = Date.now()) {
+    const inst = await WhatsappInstance.findOne({ instanceKey }).select('linkedAt').lean();
+    if (!inst?.linkedAt) return true; // no link time yet → treat as new (conservative)
+    return isInSafeMode({ linkedAt: +inst.linkedAt }, now, DEFAULT_POLICY);
+  }
+
   async whatsappSend({ instanceKey, restaurantId = null, to, kind, payload, requireOptIn = true, now = Date.now(), rng = Math.random }) {
     const inst = await WhatsappInstance.findOne({ instanceKey });
     const log = (status, reason = '') =>
@@ -40,11 +47,6 @@ class Gateway {
       await log('blocked', 'not_connected');
       return { status: 'blocked', reason: 'not_connected' };
     }
-    if (requireOptIn && !(await isOptedIn(restaurantId, to))) {
-      await log('blocked', 'not_opted_in');
-      return { status: 'blocked', reason: 'not_opted_in' };
-    }
-
     const state = {
       status: 'active',
       linkedAt: inst.linkedAt ? +inst.linkedAt : now,
@@ -52,6 +54,18 @@ class Gateway {
       hourlyCount: inst.warmup.hourlyCount, hourStart: inst.warmup.hourStart,
       healthScore: inst.healthScore, lastSendAt: null,
     };
+
+    if (requireOptIn) {
+      // In a new number's safe mode, demand a DELIBERATE opt-in; otherwise fall back
+      // to the opt-out model (messageable unless explicitly opted out).
+      const safe = isInSafeMode(state, now, DEFAULT_POLICY);
+      const ok = safe ? await hasExplicitOptIn(restaurantId, to) : await isOptedIn(restaurantId, to);
+      if (!ok) {
+        const reason = safe ? 'safe_mode_no_optin' : 'not_opted_in';
+        await log('blocked', reason);
+        return { status: 'blocked', reason };
+      }
+    }
     const ev = evaluateSend(state, { now, rng, config: DEFAULT_POLICY });
     if (!ev.allow) {
       await log('blocked', ev.reason);
