@@ -73,7 +73,7 @@ export async function buildBehavioralReport(restaurantId, restaurant, { llmClien
   const cutoff = new Date(now - THIRTY_DAYS_MS);
   const [orders, items] = await Promise.all([
     Order.find({ restaurantId, status: { $in: ['served', 'delivered'] }, 'internal.isInternal': { $ne: true }, createdAt: { $gte: cutoff } }).select('items').lean(),
-    MenuItem.find({ restaurantId, isAvailable: { $ne: false } }).select('_id name price category imageUrl').lean(),
+    MenuItem.find({ restaurantId, isAvailable: { $ne: false } }).select('_id name price category courseOrder imageUrl').lean(),
   ]);
   const itemsById = new Map(items.map((i) => [i._id.toString(), i]));
   const stats = computeBasketStats(orders, itemsById);
