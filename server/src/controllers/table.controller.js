@@ -1765,6 +1765,10 @@ export async function transferSession(req, res, next) {
       const gstRate = restaurantDoc?.settings?.gstRatePercent;
 
       for (const order of movedOrders) {
+        // Re-price is best-effort per order: the session/order move already
+        // committed, so a save failure here must not abort the transfer or 500
+        // the response — log and continue.
+        try {
         const oldTotal = order.total;
         const { changed } = repriceOrderLinesForZone(order, targetZone, menuMap, restaurantDoc);
         if (!changed) continue;
@@ -1783,6 +1787,9 @@ export async function transferSession(req, res, next) {
           ],
           note: `Transfer ${sourceTable.tableNumber} → ${targetTable.tableNumber}`,
         });
+        } catch (e) {
+          console.warn('[transfer] re-price failed for order', order?._id?.toString(), '(non-fatal):', e?.message);
+        }
       }
     }
 
