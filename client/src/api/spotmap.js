@@ -15,3 +15,16 @@ export async function transferTableSession(restaurantId, sourceTableId, targetTa
   );
   return res.data;
 }
+
+/**
+ * Preview a transfer's zone re-pricing without committing.
+ * POST /restaurants/:restaurantId/tables/:tableId/transfer-preview
+ * @returns {Promise<{ zoneChanged:boolean, targetZone:string, oldTotal:number, newTotal:number, changedLines:Array }>}
+ */
+export async function previewTableTransfer(restaurantId, sourceTableId, targetTableId) {
+  const res = await axiosInstance.post(
+    `/restaurants/${restaurantId}/tables/${sourceTableId}/transfer-preview`,
+    { targetTableId }
+  );
+  return res.data;
+}

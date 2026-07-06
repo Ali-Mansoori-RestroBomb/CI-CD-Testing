@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { statusColor } from './useSpotMapData.js';
 import { PlusIcon, ReceiptIcon, XIcon, ArrowRightIcon } from './spotIcons.jsx';
 import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem } from '../../../api/orders.js';
-import { transferTableSession } from '../../../api/spotmap.js';
+import { transferTableSession, previewTableTransfer } from '../../../api/spotmap.js';
 import { removeOp } from '../../../services/offlineOutbox.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
@@ -315,6 +315,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const [transferTarget, setTransferTarget] = useState('');
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferError, setTransferError] = useState('');
+  const [transferPreview, setTransferPreview] = useState(null); // { zoneChanged, targetZone, oldTotal, newTotal }
 
   const settled = table.sessionPaymentStatus === 'paid';
   const items   = Array.isArray(table.items) ? table.items : [];
@@ -555,7 +556,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
             </button>
             {freeTables.length > 0 && (
               <button
-                onClick={() => { setShowTransfer((v) => !v); setTransferError(''); setTransferTarget(''); }}
+                onClick={() => { setShowTransfer((v) => !v); setTransferError(''); setTransferTarget(''); setTransferPreview(null); }}
                 aria-label="Transfer to another table"
                 aria-expanded={showTransfer}
                 className="flex-1 flex flex-col items-center gap-1 bg-orange-50 text-orange-600 rounded-xl py-3 text-sm font-extrabold border border-orange-200 hover:bg-orange-100 transition-colors"
@@ -583,7 +584,14 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                     key={t.tableId}
                     role="option"
                     aria-selected={transferTarget === t.tableId}
-                    onClick={() => setTransferTarget(t.tableId)}
+                    onClick={async () => {
+                      setTransferTarget(t.tableId);
+                      setTransferPreview(null);
+                      try {
+                        const p = await previewTableTransfer(restaurantId, table.tableId, t.tableId);
+                        setTransferPreview(p);
+                      } catch { /* preview is best-effort; confirm still works */ }
+                    }}
                     className={`w-full text-left rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
                       transferTarget === t.tableId
                         ? 'bg-orange-500 text-white'
@@ -599,6 +607,11 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
               </div>
               {transferError && (
                 <p className="mt-2 text-xs text-red-600 font-semibold" role="alert">{transferError}</p>
+              )}
+              {transferPreview?.zoneChanged && (
+                <p className="mt-2 text-xs font-semibold text-amber-700" role="status">
+                  Moving to {transferPreview.targetZone} — total ₹{transferPreview.oldTotal} → ₹{transferPreview.newTotal}
+                </p>
               )}
               <div className="mt-3 flex gap-2">
                 <button
