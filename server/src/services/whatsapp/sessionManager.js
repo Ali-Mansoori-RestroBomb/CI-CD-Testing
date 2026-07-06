@@ -5,6 +5,14 @@ import WhatsappInstance from '../../models/WhatsappInstance.js';
 import { useMongoAuthState, clearMongoAuthState } from './mongoAuthState.js';
 import { OWNER_TOKEN, HEARTBEAT_MS, acquireInstanceLease, renewLeases, releaseInstanceLease } from './instanceLock.js';
 
+// Reconnect circuit-breaker: reconnect-storming (especially on conflict/replaced) is exactly
+// the abnormal behavior WhatsApp temp-bans numbers for — so back off exponentially and, after
+// too many rapid closes, STOP auto-reconnecting and pause the instance for a manual re-link.
+const BASE_BACKOFF_MS = 3000;
+const MAX_BACKOFF_MS = 300000; // 5 min ceiling
+const MAX_ATTEMPTS = 6;        // consecutive reconnects before the circuit opens
+const MAX_CONFLICTS = 3;       // conflict/replaced closes before the circuit opens (sooner)
+
 export class SessionManager extends EventEmitter {
   constructor() {
     super();
@@ -13,6 +21,40 @@ export class SessionManager extends EventEmitter {
     this.socketFactory = null; // injected in tests; null => real Baileys
     this.ownerToken = OWNER_TOKEN; // overridable in tests to simulate a 2nd process
     this._heartbeat = null;
+    this.reconnect = new Map(); // instanceKey -> { attempts, conflicts, timer }
+  }
+
+  _clearReconnect(instanceKey) {
+    const rc = this.reconnect.get(instanceKey);
+    if (rc?.timer) clearTimeout(rc.timer);
+    this.reconnect.delete(instanceKey);
+  }
+
+  /** Decide whether to reconnect (with backoff) or trip the circuit and pause. */
+  _scheduleReconnect(instanceKey, lastDisconnect) {
+    const code = lastDisconnect?.error?.output?.statusCode;
+    const msg = String(lastDisconnect?.error?.message || '');
+    const isConflict = code === DisconnectReason.connectionReplaced || /conflict|replaced/i.test(msg);
+
+    const rc = this.reconnect.get(instanceKey) || { attempts: 0, conflicts: 0, timer: null };
+    if (rc.timer) { clearTimeout(rc.timer); rc.timer = null; }
+    rc.attempts += 1;
+    if (isConflict) rc.conflicts += 1;
+
+    if (rc.conflicts >= MAX_CONFLICTS || rc.attempts >= MAX_ATTEMPTS) {
+      console.warn(`[whatsapp] ${instanceKey}: circuit open after ${rc.attempts} reconnects (${rc.conflicts} conflict) — pausing, no auto-reconnect. Re-link to resume.`);
+      this._clearReconnect(instanceKey);
+      this._setStatus(instanceKey, 'cooling').catch(() => {});
+      releaseInstanceLease(instanceKey, this.ownerToken).catch(() => {});
+      this.emit('circuit_open', { instanceKey, attempts: rc.attempts, conflicts: rc.conflicts });
+      return;
+    }
+
+    const backoff = Math.min(BASE_BACKOFF_MS * 2 ** (rc.attempts - 1), MAX_BACKOFF_MS);
+    const jitter = Math.random() * 0.3 * backoff;
+    rc.timer = setTimeout(() => this.link(instanceKey).catch(() => {}), backoff + jitter);
+    rc.timer.unref?.();
+    this.reconnect.set(instanceKey, rc);
   }
 
   configure({ socketFactory, ownerToken } = {}) {
@@ -95,22 +137,31 @@ export class SessionManager extends EventEmitter {
         }
         if (u.connection === 'open') {
           this.lastQr.delete(instanceKey);
-          await this._setStatus(instanceKey, 'connected', { linkedAt: new Date() });
+          this._clearReconnect(instanceKey); // healthy connection — reset the circuit breaker
+          await this._setStatus(instanceKey, 'connected');
+          // Set linkedAt ONCE (the number's age drives warmup/safe-mode). A transient reconnect
+          // must not reset it, or the age never grows. unlink() resets it for a fresh re-link.
+          await WhatsappInstance.updateOne(
+            { instanceKey, $or: [{ linkedAt: null }, { linkedAt: { $exists: false } }] },
+            { $set: { linkedAt: new Date() } },
+          ).catch(() => {});
         }
         if (u.connection === 'close') {
           const code = u.lastDisconnect?.error?.output?.statusCode;
           if (code === DisconnectReason.loggedOut || code === 401) {
             await this._setStatus(instanceKey, 'logged_out');
             this.sockets.delete(instanceKey);
+            this._clearReconnect(instanceKey);
             await releaseInstanceLease(instanceKey, this.ownerToken);
           } else if (code === 403) {
             await this._setStatus(instanceKey, 'banned');
             this.sockets.delete(instanceKey);
+            this._clearReconnect(instanceKey);
             await releaseInstanceLease(instanceKey, this.ownerToken);
           } else {
-            // transient — reconnect with jittered backoff
+            // transient — reconnect with exponential backoff, or trip the circuit breaker
             this.sockets.delete(instanceKey);
-            setTimeout(() => this.link(instanceKey).catch(() => {}), 3000 + Math.random() * 5000);
+            this._scheduleReconnect(instanceKey, u.lastDisconnect);
           }
         }
       } catch (err) {
@@ -143,9 +194,11 @@ export class SessionManager extends EventEmitter {
     const sock = this.sockets.get(instanceKey);
     try { await sock?.logout?.(); } catch { /* ignore */ }
     this.sockets.delete(instanceKey);
+    this._clearReconnect(instanceKey);
     await clearMongoAuthState(instanceKey);
     await releaseInstanceLease(instanceKey, this.ownerToken);
-    await WhatsappInstance.updateOne({ instanceKey }, { $set: { status: 'logged_out' } });
+    // Reset linkedAt so a fresh re-link restarts warmup/safe-mode from day 0 (conservative).
+    await WhatsappInstance.updateOne({ instanceKey }, { $set: { status: 'logged_out', linkedAt: null } });
   }
 }
 
