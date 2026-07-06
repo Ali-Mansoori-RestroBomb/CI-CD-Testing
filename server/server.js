@@ -102,7 +102,13 @@ connectDB().then(() => {
     startNotificationCron(io);
     // Reconnect previously-linked WhatsApp numbers (staggered, non-blocking). Only the
     // primary worker owns the in-process Baileys sessions — same gating as the crons.
-    bootWhatsapp().catch((e) => console.error('[whatsapp] boot reconnect failed:', e.message));
+    // Dev opt-out: a local server sharing prod Mongo must NOT reconnect WhatsApp
+    // (it would open a 2nd socket for the same number → the "conflict/replaced" loop).
+    if (process.env.WHATSAPP_DISABLE_BOOT === 'true') {
+      console.log('[whatsapp] boot reconnect disabled (WHATSAPP_DISABLE_BOOT=true)');
+    } else {
+      bootWhatsapp().catch((e) => console.error('[whatsapp] boot reconnect failed:', e.message));
+    }
   }
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
