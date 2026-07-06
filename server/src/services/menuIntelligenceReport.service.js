@@ -60,7 +60,11 @@ Usually-bought-alone (high traffic, low attach): ${payload.missedAttach.map((m) 
 Dead weight: ${payload.performance.deadWeight.map((d) => d.name).join(', ') || 'none'}
 Category revenue share: ${payload.categoryMix.map((c) => `${c.categoryType} ${Math.round(c.revenueShare * 100)}%`).join(', ')}
 Return JSON: {"headline":"≤8 words","narrative":"2-3 sentences grounded in the numbers","actions":[{"type":"create_combo|set_pairing|promote_item|fix_deadweight|recategorize","title":"","rationale":"","itemIds":["menuItemId"...],"partnerItemId":"menuItemId or null","suggestedPrice":number,"impact":"high|medium|low"}]}
-Use ONLY these menuItemIds: ${[...new Set(payload.boughtTogether.flatMap((r) => [r.a.id, r.b.id]).concat(payload.missedAttach.flatMap((m) => [m.item.id, m.partner?.id].filter(Boolean))))].join(', ')}
+Use ONLY these menuItemIds: ${[...new Set(
+  payload.boughtTogether.flatMap((r) => [r.a.id, r.b.id])
+    .concat(payload.missedAttach.flatMap((m) => [m.item.id, m.partner?.id].filter(Boolean)))
+    .concat([...payload.performance.anchors, ...payload.performance.hiddenGems, ...payload.performance.deadWeight].map((x) => x.id)),
+)].join(', ')}
 Max 6 actions. JSON only, no prose.`;
   const msg = await llmClient.messages.create({ model: AI_MODELS.smart, max_tokens: 900, messages: [{ role: 'user', content: prompt }] });
   const text = msg?.content?.[0]?.type === 'text' ? msg.content[0].text : '';

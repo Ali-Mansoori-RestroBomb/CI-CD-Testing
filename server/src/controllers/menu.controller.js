@@ -796,7 +796,8 @@ export async function applyMenuPairing(req, res, next) {
     if (!exists) {
       await Restaurant.updateOne({ _id: restaurantId }, { $push: { 'settings.upsell.customPairings': { triggerItemId, suggestItemId } } });
     }
-    await MenuIntelligenceReport.deleteOne({ restaurantId }).catch(() => {});
+    // Intentionally does NOT invalidate the intelligence report: the report payload
+    // doesn't depend on customPairings, so recomputing (a fresh Sonnet call) would be pure waste.
     res.json({ ok: true, pairing: { triggerItemId, suggestItemId } });
   } catch (err) {
     next(err);
