@@ -11,17 +11,24 @@ export async function riderLogin(req, res, next) {
     const phoneNorm = String(phone).trim().slice(0, 20);
     const filter = { phone: phoneNorm, isActive: true };
     if (restaurantIdBody) filter.restaurantId = restaurantIdBody;
-    const rider = await Rider.findOne(filter).lean();
-    if (!rider) {
+    // The same phone can belong to a rider at more than one restaurant. Consider
+    // every active match and authenticate against whichever one's password matches,
+    // so login never fails just because findOne returned a different-restaurant doc.
+    const riders = await Rider.find(filter).lean();
+    if (!riders.length) {
       return res.status(401).json({ error: 'Invalid phone or password' });
     }
-    if (!rider.passwordHash) {
+    const withPassword = riders.filter((r) => r.passwordHash);
+    if (!withPassword.length) {
       return res.status(401).json({
         error: 'Login not enabled. Ask your manager to set a password.',
       });
     }
-    const match = await comparePassword(password, rider.passwordHash);
-    if (!match) {
+    let rider = null;
+    for (const r of withPassword) {
+      if (await comparePassword(password, r.passwordHash)) { rider = r; break; }
+    }
+    if (!rider) {
       return res.status(401).json({ error: 'Invalid phone or password' });
     }
     const token = signToken({
