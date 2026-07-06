@@ -115,7 +115,8 @@ export default function SpotMapPage({ fullscreen = false }) {
   const [billRefetchKey, setBillRefetchKey] = useState(0); // increment to re-fetch bill in-place
   const [settling, setSettling] = useState(null);       // { table } — shows SettleSheet
   const [takeawayOrders, setTakeawayOrders] = useState([]); // unpaid counter/takeaway orders
-  const [settlingOrder, setSettlingOrder] = useState(null); // counter order — order-mode SettleSheet
+  const [deliveryOrders, setDeliveryOrders] = useState([]); // active delivery orders
+  const [settlingOrder, setSettlingOrder] = useState(null); // counter/delivery order — order-mode SettleSheet
   const [now, setNow] = useState(Date.now()); // ticks so the elapsed timers climb live
   const tableLimitMin = restaurant?.settings?.fastPos?.tableTimeLimitMinutes ?? 30;
   const prepBufferMin = restaurant?.settings?.fastPos?.prepBufferMinutes ?? 5;
@@ -176,11 +177,33 @@ export default function SpotMapPage({ fullscreen = false }) {
       .catch(() => {});
   }, [restaurantId]);
 
+  // Active delivery orders — surfaced on the spot map so they're visible here (not just
+  // the Orders page). Rider assignment still happens on the Orders page.
+  const fetchDelivery = useCallback(() => {
+    if (!restaurantId) return;
+    axios.get(`/restaurants/${restaurantId}/orders`, {
+      params: { scope: 'delivery', status: 'received,preparing,ready,out_for_delivery', limit: 50 },
+    })
+      .then(({ data }) => setDeliveryOrders(Array.isArray(data) ? data : (data.orders || [])))
+      .catch(() => {});
+  }, [restaurantId]);
+
   useEffect(() => {
     fetchTakeaway();
-    const id = setInterval(fetchTakeaway, 8000);
+    fetchDelivery();
+    const id = setInterval(() => { fetchTakeaway(); fetchDelivery(); }, 8000);
     return () => clearInterval(id);
-  }, [fetchTakeaway]);
+  }, [fetchTakeaway, fetchDelivery]);
+
+  // Live counter/delivery order updates — refresh the takeaway + delivery trays on
+  // new/updated orders instead of waiting for the 8s poll.
+  useEffect(() => {
+    if (!socket) return;
+    const onOrder = () => { fetchTakeaway(); fetchDelivery(); };
+    socket.on('order:new', onOrder);
+    socket.on('order:updated', onOrder);
+    return () => { socket.off('order:new', onOrder); socket.off('order:updated', onOrder); };
+  }, [socket, fetchTakeaway, fetchDelivery]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30000);
@@ -189,7 +212,7 @@ export default function SpotMapPage({ fullscreen = false }) {
 
   const settleTakeaway = (orderId, payment) =>
     axios.post(`/restaurants/${restaurantId}/orders/${orderId}/settle`, payment)
-      .then(() => { setSettlingOrder(null); fetchTakeaway(); refresh(); })
+      .then(() => { setSettlingOrder(null); fetchTakeaway(); fetchDelivery(); refresh(); })
       .catch((err) => window.alert(err.response?.data?.error || 'Settle failed'));
 
   // Fetch bill items whenever the RunningOrderSheet opens for an occupied spot
@@ -297,6 +320,44 @@ export default function SpotMapPage({ fullscreen = false }) {
       })}
     </div>
   );
+  // ── Delivery orders ──────────────────────────────────────────────────────
+  // Mirrors the takeaway tray (blue palette). Tapping opens the same order-mode
+  // SettleSheet; rider assignment stays on the Orders page.
+  const deliveryTilesGrid = (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+      {deliveryOrders.map((o) => {
+        const startedAt = o.createdAt ? new Date(o.createdAt).getTime() : null;
+        const overdue = startedAt ? isOverdue(startedAt, now, o.prepMinutes, tableLimitMin, prepBufferMin) : false;
+        const outForDelivery = o.status === 'out_for_delivery';
+        return (
+          <button
+            key={o._id}
+            onClick={() => setSettlingOrder(o)}
+            aria-label={`Delivery order ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
+            className={`relative flex flex-col items-start rounded-xl border bg-blue-50 p-3 text-left transition-colors hover:bg-blue-100 ${
+              overdue ? 'snake-border border-red-400' : 'border-blue-300'
+            }`}
+          >
+            {startedAt && (
+              <span
+                className={`pointer-events-none absolute bottom-1 right-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none shadow-sm ${
+                  overdue ? 'bg-red-600 text-white' : 'bg-white/90 text-gray-500 border border-gray-200'
+                }`}
+              >
+                {elapsedLabel(startedAt, now)}
+              </span>
+            )}
+            <span className="text-sm font-black text-blue-800">{o.tokenNumber ? `#${o.tokenNumber}` : o.orderNumber}</span>
+            <span className="w-full truncate text-xs text-slate-600">{o.customerName || o.delivery?.phone || 'Delivery'}</span>
+            {o.delivery?.address && <span className="w-full truncate text-[11px] text-slate-400">{o.delivery.address}</span>}
+            <span className="mt-1 text-sm font-bold text-slate-800">₹{Number(o.total ?? 0).toFixed(0)}</span>
+            {outForDelivery && <span className="mt-0.5 rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">Out for delivery</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   const takeawaySettleSheet = settlingOrder ? (
     <SettleSheet
       mode="order"
@@ -362,6 +423,12 @@ export default function SpotMapPage({ fullscreen = false }) {
             <div className="min-h-0 flex-1 overflow-y-auto rounded-xl bg-slate-50 p-3">
               <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>
               {takeawayTilesGrid}
+              {deliveryOrders.length > 0 && (
+                <div className="mt-3">
+                  <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-blue-600">Delivery · {deliveryOrders.length}</p>
+                  {deliveryTilesGrid}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -440,6 +507,12 @@ export default function SpotMapPage({ fullscreen = false }) {
           <div className="mb-3">
             <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>
             {takeawayTilesGrid}
+          </div>
+        )}
+        {deliveryOrders.length > 0 && (
+          <div className="mb-3">
+            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-blue-600">Delivery · {deliveryOrders.length}</p>
+            {deliveryTilesGrid}
           </div>
         )}
         {loading ? (

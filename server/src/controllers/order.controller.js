@@ -1803,8 +1803,8 @@ export async function listOrders(req, res, next) {
         return res.json({ orders, total, ...cafeMakeNext });
       }
     }
-    // Takeaway tiles show a prep-aware timer — attach each order's prep estimate.
-    if (scope === 'counter' && orders.length) {
+    // Takeaway + delivery tiles show a prep-aware timer — attach each order's prep estimate.
+    if ((scope === 'counter' || scope === 'delivery') && orders.length) {
       const ids = [...new Set(orders.flatMap((o) => (o.items || []).map((it) => it.menuItemId)).filter(Boolean).map(String))];
       const prep = await MenuItem.find({ restaurantId, _id: { $in: ids } }).select('_id prepTime').lean();
       const prepMap = new Map(prep.map((m) => [String(m._id), Number(m.prepTime) || 10]));
