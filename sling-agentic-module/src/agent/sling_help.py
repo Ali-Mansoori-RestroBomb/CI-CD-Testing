@@ -13,6 +13,7 @@ _HELP = [
 
 
 def product_help(query: str) -> str:
+    """Answer a how-do-I-use-the-app question (combos, offers, delivery, WhatsApp e-bill, inventory, GST, tables) from a curated keyword lookup."""
     q = (query or "").lower()
     best, best_score = None, 0
     for keywords, answer in _HELP:

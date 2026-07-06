@@ -1,0 +1,81 @@
+import json
+from typing import Any, AsyncGenerator
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
+from langchain_core.tools import tool as langchain_tool
+from sse_starlette.event import ServerSentEvent
+
+from src.orchestrator.ask import sse_event
+from src.agent.ask_graph import ALL_LC_TOOLS, WRITE_TOOL_NAMES
+from src.agent.tools.result_budget import truncate_tool_result
+from src.agent.sling_config import get_assistant_config
+from src.agent.sling_persona import build_sling_system_prompt
+from src.agent.sling_help import product_help
+from src.agent.sling_llm import build_ask_llm, emit_llm_cost
+from src.agent.memory import get_user_memory_context
+from src.config.settings import settings
+
+product_help_tool = langchain_tool(product_help)
+SLING_TOOLS = ALL_LC_TOOLS + [product_help_tool]
+MAX_ITERS = 6
+
+async def run_sling_agent(
+    *, restaurant_id: str, question: str, restaurant_name: str = "Restaurant",
+    segment: str = "restro", session_id: str = "default",
+    conversation_history: list[dict] | None = None, store=None,
+) -> AsyncGenerator[ServerSentEvent, None]:
+    yield sse_event("status", {"type": "thinking", "message": "Soch raha hoon..."})
+
+    cfg = await get_assistant_config(restaurant_id)
+    memory_context = ""
+    if store is not None:
+        try:
+            memory_context = await get_user_memory_context(store, restaurant_id)
+        except Exception:
+            memory_context = ""
+    system_prompt = build_sling_system_prompt(
+        name=cfg["name"], gender=cfg["gender"], restaurant_name=restaurant_name,
+        segment=segment, restaurant_id=restaurant_id, memory_context=memory_context)
+
+    model = build_ask_llm(settings.smart_model).bind_tools(SLING_TOOLS)
+    messages: list[Any] = [SystemMessage(content=system_prompt)]
+    for turn in (conversation_history or [])[-6:]:
+        role = turn.get("role")
+        messages.append(AIMessage(content=turn.get("content", "")) if role == "assistant"
+                        else HumanMessage(content=turn.get("content", "")))
+    messages.append(HumanMessage(content=question))
+
+    tools_used: list[str] = []
+    pending: list[dict] = []
+
+    for iteration in range(MAX_ITERS):
+        response = await model.ainvoke(messages)
+        await emit_llm_cost(restaurant_id, session_id, settings.smart_model, response)
+        tool_calls = getattr(response, "tool_calls", None) or []
+
+        if tool_calls:
+            messages.append(response)
+            for tc in tool_calls:
+                name, args, cid = tc["name"], dict(tc.get("args") or {}), tc["id"]
+                args["restaurant_id"] = restaurant_id  # force-inject: tenant safety
+                tools_used.append(name)
+                if name in WRITE_TOOL_NAMES:
+                    action_id = f"act_{session_id}_{iteration}_{name}"
+                    pending.append({"id": action_id, "tool": name, "params": args})
+                    yield sse_event("action", {"type": "confirm", "id": action_id, "label": name, "tool": name, "params": args})
+                    messages.append(ToolMessage(content=json.dumps({"status": "pending_owner_confirmation", "action_id": action_id}), tool_call_id=cid))
+                    continue
+                yield sse_event("status", {"type": "tool", "tool": name, "message": f"Checking {name}..."})
+                fn = next((t for t in SLING_TOOLS if t.name == name), None)
+                result = await fn.ainvoke(args) if fn else {"error": "unknown_tool"}
+                yield sse_event("status", {"type": "tool_result", "tool": name})
+                messages.append(ToolMessage(content=truncate_tool_result(str(result)), tool_call_id=cid))
+            continue
+
+        text = response.content if isinstance(response.content, str) else str(response.content)
+        for i in range(0, len(text), 20):
+            yield sse_event("token", {"text": text[i:i + 20]})
+        yield sse_event("done", {"tools_used": tools_used, "pending_actions": [p["id"] for p in pending], "follow_ups": []})
+        return
+
+    yield sse_event("error", {"code": "iteration_limit", "message": "That took too many steps — try asking more specifically.", "recovery": "Rephrase or narrow the question.", "fatal": True})
+    yield sse_event("done", {"tools_used": tools_used, "pending_actions": [p["id"] for p in pending], "follow_ups": []})

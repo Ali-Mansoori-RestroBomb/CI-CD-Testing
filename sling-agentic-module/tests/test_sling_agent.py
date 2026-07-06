@@ -1,0 +1,58 @@
+import asyncio
+from unittest.mock import patch, AsyncMock, MagicMock
+from src.agent.sling_agent import run_sling_agent
+
+def _fake_model(responses):
+    m = MagicMock()
+    m.bind_tools.return_value = m
+    m.ainvoke = AsyncMock(side_effect=responses)
+    return m
+
+def _final(text):
+    return MagicMock(tool_calls=[], content=text, usage_metadata={"input_tokens": 10, "output_tokens": 5})
+
+def _tool_call(name, args, cid="t1"):
+    return MagicMock(tool_calls=[{"name": name, "args": args, "id": cid}], content="",
+                     usage_metadata={"input_tokens": 10, "output_tokens": 5})
+
+async def _collect(gen):
+    return [e async for e in gen]
+
+def test_off_taxonomy_question_gets_a_real_answer_not_canned():
+    # A general/Hindi question with no tool call → the model's direct answer streams as tokens + done.
+    model = _fake_model([_final("Bilkul! Aapko pehle apne top items dekhne chahiye.")])
+    async def go():
+        with patch("src.agent.sling_agent.build_ask_llm", return_value=model), \
+             patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name": "Sling", "gender": "female"})):
+            return await _collect(run_sling_agent(restaurant_id="r1", question="mujhe kya karna chahiye?", session_id="s1"))
+    events = asyncio.run(go())
+    kinds = [e.event for e in events]
+    assert "token" in kinds and kinds[-1] == "done"
+    joined = "".join(__import__("json").loads(e.data)["text"] for e in events if e.event == "token")
+    assert "Bilkul" in joined  # the model's own answer, not a hardcoded string
+
+def test_read_tool_call_then_answer():
+    model = _fake_model([_tool_call("tool_query_top_items", {"restaurant_id": "WRONG"}), _final("Your top item is Cold Coffee.")])
+    ran = {}
+    async def fake_tool(args):
+        ran["args"] = args
+        return {"items": [{"name": "Cold Coffee"}]}
+    fake_tool_obj = MagicMock(name="tool_query_top_items"); fake_tool_obj.name = "tool_query_top_items"; fake_tool_obj.ainvoke = AsyncMock(side_effect=fake_tool)
+    async def go():
+        with patch("src.agent.sling_agent.build_ask_llm", return_value=model), \
+             patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name": "Sling", "gender": "female"})), \
+             patch("src.agent.sling_agent.SLING_TOOLS", [fake_tool_obj]):
+            await _collect(run_sling_agent(restaurant_id="r1-correct", question="top item?", session_id="s1"))
+    asyncio.run(go())
+    assert ran["args"]["restaurant_id"] == "r1-correct"  # force-injected, LLM's "WRONG" overridden
+
+def test_write_tool_emits_confirm_action_and_does_not_execute():
+    model = _fake_model([_tool_call("tool_update_item_price", {"restaurant_id": "r1", "item_id": "i1", "new_price": 99}), _final("Ready when you are.")])
+    async def go():
+        with patch("src.agent.sling_agent.build_ask_llm", return_value=model), \
+             patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name": "Sling", "gender": "female"})):
+            return await _collect(run_sling_agent(restaurant_id="r1", question="set price 99", session_id="s1"))
+    events = asyncio.run(go())
+    actions = [e for e in events if e.event == "action"]
+    assert len(actions) == 1
+    import json; assert json.loads(actions[0].data)["tool"] == "tool_update_item_price"
