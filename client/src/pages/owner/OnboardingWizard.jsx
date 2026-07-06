@@ -244,7 +244,7 @@ export default function OnboardingWizard() {
       .then((blob) => {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `tableos-qr-${restaurant?.name || 'tables'}.pdf`;
+        a.download = `restrobomb-qr-${restaurant?.name || 'tables'}.pdf`;
         a.click();
         URL.revokeObjectURL(a.href);
       })
