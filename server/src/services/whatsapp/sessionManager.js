@@ -3,16 +3,41 @@ import { EventEmitter } from 'node:events';
 import { makeWASocket, DisconnectReason, fetchLatestBaileysVersion } from '@whiskeysockets/baileys';
 import WhatsappInstance from '../../models/WhatsappInstance.js';
 import { useMongoAuthState, clearMongoAuthState } from './mongoAuthState.js';
+import { OWNER_TOKEN, HEARTBEAT_MS, acquireInstanceLease, renewLeases, releaseInstanceLease } from './instanceLock.js';
 
-class SessionManager extends EventEmitter {
+export class SessionManager extends EventEmitter {
   constructor() {
     super();
     this.sockets = new Map();
     this.lastQr = new Map(); // instanceKey -> latest unscanned QR string
     this.socketFactory = null; // injected in tests; null => real Baileys
+    this.ownerToken = OWNER_TOKEN; // overridable in tests to simulate a 2nd process
+    this._heartbeat = null;
   }
 
-  configure({ socketFactory }) { this.socketFactory = socketFactory; }
+  configure({ socketFactory, ownerToken } = {}) {
+    if (socketFactory !== undefined) this.socketFactory = socketFactory;
+    if (ownerToken !== undefined) this.ownerToken = ownerToken;
+  }
+
+  _startHeartbeat() {
+    if (this._heartbeat) return;
+    this._heartbeat = setInterval(() => {
+      renewLeases([...this.sockets.keys()], this.ownerToken).catch(() => {});
+    }, HEARTBEAT_MS);
+    // Don't keep the event loop alive just for the heartbeat.
+    this._heartbeat.unref?.();
+  }
+
+  stopHeartbeat() {
+    if (this._heartbeat) { clearInterval(this._heartbeat); this._heartbeat = null; }
+  }
+
+  /** Best-effort: release every lease this process holds (call on shutdown). */
+  async releaseAllLeases() {
+    this.stopHeartbeat();
+    await Promise.all([...this.sockets.keys()].map((k) => releaseInstanceLease(k, this.ownerToken).catch(() => {})));
+  }
 
   getQr(instanceKey) { return this.lastQr.get(instanceKey) || null; }
 
@@ -29,6 +54,14 @@ class SessionManager extends EventEmitter {
   }
 
   async link(instanceKey) {
+    // Single-instance guard: never open a second socket for a number another
+    // process already holds — that triggers WhatsApp's "conflict/replaced" loop.
+    const owned = await acquireInstanceLease(instanceKey, this.ownerToken);
+    if (!owned) {
+      console.warn(`[whatsapp] instance ${instanceKey} is held by another process — skipping connect on this one`);
+      return;
+    }
+    this._startHeartbeat();
     const { state, saveCreds } = await useMongoAuthState(instanceKey);
     const factory = this.socketFactory || (async (opts) => {
       let version;
@@ -60,9 +93,11 @@ class SessionManager extends EventEmitter {
           if (code === DisconnectReason.loggedOut || code === 401) {
             await this._setStatus(instanceKey, 'logged_out');
             this.sockets.delete(instanceKey);
+            await releaseInstanceLease(instanceKey, this.ownerToken);
           } else if (code === 403) {
             await this._setStatus(instanceKey, 'banned');
             this.sockets.delete(instanceKey);
+            await releaseInstanceLease(instanceKey, this.ownerToken);
           } else {
             // transient — reconnect with jittered backoff
             this.sockets.delete(instanceKey);
@@ -100,6 +135,7 @@ class SessionManager extends EventEmitter {
     try { await sock?.logout?.(); } catch { /* ignore */ }
     this.sockets.delete(instanceKey);
     await clearMongoAuthState(instanceKey);
+    await releaseInstanceLease(instanceKey, this.ownerToken);
     await WhatsappInstance.updateOne({ instanceKey }, { $set: { status: 'logged_out' } });
   }
 }

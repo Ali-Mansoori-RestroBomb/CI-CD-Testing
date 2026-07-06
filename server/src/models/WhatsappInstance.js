@@ -15,6 +15,9 @@ const schema = new mongoose.Schema({
   },
   healthScore: { type: Number, default: 100 },
   lastError: { type: String, default: '' },
+  // Single-instance connection lease: the process currently holding the live socket.
+  ownerToken: { type: String, default: null },
+  ownerHeartbeatAt: { type: Date, default: null },
 }, { timestamps: true });
 
 export default mongoose.models.WhatsappInstance || mongoose.model('WhatsappInstance', schema);

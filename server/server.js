@@ -11,6 +11,7 @@ import mongoose from 'mongoose';
 import { Server } from 'socket.io';
 import connectDB from './src/config/db.js';
 import { bootWhatsapp } from './src/services/whatsapp/boot.js';
+import { sessionManager } from './src/services/whatsapp/sessionManager.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
@@ -107,3 +108,18 @@ connectDB().then(() => {
     console.log(`Server running on port ${PORT}`);
   });
 });
+
+// On shutdown, release WhatsApp connection leases so a redeploy takes over the
+// sessions immediately instead of waiting out the lease TTL. Best-effort with a
+// hard-exit fallback so we never hang the process.
+let shuttingDown = false;
+function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  setTimeout(() => process.exit(0), 3000).unref?.();
+  sessionManager.releaseAllLeases()
+    .catch(() => {})
+    .finally(() => process.exit(0));
+}
+process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.once('SIGINT', () => gracefulShutdown('SIGINT'));
