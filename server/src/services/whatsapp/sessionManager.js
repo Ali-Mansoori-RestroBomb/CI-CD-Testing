@@ -62,6 +62,13 @@ export class SessionManager extends EventEmitter {
       return;
     }
     this._startHeartbeat();
+    // Replace any existing socket for this key: detach its listeners and end it so a
+    // stale socket's late events can't corrupt the new session's status/lease.
+    const prevSock = this.sockets.get(instanceKey);
+    if (prevSock) {
+      try { prevSock.ev?.removeAllListeners?.(); prevSock.end?.(); } catch { /* ignore */ }
+      this.sockets.delete(instanceKey);
+    }
     const { state, saveCreds } = await useMongoAuthState(instanceKey);
     const factory = this.socketFactory || (async (opts) => {
       let version;
@@ -78,6 +85,8 @@ export class SessionManager extends EventEmitter {
 
     sock.ev.on('creds.update', () => { saveCreds().catch(() => {}); });
     sock.ev.on('connection.update', async (u) => {
+      // Ignore events from a socket that's already been replaced for this key.
+      if (this.sockets.get(instanceKey) !== sock) return;
       try {
         if (u.qr) {
           this.lastQr.set(instanceKey, u.qr);
