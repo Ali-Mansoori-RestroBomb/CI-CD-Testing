@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import BrandLogo from '../../components/ui/BrandLogo.jsx';
 import { useNavigate, Link } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
@@ -55,8 +56,8 @@ export default function OwnerRegister() {
     <PageLayout>
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <h1 className="text-2xl font-semibold text-gray-900">RestroBomb</h1>
-          <p className="mt-1 text-sm text-gray-500">Create your restaurant account</p>
+          <div className="flex justify-center"><BrandLogo size={46} showWordmark /></div>
+          <p className="mt-2 text-sm text-gray-500">Create your restaurant account</p>
         </div>
         <Card>
           <h2 className="mb-4 text-xl font-semibold text-gray-900">Register</h2>

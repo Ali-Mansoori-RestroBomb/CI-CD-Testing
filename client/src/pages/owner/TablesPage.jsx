@@ -329,7 +329,7 @@ export default function TablesPage() {
         const blob = new Blob([data], { type: 'application/pdf' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = 'tableos-all-tables-qr.pdf';
+        link.download = 'restrobomb-all-tables-qr.pdf';
         link.click();
         URL.revokeObjectURL(link.href);
       })

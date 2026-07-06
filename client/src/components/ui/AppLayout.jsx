@@ -1,4 +1,5 @@
 import { useState, useCallback, Suspense } from 'react';
+import BrandLogo from './BrandLogo.jsx';
 import { Outlet, useNavigate, NavLink } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import OfflineBanner from '../owner/OfflineBanner.jsx';
@@ -332,7 +333,8 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   /** Mobile drawer always uses the full (non-collapsed) layout */
   const mobileSidebarContent = (
     <>
-      <div className="flex h-16 items-center border-b border-gray-100 px-4">
+      <div className="flex h-16 items-center gap-2 border-b border-gray-100 px-4">
+        <BrandLogo size={26} className="shrink-0" />
         <span className="flex-1 text-lg font-bold text-gray-900 truncate">{brandName}</span>
         {headerRight && <div className="ml-2 shrink-0">{headerRight}</div>}
       </div>
@@ -406,7 +408,8 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   const desktopSidebarContent = (
     <>
       {/* Header row: brand + notification bell + collapse toggle */}
-      <div className={`flex h-16 items-center border-b border-gray-100 ${sidebarCollapsed ? 'flex-col justify-center gap-1 px-2 py-2' : 'px-4'}`}>
+      <div className={`flex h-16 items-center border-b border-gray-100 ${sidebarCollapsed ? 'flex-col justify-center gap-1 px-2 py-2' : 'gap-2 px-4'}`}>
+        <BrandLogo size={sidebarCollapsed ? 30 : 26} className="shrink-0" />
         {!sidebarCollapsed && (
           <span className="flex-1 text-lg font-bold text-gray-900 truncate">{brandName}</span>
         )}

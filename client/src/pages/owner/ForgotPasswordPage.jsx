@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import BrandLogo from '../../components/ui/BrandLogo.jsx';
 import { useNavigate, Link } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import PageLayout from '../../components/ui/PageLayout.jsx';
@@ -76,8 +77,8 @@ export default function ForgotPasswordPage() {
     <PageLayout>
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <h1 className="text-2xl font-bold text-gray-900">RestroBomb</h1>
-          <p className="mt-1 text-sm text-gray-500">Restaurant owner – reset password</p>
+          <div className="flex justify-center"><BrandLogo size={46} showWordmark /></div>
+          <p className="mt-2 text-sm text-gray-500">Restaurant owner – reset password</p>
         </div>
         <Card className="!rounded-2xl shadow-lg">
           {step === 1 ? (
