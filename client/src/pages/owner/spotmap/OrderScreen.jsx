@@ -160,6 +160,12 @@ export default function OrderScreen({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [isTakeaway, setIsTakeaway] = useState(fastOrderMode === 'takeaway');
+  const [isDelivery, setIsDelivery] = useState(false);
+  const [delivery, setDelivery] = useState({ address: '', landmark: '', pinCode: '', phone: '' });
+  const [deliveryFee, setDeliveryFee] = useState('');
+  const [deliveryEta, setDeliveryEta] = useState(null);
+  const [deliveryNote, setDeliveryNote] = useState('');
+  const [checkingDelivery, setCheckingDelivery] = useState(false);
   const [placing, setPlacing] = useState(false);
   // Counter-only: skip KOT on this punch
   const [skipKot, setSkipKot] = useState(false);
@@ -191,6 +197,7 @@ export default function OrderScreen({
 
   /* ── derived ───────────────────────────────────────────── */
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
+  const deliveryAvailable = (restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen') && hasPlanFeature(restaurant, 'delivery');
 
   /** True when the restaurant plan includes the upsell feature. */
   const upsellEnabled = hasPlanFeature(restaurant, 'upsell');
@@ -557,7 +564,7 @@ export default function OrderScreen({
   // Net total shown in the cart footer = gross minus the selected offer's discount.
   // (The gross `total` is still passed to SettleSheet, which re-applies the offer itself.)
   const offerDiscount = selectedOfferRow?.discountPreview || 0;
-  const netTotal = Math.max(0, total - offerDiscount);
+  const netTotal = Math.max(0, total - offerDiscount) + (isDelivery ? (Number(deliveryFee) || 0) : 0);
 
   function addPresetCharge(p) {
     const amount =
@@ -601,6 +608,11 @@ export default function OrderScreen({
         return;
       }
     }
+    if (isDelivery && !internal) {
+      if (!delivery.address.trim()) { alert('Enter a delivery address'); return; }
+      if (!/^\d{6}$/.test(delivery.pinCode.trim())) { alert('Enter a valid 6-digit pincode'); return; }
+      if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { alert('Enter a valid 10-digit phone'); return; }
+    }
     setPlacing(true);
     try {
       const payload = {
@@ -625,7 +637,22 @@ export default function OrderScreen({
       // A Takeaway order is never tied to a spot — even if a spot was tapped, the
       // "Takeaway" toggle routes it to counter/takeaway (else it saves as dine-in
       // and shows under Dine-in in the Orders page).
-      if (target.tableId && !isTakeaway) {
+      if (isDelivery && !internal) {
+        // Delivery: standalone order (never tied to a spot), carries the delivery block.
+        payload.orderType = 'delivery';
+        payload.delivery = {
+          address: delivery.address.trim(),
+          landmark: delivery.landmark.trim() || undefined,
+          pinCode: delivery.pinCode.trim(),
+          phone: delivery.phone.trim() || undefined,
+        };
+        const fee = Number(deliveryFee);
+        if (Number.isFinite(fee) && fee >= 0) payload.deliveryCharge = fee;
+        if (skipKot) payload.skipKot = true;
+        if (paymentFields.paymentMethod) payload.paymentMethod = paymentFields.paymentMethod;
+        if (paymentFields.paymentSplits) payload.paymentSplits = paymentFields.paymentSplits;
+        if (manualDiscount) payload.manualDiscount = manualDiscount;
+      } else if (target.tableId && !isTakeaway) {
         payload.tableId = target.tableId;
       } else {
         payload.orderType = 'counter';
@@ -665,6 +692,9 @@ export default function OrderScreen({
       setCustomerPhone('');
       setSelectedOfferId(null);
       setShowSettleSheet(false);
+      setIsDelivery(false);
+      setDelivery({ address: '', landmark: '', pinCode: '', phone: '' });
+      setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
       onPunched?.(data);
     } catch (e) {
       alert(e?.response?.data?.error || 'Failed to punch order');
@@ -693,6 +723,23 @@ export default function OrderScreen({
     onHold?.(cart);
   }
 
+  async function checkDeliveryFee() {
+    const pin = delivery.pinCode.trim();
+    if (!/^\d{6}$/.test(pin)) return;
+    setCheckingDelivery(true);
+    setDeliveryNote('');
+    try {
+      const { data } = await axios.post(`/public/restaurants/${restaurantId}/check-delivery`, { pinCode: pin });
+      setDeliveryFee(String(data.totalDeliveryFee ?? 0));
+      setDeliveryEta(data.estimatedMinutes ?? null);
+      if (data.deliverable === false) setDeliveryNote(data.message || 'Outside delivery area — set a manual fee.');
+    } catch {
+      setDeliveryNote('Could not fetch fee — enter a manual delivery fee.');
+    } finally {
+      setCheckingDelivery(false);
+    }
+  }
+
   // Sync the ref every render so the stable keydown handler always reads the
   // latest closures. add()/punch() close over fresh cart/customerName/etc. on
   // every render; by writing them here (after definition) the effect registered
@@ -701,7 +748,67 @@ export default function OrderScreen({
   handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q };
 
   /* ── render ────────────────────────────────────────────── */
-  const showToggle = fastOrderMode === 'both';
+  const showToggle = fastOrderMode === 'both' || deliveryAvailable;
+
+  const pillCls = (on) =>
+    `flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
+      on ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
+    }`;
+
+  // Shared 2/3-way mode segmented control (Dine-in · Takeaway · Delivery),
+  // rendered in both the desktop sidebar footer and the mobile cart sheet.
+  const modeToggle = (
+    <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
+      {(fastOrderMode === 'both' || fastOrderMode === 'dine_in') && (
+        <button onClick={() => { setIsDelivery(false); setIsTakeaway(false); }}
+          className={pillCls(!isDelivery && !isTakeaway)} aria-pressed={!isDelivery && !isTakeaway}>
+          Dine-in
+        </button>
+      )}
+      {(fastOrderMode === 'both' || fastOrderMode === 'takeaway') && (
+        <button onClick={() => { setIsDelivery(false); setIsTakeaway(true); }}
+          className={pillCls(!isDelivery && isTakeaway)} aria-pressed={!isDelivery && isTakeaway}>
+          Takeaway
+        </button>
+      )}
+      {deliveryAvailable && (
+        <button onClick={() => { setIsDelivery(true); setIsTakeaway(false); }}
+          className={pillCls(isDelivery)} aria-pressed={isDelivery}>
+          Delivery
+        </button>
+      )}
+    </div>
+  );
+
+  // Compact delivery form (address/landmark/pincode/phone + advisory, overridable fee).
+  const deliveryForm = (
+    <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/50 p-2.5 mb-2.5">
+      <input type="text" placeholder="Delivery address" value={delivery.address}
+        onChange={(e) => setDelivery((d) => ({ ...d, address: e.target.value }))}
+        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+      <input type="text" placeholder="Landmark (optional)" value={delivery.landmark}
+        onChange={(e) => setDelivery((d) => ({ ...d, landmark: e.target.value }))}
+        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+      <div className="flex gap-2">
+        <input type="tel" inputMode="numeric" placeholder="Pincode" value={delivery.pinCode}
+          onChange={(e) => setDelivery((d) => ({ ...d, pinCode: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+          onBlur={checkDeliveryFee}
+          className="w-28 rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+        <input type="tel" inputMode="tel" placeholder="Phone" value={delivery.phone}
+          onChange={(e) => setDelivery((d) => ({ ...d, phone: e.target.value }))}
+          className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-[13px] font-medium text-slate-600">Delivery fee ₹</span>
+        <input type="number" min="0" placeholder="0" value={deliveryFee}
+          onChange={(e) => setDeliveryFee(e.target.value)}
+          className="w-24 rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+        {checkingDelivery && <span className="text-xs text-slate-400">checking…</span>}
+        {deliveryEta != null && <span className="text-xs text-slate-500">~{deliveryEta} min</span>}
+      </div>
+      {deliveryNote && <p className="text-xs text-amber-600">{deliveryNote}</p>}
+    </div>
+  );
 
   return (
     <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
@@ -1424,28 +1531,8 @@ export default function OrderScreen({
           {/* Footer: toggle + total + action buttons */}
           <div className="px-3.5 pb-3 pt-2 border-t border-slate-100 shrink-0 mt-2">
             {/* Dine-in / Takeaway toggle */}
-            {showToggle && (
-              <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
-                <button
-                  onClick={() => setIsTakeaway(false)}
-                  className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
-                    !isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
-                  }`}
-                  aria-pressed={!isTakeaway}
-                >
-                  Dine-in
-                </button>
-                <button
-                  onClick={() => setIsTakeaway(true)}
-                  className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
-                    isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
-                  }`}
-                  aria-pressed={isTakeaway}
-                >
-                  Takeaway
-                </button>
-              </div>
-            )}
+            {showToggle && modeToggle}
+            {isDelivery && deliveryForm}
 
             {/* Total */}
             <div className="flex justify-between items-baseline mb-2.5">
@@ -1723,28 +1810,8 @@ export default function OrderScreen({
 
             {/* Sheet footer: total + Dine-in/Takeaway + action buttons */}
             <div className="px-3.5 pb-5 pt-2 border-t border-slate-100 shrink-0">
-              {showToggle && (
-                <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
-                  <button
-                    onClick={() => setIsTakeaway(false)}
-                    className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
-                      !isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
-                    }`}
-                    aria-pressed={!isTakeaway}
-                  >
-                    Dine-in
-                  </button>
-                  <button
-                    onClick={() => setIsTakeaway(true)}
-                    className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
-                      isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
-                    }`}
-                    aria-pressed={isTakeaway}
-                  >
-                    Takeaway
-                  </button>
-                </div>
-              )}
+              {showToggle && modeToggle}
+              {isDelivery && deliveryForm}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
                 <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
