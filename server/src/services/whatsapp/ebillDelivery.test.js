@@ -1,9 +1,13 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert';
-import { sendEbillWhatsApp, __setGatewaySend } from './ebillDelivery.js';
+import { sendEbillWhatsApp, __setGatewaySend, __setSafeModeCheck } from './ebillDelivery.js';
 
 let calls;
-beforeEach(() => { calls = []; __setGatewaySend(async (a) => { calls.push(a); return { status: 'sent' }; }); });
+beforeEach(() => {
+  calls = [];
+  __setGatewaySend(async (a) => { calls.push(a); return { status: 'sent' }; });
+  __setSafeModeCheck(async () => false); // default: warmed number → PDF
+});
 const restaurant = { _id: 'r1', name: 'Cafe X', settings: { whatsapp: { ebillEnabled: true } } };
 
 test('sends the PDF as a document from the restaurant instance', async () => {
@@ -13,6 +17,14 @@ test('sends the PDF as a document from the restaurant instance', async () => {
   assert.equal(calls[0].kind, 'document');
   assert.equal(calls[0].payload.buffer, buf);
   assert.match(calls[0].payload.caption, /INV-1/);
+});
+
+test('safe mode sends a TEXT bill (with total) instead of the PDF document', async () => {
+  __setSafeModeCheck(async () => true);
+  await sendEbillWhatsApp({ restaurant, customerPhone: '9876543210', pdfBuffer: Buffer.from('%PDF'), invoiceNumber: 'INV-2', total: 450 });
+  assert.equal(calls[0].kind, 'text');
+  assert.match(calls[0].payload.text, /INV-2/);
+  assert.match(calls[0].payload.text, /₹450/);
 });
 
 test('skips when ebill disabled', async () => {

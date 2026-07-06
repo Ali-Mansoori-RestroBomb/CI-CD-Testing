@@ -1245,6 +1245,7 @@ export async function markBillDone(req, res, next) {
         customerPhone: sessionDoc.customerPhone,
         pdfBuffer: invoiceResult.buffer,
         invoiceNumber: invoiceResult.invoiceNumber,
+        total: grandTotal,
       }).catch((e) => console.error('[markBillDone] e-bill whatsapp failed:', e.message));
     }
 

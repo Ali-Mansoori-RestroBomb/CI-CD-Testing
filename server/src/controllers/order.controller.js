@@ -1345,7 +1345,7 @@ export async function createManualOrder(req, res, next) {
         const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
         // Customer handed over their number at the counter and asked for the e-bill → record consent.
         await setConsent(restaurantId, order.customerPhone, 'in', 'fast_pos');
-        sendEbillWhatsApp({ restaurant, customerPhone: order.customerPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber })
+        sendEbillWhatsApp({ restaurant, customerPhone: order.customerPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber, total: order.total })
           .catch((e) => console.error('[createManualOrder] e-bill whatsapp failed:', e.message));
       } catch (e) {
         console.error('[createManualOrder] e-bill build failed (order already placed):', e.message);
@@ -3030,7 +3030,7 @@ export async function settleCounterOrder(req, res, next) {
         if (!order.customerPhone) order.customerPhone = ebillPhone; // in-memory, for the PDF header
         const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
         await setConsent(restaurantId, ebillPhone, 'in', 'orders_settle');
-        sendEbillWhatsApp({ restaurant, customerPhone: ebillPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber })
+        sendEbillWhatsApp({ restaurant, customerPhone: ebillPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber, total: order.total })
           .catch((e) => console.error('[settleCounterOrder] e-bill whatsapp failed:', e.message));
       } catch (e) {
         console.error('[settleCounterOrder] e-bill build failed (order already settled):', e.message);
