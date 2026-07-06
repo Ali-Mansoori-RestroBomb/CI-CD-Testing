@@ -116,6 +116,8 @@ export default function SpotMapPage({ fullscreen = false }) {
   const [settling, setSettling] = useState(null);       // { table } — shows SettleSheet
   const [takeawayOrders, setTakeawayOrders] = useState([]); // unpaid counter/takeaway orders
   const [deliveryOrders, setDeliveryOrders] = useState([]); // active delivery orders
+  const [riders, setRiders] = useState([]); // active riders (for spot-map assignment)
+  const [assigningOrder, setAssigningOrder] = useState(null); // delivery order — rider-picker sheet
   const [settlingOrder, setSettlingOrder] = useState(null); // counter/delivery order — order-mode SettleSheet
   const [now, setNow] = useState(Date.now()); // ticks so the elapsed timers climb live
   const tableLimitMin = restaurant?.settings?.fastPos?.tableTimeLimitMinutes ?? 30;
@@ -188,12 +190,28 @@ export default function SpotMapPage({ fullscreen = false }) {
       .catch(() => {});
   }, [restaurantId]);
 
+  // Active riders — for assigning a delivery directly from the spot map.
+  const fetchRiders = useCallback(() => {
+    if (!restaurantId) return;
+    axios.get(`/restaurants/${restaurantId}/riders`, { params: { active: true } })
+      .then(({ data }) => setRiders(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  }, [restaurantId]);
+
+  const assignRiderToOrder = (orderId, riderId) => {
+    if (!riderId) return;
+    axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/assign-rider`, { riderId })
+      .then(() => { setAssigningOrder(null); fetchDelivery(); })
+      .catch((err) => window.alert(err.response?.data?.error || 'Failed to assign rider'));
+  };
+
   useEffect(() => {
     fetchTakeaway();
     fetchDelivery();
+    fetchRiders();
     const id = setInterval(() => { fetchTakeaway(); fetchDelivery(); }, 8000);
     return () => clearInterval(id);
-  }, [fetchTakeaway, fetchDelivery]);
+  }, [fetchTakeaway, fetchDelivery, fetchRiders]);
 
   // Live counter/delivery order updates — refresh the takeaway + delivery trays on
   // new/updated orders instead of waiting for the 8s poll.
@@ -328,13 +346,15 @@ export default function SpotMapPage({ fullscreen = false }) {
       {deliveryOrders.map((o) => {
         const startedAt = o.createdAt ? new Date(o.createdAt).getTime() : null;
         const overdue = startedAt ? isOverdue(startedAt, now, o.prepMinutes, tableLimitMin, prepBufferMin) : false;
-        const outForDelivery = o.status === 'out_for_delivery';
+        const riderName = o.delivery?.riderName;
         return (
-          <button
+          <div
             key={o._id}
+            role="button"
+            tabIndex={0}
             onClick={() => setSettlingOrder(o)}
-            aria-label={`Delivery order ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
-            className={`relative flex flex-col items-start rounded-xl border bg-blue-50 p-3 text-left transition-colors hover:bg-blue-100 ${
+            aria-label={`Delivery order ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber} — tap to settle`}
+            className={`relative flex cursor-pointer flex-col items-start rounded-xl border bg-blue-50 p-3 text-left transition-colors hover:bg-blue-100 ${
               overdue ? 'snake-border border-red-400' : 'border-blue-300'
             }`}
           >
@@ -351,8 +371,25 @@ export default function SpotMapPage({ fullscreen = false }) {
             <span className="w-full truncate text-xs text-slate-600">{o.customerName || o.delivery?.phone || 'Delivery'}</span>
             {o.delivery?.address && <span className="w-full truncate text-[11px] text-slate-400">{o.delivery.address}</span>}
             <span className="mt-1 text-sm font-bold text-slate-800">₹{Number(o.total ?? 0).toFixed(0)}</span>
-            {outForDelivery && <span className="mt-0.5 rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">Out for delivery</span>}
-          </button>
+            {riderName ? (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setAssigningOrder(o); }}
+                className="mt-1 rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white hover:bg-blue-700"
+                title="Reassign rider"
+              >
+                {riderName}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setAssigningOrder(o); }}
+                className="mt-1 rounded-md border border-blue-400 bg-white px-2 py-0.5 text-[11px] font-bold text-blue-700 hover:bg-blue-50"
+              >
+                Assign rider
+              </button>
+            )}
+          </div>
         );
       })}
     </div>
@@ -380,6 +417,51 @@ export default function SpotMapPage({ fullscreen = false }) {
       }}
       onClose={() => setSettlingOrder(null)}
     />
+  ) : null;
+
+  // Rider picker — assign a delivery directly from the spot map.
+  const riderPickerModal = assigningOrder ? (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={() => setAssigningOrder(null)}>
+      <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-1 flex items-center justify-between">
+          <h3 className="text-[16px] font-black text-slate-900">Assign rider</h3>
+          <button type="button" onClick={() => setAssigningOrder(null)} aria-label="Close" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+          </button>
+        </div>
+        <p className="mb-3 text-xs text-slate-500">
+          {assigningOrder.tokenNumber ? `#${assigningOrder.tokenNumber}` : assigningOrder.orderNumber}
+          {assigningOrder.delivery?.address ? ` · ${assigningOrder.delivery.address}` : ''}
+        </p>
+        {riders.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">
+            No active riders. Add one on the Riders page.
+          </p>
+        ) : (
+          <div className="max-h-72 space-y-1.5 overflow-y-auto">
+            {riders.map((r) => {
+              const current = String(assigningOrder.delivery?.riderId || '') === String(r._id);
+              return (
+                <button
+                  key={r._id}
+                  type="button"
+                  onClick={() => assignRiderToOrder(assigningOrder._id, r._id)}
+                  className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    current ? 'border-blue-500 bg-blue-50' : 'border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <span>
+                    <span className="block text-sm font-bold text-slate-900">{r.name}</span>
+                    <span className="block text-xs text-slate-500 tabular-nums">{r.phone}</span>
+                  </span>
+                  {current && <span className="text-[11px] font-bold text-blue-600">Current</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
   ) : null;
 
   if (fastOrderMode === 'takeaway') {
@@ -433,6 +515,7 @@ export default function SpotMapPage({ fullscreen = false }) {
           </div>
         )}
         {takeawaySettleSheet}
+        {riderPickerModal}
       </div>
     );
   }
@@ -574,6 +657,9 @@ export default function SpotMapPage({ fullscreen = false }) {
 
       {/* SettleSheet — takeaway/counter order (order mode) */}
       {takeawaySettleSheet}
+
+      {/* Rider picker — assign a delivery from the spot map */}
+      {riderPickerModal}
 
       {/* AddSpotModal */}
       {addSpotOpen && (
