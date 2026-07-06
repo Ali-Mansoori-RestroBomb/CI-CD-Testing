@@ -739,6 +739,8 @@ export async function createManualOrder(req, res, next) {
       isTakeaway: isTakeawayBody,
       customerName,
       customerPhone,
+      delivery: deliveryBody,
+      deliveryCharge: deliveryChargeBody,
     } = req.body;
 
     // Validate customer contact when provided (format must be a real mobile / name).
@@ -815,9 +817,10 @@ export async function createManualOrder(req, res, next) {
 
     // Bogus/internal punches are standalone — route them through the counter path so they never
     // create/join a TableSession or mark a dine-in table occupied, even when started from a table.
+    const isDelivery = orderTypeBody === 'delivery';
     const isCounter = orderTypeBody === 'counter' || isInternalPunch;
     let table;
-    if (isCounter) {
+    if (isCounter || isDelivery) {
       table = await Table.findOne({ restaurantId, tableType: 'counter', isActive: true });
       if (!table) {
         table = await Table.create({ restaurantId, tableType: 'counter', tableNumber: 0, label: 'Counter Pickup', isActive: true, qrToken: `counter_${restaurantId}_${Date.now()}` });
@@ -971,9 +974,9 @@ export async function createManualOrder(req, res, next) {
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name legalName address addressLine2 city state stateCode pincode gstin flags plan').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name legalName address addressLine2 city state stateCode pincode gstin flags plan location segment').lean();
     let session = null;
-    if (!isCounter) {
+    if (!isCounter && !isDelivery) {
       session = await TableSession.findOne({
         restaurantId,
         tableId: table._id,
@@ -992,11 +995,40 @@ export async function createManualOrder(req, res, next) {
       }
     }
 
+    let deliveryFee = 0;
+    let deliveryPayload;
+    if (isDelivery) {
+      const deliveryOn = restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen';
+      if (!deliveryOn || !hasPlanFeature(restaurant, 'delivery')) {
+        return res.status(403).json({ error: 'Delivery is not available on this plan.' });
+      }
+      const addr = deliveryBody?.address ? String(deliveryBody.address).trim() : '';
+      const pin = deliveryBody?.pinCode ? String(deliveryBody.pinCode).trim() : '';
+      if (!addr) return res.status(400).json({ error: 'Delivery address is required.' });
+      if (!/^\d{6}$/.test(pin)) return res.status(400).json({ error: 'A valid 6-digit pincode is required.' });
+      if (deliveryBody?.phone && !isValidPhone(deliveryBody.phone)) {
+        return res.status(400).json({ error: 'Enter a valid 10-digit delivery phone.' });
+      }
+      const provided = Number(deliveryChargeBody);
+      if (Number.isFinite(provided) && provided >= 0) {
+        deliveryFee = Math.round(provided * 100) / 100;
+      } else {
+        const dv = await validateDeliverability(restaurant, pin, null);
+        deliveryFee = dv.totalDeliveryFee || 0;
+      }
+      deliveryPayload = {
+        address: addr,
+        landmark: deliveryBody?.landmark ? String(deliveryBody.landmark).trim() : undefined,
+        pinCode: pin,
+        phone: deliveryBody?.phone ? String(deliveryBody.phone).trim() : undefined,
+      };
+    }
+
     const estimatedTime = await calculateETA(restaurantId, prepTimes);
     const manualRail = restaurant?.settings?.kitchen?.railModeEnabled === true;
 
     // Phase 3: assemble extra charges (auto-applied presets + ad-hoc), compute round-off.
-    const orderTypeForCharge = isCounter ? 'takeaway' : 'dine_in';
+    const orderTypeForCharge = isDelivery ? 'delivery' : (isCounter ? 'takeaway' : 'dine_in');
     const presetCharges = (restaurant.settings?.charges || [])
       .filter((c) => c.enabled !== false && (c.autoApplyTo === 'all' || c.autoApplyTo === orderTypeForCharge))
       .map((c) => ({
@@ -1037,21 +1069,22 @@ export async function createManualOrder(req, res, next) {
         throw err;
       }
     }
-    const finalTotal = Math.max(0, roundedTotal - offerDiscountAmount);
+    const finalTotal = Math.max(0, roundedTotal - offerDiscountAmount) + deliveryFee;
 
     const orderData = {
       restaurantId,
-      orderType: isCounter ? 'counter' : 'dine_in',
+      orderType: isDelivery ? 'delivery' : (isCounter ? 'counter' : 'dine_in'),
       tableId: table._id,
       tableNumber: table.tableNumber,
       sessionId: session?._id || undefined,
-      tableType: isCounter ? 'counter' : table.tableType || 'dine_in',
+      tableType: (isCounter || isDelivery) ? 'counter' : table.tableType || 'dine_in',
       isTakeaway: isCounter ? Boolean(isTakeawayBody) : false,
       customerName: customerName ? String(customerName).trim().slice(0, 100) : undefined,
       customerPhone: customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined,
       items: orderItems,
       subtotal,
-      deliveryCharge: 0,
+      deliveryCharge: deliveryFee,
+      ...(deliveryPayload ? { delivery: deliveryPayload } : {}),
       total: finalTotal,
       ...(isInternalPunch ? { total: 0, subtotal: 0, paymentMethod: null } : {}),
       charges: orderCharges,
