@@ -3208,7 +3208,11 @@ export async function reconcileOrderController(req, res, next) {
     await recordOrderAudit({ req, order: result.order, action: 'reconcile', changes: result.changes, note: req.body?.note || '' });
 
     const io = req.app.get('io');
-    if (io) io.to(`restaurant:${restaurantId}`).emit('order:updated', result.order.toObject());
+    if (io) {
+      const payload = result.order.toObject();
+      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      io.of('/customer').to(`order:${req.params.orderId}`).emit('order:updated', payload);
+    }
 
     return res.status(200).json({ order: result.order, delta: result.delta });
   } catch (err) { next(err); }

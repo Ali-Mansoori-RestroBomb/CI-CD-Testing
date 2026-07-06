@@ -32,6 +32,13 @@ export async function reconcileOrder(order, restaurant, payload) {
   const desired = Array.isArray(payload.items) ? payload.items : [];
   const desiredById = new Map(desired.filter((l) => l._id).map((l) => [String(l._id), l]));
   const addedItems = [];
+  const itemChanges = [];
+
+  // Capture "from" snapshots before any mutation so the audit diff is faithful.
+  const prevDiscountAmount = order.manualDiscount?.amount ?? null;
+  const prevChargesTotal = Array.isArray(order.charges)
+    ? order.charges.reduce((s, c) => s + (Number(c.amount) || 0), 0)
+    : 0;
 
   // 1. Existing lines: qty change or removal (soft void).
   for (const item of order.items) {
@@ -39,12 +46,17 @@ export async function reconcileOrder(order, restaurant, payload) {
     const want = desiredById.get(String(item._id));
     if (!want) {
       // removed → void + restore full qty
+      const originalQty = item.quantity;
       item.billAdjustment = { ...(item.billAdjustment || {}), voided: true, reason: 'other', reasonNote: 'reconcile_remove', originalQty: item.quantity, originalPrice: item.price };
+      itemChanges.push({ field: 'removed', from: `${item.name}×${originalQty}`, to: null });
       try { await restoreRecipeStock([{ menuItemId: item.menuItemId, quantity: item.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' }); }
       catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
       continue;
     }
     const newQty = Math.max(1, Number(want.quantity) || item.quantity);
+    if (newQty !== item.quantity) {
+      itemChanges.push({ field: 'qty', from: `${item.name} ${item.quantity}`, to: `${item.name} ${newQty}` });
+    }
     if (newQty > item.quantity) {
       await deductRecipeStock([{ menuItemId: item.menuItemId, quantity: newQty - item.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' });
     } else if (newQty < item.quantity) {
@@ -83,7 +95,16 @@ export async function reconcileOrder(order, restaurant, payload) {
   const delta = paidAmount != null ? Math.round((order.total - paidAmount) * 100) / 100 : 0;
 
   const changes = diffFields(before, { subtotal: order.subtotal, total: order.total }, ['subtotal', 'total']);
+  changes.push(...itemChanges);
   if (addedItems.length) changes.push({ field: 'added', from: null, to: addedItems.map((i) => `${i.name}×${i.quantity}`).join(', ') });
+  if (payload.manualDiscount !== undefined) {
+    const newDiscountAmount = order.manualDiscount?.amount ?? null;
+    changes.push({ field: 'discount', from: prevDiscountAmount, to: newDiscountAmount });
+  }
+  if (Array.isArray(payload.charges)) {
+    const newChargesTotal = order.charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+    changes.push({ field: 'charges', from: prevChargesTotal, to: newChargesTotal });
+  }
 
   return { order, delta, addedItems, changes };
 }
