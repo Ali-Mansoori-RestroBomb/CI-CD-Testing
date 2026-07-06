@@ -19,6 +19,23 @@ SLING_TOOLS = ALL_LC_TOOLS + [product_help_tool]
 NON_TENANT_TOOLS = {"product_help"}  # tools that take no restaurant_id (don't force-inject it)
 MAX_ITERS = 6
 
+
+def _extract_text(content) -> str:
+    """Anthropic (Sonnet 5 etc.) may return content as a LIST of blocks including internal
+    'thinking' blocks with signatures — extract only the visible text, never the reasoning."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict):
+                if block.get("type") == "text":
+                    parts.append(block.get("text", ""))
+            elif isinstance(block, str):
+                parts.append(block)
+        return "".join(parts)
+    return str(content)
+
 async def run_sling_agent(
     *, restaurant_id: str, question: str, restaurant_name: str = "Restaurant",
     segment: str = "restro", session_id: str = "default",
@@ -84,7 +101,7 @@ async def run_sling_agent(
                 messages.append(ToolMessage(content=truncate_tool_result(content), tool_call_id=cid))
             continue
 
-        text = response.content if isinstance(response.content, str) else str(response.content)
+        text = _extract_text(response.content)
         for i in range(0, len(text), 20):
             yield sse_event("token", {"text": text[i:i + 20]})
         yield sse_event("done", {"tools_used": tools_used, "pending_actions": [p["id"] for p in pending], "follow_ups": []})

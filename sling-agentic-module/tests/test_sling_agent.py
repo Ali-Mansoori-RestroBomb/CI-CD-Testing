@@ -56,3 +56,15 @@ def test_write_tool_emits_confirm_action_and_does_not_execute():
     actions = [e for e in events if e.event == "action"]
     assert len(actions) == 1
     import json; assert json.loads(actions[0].data)["tool"] == "tool_update_item_price"
+
+
+def test_extract_text_skips_thinking_blocks():
+    from src.agent.sling_agent import _extract_text
+    assert _extract_text("hello") == "hello"
+    blocks = [
+        {"type": "thinking", "thinking": "secret reasoning", "signature": "sigABC"},
+        {"type": "text", "text": "Aapka top item Cold Coffee hai."},
+    ]
+    out = _extract_text(blocks)
+    assert out == "Aapka top item Cold Coffee hai."
+    assert "secret" not in out and "sigABC" not in out
