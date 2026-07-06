@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import WhatsappInstance from '../../models/WhatsappInstance.js';
 import WhatsappSendLog from '../../models/WhatsappSendLog.js';
+import WhatsappOptIn from '../../models/WhatsappOptIn.js';
 import { setConsent } from './consent.service.js';
 import { whatsappGateway } from './gateway.js';
 
@@ -11,7 +12,7 @@ let mongod;
 before(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 beforeEach(async () => {
-  await WhatsappInstance.deleteMany({}); await WhatsappSendLog.deleteMany({});
+  await WhatsappInstance.deleteMany({}); await WhatsappSendLog.deleteMany({}); await WhatsappOptIn.deleteMany({});
   whatsappGateway.__setSender(async () => ({ ok: true })); // fake sendRaw
   whatsappGateway.__setSleeper(async () => {}); // no real delay
 });
