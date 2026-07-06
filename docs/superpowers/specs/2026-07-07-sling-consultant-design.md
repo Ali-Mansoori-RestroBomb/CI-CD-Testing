@@ -53,6 +53,8 @@ Owner (voice or text, any language)
 
 A written **persona system prompt**: warm, plain-spoken expert mentor; encouraging, never a data-dump; **auto-detects and replies in the user's language** (Hindi/Hinglish/English), currency `₹`, India F&B idiom. Never fabricates numbers; always grounds claims in tool results. This block is prepended to the agent's system prompt (today there is none).
 
+**Configurable identity (per restaurant):** the owner can **name their agent** (default **"Sling"**) and choose a **male or female** voice+persona. Stored on `Restaurant.settings.assistant = { name: 'Sling', gender: 'male'|'female' }`. The persona prompt uses the chosen name and gender (pronouns/voice), and Phase-4 voice selects the matching TTS voice. Default = "Sling" so it works out of the box.
+
 ### 3.3 Memory (continuity)
 
 Wire the existing Postgres long-term store (`memory.py`) into the loop — read `get_user_memory_context` into the system prompt; write `save_preference`/`save_decision`/`record_action_outcome` after meaningful turns/actions. This gives real cross-session personalization ("last week you raised cold coffee ₹10 — it worked, +₹1,900/wk").
@@ -123,4 +125,6 @@ Each phase = its own implementation plan (writing-plans) + SDD build. Phase 1 is
 3. **Plan gating:** Growth+ for text/agentic; voice possibly Pro+. *Confirm.*
 4. **Cost ceiling / model routing:** per-restaurant daily budget + Haiku/Sonnet routing + 24h cache on proactive reports. *Confirm defaults.*
 5. **Operate-by-voice v1 breadth:** the deep-few in §6 (recommended) vs. broader. *Confirm.*
-6. **Name/voice:** "Sling," warm Hinglish mentor. *Confirm.*
+6. **Name/voice:** owner-configurable agent **name (default "Sling")** + **male/female** voice+persona (`Restaurant.settings.assistant`), warm Hinglish mentor. ✅ **Confirmed.**
+
+**Decisions 1–5 confirmed as recommended** (Python brain · Sarvam AI pluggable · Growth+/voice Pro+ · daily budget + Haiku/Sonnet routing + 24h cache · deep-few operate-by-voice).
