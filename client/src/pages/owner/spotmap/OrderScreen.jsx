@@ -166,6 +166,7 @@ export default function OrderScreen({
   const [deliveryEta, setDeliveryEta] = useState(null);
   const [deliveryNote, setDeliveryNote] = useState('');
   const [checkingDelivery, setCheckingDelivery] = useState(false);
+  const [showDeliveryModal, setShowDeliveryModal] = useState(false);
   const [placing, setPlacing] = useState(false);
   // Counter-only: skip KOT on this punch
   const [skipKot, setSkipKot] = useState(false);
@@ -609,9 +610,8 @@ export default function OrderScreen({
       }
     }
     if (isDelivery && !internal) {
-      if (!delivery.address.trim()) { alert('Enter a delivery address'); return; }
-      if (!/^\d{6}$/.test(delivery.pinCode.trim())) { alert('Enter a valid 6-digit pincode'); return; }
-      if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { alert('Enter a valid 10-digit phone'); return; }
+      if (!delivery.address.trim() || !/^\d{6}$/.test(delivery.pinCode.trim())) { setShowDeliveryModal(true); return; }
+      if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { setShowDeliveryModal(true); return; }
     }
     setPlacing(true);
     try {
@@ -695,6 +695,7 @@ export default function OrderScreen({
       setIsDelivery(false);
       setDelivery({ address: '', landmark: '', pinCode: '', phone: '' });
       setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
+      setShowDeliveryModal(false);
       onPunched?.(data);
     } catch (e) {
       alert(e?.response?.data?.error || 'Failed to punch order');
@@ -772,7 +773,7 @@ export default function OrderScreen({
         </button>
       )}
       {deliveryAvailable && (
-        <button onClick={() => { setIsDelivery(true); setIsTakeaway(false); }}
+        <button onClick={() => { setIsTakeaway(false); setIsDelivery(true); setShowDeliveryModal(true); }}
           className={pillCls(isDelivery)} aria-pressed={isDelivery}>
           Delivery
         </button>
@@ -780,9 +781,35 @@ export default function OrderScreen({
     </div>
   );
 
-  // Compact delivery form (address/landmark/pincode/phone + advisory, overridable fee).
+  const closeDeliveryModal = () => { setShowDeliveryModal(false); if (!delivery.address.trim()) setIsDelivery(false); };
+  const saveDeliveryModal = () => {
+    if (!delivery.address.trim()) { alert('Enter a delivery address'); return; }
+    if (!/^\d{6}$/.test(delivery.pinCode.trim())) { alert('Enter a valid 6-digit pincode'); return; }
+    if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { alert('Enter a valid 10-digit phone'); return; }
+    setShowDeliveryModal(false);
+  };
+
+  // Compact one-line summary shown in the order panel; tap to open the modal.
+  const deliverySummary = (
+    <button type="button" onClick={() => setShowDeliveryModal(true)}
+      className="w-full text-left mb-2 rounded-xl border border-blue-200 bg-blue-50/60 px-3 py-2 hover:bg-blue-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-black uppercase tracking-wider text-blue-700">Delivery</span>
+        <span className="text-[11px] font-bold text-blue-600">Edit</span>
+      </div>
+      {delivery.address.trim() ? (
+        <div className="text-[13px] font-semibold text-slate-800 truncate">{delivery.address}{delivery.pinCode ? ` · ${delivery.pinCode}` : ''}</div>
+      ) : (
+        <div className="text-[13px] font-semibold text-amber-600">Tap to add delivery address</div>
+      )}
+      <div className="text-[12px] text-slate-500 tabular-nums">Fee ₹{Number(deliveryFee) || 0}{deliveryEta != null ? ` · ~${deliveryEta} min` : ''}</div>
+    </button>
+  );
+
+  // Delivery-details form fields (address/landmark/pincode/phone + advisory, overridable fee),
+  // shown inside the modal.
   const deliveryForm = (
-    <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/50 p-2.5 mb-2.5">
+    <div className="space-y-2">
       <input type="text" placeholder="Delivery address" value={delivery.address}
         onChange={(e) => setDelivery((d) => ({ ...d, address: e.target.value }))}
         className="w-full rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
@@ -809,6 +836,32 @@ export default function OrderScreen({
       {deliveryNote && <p className="text-xs text-amber-600">{deliveryNote}</p>}
     </div>
   );
+
+  // Centered modal for capturing delivery details — keeps the order panel clean.
+  const deliveryModal = showDeliveryModal ? (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={closeDeliveryModal}>
+      <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-[16px] font-black text-slate-900">Delivery details</h3>
+          <button type="button" onClick={closeDeliveryModal} aria-label="Close"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 transition-colors">
+            <XIcon className="w-4 h-4" />
+          </button>
+        </div>
+        {deliveryForm}
+        <div className="mt-4 flex gap-2">
+          <button type="button" onClick={closeDeliveryModal}
+            className="flex-1 rounded-xl border border-slate-200 py-2.5 text-[14px] font-bold text-slate-700 hover:bg-slate-50 transition-colors">
+            Cancel
+          </button>
+          <button type="button" onClick={saveDeliveryModal}
+            className="flex-1 rounded-xl bg-blue-600 py-2.5 text-[14px] font-black text-white hover:bg-blue-700 transition-colors">
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
@@ -1317,7 +1370,7 @@ export default function OrderScreen({
 
           {/* Cart lines */}
           <div className="flex-1 overflow-y-auto px-3.5 py-2">
-            {isDelivery && deliveryForm}
+            {isDelivery && deliverySummary}
             {cart.length === 0 && (
               <div className="text-sm text-slate-400 pt-2">Tap items to add…</div>
             )}
@@ -1691,7 +1744,7 @@ export default function OrderScreen({
 
             {/* Cart lines */}
             <div className="flex-1 overflow-y-auto px-3.5 py-2">
-              {isDelivery && deliveryForm}
+              {isDelivery && deliverySummary}
               {cart.length === 0 && (
                 <div className="text-sm text-slate-400 pt-2">Tap items to add…</div>
               )}
@@ -1953,6 +2006,9 @@ export default function OrderScreen({
           onConfirm={(internal) => { setBogusOpen(false); punchWithPayload({ internal }); }}
         />
       )}
+
+      {/* ── Delivery details modal ── */}
+      {deliveryModal}
     </div>
   );
 }
