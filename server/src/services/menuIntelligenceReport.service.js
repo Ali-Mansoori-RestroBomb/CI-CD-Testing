@@ -75,29 +75,38 @@ Max 6 actions. JSON only, no prose.`;
 
 export async function buildBehavioralReport(restaurantId, restaurant, { llmClient = defaultClient, now = Date.now() } = {}) {
   const cutoff = new Date(now - THIRTY_DAYS_MS);
-  const [orders, items] = await Promise.all([
+  const [orders, allItems] = await Promise.all([
     Order.find({ restaurantId, status: { $in: ['served', 'delivered'] }, 'internal.isInternal': { $ne: true }, createdAt: { $gte: cutoff } }).select('items').lean(),
-    MenuItem.find({ restaurantId, isAvailable: { $ne: false } }).select('_id name price category courseOrder imageUrl').lean(),
+    // Load ALL current menu items (available + unavailable) so sold items resolve their real
+    // name/price instead of falling back to the "Item" placeholder. Deleted items simply won't
+    // be here, and rows referencing them are dropped below.
+    MenuItem.find({ restaurantId }).select('_id name price category courseOrder imageUrl isAvailable').lean(),
   ]);
-  const itemsById = new Map(items.map((i) => [i._id.toString(), i]));
+  const itemsById = new Map(allItems.map((i) => [i._id.toString(), i]));
+  const knownIds = new Set(itemsById.keys());
+  const availableItems = allItems.filter((i) => i.isAvailable !== false);
   const stats = computeBasketStats(orders, itemsById);
 
   const alreadyComboPairs = new Set(); // combos are separate menu items; left empty for v1 (no false "alreadyCombo")
-  let boughtTogether = deriveBoughtTogether(stats, { alreadyComboPairs, limit: 8 });
+  const known2 = (r) => knownIds.has(r.a.id) && knownIds.has(r.b.id);
+  let boughtTogether = deriveBoughtTogether(stats, { alreadyComboPairs, limit: 12 }).filter(known2).slice(0, 8);
   const mode = modeFor(orders.length);
-  if (mode !== 'full') boughtTogether = blendFoodGraph(boughtTogether, items, restaurant.segment, alreadyComboPairs, 6);
+  if (mode !== 'full') boughtTogether = blendFoodGraph(boughtTogether, availableItems, restaurant.segment, alreadyComboPairs, 6);
 
+  const perf = derivePerformance(stats);
+  const filterKnown = (arr) => arr.filter((x) => knownIds.has(x.id));
   const payload = {
     mode, orderCount: orders.length, generatedAt: new Date(now).toISOString(), dataThrough: new Date(now).toISOString(),
     boughtTogether,
-    missedAttach: deriveMissedAttach(stats, { limit: 6 }),
-    performance: (({ anchors, hiddenGems, deadWeight }) => ({ anchors, hiddenGems, deadWeight }))(derivePerformance(stats)),
+    missedAttach: deriveMissedAttach(stats, { limit: 12 }).filter((m) => knownIds.has(m.item.id) && (!m.partner || knownIds.has(m.partner.id))).slice(0, 6),
+    performance: { anchors: filterKnown(perf.anchors), hiddenGems: filterKnown(perf.hiddenGems), deadWeight: filterKnown(perf.deadWeight) },
     categoryMix: deriveCategoryMix(stats),
     setup: { categoryGaps: [], priceGaps: [] },
     ai: null,
   };
 
-  const validIds = new Set(items.map((i) => i._id.toString()));
+  // AI may only act on currently-available items.
+  const validIds = new Set(availableItems.map((i) => i._id.toString()));
   try {
     const ai = await callAi(payload, restaurant, llmClient);
     const actions = (Array.isArray(ai.actions) ? ai.actions : [])
