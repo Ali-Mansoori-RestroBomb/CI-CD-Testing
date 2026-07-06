@@ -48,7 +48,13 @@ async def run_sling_agent(
     pending: list[dict] = []
 
     for iteration in range(MAX_ITERS):
-        response = await model.ainvoke(messages)
+        try:
+            response = await model.ainvoke(messages)
+        except Exception:
+            # Transient LLM error (timeout/rate-limit) — end the turn gracefully, don't crash the stream.
+            yield sse_event("error", {"code": "llm_error", "message": "Sorry — I hit a snag just now. Try again in a moment.", "recovery": "Retry your question.", "fatal": True})
+            yield sse_event("done", {"tools_used": tools_used, "pending_actions": [p["id"] for p in pending], "follow_ups": []})
+            return
         await emit_llm_cost(restaurant_id, session_id, settings.smart_model, response)
         tool_calls = getattr(response, "tool_calls", None) or []
 
@@ -66,9 +72,14 @@ async def run_sling_agent(
                     continue
                 yield sse_event("status", {"type": "tool", "tool": name, "message": f"Checking {name}..."})
                 fn = next((t for t in SLING_TOOLS if t.name == name), None)
-                result = await fn.ainvoke(args) if fn else {"error": "unknown_tool"}
+                try:
+                    result = await fn.ainvoke(args) if fn else {"error": "unknown_tool"}
+                except Exception as e:
+                    # A tool error must not kill the turn — hand the error back so the model can recover/explain.
+                    result = {"error": f"tool_failed: {str(e)[:200]}"}
                 yield sse_event("status", {"type": "tool_result", "tool": name})
-                messages.append(ToolMessage(content=truncate_tool_result(str(result)), tool_call_id=cid))
+                content = json.dumps(result, ensure_ascii=False) if isinstance(result, (dict, list)) else str(result)
+                messages.append(ToolMessage(content=truncate_tool_result(content), tool_call_id=cid))
             continue
 
         text = response.content if isinstance(response.content, str) else str(response.content)
