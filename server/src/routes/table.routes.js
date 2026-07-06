@@ -185,5 +185,11 @@ router.post(
   requireActivePlan,
   tableController.transferSession
 );
+router.post(
+  '/:restaurantId/tables/:tableId/transfer-preview',
+  requireTableMapOrBilling,
+  requireActivePlan,
+  tableController.transferPreview
+);
 
 export default router;

@@ -1821,3 +1821,49 @@ export async function transferSession(req, res, next) {
     next(err);
   }
 }
+
+export async function transferPreview(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const { targetTableId } = req.body || {};
+    if (!targetTableId || !mongoose.Types.ObjectId.isValid(targetTableId)) {
+      return res.status(400).json({ error: 'targetTableId is required' });
+    }
+    const [sourceTable, targetTable] = await Promise.all([
+      Table.findOne({ _id: tableId, restaurantId }).lean(),
+      Table.findOne({ _id: targetTableId, restaurantId }).lean(),
+    ]);
+    if (!sourceTable) return res.status(404).json({ error: 'Source table not found' });
+    if (!targetTable) return res.status(404).json({ error: 'Target table not found' });
+    const session = await TableSession.findOne({ restaurantId, tableId: sourceTable._id, endedAt: null }).lean();
+    if (!session) return res.status(400).json({ error: 'No open order on this table' });
+
+    const orders = await Order.find({ restaurantId, sessionId: session._id, status: { $ne: 'cancelled' } }).lean();
+    const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
+    const gstRate = restaurantDoc?.settings?.gstRatePercent;
+    const totalOf = (o) => computeSessionBill(o.manualDiscount ? { manualDiscount: o.manualDiscount } : {}, [o], gstRate).grandTotal;
+    const oldTotal = orders.reduce((s, o) => s + totalOf(o), 0);
+
+    if (sourceTable.isAc === targetTable.isAc) {
+      return res.json({ zoneChanged: false, targetZone: targetTable.isAc ? 'AC' : 'Non-AC', oldTotal, newTotal: oldTotal, changedLines: [] });
+    }
+
+    const targetZone = targetTable.isAc === true ? 'ac' : null;
+    const menuItemIds = [...new Set(orders.flatMap((o) => (o.items || []).map((i) => i.menuItemId?.toString()).filter(Boolean)))];
+    const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).lean();
+    const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
+
+    const changedLines = [];
+    let newTotal = 0;
+    for (const o of orders) {
+      const clone = JSON.parse(JSON.stringify(o));
+      const r = repriceOrderLinesForZone(clone, targetZone, menuMap, restaurantDoc);
+      changedLines.push(...r.changedLines);
+      newTotal += totalOf(clone);
+    }
+    return res.json({ zoneChanged: true, targetZone: targetTable.isAc ? 'AC' : 'Non-AC', oldTotal, newTotal, changedLines });
+  } catch (err) {
+    next(err);
+  }
+}
