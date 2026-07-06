@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { statusColor } from './useSpotMapData.js';
 import { PlusIcon, ReceiptIcon, XIcon, ArrowRightIcon } from './spotIcons.jsx';
 import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem } from '../../../api/orders.js';
@@ -316,6 +316,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferError, setTransferError] = useState('');
   const [transferPreview, setTransferPreview] = useState(null); // { zoneChanged, targetZone, oldTotal, newTotal }
+  const latestPreviewTargetRef = useRef(null); // guards against out-of-order preview responses
 
   const settled = table.sessionPaymentStatus === 'paid';
   const items   = Array.isArray(table.items) ? table.items : [];
@@ -587,9 +588,11 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                     onClick={async () => {
                       setTransferTarget(t.tableId);
                       setTransferPreview(null);
+                      latestPreviewTargetRef.current = t.tableId;
                       try {
                         const p = await previewTableTransfer(restaurantId, table.tableId, t.tableId);
-                        setTransferPreview(p);
+                        // Ignore a stale response if a different target was picked meanwhile.
+                        if (latestPreviewTargetRef.current === t.tableId) setTransferPreview(p);
                       } catch { /* preview is best-effort; confirm still works */ }
                     }}
                     className={`w-full text-left rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
