@@ -16,6 +16,7 @@ from src.config.settings import settings
 
 product_help_tool = langchain_tool(product_help)
 SLING_TOOLS = ALL_LC_TOOLS + [product_help_tool]
+NON_TENANT_TOOLS = {"product_help"}  # tools that take no restaurant_id (don't force-inject it)
 MAX_ITERS = 6
 
 async def run_sling_agent(
@@ -62,7 +63,8 @@ async def run_sling_agent(
             messages.append(response)
             for tc in tool_calls:
                 name, args, cid = tc["name"], dict(tc.get("args") or {}), tc["id"]
-                args["restaurant_id"] = restaurant_id  # force-inject: tenant safety
+                if name not in NON_TENANT_TOOLS:
+                    args["restaurant_id"] = restaurant_id  # force-inject: tenant safety
                 tools_used.append(name)
                 if name in WRITE_TOOL_NAMES:
                     action_id = f"act_{session_id}_{iteration}_{name}"
