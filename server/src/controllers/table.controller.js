@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Table from '../models/Table.js';
 import Restaurant from '../models/Restaurant.js';
 import Order from '../models/Order.js';
+import MenuItem from '../models/MenuItem.js';
 import TableSession from '../models/TableSession.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTableQRPdf, generateWaitlistCounterQRPdf } from '../services/qr.service.js';
@@ -32,6 +33,8 @@ import { resolveAppliedOffer } from '../services/offer.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import Offer from '../models/Offer.js';
 import { resolveByRef } from '../services/notification.service.js';
+import { recordOrderAudit } from '../services/orderAudit.service.js';
+import { repriceOrderLinesForZone } from '../services/zoneReprice.service.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -1748,6 +1751,41 @@ export async function transferSession(req, res, next) {
       { $set: { tableId: targetTable._id, tableNumber: targetTable.tableNumber } }
     );
 
+    // Zone re-pricing: only when destination zone differs from source.
+    let repriced = 0;
+    if (sourceTable.isAc !== targetTable.isAc) {
+      const targetZone = targetTable.isAc === true ? 'ac' : null;
+      const movedOrders = await Order.find({ restaurantId, sessionId: session._id, status: { $ne: 'cancelled' } });
+      const menuItemIds = [...new Set(
+        movedOrders.flatMap((o) => (o.items || []).map((i) => i.menuItemId?.toString()).filter(Boolean)),
+      )];
+      const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).lean();
+      const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
+      const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
+      const gstRate = restaurantDoc?.settings?.gstRatePercent;
+
+      for (const order of movedOrders) {
+        const oldTotal = order.total;
+        const { changed } = repriceOrderLinesForZone(order, targetZone, menuMap, restaurantDoc);
+        if (!changed) continue;
+        const proxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
+        const bill = computeSessionBill(proxy, [order.toObject()], gstRate);
+        order.subtotal = bill.rawSubtotal;
+        order.total = bill.grandTotal;
+        order.markModified('items');
+        await order.save();
+        repriced += 1;
+        await recordOrderAudit({
+          req, order, action: 'transfer',
+          changes: [
+            { field: 'zone', from: sourceTable.isAc ? 'AC' : 'Non-AC', to: targetTable.isAc ? 'AC' : 'Non-AC' },
+            { field: 'total', from: oldTotal, to: order.total },
+          ],
+          note: `Transfer ${sourceTable.tableNumber} → ${targetTable.tableNumber}`,
+        });
+      }
+    }
+
     const io = req.app?.get?.('io');
     if (io) {
       try {
@@ -1770,6 +1808,7 @@ export async function transferSession(req, res, next) {
       ok: true,
       session: { ...session, tableId: targetTable._id },
       movedOrders: updateResult.modifiedCount,
+      repriced,
     });
   } catch (err) {
     next(err);

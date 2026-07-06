@@ -7,7 +7,7 @@ const OrderAuditSchema = new Schema({
   orderNumber: { type: String, default: '' },
   action: {
     type: String,
-    enum: ['reconcile', 'settle', 'void_item', 'cancel', 'assign_rider', 'status_change'],
+    enum: ['reconcile', 'settle', 'void_item', 'cancel', 'assign_rider', 'status_change', 'transfer'],
     required: true,
   },
   performedBy: {
