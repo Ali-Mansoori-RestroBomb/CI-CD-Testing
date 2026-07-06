@@ -14,6 +14,7 @@ router.patch('/me/onboarding', requireOwnerOrManager, restaurantController.updat
 router.get('/me/delivery-qr', requireRestaurant, restaurantController.getDeliveryQR);
 router.patch('/me', requireOwnerOrManager, requireActivePlan, restaurantController.patchMe);
 router.post('/me/settings/test-print', requireOwner, requireActivePlan, restaurantController.testPrint);
+router.patch('/me/settings/assistant', requireOwner, restaurantController.updateAssistantSettings);
 router.post('/me/push-subscription', requireOwner, restaurantController.saveOwnerPushSubscriptionHandler);
 router.post('/me/send-marketing-push', requireOwner, requireActivePlan, requirePlanFeature('push'), restaurantController.sendMarketingPush);
 router.get('/me/payment-config', requireOwner, restaurantController.getPaymentConfigOwner);
