@@ -4,6 +4,8 @@ import { voidOrderItem, approveOrder, rejectOrder } from '../../api/orders.js';
 import { useAuthStore } from '../../store/authStore.js';
 import CancelOrderModal from '../../components/owner/CancelOrderModal.jsx';
 import { useCancelOrder, canCancelOrder } from '../../components/owner/useCancelOrder.js';
+import OrderReconcilePanel from './OrderReconcilePanel.jsx';
+import OrderHistoryList from './OrderHistoryList.jsx';
 
 const STATUS_COLORS = {
   pending_approval: 'warning',
@@ -335,8 +337,13 @@ export default function OrderDetailDrawer({
   const [voidingItemId,       setVoidingItemId]       = useState(null); // which item is open for voiding
   const [approvalHandled,     setApprovalHandled]     = useState(false); // 409 friendly message
   const [approvalHandledMsg,  setApprovalHandledMsg]  = useState('');
+  const [view,                setView]                = useState('details'); // 'details' | 'edit' | 'history'
+  const [reconcileNotice,     setReconcileNotice]     = useState(''); // "Customer owes ₹X" / "Refund ₹X"
 
   const restaurantId = useAuthStore((s) => s.user?.restaurantId);
+  const role         = useAuthStore((s) => s.user?.role);
+  const canReconcile = (role === 'owner' || role === 'manager') && order?.status !== 'cancelled';
+  const canViewHistory = role === 'owner' || role === 'manager';
   // Whole-order cancel flow (shared hook — settled-password gate + inventory restore).
   const cancel = useCancelOrder({
     restaurantId,
@@ -402,7 +409,79 @@ export default function OrderDetailDrawer({
           </button>
         </div>
 
+        {/* View tabs — Edit (owner/manager, non-cancelled) + History (owner/manager) */}
+        {(canReconcile || canViewHistory) && (
+          <div className="flex items-center gap-1.5 border-b border-gray-100 px-6 py-2.5">
+            {view !== 'details' ? (
+              <button
+                onClick={() => setView('details')}
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.05]"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 18l-6-6 6-6" />
+                </svg>
+                Back
+              </button>
+            ) : (
+              <>
+                {canReconcile && (
+                  <button
+                    onClick={() => setView('edit')}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-600 transition hover:bg-black/[0.08]"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                    </svg>
+                    Edit
+                  </button>
+                )}
+                {canViewHistory && (
+                  <button
+                    onClick={() => setView('history')}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-600 transition hover:bg-black/[0.08]"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+                    </svg>
+                    History
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
         <div className="space-y-5 px-6 pb-6 pt-4">
+          {reconcileNotice && (
+            <div className="rounded-2xl bg-blue-50 border border-blue-100 px-4 py-3">
+              <p className="text-[13px] font-medium text-blue-700">{reconcileNotice}</p>
+            </div>
+          )}
+
+          {view === 'edit' && (
+            <OrderReconcilePanel
+              restaurantId={restaurantId}
+              order={order}
+              onCancel={() => setView('details')}
+              onSaved={(updatedOrder, delta) => {
+                setOrder(updatedOrder);
+                const wasPaid = updatedOrder?.payment?.status === 'paid';
+                if (wasPaid && delta) {
+                  setReconcileNotice(delta > 0 ? `Customer owes ₹${delta}` : `Refund ₹${Math.abs(delta)}`);
+                } else {
+                  setReconcileNotice('');
+                }
+                setView('details');
+              }}
+            />
+          )}
+
+          {view === 'history' && (
+            <OrderHistoryList restaurantId={restaurantId} orderId={order._id} />
+          )}
+
+          {view === 'details' && (
+          <>
           {/* Customer & context info */}
           <div className="rounded-2xl bg-black/[0.02] p-4">
             <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">
@@ -666,6 +745,8 @@ export default function OrderDetailDrawer({
               </button>
             )}
           </div>
+          </>
+          )}
         </div>
       </div>
 

@@ -83,3 +83,27 @@ export async function voidOrderItem(restaurantId, orderId, itemId, { reason, rea
   );
   return data;
 }
+
+/**
+ * Reconcile (edit) an order — add/remove/change-qty items, adjust manual discount
+ * and/or ad-hoc charges, optionally send newly-added items to the kitchen.
+ * Owner/manager only (server-enforced). Returns { order, delta } where delta is
+ * only meaningful for already-paid orders (>0 = customer owes more, <0 = refund due).
+ * @param {{ items: Array<{ _id?: string, menuItemId: string, quantity: number, variantKey?: string }>,
+ *           manualDiscount?: { amount: number, reason?: string } | null,
+ *           charges?: Array<{ name: string, amount: number }>,
+ *           sendKot?: boolean, note?: string }} body
+ */
+export async function reconcileOrder(restaurantId, orderId, body) {
+  const { data } = await axios.post(`/restaurants/${restaurantId}/orders/${orderId}/reconcile`, body);
+  return data;
+}
+
+/**
+ * Fetch the audit trail for an order — newest first.
+ * Each row: { action, performedBy: { id, name, role }, changes: [{ field, from, to }], note, createdAt }.
+ */
+export async function fetchOrderAudit(restaurantId, orderId) {
+  const { data } = await axios.get(`/restaurants/${restaurantId}/orders/${orderId}/audit`);
+  return data;
+}
