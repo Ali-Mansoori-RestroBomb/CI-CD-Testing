@@ -38,6 +38,9 @@ import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.ser
 import { computeInternalValues } from '../utils/internalPunch.js';
 import { deductPackaging, restorePackaging } from '../services/packaging.service.js';
 import { comparePassword } from '../services/auth.service.js';
+import { reconcileOrder } from '../services/orderReconcile.service.js';
+import { recordOrderAudit } from '../services/orderAudit.service.js';
+import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
@@ -3136,4 +3139,46 @@ export async function voidOrderItem(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+/** POST /restaurants/:restaurantId/orders/:orderId/reconcile — owner/manager only. */
+export async function reconcileOrderController(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const order = await Order.findOne({ _id: req.params.orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    const restaurant = await Restaurant.findById(restaurantId).select('settings').lean();
+
+    let result;
+    try {
+      result = await reconcileOrder(order, restaurant, req.body || {});
+    } catch (e) {
+      if (e.status) return res.status(e.status).json({ error: e.message });
+      throw e;
+    }
+    await result.order.save();
+
+    if (req.body?.sendKot && result.addedItems.length) {
+      try {
+        const full = await Restaurant.findById(restaurantId).lean();
+        await printOrderKOT(result.order, full, { triggeredBy: 'reconcile', onlyItems: result.addedItems.map((i) => i._id) });
+      } catch (e) { console.warn('[reconcile] KOT failed (non-fatal):', e?.message); }
+    }
+
+    await recordOrderAudit({ req, order: result.order, action: 'reconcile', changes: result.changes, note: req.body?.note || '' });
+
+    const io = req.app.get('io');
+    if (io) io.to(`restaurant:${restaurantId}`).emit('order:updated', result.order.toObject());
+
+    return res.status(200).json({ order: result.order, delta: result.delta });
+  } catch (err) { next(err); }
+}
+
+/** GET /restaurants/:restaurantId/orders/:orderId/audit — owner/manager only. */
+export async function getOrderAudit(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const rows = await OrderAudit.find({ restaurantId, orderId: req.params.orderId }).sort({ createdAt: -1 }).lean();
+    return res.json(rows);
+  } catch (err) { next(err); }
 }

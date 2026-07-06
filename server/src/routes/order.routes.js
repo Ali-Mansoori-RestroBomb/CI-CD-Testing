@@ -6,6 +6,7 @@ import {
   requireTableMapOrBilling,
   authenticate,
   requireRestaurantRole,
+  requireOwnerOrManager,
 } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
@@ -101,6 +102,18 @@ router.patch(
   requireOrdersTableMap,
   requireActivePlan,
   orderController.assignRider
+);
+router.post(
+  '/:restaurantId/orders/:orderId/reconcile',
+  requireOwnerOrManager,
+  requireActivePlan,
+  orderController.reconcileOrderController,
+);
+router.get(
+  '/:restaurantId/orders/:orderId/audit',
+  requireOwnerOrManager,
+  requireActivePlan,
+  orderController.getOrderAudit,
 );
 router.post(
   '/:restaurantId/sessions/:sessionId/split-bill',
