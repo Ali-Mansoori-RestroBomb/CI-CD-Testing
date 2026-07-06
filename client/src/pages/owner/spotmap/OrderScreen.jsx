@@ -1317,6 +1317,7 @@ export default function OrderScreen({
 
           {/* Cart lines */}
           <div className="flex-1 overflow-y-auto px-3.5 py-2">
+            {isDelivery && deliveryForm}
             {cart.length === 0 && (
               <div className="text-sm text-slate-400 pt-2">Tap items to add…</div>
             )}
@@ -1464,7 +1465,7 @@ export default function OrderScreen({
           )}
 
           {/* ── Counter upsell strip — just above Dine-in/Takeaway + total ── */}
-          {upsellSuggestions.length > 0 && (
+          {!isDelivery && upsellSuggestions.length > 0 && (
             <div
               data-testid="upsell-strip-desktop"
               className="mx-3.5 mb-2 rounded-xl border border-amber-200 bg-amber-50 overflow-hidden"
@@ -1530,9 +1531,8 @@ export default function OrderScreen({
 
           {/* Footer: toggle + total + action buttons */}
           <div className="px-3.5 pb-3 pt-2 border-t border-slate-100 shrink-0 mt-2">
-            {/* Dine-in / Takeaway toggle */}
+            {/* Dine-in / Takeaway / Delivery toggle (delivery form lives in the scroll area above) */}
             {showToggle && modeToggle}
-            {isDelivery && deliveryForm}
 
             {/* Total */}
             <div className="flex justify-between items-baseline mb-2.5">
@@ -1691,6 +1691,7 @@ export default function OrderScreen({
 
             {/* Cart lines */}
             <div className="flex-1 overflow-y-auto px-3.5 py-2">
+              {isDelivery && deliveryForm}
               {cart.length === 0 && (
                 <div className="text-sm text-slate-400 pt-2">Tap items to add…</div>
               )}
@@ -1753,7 +1754,7 @@ export default function OrderScreen({
             )}
 
             {/* ── Counter upsell strip (mobile sheet) — same strip, above footer ── */}
-            {upsellSuggestions.length > 0 && (
+            {!isDelivery && upsellSuggestions.length > 0 && (
               <div
                 data-testid="upsell-strip-mobile"
                 className="mx-3.5 mb-2 rounded-xl border border-amber-200 bg-amber-50 overflow-hidden"
@@ -1808,10 +1809,9 @@ export default function OrderScreen({
               </div>
             )}
 
-            {/* Sheet footer: total + Dine-in/Takeaway + action buttons */}
+            {/* Sheet footer: total + Dine-in/Takeaway/Delivery + action buttons */}
             <div className="px-3.5 pb-5 pt-2 border-t border-slate-100 shrink-0">
               {showToggle && modeToggle}
-              {isDelivery && deliveryForm}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
                 <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
