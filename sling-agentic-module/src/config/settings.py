@@ -50,12 +50,18 @@ class Settings(BaseSettings):
     openai_compat_api_base: str = ""
     # Use a model id your Anthropic key supports (Haiku 4.5; older claude-3-5-haiku-20241022 may 404)
     primary_model: str = "claude-haiku-4-5-20251001"
-    smart_model: str = "claude-sonnet-4-20250514"
+    smart_model: str = "claude-sonnet-5"
 
     @field_validator("primary_model", mode="after")
     @classmethod
     def map_deprecated_primary_model(cls, v: str) -> str:
         return _DEPRECATED_PRIMARY_MODELS.get(v, v)
+
+    @field_validator("smart_model", mode="after")
+    @classmethod
+    def map_deprecated_smart_model(cls, v: str) -> str:
+        # Old defaults/env values pointed at non-existent Sonnet IDs (404). Map to the live Sonnet.
+        return "claude-sonnet-5" if v in {"claude-sonnet-4-20250514", "claude-sonnet-4-6", "claude-sonnet-4"} else v
 
     # Brain service
     brain_port: int = 8080
