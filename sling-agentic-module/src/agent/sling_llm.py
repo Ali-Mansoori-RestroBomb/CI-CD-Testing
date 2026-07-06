@@ -1,0 +1,28 @@
+"""Ask-flow LLM seam + cost-hook emission.
+
+`build_ask_llm` is the extraction point tests patch instead of hitting the
+real Anthropic API. `emit_llm_cost` reads `response.usage_metadata` (set by
+langchain_anthropic on every AIMessage) and fires the LLM_RESPONSE hook so
+the existing cost SSE reflects real spend instead of estimates.
+"""
+
+from langchain_anthropic import ChatAnthropic
+
+from src.config.settings import settings
+from src.services.hooks import hook_bus, HookPayload, HookEvent
+
+
+def build_ask_llm(model: str) -> ChatAnthropic:
+    return ChatAnthropic(model=model, api_key=settings.anthropic_api_key, max_tokens=1024)
+
+
+async def emit_llm_cost(restaurant_id: str, session_id: str, model: str, response) -> None:
+    usage = getattr(response, "usage_metadata", None)
+    if not usage:
+        return
+    await hook_bus.emit(HookPayload(
+        event=HookEvent.LLM_RESPONSE, user_id=restaurant_id, session_id=session_id,
+        data={"provider": "anthropic", "model": model,
+              "tokens_in": usage.get("input_tokens") or 0,
+              "tokens_out": usage.get("output_tokens") or 0},
+    ))
