@@ -1,0 +1,89 @@
+import MenuItem from '../models/MenuItem.js';
+import { deductRecipeStock, restoreRecipeStock } from './inventory.service.js';
+import { computeSessionBill } from './sessionBill.service.js';
+import { diffFields } from './orderAudit.service.js';
+
+const err = (status, message) => Object.assign(new Error(message), { status });
+
+/** Resolve an added line's price/name from the menu (never trust a client price). */
+async function resolveLine(restaurantId, line) {
+  const mi = await MenuItem.findOne({ _id: line.menuItemId, restaurantId }).lean();
+  if (!mi) throw err(400, 'Menu item not found for added line');
+  let price = Number(mi.price) || 0;
+  if (line.variantKey && Array.isArray(mi.priceVariants)) {
+    const v = mi.priceVariants.find((pv) => pv.key === line.variantKey || pv.label === line.variantKey);
+    if (v && v.price != null) price = Number(v.price);
+  }
+  return {
+    menuItemId: mi._id, name: mi.name, price,
+    quantity: Math.max(1, Number(line.quantity) || 1),
+    ...(line.variantKey ? { variantKey: line.variantKey } : {}),
+  };
+}
+
+/**
+ * Diff payload.items against order.items, apply stock + edits, recompute totals.
+ * Returns { order, delta, addedItems, changes }. Caller saves the order.
+ */
+export async function reconcileOrder(order, restaurant, payload) {
+  if (order.status === 'cancelled') throw err(409, "Cancelled orders can't be edited");
+  const restaurantId = order.restaurantId;
+  const before = { subtotal: order.subtotal, total: order.total };
+  const desired = Array.isArray(payload.items) ? payload.items : [];
+  const desiredById = new Map(desired.filter((l) => l._id).map((l) => [String(l._id), l]));
+  const addedItems = [];
+
+  // 1. Existing lines: qty change or removal (soft void).
+  for (const item of order.items) {
+    if (item.billAdjustment?.voided) continue;
+    const want = desiredById.get(String(item._id));
+    if (!want) {
+      // removed → void + restore full qty
+      item.billAdjustment = { ...(item.billAdjustment || {}), voided: true, reason: 'other', reasonNote: 'reconcile_remove', originalQty: item.quantity, originalPrice: item.price };
+      try { await restoreRecipeStock([{ menuItemId: item.menuItemId, quantity: item.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' }); }
+      catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
+      continue;
+    }
+    const newQty = Math.max(1, Number(want.quantity) || item.quantity);
+    if (newQty > item.quantity) {
+      await deductRecipeStock([{ menuItemId: item.menuItemId, quantity: newQty - item.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' });
+    } else if (newQty < item.quantity) {
+      try { await restoreRecipeStock([{ menuItemId: item.menuItemId, quantity: item.quantity - newQty }], restaurantId, { orderId: order._id, referenceType: 'reconcile' }); }
+      catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
+    }
+    item.quantity = newQty;
+  }
+
+  // 2. Added lines (no _id).
+  for (const line of desired.filter((l) => !l._id)) {
+    const resolved = await resolveLine(restaurantId, line);
+    await deductRecipeStock([{ menuItemId: resolved.menuItemId, quantity: resolved.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' });
+    order.items.push(resolved);
+    addedItems.push(order.items[order.items.length - 1]);
+  }
+
+  // 3. Adjustments.
+  if (payload.manualDiscount !== undefined) order.manualDiscount = payload.manualDiscount || undefined;
+  if (Array.isArray(payload.charges)) {
+    order.charges = payload.charges
+      .filter((c) => c && typeof c.name === 'string' && c.name.trim() && Number(c.amount) > 0)
+      .map((c) => ({ name: c.name.trim(), amount: Number(c.amount), source: 'adhoc' }));
+  }
+
+  // 4. Recompute (mirror voidOrderItem).
+  const gstRate = restaurant?.settings?.gstRatePercent;
+  const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
+  const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+  order.subtotal = bill.rawSubtotal;
+  order.total = bill.grandTotal;
+  order.markModified('items');
+
+  // 5. Paid delta (flag only).
+  const paidAmount = order.payment?.status === 'paid' ? (order.payment.amount ?? before.total) : null;
+  const delta = paidAmount != null ? Math.round((order.total - paidAmount) * 100) / 100 : 0;
+
+  const changes = diffFields(before, { subtotal: order.subtotal, total: order.total }, ['subtotal', 'total']);
+  if (addedItems.length) changes.push({ field: 'added', from: null, to: addedItems.map((i) => `${i.name}×${i.quantity}`).join(', ') });
+
+  return { order, delta, addedItems, changes };
+}
