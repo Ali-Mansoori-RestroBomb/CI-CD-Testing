@@ -2,7 +2,20 @@ export const DEFAULT_POLICY = {
   warmupDays: 21, warmupStart: 20, warmupCeiling: 300,
   hourlyCap: 60, minGapMs: 8000, maxGapMs: 45000,
   quietStartHour: 22, quietEndHour: 8, healthFloor: 40,
+  // New-number "safe mode": for the first safeModeDays after linking, cap daily sends
+  // hard and (in the gateway) require an EXPLICIT opt-in — a fresh number sending
+  // business media to cold recipients is the #1 WhatsApp ban trigger.
+  safeModeDays: 14, safeModeDailyCap: 10,
 };
+
+function ageDaysOf(state, now) {
+  return Math.max(0, Math.floor((now - state.linkedAt) / 86400000));
+}
+
+/** A number is in "safe mode" for its first safeModeDays after linking. */
+export function isInSafeMode(state, now, config = DEFAULT_POLICY) {
+  return ageDaysOf(state, now) < config.safeModeDays;
+}
 
 function ymd(now) {
   const d = new Date(now);
@@ -10,12 +23,19 @@ function ymd(now) {
 }
 
 export function dailyAllowance(state, now, config) {
-  const ageDays = Math.max(0, Math.floor((now - state.linkedAt) / 86400000));
-  if (ageDays >= config.warmupDays) return config.warmupCeiling;
-  // geometric ramp from warmupStart → warmupCeiling across warmupDays
-  const ratio = ageDays / config.warmupDays;
-  const val = config.warmupStart * Math.pow(config.warmupCeiling / config.warmupStart, ratio);
-  return Math.min(config.warmupCeiling, Math.round(val));
+  const ageDays = ageDaysOf(state, now);
+  let cap;
+  if (ageDays >= config.warmupDays) {
+    cap = config.warmupCeiling;
+  } else {
+    // geometric ramp from warmupStart → warmupCeiling across warmupDays
+    const ratio = ageDays / config.warmupDays;
+    const val = config.warmupStart * Math.pow(config.warmupCeiling / config.warmupStart, ratio);
+    cap = Math.min(config.warmupCeiling, Math.round(val));
+  }
+  // New-number safe mode caps daily volume hard on top of the ramp.
+  if (ageDays < config.safeModeDays) cap = Math.min(cap, config.safeModeDailyCap);
+  return cap;
 }
 
 function inQuietHours(now, config) {

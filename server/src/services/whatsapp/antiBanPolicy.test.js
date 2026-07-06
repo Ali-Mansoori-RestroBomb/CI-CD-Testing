@@ -32,9 +32,9 @@ test('blocks during quiet hours', () => {
   assert.equal(r.reason, 'quiet_hours');
 });
 
-test('a brand-new number has the warm-up starting allowance, not the ceiling', () => {
-  const s = base({ linkedAt: noon }); // age 0 days
-  assert.equal(dailyAllowance(s, noon, cfg), cfg.warmupStart);
+test('a brand-new number is capped at the safe-mode daily cap, not the ceiling', () => {
+  const s = base({ linkedAt: noon }); // age 0 days → safe mode
+  assert.equal(dailyAllowance(s, noon, cfg), cfg.safeModeDailyCap);
 });
 
 test('enforces the daily cap', () => {
