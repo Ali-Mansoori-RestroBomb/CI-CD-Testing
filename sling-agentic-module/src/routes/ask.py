@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
+from src.agent.answer_cache import invalidate_restaurant
 from src.agent.sling_agent import run_sling_agent
 from src.orchestrator.ask import sse_event
 from src.orchestrator.error_recovery import ErrorType, classify_error
@@ -136,6 +137,9 @@ async def confirm_action(req: ConfirmRequest) -> dict[str, Any]:
 
     try:
         result = await tool_fn(**req.params)
+
+        # A confirmed write changed the data → drop this restaurant's cached read answers.
+        invalidate_restaurant(req.restaurant_id)
 
         await log_brain_action(
             req.restaurant_id,

@@ -14,6 +14,7 @@ from src.agent.sling_persona import build_sling_system_prompt
 from src.agent.sling_help import product_help
 from src.agent.sling_llm import build_ask_llm, build_fallback_llm, emit_llm_cost, is_openai_model
 from src.agent.memory import get_user_memory_context
+from src.agent.answer_cache import get_cached, set_cached
 from src.tools.owner_tools import query_inventory as _query_inventory
 from src.config.settings import settings
 
@@ -74,17 +75,20 @@ _LOOKUP_TOOL_NAMES = {
 }
 
 
-def _pick_tools(question: str) -> list:
-    # Tool-choice keys on INTENT (not the model): a pure read-lookup gets the lean read-only set;
-    # anything that might write or advise gets the full toolset (incl. writes + help).
+def _is_pure_lookup(question: str) -> bool:
     q = (question or "").lower()
-    is_pure_lookup = (
+    return (
         len(q) <= 90
         and any(h in q for h in _LOOKUP_HINTS)
         and not any(h in q for h in _ACTION_HINTS)
         and not any(h in q for h in _ADVISORY_HINTS)
     )
-    if is_pure_lookup:
+
+
+def _pick_tools(question: str) -> list:
+    # Tool-choice keys on INTENT (not the model): a pure read-lookup gets the lean read-only set;
+    # anything that might write or advise gets the full toolset (incl. writes + help).
+    if _is_pure_lookup(question):
         return [t for t in SLING_TOOLS if t.name in _LOOKUP_TOOL_NAMES]
     return SLING_TOOLS
 
@@ -146,6 +150,17 @@ async def run_sling_agent(
     conversation_history: list[dict] | None = None, store=None,
 ) -> AsyncGenerator[ServerSentEvent, None]:
     yield sse_event("status", {"type": "thinking", "message": "Soch raha hoon..."})
+
+    # Answer cache: a repeated pure lookup replays instantly — no LLM call, no tools.
+    cacheable = _is_pure_lookup(question)
+    if cacheable:
+        hit = get_cached(restaurant_id, question)
+        if hit is not None:
+            text = hit.get("text", "")
+            for i in range(0, len(text), 20):
+                yield sse_event("token", {"text": text[i:i + 20]})
+            yield sse_event("done", {"tools_used": hit.get("tools_used", []), "pending_actions": [], "follow_ups": hit.get("follow_ups", []), "cached": True})
+            return
 
     cfg = await get_assistant_config(restaurant_id)
     memory_context = ""
@@ -239,6 +254,8 @@ async def run_sling_agent(
         text = _extract_text(response.content)
         for i in range(0, len(text), 20):
             yield sse_event("token", {"text": text[i:i + 20]})
+        if cacheable and not pending and text.strip():  # cache a clean read-only answer
+            set_cached(restaurant_id, question, {"text": text, "tools_used": tools_used})
         yield sse_event("done", {"tools_used": tools_used, "pending_actions": [p["id"] for p in pending], "follow_ups": []})
         return
 
