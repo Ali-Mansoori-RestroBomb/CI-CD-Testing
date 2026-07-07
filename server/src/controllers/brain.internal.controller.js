@@ -278,8 +278,9 @@ export async function createChatOffer(req, res, next) {
     const duration = Math.min(24 * 60, Math.max(15, Number(duration_minutes) || 120));
     const now = new Date();
     const endAt = new Date(now.getTime() + duration * 60 * 1000);
+    // daily_start/daily_end arrive as HOURS (e.g. 16 for 4pm); Offer.dailyWindow is minutes-from-midnight.
     const dailyWindow = (Number.isFinite(Number(daily_start)) && Number.isFinite(Number(daily_end)))
-      ? { start: Number(daily_start), end: Number(daily_end) }
+      ? { start: Math.round(Number(daily_start) * 60), end: Math.round(Number(daily_end) * 60) }
       : undefined;
     const code = `RB_CHAT_${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 

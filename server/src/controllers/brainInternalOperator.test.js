@@ -103,4 +103,14 @@ describe('brain-internal operator: create offer', () => {
     await ctrl.createChatOffer(mockReq({ restaurantId:String(r._id) }, { label:'x', offer_type:'percentage' }), res, (e)=>{throw e;});
     assert.equal(res.statusCode, 400);
   });
+  test('converts daily window hours to minutes-from-midnight', async () => {
+    let Offer = (await import('../models/Offer.js')).default;
+    const res = mockRes();
+    await ctrl.createChatOffer(mockReq({ restaurantId:String(r._id) },
+      { label:'Happy Hour', offer_type:'percentage', value:20, daily_start:16, daily_end:18 }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 200);
+    const o = await Offer.findById(res.body.offer_id).lean();
+    assert.equal(o.dailyWindow.start, 960);  // 16:00 = 960 min
+    assert.equal(o.dailyWindow.end, 1080);   // 18:00 = 1080 min
+  });
 });
