@@ -10,7 +10,6 @@ import Offer from '../models/Offer.js';
 import Rider from '../models/Rider.js';
 import Customer from '../models/Customer.js';
 import { calculateETA } from '../services/eta.service.js';
-import { getNextToken } from '../services/token.service.js';
 import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../services/combo.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
@@ -636,10 +635,8 @@ export async function createOrder(req, res, next) {
         estimatedDeliveryMinutes: estimatedTime,
       };
     }
-    if (isCounter) {
-      const tz = settings.timezone || 'Asia/Kolkata';
-      orderData.tokenNumber = await getNextToken(restaurantId, tz);
-    }
+    // tokenNumber (daily "Order #") is now assigned for ALL order types in the
+    // Order pre-save hook, business-day aware. (Was counter-only + raw-midnight here.)
 
     // Dine-in check numbering: a later round on an open session gets a suffixed number sharing the
     // session's check; the first round / standalone orders fall through to the base generator.
@@ -1102,10 +1099,8 @@ export async function createManualOrder(req, res, next) {
       const waves = buildWaveProgress(orderItems, restaurant.settings.kitchen);
       if (waves?.length) orderData.waveProgress = waves;
     }
-    if (isCounter && !restaurant?.flags?.spotMapOrdering) {
-      const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
-      orderData.tokenNumber = await getNextToken(restaurantId, tz);
-    }
+    // tokenNumber (daily "Order #") is now assigned for ALL order types in the
+    // Order pre-save hook, business-day aware. (Was counter-only + raw-midnight here.)
 
     // Dine-in check numbering: a later round on an open session gets a suffixed number sharing the
     // session's check; the first round / standalone orders fall through to the base generator.
@@ -2290,7 +2285,7 @@ export async function updateOrderStatus(req, res, next) {
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin, order.checkNumber)
+        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin, order.checkNumber, order.tokenNumber)
           .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
       }
     }
@@ -2304,7 +2299,7 @@ export async function updateOrderStatus(req, res, next) {
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber)
+        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber, order.tokenNumber)
           .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
       }
     }

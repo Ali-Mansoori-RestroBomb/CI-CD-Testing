@@ -69,7 +69,7 @@ export default function OrderDetailPage() {
           >
             ← Back
           </button>
-          <h1 className="text-lg font-semibold text-gray-900">Order #{order.orderNumber}</h1>
+          <h1 className="text-lg font-semibold text-gray-900">Order #{order.tokenNumber ?? order.orderNumber}</h1>
         </div>
       </header>
 

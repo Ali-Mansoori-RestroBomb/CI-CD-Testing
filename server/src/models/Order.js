@@ -1,4 +1,6 @@
 import mongoose from 'mongoose';
+import { getNextToken } from '../services/token.service.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
 const { Schema } = mongoose;
 
@@ -331,6 +333,23 @@ async function computeNextOrderNumber(restaurantId) {
 OrderSchema.pre('save', async function (next) {
   if (this.isNew && !this.orderNumber) {
     this.orderNumber = await computeNextOrderNumber(this.restaurantId);
+  }
+  // Daily "Order #": every new order (dine-in, delivery, counter, aggregator)
+  // gets a per-business-day sequential token, unless one was already assigned
+  // (offline replay carries its leased token — never overwrite it). The counter
+  // resets per business day in the outlet's timezone (businessDayStart aware).
+  if (this.isNew && this.tokenNumber == null) {
+    let tz = 'Asia/Kolkata';
+    let offset = 0;
+    const Restaurant = mongoose.models.Restaurant;
+    if (Restaurant && this.restaurantId) {
+      const r = await Restaurant.findById(this.restaurantId)
+        .select('settings.timezone settings.businessDayStart')
+        .lean();
+      tz = r?.settings?.timezone || 'Asia/Kolkata';
+      offset = businessDayOffsetMinutes(r);
+    }
+    this.tokenNumber = await getNextToken(this.restaurantId, tz, offset);
   }
   next();
 });

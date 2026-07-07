@@ -78,7 +78,7 @@ export default function DeliveriesPage() {
                       className="cursor-pointer rounded-xl border-2 border-primary-200 bg-white p-4 shadow-sm transition hover:border-primary-400"
                     >
                       <div className="flex justify-between">
-                        <span className="font-medium text-gray-900">#{order.orderNumber}</span>
+                        <span className="font-medium text-gray-900">#{order.tokenNumber ?? order.orderNumber}</span>
                         <span className="text-xs text-primary-600">Tap for details</span>
                       </div>
                       <p className="mt-1 truncate text-sm text-gray-600">
@@ -105,7 +105,7 @@ export default function DeliveriesPage() {
                       className="cursor-pointer rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition hover:bg-gray-50"
                     >
                       <div className="flex justify-between">
-                        <span className="font-medium text-gray-900">#{order.orderNumber}</span>
+                        <span className="font-medium text-gray-900">#{order.tokenNumber ?? order.orderNumber}</span>
                         <span className="text-xs text-gray-400">Delivered</span>
                       </div>
                       <p className="mt-1 truncate text-sm text-gray-600">
