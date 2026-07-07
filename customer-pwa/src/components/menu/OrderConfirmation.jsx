@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { submitReview, submitComplaint, uploadPhoto } from '@/api.js';
 import { COMPLAINT_CATEGORIES } from '@/constants/menu.js';
+import { orderDisplayNo } from '@/utils/orderNumber.js';
 
 const STEPS = ['received', 'preparing', 'ready', 'served'];
 const STEP_ORDER = { received: 0, preparing: 1, ready: 2, served: 3, delivered: 3 };
@@ -256,14 +257,14 @@ export default function OrderConfirmation({
                     )}
                 </>
               ) : (
-                <p className="text-sm font-medium text-gray-500">#{orderResult.checkNumber || orderResult.orderNumber}</p>
+                <p className="text-sm font-medium text-gray-500">{orderDisplayNo(orderResult)}</p>
               )}
             </div>
           )}
           {isPendingApproval && (
             <>
               <h2 className="mb-1 text-xl font-semibold text-gray-900">Order submitted</h2>
-              <p className="mb-4 text-sm font-medium text-gray-500">#{orderResult.checkNumber || orderResult.orderNumber}</p>
+              <p className="mb-4 text-sm font-medium text-gray-500">{orderDisplayNo(orderResult)}</p>
             </>
           )}
 

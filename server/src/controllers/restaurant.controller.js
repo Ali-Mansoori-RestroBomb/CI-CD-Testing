@@ -207,6 +207,13 @@ export async function patchMe(req, res, next) {
         }
         incoming.inventory = { ...(current?.settings?.inventory || {}), ...validInv };
       }
+      if (incoming.cashRegister && typeof incoming.cashRegister === 'object') {
+        const validCr = {};
+        if (typeof incoming.cashRegister.remindersEnabled === 'boolean') {
+          validCr.remindersEnabled = incoming.cashRegister.remindersEnabled;
+        }
+        incoming.cashRegister = { ...(current?.settings?.cashRegister || {}), ...validCr };
+      }
       updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;

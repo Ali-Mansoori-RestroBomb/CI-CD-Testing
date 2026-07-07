@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Badge from '../../components/ui/Badge.jsx';
+import { orderDisplayNo } from '../../utils/orderNumber.js';
 import { voidOrderItem, approveOrder, rejectOrder } from '../../api/orders.js';
 import { useAuthStore } from '../../store/authStore.js';
 import CancelOrderModal from '../../components/owner/CancelOrderModal.jsx';
@@ -385,9 +386,7 @@ export default function OrderDetailDrawer({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-3">
               <h2 className="text-lg font-semibold text-gray-900">
-                {order.orderType === 'counter' && order.tokenNumber
-                  ? `Token #${order.tokenNumber}`
-                  : `#${order.checkNumber || order.orderNumber}`}
+                {orderDisplayNo(order)}
               </h2>
               <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                 {order.status?.replace(/_/g, ' ')}
@@ -397,6 +396,9 @@ export default function OrderDetailDrawer({
               {new Date(order.createdAt).toLocaleString('en-IN', {
                 day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
               })}
+              {order.orderNumber && (
+                <span className="ml-2 font-mono text-[11px] text-gray-300">ref {order.orderNumber}</span>
+              )}
             </p>
           </div>
           <button

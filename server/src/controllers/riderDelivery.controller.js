@@ -12,7 +12,7 @@ export async function listMyDeliveries(req, res, next) {
     })
       .sort({ updatedAt: -1 })
       .select(
-        'orderNumber status delivery items subtotal total deliveryCharge createdAt estimatedTime readyAt customerName customerPhone'
+        'orderNumber tokenNumber status delivery items subtotal total deliveryCharge createdAt estimatedTime readyAt customerName customerPhone'
       )
       .lean();
     let restaurantName = null;

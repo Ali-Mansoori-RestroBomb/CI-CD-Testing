@@ -43,6 +43,7 @@ import PaymentSection from './sections/PaymentSection.jsx';
 import DeliveryAreaSection from './sections/DeliveryAreaSection.jsx';
 import KitchenAbsorbedSection from './sections/KitchenAbsorbedSection.jsx';
 import BrowserPushSection from './sections/BrowserPushSection.jsx';
+import CashRegisterReminderSection from './sections/CashRegisterReminderSection.jsx';
 import ActiveSessionsSection from './sections/ActiveSessionsSection.jsx';
 import CurrentPlanSection from './sections/CurrentPlanSection.jsx';
 import WhatsappSection from './sections/WhatsappSection.jsx';
@@ -511,6 +512,19 @@ export const SETTINGS_CATEGORIES = [
         render: ({ restaurant, refetch, notify }) => (
           <PaymentSection
             restaurant={restaurant}
+            refetch={refetch}
+            notify={notify}
+          />
+        ),
+      },
+      {
+        id: 'cash-register-reminders',
+        label: 'Cash register reminders',
+        gate: (r) => hasPlanFeature(r, 'shiftReports'),
+        render: ({ restaurant, save, refetch, notify }) => (
+          <CashRegisterReminderSection
+            restaurant={restaurant}
+            save={save}
             refetch={refetch}
             notify={notify}
           />

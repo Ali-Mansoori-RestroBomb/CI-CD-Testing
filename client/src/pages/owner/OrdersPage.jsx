@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { useSocket } from '../../hooks/useSocket.js';
 import { getLabels } from '../../utils/labels.js';
+import { orderDisplayNo } from '../../utils/orderNumber.js';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getCustomerLoyalty } from '../../api/customers.js';
 import { approveOrder, rejectOrder } from '../../api/orders.js';
@@ -573,7 +574,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className="min-w-0">
                   <span className="font-mono text-sm font-semibold text-gray-900">
-                    #{order.checkNumber || order.orderNumber}
+                    {orderDisplayNo(order)}
                   </span>
                   {order.customerName && (
                     <span className="ml-2 text-[12px] text-gray-500">{order.customerName}</span>
@@ -748,7 +749,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                       className="cursor-pointer transition hover:bg-gray-50/50">
                       <td className="px-4 py-3">
                         <span className="font-mono text-sm font-semibold text-gray-900">
-                          {order.orderType === 'counter' && order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.checkNumber || order.orderNumber}`}
+                          {orderDisplayNo(order)}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
@@ -826,7 +827,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   className="cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-sm font-semibold text-gray-900">
-                      {order.orderType === 'counter' && order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.checkNumber || order.orderNumber}`}
+                      {orderDisplayNo(order)}
                     </span>
                     <div className="flex flex-col items-end gap-1">
                       <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
@@ -937,9 +938,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           restaurantId={restaurantId}
           table={{
             tableId: null,
-            tableNumber: settleSheetOrder.tokenNumber
-              ? `Token #${settleSheetOrder.tokenNumber}`
-              : (settleSheetOrder.checkNumber || settleSheetOrder.orderNumber),
+            tableNumber: orderDisplayNo(settleSheetOrder),
           }}
           lineItems={(settleSheetOrder.items || []).map((it) => ({
             name: it.name,

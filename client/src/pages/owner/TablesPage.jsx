@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
+import { orderDisplayNo } from '../../utils/orderNumber.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Input from '../../components/ui/Input.jsx';
@@ -252,7 +253,7 @@ export default function TablesPage() {
     axios
       .patch(`/restaurants/${restaurantId}/orders/${order._id}/status`, { status: 'served', paymentMethod })
       .then(() => {
-        setSuccessMessage(`Token #${order.tokenNumber || order.orderNumber} marked as paid`);
+        setSuccessMessage(`Order ${orderDisplayNo(order)} marked as paid`);
         setTimeout(() => setSuccessMessage(''), 4000);
         fetchCounterOrders();
       })
@@ -469,7 +470,7 @@ export default function TablesPage() {
               ) : (
                 <ul className="space-y-3">
                   {counterOrders.map((order) => {
-                    const tokenLabel = order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.checkNumber || order.orderNumber}`;
+                    const tokenLabel = orderDisplayNo(order);
                     const isServed = order.status === 'served';
                     const statusColors = {
                       received: 'bg-blue-100 text-blue-800',

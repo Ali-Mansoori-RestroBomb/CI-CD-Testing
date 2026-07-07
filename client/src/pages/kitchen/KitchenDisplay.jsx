@@ -12,6 +12,7 @@ import useKitchenOrders from './hooks/useKitchenOrders.js';
 import useKitchenActions from './hooks/useKitchenActions.js';
 import RailView from './RailView.jsx';
 import CafeView from './CafeView.jsx';
+import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
 import { getLabels } from '../../utils/labels.js';
 import { sortByUrgency, getNextStatus, elapsed, statusVariant } from './kitchenUtils.js';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
@@ -169,7 +170,7 @@ export default function KitchenDisplay() {
           return (
             <div key={order._id} className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between mb-2">
-                <span className="font-mono text-lg font-bold text-gray-900">{order.orderNumber}</span>
+                <KdsOrderHeadline order={order} primaryClassName="font-mono text-lg font-bold text-gray-900" />
                 <Badge variant={statusVariant(order.status)}>{order.status}</Badge>
               </div>
               <p className="text-sm text-gray-500 mb-1">
