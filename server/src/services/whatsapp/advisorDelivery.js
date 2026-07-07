@@ -1,0 +1,46 @@
+import { whatsappGateway } from './gateway.js';
+import { PLATFORM_INSTANCE_KEY } from './instanceKey.js';
+import { brain } from '../brainClient.js';
+
+let _send = (args) => whatsappGateway.whatsappSend(args);
+export function __setGatewaySend(fn) { _send = fn; }
+
+let _advisor = (rid) => brain.advisor(rid);
+export function __setAdvisorForTest(fn) { _advisor = fn; }
+
+export function formatAdvisorWhatsApp(restaurantName, advisor) {
+  const items = Array.isArray(advisor?.items) ? advisor.items.slice(0, 4) : [];
+  if (!items.length) return null;
+  const lines = items.map((it, i) => `${i + 1}. ${it.title}`);
+  return [
+    `🔔 *${restaurantName}* — aaj ye dekho:`,
+    '',
+    ...lines,
+    '',
+    'Dashboard pe ek tap mein action lo 👉',
+  ].join('\n');
+}
+
+export async function deliverAdvisor(restaurant, formattedText) {
+  const phone = restaurant?.owner?.phone;
+  if (!phone) return { status: 'blocked', reason: 'no_owner_phone' };
+  return _send({
+    instanceKey: PLATFORM_INSTANCE_KEY,
+    restaurantId: restaurant._id,
+    to: phone,
+    kind: 'text',
+    payload: { text: formattedText },
+  });
+}
+
+export async function sendAdvisorBrief(restaurant) {
+  let advisor = null;
+  try {
+    advisor = await _advisor(restaurant._id.toString());
+  } catch {
+    return { status: 'skipped', reason: 'advisor_unavailable' };
+  }
+  const text = formatAdvisorWhatsApp(restaurant.name, advisor);
+  if (!text) return { status: 'skipped', reason: 'no_items' };
+  return deliverAdvisor(restaurant, text);
+}
