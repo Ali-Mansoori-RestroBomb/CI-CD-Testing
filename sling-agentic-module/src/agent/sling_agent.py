@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone, timedelta
 from typing import Any, AsyncGenerator
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
 from langchain_core.tools import tool as langchain_tool
@@ -12,12 +13,27 @@ from src.agent.sling_persona import build_sling_system_prompt
 from src.agent.sling_help import product_help
 from src.agent.sling_llm import build_ask_llm, emit_llm_cost
 from src.agent.memory import get_user_memory_context
+from src.tools.owner_tools import query_inventory as _query_inventory
 from src.config.settings import settings
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+@langchain_tool
+async def tool_query_inventory(restaurant_id: str, name: str = "") -> dict:
+    """Current stock/inventory levels for ingredients. Use for 'how much X do I have', 'kitna stock hai', 'kya kam hai', low-stock checks, and food-cost/depletion questions. Optional `name` filters to matching ingredients (partial, case-insensitive)."""
+    return await _query_inventory(restaurant_id, name or None)
+
+
 product_help_tool = langchain_tool(product_help)
-SLING_TOOLS = ALL_LC_TOOLS + [product_help_tool]
+SLING_TOOLS = ALL_LC_TOOLS + [product_help_tool, tool_query_inventory]
 NON_TENANT_TOOLS = {"product_help"}  # tools that take no restaurant_id (don't force-inject it)
 MAX_ITERS = 6
+
+
+def _today_ist() -> str:
+    """Current date in IST — injected so relative dates (aaj/kal/'2 days ago') work without asking."""
+    return datetime.now(IST).strftime("%A, %d %B %Y")
 
 
 def _extract_text(content) -> str:
@@ -52,7 +68,8 @@ async def run_sling_agent(
             memory_context = ""
     system_prompt = build_sling_system_prompt(
         name=cfg["name"], gender=cfg["gender"], restaurant_name=restaurant_name,
-        segment=segment, restaurant_id=restaurant_id, memory_context=memory_context)
+        segment=segment, restaurant_id=restaurant_id, memory_context=memory_context,
+        today=_today_ist())
 
     model = build_ask_llm(settings.smart_model).bind_tools(SLING_TOOLS)
     messages: list[Any] = [SystemMessage(content=system_prompt)]

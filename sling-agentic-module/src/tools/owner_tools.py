@@ -566,6 +566,32 @@ async def create_announcement(restaurant_id: str, text: str, target: str = "all"
         return {"success": False, "error": str(e)}
 
 
+async def query_inventory(restaurant_id: str, name: str | None = None) -> dict:
+    """Current ingredient stock levels (currentStock, unit, minimumStock, low flag)."""
+    db = _get_db()
+    if db is None:
+        return {"ingredients": []}
+    match: dict = {"restaurantId": _parse_rid(restaurant_id)}
+    if name:
+        match["name"] = {"$regex": re.escape(name), "$options": "i"}
+    cursor = db["ingredients"].find(
+        match, {"name": 1, "currentStock": 1, "unit": 1, "minimumStock": 1}
+    ).limit(300)
+    rows = await cursor.to_list(length=300)
+    items = []
+    for r in rows:
+        cur = r.get("currentStock", 0) or 0
+        mn = r.get("minimumStock", 0) or 0
+        items.append({
+            "name": r.get("name", ""),
+            "currentStock": cur,
+            "unit": r.get("unit", ""),
+            "minimumStock": mn,
+            "low": bool(mn) and cur <= mn,
+        })
+    return {"ingredients": items, "count": len(items)}
+
+
 OWNER_READ_TOOLS = {
     "query_orders": query_orders,
     "query_top_items": query_top_items,
@@ -574,6 +600,7 @@ OWNER_READ_TOOLS = {
     "query_reviews": query_reviews,
     "query_category_breakdown": query_category_breakdown,
     "query_customers": query_customers,
+    "query_inventory": query_inventory,
 }
 
 OWNER_WRITE_TOOLS = {

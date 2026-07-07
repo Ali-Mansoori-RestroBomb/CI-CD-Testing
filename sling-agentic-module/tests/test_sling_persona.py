@@ -19,3 +19,12 @@ def test_memory_context_included_when_present():
         restaurant_id="abc", memory_context="Owner prefers short answers.")
     assert "Owner prefers short answers." in p
     assert "Bunty" in p
+
+
+def test_today_date_injected_and_no_ask_date():
+    p = build_sling_system_prompt(
+        name="Sling", gender="female", restaurant_name="X", segment="cafe",
+        restaurant_id="r", today="Monday, 07 July 2026")
+    assert "Monday, 07 July 2026" in p
+    assert "NEVER ask the owner what the date is" in p
+    assert "inventory" in p.lower() or "stock" in p.lower()  # inventory routing present
