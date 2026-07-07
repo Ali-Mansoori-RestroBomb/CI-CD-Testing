@@ -107,6 +107,27 @@ def _extract_text(content) -> str:
         return "".join(parts)
     return str(content)
 
+
+def _action_label(name: str, args: dict) -> str:
+    """Human read-back for the confirm card (never the raw tool name)."""
+    g = args.get
+    if name == "tool_add_ingredient_stock":
+        return f"Add {g('quantity', '?')} {g('unit', '')} {g('ingredient_name', 'item')} to stock".replace("  ", " ")
+    if name == "tool_log_ingredient_waste":
+        return f"Log {g('quantity', '?')} {g('unit', '')} {g('ingredient_name', 'item')} as waste".replace("  ", " ")
+    if name == "tool_create_offer":
+        symbol = "%" if g("offer_type") == "percentage" else "₹"
+        amt = f"{g('value', '?')}{symbol}" if symbol == "%" else f"{symbol}{g('value', '?')}"
+        return f"Create offer '{g('label', 'offer')}' — {amt} off"
+    if name == "tool_update_item_price":
+        return f"Change price to ₹{g('new_price', '?')}"
+    if name == "tool_update_item_availability":
+        return f"Mark item {'available' if g('available') else 'unavailable'}"
+    if name == "tool_create_announcement":
+        return "Send announcement"
+    return name.replace("tool_", "").replace("_", " ")
+
+
 async def run_sling_agent(
     *, restaurant_id: str, question: str, restaurant_name: str = "Restaurant",
     segment: str = "restro", session_id: str = "default",
@@ -181,7 +202,7 @@ async def run_sling_agent(
                 if name in WRITE_TOOL_NAMES:
                     action_id = f"act_{session_id}_{iteration}_{name}"
                     pending.append({"id": action_id, "tool": name, "params": args})
-                    yield sse_event("action", {"type": "confirm", "id": action_id, "label": name, "tool": name, "params": args})
+                    yield sse_event("action", {"type": "confirm", "id": action_id, "label": _action_label(name, args), "tool": name, "params": args})
                     messages.append(ToolMessage(content=json.dumps({"status": "pending_owner_confirmation", "action_id": action_id}), tool_call_id=cid))
                     continue
                 yield sse_event("status", {"type": "tool", "tool": name, "message": f"Checking {name}..."})
