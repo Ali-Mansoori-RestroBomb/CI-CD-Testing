@@ -16,6 +16,8 @@ const ManualDiscountSchema = new Schema(
     discountType: { type: String, enum: ['percentage', 'fixed'] },
     value: { type: Number },
     amount: { type: Number },
+    /** Human-readable preset label (e.g. "10% off") — surfaced on the bill + Orders drawer. */
+    presetName: { type: String },
     reason: {
       type: String,
       enum: ['complaint', 'regular_customer', 'staff_error', 'festival', 'manager_discretion', 'other'],

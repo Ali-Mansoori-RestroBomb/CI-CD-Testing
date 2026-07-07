@@ -125,6 +125,14 @@ const OrderSchema = new Schema(
       default: [],
     },
     roundOff: { type: Number, default: 0 },
+    /**
+     * Total ₹ discount applied to THIS order at settle (manual/preset + offer,
+     * mutually exclusive at the settle endpoints). Written by the settle paths so
+     * the Orders list, order drawer, and analytics reflect the discount. For
+     * dine-in the session-level discount is distributed across the session's
+     * rounds proportional to each round's subtotal.
+     */
+    discountAmount: { type: Number, default: 0 },
     total: { type: Number },
     status: {
       type: String,
