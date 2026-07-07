@@ -4,6 +4,7 @@ Deterministic: signals from Mongo reads, warm Hinglish templates, no per-item LL
 carry a one-tap action (a Phase-2 write tool + prefilled params) executed via /brain/ask/confirm.
 """
 
+import asyncio
 import math
 
 import structlog
@@ -69,3 +70,52 @@ async def _unpaid_item(restaurant_id: str) -> list[dict]:
         "confidence": 0.85,
         "action": None,  # info item for now (no write tool); a nudge tool lands later
     }]
+
+
+async def _dead_hour_items(restaurant_id: str) -> list[dict]:
+    data = await query_orders(restaurant_id, group_by="hour")
+    groups = [g for g in data.get("orders_by_group", []) if g.get("orders", 0) > 0]
+    if not groups:
+        return []
+    slowest = min(groups, key=lambda g: g.get("orders", 0))
+    busiest = max(groups, key=lambda g: g.get("orders", 0))
+    if slowest["orders"] * 3 > busiest["orders"]:   # only if genuinely dead vs peak
+        return []
+    hr = slowest.get("hour", "")
+    return [{
+        "id": f"dead_hour:{hr}",
+        "category": "dead_hour",
+        "title": f"🕐 {hr} ke aas-paas dead hour (sirf {slowest['orders']} orders) — ek offer se bharo",
+        "impact_inr": float(busiest.get("revenue", 0)) * 0.15,
+        "urgency": 0.4,
+        "confidence": 0.6,
+        "action": {
+            "label": f"Create a {hr} happy-hour offer",
+            "tool": "tool_create_offer",
+            "params": {"restaurant_id": restaurant_id, "label": f"{hr} Special", "offer_type": "percentage", "value": 15},
+        },
+    }]
+
+
+async def _menu_dog_items(restaurant_id: str) -> list[dict]:
+    # Placeholder — menu_doctor composition lands in a follow-on; keep the interface stable.
+    return []
+
+
+async def _gather(coro):
+    try:
+        return await coro
+    except Exception as e:
+        log.warning("advisor_signal_failed", error=str(e))
+        return []
+
+
+async def compute_advisor(restaurant_id: str) -> dict:
+    results = await asyncio.gather(
+        _gather(_low_stock_items(restaurant_id)),
+        _gather(_unpaid_item(restaurant_id)),
+        _gather(_dead_hour_items(restaurant_id)),
+        _gather(_menu_dog_items(restaurant_id)),
+    )
+    items: list[dict] = [it for group in results for it in group]
+    return {"items": _rank(items, top_n=5), "generated_at": None}

@@ -51,3 +51,40 @@ def test_unpaid_item_empty_when_none():
         with patch.object(adv, "query_orders", new=AsyncMock(return_value={"unpaid_orders": 0, "unpaid_amount": 0})):
             return await adv._unpaid_item("r1")
     assert asyncio.run(go()) == []
+
+
+def test_dead_hour_item_flags_slow_slot():
+    orders = {"orders_by_group": [
+        {"hour": "14:00", "orders": 1, "revenue": 120},
+        {"hour": "20:00", "orders": 30, "revenue": 6000},
+    ]}
+    async def go():
+        with patch.object(adv, "query_orders", new=AsyncMock(return_value=orders)):
+            return await adv._dead_hour_items("r1")
+    items = asyncio.run(go())
+    assert items and items[0]["category"] == "dead_hour"
+    assert items[0]["action"]["tool"] == "tool_create_offer"
+
+def test_compute_advisor_composes_and_ranks():
+    inv = {"ingredients": [{"id": "i1", "name": "Avocado", "currentStock": -1, "unit": "piece", "minimumStock": 5, "low": True}]}
+    async def go():
+        with patch.object(adv, "_low_stock_items", new=AsyncMock(return_value=[{"id":"stock:i1","category":"stock","impact_inr":400,"urgency":1.0,"confidence":0.9,"title":"t","action":None}])), \
+             patch.object(adv, "_unpaid_item", new=AsyncMock(return_value=[])), \
+             patch.object(adv, "_dead_hour_items", new=AsyncMock(return_value=[])), \
+             patch.object(adv, "_menu_dog_items", new=AsyncMock(return_value=[])):
+            return await adv.compute_advisor("r1")
+    out = asyncio.run(go())
+    assert isinstance(out["items"], list) and out["items"][0]["category"] == "stock"
+    assert "priority" in out["items"][0]
+
+def test_compute_advisor_survives_a_failing_signal():
+    async def boom(*a, **k):
+        raise RuntimeError("db down")
+    async def go():
+        with patch.object(adv, "_low_stock_items", new=AsyncMock(side_effect=boom)), \
+             patch.object(adv, "_unpaid_item", new=AsyncMock(return_value=[{"id":"payments:unpaid","category":"payments","impact_inr":500,"urgency":0.7,"confidence":0.8,"title":"t","action":None}])), \
+             patch.object(adv, "_dead_hour_items", new=AsyncMock(return_value=[])), \
+             patch.object(adv, "_menu_dog_items", new=AsyncMock(return_value=[])):
+            return await adv.compute_advisor("r1")
+    out = asyncio.run(go())
+    assert out["items"] and out["items"][0]["category"] == "payments"  # the good signal still shows
