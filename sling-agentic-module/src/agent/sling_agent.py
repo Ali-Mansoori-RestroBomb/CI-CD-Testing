@@ -49,10 +49,19 @@ _LOOKUP_HINTS = (
     "kitna", "kitne", "kitni", "kaunsa", "kaun sa", "how much", "how many", "list", "sabse",
     "top", "kya tha", "kya hai", "stock", "unpaid", "sales", "revenue", "kab", "kitna hua",
 )
+# Write/command intents MUST go to the smart tier — the cheap lookup tier binds no write tools.
+_ACTION_HINTS = (
+    "aa gaya", "aa gaye", "aa gayi", "aya hai", "daal do", "daal de", "daal do", "add kar", "add stock",
+    "stock in", "kharab", "waste", "barbaad", "band kar", "chalu kar", "laga do", "lagao", "banao",
+    "bana do", "create", "offer", "discount", "update kar", "set kar", "change kar", "ghata",
+    "log ", "record kar", "mark ", "reorder",
+)
 
 
 def _pick_model(question: str) -> str:
     q = (question or "").lower()
+    if any(h in q for h in _ACTION_HINTS):      # writes/commands → smart tier (has the action tools)
+        return settings.smart_model
     if any(h in q for h in _ADVISORY_HINTS):
         return settings.smart_model
     if len(q) <= 90 and any(h in q for h in _LOOKUP_HINTS):

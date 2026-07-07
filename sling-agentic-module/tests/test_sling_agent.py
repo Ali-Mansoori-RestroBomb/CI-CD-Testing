@@ -139,3 +139,14 @@ def test_pick_tools_lean_for_lookup_full_for_smart():
     assert "tool_query_inventory" in names          # lookups keep all read domains (no coverage loss)
     assert "tool_update_item_price" not in names    # no write tools on the lookup tier
     assert "product_help" not in names
+
+
+def test_write_intents_route_to_smart_tier():
+    from src.agent.sling_agent import _pick_model
+    from src.config.settings import settings
+    # these all contain a lookup-ish word ("stock") but are WRITES → must go smart (has write tools)
+    for q in ["5 avocado aa gaye stock mein daal do", "2kg paneer kharab ho gaya",
+              "happy hour 4-6pm 20% offer laga do"]:
+        assert _pick_model(q) == settings.smart_model, q
+    # a pure read still routes cheap
+    assert _pick_model("aaj ka sales kitna hua") == settings.primary_model

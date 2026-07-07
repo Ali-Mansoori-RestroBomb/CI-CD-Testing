@@ -679,6 +679,7 @@ async def query_inventory(restaurant_id: str, name: str | None = None) -> dict:
         cur = r.get("currentStock", 0) or 0
         mn = r.get("minimumStock", 0) or 0
         items.append({
+            "id": str(r.get("_id", "")),  # needed so write tools (add-stock/waste) get the real id
             "name": r.get("name", ""),
             "currentStock": cur,
             "unit": r.get("unit", ""),
