@@ -143,6 +143,7 @@ from src.routes.review import router as review_router
 from src.routes.stats import router as stats_router
 from src.routes.sessions import router as sessions_router
 from src.routes.expected_stock import router as expected_stock_router
+from src.routes.advisor import router as advisor_router
 from src.routes import connect_ingest
 from src.routes.finder import router as finder_router
 
@@ -168,6 +169,7 @@ app.include_router(review_router, tags=["brain"])
 app.include_router(stats_router, tags=["brain"])
 app.include_router(sessions_router, tags=["brain"])
 app.include_router(expected_stock_router, tags=["brain"])
+app.include_router(advisor_router, tags=["brain"])
 app.include_router(connect_ingest.router)
 app.include_router(finder_router)
 
