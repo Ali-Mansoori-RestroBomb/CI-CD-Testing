@@ -11,6 +11,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from src.agent.answer_cache import invalidate_restaurant
 from src.agent.sling_agent import run_sling_agent
+from src.services.report_cache import invalidate as report_cache_invalidate
 from src.orchestrator.ask import sse_event
 from src.orchestrator.error_recovery import ErrorType, classify_error
 from src.services.audit_log import log_brain_action
@@ -138,8 +139,9 @@ async def confirm_action(req: ConfirmRequest) -> dict[str, Any]:
     try:
         result = await tool_fn(**req.params)
 
-        # A confirmed write changed the data → drop this restaurant's cached read answers.
+        # A confirmed write changed the data → drop this restaurant's cached read answers + advisor list.
         invalidate_restaurant(req.restaurant_id)
+        await report_cache_invalidate(req.restaurant_id, "advisor")
 
         await log_brain_action(
             req.restaurant_id,

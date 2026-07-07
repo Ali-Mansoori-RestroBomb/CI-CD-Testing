@@ -24,6 +24,8 @@ def _score(item: dict) -> float:
 def _rank(items: list[dict], top_n: int = 5) -> list[dict]:
     for it in items:
         it["priority"] = round(_score(it), 4)
+        u = float(it.get("urgency") or 0)
+        it["severity"] = "high" if u >= 0.8 else "medium" if u >= 0.5 else "low"
     return sorted(items, key=lambda x: x["priority"], reverse=True)[:top_n]
 
 

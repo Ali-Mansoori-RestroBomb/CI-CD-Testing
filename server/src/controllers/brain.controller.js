@@ -96,7 +96,8 @@ export async function confirmAskAction(req, res, next) {
       restaurant_id: restaurantId,
       action_id: actionId,
       tool,
-      params: params && typeof params === 'object' ? params : {},
+      // Never trust the client's tenant id in params — force the authenticated restaurant.
+      params: { ...(params && typeof params === 'object' ? params : {}), restaurant_id: restaurantId },
       session_id: typeof sessionId === 'string' && sessionId ? sessionId : 'default',
     });
 

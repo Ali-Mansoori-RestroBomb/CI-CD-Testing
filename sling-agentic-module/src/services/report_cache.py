@@ -90,3 +90,14 @@ async def cached_report(
             log.warning("report_cache_write_failed", kind=kind, error=str(e)[:120])
 
     return data
+
+
+async def invalidate(restaurant_id: str, kind: str) -> None:
+    """Drop a cached report so the next read recomputes (e.g. after a write changes the data)."""
+    coll = _coll()
+    if coll is None:
+        return
+    try:
+        await coll.delete_one({"restaurantId": restaurant_id, "kind": kind})
+    except Exception as e:
+        log.warning("report_cache_invalidate_failed", kind=kind, error=str(e)[:120])
