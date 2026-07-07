@@ -20,6 +20,7 @@ import {
   isManualDiscountReason,
   isItemAdjustmentReason,
   ordersRawSubtotal,
+  distributeSessionTotals,
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
@@ -1049,6 +1050,36 @@ export async function markBillDone(req, res, next) {
     const { grandTotal } = billForSession;
     // Record the total ₹ discount (offer + manual/lucky) so daily reports can tally give-aways.
     sessionDoc.discountAmount = Math.round(((billForSession.offerDiscountTotal || 0) + (billForSession.manualDiscountAmount || 0)) * 100) / 100;
+
+    // Push the discounted total + each round's discount share onto the orders so the
+    // Orders list, order drawer, and analytics reflect the bill's discount — they all
+    // read order.total / order.discountAmount, not the session. The session-level
+    // discount is distributed across rounds proportional to raw subtotal so the parts
+    // sum exactly to the session grandTotal (correct for flat/capped discounts).
+    if (sessionDoc.discountAmount > 0 && orders.length) {
+      const perOrder = distributeSessionTotals(orders, grandTotal, sessionDoc.discountAmount);
+      const manualLabel = (billForSession.manualDiscountAmount || 0) > 0
+        ? (sessionDoc.manualDiscount?.presetName
+            || sessionDoc.manualDiscount?.reasonNote
+            || billForSession.manualDiscountLabel
+            || 'Discount')
+        : null;
+      await Order.bulkWrite(
+        perOrder.map((p) => {
+          const set = { total: p.total, discountAmount: p.discountAmount };
+          if (manualLabel && p.discountAmount > 0) {
+            set.manualDiscount = {
+              name: manualLabel,
+              discountType: sessionDoc.manualDiscount?.discountType || 'fixed',
+              value: sessionDoc.manualDiscount?.value,
+              amount: p.discountAmount,
+            };
+          }
+          return { updateOne: { filter: { _id: p._id }, update: { $set: set } } };
+        }),
+        { ordered: false },
+      );
+    }
 
     let splits;
     try {

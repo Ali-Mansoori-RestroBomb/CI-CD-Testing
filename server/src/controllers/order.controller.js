@@ -1251,7 +1251,16 @@ export async function createManualOrder(req, res, next) {
       const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
       const gstRate = restaurant.settings?.gstRatePercent;
       // computeSessionBill expects an array of orders with .items and .charges.
-      const { grandTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+      const { grandTotal, manualDiscountAmount, offerDiscountTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+
+      // Persist the discounted total + discount onto the order (see settleCounterOrder):
+      // order.total is what the Orders list / drawer / analytics read.
+      order.total = grandTotal;
+      order.discountAmount = Math.round(((manualDiscountAmount || 0) + (offerDiscountTotal || 0)) * 100) / 100;
+      if (order.manualDiscount && manualDiscountAmount > 0) {
+        order.manualDiscount.amount = manualDiscountAmount;
+        order.markModified('manualDiscount');
+      }
 
       // Parse splits (mirrors normalizeBillPaymentSplits in table.controller.js).
       let splits;
@@ -2935,7 +2944,17 @@ export async function settleCounterOrder(req, res, next) {
     // the manualDiscount field (it reads session?.manualDiscount).
     const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
     const gstRate = restaurant.settings?.gstRatePercent;
-    const { grandTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+    const { grandTotal, manualDiscountAmount, offerDiscountTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+
+    // Persist the discounted total + discount onto the order so the Orders list,
+    // order drawer, and analytics (all read order.total) reflect the discount —
+    // not just payment.amount. Without this the Orders page shows the gross total.
+    order.total = grandTotal;
+    order.discountAmount = Math.round(((manualDiscountAmount || 0) + (offerDiscountTotal || 0)) * 100) / 100;
+    if (order.manualDiscount && manualDiscountAmount > 0) {
+      order.manualDiscount.amount = manualDiscountAmount;
+      order.markModified('manualDiscount');
+    }
 
     // Parse splits (mirrors normalizeBillPaymentSplits in table.controller.js).
     let splits;

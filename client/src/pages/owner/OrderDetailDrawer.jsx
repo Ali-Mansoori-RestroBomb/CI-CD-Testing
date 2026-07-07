@@ -617,12 +617,23 @@ export default function OrderDetailDrawer({
                   <span className="text-gray-700">₹{order.deliveryCharge}</span>
                 </div>
               )}
-              {order.appliedOffer && (
-                <div className="flex justify-between text-emerald-600">
-                  <span>Discount ({order.appliedOffer.label || order.appliedOffer.code})</span>
-                  <span>-₹{order.appliedOffer.discountAmount}</span>
-                </div>
-              )}
+              {(() => {
+                // Unified discount line: manual/preset discount OR an applied offer.
+                // order.discountAmount is written on settle (counter + dine-in); fall
+                // back to the offer's own amount for historical orders.
+                const discountAmt = Number(order.discountAmount) || Number(order.appliedOffer?.discountAmount) || 0;
+                if (discountAmt <= 0) return null;
+                const label = order.manualDiscount?.name
+                  || order.appliedOffer?.label
+                  || order.appliedOffer?.code
+                  || 'Discount';
+                return (
+                  <div className="flex justify-between text-emerald-600">
+                    <span>Discount ({label})</span>
+                    <span>-₹{discountAmt}</span>
+                  </div>
+                );
+              })()}
               <div className="flex justify-between border-t border-gray-200 pt-1 font-semibold">
                 <span className="text-gray-900">Total</span>
                 <span className="text-gray-900">₹{order.total}</span>
