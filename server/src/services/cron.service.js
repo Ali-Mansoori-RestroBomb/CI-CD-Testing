@@ -17,6 +17,7 @@ import {
 import { hasPlanFeature } from '../config/plans.js';
 import { sendWhatsApp } from './whatsapp.service.js';
 import { deliverPulse } from './whatsapp/pulseDelivery.js';
+import { sendAdvisorBrief } from './whatsapp/advisorDelivery.js';
 import { sendPushForOrder, getOrderPushContext } from './push.service.js';
 import { buildCooccurrenceMap, shouldBuildForRestaurant } from './cooccurrence.service.js';
 import { enrichOrderPayloadWithQueuePosition } from './queuePosition.service.js';
@@ -591,6 +592,11 @@ export function startDailyPulseCron() {
             if (!pulse || !pulse.order_count) continue;
             const msg = formatPulseWhatsApp(r.name, pulse);
             await deliverPulse(r, msg);
+            try {
+              await sendAdvisorBrief(r);   // proactive advisor brief on the same rail; skips itself if no items
+            } catch (e) {
+              console.error('[cron] advisor brief failed for', r._id?.toString?.(), e?.message);
+            }
           } catch (e) {
             console.error(`[pulse] whatsapp failed for ${r._id}:`, e.message);
           }
