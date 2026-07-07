@@ -8,10 +8,12 @@ import mongoose from 'mongoose';
 import MenuItem from '../models/MenuItem.js';
 import Offer from '../models/Offer.js';
 import Restaurant from '../models/Restaurant.js';
+import Ingredient from '../models/Ingredient.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { deleteAICacheByPattern } from '../services/aiCache.service.js';
 import { sendPushToStaffByRole } from '../services/push.service.js';
 import { recalculateComboSavingsForItem } from '../services/combo.service.js';
+import { updateIngredientStock } from '../services/stockMutator.service.js';
 
 export function secretsMatch(provided, expected) {
   if (!provided || !expected) return false;
@@ -228,6 +230,30 @@ export async function createAutoOffer(req, res, next) {
     }
 
     return res.json({ success: true, offer_id: newOffer._id.toString() });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function addIngredientStock(req, res, next) {
+  try {
+    const { restaurantId, ingredientId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(restaurantId) || !mongoose.Types.ObjectId.isValid(ingredientId)) {
+      return res.status(400).json({ error: 'Invalid id' });
+    }
+    const quantity = Number(req.body?.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      return res.status(400).json({ error: 'quantity (positive number) required' });
+    }
+    const ing = await Ingredient.findOne({ _id: ingredientId, restaurantId }).select('name unit currentStock').lean();
+    if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
+    const before = ing.currentStock || 0;
+    await updateIngredientStock(
+      restaurantId,
+      [{ ingredientId, delta: quantity }],
+      { source: 'purchase_order', referenceType: 'manual', note: String(req.body?.note || 'Added via Sling chat').slice(0, 200) }
+    );
+    res.json({ name: ing.name, unit: ing.unit, before, after: before + quantity });
   } catch (err) {
     next(err);
   }

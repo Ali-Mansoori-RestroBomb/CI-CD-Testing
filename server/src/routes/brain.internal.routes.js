@@ -26,5 +26,10 @@ router.post(
   validateObjectId('restaurantId'),
   brainInternal.createAutoOffer
 );
+router.post(
+  '/restaurants/:restaurantId/ingredients/:ingredientId/add-stock',
+  validateObjectId('restaurantId', 'ingredientId'),
+  brainInternal.addIngredientStock
+);
 
 export default router;
