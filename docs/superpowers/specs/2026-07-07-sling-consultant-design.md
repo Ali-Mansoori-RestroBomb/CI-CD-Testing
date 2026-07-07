@@ -71,6 +71,10 @@ A new orchestration layer that **composes** the ~20 orchestrators into one prior
 
 **Triggers:** (a) **login greeting** ("2 things need you today"), (b) **daily brief** (voice, morning — reuse pulse cron), (c) **real-time anomaly** ("orders down 45% this hour — Swiggy live?"). Persisted deterministically (24h) like the Menu Intelligence report; refresh on demand.
 
+### 4.1 Proactive delivery to the owner — WhatsApp
+
+The Advisor doesn't wait to be opened — it **reaches the owner on WhatsApp**, reusing the existing gateway (`whatsapp/gateway.js`: consent gate + anti-ban queue + send log) and the daily Pulse cron rail, sent from the **platform number** (owner-facing) via `instanceKey`. It's another I/O surface on the *same* agent loop (like voice) — not a separate system. Two pushes: (a) a **scheduled brief** ("Aaj 2 cheezein: Cold Coffee band karo — 3 orders; 7-8pm Evening Special chalao"), (b) a **real-time anomaly alert** ("Orders 45% down is ghante — Swiggy live hai?"). The owner **replies to act** — a reply is both a question (a full WhatsApp conversation with Sling, same loop) and an approval ("haan band kar do" → routes through the confirm→execute path → audit + undo). The **follow-through loop** lives here: each brief references the last one's actions and their measured outcome (Advice Ledger), so Sling behaves like a consultant who comes back to check, not a report that sits unread. Gated by plan + WhatsApp opt-in; safe-mode/health/anti-ban rules from the WhatsApp system apply.
+
 ## 5. Predictive layer — predict → auto-prepare the action
 
 Foresight that hands the owner a ready response to approve:
@@ -105,7 +109,7 @@ A **special, omni-access presence** reachable from **every screen** (not a tab):
 
 - **Phase 1 — Engine core (the heart):** agentic tool-selection loop over data + a few orchestrator tools + product-help + **general fallback**; warm multilingual persona; memory read/write; keep existing SSE + 3 write tools; cost-tracked LLM. → *Type any question, any language, get a real warm answer; propose the 3 existing actions.*
 - **Phase 2 — Operator tool-belt:** the deep-few write operations (§6) with read-back/confirm/undo/audit. → *"20kg pyaaz aa gaya" logs stock; "happy hours laga do" creates an offer — by chat.*
-- **Phase 3 — Advisor + predictive:** compose orchestrators → ranked next-steps + predict→auto-prepare; triggers (greeting/daily/anomaly). → *Sling greets with "what's costing you money + next move," one-tap actions.*
+- **Phase 3 — Advisor + predictive (+ proactive WhatsApp):** compose orchestrators → ranked next-steps + predict→auto-prepare; triggers (greeting/daily/anomaly); **push the brief + anomaly alerts to the owner on WhatsApp with reply-to-approve** (§4.1, reuses the gateway + pulse rail). → *Sling greets with "what's costing you money + next move," one-tap actions — and messages you on WhatsApp when it matters.*
 - **Phase 4 — Voice:** India-tuned STT/TTS, push-to-talk, streaming, spoken read-back. → *Talk to Sling; it talks back, in Hindi.*
 - **Phase 5 — Omnipresent futuristic UX:** the special omni-access presence, live reasoning, action cards, voice orb. → *Sling everywhere, beautiful.*
 
