@@ -45,3 +45,32 @@ describe('brain-internal operator: add-stock', () => {
     assert.equal(res.statusCode, 404);
   });
 });
+
+describe('brain-internal operator: waste', () => {
+  let mongod, Ingredient, StockLog, Restaurant, ctrl, r, ing;
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY='a'.repeat(64); process.env.BRAIN_INTERNAL_SECRET='secret';
+    mongod = await MongoMemoryServer.create({instance:{launchTimeout:60000}}); await mongoose.connect(mongod.getUri());
+    Ingredient=(await import('../models/Ingredient.js')).default;
+    StockLog=(await import('../models/StockLog.js')).default;
+    Restaurant=(await import('../models/Restaurant.js')).default;
+    ctrl=await import('./brain.internal.controller.js');
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+  beforeEach(async () => {
+    await Promise.all([Ingredient.deleteMany({}), StockLog.deleteMany({}), Restaurant.deleteMany({})]);
+    r = await Restaurant.create({ name:'C', slug:'c-'+Date.now(), owner:{name:'O',email:'o@x.c',phone:'1',passwordHash:'h'}, plan:{tier:'growth',isActive:true} });
+    ing = await Ingredient.create({ restaurantId:r._id, name:'Onion', unit:'kg', currentStock:5, minimumStock:10 });
+  });
+
+  test('logs waste and reduces stock with a waste StockLog', async () => {
+    const res = mockRes();
+    await ctrl.logIngredientWaste(mockReq({ restaurantId:String(r._id), ingredientId:String(ing._id) }, { quantity: 2, note:'spoiled' }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.before, 5); assert.equal(res.body.after, 3);
+    const fresh = await Ingredient.findById(ing._id).lean();
+    assert.equal(fresh.currentStock, 3);
+    const logs = await StockLog.find({ ingredientId: ing._id, type:'waste' }).lean();
+    assert.equal(logs.length, 1);
+  });
+});

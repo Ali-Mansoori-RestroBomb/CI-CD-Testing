@@ -31,5 +31,10 @@ router.post(
   validateObjectId('restaurantId', 'ingredientId'),
   brainInternal.addIngredientStock
 );
+router.post(
+  '/restaurants/:restaurantId/ingredients/:ingredientId/waste',
+  validateObjectId('restaurantId', 'ingredientId'),
+  brainInternal.logIngredientWaste
+);
 
 export default router;

@@ -258,3 +258,27 @@ export async function addIngredientStock(req, res, next) {
     next(err);
   }
 }
+
+export async function logIngredientWaste(req, res, next) {
+  try {
+    const { restaurantId, ingredientId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(restaurantId) || !mongoose.Types.ObjectId.isValid(ingredientId)) {
+      return res.status(400).json({ error: 'Invalid id' });
+    }
+    const quantity = Number(req.body?.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      return res.status(400).json({ error: 'quantity (positive number) required' });
+    }
+    const ing = await Ingredient.findOne({ _id: ingredientId, restaurantId }).select('name unit currentStock').lean();
+    if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
+    const before = ing.currentStock || 0;
+    await updateIngredientStock(
+      restaurantId,
+      [{ ingredientId, delta: -quantity }],
+      { source: 'waste_log', referenceType: 'waste_log', note: String(req.body?.note || 'Waste via Sling chat').slice(0, 200) }
+    );
+    res.json({ name: ing.name, unit: ing.unit, before, after: before - quantity });
+  } catch (err) {
+    next(err);
+  }
+}
