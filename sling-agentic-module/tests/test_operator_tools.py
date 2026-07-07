@@ -41,3 +41,29 @@ def test_add_ingredient_stock_registered_as_write():
     from src.agent.ask_graph import WRITE_TOOL_NAMES, ALL_LC_TOOLS
     assert "tool_add_ingredient_stock" in WRITE_TOOL_NAMES
     assert any(t.name == "tool_add_ingredient_stock" for t in ALL_LC_TOOLS)
+
+
+def test_log_waste_posts_to_node():
+    captured = {}
+
+    async def fake_post(url, json=None, headers=None):
+        captured["url"] = url
+        captured["json"] = json
+        return _resp(200, {"name": "Paneer", "unit": "kg", "before": 5, "after": 3})
+
+    client = MagicMock()
+    client.post = AsyncMock(side_effect=fake_post)
+    cm = MagicMock()
+    cm.__aenter__ = AsyncMock(return_value=client)
+    cm.__aexit__ = AsyncMock(return_value=False)
+
+    async def go():
+        from src.tools.owner_tools import log_ingredient_waste
+        with patch("src.tools.owner_tools.httpx.AsyncClient", return_value=cm):
+            return await log_ingredient_waste("RID", "ING", 2, ingredient_name="Paneer", unit="kg")
+
+    out = asyncio.run(go())
+    assert out["success"] is True and out["after"] == 3 and "/waste" in captured["url"]
+    from src.tools.owner_tools import OWNER_WRITE_TOOLS
+    from src.agent.ask_graph import WRITE_TOOL_NAMES
+    assert "log_ingredient_waste" in OWNER_WRITE_TOOLS and "tool_log_ingredient_waste" in WRITE_TOOL_NAMES

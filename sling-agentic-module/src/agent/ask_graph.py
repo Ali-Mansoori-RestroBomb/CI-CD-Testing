@@ -21,6 +21,7 @@ from src.agent.tools.result_budget import truncate_tool_result
 from src.tools.owner_tools import (
     add_ingredient_stock,
     create_announcement,
+    log_ingredient_waste,
     query_category_breakdown,
     query_customers,
     query_item_performance,
@@ -209,6 +210,19 @@ async def tool_add_ingredient_stock(
     return json.dumps(result, default=str)
 
 
+@langchain_tool
+async def tool_log_ingredient_waste(
+    restaurant_id: str,
+    ingredient_id: str,
+    quantity: float,
+    ingredient_name: str = "",
+    unit: str = "",
+) -> str:
+    """Log wasted/spoiled ingredient stock. ingredient_id from query_inventory. Requires owner confirmation."""
+    result = await log_ingredient_waste(restaurant_id, ingredient_id, quantity, ingredient_name, unit)
+    return json.dumps(result, default=str)
+
+
 ALL_LC_TOOLS = [
     tool_query_orders,
     tool_query_top_items,
@@ -221,6 +235,7 @@ ALL_LC_TOOLS = [
     tool_update_item_price,
     tool_create_announcement,
     tool_add_ingredient_stock,
+    tool_log_ingredient_waste,
 ]
 
 WRITE_TOOL_NAMES = {
@@ -228,6 +243,7 @@ WRITE_TOOL_NAMES = {
     "tool_update_item_price",
     "tool_create_announcement",
     "tool_add_ingredient_stock",
+    "tool_log_ingredient_waste",
 }
 
 

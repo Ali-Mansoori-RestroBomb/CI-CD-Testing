@@ -580,6 +580,25 @@ async def add_ingredient_stock(restaurant_id: str, ingredient_id: str, quantity:
         return {"success": False, "error": str(e)}
 
 
+async def log_ingredient_waste(restaurant_id: str, ingredient_id: str, quantity: float,
+                                ingredient_name: str = "", unit: str = "") -> dict:
+    """Log wasted/spoiled ingredient stock via Node internal API."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/ingredients/{ingredient_id}/waste"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.post(url, json={"quantity": quantity, "note": "Logged via Sling chat"},
+                                     headers=_internal_headers())
+            if resp.status_code == 200:
+                data = resp.json()
+                return {"success": True, "name": data.get("name", ingredient_name),
+                        "unit": data.get("unit", unit), "before": data.get("before"), "after": data.get("after")}
+            return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except Exception as e:
+        log.error("write_tool_failed", tool="log_ingredient_waste", error=str(e))
+        return {"success": False, "error": str(e)}
+
+
 async def create_announcement(restaurant_id: str, text: str, target: str = "all") -> dict:
     """Send announcement via Node.js internal API."""
     base = settings.node_internal_url.rstrip("/")
@@ -649,6 +668,7 @@ OWNER_WRITE_TOOLS = {
     "update_item_price": update_item_price,
     "create_announcement": create_announcement,
     "add_ingredient_stock": add_ingredient_stock,
+    "log_ingredient_waste": log_ingredient_waste,
 }
 
 OWNER_ALL_TOOLS = {**OWNER_READ_TOOLS, **OWNER_WRITE_TOOLS}
