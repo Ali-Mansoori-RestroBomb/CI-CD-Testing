@@ -9,6 +9,12 @@ import Restaurant from '../models/Restaurant.js';
 import { brain } from '../services/brainClient.js';
 import { checkAndIncrementBrainBudget } from '../services/brainBudget.js';
 
+/** Test seam: allows tests to stub the brain client without mocking the module. */
+let _brain = brain;
+export function __setBrainForTest(b) {
+  _brain = b;
+}
+
 function assertOwnerAccess(req) {
   const restaurantId = req.params.restaurantId;
   if (req.user.role !== 'owner' || req.user.restaurantId !== restaurantId) {
@@ -493,6 +499,19 @@ export async function inventoryAction(req, res, next) {
     });
     if (!data) {
       return res.status(503).json({ error: 'Brain temporarily unavailable' });
+    }
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getAdvisor(req, res, next) {
+  try {
+    const restaurantId = assertOwnerOrManagerAccess(req);
+    const data = await _brain.advisor(restaurantId);
+    if (!data) {
+      return res.status(502).json({ error: 'Advisor temporarily unavailable' });
     }
     res.json(data);
   } catch (err) {

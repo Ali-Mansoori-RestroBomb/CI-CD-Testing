@@ -161,5 +161,12 @@ router.get(
   requirePlanFeature('brainExpectedStock'),
   brainController.getExpectedStock
 );
+router.get(
+  '/:restaurantId/brain/advisor',
+  requireOwnerOrManager,
+  requireActivePlan,
+  requirePlanFeature('brainAsk'),
+  brainController.getAdvisor
+);
 
 export default router;
