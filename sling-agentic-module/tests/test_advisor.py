@@ -1,4 +1,8 @@
+import asyncio
+from unittest.mock import patch, AsyncMock
+
 from src.orchestrator.advisor import _score, _rank
+from src.orchestrator import advisor as adv
 
 
 def test_score_weights_impact_urgency_confidence():
@@ -17,3 +21,33 @@ def test_rank_sorts_and_truncates():
     ranked = _rank(items, top_n=2)
     assert [r["id"] for r in ranked] == ["b", "c"]
     assert all("priority" in r for r in ranked)
+
+
+def test_low_stock_items_flags_negative_and_low():
+    inv = {"ingredients": [
+        {"id": "i1", "name": "Avocado", "currentStock": -0.25, "unit": "piece", "minimumStock": 5, "low": True},
+        {"id": "i2", "name": "Cheese", "currentStock": 20, "unit": "kg", "minimumStock": 5, "low": False},
+    ]}
+    async def go():
+        with patch.object(adv, "query_inventory", new=AsyncMock(return_value=inv)):
+            return await adv._low_stock_items("r1")
+    items = asyncio.run(go())
+    assert len(items) == 1                                  # only the low one
+    it = items[0]
+    assert it["category"] == "stock" and "Avocado" in it["title"]
+    assert it["action"]["tool"] == "tool_add_ingredient_stock"
+    assert it["action"]["params"]["ingredient_id"] == "i1"
+    assert it["action"]["params"]["quantity"] > 0           # tops up toward minimum
+
+def test_unpaid_item_from_orders():
+    async def go():
+        with patch.object(adv, "query_orders", new=AsyncMock(return_value={"unpaid_orders": 3, "unpaid_amount": 880})):
+            return await adv._unpaid_item("r1")
+    items = asyncio.run(go())
+    assert len(items) == 1 and items[0]["impact_inr"] == 880 and "3" in items[0]["title"]
+
+def test_unpaid_item_empty_when_none():
+    async def go():
+        with patch.object(adv, "query_orders", new=AsyncMock(return_value={"unpaid_orders": 0, "unpaid_amount": 0})):
+            return await adv._unpaid_item("r1")
+    assert asyncio.run(go()) == []
