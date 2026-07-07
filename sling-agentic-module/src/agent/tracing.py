@@ -25,6 +25,9 @@ Example:
 
 from __future__ import annotations
 
+import json
+import os
+import time
 from typing import Any
 
 import structlog
@@ -32,6 +35,30 @@ import structlog
 from src.config.settings import settings
 
 log = structlog.get_logger()
+
+# --- Zero-dep per-turn trace (works now; hosted UI optional) ------------------
+_TURN_TRACE_ENABLED = os.environ.get("SLING_TRACE", "1") != "0"
+_TURN_TRACE_DIR = os.environ.get("SLING_TRACE_DIR", "/tmp/sling-traces")
+
+
+def trace_turn(restaurant_id, question, *, model, provider, tools_used, latency_ms,
+               cached, answer: str = "", error: str | None = None) -> None:
+    """Append one structured JSONL line per Sling turn — the same signal a hosted tool would show
+    (question, model/provider, tools, latency, cache hit, answer, error). Never raises."""
+    if not _TURN_TRACE_ENABLED:
+        return
+    rec = {
+        "ts": round(time.time(), 3), "restaurant_id": restaurant_id,
+        "question": (question or "")[:500], "model": model, "provider": provider,
+        "tools_used": tools_used, "latency_ms": latency_ms, "cached": cached,
+        "error": error, "answer": (answer or "")[:800],
+    }
+    try:
+        os.makedirs(_TURN_TRACE_DIR, exist_ok=True)
+        with open(os.path.join(_TURN_TRACE_DIR, "turns.jsonl"), "a") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception as e:  # tracing must never break a turn
+        log.warning("sling_trace_write_failed", error=str(e))
 
 # Module-level client (initialized lazily)
 _langfuse_client = None

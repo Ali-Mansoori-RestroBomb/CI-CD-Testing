@@ -1,5 +1,6 @@
 import json
 import structlog
+import time
 from datetime import datetime, timezone, timedelta
 from typing import Any, AsyncGenerator
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
@@ -15,6 +16,7 @@ from src.agent.sling_help import product_help
 from src.agent.sling_llm import build_ask_llm, build_fallback_llm, emit_llm_cost, is_openai_model
 from src.agent.memory import get_user_memory_context
 from src.agent.answer_cache import get_cached, set_cached
+from src.agent.tracing import trace_turn
 from src.tools.owner_tools import query_inventory as _query_inventory
 from src.config.settings import settings
 
@@ -152,6 +154,7 @@ async def run_sling_agent(
     segment: str = "restro", session_id: str = "default",
     conversation_history: list[dict] | None = None, store=None,
 ) -> AsyncGenerator[ServerSentEvent, None]:
+    t0 = time.time()
     yield sse_event("status", {"type": "thinking", "message": "Soch raha hoon..."})
 
     # Answer cache: a repeated pure lookup replays instantly. EXACT-match only — semantic matching
@@ -163,6 +166,9 @@ async def run_sling_agent(
             text = hit.get("text", "")
             for i in range(0, len(text), 20):
                 yield sse_event("token", {"text": text[i:i + 20]})
+            trace_turn(restaurant_id, question, model="cache", provider="cache",
+                       tools_used=hit.get("tools_used", []), latency_ms=int((time.time() - t0) * 1000),
+                       cached=True, answer=text)
             yield sse_event("done", {"tools_used": hit.get("tools_used", []), "pending_actions": [], "follow_ups": hit.get("follow_ups", []), "cached": True})
             return
 
@@ -262,6 +268,9 @@ async def run_sling_agent(
             yield sse_event("token", {"text": text[i:i + 20]})
         if cacheable and not pending and text.strip():  # cache a clean read-only answer
             set_cached(restaurant_id, question, {"text": text, "tools_used": tools_used})
+        trace_turn(restaurant_id, question, model=active_model, provider=active_provider,
+                   tools_used=tools_used, latency_ms=int((time.time() - t0) * 1000),
+                   cached=False, answer=text)
         yield sse_event("done", {"tools_used": tools_used, "pending_actions": [p["id"] for p in pending], "follow_ups": []})
         return
 
