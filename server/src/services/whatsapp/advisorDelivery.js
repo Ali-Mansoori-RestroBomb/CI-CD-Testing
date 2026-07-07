@@ -10,12 +10,21 @@ export function __setAdvisorForTest(fn) { _advisor = fn; }
 
 export function formatAdvisorWhatsApp(restaurantName, advisor) {
   const items = Array.isArray(advisor?.items) ? advisor.items.slice(0, 4) : [];
-  if (!items.length) return null;
-  const lines = items.map((it, i) => `${i + 1}. ${it.title}`);
+  const acknowledgments = Array.isArray(advisor?.acknowledgments) ? advisor.acknowledgments : [];
+  if (!items.length && !acknowledgments.length) return null;
+
+  const ackLines = acknowledgments.length
+    ? [...acknowledgments.map((ack) => ack), '']
+    : [];
+  const itemLines = items.length
+    ? items.map((it, i) => `${i + 1}. ${it.title}`)
+    : [];
+
   return [
     `🔔 *${restaurantName}* — aaj ye dekho:`,
     '',
-    ...lines,
+    ...ackLines,
+    ...itemLines,
     '',
     'Dashboard pe ek tap mein action lo 👉',
   ].join('\n');

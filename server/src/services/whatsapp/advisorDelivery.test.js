@@ -27,6 +27,28 @@ describe('advisor whatsapp delivery', () => {
     assert.equal(formatAdvisorWhatsApp('X', null), null);
   });
 
+  test('brief prepends acknowledgments above the items', () => {
+    const msg = formatAdvisorWhatsApp('Sip & Kush', {
+      acknowledgments: ['✅ Milk theek ho gaya — badhiya!'],
+      items: [{ title: '⚠️ Avocado khatam' }],
+    });
+    const ackIdx = msg.indexOf('Milk theek');
+    const itemIdx = msg.indexOf('Avocado khatam');
+    assert.ok(ackIdx > -1 && itemIdx > -1 && ackIdx < itemIdx);   // ack appears before items
+  });
+
+  test('brief sends when there are only acknowledgments (no items)', () => {
+    const msg = formatAdvisorWhatsApp('Sip & Kush', {
+      acknowledgments: ['✅ Milk theek ho gaya — badhiya!'],
+      items: [],
+    });
+    assert.match(msg, /Milk theek/);
+  });
+
+  test('format returns null when no items and no acknowledgments', () => {
+    assert.equal(formatAdvisorWhatsApp('X', { items: [], acknowledgments: [] }), null);
+  });
+
   test('deliverAdvisor sends from the platform number to the owner', async () => {
     await deliverAdvisor(restaurant, 'hello');
     assert.equal(calls.length, 1);

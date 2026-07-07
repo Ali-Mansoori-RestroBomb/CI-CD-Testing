@@ -39,6 +39,25 @@ describe('AdvisorCard', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('renders acknowledgments', async () => {
+    fetchAdvisor.mockResolvedValue({
+      acknowledgments: ['✅ Milk theek ho gaya'],
+      items: [ITEM],
+    });
+    render(<AdvisorCard restaurantId="r1" />);
+    expect(await screen.findByText(/Milk theek ho gaya/)).toBeInTheDocument();
+  });
+
+  it('renders the card when there are only acknowledgments and no items', async () => {
+    fetchAdvisor.mockResolvedValue({
+      acknowledgments: ['✅ Milk theek ho gaya'],
+      items: [],
+    });
+    const { container } = render(<AdvisorCard restaurantId="r1" />);
+    expect(await screen.findByText(/Milk theek ho gaya/)).toBeInTheDocument();
+    expect(container).not.toBeEmptyDOMElement();
+  });
+
   it('renders nothing when the fetch fails', async () => {
     fetchAdvisor.mockRejectedValue(new Error('nope'));
     const { container } = render(<AdvisorCard restaurantId="r1" />);

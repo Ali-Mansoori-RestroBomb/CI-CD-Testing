@@ -40,8 +40,23 @@ function SparkIcon() {
   );
 }
 
+function CheckIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true">
+      <path
+        d="M5 13l4 4L19 7"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export default function AdvisorCard({ restaurantId }) {
   const [items, setItems] = useState([]);
+  const [acknowledgments, setAcknowledgments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [rowState, setRowState] = useState({}); // id -> { status: 'pending' | 'error', message }
   const [toast, setToast] = useState(null); // { type: 'success' | 'error', message }
@@ -55,10 +70,12 @@ export default function AdvisorCard({ restaurantId }) {
       .then((data) => {
         if (!mounted) return;
         setItems(Array.isArray(data?.items) ? data.items : []);
+        setAcknowledgments(Array.isArray(data?.acknowledgments) ? data.acknowledgments : []);
       })
       .catch(() => {
         if (!mounted) return;
         setItems([]);
+        setAcknowledgments([]);
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -92,7 +109,7 @@ export default function AdvisorCard({ restaurantId }) {
     }
   }, [restaurantId, showToast]);
 
-  if (loading || items.length === 0) return null;
+  if (loading || (items.length === 0 && acknowledgments.length === 0)) return null;
 
   const visible = items.slice(0, MAX_ITEMS);
 
@@ -102,11 +119,28 @@ export default function AdvisorCard({ restaurantId }) {
         <SparkIcon />
         <div>
           <h2 className="text-sm font-semibold text-gray-900">What needs you today</h2>
-          <p className="text-xs text-gray-500">
-            Top {visible.length} thing{visible.length !== 1 ? 's' : ''} worth a look
-          </p>
+          {visible.length > 0 && (
+            <p className="text-xs text-gray-500">
+              Top {visible.length} thing{visible.length !== 1 ? 's' : ''} worth a look
+            </p>
+          )}
         </div>
       </header>
+
+      {acknowledgments.length > 0 && (
+        <ul className="mb-2 space-y-1.5">
+          {acknowledgments.map((ack, i) => (
+            <li
+              // eslint-disable-next-line react/no-array-index-key
+              key={i}
+              className="flex items-start gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
+            >
+              <CheckIcon />
+              <span>{ack}</span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <ul className="space-y-2">
         {visible.map((item) => {
