@@ -168,6 +168,10 @@ export default function OrderScreen({
   const [checkingDelivery, setCheckingDelivery] = useState(false);
   const [showDeliveryModal, setShowDeliveryModal] = useState(false);
   const [placing, setPlacing] = useState(false);
+  // Synchronous in-flight guard. `placing` state can lag a render behind — offline,
+  // a request resolves before React commits, so rapid re-entry reads a stale
+  // `placing=false` and double-submits. The ref flips immediately, closing that race.
+  const placingRef = useRef(false);
   // Counter-only: skip KOT on this punch
   const [skipKot, setSkipKot] = useState(false);
   // Counter-only: Pay & punch settle sheet
@@ -312,6 +316,10 @@ export default function OrderScreen({
     if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return;
 
     function handleKey(e) {
+      // Ignore OS key auto-repeat (held key). Without this, holding Enter/1–9 fires
+      // add()/punch() every ~200ms — offline that races setCart([]) and floods the
+      // session with duplicate 1-item orders (see Spot-69 incident).
+      if (e.repeat) return;
       // Ignore when an editable element is focused
       const tag = document.activeElement?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -596,7 +604,7 @@ export default function OrderScreen({
    *   manualDiscount: discount preset | null
    */
   async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null, internal = null } = {}) {
-    if (placing || cart.length === 0) return;
+    if (placingRef.current || placing || cart.length === 0) return;
     // Validate captured contact when present (format must be a real mobile / name).
     // Bogus/internal punches never capture a customer — skip the gate entirely.
     if (captureCustomer && !internal) {
@@ -613,6 +621,7 @@ export default function OrderScreen({
       if (!delivery.address.trim() || !/^\d{6}$/.test(delivery.pinCode.trim())) { setShowDeliveryModal(true); return; }
       if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { setShowDeliveryModal(true); return; }
     }
+    placingRef.current = true;
     setPlacing(true);
     try {
       const payload = {
@@ -700,6 +709,7 @@ export default function OrderScreen({
     } catch (e) {
       alert(e?.response?.data?.error || 'Failed to punch order');
     } finally {
+      placingRef.current = false;
       setPlacing(false);
     }
   }
