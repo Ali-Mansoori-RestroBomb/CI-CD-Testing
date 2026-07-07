@@ -67,9 +67,10 @@ async def query_orders(
     group_by: str | None = None,
     dish_name: str | None = None,
     category: str | None = None,
+    payment_status: str | None = None,
     limit: int = 500,
 ) -> dict:
-    """Query orders: total count, revenue, avg order value, grouped breakdown."""
+    """Query orders: count, revenue, avg order value, grouped breakdown, and payment (paid/unpaid). payment_status='unpaid' finds bills with no payment recorded; 'paid' finds collected ones."""
     db = _get_db()
     if db is None:
         return {"total_orders": 0, "total_revenue": 0, "avg_order_value": 0, "orders_by_group": []}
@@ -85,8 +86,13 @@ async def query_orders(
     if dish_name:
         match["items.name"] = _dish_regex(dish_name)
 
+    if payment_status == "unpaid":
+        match["paymentMethod"] = None
+    elif payment_status == "paid":
+        match["paymentMethod"] = {"$ne": None}
+
     coll = db["orders"]
-    cursor = coll.find(match, {"items": 1, "total": 1, "createdAt": 1}).limit(limit)
+    cursor = coll.find(match, {"items": 1, "total": 1, "createdAt": 1, "paymentMethod": 1}).limit(limit)
     orders = await cursor.to_list(length=limit)
 
     menu_coll = db["menuitems"]
@@ -165,10 +171,19 @@ async def query_orders(
                 by_cat[cat]["revenue"] += float(item.get("price") or 0) * int(item.get("quantity") or 0)
         groups = sorted(by_cat.values(), key=lambda x: x["revenue"], reverse=True)
 
+    unpaid = [o for o in orders if not o.get("paymentMethod")]
+    by_payment: dict = {}
+    for o in orders:
+        key = o.get("paymentMethod") or "unpaid"
+        by_payment[key] = by_payment.get(key, 0) + 1
+
     return {
         "total_orders": total_orders,
         "total_revenue": round(total_revenue, 2),
         "avg_order_value": round(avg_value, 2),
+        "unpaid_orders": len(unpaid),
+        "unpaid_amount": round(sum(float(o.get("total") or 0) for o in unpaid), 2),
+        "by_payment": by_payment,
         "orders_by_group": groups[:50],
     }
 

@@ -36,6 +36,28 @@ def _today_ist() -> str:
     return datetime.now(IST).strftime("%A, %d %B %Y")
 
 
+# Cost routing: cheap lookups → Haiku (primary_model); reasoning/advice → Sonnet (smart_model).
+# Conservative — defaults to the smart model when unsure, so quality is never the casualty.
+_ADVISORY_HINTS = (
+    "kyu", "kyun", "why", "should i", "kya karu", "kya karoon", "kaise", "badha", "suggest",
+    "plan", "analyz", "improve", "grow", "kholu", "kholoon", "strategy", "recommend", "compare",
+    "better", "opinion", "sochu", "expand", "reason",
+)
+_LOOKUP_HINTS = (
+    "kitna", "kitne", "kitni", "kaunsa", "kaun sa", "how much", "how many", "list", "sabse",
+    "top", "kya tha", "kya hai", "stock", "unpaid", "sales", "revenue", "kab", "kitna hua",
+)
+
+
+def _pick_model(question: str) -> str:
+    q = (question or "").lower()
+    if any(h in q for h in _ADVISORY_HINTS):
+        return settings.smart_model
+    if len(q) <= 90 and any(h in q for h in _LOOKUP_HINTS):
+        return settings.primary_model
+    return settings.smart_model
+
+
 def _extract_text(content) -> str:
     """Anthropic (Sonnet 5 etc.) may return content as a LIST of blocks including internal
     'thinking' blocks with signatures — extract only the visible text, never the reasoning."""
@@ -71,8 +93,13 @@ async def run_sling_agent(
         segment=segment, restaurant_id=restaurant_id, memory_context=memory_context,
         today=_today_ist())
 
-    model = build_ask_llm(settings.smart_model).bind_tools(SLING_TOOLS)
-    messages: list[Any] = [SystemMessage(content=system_prompt)]
+    model_name = _pick_model(question)
+    model = build_ask_llm(model_name).bind_tools(SLING_TOOLS)
+    # Cache the big static prefix (persona + all tool schemas) so loop iterations and repeat
+    # questions read it at ~10% input cost instead of re-paying full price every call.
+    messages: list[Any] = [
+        SystemMessage(content=[{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}])
+    ]
     for turn in (conversation_history or [])[-6:]:
         role = turn.get("role")
         messages.append(AIMessage(content=turn.get("content", "")) if role == "assistant"
@@ -90,7 +117,7 @@ async def run_sling_agent(
             yield sse_event("error", {"code": "llm_error", "message": "Sorry — I hit a snag just now. Try again in a moment.", "recovery": "Retry your question.", "fatal": True})
             yield sse_event("done", {"tools_used": tools_used, "pending_actions": [p["id"] for p in pending], "follow_ups": []})
             return
-        await emit_llm_cost(restaurant_id, session_id, settings.smart_model, response)
+        await emit_llm_cost(restaurant_id, session_id, model_name, response)
         tool_calls = getattr(response, "tool_calls", None) or []
 
         if tool_calls:

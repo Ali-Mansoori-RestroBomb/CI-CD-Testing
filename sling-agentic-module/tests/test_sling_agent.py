@@ -68,3 +68,32 @@ def test_extract_text_skips_thinking_blocks():
     out = _extract_text(blocks)
     assert out == "Aapka top item Cold Coffee hai."
     assert "secret" not in out and "sigABC" not in out
+
+
+def test_pick_model_routes_lookup_cheap_advice_smart():
+    from src.agent.sling_agent import _pick_model
+    from src.config.settings import settings
+    assert _pick_model("mera aaj ka sales kya tha?") == settings.primary_model
+    assert _pick_model("inventory mein avocado kitne hai?") == settings.primary_model
+    assert _pick_model("kya main dusra outlet kholu?") == settings.smart_model
+    assert _pick_model("analyze my menu and suggest improvements") == settings.smart_model
+
+
+def test_system_prompt_cached_and_lookup_routed_to_cheap_model():
+    from src.config.settings import settings
+    captured = {}
+    model = MagicMock(); model.bind_tools.return_value = model
+    async def fake_ainvoke(messages):
+        captured["messages"] = messages
+        return _final("theek hai")
+    model.ainvoke = AsyncMock(side_effect=fake_ainvoke)
+    async def go():
+        with patch("src.agent.sling_agent.build_ask_llm", return_value=model) as bld, \
+             patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name":"Sling","gender":"female"})):
+            await _collect(run_sling_agent(restaurant_id="r1", question="mera sales kya tha?", session_id="s1"))
+            return bld
+    bld = asyncio.run(go())
+    sys_msg = captured["messages"][0]
+    assert isinstance(sys_msg.content, list)
+    assert sys_msg.content[0]["cache_control"] == {"type": "ephemeral"}
+    bld.assert_called_with(settings.primary_model)  # lookup → cheap model
