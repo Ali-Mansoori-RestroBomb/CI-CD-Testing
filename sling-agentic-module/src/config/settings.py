@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     # the app loads .env into this object, NOT os.environ, so env-only won't reach it.
     openai_api_key: str = ""
     openai_compat_api_base: str = ""
+    # OpenAI fallback for when Anthropic is down / out of credit (Sling switches over mid-turn).
+    openai_fallback_model: str = "gpt-5"
     # Use a model id your Anthropic key supports (Haiku 4.5; older claude-3-5-haiku-20241022 may 404)
     primary_model: str = "claude-haiku-4-5-20251001"
     smart_model: str = "claude-sonnet-5"

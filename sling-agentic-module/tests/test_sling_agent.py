@@ -97,3 +97,34 @@ def test_system_prompt_cached_and_lookup_routed_to_cheap_model():
     assert isinstance(sys_msg.content, list)
     assert sys_msg.content[0]["cache_control"] == {"type": "ephemeral"}
     bld.assert_called_with(settings.primary_model)  # lookup → cheap model
+
+
+def test_falls_back_to_openai_when_anthropic_errors():
+    import json as _json
+    anthropic = MagicMock(); anthropic.bind_tools.return_value = anthropic
+    anthropic.ainvoke = AsyncMock(side_effect=RuntimeError("your credit balance is too low"))
+    openai = MagicMock(); openai.bind_tools.return_value = openai
+    openai.ainvoke = AsyncMock(return_value=_final("OpenAI ne jawab diya"))
+    async def go():
+        with patch("src.agent.sling_agent.build_ask_llm", return_value=anthropic), \
+             patch("src.agent.sling_agent.build_fallback_llm", return_value=openai), \
+             patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name":"Sling","gender":"female"})):
+            return await _collect(run_sling_agent(restaurant_id="r1", question="kya main outlet kholu?", session_id="s1"))
+    events = asyncio.run(go())
+    joined = "".join(_json.loads(e.data)["text"] for e in events if e.event == "token")
+    assert "OpenAI ne jawab diya" in joined
+    assert events[-1].event == "done"
+    openai.ainvoke.assert_awaited()  # fallback actually used
+
+
+def test_no_fallback_configured_ends_gracefully():
+    anthropic = MagicMock(); anthropic.bind_tools.return_value = anthropic
+    anthropic.ainvoke = AsyncMock(side_effect=RuntimeError("boom"))
+    async def go():
+        with patch("src.agent.sling_agent.build_ask_llm", return_value=anthropic), \
+             patch("src.agent.sling_agent.build_fallback_llm", return_value=None), \
+             patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name":"Sling","gender":"female"})):
+            return await _collect(run_sling_agent(restaurant_id="r1", question="test", session_id="s1"))
+    events = asyncio.run(go())
+    kinds = [e.event for e in events]
+    assert "error" in kinds and kinds[-1] == "done"

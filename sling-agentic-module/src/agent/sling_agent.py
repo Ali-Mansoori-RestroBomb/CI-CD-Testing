@@ -1,4 +1,5 @@
 import json
+import structlog
 from datetime import datetime, timezone, timedelta
 from typing import Any, AsyncGenerator
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
@@ -11,11 +12,12 @@ from src.agent.tools.result_budget import truncate_tool_result
 from src.agent.sling_config import get_assistant_config
 from src.agent.sling_persona import build_sling_system_prompt
 from src.agent.sling_help import product_help
-from src.agent.sling_llm import build_ask_llm, emit_llm_cost
+from src.agent.sling_llm import build_ask_llm, build_fallback_llm, emit_llm_cost
 from src.agent.memory import get_user_memory_context
 from src.tools.owner_tools import query_inventory as _query_inventory
 from src.config.settings import settings
 
+log = structlog.get_logger()
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -95,6 +97,7 @@ async def run_sling_agent(
 
     model_name = _pick_model(question)
     model = build_ask_llm(model_name).bind_tools(SLING_TOOLS)
+    active_model, active_provider, fell_back = model_name, "anthropic", False
     # Cache the big static prefix (persona + all tool schemas) so loop iterations and repeat
     # questions read it at ~10% input cost instead of re-paying full price every call.
     messages: list[Any] = [
@@ -112,12 +115,27 @@ async def run_sling_agent(
     for iteration in range(MAX_ITERS):
         try:
             response = await model.ainvoke(messages)
-        except Exception:
-            # Transient LLM error (timeout/rate-limit) — end the turn gracefully, don't crash the stream.
-            yield sse_event("error", {"code": "llm_error", "message": "Sorry — I hit a snag just now. Try again in a moment.", "recovery": "Retry your question.", "fatal": True})
-            yield sse_event("done", {"tools_used": tools_used, "pending_actions": [p["id"] for p in pending], "follow_ups": []})
-            return
-        await emit_llm_cost(restaurant_id, session_id, model_name, response)
+        except Exception as first_err:
+            # Anthropic down / out of credit / rate-limited → fall back to OpenAI (GPT-5) once and retry.
+            fb = None if fell_back else build_fallback_llm()
+            if fb is not None:
+                fell_back = True
+                model = fb.bind_tools(SLING_TOOLS)
+                active_model, active_provider = settings.openai_fallback_model, "openai"
+                # OpenAI doesn't understand Anthropic cache_control blocks — flatten the system prompt.
+                messages[0] = SystemMessage(content=system_prompt)
+                log.warning("sling_llm_fallback_openai", to=active_model, error=str(first_err)[:150])
+                try:
+                    response = await model.ainvoke(messages)
+                except Exception:
+                    yield sse_event("error", {"code": "llm_error", "message": "Sorry — I hit a snag just now. Try again in a moment.", "recovery": "Retry your question.", "fatal": True})
+                    yield sse_event("done", {"tools_used": tools_used, "pending_actions": [p["id"] for p in pending], "follow_ups": []})
+                    return
+            else:
+                yield sse_event("error", {"code": "llm_error", "message": "Sorry — I hit a snag just now. Try again in a moment.", "recovery": "Retry your question.", "fatal": True})
+                yield sse_event("done", {"tools_used": tools_used, "pending_actions": [p["id"] for p in pending], "follow_ups": []})
+                return
+        await emit_llm_cost(restaurant_id, session_id, active_model, response, active_provider)
         tool_calls = getattr(response, "tool_calls", None) or []
 
         if tool_calls:
