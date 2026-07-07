@@ -599,6 +599,29 @@ async def log_ingredient_waste(restaurant_id: str, ingredient_id: str, quantity:
         return {"success": False, "error": str(e)}
 
 
+async def create_ingredient(restaurant_id: str, name: str, unit: str,
+                            minimum_stock: float = 0, initial_stock: float = 0) -> dict:
+    """Create a new ingredient (optionally with initial stock) via Node internal API."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/ingredients/create"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.post(
+                url,
+                json={"name": name, "unit": unit, "minimum_stock": minimum_stock, "initial_stock": initial_stock},
+                headers=_internal_headers(),
+            )
+            if resp.status_code == 200:
+                return {"success": True, **resp.json()}
+            if resp.status_code == 409:
+                data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+                return {"success": False, "error": "already_exists", **data}
+            return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except Exception as e:
+        log.error("write_tool_failed", tool="create_ingredient", error=str(e))
+        return {"success": False, "error": str(e)}
+
+
 async def create_offer(
     restaurant_id: str,
     label: str,
@@ -713,6 +736,7 @@ OWNER_WRITE_TOOLS = {
     "create_announcement": create_announcement,
     "add_ingredient_stock": add_ingredient_stock,
     "log_ingredient_waste": log_ingredient_waste,
+    "create_ingredient": create_ingredient,
     "create_offer": create_offer,
 }
 

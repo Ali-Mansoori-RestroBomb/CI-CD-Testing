@@ -99,3 +99,22 @@ def test_create_offer_registered_as_write():
     assert "create_offer" in OWNER_WRITE_TOOLS
     assert "tool_create_offer" in WRITE_TOOL_NAMES
     assert any(t.name == "tool_create_offer" for t in ALL_LC_TOOLS)
+
+
+def test_create_ingredient_posts_to_node():
+    captured = {}
+    async def fake_post(url, json=None, headers=None):
+        captured["url"] = url; captured["json"] = json
+        return _resp(200, {"ingredient_id": "ing9", "name": "Onion", "unit": "kg", "currentStock": 10})
+    client = MagicMock(); client.post = AsyncMock(side_effect=fake_post)
+    cm = MagicMock(); cm.__aenter__ = AsyncMock(return_value=client); cm.__aexit__ = AsyncMock(return_value=False)
+    async def go():
+        from src.tools.owner_tools import create_ingredient
+        with patch("src.tools.owner_tools.httpx.AsyncClient", return_value=cm):
+            return await create_ingredient("RID", "Onion", "kg", minimum_stock=5, initial_stock=10)
+    out = asyncio.run(go())
+    assert out["success"] is True and out["ingredient_id"] == "ing9"
+    assert "/ingredients/create" in captured["url"] and captured["json"]["initial_stock"] == 10
+    from src.tools.owner_tools import OWNER_WRITE_TOOLS
+    from src.agent.ask_graph import WRITE_TOOL_NAMES
+    assert "create_ingredient" in OWNER_WRITE_TOOLS and "tool_create_ingredient" in WRITE_TOOL_NAMES

@@ -131,6 +131,9 @@ def _action_label(name: str, args: dict) -> str:
         return f"Add {g('quantity', '?')} {g('unit', '')} {g('ingredient_name', 'item')} to stock".replace("  ", " ")
     if name == "tool_log_ingredient_waste":
         return f"Log {g('quantity', '?')} {g('unit', '')} {g('ingredient_name', 'item')} as waste".replace("  ", " ")
+    if name == "tool_create_ingredient":
+        stock = f" (+{g('initial_stock')} {g('unit', '')})" if g("initial_stock") else ""
+        return f"Create ingredient {g('name', 'item')} in {g('unit', '')}{stock}".replace("  ", " ")
     if name == "tool_create_offer":
         symbol = "%" if g("offer_type") == "percentage" else "₹"
         amt = f"{g('value', '?')}{symbol}" if symbol == "%" else f"{symbol}{g('value', '?')}"

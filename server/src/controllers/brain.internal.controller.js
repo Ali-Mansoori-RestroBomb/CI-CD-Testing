@@ -353,3 +353,36 @@ export async function logIngredientWaste(req, res, next) {
     next(err);
   }
 }
+
+export async function createIngredient(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(restaurantId)) {
+      return res.status(400).json({ error: 'Invalid restaurant id' });
+    }
+    const name = String(req.body?.name || '').trim();
+    const unit = String(req.body?.unit || '').trim();
+    if (!name || !unit) return res.status(400).json({ error: 'name and unit required' });
+    const minimumStock = Math.max(0, Number(req.body?.minimum_stock) || 0);
+    const initialStock = Math.max(0, Number(req.body?.initial_stock) || 0);
+    // Reject a duplicate (case-insensitive same name for this restaurant).
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const existing = await Ingredient.findOne({
+      restaurantId, name: { $regex: `^${escaped}$`, $options: 'i' },
+    }).select('_id name unit').lean();
+    if (existing) {
+      return res.status(409).json({ error: 'Ingredient already exists', ingredient_id: String(existing._id), name: existing.name, unit: existing.unit });
+    }
+    const ing = await Ingredient.create({ restaurantId, name, unit, minimumStock, currentStock: 0 });
+    if (initialStock > 0) {
+      await updateIngredientStock(
+        restaurantId,
+        [{ ingredientId: ing._id, delta: initialStock }],
+        { source: 'purchase_order', referenceType: 'manual', note: 'Initial stock via Sling chat' }
+      );
+    }
+    res.json({ ingredient_id: String(ing._id), name: ing.name, unit: ing.unit, minimumStock, currentStock: initialStock });
+  } catch (err) {
+    next(err);
+  }
+}

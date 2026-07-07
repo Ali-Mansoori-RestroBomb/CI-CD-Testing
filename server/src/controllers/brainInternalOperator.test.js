@@ -114,3 +114,40 @@ describe('brain-internal operator: create offer', () => {
     assert.equal(o.dailyWindow.end, 1080);   // 18:00 = 1080 min
   });
 });
+
+describe('brain-internal operator: create ingredient', () => {
+  let mongod2, Ingredient, Restaurant, ctrl, r;
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY='a'.repeat(64); process.env.BRAIN_INTERNAL_SECRET='secret';
+    mongod2 = await MongoMemoryServer.create({instance:{launchTimeout:60000}}); await mongoose.connect(mongod2.getUri());
+    Ingredient=(await import('../models/Ingredient.js')).default;
+    Restaurant=(await import('../models/Restaurant.js')).default;
+    ctrl=await import('./brain.internal.controller.js');
+  });
+  after(async () => { await mongoose.disconnect(); await mongod2.stop(); });
+  beforeEach(async () => {
+    await Promise.all([Ingredient.deleteMany({}), Restaurant.deleteMany({})]);
+    r = await Restaurant.create({ name:'C', slug:'c-'+Date.now(), owner:{name:'O',email:'o@x.c',phone:'1',passwordHash:'h'}, plan:{tier:'growth',isActive:true} });
+    await Ingredient.create({ restaurantId:r._id, name:'Onion', unit:'kg', currentStock:5 });
+  });
+  const rq = (body) => ({ params:{ restaurantId:String(r._id) }, body, app:{get:()=>null}, get:()=>'secret' });
+  const rs = () => ({ statusCode:200, body:null, status(c){this.statusCode=c;return this;}, json(b){this.body=b;return this;} });
+
+  test('creates a new ingredient with par + initial stock', async () => {
+    const res = rs();
+    await ctrl.createIngredient(rq({ name:'Garlic', unit:'kg', minimum_stock:3, initial_stock:8 }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 200); assert.ok(res.body.ingredient_id);
+    const ing = await Ingredient.findById(res.body.ingredient_id).lean();
+    assert.equal(ing.name, 'Garlic'); assert.equal(ing.minimumStock, 3); assert.equal(ing.currentStock, 8);
+  });
+  test('rejects duplicate (409, case-insensitive)', async () => {
+    const res = rs();
+    await ctrl.createIngredient(rq({ name:'onion', unit:'kg' }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 409);
+  });
+  test('rejects missing unit (400)', async () => {
+    const res = rs();
+    await ctrl.createIngredient(rq({ name:'X' }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 400);
+  });
+});

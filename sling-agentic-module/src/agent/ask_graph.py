@@ -21,6 +21,7 @@ from src.agent.tools.result_budget import truncate_tool_result
 from src.tools.owner_tools import (
     add_ingredient_stock,
     create_announcement,
+    create_ingredient,
     create_offer,
     log_ingredient_waste,
     query_category_breakdown,
@@ -245,6 +246,22 @@ async def tool_create_offer(
     return json.dumps(result, default=str)
 
 
+@langchain_tool
+async def tool_create_ingredient(
+    restaurant_id: str,
+    name: str,
+    unit: str,
+    minimum_stock: float = 0,
+    initial_stock: float = 0,
+) -> str:
+    """Create a NEW ingredient that isn't in inventory yet (e.g. owner says "add onion"). name is the
+    English inventory name, unit e.g. kg/g/piece/litre. Optionally set minimum_stock (par level) and
+    initial_stock (amount already in hand). Use this instead of telling the owner to add it manually.
+    Requires owner confirmation."""
+    result = await create_ingredient(restaurant_id, name, unit, minimum_stock, initial_stock)
+    return json.dumps(result, default=str)
+
+
 ALL_LC_TOOLS = [
     tool_query_orders,
     tool_query_top_items,
@@ -258,6 +275,7 @@ ALL_LC_TOOLS = [
     tool_create_announcement,
     tool_add_ingredient_stock,
     tool_log_ingredient_waste,
+    tool_create_ingredient,
     tool_create_offer,
 ]
 
@@ -267,6 +285,7 @@ WRITE_TOOL_NAMES = {
     "tool_create_announcement",
     "tool_add_ingredient_stock",
     "tool_log_ingredient_waste",
+    "tool_create_ingredient",
     "tool_create_offer",
 }
 

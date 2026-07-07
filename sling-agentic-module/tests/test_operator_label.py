@@ -15,3 +15,8 @@ def test_labels_for_existing_writes_and_fallback():
     assert _action_label("tool_update_item_availability", {"available": False}) == "Mark item unavailable"
     assert _action_label("tool_create_announcement", {}) == "Send announcement"
     assert _action_label("tool_something_new", {}) == "something new"  # graceful fallback
+
+
+def test_label_for_create_ingredient():
+    assert _action_label("tool_create_ingredient", {"name": "Onion", "unit": "kg"}) == "Create ingredient Onion in kg"
+    assert _action_label("tool_create_ingredient", {"name": "Onion", "unit": "kg", "initial_stock": 10}) == "Create ingredient Onion in kg (+10 kg)"
