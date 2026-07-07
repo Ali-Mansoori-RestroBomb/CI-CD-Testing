@@ -60,6 +60,20 @@ def _pick_model(question: str) -> str:
     return settings.smart_model
 
 
+def _cache_wrap(messages: list) -> list:
+    """Moving cache breakpoint on the freshest tool result → the growing tool tail is cached
+    across loop iterations too (not just the static system+tools prefix). Returns a shallow copy;
+    originals stay plain so breakpoints never accumulate past 2 (system + tail). Anthropic-only."""
+    last = messages[-1] if messages else None
+    if isinstance(last, ToolMessage) and isinstance(last.content, str) and last.content:
+        wrapped = ToolMessage(
+            content=[{"type": "text", "text": last.content, "cache_control": {"type": "ephemeral"}}],
+            tool_call_id=last.tool_call_id,
+        )
+        return messages[:-1] + [wrapped]
+    return messages
+
+
 def _extract_text(content) -> str:
     """Anthropic (Sonnet 5 etc.) may return content as a LIST of blocks including internal
     'thinking' blocks with signatures — extract only the visible text, never the reasoning."""
@@ -96,7 +110,8 @@ async def run_sling_agent(
         today=_today_ist())
 
     model_name = _pick_model(question)
-    model = build_ask_llm(model_name).bind_tools(SLING_TOOLS)
+    use_thinking = model_name == settings.smart_model  # reasoning tier thinks; lookups don't
+    model = build_ask_llm(model_name, thinking=use_thinking).bind_tools(SLING_TOOLS)
     active_model, active_provider, fell_back = model_name, "anthropic", False
     # Cache the big static prefix (persona + all tool schemas) so loop iterations and repeat
     # questions read it at ~10% input cost instead of re-paying full price every call.
@@ -114,7 +129,8 @@ async def run_sling_agent(
 
     for iteration in range(MAX_ITERS):
         try:
-            response = await model.ainvoke(messages)
+            # cache the growing tool tail on Anthropic; OpenAI fallback gets plain messages
+            response = await model.ainvoke(messages if fell_back else _cache_wrap(messages))
         except Exception as first_err:
             # Anthropic down / out of credit / rate-limited → fall back to OpenAI (GPT-5) once and retry.
             fb = None if fell_back else build_fallback_llm()

@@ -184,7 +184,7 @@ async def query_orders(
         "unpaid_orders": len(unpaid),
         "unpaid_amount": round(sum(float(o.get("total") or 0) for o in unpaid), 2),
         "by_payment": by_payment,
-        "orders_by_group": groups[:50],
+        "orders_by_group": groups[:30],
     }
 
 
@@ -604,7 +604,14 @@ async def query_inventory(restaurant_id: str, name: str | None = None) -> dict:
             "minimumStock": mn,
             "low": bool(mn) and cur <= mn,
         })
-    return {"ingredients": items, "count": len(items)}
+    total = len(items)
+    items.sort(key=lambda x: (not x["low"], x["currentStock"]))  # low/negative first — most actionable
+    CAP = 40
+    out = {"ingredients": items[:CAP], "count": total}
+    if total > CAP:
+        out["truncated"] = True
+        out["note"] = f"showing {CAP} of {total} (low-stock first) — filter by name for a specific item"
+    return out
 
 
 OWNER_READ_TOOLS = {

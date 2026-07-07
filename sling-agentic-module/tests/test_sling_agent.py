@@ -96,7 +96,7 @@ def test_system_prompt_cached_and_lookup_routed_to_cheap_model():
     sys_msg = captured["messages"][0]
     assert isinstance(sys_msg.content, list)
     assert sys_msg.content[0]["cache_control"] == {"type": "ephemeral"}
-    bld.assert_called_with(settings.primary_model)  # lookup → cheap model
+    bld.assert_called_with(settings.primary_model, thinking=False)  # lookup → cheap model, no thinking
 
 
 def test_falls_back_to_openai_when_anthropic_errors():

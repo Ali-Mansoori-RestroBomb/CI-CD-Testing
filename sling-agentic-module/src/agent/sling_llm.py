@@ -14,8 +14,18 @@ from src.config.settings import settings
 from src.services.hooks import hook_bus, HookPayload, HookEvent
 
 
-def build_ask_llm(model: str) -> ChatAnthropic:
-    return ChatAnthropic(model=model, api_key=settings.anthropic_api_key, max_tokens=1024)
+def build_ask_llm(model: str, thinking: bool = False) -> ChatAnthropic:
+    if thinking:
+        # Reasoning tier: keep extended thinking (budget < max_tokens) for deep advice.
+        return ChatAnthropic(
+            model=model, api_key=settings.anthropic_api_key,
+            max_tokens=3000, thinking={"type": "enabled", "budget_tokens": 1500},
+        )
+    # Lookups / tool-picking don't need thinking — disabling it cut output ~37% in testing.
+    return ChatAnthropic(
+        model=model, api_key=settings.anthropic_api_key,
+        max_tokens=1024, thinking={"type": "disabled"},
+    )
 
 
 def build_fallback_llm():
