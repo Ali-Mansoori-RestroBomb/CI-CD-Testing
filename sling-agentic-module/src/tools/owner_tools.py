@@ -599,6 +599,49 @@ async def log_ingredient_waste(restaurant_id: str, ingredient_id: str, quantity:
         return {"success": False, "error": str(e)}
 
 
+async def create_offer(
+    restaurant_id: str,
+    label: str,
+    offer_type: str,
+    value: float,
+    item_ids: list[str] | None = None,
+    duration_minutes: int = 120,
+    daily_start: int | None = None,
+    daily_end: int | None = None,
+) -> dict:
+    """Create a time-boxed offer (e.g. happy-hour discount) via Node internal API."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/offers/create"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.post(
+                url,
+                json={
+                    "label": label,
+                    "offer_type": offer_type,
+                    "value": value,
+                    "item_ids": item_ids,
+                    "duration_minutes": duration_minutes,
+                    "daily_start": daily_start,
+                    "daily_end": daily_end,
+                },
+                headers=_internal_headers(),
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                return {
+                    "success": True,
+                    "offer_id": data.get("offer_id"),
+                    "label": data.get("label", label),
+                    "type": data.get("type", offer_type),
+                    "value": data.get("value", value),
+                }
+            return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except Exception as e:
+        log.error("write_tool_failed", tool="create_offer", error=str(e))
+        return {"success": False, "error": str(e)}
+
+
 async def create_announcement(restaurant_id: str, text: str, target: str = "all") -> dict:
     """Send announcement via Node.js internal API."""
     base = settings.node_internal_url.rstrip("/")
@@ -669,6 +712,7 @@ OWNER_WRITE_TOOLS = {
     "create_announcement": create_announcement,
     "add_ingredient_stock": add_ingredient_stock,
     "log_ingredient_waste": log_ingredient_waste,
+    "create_offer": create_offer,
 }
 
 OWNER_ALL_TOOLS = {**OWNER_READ_TOOLS, **OWNER_WRITE_TOOLS}

@@ -67,3 +67,35 @@ def test_log_waste_posts_to_node():
     from src.tools.owner_tools import OWNER_WRITE_TOOLS
     from src.agent.ask_graph import WRITE_TOOL_NAMES
     assert "log_ingredient_waste" in OWNER_WRITE_TOOLS and "tool_log_ingredient_waste" in WRITE_TOOL_NAMES
+
+
+def test_create_offer_posts_to_node():
+    captured = {}
+
+    async def fake_post(url, json=None, headers=None):
+        captured["url"] = url
+        captured["json"] = json
+        return _resp(200, {"success": True, "offer_id": "off1", "label": "Happy Hour", "type": "percentage", "value": 20})
+
+    client = MagicMock()
+    client.post = AsyncMock(side_effect=fake_post)
+    cm = MagicMock()
+    cm.__aenter__ = AsyncMock(return_value=client)
+    cm.__aexit__ = AsyncMock(return_value=False)
+
+    async def go():
+        from src.tools.owner_tools import create_offer
+        with patch("src.tools.owner_tools.httpx.AsyncClient", return_value=cm):
+            return await create_offer("RID", "Happy Hour", "percentage", 20, duration_minutes=120)
+
+    out = asyncio.run(go())
+    assert out["success"] is True and out["offer_id"] == "off1"
+    assert "/offers/create" in captured["url"] and captured["json"]["offer_type"] == "percentage"
+
+
+def test_create_offer_registered_as_write():
+    from src.tools.owner_tools import OWNER_WRITE_TOOLS
+    from src.agent.ask_graph import WRITE_TOOL_NAMES, ALL_LC_TOOLS
+    assert "create_offer" in OWNER_WRITE_TOOLS
+    assert "tool_create_offer" in WRITE_TOOL_NAMES
+    assert any(t.name == "tool_create_offer" for t in ALL_LC_TOOLS)

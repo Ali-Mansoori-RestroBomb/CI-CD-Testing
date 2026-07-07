@@ -21,6 +21,7 @@ from src.agent.tools.result_budget import truncate_tool_result
 from src.tools.owner_tools import (
     add_ingredient_stock,
     create_announcement,
+    create_offer,
     log_ingredient_waste,
     query_category_breakdown,
     query_customers,
@@ -223,6 +224,27 @@ async def tool_log_ingredient_waste(
     return json.dumps(result, default=str)
 
 
+@langchain_tool
+async def tool_create_offer(
+    restaurant_id: str,
+    label: str,
+    offer_type: str,
+    value: float,
+    item_ids: list[str] | None = None,
+    duration_minutes: int = 120,
+    daily_start: int | None = None,
+    daily_end: int | None = None,
+) -> str:
+    """Create a time-boxed offer/discount (e.g. "happy hour 4-6pm 20% off"). offer_type is
+    'percentage' or 'fixed'; value is the percent or ₹ amount. item_ids optionally scopes the
+    offer to specific menu items (from query_top_items/query_inventory); omit for storewide.
+    daily_start/daily_end (hour, 0-23) set a recurring daily window. Requires owner confirmation."""
+    result = await create_offer(
+        restaurant_id, label, offer_type, value, item_ids, duration_minutes, daily_start, daily_end
+    )
+    return json.dumps(result, default=str)
+
+
 ALL_LC_TOOLS = [
     tool_query_orders,
     tool_query_top_items,
@@ -236,6 +258,7 @@ ALL_LC_TOOLS = [
     tool_create_announcement,
     tool_add_ingredient_stock,
     tool_log_ingredient_waste,
+    tool_create_offer,
 ]
 
 WRITE_TOOL_NAMES = {
@@ -244,6 +267,7 @@ WRITE_TOOL_NAMES = {
     "tool_create_announcement",
     "tool_add_ingredient_stock",
     "tool_log_ingredient_waste",
+    "tool_create_offer",
 }
 
 

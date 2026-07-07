@@ -28,3 +28,10 @@ def test_today_date_injected_and_no_ask_date():
     assert "Monday, 07 July 2026" in p
     assert "NEVER ask the owner what the date is" in p
     assert "inventory" in p.lower() or "stock" in p.lower()  # inventory routing present
+
+
+def test_persona_mentions_operator_actions():
+    p = build_sling_system_prompt(name="Sling", gender="female", restaurant_name="X", segment="cafe", restaurant_id="r")
+    low = p.lower()
+    assert "stock" in low and "waste" in low and "offer" in low
+    assert "confirm" in low  # must promise a confirmation before doing
