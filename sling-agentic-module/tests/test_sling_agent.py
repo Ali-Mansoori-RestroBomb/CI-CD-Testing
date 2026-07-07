@@ -128,3 +128,14 @@ def test_no_fallback_configured_ends_gracefully():
     events = asyncio.run(go())
     kinds = [e.event for e in events]
     assert "error" in kinds and kinds[-1] == "done"
+
+
+def test_pick_tools_lean_for_lookup_full_for_smart():
+    from src.agent.sling_agent import _pick_tools, SLING_TOOLS, _LOOKUP_TOOL_NAMES
+    from src.config.settings import settings
+    assert len(_pick_tools(settings.smart_model)) == len(SLING_TOOLS)  # full toolset on smart tier
+    names = {t.name for t in _pick_tools(settings.primary_model)}
+    assert names == _LOOKUP_TOOL_NAMES
+    assert "tool_query_inventory" in names          # lookups keep all read domains (no coverage loss)
+    assert "tool_update_item_price" not in names    # no write tools on the lookup tier
+    assert "product_help" not in names

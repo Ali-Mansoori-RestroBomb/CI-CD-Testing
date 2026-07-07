@@ -60,6 +60,23 @@ def _pick_model(question: str) -> str:
     return settings.smart_model
 
 
+# Read-only tools for the cheap lookup tier — no write tools, no product-help (a write or
+# how-to request routes to the smart tier via _pick_model, which gets the full toolset).
+_LOOKUP_TOOL_NAMES = {
+    "tool_query_orders", "tool_query_top_items", "tool_query_item_performance",
+    "tool_query_time_patterns", "tool_query_category_breakdown", "tool_query_inventory",
+    "tool_query_reviews", "tool_query_customers",
+}
+
+
+def _pick_tools(model_name: str) -> list:
+    # Smart tier is cache-cheap → full toolset (incl. writes + help) for complete coverage.
+    if model_name == settings.smart_model:
+        return SLING_TOOLS
+    # Cheap lookup tier is uncached + high-volume → bind only the read tools it actually needs.
+    return [t for t in SLING_TOOLS if t.name in _LOOKUP_TOOL_NAMES]
+
+
 def _cache_wrap(messages: list) -> list:
     """Moving cache breakpoint on the freshest tool result → the growing tool tail is cached
     across loop iterations too (not just the static system+tools prefix). Returns a shallow copy;
@@ -111,7 +128,7 @@ async def run_sling_agent(
 
     model_name = _pick_model(question)
     use_thinking = model_name == settings.smart_model  # reasoning tier thinks; lookups don't
-    model = build_ask_llm(model_name, thinking=use_thinking).bind_tools(SLING_TOOLS)
+    model = build_ask_llm(model_name, thinking=use_thinking).bind_tools(_pick_tools(model_name))
     active_model, active_provider, fell_back = model_name, "anthropic", False
     # Cache the big static prefix (persona + all tool schemas) so loop iterations and repeat
     # questions read it at ~10% input cost instead of re-paying full price every call.
