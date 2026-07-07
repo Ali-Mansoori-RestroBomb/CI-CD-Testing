@@ -27,6 +27,11 @@ router.post(
   brainInternal.createAutoOffer
 );
 router.post(
+  '/restaurants/:restaurantId/offers/create',
+  validateObjectId('restaurantId'),
+  brainInternal.createChatOffer
+);
+router.post(
   '/restaurants/:restaurantId/ingredients/:ingredientId/add-stock',
   validateObjectId('restaurantId', 'ingredientId'),
   brainInternal.addIngredientStock

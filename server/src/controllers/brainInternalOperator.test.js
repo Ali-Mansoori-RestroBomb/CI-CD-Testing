@@ -74,3 +74,33 @@ describe('brain-internal operator: waste', () => {
     assert.equal(logs.length, 1);
   });
 });
+
+describe('brain-internal operator: create offer', () => {
+  let mongod, Restaurant, ctrl, r;
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY='a'.repeat(64); process.env.BRAIN_INTERNAL_SECRET='secret';
+    mongod = await MongoMemoryServer.create({instance:{launchTimeout:60000}}); await mongoose.connect(mongod.getUri());
+    Restaurant=(await import('../models/Restaurant.js')).default;
+    ctrl=await import('./brain.internal.controller.js');
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+  beforeEach(async () => {
+    await Restaurant.deleteMany({});
+    r = await Restaurant.create({ name:'C', slug:'c-'+Date.now(), owner:{name:'O',email:'o@x.c',phone:'1',passwordHash:'h'}, plan:{tier:'growth',isActive:true} });
+  });
+
+  test('creates a percentage offer', async () => {
+    let Offer = (await import('../models/Offer.js')).default;
+    const res = mockRes();
+    await ctrl.createChatOffer(mockReq({ restaurantId:String(r._id) },
+      { label:'Happy Hour', offer_type:'percentage', value:20, duration_minutes:120 }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 200); assert.ok(res.body.offer_id);
+    const o = await Offer.findById(res.body.offer_id).lean();
+    assert.equal(o.type, 'percentage'); assert.equal(o.value, 20); assert.equal(o.isActive, true);
+  });
+  test('rejects bad offer_type/value', async () => {
+    const res = mockRes();
+    await ctrl.createChatOffer(mockReq({ restaurantId:String(r._id) }, { label:'x', offer_type:'percentage' }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 400);
+  });
+});
