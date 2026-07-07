@@ -12,6 +12,7 @@ import Customer from '../models/Customer.js';
 import { calculateETA } from '../services/eta.service.js';
 import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../services/combo.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
+import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
 import { computeSessionBill, isItemAdjustmentReason } from '../services/sessionBill.service.js';
 import {
@@ -652,6 +653,7 @@ export async function createOrder(req, res, next) {
     const order = new Order(orderData);
     await order.save();
     await finalizeFirstCheck(session, order); // first round → record the session's check number
+    notifyRegisterClosedOnOrder(restaurantId).catch(() => {}); // nudge to open drawer if none is running
 
     if (appliedOffer?.offerId) {
       Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
@@ -1147,6 +1149,7 @@ export async function createManualOrder(req, res, next) {
     }
     await order.save();
     await finalizeFirstCheck(session, order); // first round → record the session's check number
+    notifyRegisterClosedOnOrder(restaurantId).catch(() => {}); // nudge to open drawer if none is running
 
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (manualAppliedOffer?.offerId) {

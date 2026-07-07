@@ -46,9 +46,12 @@ const CANONICAL_SECTION_IDS = [
   'delivery-area',
   'notification-sounds',
   'browser-push',
+  'cash-register-reminders',
   'current-plan',
   'loyalty',
   'active-sessions',
+  'whatsapp',
+  'offline',
 ];
 
 // ---------------------------------------------------------------------------
@@ -72,7 +75,8 @@ const QSR_FULL = {
   plan: {
     tier: 'growth',
     isActive: true,
-    featureOverrides: { fastPos: true },
+    // Overrides exercise the whatsapp / offline / cash-register-reminders gates.
+    featureOverrides: { fastPos: true, whatsapp: true, offlineMode: true, shiftReports: true },
   },
 };
 

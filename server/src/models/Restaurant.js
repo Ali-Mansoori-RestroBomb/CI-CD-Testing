@@ -219,6 +219,11 @@ const RestaurantSchema = new Schema(
         prepBufferMinutes: { type: Number, default: 5, min: 0, max: 120 },
       },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
+      // Cash-register (drawer) open/close push reminders. On by default for outlets
+      // using the register (shiftReports feature). Owner-toggleable.
+      cashRegister: {
+        remindersEnabled: { type: Boolean, default: true },
+      },
       // Whether the Customer PWA asks for name + mobile while ordering.
       //   optional  — asks, customer may skip (current behaviour)
       //   mandatory — must enter name + a valid mobile before the order is placed
@@ -460,6 +465,12 @@ const RestaurantSchema = new Schema(
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
       inventoryHome: { type: Boolean, default: false },
+    },
+    // Mutable de-dup state for cash-register open/close reminders — the business-day
+    // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
+    cashRegisterReminderState: {
+      lastOpenDay: { type: String, default: null },
+      lastCloseDay: { type: String, default: null },
     },
     connect: {
       enabled: { type: Boolean, default: false },

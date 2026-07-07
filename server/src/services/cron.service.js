@@ -24,6 +24,7 @@ import { runPeakPrepWhatsAppTick } from './peakPrepAlert.service.js';
 import { runHealthScoreCron } from './healthScore.service.js';
 import { runAlertCron } from './alertCron.service.js';
 import { runOverdueCron, runMrrSnapshotCron } from './overdueCron.service.js';
+import { runCashRegisterReminderSweep } from './cashRegisterReminder.service.js';
 import Session from '../models/Session.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
@@ -862,6 +863,20 @@ export function startDailyStockReminderCron() {
     }
   });
   console.log('[cron] Daily stock reminder cron started (10:30 PM IST / 17:00 UTC daily)');
+}
+
+export function startCashRegisterReminderCron() {
+  // Every 15 min: nudge outlets to OPEN the register (open, no drawer) or CLOSE it
+  // (drawer left open past closing / day-end). At most one of each per business day.
+  cron.schedule('*/15 * * * *', async () => {
+    try {
+      const sent = await runCashRegisterReminderSweep();
+      if (sent > 0) console.log(`[cron] Cash-register reminders sent: ${sent}`);
+    } catch (err) {
+      console.error('[cron] Cash-register reminder error:', err);
+    }
+  });
+  console.log('[cron] Cash-register reminder cron started (every 15 min)');
 }
 
 export function startInventoryAlertScanCron() {
