@@ -237,7 +237,9 @@ async def run_sling_agent(
                     args["restaurant_id"] = restaurant_id  # force-inject: tenant safety
                 tools_used.append(name)
                 if name in WRITE_TOOL_NAMES:
-                    action_id = f"act_{session_id}_{iteration}_{name}"
+                    # include a per-turn counter so several calls to the SAME tool in one iteration
+                    # get distinct ids (else the client dedups them into a single confirm card).
+                    action_id = f"act_{session_id}_{iteration}_{len(pending)}_{name}"
                     pending.append({"id": action_id, "tool": name, "params": args})
                     yield sse_event("action", {"type": "confirm", "id": action_id, "label": _action_label(name, args), "tool": name, "params": args})
                     messages.append(ToolMessage(content=json.dumps({"status": "pending_owner_confirmation", "action_id": action_id}), tool_call_id=cid))

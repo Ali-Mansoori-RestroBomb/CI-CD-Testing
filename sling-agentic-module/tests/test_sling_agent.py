@@ -162,3 +162,20 @@ def test_pick_tools_lean_for_lookup_full_for_writes():
     full = {t.name for t in _pick_tools("5 avocado stock mein daal do")}
     assert len(full) == len(SLING_TOOLS)
     assert "tool_add_ingredient_stock" in full
+
+
+def test_multiple_writes_get_distinct_action_ids():
+    import json as _json
+    call = MagicMock(content="", usage_metadata={"input_tokens": 10, "output_tokens": 5},
+                     tool_calls=[
+                         {"name": "tool_add_ingredient_stock", "args": {"ingredient_id": "a", "quantity": 5}, "id": "c1"},
+                         {"name": "tool_add_ingredient_stock", "args": {"ingredient_id": "b", "quantity": 8}, "id": "c2"},
+                     ])
+    model = _fake_model([call, _final("done")])
+    async def go():
+        with patch("src.agent.sling_agent.build_ask_llm", return_value=model), \
+             patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name":"Sling","gender":"female"})):
+            return await _collect(run_sling_agent(restaurant_id="r1", question="stock daal do", session_id="s1"))
+    events = asyncio.run(go())
+    ids = [_json.loads(e.data)["id"] for e in events if e.event == "action"]
+    assert len(ids) == 2 and len(set(ids)) == 2  # two distinct confirm cards, not deduped
