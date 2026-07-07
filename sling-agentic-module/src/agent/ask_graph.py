@@ -19,6 +19,7 @@ from src.services.training_data_service import FEATURE_ASK_TIER2, log_training_e
 from src.prompts.ask_prompts import SUPERVISOR_SYSTEM
 from src.agent.tools.result_budget import truncate_tool_result
 from src.tools.owner_tools import (
+    add_ingredient_stock,
     create_announcement,
     query_category_breakdown,
     query_customers,
@@ -194,6 +195,20 @@ async def tool_create_announcement(
     return json.dumps(result, default=str)
 
 
+@langchain_tool
+async def tool_add_ingredient_stock(
+    restaurant_id: str,
+    ingredient_id: str,
+    quantity: float,
+    ingredient_name: str = "",
+    unit: str = "",
+) -> str:
+    """Add stock to an ingredient (stock-in / delivery received). ingredient_id comes from query_inventory;
+    ingredient_name and unit are for the confirmation card. Requires owner confirmation."""
+    result = await add_ingredient_stock(restaurant_id, ingredient_id, quantity, ingredient_name, unit)
+    return json.dumps(result, default=str)
+
+
 ALL_LC_TOOLS = [
     tool_query_orders,
     tool_query_top_items,
@@ -205,9 +220,15 @@ ALL_LC_TOOLS = [
     tool_update_item_availability,
     tool_update_item_price,
     tool_create_announcement,
+    tool_add_ingredient_stock,
 ]
 
-WRITE_TOOL_NAMES = {"tool_update_item_availability", "tool_update_item_price", "tool_create_announcement"}
+WRITE_TOOL_NAMES = {
+    "tool_update_item_availability",
+    "tool_update_item_price",
+    "tool_create_announcement",
+    "tool_add_ingredient_stock",
+}
 
 
 def _action_label(tool_name: str, args: dict) -> str:
