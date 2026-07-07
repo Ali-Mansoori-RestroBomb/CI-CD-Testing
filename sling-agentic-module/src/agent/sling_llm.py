@@ -14,7 +14,21 @@ from src.config.settings import settings
 from src.services.hooks import hook_bus, HookPayload, HookEvent
 
 
-def build_ask_llm(model: str, thinking: bool = False) -> ChatAnthropic:
+def is_openai_model(model: str) -> bool:
+    return (model or "").lower().startswith(("gpt", "o1", "o3", "o4", "chatgpt"))
+
+
+def _openai_key() -> str:
+    return settings.openai_api_key or os.environ.get("OPENAI_API_KEY", "")
+
+
+def build_ask_llm(model: str, thinking: bool = False):
+    """Build the chat model, picking the provider by model id.
+    OpenAI (gpt-*) for operations/lookups; Anthropic (claude-*) for reasoning (thinking-capable)."""
+    if is_openai_model(model):
+        from langchain_openai import ChatOpenAI
+        # reasoning_effort='low' keeps the ops tier cheap+fast (GPT-5 family's 'thinking' dial).
+        return ChatOpenAI(model=model, api_key=_openai_key(), max_tokens=2048, reasoning_effort="low")
     if thinking:
         # Reasoning tier: keep extended thinking (budget < max_tokens) for deep advice.
         return ChatAnthropic(
@@ -28,17 +42,25 @@ def build_ask_llm(model: str, thinking: bool = False) -> ChatAnthropic:
     )
 
 
-def build_fallback_llm():
-    """OpenAI GPT-5 fallback for when Anthropic is down / out of credit. None if not configured.
-    GPT-5 is a reasoning model — give it generous headroom so reasoning tokens don't starve the answer."""
-    key = settings.openai_api_key or os.environ.get("OPENAI_API_KEY", "")
+def build_fallback_llm(failed_model: str = ""):
+    """Cross-provider fallback → (llm, model_name, provider) or None.
+    If OpenAI failed → Anthropic Sonnet; otherwise (Anthropic failed) → OpenAI GPT-5."""
+    if is_openai_model(failed_model):
+        if not settings.anthropic_api_key:
+            return None
+        m = settings.smart_model
+        llm = ChatAnthropic(model=m, api_key=settings.anthropic_api_key, max_tokens=1024,
+                            thinking={"type": "disabled"})
+        return llm, m, "anthropic"
+    key = _openai_key()
     if not key:
         return None
     try:
         from langchain_openai import ChatOpenAI
     except Exception:
         return None
-    return ChatOpenAI(model=settings.openai_fallback_model, api_key=key, max_tokens=4096)
+    m = settings.openai_fallback_model
+    return ChatOpenAI(model=m, api_key=key, max_tokens=4096), m, "openai"
 
 
 async def emit_llm_cost(

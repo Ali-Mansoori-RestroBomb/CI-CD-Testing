@@ -70,16 +70,19 @@ def test_extract_text_skips_thinking_blocks():
     assert "secret" not in out and "sigABC" not in out
 
 
-def test_pick_model_routes_lookup_cheap_advice_smart():
+def test_pick_model_ops_to_gpt_reasoning_to_sonnet():
     from src.agent.sling_agent import _pick_model
     from src.config.settings import settings
-    assert _pick_model("mera aaj ka sales kya tha?") == settings.primary_model
-    assert _pick_model("inventory mein avocado kitne hai?") == settings.primary_model
+    # reasoning/advice → Sonnet
     assert _pick_model("kya main dusra outlet kholu?") == settings.smart_model
     assert _pick_model("analyze my menu and suggest improvements") == settings.smart_model
+    # ops / lookups / general → GPT
+    assert _pick_model("mera aaj ka sales kya tha?") == settings.openai_ops_model
+    assert _pick_model("inventory mein avocado kitne hai?") == settings.openai_ops_model
+    assert _pick_model("5 avocado stock mein daal do") == settings.openai_ops_model
 
 
-def test_system_prompt_cached_and_lookup_routed_to_cheap_model():
+def test_reasoning_uses_sonnet_and_caches_prompt():
     from src.config.settings import settings
     captured = {}
     model = MagicMock(); model.bind_tools.return_value = model
@@ -90,38 +93,57 @@ def test_system_prompt_cached_and_lookup_routed_to_cheap_model():
     async def go():
         with patch("src.agent.sling_agent.build_ask_llm", return_value=model) as bld, \
              patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name":"Sling","gender":"female"})):
-            await _collect(run_sling_agent(restaurant_id="r1", question="mera sales kya tha?", session_id="s1"))
+            await _collect(run_sling_agent(restaurant_id="r1", question="kya karu isko grow karne ke liye? suggest karo", session_id="s1"))
             return bld
     bld = asyncio.run(go())
     sys_msg = captured["messages"][0]
-    assert isinstance(sys_msg.content, list)
+    assert isinstance(sys_msg.content, list)  # Anthropic cache block
     assert sys_msg.content[0]["cache_control"] == {"type": "ephemeral"}
-    bld.assert_called_with(settings.primary_model, thinking=False)  # lookup → cheap model, no thinking
+    bld.assert_called_with(settings.smart_model, thinking=True)  # reasoning → Sonnet + thinking
 
 
-def test_falls_back_to_openai_when_anthropic_errors():
-    import json as _json
-    anthropic = MagicMock(); anthropic.bind_tools.return_value = anthropic
-    anthropic.ainvoke = AsyncMock(side_effect=RuntimeError("your credit balance is too low"))
-    openai = MagicMock(); openai.bind_tools.return_value = openai
-    openai.ainvoke = AsyncMock(return_value=_final("OpenAI ne jawab diya"))
+def test_ops_uses_gpt_with_plain_prompt():
+    from src.config.settings import settings
+    captured = {}
+    model = MagicMock(); model.bind_tools.return_value = model
+    async def fake_ainvoke(messages):
+        captured["messages"] = messages
+        return _final("done")
+    model.ainvoke = AsyncMock(side_effect=fake_ainvoke)
     async def go():
-        with patch("src.agent.sling_agent.build_ask_llm", return_value=anthropic), \
-             patch("src.agent.sling_agent.build_fallback_llm", return_value=openai), \
+        with patch("src.agent.sling_agent.build_ask_llm", return_value=model) as bld, \
+             patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name":"Sling","gender":"female"})):
+            await _collect(run_sling_agent(restaurant_id="r1", question="aaj ka sales kitna?", session_id="s1"))
+            return bld
+    bld = asyncio.run(go())
+    sys_msg = captured["messages"][0]
+    assert isinstance(sys_msg.content, str)  # GPT gets a plain system prompt (no cache block)
+    bld.assert_called_with(settings.openai_ops_model, thinking=False)
+
+
+def test_falls_back_when_provider_errors():
+    import json as _json
+    primary = MagicMock(); primary.bind_tools.return_value = primary
+    primary.ainvoke = AsyncMock(side_effect=RuntimeError("your credit balance is too low"))
+    fb_llm = MagicMock(); fb_llm.bind_tools.return_value = fb_llm
+    fb_llm.ainvoke = AsyncMock(return_value=_final("fallback ne jawab diya"))
+    async def go():
+        with patch("src.agent.sling_agent.build_ask_llm", return_value=primary), \
+             patch("src.agent.sling_agent.build_fallback_llm", return_value=(fb_llm, "gpt-5", "openai")), \
              patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name":"Sling","gender":"female"})):
             return await _collect(run_sling_agent(restaurant_id="r1", question="kya main outlet kholu?", session_id="s1"))
     events = asyncio.run(go())
     joined = "".join(_json.loads(e.data)["text"] for e in events if e.event == "token")
-    assert "OpenAI ne jawab diya" in joined
+    assert "fallback ne jawab diya" in joined
     assert events[-1].event == "done"
-    openai.ainvoke.assert_awaited()  # fallback actually used
+    fb_llm.ainvoke.assert_awaited()  # fallback actually used
 
 
 def test_no_fallback_configured_ends_gracefully():
-    anthropic = MagicMock(); anthropic.bind_tools.return_value = anthropic
-    anthropic.ainvoke = AsyncMock(side_effect=RuntimeError("boom"))
+    primary = MagicMock(); primary.bind_tools.return_value = primary
+    primary.ainvoke = AsyncMock(side_effect=RuntimeError("boom"))
     async def go():
-        with patch("src.agent.sling_agent.build_ask_llm", return_value=anthropic), \
+        with patch("src.agent.sling_agent.build_ask_llm", return_value=primary), \
              patch("src.agent.sling_agent.build_fallback_llm", return_value=None), \
              patch("src.agent.sling_agent.get_assistant_config", new=AsyncMock(return_value={"name":"Sling","gender":"female"})):
             return await _collect(run_sling_agent(restaurant_id="r1", question="test", session_id="s1"))
@@ -130,23 +152,13 @@ def test_no_fallback_configured_ends_gracefully():
     assert "error" in kinds and kinds[-1] == "done"
 
 
-def test_pick_tools_lean_for_lookup_full_for_smart():
+def test_pick_tools_lean_for_lookup_full_for_writes():
     from src.agent.sling_agent import _pick_tools, SLING_TOOLS, _LOOKUP_TOOL_NAMES
-    from src.config.settings import settings
-    assert len(_pick_tools(settings.smart_model)) == len(SLING_TOOLS)  # full toolset on smart tier
-    names = {t.name for t in _pick_tools(settings.primary_model)}
+    # pure lookup → lean read-only set
+    names = {t.name for t in _pick_tools("aaj ka sales kitna hua")}
     assert names == _LOOKUP_TOOL_NAMES
-    assert "tool_query_inventory" in names          # lookups keep all read domains (no coverage loss)
-    assert "tool_update_item_price" not in names    # no write tools on the lookup tier
-    assert "product_help" not in names
-
-
-def test_write_intents_route_to_smart_tier():
-    from src.agent.sling_agent import _pick_model
-    from src.config.settings import settings
-    # these all contain a lookup-ish word ("stock") but are WRITES → must go smart (has write tools)
-    for q in ["5 avocado aa gaye stock mein daal do", "2kg paneer kharab ho gaya",
-              "happy hour 4-6pm 20% offer laga do"]:
-        assert _pick_model(q) == settings.smart_model, q
-    # a pure read still routes cheap
-    assert _pick_model("aaj ka sales kitna hua") == settings.primary_model
+    assert "tool_update_item_price" not in names and "product_help" not in names
+    # write intent → full toolset (incl. write tools)
+    full = {t.name for t in _pick_tools("5 avocado stock mein daal do")}
+    assert len(full) == len(SLING_TOOLS)
+    assert "tool_add_ingredient_stock" in full

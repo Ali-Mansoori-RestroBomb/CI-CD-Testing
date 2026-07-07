@@ -12,7 +12,7 @@ from src.agent.tools.result_budget import truncate_tool_result
 from src.agent.sling_config import get_assistant_config
 from src.agent.sling_persona import build_sling_system_prompt
 from src.agent.sling_help import product_help
-from src.agent.sling_llm import build_ask_llm, build_fallback_llm, emit_llm_cost
+from src.agent.sling_llm import build_ask_llm, build_fallback_llm, emit_llm_cost, is_openai_model
 from src.agent.memory import get_user_memory_context
 from src.tools.owner_tools import query_inventory as _query_inventory
 from src.config.settings import settings
@@ -59,18 +59,14 @@ _ACTION_HINTS = (
 
 
 def _pick_model(question: str) -> str:
+    # Only genuine reasoning/advice goes to Sonnet; operations, writes, lookups, everything else → GPT.
     q = (question or "").lower()
-    if any(h in q for h in _ACTION_HINTS):      # writes/commands → smart tier (has the action tools)
-        return settings.smart_model
     if any(h in q for h in _ADVISORY_HINTS):
         return settings.smart_model
-    if len(q) <= 90 and any(h in q for h in _LOOKUP_HINTS):
-        return settings.primary_model
-    return settings.smart_model
+    return settings.openai_ops_model
 
 
-# Read-only tools for the cheap lookup tier — no write tools, no product-help (a write or
-# how-to request routes to the smart tier via _pick_model, which gets the full toolset).
+# Read-only tools for pure lookups — no write tools, no product-help.
 _LOOKUP_TOOL_NAMES = {
     "tool_query_orders", "tool_query_top_items", "tool_query_item_performance",
     "tool_query_time_patterns", "tool_query_category_breakdown", "tool_query_inventory",
@@ -78,12 +74,19 @@ _LOOKUP_TOOL_NAMES = {
 }
 
 
-def _pick_tools(model_name: str) -> list:
-    # Smart tier is cache-cheap → full toolset (incl. writes + help) for complete coverage.
-    if model_name == settings.smart_model:
-        return SLING_TOOLS
-    # Cheap lookup tier is uncached + high-volume → bind only the read tools it actually needs.
-    return [t for t in SLING_TOOLS if t.name in _LOOKUP_TOOL_NAMES]
+def _pick_tools(question: str) -> list:
+    # Tool-choice keys on INTENT (not the model): a pure read-lookup gets the lean read-only set;
+    # anything that might write or advise gets the full toolset (incl. writes + help).
+    q = (question or "").lower()
+    is_pure_lookup = (
+        len(q) <= 90
+        and any(h in q for h in _LOOKUP_HINTS)
+        and not any(h in q for h in _ACTION_HINTS)
+        and not any(h in q for h in _ADVISORY_HINTS)
+    )
+    if is_pure_lookup:
+        return [t for t in SLING_TOOLS if t.name in _LOOKUP_TOOL_NAMES]
+    return SLING_TOOLS
 
 
 def _cache_wrap(messages: list) -> list:
@@ -157,14 +160,19 @@ async def run_sling_agent(
         today=_today_ist())
 
     model_name = _pick_model(question)
-    use_thinking = model_name == settings.smart_model  # reasoning tier thinks; lookups don't
-    model = build_ask_llm(model_name, thinking=use_thinking).bind_tools(_pick_tools(model_name))
-    active_model, active_provider, fell_back = model_name, "anthropic", False
-    # Cache the big static prefix (persona + all tool schemas) so loop iterations and repeat
-    # questions read it at ~10% input cost instead of re-paying full price every call.
-    messages: list[Any] = [
-        SystemMessage(content=[{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}])
-    ]
+    is_anthropic = not is_openai_model(model_name)
+    use_thinking = model_name == settings.smart_model  # reasoning tier thinks; GPT ops tier doesn't
+    model = build_ask_llm(model_name, thinking=use_thinking).bind_tools(_pick_tools(question))
+    active_model = model_name
+    active_provider = "anthropic" if is_anthropic else "openai"
+    fell_back = False
+    # Anthropic-only: cache the static prefix (persona + tools). GPT gets a plain system prompt.
+    if is_anthropic:
+        messages: list[Any] = [
+            SystemMessage(content=[{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}])
+        ]
+    else:
+        messages = [SystemMessage(content=system_prompt)]
     for turn in (conversation_history or [])[-6:]:
         role = turn.get("role")
         messages.append(AIMessage(content=turn.get("content", "")) if role == "assistant"
@@ -176,18 +184,20 @@ async def run_sling_agent(
 
     for iteration in range(MAX_ITERS):
         try:
-            # cache the growing tool tail on Anthropic; OpenAI fallback gets plain messages
-            response = await model.ainvoke(messages if fell_back else _cache_wrap(messages))
+            # cache the growing tool tail on Anthropic only; GPT / fallback gets plain messages
+            call_msgs = _cache_wrap(messages) if (is_anthropic and not fell_back) else messages
+            response = await model.ainvoke(call_msgs)
         except Exception as first_err:
-            # Anthropic down / out of credit / rate-limited → fall back to OpenAI (GPT-5) once and retry.
-            fb = None if fell_back else build_fallback_llm()
+            # Provider down / out of credit / rate-limited → cross-provider fallback once, then retry.
+            fb = None if fell_back else build_fallback_llm(active_model)
             if fb is not None:
                 fell_back = True
-                model = fb.bind_tools(SLING_TOOLS)
-                active_model, active_provider = settings.openai_fallback_model, "openai"
-                # OpenAI doesn't understand Anthropic cache_control blocks — flatten the system prompt.
+                fb_llm, active_model, active_provider = fb
+                is_anthropic = active_provider == "anthropic"
+                model = fb_llm.bind_tools(_pick_tools(question))
+                # Flatten any Anthropic cache_control block — the fallback provider won't understand it.
                 messages[0] = SystemMessage(content=system_prompt)
-                log.warning("sling_llm_fallback_openai", to=active_model, error=str(first_err)[:150])
+                log.warning("sling_llm_fallback", to=active_model, provider=active_provider, error=str(first_err)[:150])
                 try:
                     response = await model.ainvoke(messages)
                 except Exception:
