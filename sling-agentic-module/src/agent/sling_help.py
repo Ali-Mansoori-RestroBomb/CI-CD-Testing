@@ -1,4 +1,8 @@
-"""Curated keyword lookup over a small how-to corpus (no embeddings, Phase 1)."""
+"""How-to corpus lookup: keyword match first, then a free-local-embedding semantic pass.
+
+Semantic matching is SAFE here (unlike the factual answer cache) — a near-match help doc is a
+good answer, so a paraphrased how-to ("combo kaise banau?") still finds the right topic.
+"""
 
 _HELP = [
     (["combo", "bundle"], "To create a combo: Menu → Add Item → toggle 'Combo', pick the items and set the combo price. It shows as one item on the menu and in Fast POS."),
@@ -12,8 +16,28 @@ _HELP = [
 ]
 
 
+_EMBEDS = None  # lazy: [(vec, answer)] per help entry
+_SEMANTIC_THRESHOLD = 0.62
+
+
+def _ensure_embeds():
+    global _EMBEDS
+    if _EMBEDS is not None:
+        return
+    try:
+        from src.agent import embeddings as emb
+        if not emb.is_available():
+            _EMBEDS = []
+            return
+        texts = [" ".join(kw) + " — " + ans[:140] for kw, ans in _HELP]
+        vecs = emb.embed_batch(texts)
+        _EMBEDS = [(v, ans) for (v, (_, ans)) in zip(vecs, _HELP) if v]
+    except Exception:
+        _EMBEDS = []
+
+
 def product_help(query: str) -> str:
-    """Answer a how-do-I-use-the-app question (combos, offers, delivery, WhatsApp e-bill, inventory, GST, tables) from a curated keyword lookup."""
+    """Answer a how-do-I-use-the-app question (combos, offers, delivery, WhatsApp e-bill, inventory, GST, tables) from a curated corpus."""
     q = (query or "").lower()
     best, best_score = None, 0
     for keywords, answer in _HELP:
@@ -21,6 +45,24 @@ def product_help(query: str) -> str:
         if score > best_score:
             best, best_score = answer, score
     if best_score > 0:
-        return best
+        return best  # keyword hit is precise — prefer it
+
+    # semantic pass — catches paraphrases the keywords missed
+    try:
+        from src.agent import embeddings as emb
+        _ensure_embeds()
+        if _EMBEDS:
+            qv = emb.embed(query)
+            if qv:
+                s_best, s_score = None, _SEMANTIC_THRESHOLD
+                for vec, answer in _EMBEDS:
+                    sim = emb.cosine(qv, vec)
+                    if sim >= s_score:
+                        s_best, s_score = answer, sim
+                if s_best:
+                    return s_best
+    except Exception:
+        pass
+
     topics = ", ".join(kw[0] for kw, _ in _HELP)
     return f"I'm not sure about that specific thing — but I can help with topics like: {topics}. Ask me about any of those."

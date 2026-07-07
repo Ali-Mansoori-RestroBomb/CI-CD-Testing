@@ -20,3 +20,12 @@ def test_invalidate_restaurant():
     ac.invalidate_restaurant("r1")
     assert ac.get_cached("r1", "q1") is None and ac.get_cached("r1", "q2") is None
     assert ac.get_cached("r2", "q1") == {"text": "c"}
+
+
+def test_semantic_match_by_cosine():
+    ac._CACHE.clear()
+    ac.set_cached("r1", "aaj ka sales", {"text": "₹720"}, embedding=[1.0, 0.0, 0.0])
+    assert ac.get_semantic("r1", [0.99, 0.02, 0.0]) == {"text": "₹720"}  # near → hit
+    assert ac.get_semantic("r1", [0.0, 1.0, 0.0]) is None                # far → miss
+    assert ac.get_semantic("r2", [1.0, 0.0, 0.0]) is None                # other restaurant → miss
+    assert ac.get_semantic("r1", None) is None                          # no embedder → miss

@@ -154,7 +154,8 @@ async def run_sling_agent(
 ) -> AsyncGenerator[ServerSentEvent, None]:
     yield sse_event("status", {"type": "thinking", "message": "Soch raha hoon..."})
 
-    # Answer cache: a repeated pure lookup replays instantly — no LLM call, no tools.
+    # Answer cache: a repeated pure lookup replays instantly. EXACT-match only — semantic matching
+    # is unsafe for factual lookups (embeddings can't separate aaj/kal, avocado/paneer → wrong numbers).
     cacheable = _is_pure_lookup(question)
     if cacheable:
         hit = get_cached(restaurant_id, question)
