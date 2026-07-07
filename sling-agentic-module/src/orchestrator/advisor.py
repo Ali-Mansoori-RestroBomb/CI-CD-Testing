@@ -39,11 +39,12 @@ async def _low_stock_items(restaurant_id: str) -> list[dict]:
             continue
         out = cur <= 0
         topup = max(mn - cur, 1) if mn else max(1, -cur + 1)
+        cur_s, mn_s = round(cur, 2), round(mn, 2)  # avoid float noise in the title
         items.append({
             "id": f"stock:{ing.get('id') or ing.get('name')}",
             "category": "stock",
-            "title": (f"⚠️ {ing['name']} khatam ({cur} {ing.get('unit','')}) — reorder karo, warna dishes ruk jayengi"
-                      if out else f"{ing['name']} kam hai ({cur}/{mn} {ing.get('unit','')}) — top up kar lo"),
+            "title": (f"⚠️ {ing['name']} khatam ({cur_s} {ing.get('unit','')}) — reorder karo, warna dishes ruk jayengi"
+                      if out else f"{ing['name']} kam hai ({cur_s}/{mn_s} {ing.get('unit','')}) — top up kar lo"),
             "impact_inr": 400 if out else 120,
             "urgency": 1.0 if out else 0.5,
             "confidence": 0.9,
