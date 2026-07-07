@@ -7,3 +7,11 @@ export function getExpectedStock(restaurantId, ingredientIds) {
   }
   return axios.get(`/restaurants/${restaurantId}/brain/expected-stock`, { params });
 }
+
+export const fetchAdvisor = (restaurantId) =>
+  axios.get(`/restaurants/${restaurantId}/brain/advisor`).then((r) => r.data);
+
+export const confirmAdvisorAction = (restaurantId, action) =>
+  axios.post(`/restaurants/${restaurantId}/brain/ask/confirm`, {
+    actionId: `advisor_${action.tool}_${Date.now()}`, tool: action.tool, params: action.params, sessionId: 'advisor',
+  }).then((r) => r.data);
