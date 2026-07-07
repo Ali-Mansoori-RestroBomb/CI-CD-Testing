@@ -88,3 +88,32 @@ def test_compute_advisor_survives_a_failing_signal():
             return await adv.compute_advisor("r1")
     out = asyncio.run(go())
     assert out["items"] and out["items"][0]["category"] == "payments"  # the good signal still shows
+
+
+from unittest.mock import patch as _patch, AsyncMock as _AM
+
+def test_compute_advisor_includes_acknowledgments():
+    async def go():
+        with _patch.object(adv, "_low_stock_items", new=_AM(return_value=[{"id":"stock:i1","category":"stock","impact_inr":400,"urgency":1.0,"confidence":0.9,"title":"t","action":None}])), \
+             _patch.object(adv, "_unpaid_item", new=_AM(return_value=[])), \
+             _patch.object(adv, "_dead_hour_items", new=_AM(return_value=[])), \
+             _patch.object(adv, "_menu_dog_items", new=_AM(return_value=[])), \
+             _patch.object(adv, "review_and_record", new=_AM(return_value={"acknowledgments": ["✅ Milk theek ho gaya"]})):
+            return await adv.compute_advisor("r1")
+    out = asyncio.run(go())
+    assert out["acknowledgments"] == ["✅ Milk theek ho gaya"]
+    assert out["items"][0]["category"] == "stock"
+
+def test_compute_advisor_ledger_failure_does_not_sink_list():
+    async def boom(*a, **k):
+        raise RuntimeError("ledger down")
+    async def go():
+        with _patch.object(adv, "_low_stock_items", new=_AM(return_value=[{"id":"stock:i1","category":"stock","impact_inr":400,"urgency":1.0,"confidence":0.9,"title":"t","action":None}])), \
+             _patch.object(adv, "_unpaid_item", new=_AM(return_value=[])), \
+             _patch.object(adv, "_dead_hour_items", new=_AM(return_value=[])), \
+             _patch.object(adv, "_menu_dog_items", new=_AM(return_value=[])), \
+             _patch.object(adv, "review_and_record", new=_AM(side_effect=boom)):
+            return await adv.compute_advisor("r1")
+    out = asyncio.run(go())
+    assert out["items"] and out["items"][0]["category"] == "stock"     # list survives
+    assert out["acknowledgments"] == []

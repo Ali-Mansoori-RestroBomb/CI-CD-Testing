@@ -9,6 +9,7 @@ import math
 
 import structlog
 
+from src.orchestrator.advice_ledger import review_and_record
 from src.tools.owner_tools import query_inventory, query_orders
 
 log = structlog.get_logger()
@@ -121,4 +122,10 @@ async def compute_advisor(restaurant_id: str) -> dict:
         _gather(_menu_dog_items(restaurant_id)),
     )
     items: list[dict] = [it for group in results for it in group]
-    return {"items": _rank(items, top_n=5), "generated_at": None}
+    acknowledgments: list[str] = []
+    try:
+        review = await review_and_record(restaurant_id, items)  # escalates items in place + records
+        acknowledgments = review.get("acknowledgments", [])
+    except Exception as e:
+        log.warning("advisor_ledger_failed", error=str(e))
+    return {"items": _rank(items, top_n=5), "acknowledgments": acknowledgments, "generated_at": None}
