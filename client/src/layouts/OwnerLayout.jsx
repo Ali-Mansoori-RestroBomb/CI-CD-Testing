@@ -9,6 +9,7 @@ import PushNotificationPrompt from '../components/PushNotificationPrompt.jsx';
 import NotificationBell from '../components/notifications/NotificationBell.jsx';
 import NotificationTicker from '../components/notifications/NotificationTicker.jsx';
 import { useNotifications } from '../hooks/useNotifications.js';
+import { useWakeLock } from '../hooks/useWakeLock.js';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
@@ -103,6 +104,7 @@ export function buildSidebarGroups(restaurant, role) {
 }
 
 export default function OwnerLayout() {
+  useWakeLock(); // keep the screen awake across the whole dashboard
   const location = useLocation();
   const user = useAuthStore((s) => s.user);
   const [restaurant, setRestaurant] = useState(null);
