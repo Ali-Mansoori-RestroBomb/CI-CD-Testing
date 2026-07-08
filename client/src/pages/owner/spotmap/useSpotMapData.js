@@ -137,6 +137,7 @@ export function flattenBillOrders(orders) {
         variantKey: item.variantKey,
         variantLabel: item.variantLabel,
         selectedModifiers: Array.isArray(item.selectedModifiers) ? item.selectedModifiers : undefined,
+        instructions: item.instructions || undefined,
         refs: [{ orderId: o._id, itemId: item._id }],
       };
 
@@ -146,7 +147,8 @@ export function flattenBillOrders(orders) {
         continue;
       }
 
-      const key = `${menuItemId}|${line.variantKey ?? ''}|${modSig(line.selectedModifiers)}|${line.price}`;
+      // Include the note in the key so two same-item lines with different notes stay separate.
+      const key = `${menuItemId}|${line.variantKey ?? ''}|${modSig(line.selectedModifiers)}|${line.instructions ?? ''}|${line.price}`;
       const existing = byKey.get(key);
       if (existing) {
         existing.quantity += line.quantity;

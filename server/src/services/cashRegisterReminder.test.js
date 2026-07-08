@@ -117,14 +117,14 @@ describe('cashRegisterReminder integration', () => {
       openedAt: new Date(Date.now() - 2 * 24 * 3600 * 1000), // opened 2 days ago
     });
 
-    const sent = await runCashRegisterReminderSweep(new Date());
+    const sent = await runCashRegisterReminderSweep(null, new Date());
     assert.ok(sent >= 1, 'at least one reminder sent');
 
     const after = await Restaurant.findById(r._id).lean();
     assert.ok(after.cashRegisterReminderState?.lastCloseDay, 'lastCloseDay recorded');
 
     // Idempotent within the same day: a second sweep sends nothing more.
-    const sent2 = await runCashRegisterReminderSweep(new Date());
+    const sent2 = await runCashRegisterReminderSweep(null, new Date());
     assert.equal(sent2, 0, 'no duplicate reminder the same day');
   });
 
@@ -135,13 +135,13 @@ describe('cashRegisterReminder integration', () => {
       shiftDate: new Date(Date.now() - 2 * 24 * 3600 * 1000),
       openedAt: new Date(Date.now() - 2 * 24 * 3600 * 1000),
     });
-    const sent = await runCashRegisterReminderSweep(new Date());
+    const sent = await runCashRegisterReminderSweep(null, new Date());
     assert.equal(sent, 0);
   });
 
   test('order trigger records an OPEN reminder when no drawer is open', async () => {
     const r = await mkRestaurant();
-    await notifyRegisterClosedOnOrder(r._id);
+    await notifyRegisterClosedOnOrder(null, r._id);
     const after = await Restaurant.findById(r._id).lean();
     assert.ok(after.cashRegisterReminderState?.lastOpenDay, 'lastOpenDay recorded on first order without a drawer');
   });
@@ -149,7 +149,7 @@ describe('cashRegisterReminder integration', () => {
   test('order trigger is a no-op when a drawer is already open', async () => {
     const r = await mkRestaurant();
     await ShiftReport.create({ restaurantId: r._id, status: 'open', shiftDate: new Date(), openedAt: new Date() });
-    await notifyRegisterClosedOnOrder(r._id);
+    await notifyRegisterClosedOnOrder(null, r._id);
     const after = await Restaurant.findById(r._id).lean();
     assert.equal(after.cashRegisterReminderState?.lastOpenDay ?? null, null, 'no open reminder when register already open');
   });

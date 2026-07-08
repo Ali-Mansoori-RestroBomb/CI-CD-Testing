@@ -6,6 +6,7 @@ import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { useSocket } from '../../hooks/useSocket.js';
 import { getLabels } from '../../utils/labels.js';
 import { orderDisplayNo } from '../../utils/orderNumber.js';
+import { businessToday } from '../../utils/businessDay.js';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getCustomerLoyalty } from '../../api/customers.js';
 import { approveOrder, rejectOrder } from '../../api/orders.js';
@@ -59,20 +60,22 @@ const NEXT_STATUS = {
   preparing: 'ready',
 };
 
-function dateRangeForPreset(preset, customStart, customEnd) {
-  const now = new Date();
-  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
-  const pad = (n) => String(n).padStart(2, '0');
-  const iso = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
-  if (preset === 'today') { const t = new Date(y, m, d); return { startDate: iso(t), endDate: iso(t) }; }
-  if (preset === 'yesterday') { const t = new Date(y, m, d - 1); return { startDate: iso(t), endDate: iso(t) }; }
+// `todayYmd` is the outlet's BUSINESS day (businessToday) — anchoring on it (not the
+// calendar date) keeps late-night hours on the right day. All math is on the ymd
+// string in UTC so it never drifts with the browser timezone.
+function dateRangeForPreset(preset, customStart, customEnd, todayYmd) {
+  const [Y, M, D] = String(todayYmd).slice(0, 10).split('-').map(Number);
+  const base = new Date(Date.UTC(Y, M - 1, D));
+  const iso = (dt) => dt.toISOString().slice(0, 10);
+  if (preset === 'today') return { startDate: todayYmd, endDate: todayYmd };
+  if (preset === 'yesterday') { const t = iso(new Date(Date.UTC(Y, M - 1, D - 1))); return { startDate: t, endDate: t }; }
   if (preset === 'week') {
-    const day = now.getDay(); const off = day === 0 ? -6 : 1 - day;
-    return { startDate: iso(new Date(y, m, d + off)), endDate: iso(now) };
+    const day = base.getUTCDay(); const off = day === 0 ? -6 : 1 - day;
+    return { startDate: iso(new Date(Date.UTC(Y, M - 1, D + off))), endDate: todayYmd };
   }
-  if (preset === 'month') return { startDate: iso(new Date(y, m, 1)), endDate: iso(now) };
+  if (preset === 'month') return { startDate: iso(new Date(Date.UTC(Y, M - 1, 1))), endDate: todayYmd };
   if (preset === 'custom' && customStart && customEnd) return { startDate: customStart.slice(0, 10), endDate: customEnd.slice(0, 10) };
-  return { startDate: iso(new Date(y, m, d)), endDate: iso(new Date(y, m, d)) };
+  return { startDate: todayYmd, endDate: todayYmd };
 }
 
 function formatOrderDate(ts) {
@@ -276,8 +279,8 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const isRoomOnlyPage = tableType === 'room';
 
   const { startDate, endDate } = useMemo(
-    () => dateRangeForPreset(datePreset, customStart, customEnd),
-    [datePreset, customStart, customEnd]
+    () => dateRangeForPreset(datePreset, customStart, customEnd, businessToday(restaurant)),
+    [datePreset, customStart, customEnd, restaurant]
   );
 
   const fetchOrders = useCallback(() => {

@@ -27,11 +27,8 @@ import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import Restaurant from '../models/Restaurant.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
+import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
-
-function todayInTZ(timeZone) {
-  return new Date().toLocaleDateString('en-CA', { timeZone }); // 'YYYY-MM-DD'
-}
 
 const isYmd = (s) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -107,7 +104,11 @@ function finalizeWindow({ fromYmd, toYmd, mode, preset, label }, timezone, today
  * Returns { error } on bad input, else { start, end, fromYmd, toYmd, mode, preset, label, days, isLive, today }.
  */
 export function resolveWindow(query, timezone, offset = 0) {
-  const today = todayInTZ(timezone);
+  // "today" is the current BUSINESS day (businessDayStart / operating-hours aware),
+  // not the calendar date — so late-night hours (e.g. an outlet whose day starts at
+  // 17:00) still resolve to the evening's session, not an empty future window.
+  // With offset 0 this is identical to the calendar date.
+  const today = businessDayKey(new Date(), timezone, offset);
 
   if (query.preset != null && String(query.preset).trim() !== '') {
     const preset = String(query.preset).trim();

@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-const NOTIF_TYPES = ['pwa_order', 'order_punched', 'bill_asked', 'waiter_call', 'low_stock', 'expiring_stock'];
+const NOTIF_TYPES = ['pwa_order', 'order_punched', 'bill_asked', 'waiter_call', 'low_stock', 'expiring_stock', 'cash_register_open', 'cash_register_close'];
 
 const NotificationSchema = new mongoose.Schema({
   restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', required: true, index: true },

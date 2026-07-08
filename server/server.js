@@ -69,7 +69,9 @@ attachFinderSocket(io, { groupColl: () => mongoose.connection.db.collection('fin
 setPrinterIo(io);
 
 connectDB().then(() => {
-  const runCrons = !cluster.isWorker || cluster.worker.id === 1;
+  // Dev opt-out: a local server sharing prod Mongo must NOT run crons (they would
+  // double-fire against prod — duplicate WhatsApp/AI/push jobs). Set DISABLE_CRONS=true.
+  const runCrons = (!cluster.isWorker || cluster.worker.id === 1) && process.env.DISABLE_CRONS !== 'true';
   if (runCrons) {
     startComplaintEscalationCron();
     startWhatsAppReviewNudgeCron();
@@ -92,7 +94,7 @@ connectDB().then(() => {
     startOverdueCron();
     startMrrSnapshotCron();
     startDailyStockReminderCron();
-    startCashRegisterReminderCron();
+    startCashRegisterReminderCron(io);
     startInventoryAlertScanCron();
     startSessionCleanupCron();
     startAggregatorPollingCron();

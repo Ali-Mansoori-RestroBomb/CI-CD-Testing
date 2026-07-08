@@ -1,5 +1,5 @@
 // client/src/pages/owner/spotmap/ItemGridCart.jsx
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { PlusIcon, MinusIcon, CheckIcon, SearchIcon, StarIcon } from './spotIcons.jsx';
 
@@ -23,6 +23,7 @@ export default function ItemGridCart({ restaurantId, menu, favorites, presetChar
   const [adHocName, setAdHocName] = useState('');
   const [adHocAmount, setAdHocAmount] = useState('');
   const [placing, setPlacing] = useState(false);
+  const placingRef = useRef(false); // synchronous in-flight guard (offline resolves before `placing` commits)
 
   const categories = useMemo(() => ['favorites', 'all', ...Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean)))], [menu]);
   const shown = useMemo(() => {
@@ -65,7 +66,8 @@ export default function ItemGridCart({ restaurantId, menu, favorites, presetChar
   }
 
   async function punch() {
-    if (placing || cart.length === 0) return;
+    if (placingRef.current || placing || cart.length === 0) return;
+    placingRef.current = true;
     setPlacing(true);
     try {
       const payload = { items: cart.map((c) => ({ menuItemId: c.menuItemId, quantity: c.quantity, price: c.price })) };
@@ -78,7 +80,7 @@ export default function ItemGridCart({ restaurantId, menu, favorites, presetChar
       onPunched?.(data);
     } catch (e) {
       alert(e?.response?.data?.error || 'Failed to punch order');
-    } finally { setPlacing(false); }
+    } finally { placingRef.current = false; setPlacing(false); }
   }
 
   return (

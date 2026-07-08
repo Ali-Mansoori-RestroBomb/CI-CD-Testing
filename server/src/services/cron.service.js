@@ -865,12 +865,12 @@ export function startDailyStockReminderCron() {
   console.log('[cron] Daily stock reminder cron started (10:30 PM IST / 17:00 UTC daily)');
 }
 
-export function startCashRegisterReminderCron() {
+export function startCashRegisterReminderCron(io) {
   // Every 15 min: nudge outlets to OPEN the register (open, no drawer) or CLOSE it
   // (drawer left open past closing / day-end). At most one of each per business day.
   cron.schedule('*/15 * * * *', async () => {
     try {
-      const sent = await runCashRegisterReminderSweep();
+      const sent = await runCashRegisterReminderSweep(io);
       if (sent > 0) console.log(`[cron] Cash-register reminders sent: ${sent}`);
     } catch (err) {
       console.error('[cron] Cash-register reminder error:', err);
