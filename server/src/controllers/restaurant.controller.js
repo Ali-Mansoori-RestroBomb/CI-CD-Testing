@@ -214,6 +214,11 @@ export async function patchMe(req, res, next) {
         }
         incoming.cashRegister = { ...(current?.settings?.cashRegister || {}), ...validCr };
       }
+      if (incoming.gstRatePercent !== undefined) {
+        const n = Number(incoming.gstRatePercent);
+        // 0 (or blank) turns GST off; clamp to a sane 0–28% range.
+        incoming.gstRatePercent = Number.isFinite(n) && n > 0 ? Math.min(28, n) : 0;
+      }
       updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;

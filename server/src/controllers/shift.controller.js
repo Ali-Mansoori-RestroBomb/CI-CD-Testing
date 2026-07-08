@@ -5,6 +5,8 @@ import Expense from '../models/Expense.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { resolveWindow } from './todayReport.controller.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -159,9 +161,23 @@ export async function listShifts(req, res, next) {
     const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
     const skip = (page - 1) * limit;
 
+    const filter = { restaurantId };
+    // Optional business-day period filter (preset | from+to) — same window resolution
+    // as the other reports, so past days are browsable in the familiar format.
+    if (req.query.preset || (req.query.from && req.query.to)) {
+      const rest = await Restaurant.findById(restaurantId)
+        .select('settings.timezone settings.businessDayStart settings.operatingHours')
+        .lean();
+      const tz = rest?.settings?.timezone || 'Asia/Kolkata';
+      const win = resolveWindow(req.query, tz, businessDayOffsetMinutes(rest));
+      if (!win?.error && win?.start && win?.end) {
+        filter.closedAt = { $gte: win.start, $lt: win.end };
+      }
+    }
+
     const [reports, total] = await Promise.all([
-      ShiftReport.find({ restaurantId }).sort({ closedAt: -1 }).skip(skip).limit(limit).lean(),
-      ShiftReport.countDocuments({ restaurantId }),
+      ShiftReport.find(filter).sort({ closedAt: -1 }).skip(skip).limit(limit).lean(),
+      ShiftReport.countDocuments(filter),
     ]);
 
     res.json({ reports, total, page, pages: Math.ceil(total / limit) });

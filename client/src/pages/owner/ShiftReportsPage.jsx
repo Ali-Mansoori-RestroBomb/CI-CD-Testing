@@ -10,6 +10,25 @@ import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import StatCard from '../../components/ui/StatCard.jsx';
 
+// Same day/period presets + look as the other reports (Sales/P&L) — the server
+// resolves them into the business-day window via resolveWindow.
+const PRESETS = [
+  { key: 'today', label: 'Today' },
+  { key: 'yesterday', label: 'Yesterday' },
+  { key: 'last_7', label: 'Last 7d' },
+  { key: 'last_30', label: 'Last 30d' },
+  { key: 'this_month', label: 'This month' },
+];
+const datePill = (on) =>
+  `rounded-full px-3.5 py-1.5 text-sm font-medium transition ${on ? 'bg-gray-900 text-white' : 'border border-gray-200 bg-white text-gray-600 hover:bg-gray-50'}`;
+function CalendarIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" />
+    </svg>
+  );
+}
+
 export default function ShiftReportsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
@@ -28,17 +47,25 @@ export default function ShiftReportsPage() {
   const [error, setError] = useState('');
   const [detailId, setDetailId] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [preset, setPreset] = useState('last_30');
+  const [custom, setCustom] = useState({ from: '', to: '' });
+  const [customOpen, setCustomOpen] = useState(false);
+  const usingCustom = customOpen && custom.from && custom.to;
 
   const fetchReports = useCallback(() => {
     if (!restaurantId) return;
     setLoading(true);
-    axios.get(`/restaurants/${restaurantId}/shifts`)
+    setError('');
+    const params = usingCustom ? { from: custom.from, to: custom.to } : { preset };
+    axios.get(`/restaurants/${restaurantId}/shifts`, { params })
       .then(({ data }) => setReports(data.reports || []))
       .catch(() => setError('Failed to load shift reports'))
       .finally(() => setLoading(false));
-  }, [restaurantId]);
+  }, [restaurantId, preset, usingCustom, custom.from, custom.to]);
 
   useEffect(() => { fetchReports(); }, [fetchReports]);
+
+  const pickPreset = (key) => { setCustomOpen(false); setCustom({ from: '', to: '' }); setPreset(key); };
 
   const viewDetail = (id) => {
     setDetailId(id);
@@ -47,12 +74,33 @@ export default function ShiftReportsPage() {
       .catch(() => setError('Failed to load details'));
   };
 
-  if (loading) return <div className="p-6"><Skeleton className="h-40" /></div>;
-
   return (
     <div>
       <PageHeader title="Shift Reports (Z-Report)" subtitle="Daily Z-report history and cash variance" />
       {error && <Alert variant="danger" className="mb-4">{error}</Alert>}
+
+      {/* Period toolbar — same day/preset format as the Sales & P&L reports */}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {PRESETS.map((p) => (
+          <button key={p.key} type="button" className={datePill(!customOpen && preset === p.key)} onClick={() => pickPreset(p.key)}>
+            {p.label}
+          </button>
+        ))}
+        <button type="button" onClick={() => setCustomOpen((v) => !v)} className={`inline-flex items-center gap-1.5 ${datePill(customOpen)}`}>
+          <CalendarIcon /> Custom
+        </button>
+        {customOpen && (
+          <div className="flex items-center gap-2">
+            <input type="date" value={custom.from} max={custom.to || undefined}
+              onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))}
+              className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-sm text-gray-700 outline-none focus:ring-2 focus:ring-blue-400" />
+            <span className="text-gray-400">to</span>
+            <input type="date" value={custom.to} min={custom.from || undefined}
+              onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))}
+              className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-sm text-gray-700 outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+        )}
+      </div>
 
       {detail && (
         <Card title={`Shift Report — ${new Date(detail.closedAt).toLocaleString('en-IN')}`} className="mb-6">
@@ -109,6 +157,9 @@ export default function ShiftReportsPage() {
         </Card>
       )}
 
+      {loading ? (
+        <Card><Skeleton className="h-40" /></Card>
+      ) : (
       <Card padding="none">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -135,11 +186,12 @@ export default function ShiftReportsPage() {
                   </td>
                 </tr>
               ))}
-              {reports.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">No day-close reports yet. Close a day from the Cash Register.</td></tr>}
+              {reports.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">No day-close reports for this period. Days are closed from the Cash Register.</td></tr>}
             </tbody>
           </table>
         </div>
       </Card>
+      )}
     </div>
   );
 }

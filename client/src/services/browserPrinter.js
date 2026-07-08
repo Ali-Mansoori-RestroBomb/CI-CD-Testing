@@ -216,7 +216,7 @@ export function printInvoiceViaBrowser(bill, restaurant) {
     ${offerDisc > 0 && !md?.replacedOffer ? `<div class="row"><span>Offer discount</span><span>-${formatMoney(offerDisc, currency)}</span></div>` : ''}
     ${manualDisc > 0 ? `<div class="row"><span>Manager discount</span><span>-${formatMoney(manualDisc, currency)}</span></div>` : ''}
     ${md?.replacedOffer && offerDisc > 0 ? `<div class="row muted"><span>(Offer replaced by manual)</span><span></span></div>` : ''}
-    <div class="row"><span>Taxable</span><span>${formatMoney(gst.taxableValue ?? bd.taxableValue ?? 0, currency)}</span></div>
+    ${((gst.totalTax ?? 0) > 0 || (gst.cgstAmount ?? 0) > 0 || (gst.sgstAmount ?? 0) > 0) ? `<div class="row"><span>Taxable</span><span>${formatMoney(gst.taxableValue ?? bd.taxableValue ?? 0, currency)}</span></div>` : ''}
     ${(gst.cgstAmount ?? 0) > 0 ? `<div class="row"><span>CGST ${(gst.cgstPercent ?? 0).toFixed(2)}%</span><span>${formatMoney(gst.cgstAmount, currency)}</span></div>` : ''}
     ${(gst.sgstAmount ?? 0) > 0 ? `<div class="row"><span>SGST ${(gst.sgstPercent ?? 0).toFixed(2)}%</span><span>${formatMoney(gst.sgstAmount, currency)}</span></div>` : ''}
     ${(gst.totalTax ?? 0) > 0 ? `<div class="row"><span>Total tax</span><span>${formatMoney(gst.totalTax, currency)}</span></div>` : ''}

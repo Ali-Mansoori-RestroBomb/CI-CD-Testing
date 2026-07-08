@@ -27,7 +27,7 @@ describe('receipt shows the check number', () => {
       billSummary: null,
     });
     const text = bufToText(buf);
-    assert.ok(text.includes('Bill:'), 'invoice should have a Bill line');
+    assert.ok(text.includes('Bill No.'), 'invoice should have a Bill No. line');
     assert.ok(text.includes('ORD-0100'), 'invoice Bill line should show the check number');
   });
 });
