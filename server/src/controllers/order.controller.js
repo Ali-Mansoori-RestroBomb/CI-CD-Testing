@@ -653,7 +653,7 @@ export async function createOrder(req, res, next) {
     const order = new Order(orderData);
     await order.save();
     await finalizeFirstCheck(session, order); // first round → record the session's check number
-    notifyRegisterClosedOnOrder(restaurantId).catch(() => {}); // nudge to open drawer if none is running
+    notifyRegisterClosedOnOrder(req.app.get('io'), restaurantId).catch(() => {}); // nudge to open drawer if none is running
 
     if (appliedOffer?.offerId) {
       Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
@@ -1149,7 +1149,7 @@ export async function createManualOrder(req, res, next) {
     }
     await order.save();
     await finalizeFirstCheck(session, order); // first round → record the session's check number
-    notifyRegisterClosedOnOrder(restaurantId).catch(() => {}); // nudge to open drawer if none is running
+    notifyRegisterClosedOnOrder(req.app.get('io'), restaurantId).catch(() => {}); // nudge to open drawer if none is running
 
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (manualAppliedOffer?.offerId) {

@@ -56,7 +56,40 @@ export function nextOpenTime(restaurant, now = new Date()) {
   return null;
 }
 
+/**
+ * Earliest opening time (minutes past midnight) across all non-closed operating-hours
+ * days — a stable single boundary for "the business day". Returns null when no usable
+ * hours are configured. Overnight venues (opens 17:00, closes 02:00) yield 17:00, so
+ * their late-night orders roll into the same day they opened.
+ */
+export function deriveBusinessDayOffsetFromHours(restaurant) {
+  const hours = restaurant?.settings?.operatingHours;
+  if (!Array.isArray(hours) || hours.length === 0) return null;
+  let min = null;
+  for (const h of hours) {
+    if (h?.closed) continue;
+    const o = parseTimeToMinutes(h.opens);
+    if (o == null) continue;
+    if (min == null || o < min) min = o;
+  }
+  return min;
+}
+
+/**
+ * Minutes-past-midnight at which the outlet's "business day" starts, used to bucket
+ * orders/sales into the right day (Orders, Dashboard, Reports, analytics, tokens…).
+ *
+ * Priority:
+ *   1. An explicit non-midnight `settings.businessDayStart` (owner override) wins.
+ *   2. Otherwise follow operating hours (earliest opening) — the "operating-hours day".
+ *   3. Otherwise 00:00 (calendar day).
+ * Point 2 means an outlet that set operating hours but left businessDayStart at the
+ * 00:00 default automatically gets an operating-hours day instead of midnight-to-midnight.
+ */
 export function businessDayOffsetMinutes(restaurant) {
-  const m = parseTimeToMinutes(restaurant?.settings?.businessDayStart);
-  return m == null ? 0 : m;
+  const explicit = parseTimeToMinutes(restaurant?.settings?.businessDayStart);
+  if (explicit != null && explicit !== 0) return explicit;
+  const derived = deriveBusinessDayOffsetFromHours(restaurant);
+  if (derived != null) return derived;
+  return explicit ?? 0;
 }

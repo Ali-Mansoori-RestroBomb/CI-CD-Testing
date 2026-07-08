@@ -17,9 +17,8 @@ import ShiftReport from '../models/ShiftReport.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { isRestaurantOpen, businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
-import { sendPushToStaffByRole } from './push.service.js';
+import { createNotification } from './notification.service.js';
 
-const REGISTER_ROLES = ['owner', 'manager', 'cashier'];
 const CASH_REGISTER_URL = '/cash-register';
 
 /**
@@ -57,26 +56,32 @@ export function decideCashRegisterReminders({
   return { open, close };
 }
 
-async function sendOpenReminder(restaurant) {
-  await sendPushToStaffByRole(restaurant._id, REGISTER_ROLES, {
+// createNotification writes the in-app notification (bell + notification:new socket)
+// AND fires the web push (fireStaffPush via PUSH_ROLES) in one call.
+async function sendOpenReminder(io, restaurant) {
+  await createNotification(io, {
+    restaurantId: restaurant._id,
+    type: 'cash_register_open',
     title: 'Open your cash register',
     body: `${restaurant.name || 'Your outlet'} has orders coming in but no register is open. Tap to open the drawer and start the day.`,
-    url: CASH_REGISTER_URL,
-    tag: 'cash-register-open',
+    severity: 'warning',
+    deepLink: CASH_REGISTER_URL,
   });
 }
 
-async function sendCloseReminder(restaurant, drawer) {
+async function sendCloseReminder(io, restaurant, drawer) {
   const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
   const openedAt = drawer?.openedAt ? new Date(drawer.openedAt) : null;
   const when = openedAt
     ? openedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: tz })
     : null;
-  await sendPushToStaffByRole(restaurant._id, REGISTER_ROLES, {
+  await createNotification(io, {
+    restaurantId: restaurant._id,
+    type: 'cash_register_close',
     title: 'Close your cash register',
     body: `The register drawer${when ? ` opened at ${when}` : ''} is still open. Tap to close it and reconcile the day.`,
-    url: CASH_REGISTER_URL,
-    tag: 'cash-register-close',
+    severity: 'warning',
+    deepLink: CASH_REGISTER_URL,
   });
 }
 
@@ -84,7 +89,7 @@ async function sendCloseReminder(restaurant, drawer) {
  * Cron sweep — evaluate every active outlet using the register and send any due
  * open/close reminder. Returns the number of reminders sent (for logging/tests).
  */
-export async function runCashRegisterReminderSweep(now = new Date()) {
+export async function runCashRegisterReminderSweep(io, now = new Date()) {
   const restaurants = await Restaurant.find({ 'plan.isActive': true })
     .select(
       'name plan settings.timezone settings.businessDayStart settings.operatingHours settings.cashRegister cashRegisterReminderState'
@@ -123,7 +128,7 @@ export async function runCashRegisterReminderSweep(now = new Date()) {
       });
 
       if (decision.open) {
-        await sendOpenReminder(r);
+        await sendOpenReminder(io, r);
         await Restaurant.updateOne(
           { _id: r._id },
           { $set: { 'cashRegisterReminderState.lastOpenDay': businessDay } }
@@ -131,7 +136,7 @@ export async function runCashRegisterReminderSweep(now = new Date()) {
         sent += 1;
       }
       if (decision.close) {
-        await sendCloseReminder(r, drawer);
+        await sendCloseReminder(io, r, drawer);
         await Restaurant.updateOne(
           { _id: r._id },
           { $set: { 'cashRegisterReminderState.lastCloseDay': businessDay } }
@@ -151,7 +156,7 @@ export async function runCashRegisterReminderSweep(now = new Date()) {
  * Cheap common case: once a drawer is open, this returns after one indexed
  * ShiftReport lookup.
  */
-export async function notifyRegisterClosedOnOrder(restaurantId, now = new Date()) {
+export async function notifyRegisterClosedOnOrder(io, restaurantId, now = new Date()) {
   try {
     const drawer = await ShiftReport.findOne({ restaurantId, status: 'open' })
       .select('_id')
@@ -169,7 +174,7 @@ export async function notifyRegisterClosedOnOrder(restaurantId, now = new Date()
     const businessDay = businessDayKey(now, tz, offset);
     if ((r?.cashRegisterReminderState?.lastOpenDay || null) === businessDay) return; // already reminded today
 
-    await sendOpenReminder(r);
+    await sendOpenReminder(io, r);
     await Restaurant.updateOne(
       { _id: r._id },
       { $set: { 'cashRegisterReminderState.lastOpenDay': businessDay } }

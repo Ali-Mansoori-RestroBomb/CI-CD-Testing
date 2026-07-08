@@ -20,6 +20,8 @@ const PUSH_ROLES = {
   waiter_call:    ['owner', 'manager', 'captain', 'supervisor', 'cashier'],
   low_stock:      ['owner', 'manager'],
   expiring_stock: ['owner', 'manager'],
+  cash_register_open:  ['owner', 'manager', 'cashier'],
+  cash_register_close: ['owner', 'manager', 'cashier'],
 };
 
 const DASHBOARD_BASE_URL = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
