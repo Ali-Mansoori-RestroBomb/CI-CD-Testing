@@ -63,7 +63,7 @@ async def compute_live_state(restaurant_id: str, now: datetime | None = None) ->
     now = now or datetime.now(timezone.utc)
     data = await _fetch_live(restaurant_id, now)
     profile = data["profile"]
-    spot_kind = (profile or {}).get("spotSemantics", {}).get("kind") if profile else None
+    spot_kind = ((profile or {}).get("spotSemantics") or {}).get("kind") if profile else None
 
     open_minutes = []
     for s in data["open_sessions"]:
