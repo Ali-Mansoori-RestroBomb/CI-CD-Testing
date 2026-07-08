@@ -29,3 +29,59 @@ def test_concurrency_peak_counts_overlap():
 def test_empty_sessions_none():
     out = spot_signals([], days=21)
     assert out["median_dwell_min"] is None and out["recycle_rate_per_day"] is None
+
+
+# tests/test_awareness_signals.py — append
+from src.awareness.signals import order_signals, seating_signals
+
+def _o(otype, source="direct", table=True, hour=20, total=200, session=None, paid_gap_min=None):
+    o = {"orderType": otype, "source": source, "tableType": "dine_in",
+         "tableId": "T1" if table else None, "total": total,
+         "createdAt": datetime(2026, 7, 1, hour, 0), "placedAt": None, "sessionId": session}
+    if paid_gap_min is not None:
+        o["payment"] = {"paidAt": datetime(2026, 7, 1, hour, 0) + timedelta(minutes=paid_gap_min)}
+    return o
+
+def test_order_signals_channel_and_service():
+    orders = [_o("counter", table=False), _o("counter", table=False),
+              _o("dine_in"), _o("delivery", table=False),
+              _o("dine_in", source="swiggy", table=False)]
+    out = order_signals(orders)
+    assert out["channelMix"]["counter"] == 0.4
+    assert out["channelMix"]["aggregator"] == 0.2          # swiggy/zomato
+    assert 0 < out["serviceStyle"]["dineIn"] <= 1
+    assert out["container"]["table"] + out["container"]["direct"] == 1.0
+
+def test_rhythm_peak_and_baseline():
+    orders = [_o("dine_in", hour=20) for _ in range(8)] + [_o("dine_in", hour=15) for _ in range(2)]
+    out = order_signals(orders)
+    assert out["rhythm"]["ordersPerDayAvg"] >= 1
+    assert len(out["rhythm"]["hourlyBaseline"]) == 24
+    assert out["rhythm"]["peakWindows"] and out["rhythm"]["peakWindows"][0]["start"] == "20:00"
+
+def test_seating_signals():
+    tables = [{"capacity": 4}, {"capacity": 2}, {"capacity": None}]   # None → default 4
+    out = seating_signals(tables)
+    assert out["spot_count"] == 3 and out["seating_capacity"] == 10
+    assert round(out["seats_per_spot"], 2) == 3.33
+
+def test_seating_no_tables():
+    out = seating_signals([])
+    assert out["spot_count"] == 0 and out["seats_per_spot"] is None
+
+def test_orders_per_session():
+    orders = [_o("dine_in", session="S1"), _o("dine_in", session="S1"), _o("dine_in", session="S1"),
+              _o("dine_in", session="S2"), _o("counter", table=False, session=None)]  # counter: no session
+    assert order_signals(orders)["orders_per_session"] == 2.0   # (3 + 1) / 2 sessions
+
+def test_orders_per_session_none_when_no_sessions():
+    assert order_signals([_o("counter", table=False, session=None)])["orders_per_session"] is None
+
+def test_pay_at_order_ratio():
+    orders = [_o("counter", table=False, paid_gap_min=0),   # paid at order → slot
+              _o("counter", table=False, paid_gap_min=1),   # paid at order
+              _o("dine_in", paid_gap_min=55)]                # paid 55 min later → seat
+    assert order_signals(orders)["pay_at_order_ratio"] == round(2 / 3, 2)
+
+def test_pay_at_order_ratio_none_when_no_payment():
+    assert order_signals([_o("dine_in")])["pay_at_order_ratio"] is None
