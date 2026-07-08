@@ -34,23 +34,21 @@ test('nextOpenTime returns the upcoming opens time', () => {
   assert.equal(nextOpenTime({ settings: {} }, d), null);
 });
 
-test('businessDayOffsetMinutes: explicit non-midnight businessDayStart wins', () => {
-  assert.equal(businessDayOffsetMinutes({ settings: {} }), 0);
+test('businessDayOffsetMinutes: deterministic — honours whatever businessDayStart is set', () => {
+  // Any explicit start is honoured verbatim.
   assert.equal(businessDayOffsetMinutes({ settings: { businessDayStart: '05:00' } }), 300);
   assert.equal(businessDayOffsetMinutes({ settings: { businessDayStart: '05:30' } }), 330);
-  // explicit 17:00 wins even when hours would derive something else
-  assert.equal(businessDayOffsetMinutes({ settings: { businessDayStart: '17:00', operatingHours: [{ dayOfWeek: 1, opens: '09:00', closes: '23:00' }] } }), 1020);
+  assert.equal(businessDayOffsetMinutes({ settings: { businessDayStart: '17:00' } }), 1020); // overnight venue
+  assert.equal(businessDayOffsetMinutes({ settings: { businessDayStart: '09:00' } }), 540);
+  // Unset or explicit midnight → 0 (calendar day). NO implicit derivation from hours.
+  assert.equal(businessDayOffsetMinutes({ settings: {} }), 0);
+  assert.equal(businessDayOffsetMinutes({ settings: { businessDayStart: '00:00' } }), 0);
 });
 
-test('businessDayOffsetMinutes: derives from operating hours when businessDayStart is midnight/unset', () => {
-  // 9-Teas case: opens 09:00, businessDayStart left at 00:00 → operating-hours day = 09:00.
-  assert.equal(businessDayOffsetMinutes({ settings: { businessDayStart: '00:00', operatingHours: [{ dayOfWeek: 0, opens: '09:00', closes: '00:00' }, { dayOfWeek: 1, opens: '09:00', closes: '00:00' }] } }), 540);
-  // unset businessDayStart + hours → still derives.
-  assert.equal(businessDayOffsetMinutes({ settings: { operatingHours: [{ dayOfWeek: 1, opens: '17:00', closes: '02:00' }] } }), 1020);
-  // earliest opening across days is the boundary.
-  assert.equal(businessDayOffsetMinutes({ settings: { operatingHours: [{ dayOfWeek: 1, opens: '10:00', closes: '23:00' }, { dayOfWeek: 2, opens: '06:00', closes: '23:00' }] } }), 360);
-  // closed days are ignored.
-  assert.equal(businessDayOffsetMinutes({ settings: { operatingHours: [{ dayOfWeek: 1, closed: true }, { dayOfWeek: 2, opens: '08:00', closes: '22:00' }] } }), 480);
-  // no hours + midnight → 0 (calendar day).
-  assert.equal(businessDayOffsetMinutes({ settings: { businessDayStart: '00:00' } }), 0);
+test('businessDayOffsetMinutes: operating hours no longer change the day boundary', () => {
+  // Same operating hours, different businessDayStart → offset follows ONLY the setting.
+  const hours = [{ dayOfWeek: 1, opens: '09:00', closes: '23:00' }];
+  assert.equal(businessDayOffsetMinutes({ settings: { operatingHours: hours } }), 0); // unset → 0, not 540
+  assert.equal(businessDayOffsetMinutes({ settings: { businessDayStart: '09:00', operatingHours: hours } }), 540);
+  assert.equal(businessDayOffsetMinutes({ settings: { businessDayStart: '17:00', operatingHours: hours } }), 1020);
 });

@@ -79,17 +79,19 @@ export function deriveBusinessDayOffsetFromHours(restaurant) {
  * Minutes-past-midnight at which the outlet's "business day" starts, used to bucket
  * orders/sales into the right day (Orders, Dashboard, Reports, analytics, tokens…).
  *
- * Priority:
- *   1. An explicit non-midnight `settings.businessDayStart` (owner override) wins.
- *   2. Otherwise follow operating hours (earliest opening) — the "operating-hours day".
- *   3. Otherwise 00:00 (calendar day).
- * Point 2 means an outlet that set operating hours but left businessDayStart at the
- * 00:00 default automatically gets an operating-hours day instead of midnight-to-midnight.
+ * SINGLE deterministic source: the explicit `settings.businessDayStart` — whatever
+ * the owner sets (any start time; the business day runs from there to the same time
+ * next day, so overnight venues like 17:00→17:00 work too). Defaults to 00:00
+ * (calendar day) when unset.
+ *
+ * There is intentionally NO implicit "derive from operating hours" fallback here: that
+ * ambiguity meant two code versions could compute different day-keys for the same
+ * instant, which split the daily Order # into parallel counters. `businessDayStart`
+ * is now the one knob — the same logic applies to every store regardless of its value.
+ * (`deriveBusinessDayOffsetFromHours` remains only to seed businessDayStart for legacy
+ * stores in the one-time freeze migration.)
  */
 export function businessDayOffsetMinutes(restaurant) {
   const explicit = parseTimeToMinutes(restaurant?.settings?.businessDayStart);
-  if (explicit != null && explicit !== 0) return explicit;
-  const derived = deriveBusinessDayOffsetFromHours(restaurant);
-  if (derived != null) return derived;
-  return explicit ?? 0;
+  return explicit != null ? explicit : 0;
 }
