@@ -39,6 +39,7 @@ export default function OnboardingWizard() {
     gstin: '',
     legalName: '',
     gstRatePercent: '',
+    businessDayStart: '00:00',
   });
   const [tableInput, setTableInput] = useState({ count: 5, defaultIsAc: false, defaultCapacity: 4 });
   const [previousSystem, setPreviousSystem] = useState('');
@@ -79,6 +80,7 @@ export default function OnboardingWizard() {
           gstin: data.gstin || '',
           legalName: data.legalName || '',
           gstRatePercent: data.settings?.gstRatePercent ?? '',
+          businessDayStart: data.settings?.businessDayStart || '00:00',
         });
         setPrinter({
           printerType: data.settings?.printerType || 'none',
@@ -107,7 +109,7 @@ export default function OnboardingWizard() {
     e.preventDefault();
     setError('');
     setSaving(true);
-    const { gstRatePercent, ...rest } = form;
+    const { gstRatePercent, businessDayStart, ...rest } = form;
     const payload = { ...rest };
     if (
       segment &&
@@ -126,6 +128,9 @@ export default function OnboardingWizard() {
       const num = Number(gstRatePercent);
       if (Number.isFinite(num)) payload.settings.gstRatePercent = num;
     }
+    // Business-day start: when the daily Order # resets. Set it up front so late-night
+    // venues don't split their night across two days (default 00:00 = midnight).
+    if (businessDayStart) payload.settings.businessDayStart = businessDayStart;
     axios
       .patch('/restaurants/me', payload)
       .then(({ data }) => {
@@ -447,6 +452,22 @@ export default function OnboardingWizard() {
               onChange={(e) => setForm((p) => ({ ...p, gstRatePercent: e.target.value }))}
               placeholder="5"
             />
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="onboarding-business-day-start">
+                Business day starts at
+              </label>
+              <input
+                id="onboarding-business-day-start"
+                type="time"
+                value={form.businessDayStart}
+                onChange={(e) => setForm((p) => ({ ...p, businessDayStart: e.target.value || '00:00' }))}
+                className="w-40 rounded border border-gray-200 px-3 py-2 text-sm"
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                When your daily Order # resets to 1. Keep 00:00 for a daytime venue; set it to your opening time
+                (e.g. 17:00) if you stay open past midnight, so a night's orders count as one day.
+              </p>
+            </div>
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-700">Are you switching from another system?</label>
               <div className="flex flex-wrap gap-2">
