@@ -84,3 +84,34 @@ async def depletion_items(restaurant_id):
     now = datetime.now(timezone.utc)
     data = await _fetch_depletion(restaurant_id, now)
     return _build_depletion(restaurant_id, data["ingredients"], data["drain_by_id"])
+
+
+BUSY_RATIO = 1.2   # tomorrow must beat the window average by this much to be worth flagging
+
+
+async def demand_forecast_items(restaurant_id, now=None):
+    now = now or datetime.now(timezone.utc)
+    fc = await get_revenue_forecast(restaurant_id, days=3)
+    forecast = (fc or {}).get("forecast", []) if fc else []
+    if not forecast:
+        return []
+    tomorrow_str = (now.date() + timedelta(days=1)).isoformat()
+    tmr = next((f for f in forecast if f.get("date") == tomorrow_str), None)
+    if not tmr:
+        return []
+    preds = [f.get("predicted_revenue", 0) or 0 for f in forecast]
+    avg = sum(preds) / len(preds) if preds else 0
+    pr = tmr.get("predicted_revenue", 0) or 0
+    if avg <= 0 or pr < avg * BUSY_RATIO:
+        return []
+    pct = round((pr / avg - 1) * 100)
+    return [{
+        "id": f"forecast:{tmr.get('date')}",
+        "category": "forecast",
+        "title": (f"📈 Kal ({tmr.get('day')}) busy rahega — ~₹{round(pr)} predicted "
+                  f"(+{pct}% avg se). Prep aur staff ready rakho."),
+        "impact_inr": pr,
+        "urgency": 0.5,
+        "confidence": 0.6 if tmr.get("confidence") == "high" else 0.4,
+        "action": None,
+    }]

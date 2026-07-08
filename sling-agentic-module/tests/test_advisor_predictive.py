@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 from unittest.mock import patch, AsyncMock
 
 from src.orchestrator import advisor_predictive as AP
@@ -39,3 +40,35 @@ def test_depletion_items_gatherer():
             return await AP.depletion_items("r1")
     items = asyncio.run(go())
     assert len(items) == 1 and items[0]["category"] == "depletion"
+
+def _fc(rows):
+    return {"forecast": rows}
+
+def test_demand_item_when_tomorrow_notably_busy():
+    now = datetime(2026, 7, 9, 12, 0, tzinfo=timezone.utc)   # tomorrow = 2026-07-10
+    rows = [{"date": "2026-07-09", "day": "Thu", "predicted_revenue": 5000, "confidence": "high"},
+            {"date": "2026-07-10", "day": "Fri", "predicted_revenue": 9000, "confidence": "high"},
+            {"date": "2026-07-11", "day": "Sat", "predicted_revenue": 4000, "confidence": "high"}]
+    async def go():
+        with patch.object(AP, "get_revenue_forecast", new=AsyncMock(return_value=_fc(rows))):
+            return await AP.demand_forecast_items("r1", now=now)
+    items = asyncio.run(go())
+    assert len(items) == 1
+    assert items[0]["category"] == "forecast" and "Fri" in items[0]["title"]
+    assert items[0]["action"] is None                       # heads-up, no one-tap action
+
+def test_demand_item_silent_when_tomorrow_normal():
+    now = datetime(2026, 7, 9, 12, 0, tzinfo=timezone.utc)
+    rows = [{"date": "2026-07-09", "day": "Thu", "predicted_revenue": 5000, "confidence": "high"},
+            {"date": "2026-07-10", "day": "Fri", "predicted_revenue": 5200, "confidence": "high"}]
+    async def go():
+        with patch.object(AP, "get_revenue_forecast", new=AsyncMock(return_value=_fc(rows))):
+            return await AP.demand_forecast_items("r1", now=now)
+    assert asyncio.run(go()) == []                           # not notably busier → silent
+
+def test_demand_item_silent_without_tomorrow_row():
+    now = datetime(2026, 7, 9, 12, 0, tzinfo=timezone.utc)
+    async def go():
+        with patch.object(AP, "get_revenue_forecast", new=AsyncMock(return_value=_fc([]))):
+            return await AP.demand_forecast_items("r1", now=now)
+    assert asyncio.run(go()) == []
