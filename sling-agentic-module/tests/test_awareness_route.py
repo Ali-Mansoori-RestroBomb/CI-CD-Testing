@@ -23,3 +23,13 @@ def test_get_route_missing_returns_null(client):
     with patch("src.routes.awareness.get_profile", new=AsyncMock(return_value=None)):
         resp = client.get("/brain/awareness/profile/r1")
     assert resp.status_code == 200 and resp.json()["profile"] is None
+
+
+from unittest.mock import patch as _patch, AsyncMock as _AM
+
+def test_live_route_returns_snapshot(client):
+    snap = {"restaurantId": "r1", "openSpots": 3, "mode": "busy", "alerts": [], "spotKindNow": "slot"}
+    with _patch("src.routes.awareness.compute_live_state", new=_AM(return_value=snap)):
+        resp = client.get("/brain/awareness/live/r1")
+    assert resp.status_code == 200
+    assert resp.json()["mode"] == "busy" and resp.json()["openSpots"] == 3
