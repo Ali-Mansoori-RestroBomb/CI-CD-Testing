@@ -168,6 +168,7 @@ export default function OrderScreen({
   const [checkingDelivery, setCheckingDelivery] = useState(false);
   const [showDeliveryModal, setShowDeliveryModal] = useState(false);
   const [placing, setPlacing] = useState(false);
+  const [editingNoteLine, setEditingNoteLine] = useState(null); // cart lineKey whose note input is open
   // Synchronous in-flight guard. `placing` state can lag a render behind — offline,
   // a request resolves before React commits, so rapid re-entry reads a stale
   // `placing=false` and double-submits. The ref flips immediately, closing that race.
@@ -483,6 +484,12 @@ export default function OrderScreen({
       )
     );
 
+  /** Stable key for a cart line (picker lines have lineId, quick-add lines key off menuItemId). */
+  const lineKey = (c) => c.lineId ?? c.menuItemId;
+  /** Set/clear the per-item kitchen note (instructions) on a cart line. */
+  const setLineNote = (c, text) =>
+    setCart((cart) => cart.map((x) => (lineKey(x) === lineKey(c) ? { ...x, instructions: text } : x)));
+
   /**
    * isZoneMenuItem — true when the item's variants are AC/non-AC zone-based.
    * Handles both items with an explicit `variantType: 'zone'` and legacy items
@@ -631,6 +638,7 @@ export default function OrderScreen({
           // Server contract: send variant price ONLY (not modifier-inclusive).
           // Server re-resolves selectedModifiers and adds modifier total itself.
           price: c.price,
+          ...(c.instructions?.trim() ? { instructions: c.instructions.trim().slice(0, 140) } : {}),
           ...(c.variantKey ? { variantKey: c.variantKey, variantLabel: c.variantLabel } : {}),
           // Strip display-only fields (label, priceAdjust) — server resolves them
           ...(c.selectedModifiers?.length
@@ -1400,6 +1408,37 @@ export default function OrderScreen({
                     </div>
                   )}
                   <div className="text-[12px] tabular-nums text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
+                  {/* Per-item note (kitchen instructions) */}
+                  {editingNoteLine === lineKey(c) ? (
+                    <input
+                      autoFocus
+                      type="text"
+                      value={c.instructions || ''}
+                      onChange={(e) => setLineNote(c, e.target.value)}
+                      onBlur={() => setEditingNoteLine(null)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); setEditingNoteLine(null); } }}
+                      placeholder="Note e.g. no onion, less spicy"
+                      maxLength={140}
+                      className="mt-1 w-full text-[12px] px-2 py-1 rounded-md border border-slate-200 bg-white focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    />
+                  ) : c.instructions ? (
+                    <button
+                      type="button"
+                      onClick={() => setEditingNoteLine(lineKey(c))}
+                      className="mt-0.5 max-w-full truncate text-left text-[11px] italic text-amber-700 hover:text-amber-800"
+                      title="Edit note"
+                    >
+                      Note: {c.instructions}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setEditingNoteLine(lineKey(c))}
+                      className="mt-0.5 text-[11px] font-semibold text-blue-600 hover:text-blue-700"
+                    >
+                      + Note
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button

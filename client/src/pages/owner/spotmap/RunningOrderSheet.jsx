@@ -483,6 +483,10 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                               ({item.selectedModifiers.map((m) => m.label).filter(Boolean).join(', ')})
                             </div>
                           )}
+                          {/* Per-item kitchen note */}
+                          {item.instructions && (
+                            <div className="mt-0.5 text-xs italic text-amber-700">Note: {item.instructions}</div>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5 ml-2">
                           <span className={`text-sm tabular-nums ${voided ? 'line-through text-gray-400' : 'text-slate-500'}`}>
