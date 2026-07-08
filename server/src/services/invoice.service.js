@@ -186,8 +186,12 @@ export function generateInvoicePdf({
   if (billSummary && billLayout.showCharges !== false && Array.isArray(billSummary.charges) && billSummary.charges.length) {
     for (const ch of billSummary.charges) totalRow(ch.name, money(ch.amount));
   }
-  totalRow('Taxable value', money(gstBreakdown?.taxableValue ?? subtotalShown));
-  if (gstBreakdown) {
+  // Only show tax rows when GST is actually applied (rate > 0). GST off → direct total.
+  const hasGst = (gstBreakdown?.totalTax ?? 0) > 0
+    || (gstBreakdown?.cgstPercent ?? 0) > 0
+    || (gstBreakdown?.sgstPercent ?? 0) > 0;
+  if (hasGst) {
+    totalRow('Taxable value', money(gstBreakdown?.taxableValue ?? subtotalShown));
     totalRow(`CGST @ ${(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%`, money(gstBreakdown.cgstAmount ?? 0));
     totalRow(`SGST @ ${(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%`, money(gstBreakdown.sgstAmount ?? 0));
   }

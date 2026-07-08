@@ -235,10 +235,15 @@ export function buildEscPosSessionInvoice({
     }
   }
 
-  parts.push(
-    bufLine(`Taxable: ${sym}${Number(gstBreakdown?.taxableValue ?? subtotalShown).toFixed(2)}`)
-  );
-  if (gstBreakdown) {
+  // Only show tax lines when GST is actually applied. When GST is off/removed
+  // (rate 0), the bill prints directly — no "Taxable"/CGST/SGST @ 0% zero lines.
+  const hasGst = (gstBreakdown?.totalTax ?? 0) > 0
+    || (gstBreakdown?.cgstPercent ?? 0) > 0
+    || (gstBreakdown?.sgstPercent ?? 0) > 0;
+  if (hasGst) {
+    parts.push(
+      bufLine(`Taxable: ${sym}${Number(gstBreakdown?.taxableValue ?? subtotalShown).toFixed(2)}`)
+    );
     parts.push(
       bufLine(
         `CGST @ ${(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%: ${sym}${(gstBreakdown.cgstAmount ?? 0).toFixed(2)}`
