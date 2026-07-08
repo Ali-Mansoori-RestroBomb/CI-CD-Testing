@@ -49,6 +49,29 @@ describe('advisor whatsapp delivery', () => {
     assert.equal(formatAdvisorWhatsApp('X', { items: [], acknowledgments: [] }), null);
   });
 
+  test('brief includes the awareness summary line when present', () => {
+    const msg = formatAdvisorWhatsApp('Sip & Kush', {
+      awareness: { summary: 'High-volume counter; peak 20:00.' },
+      acknowledgments: [],
+      items: [{ title: '⚠️ Avocado khatam' }],
+    });
+    assert.match(msg, /Sling ne seekha/);
+    assert.match(msg, /High-volume counter/);
+  });
+
+  test('brief omits the awareness line when profile absent', () => {
+    const msg = formatAdvisorWhatsApp('Sip & Kush', { awareness: null, acknowledgments: [], items: [{ title: 'x' }] });
+    assert.doesNotMatch(msg, /Sling ne seekha/);
+  });
+
+  test('format returns null when only awareness is present (no items, no acknowledgments)', () => {
+    assert.equal(formatAdvisorWhatsApp('X', {
+      awareness: { summary: 'High-volume counter; peak 20:00.' },
+      items: [],
+      acknowledgments: [],
+    }), null);
+  });
+
   test('deliverAdvisor sends from the platform number to the owner', async () => {
     await deliverAdvisor(restaurant, 'hello');
     assert.equal(calls.length, 1);

@@ -19,10 +19,14 @@ export function formatAdvisorWhatsApp(restaurantName, advisor) {
   const itemLines = items.length
     ? items.map((it, i) => `${i + 1}. ${it.title}`)
     : [];
+  const awarenessLines = advisor?.awareness?.summary
+    ? [`🧠 Sling ne seekha: ${advisor.awareness.summary}`, '']
+    : [];
 
   return [
     `🔔 *${restaurantName}* — aaj ye dekho:`,
     '',
+    ...awarenessLines,
     ...ackLines,
     ...itemLines,
     '',
