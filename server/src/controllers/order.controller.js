@@ -3204,6 +3204,109 @@ export async function voidOrderItem(req, res, next) {
   }
 }
 
+/**
+ * POST /restaurants/:restaurantId/orders/:orderId/items/:itemId/decrement
+ * Remove ONE unit of an item (the "−" on the spot sheet — undo an accidental extra).
+ * qty>1 → reduce by 1; qty==1 → pull the item, and cancel the round if it empties.
+ * Restores exactly one unit of recipe stock. Settled orders require a password (mirrors void).
+ */
+export async function decrementOrderItem(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId, itemId } = req.params;
+    const { password } = req.body || {};
+
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    const item = order.items.id(itemId);
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+    if (order.status === 'cancelled') return res.status(409).json({ error: 'Cannot edit a cancelled order' });
+    if (item.billAdjustment?.voided) return res.status(409).json({ error: 'Item already voided' });
+
+    // Settled orders require a password (mirrors voidOrderItem).
+    let isSettled = order.payment?.status === 'paid';
+    if (!isSettled && order.sessionId) {
+      const session = await TableSession.findById(order.sessionId).select('payment').lean();
+      if (session?.payment?.status === 'paid') isSettled = true;
+    }
+    if (isSettled) {
+      if (!password || typeof password !== 'string' || !password.trim()) {
+        return res.status(403).json({ error: 'Password required to edit a settled order' });
+      }
+      let passwordHash;
+      if (req.user.role === 'owner') {
+        const restaurant = await Restaurant.findById(req.user.restaurantId).select('owner.passwordHash').lean();
+        passwordHash = restaurant?.owner?.passwordHash;
+      } else {
+        const staffDoc = await Staff.findById(req.user.id).select('passwordHash').lean();
+        passwordHash = staffDoc?.passwordHash;
+      }
+      if (!passwordHash) return res.status(403).json({ error: 'Unable to verify password' });
+      const valid = await comparePassword(password.trim(), passwordHash);
+      if (!valid) return res.status(401).json({ error: 'Incorrect password' });
+    }
+
+    const fromQty = Number(item.quantity) || 0;
+    const itemName = item.name;
+
+    // Restore exactly one unit of recipe stock (best-effort — never blocks the edit).
+    try {
+      await restoreRecipeStock([{ ...item.toObject(), quantity: 1 }], restaurantId, {
+        orderId: order._id,
+        performedBy: req.user.id,
+      });
+    } catch (stockErr) {
+      console.warn('[decrementOrderItem] restoreRecipeStock failed (non-fatal):', stockErr?.message);
+    }
+
+    let removedItem = false;
+    if (fromQty > 1) {
+      item.quantity = fromQty - 1;
+    } else {
+      // Last unit — pull the line cleanly (no struck-through leftover row).
+      order.items.pull(item._id);
+      removedItem = true;
+    }
+
+    // If the round now has no live items, cancel the empty round so it drops off the spot.
+    const hasLiveItems = order.items.some((it) => !it.billAdjustment?.voided);
+    const cancelledEmpty = removedItem && !hasLiveItems;
+    if (cancelledEmpty) {
+      order.status = 'cancelled';
+      order.cancelledAt = new Date();
+      order.cancelReason = 'Removed last item (−)';
+    }
+
+    // Recompute subtotal + total (unless the whole round was cancelled).
+    if (!cancelledEmpty) {
+      const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
+      const gstRate = restaurantDoc?.settings?.gstRatePercent;
+      const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
+      const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+      order.subtotal = bill.rawSubtotal;
+      order.total = bill.grandTotal;
+    }
+
+    order.markModified('items');
+    await order.save();
+
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'void_item',
+      changes: [{ field: 'item', from: `${itemName}×${fromQty}`, to: removedItem ? (cancelledEmpty ? 'round cancelled' : 'removed') : `${itemName}×${item.quantity}` }],
+      note: 'decrement (−) one unit',
+    });
+
+    const io = req.app.get('io');
+    if (io) await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
+
+    return res.status(200).json({ ok: true, order, removedItem, cancelledEmpty });
+  } catch (err) {
+    next(err);
+  }
+}
+
 /** POST /restaurants/:restaurantId/orders/:orderId/reconcile — owner/manager only. */
 export async function reconcileOrderController(req, res, next) {
   try {

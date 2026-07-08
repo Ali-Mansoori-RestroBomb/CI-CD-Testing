@@ -85,6 +85,19 @@ export async function voidOrderItem(restaurantId, orderId, itemId, { reason, rea
 }
 
 /**
+ * Remove ONE unit of an item (the "−" on the spot sheet — undo an accidental extra).
+ * qty>1 → reduces by 1; qty==1 → removes the line. Password only for settled orders.
+ */
+export async function decrementOrderItem(restaurantId, orderId, itemId, { password } = {}) {
+  const body = password ? { password } : {};
+  const { data } = await axios.post(
+    `/restaurants/${restaurantId}/orders/${orderId}/items/${itemId}/decrement`,
+    body
+  );
+  return data;
+}
+
+/**
  * Reconcile (edit) an order — add/remove/change-qty items, adjust manual discount
  * and/or ad-hoc charges, optionally send newly-added items to the kitchen.
  * Owner/manager only (server-enforced). Returns { order, delta } where delta is

@@ -5,7 +5,7 @@ import * as restaurantController from '../controllers/restaurant.controller.js';
 import { exportData } from '../controllers/dataExport.controller.js';
 import { auditMiddleware } from '../middleware/audit.middleware.js';
 import sessionsRouter from './sessions.routes.js';
-import { cancelOrder, voidOrderItem } from '../controllers/order.controller.js';
+import { cancelOrder, voidOrderItem, decrementOrderItem } from '../controllers/order.controller.js';
 
 const router = express.Router();
 
@@ -65,5 +65,7 @@ router.delete('/me/data', requireOwner, (_req, res) => res.status(501).json({ er
 // orders still require the acting user's password inside the controller.
 router.post('/:restaurantId/orders/:orderId/cancel', requireTableMapOrBilling, requireActivePlan, cancelOrder);
 router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireTableMapOrBilling, requireActivePlan, voidOrderItem);
+// "−" on the spot sheet — remove one unit (undo an accidental extra).
+router.post('/:restaurantId/orders/:orderId/items/:itemId/decrement', requireTableMapOrBilling, requireActivePlan, decrementOrderItem);
 
 export default router;

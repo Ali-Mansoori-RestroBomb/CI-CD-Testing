@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react';
 import { statusColor } from './useSpotMapData.js';
-import { PlusIcon, ReceiptIcon, XIcon, ArrowRightIcon } from './spotIcons.jsx';
-import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem } from '../../../api/orders.js';
+import { PlusIcon, MinusIcon, ReceiptIcon, XIcon, ArrowRightIcon } from './spotIcons.jsx';
+import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem, decrementOrderItem } from '../../../api/orders.js';
 import { transferTableSession, previewTableTransfer } from '../../../api/spotmap.js';
 import { removeOp } from '../../../services/offlineOutbox.js';
 
@@ -310,6 +310,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const [voidingItemId, setVoidingItemId] = useState(null);
   // itemId currently being incremented via the + button, plus any add error.
   const [addingItemId, setAddingItemId] = useState(null);
+  const [removingItemId, setRemovingItemId] = useState(null);
   const [addError, setAddError] = useState('');
   const [showTransfer, setShowTransfer] = useState(false);
   const [transferTarget, setTransferTarget] = useState('');
@@ -392,6 +393,25 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
       setAddError(err?.response?.data?.error || 'Failed to add item. Try again.');
     } finally {
       setAddingItemId(null);
+    }
+  }
+
+  // − button: remove one unit of an item (undo an accidental extra). Decrements the
+  // most-recently-added round; when a unit hits zero the server pulls it cleanly.
+  async function handleRemoveOne(item) {
+    if (removingItemId) return;
+    const refs = item.refs?.length ? item.refs : [{ orderId: item.orderId, itemId: item.itemId }];
+    const ref = refs[refs.length - 1];
+    if (!ref?.orderId || !ref?.itemId) return;
+    setRemovingItemId(item.itemId);
+    setAddError('');
+    try {
+      await decrementOrderItem(restaurantId, ref.orderId, ref.itemId);
+      onItemsChanged?.();
+    } catch (err) {
+      setAddError(err?.response?.data?.error || 'Failed to remove one. Try again.');
+    } finally {
+      setRemovingItemId(null);
     }
   }
 
@@ -492,6 +512,18 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                           <span className={`text-sm tabular-nums ${voided ? 'line-through text-gray-400' : 'text-slate-500'}`}>
                             {rupee(item.lineTotal ?? item.quantity * item.price)}
                           </span>
+                          {/* − button — remove one unit (undo an accidental extra) */}
+                          {!voided && hasIds(item) && (
+                            <button
+                              aria-label={`Remove one ${item.name}`}
+                              onClick={() => handleRemoveOne(item)}
+                              disabled={removingItemId === item.itemId}
+                              className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 transition-colors disabled:opacity-40"
+                              style={{ minWidth: 32, minHeight: 32 }}
+                            >
+                              <MinusIcon className="w-4 h-4" />
+                            </button>
+                          )}
                           {/* + button — add one more of this item (skips the item grid) */}
                           {!voided && item.menuItemId && (
                             <button
