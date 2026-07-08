@@ -14,6 +14,7 @@ function familyOf(baseUnit) {
   const n = normalizeUnit(baseUnit);
   return FAMILIES.find((f) => f.base === n) || null;
 }
+const _warnedUnitPairs = new Set(); // warn once per unknown (entryUnit, baseUnit) pair
 export function toBaseQuantity(quantity, entryUnit, baseUnit) {
   const q = Number(quantity) || 0;
   const fam = familyOf(baseUnit);
@@ -21,7 +22,13 @@ export function toBaseQuantity(quantity, entryUnit, baseUnit) {
   if (!fam || !en) return q;                       // no family / no entry unit → as-is
   if (en === fam.base || fam.aliases.includes(en)) return q; // entry == base
   if (en in fam.sub) return q * fam.sub[en];       // known sub-unit
-  try { console.warn(`[unitConvert] unknown unit "${entryUnit}" for base "${baseUnit}" — using factor 1`); } catch {}
+  // Unknown unit for this base (e.g. "g" against a "piece" ingredient — a data
+  // mismatch). Warn ONCE per unit-pair so it doesn't flood the logs on every recompute.
+  const _k = `${en}|${normalizeUnit(baseUnit)}`;
+  if (!_warnedUnitPairs.has(_k)) {
+    _warnedUnitPairs.add(_k);
+    try { console.warn(`[unitConvert] unknown unit "${entryUnit}" for base "${baseUnit}" — using factor 1`); } catch {}
+  }
   return q;                                         // unknown → factor 1, never throw
 }
 export function subUnitFor(baseUnit) {
