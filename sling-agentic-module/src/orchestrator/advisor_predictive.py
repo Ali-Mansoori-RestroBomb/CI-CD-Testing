@@ -54,3 +54,33 @@ def _build_depletion(restaurant_id, ingredients, drain_by_id, lead_days=LEAD_DAY
             },
         })
     return items
+
+
+async def _fetch_depletion(restaurant_id, now):
+    db = _get_db()
+    if db is None:
+        return {"ingredients": [], "drain_by_id": {}}
+    rid = _parse_rid(restaurant_id)
+    ingredients = await db["ingredients"].find(
+        {"restaurantId": rid},
+        {"name": 1, "currentStock": 1, "unit": 1, "minimumStock": 1}).to_list(length=3000)
+    since = now - timedelta(days=DRAIN_WINDOW_DAYS)
+    drain_by_id = {}
+    try:
+        cursor = db["stocklogs"].aggregate([
+            {"$match": {"restaurantId": rid, "createdAt": {"$gte": since},
+                        "type": {"$in": ["consumption", "waste"]}}},
+            {"$group": {"_id": "$ingredientId", "total": {"$sum": {"$abs": "$quantity"}}}},
+        ])
+        async for row in cursor:
+            if row.get("_id") is not None:
+                drain_by_id[str(row["_id"])] = row["total"] / float(DRAIN_WINDOW_DAYS)
+    except Exception as e:
+        log.warning("depletion_drain_agg_failed", error=str(e)[:120])
+    return {"ingredients": ingredients, "drain_by_id": drain_by_id}
+
+
+async def depletion_items(restaurant_id):
+    now = datetime.now(timezone.utc)
+    data = await _fetch_depletion(restaurant_id, now)
+    return _build_depletion(restaurant_id, data["ingredients"], data["drain_by_id"])

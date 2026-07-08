@@ -1,3 +1,7 @@
+import asyncio
+from unittest.mock import patch, AsyncMock
+
+from src.orchestrator import advisor_predictive as AP
 from src.orchestrator.advisor_predictive import days_left, _build_depletion
 
 def test_days_left():
@@ -26,3 +30,12 @@ def test_build_depletion_today_is_urgent():
     items = _build_depletion("r1", [{"_id": "i1", "name": "Milk", "currentStock": 1, "unit": "litre"}],
                              {"i1": 4.0}, lead_days=2)   # 0.25 days → today
     assert items[0]["urgency"] >= 0.9 and "aaj" in items[0]["title"].lower()
+
+def test_depletion_items_gatherer():
+    fetch = {"ingredients": [{"_id": "i1", "name": "Milk", "currentStock": 3, "unit": "litre"}],
+             "drain_by_id": {"i1": 2.0}}
+    async def go():
+        with patch.object(AP, "_fetch_depletion", new=AsyncMock(return_value=fetch)):
+            return await AP.depletion_items("r1")
+    items = asyncio.run(go())
+    assert len(items) == 1 and items[0]["category"] == "depletion"
