@@ -14,7 +14,14 @@ export async function reserveRoundNumbering(session) {
     { new: true },
   ).lean();
   const roundSeq = updated.roundCount;
-  return { orderNumber: `${updated.checkNumber}-${roundSeq}`, checkNumber: updated.checkNumber, roundSeq };
+  // Later rounds share the bill's daily "Order #" (tokenNumber) — they must NOT draw
+  // a new daily token, so the Orders page numbers per bill, not per round.
+  return {
+    orderNumber: `${updated.checkNumber}-${roundSeq}`,
+    checkNumber: updated.checkNumber,
+    roundSeq,
+    tokenNumber: updated.tokenNumber ?? null,
+  };
 }
 
 /**
@@ -23,8 +30,9 @@ export async function reserveRoundNumbering(session) {
  */
 export async function finalizeFirstCheck(session, order) {
   if (!session || session.checkNumber || !order?.orderNumber) return;
+  // Also record the base round's daily token as the bill's shared "Order #".
   await TableSession.updateOne(
     { _id: session._id, checkNumber: null },
-    { $set: { checkNumber: order.orderNumber, roundCount: 1 } },
+    { $set: { checkNumber: order.orderNumber, roundCount: 1, tokenNumber: order.tokenNumber ?? null } },
   );
 }
