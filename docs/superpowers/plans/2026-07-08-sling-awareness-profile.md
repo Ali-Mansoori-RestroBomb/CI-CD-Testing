@@ -42,7 +42,7 @@ Test runner (reuse the existing venv): `cd sling-agentic-module && /Users/dashdu
 
 **Files:** Create `sling-agentic-module/src/awareness/__init__.py` (empty) + `sling-agentic-module/src/awareness/classify.py`; Test `tests/test_awareness_classify.py`.
 
-**Interfaces — Produces:** `classify_spot_semantics(features: dict) -> dict` → `{"kind": "seat"|"slot"|"mixed", "confidence": float, "basis": str}`. Features: `median_dwell_min`, `recycle_rate_per_day`, `seats_per_spot`, `takeaway_ratio` (any may be `None` → that signal abstains).
+**Interfaces — Produces:** `classify_spot_semantics(features: dict) -> dict` → `{"kind": "seat"|"slot"|"mixed", "confidence": float, "basis": str}`. Features (any may be `None` → that signal abstains): `median_dwell_min`, `recycle_rate_per_day`, `seats_per_spot`, `takeaway_ratio`, `orders_per_session` (rounds — many → seat), `pay_at_order_ratio` (paid at order time → slot), `concurrency_vs_seating` (open tabs ÷ seats; **>1 = near-proof of slot, weighted ×2**). Signed-contribution vote; multiple signals make it robust to any one being misleading (e.g. default `capacity:4` faking a "seat").
 
 - [ ] **Step 1: Write the failing test**
 ```python
@@ -50,15 +50,30 @@ Test runner (reuse the existing venv): `cd sling-agentic-module && /Users/dashdu
 from src.awareness.classify import classify_spot_semantics
 
 def test_ktown_kebabji_style_is_slot():
-    # few seats vs spots, fast recycle, short dwell, lots of takeaway
+    # short dwell, fast recycle, few seats/spot, lots of takeaway, one-and-done, pay now, tabs≈seats
     out = classify_spot_semantics({"median_dwell_min": 9, "recycle_rate_per_day": 6,
-                                    "seats_per_spot": 0.6, "takeaway_ratio": 0.7})
+                                    "seats_per_spot": 0.6, "takeaway_ratio": 0.7,
+                                    "orders_per_session": 1.0, "pay_at_order_ratio": 0.8,
+                                    "concurrency_vs_seating": 1.3})
     assert out["kind"] == "slot" and out["confidence"] > 0.5
 
 def test_sipkush_style_is_seat():
     out = classify_spot_semantics({"median_dwell_min": 48, "recycle_rate_per_day": 1.5,
-                                    "seats_per_spot": 4.0, "takeaway_ratio": 0.1})
+                                    "seats_per_spot": 4.0, "takeaway_ratio": 0.1,
+                                    "orders_per_session": 3.2, "pay_at_order_ratio": 0.1,
+                                    "concurrency_vs_seating": 0.3})
     assert out["kind"] == "seat" and out["confidence"] > 0.5
+
+def test_concurrency_exceeding_seats_forces_slot():
+    # more open tabs than physical seats is near-proof of slot, even with neutral other signals
+    out = classify_spot_semantics({"median_dwell_min": 26, "recycle_rate_per_day": 3,
+                                    "seats_per_spot": 2.0, "takeaway_ratio": 0.25,
+                                    "concurrency_vs_seating": 1.5})
+    assert out["kind"] == "slot"
+
+def test_many_rounds_per_session_leans_seat():
+    out = classify_spot_semantics({"orders_per_session": 4.0, "median_dwell_min": 40})
+    assert out["kind"] in ("seat", "mixed")
 
 def test_ambiguous_is_mixed():
     out = classify_spot_semantics({"median_dwell_min": 26, "recycle_rate_per_day": 3,
@@ -66,8 +81,7 @@ def test_ambiguous_is_mixed():
     assert out["kind"] == "mixed"
 
 def test_missing_signals_abstain_not_crash():
-    out = classify_spot_semantics({"median_dwell_min": None, "recycle_rate_per_day": None,
-                                    "seats_per_spot": None, "takeaway_ratio": 0.7})
+    out = classify_spot_semantics({"takeaway_ratio": 0.7})   # only one signal present
     assert out["kind"] in ("slot", "mixed") and 0.0 <= out["confidence"] <= 1.0
 ```
 
@@ -98,13 +112,22 @@ def classify_spot_semantics(features: dict) -> dict:
     recycle = features.get("recycle_rate_per_day")
     sps = features.get("seats_per_spot")
     tr = features.get("takeaway_ratio")
-    votes = [
-        _vote(dwell, 18, 35),                                                        # short dwell → slot
-        None if recycle is None else (1 if recycle >= 4 else -1 if recycle <= 2 else 0),  # high recycle → slot
-        None if sps is None else (1 if sps < 1.5 else -1 if sps >= 3 else 0),         # few seats/spot → slot
-        None if tr is None else (1 if tr >= 0.4 else -1 if tr <= 0.15 else 0),        # high takeaway → slot
+    ops = features.get("orders_per_session")        # rounds per session
+    pay = features.get("pay_at_order_ratio")        # paid at order time
+    cvs = features.get("concurrency_vs_seating")    # open tabs vs physical seats
+
+    # signed contributions: + = slot, - = seat, 0 = neutral, None = abstain
+    c = [
+        _vote(dwell, 18, 35),                                                              # short dwell → slot
+        None if recycle is None else (1 if recycle >= 4 else -1 if recycle <= 2 else 0),   # high recycle → slot
+        None if sps is None else (1 if sps < 1.5 else -1 if sps >= 3 else 0),              # few seats/spot → slot
+        None if tr is None else (1 if tr >= 0.4 else -1 if tr <= 0.15 else 0),             # high takeaway → slot
+        None if ops is None else (-1 if ops >= 2 else 1 if ops <= 1.2 else 0),             # many rounds → seat
+        None if pay is None else (1 if pay >= 0.6 else -1 if pay <= 0.3 else 0),           # pay at order → slot
+        # concurrency > seating is near-proof of slot → weight 2; low concurrency is only a weak seat hint
+        None if cvs is None else (2 if cvs >= 1.0 else -1 if cvs <= 0.5 else 0),
     ]
-    active = [v for v in votes if v is not None]
+    active = [v for v in c if v is not None]
     score = sum(active)
     if score >= 2:
         kind = "slot"
@@ -113,9 +136,8 @@ def classify_spot_semantics(features: dict) -> dict:
     else:
         kind = "mixed"
     confidence = round(min(1.0, abs(score) / max(1, len(active))), 2)
-    basis = f"score={score} over {len(active)} signals "
-    basis += f"(dwell={features.get('median_dwell_min')}m, recycle={recycle}/day, "
-    basis += f"seats/spot={sps}, takeaway={tr})"
+    basis = (f"score={score}/{len(active)} — dwell={dwell}m recycle={recycle}/d "
+             f"seats/spot={sps} takeaway={tr} rounds={ops} pay@order={pay} tabs/seats={cvs}")
     return {"kind": kind, "confidence": confidence, "basis": basis}
 ```
 
@@ -222,19 +244,22 @@ def spot_signals(sessions: list[dict], days: int) -> dict:
 **Files:** Modify `sling-agentic-module/src/awareness/signals.py`; extend `tests/test_awareness_signals.py`.
 
 **Interfaces — Produces:**
-- `order_signals(orders: list[dict]) -> dict` → `{"channelMix": {...}, "container": {...}, "serviceStyle": {...}, "rhythm": {...}}`. Each order has `orderType`, `tableType`, `source`, `tableId`, `createdAt`, `placedAt` (opt), `total`.
+- `order_signals(orders: list[dict]) -> dict` → `{"channelMix": {...}, "container": {...}, "serviceStyle": {...}, "rhythm": {...}, "orders_per_session": float|None, "pay_at_order_ratio": float|None}`. Each order has `orderType`, `tableType`, `source`, `tableId`, `sessionId` (opt), `payment` (opt, with `paidAt`), `createdAt`, `placedAt` (opt), `total`.
 - `seating_signals(tables: list[dict]) -> dict` → `{"seating_capacity": int, "spot_count": int, "seats_per_spot": float|None}` (capacity defaults 4 per table).
 
 - [ ] **Step 1: Write the failing test**
 ```python
 # tests/test_awareness_signals.py — append
 from src.awareness.signals import order_signals, seating_signals
-from datetime import datetime
+from datetime import datetime, timedelta
 
-def _o(otype, source="direct", table=True, hour=20, total=200):
-    return {"orderType": otype, "source": source, "tableType": "dine_in",
-            "tableId": "T1" if table else None, "total": total,
-            "createdAt": datetime(2026, 7, 1, hour, 0), "placedAt": None}
+def _o(otype, source="direct", table=True, hour=20, total=200, session=None, paid_gap_min=None):
+    o = {"orderType": otype, "source": source, "tableType": "dine_in",
+         "tableId": "T1" if table else None, "total": total,
+         "createdAt": datetime(2026, 7, 1, hour, 0), "placedAt": None, "sessionId": session}
+    if paid_gap_min is not None:
+        o["payment"] = {"paidAt": datetime(2026, 7, 1, hour, 0) + timedelta(minutes=paid_gap_min)}
+    return o
 
 def test_order_signals_channel_and_service():
     orders = [_o("counter", table=False), _o("counter", table=False),
@@ -262,6 +287,23 @@ def test_seating_signals():
 def test_seating_no_tables():
     out = seating_signals([])
     assert out["spot_count"] == 0 and out["seats_per_spot"] is None
+
+def test_orders_per_session():
+    orders = [_o("dine_in", session="S1"), _o("dine_in", session="S1"), _o("dine_in", session="S1"),
+              _o("dine_in", session="S2"), _o("counter", table=False, session=None)]  # counter: no session
+    assert order_signals(orders)["orders_per_session"] == 2.0   # (3 + 1) / 2 sessions
+
+def test_orders_per_session_none_when_no_sessions():
+    assert order_signals([_o("counter", table=False, session=None)])["orders_per_session"] is None
+
+def test_pay_at_order_ratio():
+    orders = [_o("counter", table=False, paid_gap_min=0),   # paid at order → slot
+              _o("counter", table=False, paid_gap_min=1),   # paid at order
+              _o("dine_in", paid_gap_min=55)]                # paid 55 min later → seat
+    assert order_signals(orders)["pay_at_order_ratio"] == round(2 / 3, 2)
+
+def test_pay_at_order_ratio_none_when_no_payment():
+    assert order_signals([_o("dine_in")])["pay_at_order_ratio"] is None
 ```
 
 - [ ] **Step 2: Run to verify fail** → FAIL.
@@ -281,6 +323,9 @@ def order_signals(orders: list[dict]) -> dict:
     container = Counter()
     hours = [0.0] * 24
     days = set()
+    session_counts = Counter()      # orders per session (rounds)
+    paid_total = 0                  # orders with a recorded paidAt
+    paid_at_order = 0               # of those, paid within 3 min of ordering
     for o in orders:
         src = o.get("source")
         otype = o.get("orderType")
@@ -297,6 +342,14 @@ def order_signals(orders: list[dict]) -> dict:
         if ts:
             hours[ts.hour] += 1
             days.add(ts.date())
+        sid = o.get("sessionId")
+        if sid:
+            session_counts[str(sid)] += 1
+        paid_at = (o.get("payment") or {}).get("paidAt")
+        if paid_at and ts:
+            paid_total += 1
+            if abs((paid_at - ts).total_seconds()) <= 180:
+                paid_at_order += 1
     channelMix = {k: round(ch.get(k, 0) / n, 2) for k in ("dine_in", "counter", "delivery", "aggregator")}
     containerMix = {k: round(container.get(k, 0) / n, 2) for k in ("table", "direct")}
     serviceStyle = {
@@ -314,8 +367,12 @@ def order_signals(orders: list[dict]) -> dict:
         "ordersPerDayAvg": round(len(orders) / ndays, 1),
         "hourlyBaseline": [round(h / ndays, 2) for h in hours],
     }
+    orders_per_session = (round(sum(session_counts.values()) / len(session_counts), 2)
+                          if session_counts else None)
+    pay_at_order_ratio = round(paid_at_order / paid_total, 2) if paid_total else None
     return {"channelMix": channelMix, "container": containerMix,
-            "serviceStyle": serviceStyle, "rhythm": rhythm}
+            "serviceStyle": serviceStyle, "rhythm": rhythm,
+            "orders_per_session": orders_per_session, "pay_at_order_ratio": pay_at_order_ratio}
 
 
 def seating_signals(tables: list[dict]) -> dict:
@@ -437,7 +494,7 @@ async def _fetch(restaurant_id: str) -> dict:
     orders = await db["orders"].find(
         {"restaurantId": rid, "createdAt": {"$gte": since}},
         {"orderType": 1, "tableType": 1, "source": 1, "tableId": 1, "total": 1,
-         "createdAt": 1, "placedAt": 1}).to_list(length=20000)
+         "createdAt": 1, "placedAt": 1, "sessionId": 1, "payment.paidAt": 1}).to_list(length=20000)
     sessions = await db["tablesessions"].find(
         {"restaurantId": rid, "createdAt": {"$gte": since}},
         {"tableId": 1, "startedAt": 1, "endedAt": 1}).to_list(length=20000)
@@ -463,11 +520,16 @@ async def compute_profile(restaurant_id: str) -> dict:
     spot = spot_signals(data["sessions"], WINDOW_DAYS)
     orders = order_signals(data["orders"])
     seats = seating_signals(data["tables"])
+    seating = seats["seating_capacity"]
+    cvs = round(spot["concurrency_peak"] / seating, 2) if seating else None
     semantics = classify_spot_semantics({
         "median_dwell_min": spot["median_dwell_min"],
         "recycle_rate_per_day": spot["recycle_rate_per_day"],
         "seats_per_spot": seats["seats_per_spot"],
         "takeaway_ratio": orders["serviceStyle"]["takeaway"],
+        "orders_per_session": orders["orders_per_session"],
+        "pay_at_order_ratio": orders["pay_at_order_ratio"],
+        "concurrency_vs_seating": cvs,
     })
     prof = {
         "restaurantId": restaurant_id,
@@ -481,7 +543,11 @@ async def compute_profile(restaurant_id: str) -> dict:
             "medianDwellMinutes": spot["median_dwell_min"],
             "recycleRatePerDay": spot["recycle_rate_per_day"],
             "seatingCapacity": seats["seating_capacity"], "spotCount": seats["spot_count"],
-            "seatsPerSpot": seats["seats_per_spot"], "basis": semantics["basis"],
+            "seatsPerSpot": seats["seats_per_spot"],
+            "ordersPerSession": orders["orders_per_session"],
+            "payAtOrderRatio": orders["pay_at_order_ratio"],
+            "concurrencyVsSeating": cvs,
+            "basis": semantics["basis"],
         },
         "serviceStyle": orders["serviceStyle"],
         "rhythm": {**orders["rhythm"], "concurrencyPeak": spot["concurrency_peak"]},
