@@ -10,6 +10,7 @@ import { useAuthStore } from '../../../store/authStore.js';
 import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
 import SpotMapPage from './SpotMapPage.jsx';
 import CashDrawerReminderModal from '../../../components/CashDrawerReminderModal.jsx';
+import { useWakeLock } from '../../../hooks/useWakeLock.js';
 import {
   enterFullscreen,
   exitFullscreen,
@@ -18,6 +19,7 @@ import {
 } from '../../../utils/fullscreen.js';
 
 export default function FullScreenPos() {
+  useWakeLock(); // full-screen POS must never let the screen sleep
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const [restaurant, setRestaurant] = useState(null);
