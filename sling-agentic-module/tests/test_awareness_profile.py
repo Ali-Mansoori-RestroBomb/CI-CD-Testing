@@ -36,6 +36,27 @@ def test_ktown_profile_classifies_slot():
     assert prof["windowDays"] == 21 and prof["segment"] == "qsr"
     assert isinstance(prof["summary"], str) and prof["summary"]
 
+def test_counter_venue_with_no_sessions_does_not_read_seat():
+    # Pure counter venue: no table sessions, all counter orders, counter tables excluded from seating.
+    # Must NOT falsely read "seat" — concurrency + seats-per-spot should abstain (stay humble).
+    fetch = {"orders": _orders(150, "counter"),
+             "sessions": [],
+             "tables": [],   # counter-pickup tables are excluded by _fetch → no seating signal
+             "restaurant": {"segment": "qsr"}}
+    prof = _run(fetch)
+    assert prof["spotSemantics"]["kind"] != "seat"
+    assert prof["spotSemantics"]["concurrencyVsSeating"] is None
+    assert prof["spotSemantics"]["seatsPerSpot"] is None
+
+def test_tables_present_but_no_sessions_abstains_concurrency():
+    # Dine-in tables exist but no sessions were logged → concurrency is UNKNOWN, must abstain (not 0.0→seat).
+    fetch = {"orders": _orders(150, "counter"),
+             "sessions": [],
+             "tables": [{"capacity": 4}] * 5,
+             "restaurant": {"segment": "qsr"}}
+    prof = _run(fetch)
+    assert prof["spotSemantics"]["concurrencyVsSeating"] is None
+
 def test_sipkush_profile_classifies_seat():
     fetch = {"orders": _orders(120, "dine_in"),
              "sessions": _sessions(12, 1, 48),     # 12 tables, 1/day, 48-min → seat

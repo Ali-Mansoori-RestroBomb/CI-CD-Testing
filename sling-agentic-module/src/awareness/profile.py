@@ -32,8 +32,11 @@ async def _fetch(restaurant_id: str) -> dict:
     sessions = await db["tablesessions"].find(
         {"restaurantId": rid, "createdAt": {"$gte": since}},
         {"tableId": 1, "startedAt": 1, "endedAt": 1}).to_list(length=20000)
+    # Exclude auto-created "Counter Pickup" tables — their default capacity:4 would fake real seats
+    # and distort seat-vs-slot toward SEAT for counter venues.
     tables = await db["tables"].find(
-        {"restaurantId": rid, "isActive": {"$ne": False}}, {"capacity": 1}).to_list(length=2000)
+        {"restaurantId": rid, "isActive": {"$ne": False}, "tableType": {"$ne": "counter"}},
+        {"capacity": 1}).to_list(length=2000)
     restaurant = await db["restaurants"].find_one({"_id": rid}, {"segment": 1}) or {}
     return {"orders": orders, "sessions": sessions, "tables": tables, "restaurant": restaurant}
 
@@ -55,7 +58,10 @@ async def compute_profile(restaurant_id: str) -> dict:
     orders = order_signals(data["orders"])
     seats = seating_signals(data["tables"])
     seating = seats["seating_capacity"]
-    cvs = round(spot["concurrency_peak"] / seating, 2) if seating else None
+    # cvs is only meaningful when sessions were actually recorded; with no session data
+    # concurrency_peak == 0 means "unknown", NOT "low" — abstain rather than vote SEAT.
+    cvs = (round(spot["concurrency_peak"] / seating, 2)
+           if (seating and spot["concurrency_peak"] > 0) else None)
     semantics = classify_spot_semantics({
         "median_dwell_min": spot["median_dwell_min"],
         "recycle_rate_per_day": spot["recycle_rate_per_day"],
