@@ -1778,9 +1778,21 @@ export async function transferSession(req, res, next) {
       { $set: { tableId: targetTable._id } }
     );
 
+    // Move the orders to the target table. Crucially, also re-tag tableType/orderType
+    // to the destination's kind — otherwise a bill moved between a counter spot and a
+    // dine-in table keeps its old tag and shows split across the Counter and Dine-in
+    // views (looks like a duplicate/extra order). Mirrors order-creation classification.
+    const isTargetCounter = targetTable.tableType === 'counter';
+    const moveSet = {
+      tableId: targetTable._id,
+      tableNumber: targetTable.tableNumber,
+      tableType: isTargetCounter ? 'counter' : (targetTable.tableType || 'dine_in'),
+      orderType: isTargetCounter ? 'counter' : 'dine_in',
+    };
+    if (!isTargetCounter) moveSet.isTakeaway = false; // a dine-in/room seat is not takeaway
     const updateResult = await Order.updateMany(
       { restaurantId, sessionId: session._id },
-      { $set: { tableId: targetTable._id, tableNumber: targetTable.tableNumber } }
+      { $set: moveSet }
     );
 
     // Zone re-pricing: only when destination zone differs from source.

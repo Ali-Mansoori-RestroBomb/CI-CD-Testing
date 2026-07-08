@@ -79,6 +79,23 @@ describe('transferSession zone re-pricing', () => {
     assert.equal(await OrderAudit.countDocuments({ action: 'transfer' }), 0);
   });
 
+  test('counter → dine-in transfer re-tags tableType/orderType/isTakeaway', async () => {
+    const counterTable = await Table.create({ restaurantId: restaurant._id, tableNumber: 0, tableType: 'counter', isActive: true, qrToken: 'c0-' + Date.now() });
+    const counterSess = await TableSession.create({ restaurantId: restaurant._id, tableId: counterTable._id, endedAt: null });
+    await Order.create({ restaurantId: restaurant._id, sessionId: counterSess._id, tableId: counterTable._id, tableNumber: 0,
+      orderNumber: 'ORD-0009', status: 'received', orderType: 'counter', tableType: 'counter', isTakeaway: true, subtotal: 50, total: 50,
+      items: [{ menuItemId: americano._id, name: 'Americano', price: 50, quantity: 1 }] });
+    const dineTable = await Table.create({ restaurantId: restaurant._id, tableNumber: 5, tableType: 'dine_in', isAc: false, isActive: true, qrToken: 'd5-' + Date.now() });
+    const res = mockRes();
+    await ctrl.transferSession(req(counterTable._id, dineTable._id), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    const moved = await Order.findOne({ sessionId: counterSess._id });
+    assert.equal(moved.tableType, 'dine_in', 'tableType re-tagged to dine_in');
+    assert.equal(moved.orderType, 'dine_in', 'orderType re-tagged to dine_in');
+    assert.equal(moved.isTakeaway, false, 'isTakeaway cleared');
+    assert.equal(moved.tableNumber, 5);
+  });
+
   test('occupied target still returns 409 (regression)', async () => {
     await TableSession.create({ restaurantId: restaurant._id, tableId: acTable._id, endedAt: null });
     const res = mockRes();
