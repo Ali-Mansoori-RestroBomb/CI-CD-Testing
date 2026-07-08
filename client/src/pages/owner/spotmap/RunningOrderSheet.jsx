@@ -463,15 +463,27 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                       className="border-b border-slate-100 last:border-0"
                     >
                       {/* Item row */}
-                      <div className="flex justify-between items-center py-1.5">
-                        <span
-                          className={`text-sm flex-1 ${voided ? 'line-through text-gray-400' : 'text-gray-900'}`}
+                      <div className="flex justify-between items-start py-1.5">
+                        <div
+                          className={`text-sm flex-1 min-w-0 ${voided ? 'line-through text-gray-400' : 'text-gray-900'}`}
                         >
-                          {item.quantity} &times; {item.name}
-                          {voided && (
-                            <span className="ml-2 text-xs font-semibold text-gray-400 not-italic">Voided</span>
+                          {/* Name + variant (variant sits beside the item) */}
+                          <div className="flex items-baseline gap-1.5 flex-wrap">
+                            <span className={voided ? 'line-through' : undefined}>{item.quantity} &times; {item.name}</span>
+                            {item.variantLabel && (
+                              <span className="text-xs font-medium text-slate-500">&middot; {item.variantLabel}</span>
+                            )}
+                            {voided && (
+                              <span className="text-xs font-semibold text-gray-400 not-italic">Voided</span>
+                            )}
+                          </div>
+                          {/* Extras / add-ons (choices) — in brackets, below the item */}
+                          {Array.isArray(item.selectedModifiers) && item.selectedModifiers.length > 0 && (
+                            <div className="mt-0.5 text-xs text-slate-400">
+                              ({item.selectedModifiers.map((m) => m.label).filter(Boolean).join(', ')})
+                            </div>
                           )}
-                        </span>
+                        </div>
                         <div className="flex items-center gap-1.5 ml-2">
                           <span className={`text-sm tabular-nums ${voided ? 'line-through text-gray-400' : 'text-slate-500'}`}>
                             {rupee(item.lineTotal ?? item.quantity * item.price)}

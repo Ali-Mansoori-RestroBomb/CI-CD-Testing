@@ -47,6 +47,20 @@ describe('RunningOrderSheet', () => {
     expect(onAddItems).toHaveBeenCalled();
   });
 
+  it('shows the selected variant beside the item and extras in brackets below', () => {
+    const table = {
+      ...unsettledTable,
+      items: [
+        { name: 'Cappuccino', quantity: 1, price: 180, lineTotal: 180, menuItemId: 'm1', itemId: 'i1',
+          variantLabel: 'Large', selectedModifiers: [{ label: 'Oat milk' }, { label: 'Extra shot' }] },
+      ],
+    };
+    render(<RunningOrderSheet table={table} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />);
+    expect(screen.getByText(/Cappuccino/)).toBeInTheDocument();
+    expect(screen.getByText(/Large/)).toBeInTheDocument();                 // variant beside the item
+    expect(screen.getByText(/\(Oat milk, Extra shot\)/)).toBeInTheDocument(); // extras in brackets below
+  });
+
   it('renders each item name and the grand total', () => {
     render(<RunningOrderSheet table={unsettledTable} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />);
     expect(screen.getByText(/Lemonade/)).toBeInTheDocument();
