@@ -34,6 +34,7 @@ const RECEIPT_STYLES = `
     body { font-family: ui-monospace, 'Cascadia Code', 'Courier New', monospace; width: 72mm; margin: 4mm auto; font-size: 12px; color: #000; }
     .center { text-align: center; }
     .bold { font-weight: bold; }
+    .big { font-size: 16px; }
     .line { border-top: 1px dashed #000; margin: 6px 0; }
     .row { display: flex; justify-content: space-between; gap: 8px; }
     .row span:last-child { flex-shrink: 0; }
@@ -105,15 +106,20 @@ function openPrintWindow(bodyHtml) {
  * Single order receipt or bill (Orders page).
  * @param {'order'|'bill'} type
  */
-export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
+export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') { // eslint-disable-line no-unused-vars
   if (!order) throw new Error('No order to print');
   const r = restaurant || {};
   const settings = r.settings || {};
+  const layout = settings.billLayout || {};
   const currency = settings.currency || 'INR';
-  const title = type === 'bill' ? 'BILL' : 'RECEIPT';
-  const name = r.name || 'Restaurant';
-  const addr = [r.address, r.city, r.pincode].filter(Boolean).join(', ');
+  const name = layout.businessName || r.legalName || r.name || 'Restaurant';
+  const addr = layout.addressLine || [r.address, r.addressLine2, [r.city, r.state, r.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const phone = r.owner?.phone;
+  const gstin = layout.showGSTIN !== false ? r.gstin : null;
+  const typeLabel = order.isTakeaway ? 'TAKE AWAY' : order.orderType === 'delivery' ? 'DELIVERY' : order.orderType === 'counter' ? 'COUNTER' : 'DINE IN';
+
   const items = order.items || [];
+  let totalQty = 0;
   const lines = items
     .map((item) => {
       if (item?.billAdjustment?.voided) {
@@ -121,32 +127,44 @@ export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
       }
       const q = Number(item.quantity) || 0;
       const p = Number(item.price) || 0;
-      const line = q * p;
-      return `<div class="row"><span>${q}× ${escapeHtml(item.name)}</span><span>${formatMoney(line, currency)}</span></div>`;
+      totalQty += q;
+      const nm = item.variantLabel ? `${item.name} (${item.variantLabel})` : item.name;
+      const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
+      return `<div class="row"><span>${q}× ${escapeHtml(nm)}</span><span>${formatMoney(q * p, currency)}</span></div>`
+        + (mods.length ? `<div class="muted" style="padding-left:10px">${escapeHtml(mods.join(', '))}</div>` : '')
+        + (item.instructions ? `<div class="muted" style="padding-left:10px">Note: ${escapeHtml(item.instructions)}</div>` : '');
     })
     .join('');
 
   const sub = order.subtotal ?? items.reduce((s, it) => s + (it?.billAdjustment?.voided ? 0 : (Number(it.quantity) || 0) * (Number(it.price) || 0)), 0);
   const disc = Number(order.discountAmount) || 0;
-  const gst = Number(order.gstAmount) || 0;
-  const total = order.total ?? sub - disc + gst;
+  const gstRate = Number(settings.gstRatePercent) || 0;
+  const cgst = gstRate > 0 ? Math.round((sub * (gstRate / 2)) / 100 * 100) / 100 : 0;
+  const total = order.total ?? (sub - disc + cgst * 2);
+  const paid = order.payment?.status === 'paid';
+  const methodLabel = { cash: 'Cash', upi: 'UPI', card: 'Card', online: 'Online', manual: 'Manual' };
 
   const body = `
-    <div class="center bold">${escapeHtml(name)}</div>
+    <div class="center bold big">${escapeHtml(name)}</div>
     ${addr ? `<div class="center muted">${escapeHtml(addr)}</div>` : ''}
+    ${phone ? `<div class="center muted">Mob No: ${escapeHtml(phone)}</div>` : ''}
+    ${gstin ? `<div class="center muted">GST No. ${escapeHtml(gstin)}</div>` : ''}
     <div class="line"></div>
-    <div class="center bold">${title}</div>
-    <div>Order: ${escapeHtml(String(order.orderNumber ?? order._id ?? ''))}</div>
-    <div class="muted">${formatDate(order.createdAt)}</div>
+    ${order.customerName ? `<div>Name: ${escapeHtml(order.customerName)}</div>` : ''}
+    <div class="row"><span>${formatDate(order.createdAt)}</span><span>${typeLabel}</span></div>
+    <div>Bill No.: ${escapeHtml(String(order.checkNumber || order.orderNumber || order._id || ''))}</div>
+    ${order.tokenNumber != null ? `<div class="bold">Token No.: ${escapeHtml(String(order.tokenNumber))}</div>` : ''}
     <div class="line"></div>
     ${lines || '<div class="muted">No items</div>'}
     <div class="line"></div>
-    <div class="row"><span>Subtotal</span><span>${formatMoney(sub, currency)}</span></div>
+    <div class="row"><span>Total Qty: ${totalQty}</span><span>Sub Total ${formatMoney(sub, currency)}</span></div>
     ${disc > 0 ? `<div class="row"><span>Discount</span><span>-${formatMoney(disc, currency)}</span></div>` : ''}
-    ${gst > 0 ? `<div class="row"><span>GST</span><span>${formatMoney(gst, currency)}</span></div>` : ''}
-    <div class="row bold"><span>Total</span><span>${formatMoney(total, currency)}</span></div>
+    ${gstRate > 0 ? `<div class="row"><span>CGST ${(gstRate / 2).toFixed(1)}%</span><span>${formatMoney(cgst, currency)}</span></div><div class="row"><span>SGST ${(gstRate / 2).toFixed(1)}%</span><span>${formatMoney(cgst, currency)}</span></div>` : ''}
     <div class="line"></div>
-    <div class="center muted">Thank you</div>
+    <div class="row bold big"><span>GRAND TOTAL</span><span>${formatMoney(total, currency)}</span></div>
+    ${paid ? `<div>Paid via ${escapeHtml(methodLabel[order.paymentMethod] || order.paymentMethod || '-')}</div>` : ''}
+    <div class="line"></div>
+    <div class="center">${escapeHtml(layout.customFooter || 'Thank You Visit Us Again!!!')}</div>
   `;
   openPrintWindow(body);
 }
@@ -159,72 +177,62 @@ export function printInvoiceViaBrowser(bill, restaurant) {
   if (!bill || bill.noSession) throw new Error('No bill to print');
   const r = restaurant || {};
   const settings = r.settings || {};
+  const layout = settings.billLayout || {};
   const currency = settings.currency || 'INR';
-  const name = r.name || 'Restaurant';
-  const legal = r.legalName && r.legalName !== name ? r.legalName : '';
-  const addr = [r.address, r.addressLine2, r.city, r.state, r.pincode].filter(Boolean).join(', ');
-  const gstin = r.gstin ? `GSTIN: ${escapeHtml(r.gstin)}` : '';
+  const name = layout.businessName || r.legalName || r.name || 'Restaurant';
+  const addr = layout.addressLine || [r.address, r.addressLine2, [r.city, r.state, r.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const phone = r.owner?.phone;
+  const gstin = layout.showGSTIN !== false ? r.gstin : null;
 
   const bd = bill.billBreakdown || {};
   const gst = bill.gstBreakdown || bd;
 
-  const itemBlocks = (bill.orders || [])
-    .map((order) => {
-      const head = `<div class="bold">Order #${escapeHtml(String(order.orderNumber ?? ''))}</div>`;
-      const lines = (order.items || [])
-        .map((item) => {
-          if (item?.billAdjustment?.voided) {
-            return `<div class="row muted"><span>${escapeHtml(item.name)} (void)</span><span>${formatMoney(0, currency)}</span></div>`;
-          }
-          const q = Number(item.quantity) || 0;
-          const p = Number(item.price) || 0;
-          return `<div class="row"><span>${q}× ${escapeHtml(item.name)}</span><span>${formatMoney(q * p, currency)}</span></div>`;
-        })
-        .join('');
-      return head + lines;
+  let totalQty = 0;
+  const lines = (bill.orders || [])
+    .flatMap((order) => order.items || [])
+    .map((item) => {
+      if (item?.billAdjustment?.voided) {
+        return `<div class="row muted"><span>${escapeHtml(item.name)} (void)</span><span>${formatMoney(0, currency)}</span></div>`;
+      }
+      const q = Number(item.quantity) || 0;
+      const p = Number(item.price) || 0;
+      totalQty += q;
+      const nm = item.variantLabel ? `${item.name} (${item.variantLabel})` : item.name;
+      const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
+      return `<div class="row"><span>${q}× ${escapeHtml(nm)}</span><span>${formatMoney(q * p, currency)}</span></div>`
+        + (mods.length ? `<div class="muted" style="padding-left:10px">${escapeHtml(mods.join(', '))}</div>` : '')
+        + (item.instructions ? `<div class="muted" style="padding-left:10px">Note: ${escapeHtml(item.instructions)}</div>` : '');
     })
-    .join('<div class="line"></div>');
+    .join('');
 
   const offerDisc = Number(bd.offerDiscountTotal) || 0;
   const manualDisc = Number(bd.manualDiscountAmount) || 0;
   const md = bill.manualDiscount;
-
-  const payLines = [];
-  const paidOrders = (bill.orders || []).filter((o) => o.payment?.status === 'paid');
-  if (paidOrders.length === (bill.orders || []).length && (bill.orders || []).length > 0) {
-    payLines.push('<div class="row"><span>Payment</span><span>Paid</span></div>');
-  }
+  const paidAll = (bill.orders || []).length > 0 && (bill.orders || []).every((o) => o.payment?.status === 'paid');
+  const typeLabel = bill.tableNumber != null ? 'DINE IN' : 'COUNTER';
 
   const body = `
-    <div class="center bold">${escapeHtml(name)}</div>
-    ${legal ? `<div class="center muted">${escapeHtml(legal)}</div>` : ''}
+    <div class="center bold big">${escapeHtml(name)}</div>
     ${addr ? `<div class="center muted">${escapeHtml(addr)}</div>` : ''}
-    ${gstin ? `<div class="center muted">${gstin}</div>` : ''}
+    ${phone ? `<div class="center muted">Mob No: ${escapeHtml(phone)}</div>` : ''}
+    ${gstin ? `<div class="center muted">GST No. ${escapeHtml(gstin)}</div>` : ''}
     <div class="line"></div>
-    <div class="center bold">INVOICE</div>
-    <div>Table: ${escapeHtml(String(bill.tableNumber ?? ''))}</div>
-    ${
-      bill.customerName || bill.customerPhone
-        ? `<div>${escapeHtml([bill.customerName, bill.customerPhone].filter(Boolean).join(' · '))}</div>`
-        : ''
-    }
-    <div class="muted">${formatDate(new Date())}</div>
+    ${bill.customerName || bill.customerPhone ? `<div>Name: ${escapeHtml([bill.customerName, bill.customerPhone].filter(Boolean).join(' · '))}</div>` : ''}
+    <div class="row"><span>${formatDate(new Date())}</span><span>${typeLabel}</span></div>
+    ${bill.tableNumber != null ? `<div>Bill No.: ${escapeHtml(String(bill.checkNumber || bill.tableNumber))}</div>` : ''}
     <div class="line"></div>
-    ${itemBlocks || '<div class="muted">No items</div>'}
+    ${lines || '<div class="muted">No items</div>'}
     <div class="line"></div>
-    <div class="row"><span>Subtotal (items)</span><span>${formatMoney(bd.rawSubtotal ?? bill.subtotalSum ?? 0, currency)}</span></div>
+    <div class="row"><span>Total Qty: ${totalQty}</span><span>Sub Total ${formatMoney(bd.rawSubtotal ?? bill.subtotalSum ?? 0, currency)}</span></div>
     ${offerDisc > 0 && !md?.replacedOffer ? `<div class="row"><span>Offer discount</span><span>-${formatMoney(offerDisc, currency)}</span></div>` : ''}
-    ${manualDisc > 0 ? `<div class="row"><span>Manager discount</span><span>-${formatMoney(manualDisc, currency)}</span></div>` : ''}
-    ${md?.replacedOffer && offerDisc > 0 ? `<div class="row muted"><span>(Offer replaced by manual)</span><span></span></div>` : ''}
-    ${((gst.totalTax ?? 0) > 0 || (gst.cgstAmount ?? 0) > 0 || (gst.sgstAmount ?? 0) > 0) ? `<div class="row"><span>Taxable</span><span>${formatMoney(gst.taxableValue ?? bd.taxableValue ?? 0, currency)}</span></div>` : ''}
-    ${(gst.cgstAmount ?? 0) > 0 ? `<div class="row"><span>CGST ${(gst.cgstPercent ?? 0).toFixed(2)}%</span><span>${formatMoney(gst.cgstAmount, currency)}</span></div>` : ''}
-    ${(gst.sgstAmount ?? 0) > 0 ? `<div class="row"><span>SGST ${(gst.sgstPercent ?? 0).toFixed(2)}%</span><span>${formatMoney(gst.sgstAmount, currency)}</span></div>` : ''}
-    ${(gst.totalTax ?? 0) > 0 ? `<div class="row"><span>Total tax</span><span>${formatMoney(gst.totalTax, currency)}</span></div>` : ''}
-    ${payLines.join('')}
+    ${manualDisc > 0 ? `<div class="row"><span>${escapeHtml(md?.presetName || md?.name || 'Discount')}</span><span>-${formatMoney(manualDisc, currency)}</span></div>` : ''}
+    ${(gst.cgstAmount ?? 0) > 0 ? `<div class="row"><span>CGST ${(gst.cgstPercent ?? 0).toFixed(1)}%</span><span>${formatMoney(gst.cgstAmount, currency)}</span></div>` : ''}
+    ${(gst.sgstAmount ?? 0) > 0 ? `<div class="row"><span>SGST ${(gst.sgstPercent ?? 0).toFixed(1)}%</span><span>${formatMoney(gst.sgstAmount, currency)}</span></div>` : ''}
     <div class="line"></div>
-    <div class="row bold"><span>Grand total</span><span>${formatMoney(gst.grandTotal ?? bd.grandTotal ?? bill.totalSum ?? 0, currency)}</span></div>
+    <div class="row bold big"><span>GRAND TOTAL</span><span>${formatMoney(gst.grandTotal ?? bd.grandTotal ?? bill.totalSum ?? 0, currency)}</span></div>
+    ${paidAll ? '<div>Paid</div>' : ''}
     <div class="line"></div>
-    <div class="center muted">Thank you</div>
+    <div class="center">${escapeHtml(layout.customFooter || 'Thank You Visit Us Again!!!')}</div>
   `;
   openPrintWindow(body);
 }
