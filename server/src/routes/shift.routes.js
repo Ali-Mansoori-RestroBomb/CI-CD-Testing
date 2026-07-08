@@ -12,6 +12,8 @@ const requireShift = requirePlanFeature('shiftReports');
 // Close is an operational cash-reconciliation action → owner/manager only.
 router.post('/:restaurantId/shifts/close', requireOwnerOrManager, requireActivePlan, requireShift, shiftController.closeShift);
 router.post('/:restaurantId/shifts/open', requireOwnerOrManager, requireActivePlan, requireShift, shiftController.openShift);
+// Correct a mistake in the open drawer (e.g. wrong opening float) → owner/manager only.
+router.patch('/:restaurantId/shifts/current', requireOwnerOrManager, requireActivePlan, requireShift, shiftController.editCurrentShift);
 // Live drawer view is operational → owner/manager/cashier.
 router.get('/:restaurantId/shifts/current', requireBilling, requireActivePlan, requireShift, shiftController.getCurrentShift);
 router.get('/:restaurantId/shifts/report', requireBilling, requireActivePlan, requireShift, shiftController.getDailyReport);

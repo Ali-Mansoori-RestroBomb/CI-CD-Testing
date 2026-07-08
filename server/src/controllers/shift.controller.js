@@ -197,6 +197,40 @@ export async function getShift(req, res, next) {
   }
 }
 
+/**
+ * PATCH /restaurants/:restaurantId/shifts/current — correct a mistake in the OPEN drawer
+ * (e.g. wrong opening float entered at open). Owner/manager only. The live drawer view
+ * recomputes "expected" from openingFloat, so fixing the float corrects the whole drawer.
+ */
+export async function editCurrentShift(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const shift = await ShiftReport.findOne({ restaurantId, status: 'open' });
+    if (!shift) return res.status(404).json({ error: 'No open drawer to edit.' });
+
+    const body = req.body || {};
+    let changed = false;
+    if (body.openingFloat !== undefined) {
+      const v = Number(body.openingFloat);
+      if (!Number.isFinite(v) || v < 0) {
+        return res.status(400).json({ error: 'Opening float must be a number of 0 or more.' });
+      }
+      shift.openingFloat = Math.round(v * 100) / 100;
+      changed = true;
+    }
+    if (typeof body.notes === 'string') {
+      shift.notes = body.notes.slice(0, 500);
+      changed = true;
+    }
+    if (!changed) return res.status(400).json({ error: 'Nothing to update.' });
+
+    await shift.save();
+    res.json({ shift });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function openShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);

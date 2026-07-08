@@ -9,7 +9,7 @@ import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import Skeleton from '../../../components/ui/Skeleton.jsx';
-import { getCurrentShift, openShift } from '../../../api/cashRegister.js';
+import { getCurrentShift, openShift, editCurrentShift } from '../../../api/cashRegister.js';
 import DrawerSummary from './DrawerSummary.jsx';
 import OnlineDrawer from './OnlineDrawer.jsx';
 import EntriesList from './EntriesList.jsx';
@@ -31,6 +31,11 @@ export default function CashRegisterPage() {
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false); // toggles State C (Task 11)
   const [showReport, setShowReport] = useState(false);
+  // Editing the open drawer's opening float (fix a mistake made at open time).
+  const [editingFloat, setEditingFloat] = useState(false);
+  const [floatDraft, setFloatDraft] = useState('');
+  const [savingFloat, setSavingFloat] = useState(false);
+  const [floatErr, setFloatErr] = useState('');
 
   const refresh = useCallback(() => {
     if (!rid) return;
@@ -56,6 +61,22 @@ export default function CashRegisterPage() {
       .then(refresh)
       .catch((e) => setError(e.response?.data?.error || 'Could not open the drawer'))
       .finally(() => setBusy(false));
+  };
+
+  const startEditFloat = () => {
+    setFloatDraft(String(current?.openingFloat ?? ''));
+    setFloatErr('');
+    setEditingFloat(true);
+  };
+  const handleSaveFloat = () => {
+    const v = Number(floatDraft);
+    if (!Number.isFinite(v) || v < 0) { setFloatErr('Enter a valid amount (0 or more).'); return; }
+    setSavingFloat(true); setFloatErr('');
+    editCurrentShift(rid, { openingFloat: v })
+      .then(refresh)
+      .then(() => setEditingFloat(false))
+      .catch((e) => setFloatErr(e.response?.data?.error || 'Could not update opening float'))
+      .finally(() => setSavingFloat(false));
   };
 
   return (
@@ -89,6 +110,33 @@ export default function CashRegisterPage() {
             <p className="text-sm text-gray-500">Drawer open since {new Date(current.openedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {current.openedByName}</p>
             {canOperate && <Button variant="secondary" onClick={() => setClosing(true)}>Count &amp; close</Button>}
           </div>
+
+          {/* Fix a mistake in the opening float (entered wrong at open time) */}
+          {canOperate && (
+            editingFloat ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2">
+                <label className="text-sm font-medium text-gray-700" htmlFor="edit-opening-float">Opening float (₹)</label>
+                <div className="w-32">
+                  <Input id="edit-opening-float" type="number" min={0} inputMode="decimal" value={floatDraft}
+                    onChange={(e) => setFloatDraft(e.target.value)} autoFocus />
+                </div>
+                <Button onClick={handleSaveFloat} loading={savingFloat}>Save</Button>
+                <Button variant="secondary" onClick={() => setEditingFloat(false)} disabled={savingFloat}>Cancel</Button>
+                {floatErr && <span className="w-full text-xs font-semibold text-red-600">{floatErr}</span>}
+              </div>
+            ) : (
+              <button
+                onClick={startEditFloat}
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 hover:text-blue-700 hover:underline"
+              >
+                {/* pencil icon (inline SVG, no emoji) */}
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
+                </svg>
+                Edit opening float ({money(current.openingFloat)})
+              </button>
+            )
+          )}
 
           {/* Cash drawer · Online drawer · Quick add */}
           <div className="grid gap-4 lg:grid-cols-3">
