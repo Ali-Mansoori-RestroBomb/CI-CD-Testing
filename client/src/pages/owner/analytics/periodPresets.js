@@ -1,19 +1,25 @@
-const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const iso = (d) => d.toISOString().slice(0, 10);
 
 /**
- * Resolve a preset to a { from, to, granularity } window.
+ * Resolve a preset to a { from, to, granularity } window, anchored on `todayYmd`
+ * (YYYY-MM-DD) — the outlet's BUSINESS day (see utils/businessDay.businessToday),
+ * NOT the calendar date, so late-night hours resolve to the right day. Math is on
+ * the ymd string in UTC so it never drifts with the browser timezone.
  * granularity 'day' = single day (Today/Yesterday); 'range' = multi-day (week/month).
- * `now` is injectable for testing.
  */
-export function resolvePreset(preset, now = new Date()) {
-  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
-  if (preset === 'today') { const t = iso(new Date(y, m, d)); return { from: t, to: t, granularity: 'day' }; }
-  if (preset === 'yesterday') { const t = iso(new Date(y, m, d - 1)); return { from: t, to: t, granularity: 'day' }; }
+export function resolvePreset(preset, todayYmd) {
+  const ymd = /^\d{4}-\d{2}-\d{2}/.test(String(todayYmd || ''))
+    ? String(todayYmd).slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+  const [Y, M, D] = ymd.split('-').map(Number);
+  const base = new Date(Date.UTC(Y, M - 1, D));
+  if (preset === 'today') { return { from: ymd, to: ymd, granularity: 'day' }; }
+  if (preset === 'yesterday') { const t = iso(new Date(Date.UTC(Y, M - 1, D - 1))); return { from: t, to: t, granularity: 'day' }; }
   if (preset === 'week') {
-    const dow = now.getDay(); const off = dow === 0 ? -6 : 1 - dow; // Monday start
-    return { from: iso(new Date(y, m, d + off)), to: iso(new Date(y, m, d)), granularity: 'range' };
+    const dow = base.getUTCDay(); const off = dow === 0 ? -6 : 1 - dow; // Monday start
+    return { from: iso(new Date(Date.UTC(Y, M - 1, D + off))), to: ymd, granularity: 'range' };
   }
-  return { from: iso(new Date(y, m, 1)), to: iso(new Date(y, m, d)), granularity: 'range' };
+  return { from: iso(new Date(Date.UTC(Y, M - 1, 1))), to: ymd, granularity: 'range' };
 }
 
 /** Weekday name for a YYYY-MM-DD date (used in "vs last Sat"). */

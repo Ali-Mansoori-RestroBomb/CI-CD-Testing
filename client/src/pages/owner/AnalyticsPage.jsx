@@ -8,6 +8,7 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import { resolvePreset, weekdayName } from './analytics/periodPresets.js';
+import { businessToday } from '../../utils/businessDay.js';
 import { buildAnalyticsPdf } from './analytics/analyticsPdf.js';
 import PeriodSwitch from './analytics/PeriodSwitch.jsx';
 import HeroSummary from './analytics/HeroSummary.jsx';
@@ -23,7 +24,7 @@ export default function AnalyticsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
   const [restaurant, setRestaurant] = useState(null);
-  const [period, setPeriod] = useState(() => ({ preset: 'month', ...resolvePreset('month') }));
+  const [period, setPeriod] = useState(() => ({ preset: 'month', ...resolvePreset('month', businessToday(null)) }));
   const [overview, setOverview] = useState(null);
   const [dishes, setDishes] = useState([]);
   const [movers, setMovers] = useState(null);
@@ -49,6 +50,15 @@ export default function AnalyticsPage() {
     : period.preset === 'week' ? 'last week'
     : period.preset === 'month' ? 'last month'
     : 'the previous period';
+
+  // Once the restaurant (tz + operating hours) is known, re-anchor a preset period on
+  // the BUSINESS day so late-night hours resolve to the correct day (not calendar).
+  useEffect(() => {
+    if (!restaurant) return;
+    setPeriod((p) => (p.preset && p.preset !== 'custom')
+      ? { ...p, ...resolvePreset(p.preset, businessToday(restaurant)) }
+      : p);
+  }, [restaurant]);
 
   useEffect(() => {
     if (!restaurantId) return;
@@ -118,7 +128,7 @@ export default function AnalyticsPage() {
     <div className="mx-auto max-w-5xl">
       <PageHeader title="Analytics" description="How your restaurant is doing — pick a period and see." actions={exportBtn} />
 
-      <PeriodSwitch value={period} onChange={setPeriod} />
+      <PeriodSwitch value={period} onChange={setPeriod} todayYmd={businessToday(restaurant)} />
 
       {error && <Alert variant="error" className="mb-4">{error}</Alert>}
 

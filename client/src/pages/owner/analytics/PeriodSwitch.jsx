@@ -16,12 +16,12 @@ function CalendarIcon() {
   );
 }
 
-export default function PeriodSwitch({ value, onChange }) {
+export default function PeriodSwitch({ value, onChange, todayYmd }) {
   const isCustom = value?.preset === 'custom';
   const [cFrom, setCFrom] = useState(isCustom ? value.from : '');
   const [cTo, setCTo] = useState(isCustom ? value.to : '');
 
-  const pick = (id) => onChange({ preset: id, ...resolvePreset(id) });
+  const pick = (id) => onChange({ preset: id, ...resolvePreset(id, todayYmd) });
 
   const applyCustom = (f, t) => {
     if (!f || !t) return;
