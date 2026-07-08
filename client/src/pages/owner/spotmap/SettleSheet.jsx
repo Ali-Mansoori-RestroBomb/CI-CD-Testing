@@ -240,6 +240,10 @@ export default function SettleSheet({
   const [savingCust, setSavingCust] = useState(false);
   const [recognizedCust, setRecognizedCust] = useState(null); // { name, loyaltyPoints, totalOrders }
   const [orderCust, setOrderCust] = useState(null); // order-mode captured customer { name, phone }
+  // Type-ahead: matches for the customer name/phone inputs
+  const [custMatches, setCustMatches] = useState([]);
+  const [custQuery, setCustQuery] = useState(''); // text driving the search (name or phone field)
+  const [showCustDropdown, setShowCustDropdown] = useState(false);
   // Loyalty redeem
   const [redeemPoints, setRedeemPoints] = useState('');
   // Offers
@@ -376,6 +380,28 @@ export default function SettleSheet({
       .catch(() => { if (!cancelled) setRecognizedCust(null); });
     return () => { cancelled = true; };
   }, [custPhone, restaurantId, table?.tableId]);
+
+  // ── Type-ahead: search saved customers by name OR phone as the user types ────
+  useEffect(() => {
+    const q = custQuery.trim();
+    if (!restaurantId || q.length < 2) { setCustMatches([]); return; }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      axios
+        .get(`/restaurants/${restaurantId}/customers/search`, { params: { q } })
+        .then(({ data }) => { if (!cancelled) setCustMatches(data?.items || []); })
+        .catch(() => { if (!cancelled) setCustMatches([]); });
+    }, 250);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [custQuery, restaurantId]);
+
+  // Fill both fields from a picked suggestion and close the dropdown.
+  function pickCustomer(c) {
+    setCustName(c.name || '');
+    setCustPhone(c.phone || '');
+    setCustMatches([]);
+    setShowCustDropdown(false);
+  }
 
   async function saveCustomer() {
     if (savingCust || (!custName.trim() && !custPhone.trim())) return;
@@ -862,13 +888,15 @@ export default function SettleSheet({
                       <XIcon className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="relative flex gap-2">
                     <input
                       className="flex-1 border border-gray-200 rounded-lg px-3 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-blue-400"
                       style={{ minHeight: 40 }}
                       placeholder="Customer name"
                       value={custName}
-                      onChange={(e) => setCustName(e.target.value)}
+                      onChange={(e) => { setCustName(e.target.value); setCustQuery(e.target.value); setShowCustDropdown(true); }}
+                      onFocus={() => { if (custName.trim().length >= 2) { setCustQuery(custName); setShowCustDropdown(true); } }}
+                      onBlur={() => setTimeout(() => setShowCustDropdown(false), 150)}
                       aria-label="Customer name"
                       autoComplete="off"
                     />
@@ -877,11 +905,33 @@ export default function SettleSheet({
                       style={{ minHeight: 40 }}
                       placeholder="Mobile number"
                       value={custPhone}
-                      onChange={(e) => setCustPhone(e.target.value)}
+                      onChange={(e) => { setCustPhone(e.target.value); setCustQuery(e.target.value); setShowCustDropdown(true); }}
+                      onFocus={() => { if (custPhone.trim().length >= 2) { setCustQuery(custPhone); setShowCustDropdown(true); } }}
+                      onBlur={() => setTimeout(() => setShowCustDropdown(false), 150)}
                       aria-label="Mobile number"
                       inputMode="tel"
                       autoComplete="off"
                     />
+                    {/* Type-ahead suggestions — pick to fill name + number */}
+                    {showCustDropdown && custMatches.length > 0 && (
+                      <div className="absolute left-0 right-0 top-full mt-1 z-30 overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg" style={{ maxHeight: 224 }}>
+                        {custMatches.map((c, i) => (
+                          <button
+                            key={`${c.phone}-${i}`}
+                            type="button"
+                            onMouseDown={(e) => { e.preventDefault(); pickCustomer(c); }}
+                            className="block w-full border-b border-gray-100 px-3 py-2 text-left transition-colors last:border-0 hover:bg-blue-50"
+                          >
+                            <div className="truncate text-sm font-semibold text-gray-900">{c.name || 'No name'}</div>
+                            <div className="truncate text-xs text-gray-500">
+                              {c.phone || '—'}
+                              {c.totalOrders ? ` · ${c.totalOrders} orders` : ''}
+                              {c.loyaltyPoints ? ` · ${c.loyaltyPoints} pts` : ''}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   {custPhone.trim() && !isValidPhone(custPhone) && (
                     <p className="mt-1 text-xs font-semibold text-red-600">Enter a valid 10-digit mobile number.</p>
