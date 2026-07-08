@@ -11,6 +11,7 @@ import structlog
 
 from src.awareness.profile import get_profile
 from src.orchestrator.advice_ledger import review_and_record
+from src.orchestrator.advisor_predictive import depletion_items, demand_forecast_items
 from src.tools.owner_tools import query_inventory, query_orders
 
 log = structlog.get_logger()
@@ -135,6 +136,8 @@ async def compute_advisor(restaurant_id: str) -> dict:
         _gather(_unpaid_item(restaurant_id)),
         _gather(_dead_hour_items(restaurant_id)),
         _gather(_menu_dog_items(restaurant_id)),
+        _gather(depletion_items(restaurant_id)),
+        _gather(demand_forecast_items(restaurant_id)),
     )
     items: list[dict] = [it for group in results for it in group]
     acknowledgments: list[str] = []

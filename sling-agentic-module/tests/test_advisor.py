@@ -162,3 +162,37 @@ def test_compute_advisor_survives_profile_failure():
             return await adv.compute_advisor("r1")
     out = asyncio.run(go())
     assert out["awareness"] is None and out["items"]      # list survives
+
+
+from unittest.mock import patch as _p3, AsyncMock as _AM3
+
+def test_compute_advisor_includes_predictive_gatherers():
+    dep = [{"id":"depletion:i1","category":"depletion","impact_inr":300,"urgency":0.9,"confidence":0.7,"title":"Milk aaj khatam","action":None}]
+    async def go():
+        with _p3.object(adv, "_low_stock_items", new=_AM3(return_value=[])), \
+             _p3.object(adv, "_unpaid_item", new=_AM3(return_value=[])), \
+             _p3.object(adv, "_dead_hour_items", new=_AM3(return_value=[])), \
+             _p3.object(adv, "_menu_dog_items", new=_AM3(return_value=[])), \
+             _p3.object(adv, "depletion_items", new=_AM3(return_value=dep)), \
+             _p3.object(adv, "demand_forecast_items", new=_AM3(return_value=[])), \
+             _p3.object(adv, "review_and_record", new=_AM3(return_value={"acknowledgments": []})), \
+             _p3.object(adv, "get_profile", new=_AM3(return_value=None)):
+            return await adv.compute_advisor("r1")
+    out = asyncio.run(go())
+    assert any(i["category"] == "depletion" for i in out["items"])
+
+def test_compute_advisor_survives_predictive_failure():
+    async def boom(*a, **k):
+        raise RuntimeError("forecast down")
+    async def go():
+        with _p3.object(adv, "_low_stock_items", new=_AM3(return_value=[{"id":"stock:i1","category":"stock","impact_inr":400,"urgency":1.0,"confidence":0.9,"title":"t","action":None}])), \
+             _p3.object(adv, "_unpaid_item", new=_AM3(return_value=[])), \
+             _p3.object(adv, "_dead_hour_items", new=_AM3(return_value=[])), \
+             _p3.object(adv, "_menu_dog_items", new=_AM3(return_value=[])), \
+             _p3.object(adv, "depletion_items", new=_AM3(side_effect=boom)), \
+             _p3.object(adv, "demand_forecast_items", new=_AM3(side_effect=boom)), \
+             _p3.object(adv, "review_and_record", new=_AM3(return_value={"acknowledgments": []})), \
+             _p3.object(adv, "get_profile", new=_AM3(return_value=None)):
+            return await adv.compute_advisor("r1")
+    out = asyncio.run(go())
+    assert out["items"] and out["items"][0]["category"] == "stock"   # list survives a predictive failure
