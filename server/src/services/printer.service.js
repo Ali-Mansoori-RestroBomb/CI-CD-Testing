@@ -109,90 +109,100 @@ function currencyLabel(restaurant) {
   return `${c} `;
 }
 
+/**
+ * Single-order bill body in the shared CHADHA'S layout (header → footer + QR),
+ * without bufInit/bufCut. Computes CGST/SGST from the order subtotal + gst rate.
+ */
 export function escPosOrderBody(order, restaurant) {
   const o = order?.toObject?.() ?? order;
   const sym = currencyLabel(restaurant);
-  const parts = [];
-  const checkNo = o.checkNumber || o.orderNumber || o._id;
-  parts.push(bufLine(`Order #${checkNo}`));
-  if (o.roundSeq && o.roundSeq > 1) parts.push(bufLine(`Round ${o.roundSeq}`));
-  // Render in the restaurant's timezone (default IST) — the prod server runs UTC, so a bare
-  // toLocaleString would print ~5.5h behind local time on the receipt.
+  const layout = restaurant?.settings?.billLayout || {};
   const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
-  parts.push(bufLine(new Date(o.createdAt || Date.now()).toLocaleString('en-IN', { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' })));
-  if (o.tableNumber != null) parts.push(bufLine(`Table: ${o.tableNumber}`));
-  if (o.tokenNumber != null) parts.push(bufLine(`Token: #${o.tokenNumber}`));
-  if (o.isTakeaway) parts.push(bufLine('** TAKEAWAY **'));
-  if (o.orderType === 'delivery' && o.delivery?.address) {
-    parts.push(bufLine(`Delivery: ${String(o.delivery.address).slice(0, 48)}`));
-  }
-  parts.push(bufLine('--------------------------------'));
+  const supplierName = layout.businessName || restaurant?.legalName || restaurant?.name || 'Restaurant';
+  const money = (n) => `${sym}${Number(n || 0).toFixed(2)}`;
+  const parts = [];
+
+  // ── Header (centered) ──
+  parts.push(bufAlign(1), bufBold(true), bufDoubleHeight(true), bufLine(supplierName), bufDoubleHeight(false), bufBold(false));
+  const address = layout.addressLine
+    || [restaurant?.address, restaurant?.addressLine2, [restaurant?.city, restaurant?.state, restaurant?.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  if (address) for (const l of wrapText(address)) parts.push(bufLine(l));
+  if (restaurant?.owner?.phone) parts.push(bufLine(`Mob No: ${restaurant.owner.phone}`));
+  if (layout.showGSTIN !== false && restaurant?.gstin) parts.push(bufLine(`GST No. ${restaurant.gstin}`));
+
+  // ── Meta (left) ──
+  parts.push(bufAlign(0), sepLine());
+  if (layout.showCustomerInfo !== false && o.customerName) parts.push(bufLine(`Name: ${o.customerName}`), sepLine());
+  parts.push(rowLine(
+    new Date(o.createdAt || Date.now()).toLocaleString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }),
+    orderTypeLabel(o),
+  ));
+  const checkNo = o.checkNumber || o.orderNumber || o._id;
+  parts.push(bufLine(`Bill No.: ${checkNo}`));
+  if (o.tokenNumber != null) parts.push(bufBold(true), bufLine(`Token No.: ${o.tokenNumber}`), bufBold(false));
+  if (o.orderType === 'delivery' && o.delivery?.address) for (const l of wrapText(`Delivery: ${o.delivery.address}`)) parts.push(bufLine(l));
+
+  // ── Items ──
+  parts.push(sepLine(), bufBold(true), rowLine('Item', 'Qty Rate    Amt'), bufBold(false), sepLine());
+  let itemsTotal = 0;
+  let totalQty = 0;
   for (const item of o.items || []) {
-    const lineName = item.variantLabel ? `${item.name} (${item.variantLabel})` : item.name;
+    if (isItemVoided(item)) continue;
+    const qty = Number(item.quantity) || 0;
+    const rate = Number(item.price) || 0;
+    const amount = qty * rate;
+    itemsTotal += amount;
+    totalQty += qty;
+    const itemName = item.variantLabel ? `${item.name || 'Item'} (${item.variantLabel})` : (item.name || 'Item');
+    for (const l of wrapText(itemName)) parts.push(bufLine(l));
+    parts.push(rowLine(`  ${qty} x ${rate.toFixed(2)}`, money(amount)));
     const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
-    parts.push(bufLine(`${item.quantity}x ${String(lineName).slice(0, 40)}`));
-    if (mods.length) parts.push(bufLine(`  + ${mods.join(', ').slice(0, 44)}`));
-    const lineTotal = (Number(item.price) || 0) * (Number(item.quantity) || 0);
-    parts.push(bufLine(`  ${sym}${lineTotal.toFixed(2)}`));
+    if (mods.length) for (const l of wrapText(mods.join(', '), RECEIPT_WIDTH - 2)) parts.push(bufLine(`  ${l}`));
+    if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, RECEIPT_WIDTH - 2)) parts.push(bufLine(`  ${l}`));
   }
-  parts.push(bufLine('--------------------------------'));
-  const gst = restaurant?.settings?.gstRatePercent;
-  if (gst != null && gst > 0) {
-    parts.push(bufLine(`GST rate: ${gst}%`));
+
+  // ── Totals ──
+  parts.push(sepLine());
+  const subtotal = o.subtotal != null ? Number(o.subtotal) : itemsTotal;
+  parts.push(rowLine(`Total Qty: ${totalQty}`, `Sub Total ${money(subtotal)}`));
+  if (Number(o.discountAmount) > 0) parts.push(rowLine(o.manualDiscount?.name || 'Discount', `-${money(o.discountAmount)}`));
+  if (layout.showCharges !== false && Array.isArray(o.charges)) for (const ch of o.charges) parts.push(rowLine(ch.name, money(ch.amount)));
+  const gstRate = Number(restaurant?.settings?.gstRatePercent) || 0;
+  if (gstRate > 0) {
+    const half = gstRate / 2;
+    const cgst = Math.round((subtotal * half) / 100 * 100) / 100;
+    parts.push(rowLine(`CGST ${half.toFixed(1)}%`, money(cgst)));
+    parts.push(rowLine(`SGST ${half.toFixed(1)}%`, money(cgst)));
   }
-  if (o.subtotal != null) parts.push(bufLine(`Subtotal: ${sym}${Number(o.subtotal).toFixed(2)}`));
-  if (o.deliveryCharge > 0) {
-    parts.push(bufLine(`Delivery: ${sym}${Number(o.deliveryCharge).toFixed(2)}`));
+  if (Number(o.deliveryCharge) > 0) parts.push(rowLine('Delivery', money(o.deliveryCharge)));
+
+  parts.push(sepLine(), bufBold(true), bufDoubleHeight(true), rowLine('GRAND TOTAL', money(o.total ?? subtotal)), bufDoubleHeight(false), bufBold(false));
+
+  // ── Payment ──
+  if (o.payment?.status === 'paid') {
+    const methodLabel = { cash: 'Cash', razorpay: 'Online', cashfree: 'Online', phonepe: 'PhonePe', paytm: 'Paytm', manual: 'Manual', upi: 'UPI', card: 'Card', online: 'Online' };
+    parts.push(bufLine(`Paid via ${methodLabel[o.paymentMethod || o.payment?.method] || o.payment?.method || '-'}`));
   }
-  parts.push(bufBold(true));
-  parts.push(bufLine(`TOTAL: ${sym}${Number(o.total ?? 0).toFixed(2)}`));
-  parts.push(bufBold(false));
-  const pay = o.payment;
-  if (pay?.status === 'paid') {
-    parts.push(bufLine(`Paid: ${pay.method || 'online'}`));
+
+  // ── Footer ──
+  parts.push(sepLine(), bufAlign(1), bufLine(layout.customFooter || 'Thank You Visit Us Again!!!'));
+  const upiId = restaurant?.paymentConfig?.upiId;
+  if (layout.showUpiQr !== false && upiId) {
+    const upiUri = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(supplierName)}&am=${Number(o.total ?? subtotal).toFixed(2)}&cu=INR`;
+    parts.push(bufLine(''), bufQr(upiUri), bufLine('Pay via the QR code.'));
   }
-  parts.push(bufLine(''));
-  parts.push(bufLine('Thank you'));
-  parts.push(bufLine(''));
+  parts.push(bufAlign(0), bufLine(''));
   return Buffer.concat(parts);
 }
 
-/**
- * @param {object} order Mongoose doc or plain object
- * @param {object} restaurant lean or doc with name, settings
- */
+/** Order / bill receipt — the shared CHADHA'S layout for a single order. */
 export function buildEscPosOrderReceipt(order, restaurant) {
-  const name = restaurant?.name || 'Restaurant';
-  const header = Buffer.concat([
-    bufInit(),
-    bufAlign(1),
-    bufBold(true),
-    bufLine(name),
-    bufBold(false),
-    bufAlign(0),
-  ]);
-  return Buffer.concat([header, escPosOrderBody(order, restaurant), bufCut()]);
+  return Buffer.concat([bufInit(), escPosOrderBody(order, restaurant), bufCut()]);
 }
 
-/** Bill-style receipt (payment emphasis). */
+/** Bill receipt — same shared CHADHA'S layout (single order). */
 export function buildEscPosBillReceipt(order, restaurant) {
-  const name = restaurant?.name || 'Restaurant';
-  const o = order?.toObject?.() ?? order;
-  const sym = currencyLabel(restaurant);
-  const header = Buffer.concat([
-    bufInit(),
-    bufAlign(1),
-    bufBold(true),
-    bufLine('BILL / SETTLEMENT'),
-    bufBold(false),
-    bufLine(name),
-    bufAlign(0),
-    bufLine('--------------------------------'),
-    bufLine(`Amount due: ${sym}${Number(o.total ?? 0).toFixed(2)}`),
-    bufLine(`Payment: ${o.payment?.status || 'pending'}`),
-    bufLine('--------------------------------'),
-  ]);
-  return Buffer.concat([header, escPosOrderBody(order, restaurant), bufCut()]);
+  return Buffer.concat([bufInit(), escPosOrderBody(order, restaurant), bufCut()]);
 }
 
 /**
