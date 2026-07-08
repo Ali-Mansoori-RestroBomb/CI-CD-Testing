@@ -89,4 +89,15 @@ describe('AdvisorCard', () => {
     await screen.findByText(/Item number 0/);
     expect(screen.queryByText(/Item number 5/)).not.toBeInTheDocument();
   });
+
+  it('renders the awareness line when Sling has learned a profile', async () => {
+    fetchAdvisor.mockResolvedValue({
+      awareness: { kind: 'slot', confidence: 'high', summary: 'High-volume counter; peak 20:00.', peak: '20:00' },
+      items: [ITEM],
+      acknowledgments: [],
+    });
+    render(<AdvisorCard restaurantId="r1" />);
+    expect(await screen.findByText(/Sling ne seekha/)).toBeInTheDocument();
+    expect(await screen.findByText(/High-volume counter/)).toBeInTheDocument();
+  });
 });

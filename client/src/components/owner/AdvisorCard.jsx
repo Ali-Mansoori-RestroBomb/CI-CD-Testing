@@ -54,9 +54,25 @@ function CheckIcon() {
   );
 }
 
+function InsightIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className="h-4 w-4 shrink-0 text-primary-500" aria-hidden="true">
+      <path
+        d="M12 3a5 5 0 0 0-3 9v2h6v-2a5 5 0 0 0-3-9Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M10 17.5h4M10.5 20h3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export default function AdvisorCard({ restaurantId }) {
   const [items, setItems] = useState([]);
   const [acknowledgments, setAcknowledgments] = useState([]);
+  const [awareness, setAwareness] = useState(null);
   const [loading, setLoading] = useState(true);
   const [rowState, setRowState] = useState({}); // id -> { status: 'pending' | 'error', message }
   const [toast, setToast] = useState(null); // { type: 'success' | 'error', message }
@@ -71,11 +87,13 @@ export default function AdvisorCard({ restaurantId }) {
         if (!mounted) return;
         setItems(Array.isArray(data?.items) ? data.items : []);
         setAcknowledgments(Array.isArray(data?.acknowledgments) ? data.acknowledgments : []);
+        setAwareness(data?.awareness || null);
       })
       .catch(() => {
         if (!mounted) return;
         setItems([]);
         setAcknowledgments([]);
+        setAwareness(null);
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -109,12 +127,21 @@ export default function AdvisorCard({ restaurantId }) {
     }
   }, [restaurantId, showToast]);
 
-  if (loading || (items.length === 0 && acknowledgments.length === 0)) return null;
+  if (loading || (items.length === 0 && acknowledgments.length === 0 && !awareness?.summary)) return null;
 
   const visible = items.slice(0, MAX_ITEMS);
 
   return (
     <section className="mb-8 rounded-2xl border border-primary-100 bg-primary-50/40 p-4">
+      {awareness?.summary && (
+        <p className="mb-3 flex items-start gap-1.5 text-xs text-gray-500">
+          <InsightIcon />
+          <span>
+            <span className="font-medium text-gray-600">Sling ne seekha:</span> {awareness.summary}
+          </span>
+        </p>
+      )}
+
       <header className="mb-3 flex items-center gap-2">
         <SparkIcon />
         <div>
