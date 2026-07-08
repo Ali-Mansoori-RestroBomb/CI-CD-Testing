@@ -374,7 +374,14 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   };
 
   // Orders list with a dine-in table's rounds merged into one row.
-  const displayOrders = useMemo(() => mergeDineInBySession(orders), [orders]);
+  // Group dine-in rounds into one bill, then sort by each row's own createdAt. A grouped
+  // row's createdAt is its FIRST round (open time) — the same instant its Order # was set —
+  // so the list reads in Order-# order instead of jumping when an old bill gets a late round.
+  const displayOrders = useMemo(() => {
+    const merged = mergeDineInBySession(orders);
+    const dir = sortOrder === 'asc' ? 1 : -1;
+    return merged.sort((a, b) => dir * (new Date(a.createdAt) - new Date(b.createdAt)));
+  }, [orders, sortOrder]);
 
   const assignRider = (orderId, riderId) => {
     if (!riderId) return;
