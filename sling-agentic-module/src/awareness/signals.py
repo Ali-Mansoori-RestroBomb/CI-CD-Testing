@@ -4,6 +4,10 @@
 import statistics
 from collections import Counter
 
+# A "session" longer than this is almost certainly one that was never properly closed
+# (auto-expired hours/days later), not a real dwell — clip it so the median stays sane.
+MAX_DWELL_MIN = 240
+
 
 def spot_signals(sessions: list[dict], days: int) -> dict:
     dwells = []
@@ -11,7 +15,7 @@ def spot_signals(sessions: list[dict], days: int) -> dict:
     for s in sessions:
         started, ended = s.get("startedAt"), s.get("endedAt")
         if started and ended:
-            dwells.append((ended - started).total_seconds() / 60.0)
+            dwells.append(min((ended - started).total_seconds() / 60.0, MAX_DWELL_MIN))
             per_table_closed[s.get("tableId")] = per_table_closed.get(s.get("tableId"), 0) + 1
     median_dwell = round(statistics.median(dwells), 1) if dwells else None
     # recycle rate = avg closed sessions per active table per day

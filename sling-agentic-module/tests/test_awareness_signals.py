@@ -30,6 +30,11 @@ def test_empty_sessions_none():
     out = spot_signals([], days=21)
     assert out["median_dwell_min"] is None and out["recycle_rate_per_day"] is None
 
+def test_dwell_clipped_for_unclosed_sessions():
+    # a session "open" ~24h is an unclosed-session artifact, not a real dwell → clipped to the cap
+    out = spot_signals([_s("A", 0, 1440)], days=1)
+    assert out["median_dwell_min"] == 240
+
 
 # tests/test_awareness_signals.py — append
 from src.awareness.signals import order_signals, seating_signals
