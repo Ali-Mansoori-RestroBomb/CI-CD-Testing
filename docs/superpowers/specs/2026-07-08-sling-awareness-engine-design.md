@@ -20,7 +20,7 @@ Phases 1–3 shipped. This is **Phase 4**, inserted as the foundation. It does n
 
 - **3D Predictive** (forecast → pre-drafted actions) → reads the profile + live state + history to project forward. Becomes the first capability built *on* the Awareness Engine.
 - **Floor bubble** (always-on orb on Fast POS, role-aware, ops-only) → reads live state + profile.
-- **Voice** (hold-to-talk Hinglish) → reads awareness for context.
+- **Voice** (wake-name, always-listening, conversational Hinglish) → reads awareness for context.
 - **3C-2 reply-to-approve** (inbound WhatsApp) → its outcomes feed the learning loop.
 
 Nothing is dropped; the foundation goes in first so the rest is richer.
@@ -130,7 +130,7 @@ Sense → remember → interpret → act → **learn-from-outcome**. A `signal_o
 ## 9. Interfaces to downstream phases
 - **3D Predictive** consumes `get_awareness` + history → forecasts demand/depletion, pre-drafts actions.
 - **Floor bubble** consumes `live_state` + `spotKindNow` → ops-only, role-aware nudges.
-- **Voice** consumes `get_awareness` → grounded answers.
+- **Voice** consumes `get_awareness` → grounded answers. Activated by a **custom wake-name per restaurant** (default "Sling"; owner can rename — e.g. "Chotu"), **always-listening on the stationary Fast POS device** (on-device wake-word spotting — audio only leaves the device *after* the name is heard), then **conversational** ("Chotu ye dekh… ye bata"), driven from the bubble. Not push-to-talk.
 - **3C-2 reply-to-approve** writes into `signal_outcomes` → closes the learning loop.
 
 ## 10. Testing
