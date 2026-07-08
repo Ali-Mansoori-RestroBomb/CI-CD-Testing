@@ -9,6 +9,7 @@ import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
 import SpotMapPage from './SpotMapPage.jsx';
+import CashDrawerReminderModal from '../../../components/CashDrawerReminderModal.jsx';
 import {
   enterFullscreen,
   exitFullscreen,
@@ -75,6 +76,8 @@ export default function FullScreenPos() {
 
   return (
     <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
+      {/* Cash-drawer open/close popup also on the chrome-free full-screen POS */}
+      <CashDrawerReminderModal restaurant={restaurant} userRole={user?.role} />
       {/* Full-bleed container — no sidebar, no header, covers the entire viewport */}
       <div className="fixed inset-0 bg-white overflow-hidden">
         {/* ── Corner control bar — top-right, unobtrusive ── */}
