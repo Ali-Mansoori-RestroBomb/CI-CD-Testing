@@ -117,3 +117,48 @@ def test_compute_advisor_ledger_failure_does_not_sink_list():
     out = asyncio.run(go())
     assert out["items"] and out["items"][0]["category"] == "stock"     # list survives
     assert out["acknowledgments"] == []
+
+
+from unittest.mock import patch as _p2, AsyncMock as _AM2
+
+def test_compute_advisor_attaches_awareness_from_profile():
+    prof = {"spotSemantics": {"kind": "slot", "confidence": 0.71},
+            "summary": "High-volume counter; spots as order-slots; peak 20:00.",
+            "rhythm": {"peakWindows": [{"start": "20:00", "end": "21:00"}]}}
+    async def go():
+        with _p2.object(adv, "_low_stock_items", new=_AM2(return_value=[])), \
+             _p2.object(adv, "_unpaid_item", new=_AM2(return_value=[])), \
+             _p2.object(adv, "_dead_hour_items", new=_AM2(return_value=[])), \
+             _p2.object(adv, "_menu_dog_items", new=_AM2(return_value=[])), \
+             _p2.object(adv, "review_and_record", new=_AM2(return_value={"acknowledgments": []})), \
+             _p2.object(adv, "get_profile", new=_AM2(return_value=prof)):
+            return await adv.compute_advisor("r1")
+    out = asyncio.run(go())
+    assert out["awareness"]["kind"] == "slot"
+    assert out["awareness"]["peak"] == "20:00"
+    assert "counter" in out["awareness"]["summary"]
+
+def test_compute_advisor_awareness_null_without_profile():
+    async def go():
+        with _p2.object(adv, "_low_stock_items", new=_AM2(return_value=[])), \
+             _p2.object(adv, "_unpaid_item", new=_AM2(return_value=[])), \
+             _p2.object(adv, "_dead_hour_items", new=_AM2(return_value=[])), \
+             _p2.object(adv, "_menu_dog_items", new=_AM2(return_value=[])), \
+             _p2.object(adv, "review_and_record", new=_AM2(return_value={"acknowledgments": []})), \
+             _p2.object(adv, "get_profile", new=_AM2(return_value=None)):
+            return await adv.compute_advisor("r1")
+    assert asyncio.run(go())["awareness"] is None
+
+def test_compute_advisor_survives_profile_failure():
+    async def boom(*a, **k):
+        raise RuntimeError("profile down")
+    async def go():
+        with _p2.object(adv, "_low_stock_items", new=_AM2(return_value=[{"id":"stock:i1","category":"stock","impact_inr":400,"urgency":1.0,"confidence":0.9,"title":"t","action":None}])), \
+             _p2.object(adv, "_unpaid_item", new=_AM2(return_value=[])), \
+             _p2.object(adv, "_dead_hour_items", new=_AM2(return_value=[])), \
+             _p2.object(adv, "_menu_dog_items", new=_AM2(return_value=[])), \
+             _p2.object(adv, "review_and_record", new=_AM2(return_value={"acknowledgments": []})), \
+             _p2.object(adv, "get_profile", new=_AM2(side_effect=boom)):
+            return await adv.compute_advisor("r1")
+    out = asyncio.run(go())
+    assert out["awareness"] is None and out["items"]      # list survives

@@ -9,6 +9,7 @@ import math
 
 import structlog
 
+from src.awareness.profile import get_profile
 from src.orchestrator.advice_ledger import review_and_record
 from src.tools.owner_tools import query_inventory, query_orders
 
@@ -114,6 +115,20 @@ async def _gather(coro):
         return []
 
 
+async def _awareness_block(restaurant_id: str) -> dict | None:
+    profile = await get_profile(restaurant_id)
+    if not profile:
+        return None
+    ss = profile.get("spotSemantics") or {}
+    peaks = (profile.get("rhythm") or {}).get("peakWindows") or []
+    return {
+        "kind": ss.get("kind"),
+        "confidence": ss.get("confidence"),
+        "summary": profile.get("summary"),
+        "peak": peaks[0].get("start") if peaks else None,
+    }
+
+
 async def compute_advisor(restaurant_id: str) -> dict:
     results = await asyncio.gather(
         _gather(_low_stock_items(restaurant_id)),
@@ -128,4 +143,10 @@ async def compute_advisor(restaurant_id: str) -> dict:
         acknowledgments = review.get("acknowledgments", [])
     except Exception as e:
         log.warning("advisor_ledger_failed", error=str(e))
-    return {"items": _rank(items, top_n=5), "acknowledgments": acknowledgments, "generated_at": None}
+    awareness = None
+    try:
+        awareness = await _awareness_block(restaurant_id)
+    except Exception as e:
+        log.warning("advisor_awareness_failed", error=str(e))
+    return {"items": _rank(items, top_n=5), "acknowledgments": acknowledgments,
+            "awareness": awareness, "generated_at": None}
