@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { businessDayOffsetMinutes, businessToday } from '../businessDay.js';
+import { businessDayOffsetMinutes, businessToday, isRestaurantOpen } from '../businessDay.js';
 
 describe('businessDayOffsetMinutes', () => {
   it('explicit non-midnight businessDayStart wins', () => {
@@ -35,5 +35,23 @@ describe('businessToday', () => {
     const r = { settings: { timezone: 'Asia/Kolkata' } };
     const now = new Date('2026-07-08T14:30:00Z'); // 20:00 IST
     expect(businessToday(r, now)).toBe('2026-07-08');
+  });
+});
+
+describe('isRestaurantOpen', () => {
+  const HOURS = [0, 1, 2, 3, 4, 5, 6].map((d) => ({ dayOfWeek: d, opens: '17:00', closes: '02:00' })); // 5pm–2am overnight
+  const kebabji = { settings: { timezone: 'Asia/Kolkata', operatingHours: HOURS } };
+
+  it('no hours configured => always open', () => {
+    expect(isRestaurantOpen({ settings: {} })).toBe(true);
+  });
+  it('overnight 17:00-02:00: open at 20:00', () => {
+    expect(isRestaurantOpen(kebabji, new Date('2026-07-08T14:30:00Z'))).toBe(true); // 20:00 IST
+  });
+  it('overnight tail: open at 01:00 (yesterday still running)', () => {
+    expect(isRestaurantOpen(kebabji, new Date('2026-07-08T19:30:00Z'))).toBe(true); // 01:00 IST next day
+  });
+  it('closed at 15:00 (before 17:00 open, after 02:00 close)', () => {
+    expect(isRestaurantOpen(kebabji, new Date('2026-07-08T09:30:00Z'))).toBe(false); // 15:00 IST
   });
 });

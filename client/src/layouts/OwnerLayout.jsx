@@ -4,6 +4,7 @@ import axios from '../api/axiosInstance.js';
 import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import AppLayout from '../components/ui/AppLayout.jsx';
 import BillRequestAlert from '../components/BillRequestAlert.jsx';
+import CashDrawerReminderModal from '../components/CashDrawerReminderModal.jsx';
 import PushNotificationPrompt from '../components/PushNotificationPrompt.jsx';
 import NotificationBell from '../components/notifications/NotificationBell.jsx';
 import NotificationTicker from '../components/notifications/NotificationTicker.jsx';
@@ -219,6 +220,7 @@ export default function OwnerLayout() {
             />
           )}
           <PushNotificationPrompt />
+          <CashDrawerReminderModal restaurant={restaurant} userRole={role} />
           <AppLayout
             sidebarGroups={sidebarGroups}
             brandName={brandName}
