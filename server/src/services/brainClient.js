@@ -215,6 +215,7 @@ export const brain = {
   /** Nightly operating-profile generation (cron). body: { restaurant_id }. */
   generateProfile: (body) => post('/brain/awareness/profile/generate', body, BRAIN_PULSE_GENERATE_TIMEOUT_MS),
   awarenessProfile: (restaurantId) => get(`/brain/awareness/profile/${restaurantId}`),
+  awarenessLive: (restaurantId) => get(`/brain/awareness/live/${restaurantId}`),
   checkDeadHour: (body) => post('/brain/dead-hour/check', body, BRAIN_DEAD_HOUR_TIMEOUT_MS),
   menuDoctor: (restaurantId, refresh = false) =>
     get(
