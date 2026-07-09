@@ -16,7 +16,11 @@
 - API error shape: `{ error: 'message' }`.
 - Icons must be inline SVG, never emoji characters (project rule).
 - Kiosk is gated by the existing `kioskMode` plan feature.
-- customer-pwa tests run under **nvm node 22 (x64)**: `nvm use 22 && cd customer-pwa && npm test`. Server tests need `MONGOMS_ARCH=arm64` when using MongoMemoryServer.
+- **Test runners (this repo is mixed — match the target exactly):**
+  - Server **model** tests → `node:test` + `node:assert/strict` (see `server/src/models/expense.test.js`). Run: `MONGOMS_ARCH=arm64 node --test <file>` from `server/`.
+  - Server **controller/route** tests → **vitest** + `supertest`, mock `../../middleware/auth.middleware.js` to inject `req.user`, mount only the router on a mini `express()` app (see `server/src/controllers/__tests__/brainExtension.test.js`). Put files in `server/src/controllers/__tests__/`. Run: `MONGOMS_ARCH=arm64 npx vitest run <file>` from `server/`.
+  - customer-pwa / client tests → **vitest** + Testing Library. Run under **nvm node 22 (x64)**: `nvm use 22` then `npx vitest run <file>` from `customer-pwa/` (or `client/`).
+- Server node_modules is already cloned into the worktree.
 - Reuse the existing public ordering endpoints (`/api/v1/public/...`) and the store's existing payment gateway. No new payment processor.
 - Exit PIN stored **hashed** (bcrypt) on the restaurant; never returned to the client.
 - Touch targets ≥ 44px; every menu item shows a veg/non-veg mark.
@@ -56,36 +60,37 @@
 **Interfaces:**
 - Produces: `restaurant.settings.kiosk = { enabled, paymentMode, orderTypes:{dineIn,takeaway}, askName, askPhone, autoResetSeconds, exitPinHash }` with defaults `{ enabled:false, paymentMode:'counter', orderTypes:{dineIn:true,takeaway:true}, askName:true, askPhone:true, autoResetSeconds:15, exitPinHash:null }`.
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Write the failing test** (node:test style — matches `server/src/models/expense.test.js`)
 ```js
 // server/src/models/kioskSettings.test.js
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import Restaurant from './Restaurant.js';
 
 let mongo;
-beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
-afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
+before(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
+after(async () => { await mongoose.disconnect(); await mongo.stop(); });
 
 describe('settings.kiosk', () => {
   it('defaults kiosk config on a new restaurant', async () => {
     const r = await Restaurant.create({ name: 'K', owner: { name: 'O', email: 'k@x.com', phone: '1', passwordHash: 'h' } });
-    expect(r.settings.kiosk.enabled).toBe(false);
-    expect(r.settings.kiosk.paymentMode).toBe('counter');
-    expect(r.settings.kiosk.orderTypes.dineIn).toBe(true);
-    expect(r.settings.kiosk.autoResetSeconds).toBe(15);
-    expect(r.settings.kiosk.exitPinHash ?? null).toBe(null);
+    assert.equal(r.settings.kiosk.enabled, false);
+    assert.equal(r.settings.kiosk.paymentMode, 'counter');
+    assert.equal(r.settings.kiosk.orderTypes.dineIn, true);
+    assert.equal(r.settings.kiosk.autoResetSeconds, 15);
+    assert.equal(r.settings.kiosk.exitPinHash ?? null, null);
   });
   it('rejects an invalid paymentMode', async () => {
     const r = new Restaurant({ name: 'K', owner: { name: 'O', email: 'k2@x.com', phone: '1', passwordHash: 'h' }, settings: { kiosk: { paymentMode: 'bitcoin' } } });
-    await expect(r.validate()).rejects.toThrow();
+    await assert.rejects(() => r.validate());
   });
 });
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
-Run: `MONGOMS_ARCH=arm64 npx vitest run src/models/kioskSettings.test.js`
+Run: `MONGOMS_ARCH=arm64 node --test src/models/kioskSettings.test.js`
 Expected: FAIL (`kiosk` undefined).
 
 - [ ] **Step 3: Add the subschema** inside `settings: { ... }` in `Restaurant.js`:
@@ -105,7 +110,7 @@ kiosk: {
 ```
 
 - [ ] **Step 4: Run test to verify it passes**
-Run: `MONGOMS_ARCH=arm64 npx vitest run src/models/kioskSettings.test.js` → PASS.
+Run: `MONGOMS_ARCH=arm64 node --test src/models/kioskSettings.test.js` → PASS.
 
 - [ ] **Step 5: Commit**
 ```bash
@@ -118,7 +123,9 @@ git commit -m "feat(kiosk): add Restaurant.settings.kiosk schema"
 **Files:**
 - Create: `server/src/controllers/kiosk.controller.js`
 - Modify: `server/src/routes/restaurant.routes.js`
-- Test: `server/src/controllers/kiosk.controller.test.js`
+- Test: `server/src/controllers/__tests__/kiosk.controller.test.js` (vitest + supertest)
+
+**Test pattern (follow `src/controllers/__tests__/brainExtension.test.js`):** `vi.mock('../../middleware/auth.middleware.js', ...)` to inject `req.user = { restaurantId }`; `vi.mock('../../middleware/planFeatures.js', ...)` so `requireActivePlan`/`requirePlanFeature` call `next()`; mount the kiosk router on a mini `express()` app; seed a `Restaurant` via MongoMemoryServer; drive with `request(app)`.
 
 **Interfaces:**
 - Produces:
@@ -148,7 +155,7 @@ it('verify-pin returns ok:true for correct pin', async () => {
 });
 ```
 
-- [ ] **Step 2: Run → FAIL** (`MONGOMS_ARCH=arm64 npx vitest run src/controllers/kiosk.controller.test.js`).
+- [ ] **Step 2: Run → FAIL** (`MONGOMS_ARCH=arm64 npx vitest run src/controllers/__tests__/kiosk.controller.test.js`).
 
 - [ ] **Step 3: Implement controller** `kiosk.controller.js`:
 ```js
