@@ -21,10 +21,18 @@ vi.mock('../useKioskConfig.js', () => ({
   useKioskConfig: vi.fn(() => ({ config: kioskConfig, loading: false, error: null })),
 }));
 
+vi.mock('../useKioskMenu.js', () => ({
+  useKioskMenu: vi.fn(() => ({ categories: [], itemsByCategory: {}, loading: false, error: null })),
+}));
+
 vi.mock('../../api.js', () => ({
   api: {
     get: vi.fn().mockResolvedValue({ data: { tableToken: 'COUNTER-TOK' } }),
   },
+  placeOrder: vi.fn(),
+  getOrderStatus: vi.fn(),
+  getPaymentConfig: vi.fn(),
+  createPaymentOrder: vi.fn(),
 }));
 
 import KioskApp from '../KioskApp.jsx';

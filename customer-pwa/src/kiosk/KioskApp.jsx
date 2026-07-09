@@ -5,22 +5,87 @@
  * Owns a single-page stage state machine:
  *   attract -> orderType -> menu -> cart -> details -> payment -> token -> attract
  *
- * This task builds only the shell: stage machine, config load, counter-token
- * resolution (the ordering context later stages place orders against), and a
- * minimal Attract stage + labeled placeholders for the rest. Real screens
- * (AttractScreen, OrderTypeScreen, MenuScreen, ...) land in Tasks 7-11 and
- * will replace the placeholder branches below without touching the machine.
+ * Order placement reuses the exact same public order call the QR-scan counter
+ * flow already uses (`placeOrder()` in `../api.js`, POST /api/v1/orders) —
+ * kiosk orders are always placed against the resolved counter table token,
+ * with `orderType: 'counter'` + `isTakeaway` distinguishing dine-in vs
+ * takeaway (mirrors `CustomerSessionLayout`'s `tableInfo.isCounter` branch).
+ *
+ * Self-pay is best-effort: it places the order, then — if the restaurant has
+ * online payments configured — creates a gateway payment order and polls
+ * `getOrderStatus` for confirmation. There is no dedicated "generate a
+ * scannable UPI QR for one transaction" endpoint in this codebase yet, so the
+ * QR payload is a placeholder carrying the gateway order reference (matches
+ * `SelfPayQr`'s own doc comment — it renders a plain placeholder box, not a
+ * real `qrcode.react` code). See docs/superpowers/sdd/task-11-report.md.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api } from '../api.js';
+import { api, createPaymentOrder, getOrderStatus, getPaymentConfig, placeOrder } from '../api.js';
 import { debug } from '../debug.js';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
+import { useKioskMenu } from './useKioskMenu.js';
 import AttractScreen from './screens/AttractScreen.jsx';
 import OrderTypeScreen from './screens/OrderTypeScreen.jsx';
+import MenuScreen from './screens/MenuScreen.jsx';
+import ItemSheet from './screens/ItemSheet.jsx';
+import CartScreen from './screens/CartScreen.jsx';
+import DetailsScreen from './screens/DetailsScreen.jsx';
+import PaymentScreen from './screens/PaymentScreen.jsx';
+import SelfPayQr from './screens/SelfPayQr.jsx';
+import TokenScreen from './screens/TokenScreen.jsx';
 
 const STAGES = ['attract', 'orderType', 'menu', 'cart', 'details', 'payment', 'token'];
+const SELF_PAY_TIMEOUT_SECONDS = 180;
+const SELF_PAY_POLL_MS = 3000;
+
+function CloseIcon() {
+  return (
+    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+    </svg>
+  );
+}
+
+/** Finds which modifierGroup a selected add-on option belongs to, on the full menu item. */
+function findModifierGroupId(menuItem, optionId) {
+  const groups = menuItem?.modifierGroups || [];
+  const group = groups.find((g) => (g.options || []).some((opt) => opt.id === optionId));
+  return group?.id;
+}
+
+/** Builds the payload for the existing public order endpoint from the kiosk cart. */
+function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems, customer, menuItemsById, paymentMethod }) {
+  const items = (cartItems || []).map((line) => {
+    const menuItem = menuItemsById[line.itemId];
+    const selectedModifiers = (line.addOns || []).map((addOn) => ({
+      modifierGroupId: findModifierGroupId(menuItem, addOn.id),
+      optionId: addOn.id,
+    }));
+    return {
+      menuItemId: line.itemId,
+      name: line.name,
+      price: line.price,
+      quantity: line.qty,
+      variantKey: line.variantKey ?? undefined,
+      variantLabel: line.variantLabel ?? undefined,
+      selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
+      source: 'manual',
+    };
+  });
+
+  return {
+    restaurantId,
+    orderType: 'counter',
+    tableToken,
+    isTakeaway: orderType === 'takeaway',
+    items,
+    customerName: customer?.name?.trim() || undefined,
+    customerPhone: customer?.phone?.trim() || undefined,
+    paymentMethod,
+  };
+}
 
 export default function KioskApp() {
   const { restaurantId } = useParams();
@@ -32,6 +97,37 @@ export default function KioskApp() {
   const [customer, setCustomer] = useState({ name: '', phone: '' });
   const [counterTableToken, setCounterTableToken] = useState(null);
   const [counterError, setCounterError] = useState('');
+  const [openItem, setOpenItem] = useState(null);
+  const [placedOrder, setPlacedOrder] = useState(null);
+  const [orderError, setOrderError] = useState('');
+  const [selfPay, setSelfPay] = useState({ active: false, qrValue: '', paid: false });
+
+  const menu = useKioskMenu(restaurantId, counterTableToken);
+  const menuItemsById = useMemo(() => {
+    const map = {};
+    Object.values(menu.itemsByCategory || {}).forEach((items) => {
+      (items || []).forEach((item) => {
+        map[item._id] = item;
+      });
+    });
+    return map;
+  }, [menu.itemsByCategory]);
+
+  // Guards a single stage of PaymentScreen's auto-invoked onCounter/onSelfPay
+  // against firing twice (e.g. React StrictMode's double effect-mount).
+  const paymentFiredRef = useRef(false);
+  useEffect(() => {
+    if (stage === 'payment') paymentFiredRef.current = false;
+  }, [stage]);
+
+  const selfPayPollRef = useRef(null);
+  const stopSelfPayPoll = useCallback(() => {
+    if (selfPayPollRef.current) {
+      clearInterval(selfPayPollRef.current);
+      selfPayPollRef.current = null;
+    }
+  }, []);
+  useEffect(() => () => stopSelfPayPoll(), [stopSelfPayPoll]);
 
   const goTo = useCallback((nextStage) => {
     if (!STAGES.includes(nextStage)) return;
@@ -60,14 +156,119 @@ export default function KioskApp() {
     };
   }, [restaurantId]);
 
-  // Privacy wipe: clears cart/customer/orderType and returns to Attract.
-  // Wired to auto-reset + idle-timeout in Task 13.
+  // Privacy wipe: clears cart/customer/orderType/order state and returns to Attract.
   const resetToAttract = useCallback(() => {
+    stopSelfPayPoll();
     cart.clear();
     setOrderType(null);
     setCustomer({ name: '', phone: '' });
+    setOpenItem(null);
+    setPlacedOrder(null);
+    setOrderError('');
+    setSelfPay({ active: false, qrValue: '', paid: false });
     setStage('attract');
-  }, [cart]);
+  }, [cart, stopSelfPayPoll]);
+
+  const buildPayload = useCallback(
+    (paymentMethod) =>
+      buildKioskOrderPayload({
+        restaurantId,
+        tableToken: counterTableToken,
+        orderType,
+        cartItems: cart.items,
+        customer,
+        menuItemsById,
+        paymentMethod,
+      }),
+    [restaurantId, counterTableToken, orderType, cart.items, customer, menuItemsById]
+  );
+
+  const handleCounterPay = useCallback(async () => {
+    if (paymentFiredRef.current) return;
+    paymentFiredRef.current = true;
+    setOrderError('');
+    try {
+      const order = await placeOrder(buildPayload('cash'));
+      if (order?.error) throw new Error(order.error);
+      cart.clear();
+      setPlacedOrder({ tokenNumber: order.tokenNumber, total: order.total, paid: false });
+      goTo('token');
+    } catch (err) {
+      debug('KioskApp', 'place order (counter) failed', err);
+      setOrderError('Something went wrong placing your order. Please try again.');
+      paymentFiredRef.current = false;
+      goTo('cart');
+    }
+  }, [buildPayload, cart, goTo]);
+
+  const handleSelfPayConfirmed = useCallback(() => {
+    stopSelfPayPoll();
+    setSelfPay({ active: false, qrValue: '', paid: false });
+    setPlacedOrder((prev) => (prev ? { ...prev, paid: true } : prev));
+    goTo('token');
+  }, [stopSelfPayPoll, goTo]);
+
+  const handleSelfPayFallback = useCallback(() => {
+    stopSelfPayPoll();
+    setSelfPay({ active: false, qrValue: '', paid: false });
+    goTo('token');
+  }, [stopSelfPayPoll, goTo]);
+
+  const handleSelfPay = useCallback(async () => {
+    if (paymentFiredRef.current) return;
+    paymentFiredRef.current = true;
+    setOrderError('');
+    try {
+      const order = await placeOrder(buildPayload('upi'));
+      if (order?.error) throw new Error(order.error);
+      cart.clear();
+      const baseOrder = { tokenNumber: order.tokenNumber, total: order.total };
+
+      if (order.status !== 'payment_pending') {
+        // Restaurant isn't configured for online dine-in pre-pay, so there's
+        // nothing to actually collect right now — fall back to pay-at-counter
+        // rather than stall the customer on a QR that will never confirm.
+        setPlacedOrder({ ...baseOrder, paid: false });
+        goTo('token');
+        return;
+      }
+
+      let qrValue = `order:${order.orderNumber}`;
+      try {
+        const paymentConfig = await getPaymentConfig(restaurantId);
+        if (paymentConfig?.onlinePaymentsEnabled && paymentConfig?.gateway) {
+          const paymentOrder = await createPaymentOrder(restaurantId, {
+            orderId: order._id,
+            amount: Math.round((order.total || 0) * 100),
+          });
+          if (paymentOrder?.gatewayOrderId) {
+            qrValue = `${paymentConfig.gateway}:${paymentOrder.gatewayOrderId}`;
+          }
+        }
+      } catch (err) {
+        debug('KioskApp', 'self-pay gateway setup failed', err);
+      }
+
+      setPlacedOrder(baseOrder);
+      setSelfPay({ active: true, qrValue, paid: false });
+      selfPayPollRef.current = setInterval(async () => {
+        try {
+          const status = await getOrderStatus(order.orderNumber, restaurantId);
+          if (status?.status && status.status !== 'payment_pending') {
+            stopSelfPayPoll();
+            setSelfPay((prev) => ({ ...prev, paid: true }));
+          }
+        } catch (err) {
+          debug('KioskApp', 'self-pay poll failed', err);
+        }
+      }, SELF_PAY_POLL_MS);
+    } catch (err) {
+      debug('KioskApp', 'place order (self-pay) failed', err);
+      setOrderError('Something went wrong placing your order. Please try again.');
+      paymentFiredRef.current = false;
+      goTo('cart');
+    }
+  }, [buildPayload, cart, goTo, restaurantId, stopSelfPayPoll]);
 
   if (configLoading) {
     return (
@@ -109,11 +310,13 @@ export default function KioskApp() {
     );
   }
 
+  let content;
   switch (stage) {
     case 'attract':
-      return <AttractScreen restaurant={config?.restaurant} onStart={() => goTo('orderType')} />;
+      content = <AttractScreen restaurant={config?.restaurant} onStart={() => goTo('orderType')} />;
+      break;
     case 'orderType':
-      return (
+      content = (
         <div data-testid="kiosk-stage-orderType">
           <OrderTypeScreen
             orderTypes={config?.orderTypes}
@@ -124,9 +327,91 @@ export default function KioskApp() {
           />
         </div>
       );
-    // menu/cart/details/payment/token screens land in Tasks 8-10.
+      break;
+    case 'menu':
+      content = (
+        <>
+          <MenuScreen
+            categories={menu.categories}
+            itemsByCategory={menu.itemsByCategory}
+            cart={cart}
+            onCustomize={(item) => setOpenItem(item)}
+            onQuickAdd={(item) => cart.add(item, { qty: 1 })}
+            onViewCart={() => goTo('cart')}
+          />
+          {openItem && (
+            <ItemSheet
+              item={openItem}
+              onAdd={(payload) => {
+                cart.add(openItem, payload);
+                setOpenItem(null);
+              }}
+              onClose={() => setOpenItem(null)}
+            />
+          )}
+        </>
+      );
+      break;
+    case 'cart':
+      content = (
+        <CartScreen
+          cart={cart}
+          onQty={(lineId, delta) => {
+            const line = cart.items.find((l) => l.lineId === lineId);
+            if (!line) return;
+            cart.setQty(lineId, line.qty + delta);
+          }}
+          onRemove={cart.remove}
+          onAddMore={() => goTo('menu')}
+          onCheckout={() => goTo('details')}
+        />
+      );
+      break;
+    case 'details':
+      content = (
+        <DetailsScreen
+          askName={config?.askName}
+          askPhone={config?.askPhone}
+          onSubmit={({ name, phone }) => {
+            setCustomer({ name, phone });
+            goTo('payment');
+          }}
+        />
+      );
+      break;
+    case 'payment':
+      content = selfPay.active ? (
+        <SelfPayQr
+          qrValue={selfPay.qrValue}
+          amount={cart.total || placedOrder?.total || 0}
+          timeoutSeconds={SELF_PAY_TIMEOUT_SECONDS}
+          isPaid={selfPay.paid}
+          onPaid={handleSelfPayConfirmed}
+          onFallback={handleSelfPayFallback}
+        />
+      ) : (
+        <PaymentScreen
+          paymentMode={config?.paymentMode}
+          total={cart.total}
+          onCounter={handleCounterPay}
+          onSelfPay={handleSelfPay}
+        />
+      );
+      break;
+    case 'token':
+      content = (
+        <TokenScreen
+          token={placedOrder?.tokenNumber}
+          paid={Boolean(placedOrder?.paid)}
+          amount={placedOrder?.total}
+          autoResetSeconds={config?.autoResetSeconds}
+          onReset={resetToAttract}
+          onOrderMore={() => goTo('menu')}
+        />
+      );
+      break;
     default:
-      return (
+      content = (
         <div
           data-testid={`kiosk-stage-${stage}`}
           className="flex min-h-screen flex-col items-center justify-center bg-gray-50 px-6"
@@ -135,4 +420,27 @@ export default function KioskApp() {
         </div>
       );
   }
+
+  return (
+    <>
+      {orderError && (
+        <div
+          data-testid="kiosk-order-error"
+          role="alert"
+          className="fixed inset-x-4 top-4 z-40 flex items-center justify-between gap-3 rounded-xl bg-danger-600 px-4 py-3 text-sm font-semibold text-white shadow-widget"
+        >
+          <span>{orderError}</span>
+          <button
+            type="button"
+            onClick={() => setOrderError('')}
+            aria-label="Dismiss"
+            className="shrink-0"
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      )}
+      {content}
+    </>
+  );
 }
