@@ -39,6 +39,9 @@ import { QRCodeSVG } from 'qrcode.react';
 import axios from '../../../api/axiosInstance.js';
 import { evaluateOffers } from './offerEligibility.js';
 import { isValidPhone } from '../../../utils/phone.js';
+import { useRestaurant } from '../../../context/RestaurantContext.jsx';
+import { dispatchPrint } from '../../../services/printDispatcher.js';
+import { printOrderReceiptViaBrowser } from '../../../services/browserPrinter.js';
 
 // ─── Inline SVG Icons (no emoji) ─────────────────────────────────────────────
 
@@ -216,9 +219,11 @@ export default function SettleSheet({
   offerId: initialOfferId = null,
 }) {
   const isSession = mode === 'session';
+  const restaurant = useRestaurant();
 
   // Live bill — refreshed after discount/charge apply (session only)
   const [bill, setBill] = useState(isSession ? initialBill : null);
+  const [printing, setPrinting] = useState(false);
   const [picker, setPicker] = useState(null); // 'discount' | 'charge' | null
   const [payMode, setPayMode] = useState('cash'); // 'cash' | 'upi' | 'card' | 'split'
   const [splitRows, setSplitRows] = useState([
@@ -529,6 +534,48 @@ export default function SettleSheet({
       setError(e?.response?.data?.error || 'Failed to settle bill');
     } finally {
       setSettling(false);
+    }
+  }
+
+  // Print the bill WITHOUT settling/collecting payment — mainly for delivery/takeaway,
+  // where the customer or rider gets the bill before paying. Session mode prints the live
+  // invoice via the configured printer; cart/order mode (no server order yet) prints a
+  // draft from the current cart client-side (browser print — works on any printer).
+  async function handlePrintBill() {
+    if (printing) return;
+    setPrinting(true);
+    setError('');
+    try {
+      if (isSession) {
+        if (!bill) throw new Error('No bill to print yet.');
+        await dispatchPrint({ restaurant, bill, type: 'invoice', source: 'bill-print' });
+      } else {
+        const items = (lineItems || []).map((li) => ({
+          name: li.name,
+          quantity: li.quantity,
+          price: li.price,
+          variantLabel: li.variantLabel,
+          selectedModifiers: li.selectedModifiers,
+          instructions: li.instructions,
+        }));
+        if (!items.length) throw new Error('Add items to the order first.');
+        const draft = {
+          orderNumber: '',
+          items,
+          subtotal: Number(propTotal) || 0,
+          total: Number(propTotal) || 0,
+          customerName: orderCust?.name || undefined,
+          customerPhone: effectivePhone || undefined,
+          isTakeaway: true,
+          orderType: 'counter',
+          createdAt: new Date().toISOString(),
+        };
+        printOrderReceiptViaBrowser(draft, restaurant, 'bill');
+      }
+    } catch (e) {
+      setError(e?.response?.data?.error || e?.message || 'Could not print the bill.');
+    } finally {
+      setPrinting(false);
     }
   }
 
@@ -1163,8 +1210,19 @@ export default function SettleSheet({
 
         </div>{/* end scrollable body */}
 
-        {/* ── Sticky footer: row 1 Settle + Settle & print · row 2 Settle & e-bill ── */}
+        {/* ── Sticky footer: print (no payment) · Settle + Settle & print · Settle & e-bill ── */}
         <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white flex flex-col gap-2">
+          {/* Print the bill without collecting payment — for delivery/takeaway handoff. */}
+          <button
+            onClick={handlePrintBill}
+            disabled={printing || !canSettle}
+            aria-label="Print bill without settling"
+            className="w-full flex items-center justify-center gap-2 bg-white border border-gray-300 text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-2.5 text-sm font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+            style={{ minHeight: 44 }}
+          >
+            <PrintIcon className="w-4 h-4" />
+            {printing ? 'Printing…' : 'Print bill (no payment)'}
+          </button>
           <div className="flex gap-2">
             <button
               onClick={() => handleSettle(false)}

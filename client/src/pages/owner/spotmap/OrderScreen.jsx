@@ -1134,6 +1134,11 @@ export default function OrderScreen({
                     const comboItems = isCombo && Array.isArray(offerDef?.comboItems)
                       ? offerDef.comboItems
                       : [];
+                    // Which combo items actually resolve to a live menu item. An offer that
+                    // points at deleted/renamed items must NOT silently apply with nothing.
+                    const resolveItem = (ci) => (menu || []).find((mi) => String(mi._id) === String(ci.itemId));
+                    const missingCount = comboItems.filter((ci) => !resolveItem(ci)).length;
+                    const allMissing = isCombo && comboItems.length > 0 && missingCount === comboItems.length;
 
                     // Saving to display: use discountPreview when eligible (cart already has items),
                     // else compute from menu prices vs comboPrice (always visible on the card).
@@ -1172,17 +1177,16 @@ export default function OrderScreen({
                         {isCombo && comboItems.length > 0 && (
                           <div className="px-4 py-2 flex flex-wrap gap-1.5 border-b border-slate-100">
                             {comboItems.map((ci, idx) => {
-                              const m = (menu || []).find(
-                                (mi) => String(mi._id) === String(ci.itemId)
-                              );
+                              const m = resolveItem(ci);
                               const chipLabel = m?.name || ci.name || `Item ${idx + 1}`;
                               return (
                                 <span
                                   key={idx}
-                                  className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 text-[11px] font-bold rounded-full px-2.5 py-1 leading-none"
+                                  className={`inline-flex items-center gap-1 text-[11px] font-bold rounded-full px-2.5 py-1 leading-none ${m ? 'bg-slate-100 text-slate-700' : 'bg-red-50 text-red-600 line-through'}`}
+                                  title={m ? undefined : 'This item is no longer on the menu'}
                                 >
                                   {ci.qty > 1 && (
-                                    <span className="text-slate-500 font-black">
+                                    <span className={m ? 'text-slate-500 font-black' : 'text-red-400 font-black'}>
                                       {ci.qty}×
                                     </span>
                                   )}
@@ -1212,29 +1216,37 @@ export default function OrderScreen({
                           </div>
                           <button
                             aria-label={`Add ${row.label}`}
+                            disabled={allMissing}
                             onClick={() => {
                               if (isCombo) {
-                                // Reuse the existing combo-apply path: add each item × qty, then select
+                                let added = 0;
                                 comboItems.forEach((ci) => {
-                                  const item = (menu || []).find(
-                                    (m) => String(m._id) === String(ci.itemId)
-                                  );
+                                  const item = resolveItem(ci);
                                   if (item) {
                                     const qty = ci.qty || 1;
                                     for (let i = 0; i < qty; i++) add(item);
+                                    added += 1;
                                   }
                                 });
+                                // All items gone → don't apply a discount to an empty cart.
+                                if (added === 0) {
+                                  alert("This offer's items are no longer on the menu. Please fix the offer in Offers settings before using it.");
+                                  return;
+                                }
+                                if (added < comboItems.length) {
+                                  alert(`Heads up: ${comboItems.length - added} item(s) in this offer are no longer on the menu and were skipped — please fix the offer.`);
+                                }
                               }
                               // Select the offer (offer hint appears in the cart)
                               setSelectedOfferId(row.offerId);
                               // Return to the item grid so the user sees the cart updating
                               setView('items');
                             }}
-                            className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white text-[13px] font-black rounded-xl px-4 py-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60"
+                            className={`flex items-center gap-1.5 text-white text-[13px] font-black rounded-xl px-4 py-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60 ${allMissing ? 'bg-slate-300 cursor-not-allowed' : 'bg-orange-500 hover:bg-orange-600 active:bg-orange-700'}`}
                             style={{ minHeight: 40 }}
                           >
                             <PlusIcon className="w-3.5 h-3.5" />
-                            {isCombo ? 'Add' : 'Select'}
+                            {allMissing ? 'Unavailable' : isCombo ? 'Add' : 'Select'}
                           </button>
                         </div>
                       </div>
