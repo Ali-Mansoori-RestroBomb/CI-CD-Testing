@@ -49,10 +49,14 @@ function getPwaBase() {
   ).replace(/\/$/, '');
 }
 
+// Self-pay QR generation is a placeholder (`SelfPayQr` renders a non-scannable
+// box — real transaction-UPI-QR generation is an unbuilt backend follow-up),
+// so owners cannot select 'self'/'both' yet. The server enum still allows
+// them (for when the follow-up ships) — this is a UI-only gate.
 const PAYMENT_MODES = [
-  ['counter', 'Counter'],
-  ['self', 'Self'],
-  ['both', 'Both'],
+  ['counter', 'Counter', false],
+  ['self', 'Self', true],
+  ['both', 'Both', true],
 ];
 
 export default function KioskSettingsSection({ restaurant, notify }) {
@@ -145,24 +149,30 @@ export default function KioskSettingsSection({ restaurant, notify }) {
           role="group"
           aria-label="Kiosk payment mode"
         >
-          {PAYMENT_MODES.map(([value, label], idx) => (
+          {PAYMENT_MODES.map(([value, label, comingSoon], idx) => (
             <button
               key={value}
               type="button"
               aria-label={`Payment mode ${label}`}
               aria-pressed={kiosk.paymentMode === value}
-              disabled={saving}
+              disabled={saving || comingSoon}
               onClick={() => persist({ paymentMode: value })}
-              className={`px-3 py-2 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-500 ${
+              className={`px-3 py-2 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-500 disabled:cursor-not-allowed ${
                 kiosk.paymentMode === value
-                  ? 'bg-orange-500 text-white'
-                  : 'text-slate-600 hover:bg-orange-50 hover:text-orange-700'
+                  ? 'bg-orange-500 text-white disabled:opacity-70'
+                  : comingSoon
+                    ? 'text-slate-400'
+                    : 'text-slate-600 hover:bg-orange-50 hover:text-orange-700'
               }${idx > 0 ? ' border-l border-slate-300' : ''}`}
             >
               {label}
+              {comingSoon && <span className="ml-1 text-[10px] uppercase tracking-wide">(coming soon)</span>}
             </button>
           ))}
         </div>
+        <p className="mt-2 text-xs text-slate-500">
+          Self-pay at the kiosk is coming soon — orders are placed and paid at the counter for now.
+        </p>
       </div>
 
       {/* Order types */}

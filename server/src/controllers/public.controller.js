@@ -2924,7 +2924,7 @@ export async function validateOffer(req, res, next) {
 export async function getKioskConfig(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const restaurant = await Restaurant.findById(restaurantId).select('plan settings.kiosk').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
 
     const kiosk = restaurant.settings?.kiosk;
@@ -2942,6 +2942,9 @@ export async function getKioskConfig(req, res, next) {
       askName: kiosk.askName ?? true,
       askPhone: kiosk.askPhone ?? true,
       autoResetSeconds: kiosk.autoResetSeconds ?? 15,
+      // AttractScreen shows this in place of the generic "Welcome" — nested
+      // to match the `restaurant` shape KioskApp already passes through.
+      restaurant: { name: restaurant.name },
     });
   } catch (err) {
     next(err);

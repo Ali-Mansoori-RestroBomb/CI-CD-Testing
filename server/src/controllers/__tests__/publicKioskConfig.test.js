@@ -61,6 +61,7 @@ test('returns kiosk config (no pin) when kiosk enabled + kioskMode plan feature 
     askName: true,
     askPhone: false,
     autoResetSeconds: 30,
+    restaurant: { name: 'Test Kiosk Cafe' },
   });
   expect(res.body.exitPinHash).toBeUndefined();
   expect(JSON.stringify(res.body)).not.toContain('some-bcrypt-hash');

@@ -2,14 +2,20 @@
  * ItemSheet — slide-up customization sheet for a single menu item.
  *
  * SIZE: required single-select from `item.priceVariants`, pre-selected to the
- * variant flagged `popular` (falls back to the first variant). ADD-ONS:
- * optional toggles flattened from `item.modifierGroups[].options`, each
- * showing its own `+priceAdjust`. Quantity stepper (min 1). The Add button
- * always shows the live line total — (selected variant price, or item.price
- * if there are no variants) + sum of selected add-on adjustments, x qty —
- * and calls `onAdd({ variantKey, variantLabel, addOns, qty })` on tap, where
- * `addOns` is the array of selected `{ id, label, priceAdjust }` option
- * objects. The parent is responsible for closing the sheet after onAdd.
+ * first variant. ADD-ONS: flattened from `item.modifierGroups[].options`,
+ * each showing its own `+priceAdjust`, but SELECTION follows each group's
+ * schema (`required`/`min`/`max`, defaults false/0/1 — mirrors the dine-in
+ * `ItemDetailSheet`): a group with `max <= 1` is single-select (picking a new
+ * option replaces the prior one in that group); `max > 1` allows up to `max`
+ * simultaneous picks (further picks beyond the cap are ignored). A `required`
+ * (or `min >= 1`) group blocks the Add button until satisfied. Quantity
+ * stepper (min 1). The Add button always shows the live line total —
+ * (selected variant price, or item.price if there are no variants) + sum of
+ * selected add-on adjustments, x qty — and calls
+ * `onAdd({ variantKey, variantLabel, addOns, qty })` on tap, where `addOns`
+ * is the flattened array of selected `{ id, label, priceAdjust }` option
+ * objects across all groups. The parent is responsible for closing the sheet
+ * after onAdd.
  */
 import { useMemo, useState } from 'react';
 
@@ -39,7 +45,19 @@ function PlusIcon() {
 
 function pickDefaultVariant(variants) {
   if (!variants?.length) return null;
-  return variants.find((v) => v.popular) || variants[0];
+  return variants[0];
+}
+
+/**
+ * Whether `group` (schema defaults: required=false, min=0, max=1) currently
+ * has a valid selection — used to gate the Add button for required groups.
+ */
+function groupSatisfied(group, selectedIds) {
+  const min = group.required ? Math.max(group.min ?? 1, 1) : group.min ?? 0;
+  if (min <= 0) return true;
+  const options = group.options || [];
+  const selectedCount = options.filter((opt) => selectedIds.includes(opt.id)).length;
+  return selectedCount >= min;
 }
 
 export default function ItemSheet({ item, onAdd, onClose }) {
@@ -62,13 +80,36 @@ export default function ItemSheet({ item, onAdd, onClose }) {
   const addOnsTotal = selectedAddOns.reduce((sum, opt) => sum + (opt.priceAdjust || 0), 0);
   const lineTotal = (basePrice + addOnsTotal) * qty;
 
-  const toggleAddOn = (id) => {
-    setSelectedAddOnIds((prev) =>
-      prev.includes(id) ? prev.filter((existing) => existing !== id) : [...prev, id]
-    );
+  // A group not yet satisfied (required, with too few selections) blocks Add.
+  const unsatisfiedGroup = modifierGroups.find((group) => !groupSatisfied(group, selectedAddOnIds));
+
+  const toggleAddOn = (group, id) => {
+    const max = group.max ?? 1;
+    const groupOptionIds = (group.options || []).map((opt) => opt.id);
+    setSelectedAddOnIds((prev) => {
+      const inGroup = prev.filter((existing) => groupOptionIds.includes(existing));
+      const outsideGroup = prev.filter((existing) => !groupOptionIds.includes(existing));
+      const isSelected = inGroup.includes(id);
+
+      if (max <= 1) {
+        // Single-select: picking a new option replaces whatever else was
+        // chosen in this group (radio behavior).
+        return [...outsideGroup, ...(isSelected ? [] : [id])];
+      }
+
+      if (isSelected) {
+        return [...outsideGroup, ...inGroup.filter((existing) => existing !== id)];
+      }
+      if (inGroup.length >= max) {
+        // Already at the cap — ignore further picks rather than bump one out.
+        return prev;
+      }
+      return [...outsideGroup, ...inGroup, id];
+    });
   };
 
   const handleAdd = () => {
+    if (unsatisfiedGroup) return;
     onAdd({
       variantKey: selectedVariant?.key ?? null,
       variantLabel: selectedVariant?.label ?? null,
@@ -130,10 +171,17 @@ export default function ItemSheet({ item, onAdd, onClose }) {
           </div>
         )}
 
-        {modifierGroups.map((group) => (
+        {modifierGroups.map((group) => {
+          const max = group.max ?? 1;
+          const groupLabel = group.required
+            ? 'required'
+            : max > 1
+              ? `optional · up to ${max}`
+              : 'optional';
+          return (
           <div key={group.id} className="mt-4">
             <p className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-400">
-              {group.name} · optional
+              {group.name} · {groupLabel}
             </p>
             <div className="flex flex-col gap-2">
               {(group.options || []).map((option) => {
@@ -144,7 +192,7 @@ export default function ItemSheet({ item, onAdd, onClose }) {
                     type="button"
                     data-testid={`kiosk-addon-${option.id}`}
                     aria-pressed={selected}
-                    onClick={() => toggleAddOn(option.id)}
+                    onClick={() => toggleAddOn(group, option.id)}
                     className={`flex min-h-[52px] items-center justify-between rounded-xl border-2 px-4 py-3 text-left text-base font-semibold transition-colors ${
                       selected
                         ? 'border-primary-600 bg-primary-50 text-primary-700'
@@ -170,7 +218,8 @@ export default function ItemSheet({ item, onAdd, onClose }) {
               })}
             </div>
           </div>
-        ))}
+          );
+        })}
 
         <div className="mt-5">
           <p className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-400">Quantity</p>
@@ -199,11 +248,18 @@ export default function ItemSheet({ item, onAdd, onClose }) {
           </div>
         </div>
 
+        {unsatisfiedGroup && (
+          <p data-testid="kiosk-item-sheet-required-hint" className="mt-4 text-sm font-semibold text-danger-600">
+            Please choose {unsatisfiedGroup.name} to continue
+          </p>
+        )}
+
         <button
           type="button"
           data-testid="kiosk-item-sheet-add"
           onClick={handleAdd}
-          className="mt-6 min-h-[52px] w-full rounded-2xl bg-primary-600 text-lg font-extrabold text-white shadow-widget active:scale-95"
+          disabled={Boolean(unsatisfiedGroup)}
+          className="mt-6 min-h-[52px] w-full rounded-2xl bg-primary-600 text-lg font-extrabold text-white shadow-widget transition-opacity active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
         >
           Add · ₹{lineTotal}
         </button>

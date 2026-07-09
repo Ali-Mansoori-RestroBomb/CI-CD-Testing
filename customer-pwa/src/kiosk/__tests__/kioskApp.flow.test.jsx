@@ -15,6 +15,7 @@ const kioskConfig = {
   askName: true,
   askPhone: true,
   autoResetSeconds: 15,
+  restaurant: { name: 'Crunchiz 101' },
 };
 
 vi.mock('../useKioskConfig.js', () => ({
@@ -57,6 +58,7 @@ describe('KioskApp', () => {
 
     const attract = await screen.findByTestId('kiosk-attract');
     expect(attract).toBeInTheDocument();
+    expect(attract).toHaveTextContent('Crunchiz 101');
     expect(screen.queryByTestId('kiosk-stage-orderType')).toBeNull();
 
     fireEvent.click(attract);

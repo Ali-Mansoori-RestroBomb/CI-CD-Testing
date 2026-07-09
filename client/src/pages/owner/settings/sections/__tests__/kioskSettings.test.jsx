@@ -44,17 +44,52 @@ describe('KioskSettingsSection', () => {
     expect(selfBtn).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('changing paymentMode and saving calls updateKioskSettings with the new paymentMode', async () => {
-    updateKioskSettings.mockResolvedValue({ kiosk: { ...baseKiosk, paymentMode: 'both' } });
+  it('disables Self and Both (real self-pay QR generation is not built yet) while keeping Counter selectable', async () => {
+    render(<KioskSettingsSection restaurant={restaurant} notify={vi.fn()} />);
+
+    const counterBtn = await screen.findByRole('button', { name: /payment mode counter/i });
+    const selfBtn = screen.getByRole('button', { name: /payment mode self/i });
+    const bothBtn = screen.getByRole('button', { name: /payment mode both/i });
+
+    expect(counterBtn).toBeEnabled();
+    expect(selfBtn).toBeDisabled();
+    expect(bothBtn).toBeDisabled();
+    expect(screen.getAllByText(/coming soon/i).length).toBeGreaterThan(0);
+  });
+
+  it('clicking a disabled Self/Both option never calls updateKioskSettings', async () => {
     const user = userEvent.setup();
     render(<KioskSettingsSection restaurant={restaurant} notify={vi.fn()} />);
 
-    const bothBtn = await screen.findByRole('button', { name: /payment mode both/i });
-    await user.click(bothBtn);
+    const selfBtn = await screen.findByRole('button', { name: /payment mode self/i });
+    await user.click(selfBtn);
+
+    expect(updateKioskSettings).not.toHaveBeenCalled();
+  });
+
+  it('clicking Counter still persists the change', async () => {
+    updateKioskSettings.mockResolvedValue({ kiosk: { ...baseKiosk, paymentMode: 'counter' } });
+    const user = userEvent.setup();
+    getKioskSettings.mockResolvedValue({ kiosk: { ...baseKiosk, paymentMode: 'self' } });
+    render(<KioskSettingsSection restaurant={restaurant} notify={vi.fn()} />);
+
+    const counterBtn = await screen.findByRole('button', { name: /payment mode counter/i });
+    await user.click(counterBtn);
 
     await waitFor(() =>
-      expect(updateKioskSettings).toHaveBeenCalledWith('r1', expect.objectContaining({ paymentMode: 'both' })),
+      expect(updateKioskSettings).toHaveBeenCalledWith('r1', expect.objectContaining({ paymentMode: 'counter' })),
     );
+  });
+
+  it('when the saved value is already self, the Self button still shows as selected but stays disabled', async () => {
+    getKioskSettings.mockResolvedValue({ kiosk: { ...baseKiosk, paymentMode: 'self' } });
+    render(<KioskSettingsSection restaurant={restaurant} notify={vi.fn()} />);
+
+    const selfBtn = await screen.findByRole('button', { name: /payment mode self/i });
+    expect(selfBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(selfBtn).toBeDisabled();
+    const counterBtn = screen.getByRole('button', { name: /payment mode counter/i });
+    expect(counterBtn).toBeEnabled();
   });
 
   it('entering a 4-digit PIN and saving sends exitPin in the PATCH body', async () => {
