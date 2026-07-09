@@ -1,0 +1,72 @@
+/**
+ * useKioskMenu — fetches + groups the public menu for the kiosk flow.
+ *
+ * Reuses the same public menu endpoint the QR-scan flow already calls
+ * (`getPublicMenu` in ../api.js -> GET /public/restaurants/:restaurantId/menu).
+ * Groups items by `category` (preserving first-seen order) and drops any
+ * item explicitly marked unavailable (`isAvailable === false`).
+ *
+ * Does NOT re-implement zone pricing — kiosk shows base/variant prices as
+ * returned by the menu endpoint, resolved via the counter token context.
+ */
+import { useEffect, useState } from 'react';
+import { getPublicMenu } from '../api.js';
+
+function groupByCategory(items) {
+  const categories = [];
+  const itemsByCategory = {};
+  for (const item of items || []) {
+    if (item.isAvailable === false) continue;
+    const category = item.category || 'Other';
+    if (!itemsByCategory[category]) {
+      itemsByCategory[category] = [];
+      categories.push(category);
+    }
+    itemsByCategory[category].push(item);
+  }
+  return { categories, itemsByCategory };
+}
+
+export function useKioskMenu(restaurantId, tableToken) {
+  const [categories, setCategories] = useState([]);
+  const [itemsByCategory, setItemsByCategory] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (!restaurantId) {
+      setCategories([]);
+      setItemsByCategory({});
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    getPublicMenu(restaurantId)
+      .then((data) => {
+        if (cancelled) return;
+        const grouped = groupByCategory(data?.items);
+        setCategories(grouped.categories);
+        setItemsByCategory(grouped.itemsByCategory);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err);
+        setCategories([]);
+        setItemsByCategory({});
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // tableToken isn't used in the fetch itself (kiosk pricing comes from the
+    // counter token context, not zone resolution here) but is accepted per
+    // the hook's interface for future use / call-site symmetry.
+  }, [restaurantId, tableToken]);
+
+  return { categories, itemsByCategory, loading, error };
+}
