@@ -24,6 +24,7 @@ import { useParams } from 'react-router-dom';
 import { api, createPaymentOrder, getOrderStatus, getPaymentConfig, placeOrder } from '../api.js';
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
+import { useIdleReset } from './useIdleReset.js';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
@@ -42,6 +43,7 @@ const STAGES = ['attract', 'orderType', 'menu', 'cart', 'details', 'payment', 't
 const SELF_PAY_TIMEOUT_SECONDS = 180;
 const SELF_PAY_POLL_MS = 3000;
 const EXIT_LONG_PRESS_MS = 3000;
+const IDLE_RESET_MS = 60000;
 
 function CloseIcon() {
   return (
@@ -202,6 +204,16 @@ export default function KioskApp() {
     setSelfPay({ active: false, qrValue: '', paid: false });
     setStage('attract');
   }, [cart, stopSelfPayPoll]);
+
+  // Idle watchdog: any stage other than Attract is a mid-flow, potentially
+  // customer-identifying state (cart contents, name/phone, payment). After
+  // IDLE_RESET_MS with no touch/key activity, wipe it and return to Attract
+  // for the next customer — Attract itself has nothing to reset from.
+  useIdleReset({
+    enabled: stage !== 'attract',
+    timeoutMs: IDLE_RESET_MS,
+    onIdle: resetToAttract,
+  });
 
   const buildPayload = useCallback(
     (paymentMethod) =>
