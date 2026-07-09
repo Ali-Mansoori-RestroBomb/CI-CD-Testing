@@ -219,6 +219,18 @@ const RestaurantSchema = new Schema(
         prepBufferMinutes: { type: Number, default: 5, min: 0, max: 120 },
       },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
+      kiosk: {
+        enabled: { type: Boolean, default: false },
+        paymentMode: { type: String, enum: ['counter', 'self', 'both'], default: 'counter' },
+        orderTypes: {
+          dineIn: { type: Boolean, default: true },
+          takeaway: { type: Boolean, default: true },
+        },
+        askName: { type: Boolean, default: true },
+        askPhone: { type: Boolean, default: true },
+        autoResetSeconds: { type: Number, default: 15, min: 5, max: 120 },
+        exitPinHash: { type: String, default: null },
+      },
       // Cash-register (drawer) open/close push reminders. On by default for outlets
       // using the register (shiftReports feature). Owner-toggleable.
       cashRegister: {
