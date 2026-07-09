@@ -2912,3 +2912,38 @@ export async function validateOffer(req, res, next) {
     return next(err);
   }
 }
+
+/**
+ * Public kiosk-config endpoint — the unauthenticated tablet reads this on boot to
+ * know how to behave (payment mode, which order types to offer, whether to ask
+ * for name/phone, idle-reset timeout). Never include `exitPinHash` or any pin
+ * material — the exit-pin flow is verified via the authenticated owner route
+ * (kiosk.controller.js verifyExitPin), not by the kiosk tablet itself.
+ * GET /public/restaurants/:restaurantId/kiosk-config
+ */
+export async function getKioskConfig(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId).select('plan settings.kiosk').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    const kiosk = restaurant.settings?.kiosk;
+    if (!kiosk?.enabled || !hasPlanFeature(restaurant, 'kioskMode')) {
+      return res.json({ enabled: false });
+    }
+
+    res.json({
+      enabled: true,
+      paymentMode: kiosk.paymentMode ?? 'counter',
+      orderTypes: {
+        dineIn: kiosk.orderTypes?.dineIn ?? true,
+        takeaway: kiosk.orderTypes?.takeaway ?? true,
+      },
+      askName: kiosk.askName ?? true,
+      askPhone: kiosk.askPhone ?? true,
+      autoResetSeconds: kiosk.autoResetSeconds ?? 15,
+    });
+  } catch (err) {
+    next(err);
+  }
+}

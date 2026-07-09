@@ -45,6 +45,7 @@ router.post('/complaints', publicController.submitComplaint);
 router.post('/leads', publicController.submitLead);
 router.post('/upload-photo', uploadController.uploadPhoto);
 router.get('/restaurants/:restaurantId/resolve-counter', publicController.resolveCounter);
+router.get('/restaurants/:restaurantId/kiosk-config', publicController.getKioskConfig);
 router.post('/restaurants/:restaurantId/tree-analytics', submitTreeAnalytics);
 router.get('/orders/:orderId/queue-position', publicController.getQueuePosition);
 router.get('/restaurants/:restaurantId/ordering-flow', publicController.getOrderingFlow);
