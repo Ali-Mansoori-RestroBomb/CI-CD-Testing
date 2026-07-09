@@ -172,3 +172,46 @@ test('verify-pin returns ok:false when no pin has been set', async () => {
   expect(res.status).toBe(200);
   expect(res.body.ok).toBe(false);
 });
+
+// ─── Schema-default hydration (Finding 1) ──────────────────────────────────
+
+test('GET hydrates full schema defaults for a restaurant with no stored settings.kiosk', async () => {
+  const rid = await seedRestaurant();
+  // Simulate a restaurant that predates Task 1: strip the kiosk subdoc entirely
+  // from storage so nothing is persisted for it.
+  await Restaurant.collection.updateOne(
+    { _id: new mongoose.Types.ObjectId(rid) },
+    { $unset: { 'settings.kiosk': '' } }
+  );
+  const stored = await Restaurant.collection.findOne({ _id: new mongoose.Types.ObjectId(rid) });
+  expect(stored.settings?.kiosk).toBeUndefined();
+
+  const app = makeApp();
+  const res = await request(app)
+    .get(`/api/v1/restaurants/${rid}/kiosk-settings`)
+    .set('x-test-rid', rid);
+  expect(res.status).toBe(200);
+  expect(res.body.kiosk.enabled).toBe(false);
+  expect(res.body.kiosk.paymentMode).toBe('counter');
+  expect(res.body.kiosk.orderTypes.dineIn).toBe(true);
+  expect(res.body.kiosk.orderTypes.takeaway).toBe(true);
+  expect(res.body.kiosk.askName).toBe(true);
+  expect(res.body.kiosk.askPhone).toBe(true);
+  expect(res.body.kiosk.autoResetSeconds).toBe(15);
+  expect(res.body.kiosk.hasExitPin).toBe(false);
+  expect(res.body.kiosk.exitPinHash).toBeUndefined();
+});
+
+// ─── Tenant isolation (Finding 2) ──────────────────────────────────────────
+
+test('returns 403 when URL :rid differs from the caller restaurantId', async () => {
+  const rid = await seedRestaurant();
+  const otherRid = new mongoose.Types.ObjectId().toString();
+  const app = makeApp();
+  // x-test-rid pins req.user.restaurantId to `rid`, but the URL targets otherRid.
+  const res = await request(app)
+    .get(`/api/v1/restaurants/${otherRid}/kiosk-settings`)
+    .set('x-test-rid', rid);
+  expect(res.status).toBe(403);
+  expect(res.body.error).toBe('Forbidden');
+});
