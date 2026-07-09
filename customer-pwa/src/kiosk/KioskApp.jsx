@@ -64,8 +64,9 @@ function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems
       optionId: addOn.id,
     }));
     return {
+      // `name` is intentionally omitted — the server derives it from the menu
+      // item for lines carrying `menuItemId` (matches the existing counter caller).
       menuItemId: line.itemId,
-      name: line.name,
       price: line.price,
       quantity: line.qty,
       variantKey: line.variantKey ?? undefined,
@@ -113,12 +114,12 @@ export default function KioskApp() {
     return map;
   }, [menu.itemsByCategory]);
 
-  // Guards a single stage of PaymentScreen's auto-invoked onCounter/onSelfPay
-  // against firing twice (e.g. React StrictMode's double effect-mount).
+  // Guards PaymentScreen's auto-invoked onCounter/onSelfPay against firing
+  // twice (e.g. React StrictMode's double effect-mount). Reset synchronously
+  // when we navigate INTO payment (in the details submit handler / error
+  // fallbacks) — NOT in a stage effect, which would run after PaymentScreen's
+  // own child effect and re-open the guard, defeating it.
   const paymentFiredRef = useRef(false);
-  useEffect(() => {
-    if (stage === 'payment') paymentFiredRef.current = false;
-  }, [stage]);
 
   const selfPayPollRef = useRef(null);
   const stopSelfPayPoll = useCallback(() => {
@@ -219,15 +220,31 @@ export default function KioskApp() {
     paymentFiredRef.current = true;
     setOrderError('');
     try {
-      const order = await placeOrder(buildPayload('upi'));
+      // The server only routes an order into `payment_pending` (the state our
+      // gateway-order/poll branch needs) when `paymentMethod` is the store's
+      // REAL gateway string (e.g. 'razorpay'); anything unknown — including a
+      // literal 'upi' — is coerced to 'cash'. So resolve the gateway first.
+      let paymentConfig = null;
+      try {
+        paymentConfig = await getPaymentConfig(restaurantId);
+      } catch (err) {
+        debug('KioskApp', 'self-pay payment-config fetch failed', err);
+      }
+      const gateway =
+        paymentConfig?.onlinePaymentsEnabled && paymentConfig?.gateway
+          ? paymentConfig.gateway
+          : null;
+
+      const order = await placeOrder(buildPayload(gateway || 'cash'));
       if (order?.error) throw new Error(order.error);
       cart.clear();
       const baseOrder = { tokenNumber: order.tokenNumber, total: order.total };
 
-      if (order.status !== 'payment_pending') {
-        // Restaurant isn't configured for online dine-in pre-pay, so there's
-        // nothing to actually collect right now — fall back to pay-at-counter
-        // rather than stall the customer on a QR that will never confirm.
+      if (!gateway || order.status !== 'payment_pending') {
+        // No online gateway configured (or the store doesn't pre-pay dine-in),
+        // so there's nothing to actually collect right now — fall back to
+        // pay-at-counter rather than stall the customer on a QR that will
+        // never confirm.
         setPlacedOrder({ ...baseOrder, paid: false });
         goTo('token');
         return;
@@ -235,18 +252,15 @@ export default function KioskApp() {
 
       let qrValue = `order:${order.orderNumber}`;
       try {
-        const paymentConfig = await getPaymentConfig(restaurantId);
-        if (paymentConfig?.onlinePaymentsEnabled && paymentConfig?.gateway) {
-          const paymentOrder = await createPaymentOrder(restaurantId, {
-            orderId: order._id,
-            amount: Math.round((order.total || 0) * 100),
-          });
-          if (paymentOrder?.gatewayOrderId) {
-            qrValue = `${paymentConfig.gateway}:${paymentOrder.gatewayOrderId}`;
-          }
+        const paymentOrder = await createPaymentOrder(restaurantId, {
+          orderId: order._id,
+          amount: Math.round((order.total || 0) * 100),
+        });
+        if (paymentOrder?.gatewayOrderId) {
+          qrValue = `${gateway}:${paymentOrder.gatewayOrderId}`;
         }
       } catch (err) {
-        debug('KioskApp', 'self-pay gateway setup failed', err);
+        debug('KioskApp', 'self-pay gateway order failed', err);
       }
 
       setPlacedOrder(baseOrder);
@@ -374,6 +388,7 @@ export default function KioskApp() {
           askPhone={config?.askPhone}
           onSubmit={({ name, phone }) => {
             setCustomer({ name, phone });
+            paymentFiredRef.current = false;
             goTo('payment');
           }}
         />

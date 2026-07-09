@@ -10,6 +10,7 @@
  * - on success the app advances to the token stage showing the returned
  *   token number, unpaid (pay-at-counter).
  */
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
@@ -73,18 +74,19 @@ vi.mock('../../api.js', () => ({
 
 import KioskApp from '../KioskApp.jsx';
 
-function renderKioskApp() {
-  return render(
+function renderKioskApp({ strict = false } = {}) {
+  const tree = (
     <MemoryRouter initialEntries={['/r/RID/kiosk']}>
       <Routes>
         <Route path="/r/:restaurantId/kiosk" element={<KioskApp />} />
       </Routes>
     </MemoryRouter>
   );
+  return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
 
-async function driveToCheckout() {
-  renderKioskApp();
+async function driveToCheckout({ strict = false } = {}) {
+  renderKioskApp({ strict });
 
   fireEvent.click(await screen.findByTestId('kiosk-attract'));
   fireEvent.click(await screen.findByTestId('order-type-dine-in'));
@@ -155,7 +157,7 @@ describe('KioskApp — order placement (counter mode)', () => {
     expect(createPaymentOrderMock).not.toHaveBeenCalled();
   });
 
-  it('does not double-place the order under a StrictMode-style double effect fire', async () => {
+  it('places the order exactly once under React StrictMode (paymentFiredRef guards the double effect-mount)', async () => {
     placeOrderMock.mockResolvedValue({
       _id: 'order-2',
       orderNumber: 'ORD-0008',
@@ -164,11 +166,17 @@ describe('KioskApp — order placement (counter mode)', () => {
       status: 'received',
     });
 
-    await driveToCheckout();
+    // StrictMode double-invokes effects (mount → unmount → mount) in dev, so
+    // PaymentScreen's auto-invoke onCounter effect fires twice. Without the
+    // once-guard this would place the order twice.
+    await driveToCheckout({ strict: true });
 
-    await waitFor(() => expect(placeOrderMock).toHaveBeenCalledTimes(1));
-    // Give any duplicate synchronous re-invocation a chance to have fired.
+    await waitFor(() => expect(placeOrderMock).toHaveBeenCalled());
+    // Let any duplicate effect-fire settle before asserting the count.
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(placeOrderMock).toHaveBeenCalledTimes(1);
+
+    expect(await screen.findByTestId('kiosk-token-screen')).toBeInTheDocument();
+    expect(screen.getByTestId('kiosk-token-number')).toHaveTextContent('13');
   });
 });
