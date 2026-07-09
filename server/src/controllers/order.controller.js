@@ -655,79 +655,76 @@ export async function createOrder(req, res, next) {
 
     const order = new Order(orderData);
     await order.save();
-    await finalizeFirstCheck(session, order); // first round → record the session's check number
-    notifyRegisterClosedOnOrder(req.app.get('io'), restaurantId).catch(() => {}); // nudge to open drawer if none is running
-
-    if (appliedOffer?.offerId) {
-      Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
-      recordRedemption({
-        restaurantId,
-        offer: appliedOffer,
-        orderId: order._id,
-        source: isDelivery ? 'delivery' : 'customer',
-        customerPhone: order.customerPhone,
-      }).catch(() => {});
-    }
-
-    await deductItemStock(orderItems, restaurantId, req.app.get('io'));
-    await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
-    await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
-
-    if (order.customerId) {
-      await Customer.updateOne(
-        { _id: order.customerId },
-        {
-          $set: { lastOrderAt: order.createdAt, lastOrderId: order._id },
-          $inc: { orderCount: 1 },
-        }
-      );
-    }
+    await finalizeFirstCheck(session, order); // first round → record the session's check number (in the returned order)
 
     const io = req.app.get('io');
-    if (order.status === 'pending_approval') {
-      if (io) {
-        // Always emit the legacy room-pending event (room-service captain queues listen to this)
+    const isPending = order.status === 'pending_approval';
+    // Emit the real-time signal BEFORE responding so the KDS / dashboard light up instantly.
+    if (io) {
+      if (isPending) {
         io.to(`restaurant:${restaurantId}`).emit('room:order_pending', order.toObject());
-        if (isPwaApprovalOrder) {
-          // Also emit a general event so the Orders page / pending section can react
-          io.to(`restaurant:${restaurantId}`).emit('order:pending_approval', order.toObject());
-        }
-      }
-      // Create an in-app notification so the bell shows the pending approval
-      // (createNotification also fires web push via the centralized push path)
-      try {
-        await createNotification(io, {
-          restaurantId, type: 'pwa_order',
-          title: 'Order needs approval',
-          body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
-          severity: 'high',
-          refType: 'order', refId: order._id,
-          deepLink: `/orders?focus=${order._id}`,
-          meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
-        });
-      } catch (e) { console.error('[notif] order pending_approval create', e); }
-      // KOT and receipt are HELD — emitted on approve (Task 3)
-    } else if (!needsPrePay) {
-      if (io) {
+        if (isPwaApprovalOrder) io.to(`restaurant:${restaurantId}`).emit('order:pending_approval', order.toObject());
+      } else if (!needsPrePay) {
         io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
       }
-      try {
-        const type = orderNotificationType(order);
-        await createNotification(io, {
-          restaurantId, type,
-          title: type === 'pwa_order' ? 'New PWA order' : 'Order punched',
-          body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
-          severity: type === 'pwa_order' ? 'high' : 'info',
-          refType: 'order', refId: order._id,
-          deepLink: `/orders?focus=${order._id}`,
-          meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
-        });
-      } catch (e) { console.error('[notif] order create', e); }
-      await printOrderReceipt(order, restaurant);
-      await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
     }
 
+    // Respond NOW — the order is saved + the kitchen already has the socket event. Everything
+    // below is a best-effort side-effect (stock, customer stats, notifications, receipt/KOT
+    // print) that must NOT block the punch. Runs after the response so the counter stays snappy
+    // even under a rush; failures are logged, never surfaced to the (already-served) client.
     res.status(201).json(order);
+
+    // Exposed only so tests can `await res.punchSideEffects` before asserting stock/print/
+    // notifications. Production never awaits it — it's fire-and-forget.
+    res.punchSideEffects = (async () => {
+      try {
+        notifyRegisterClosedOnOrder(io, restaurantId).catch(() => {});
+        if (appliedOffer?.offerId) {
+          Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+          recordRedemption({
+            restaurantId, offer: appliedOffer, orderId: order._id,
+            source: isDelivery ? 'delivery' : 'customer', customerPhone: order.customerPhone,
+          }).catch(() => {});
+        }
+        await deductItemStock(orderItems, restaurantId, io);
+        await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
+        await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
+        if (order.customerId) {
+          await Customer.updateOne(
+            { _id: order.customerId },
+            { $set: { lastOrderAt: order.createdAt, lastOrderId: order._id }, $inc: { orderCount: 1 } }
+          );
+        }
+        if (isPending) {
+          await createNotification(io, {
+            restaurantId, type: 'pwa_order',
+            title: 'Order needs approval',
+            body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
+            severity: 'high', refType: 'order', refId: order._id,
+            deepLink: `/orders?focus=${order._id}`,
+            meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+          });
+          // KOT + receipt are HELD — emitted on approve.
+        } else if (!needsPrePay) {
+          const type = orderNotificationType(order);
+          await createNotification(io, {
+            restaurantId, type,
+            title: type === 'pwa_order' ? 'New PWA order' : 'Order punched',
+            body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
+            severity: type === 'pwa_order' ? 'high' : 'info',
+            refType: 'order', refId: order._id,
+            deepLink: `/orders?focus=${order._id}`,
+            meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+          });
+          await printOrderReceipt(order, restaurant);
+          await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+        }
+      } catch (bgErr) {
+        console.error('[punch] deferred side-effects failed for order', order?._id?.toString(), '—', bgErr?.message);
+      }
+    })();
+    return;
   } catch (err) {
     next(err);
   }

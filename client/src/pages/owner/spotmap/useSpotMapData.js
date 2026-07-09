@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { idbAll } from '../../../services/offlineDb.js';
+import { readCache } from '../../../services/offlineCache.js';
 
 /** Overlay queued offline orders onto the tile state so a spot punched offline shows
  *  as "Making" with its items + total (it isn't in the cached active-by-table until it
@@ -171,28 +172,42 @@ export function useSpotMapData(restaurantId) {
   const [offers, setOffers] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback(async () => {
     if (!restaurantId) return;
-    Promise.allSettled([
-      axios.get(`/restaurants/${restaurantId}/orders/active-by-table`),
-      axios.get(`/restaurants/${restaurantId}/menu/order-items`),
-      axios.get(`/restaurants/me/frequent-items`),
-      axios.get(`/restaurants/${restaurantId}/offers?activeOnly=true`),
-    ]).then(async ([t, m, f, o]) => {
-      const menuItems = m.status === 'fulfilled'
-        ? (Array.isArray(m.value.data) ? m.value.data : m.value.data.items || [])
-        : [];
-      const baseTables = t.status === 'fulfilled' ? (t.value.data.tables || t.value.data || []) : [];
+    const urls = {
+      tables: `/restaurants/${restaurantId}/orders/active-by-table`,
+      menu: `/restaurants/${restaurantId}/menu/order-items`,
+      fav: `/restaurants/me/frequent-items`,
+      offers: `/restaurants/${restaurantId}/offers?activeOnly=true`,
+    };
+    // Normalise the 4 payloads → state. Shared by the cache paint and the network revalidate.
+    const apply = async (tData, mData, fData, oData) => {
+      const menuItems = Array.isArray(mData) ? mData : (mData?.items || []);
+      const baseTables = tData?.tables || tData || [];
       setTables(await withOfflineOrders(baseTables, menuItems));
       setMenu(menuItems);
-      const fav = f.status === 'fulfilled' && Array.isArray(f.value.data) ? f.value.data : [];
+      const fav = Array.isArray(fData) ? fData : [];
       setFavorites(fav.length ? fav : menuItems);
-      // GET /offers returns { offers: [...] } (not a bare array)
-      const offerList = o.status === 'fulfilled'
-        ? (Array.isArray(o.value.data?.offers) ? o.value.data.offers : (Array.isArray(o.value.data) ? o.value.data : []))
-        : [];
+      const offerList = Array.isArray(oData?.offers) ? oData.offers : (Array.isArray(oData) ? oData : []);
       setOffers(offerList);
-    }).finally(() => setLoading(false));
+    };
+
+    // 1) Cache-first paint — render last-known data INSTANTLY (no spinner) even on a slow link.
+    const [ct, cm, cf, co] = await Promise.all([readCache(urls.tables), readCache(urls.menu), readCache(urls.fav), readCache(urls.offers)]);
+    if (cm != null) {
+      await apply(ct, cm, cf, co);
+      setLoading(false);
+    }
+
+    // 2) Revalidate from the network in the background; repaint with fresh data as it lands.
+    Promise.allSettled([axios.get(urls.tables), axios.get(urls.menu), axios.get(urls.fav), axios.get(urls.offers)])
+      .then(([t, m, f, o]) => apply(
+        t.status === 'fulfilled' ? t.value.data : ct,
+        m.status === 'fulfilled' ? m.value.data : cm,
+        f.status === 'fulfilled' ? f.value.data : cf,
+        o.status === 'fulfilled' ? o.value.data : co,
+      ))
+      .finally(() => setLoading(false));
   }, [restaurantId]);
 
   useEffect(() => { refresh(); }, [refresh]);
