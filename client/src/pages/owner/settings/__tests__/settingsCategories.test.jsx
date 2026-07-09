@@ -4,9 +4,9 @@ import { SETTINGS_CATEGORIES, getVisibleCategories } from '../settingsCategories
 const base = { _id: 'r1', segment: 'restro', settings: {}, plan: { tier: 'growth', isActive: true } };
 
 describe('settings registry', () => {
-  it('has 9 categories with stable ids', () => {
+  it('has stable category ids', () => {
     expect(SETTINGS_CATEGORIES.map((c) => c.id)).toEqual(
-      ['general', 'ordering', 'upsell', 'fast-pos', 'kitchen', 'billing', 'delivery', 'notifications', 'account']
+      ['general', 'ordering', 'upsell', 'fast-pos', 'kitchen', 'billing', 'delivery', 'notifications', 'account', 'whatsapp', 'offline', 'kiosk']
     );
   });
 

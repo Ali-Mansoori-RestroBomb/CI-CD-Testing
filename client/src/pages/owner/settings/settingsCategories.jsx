@@ -48,6 +48,7 @@ import ActiveSessionsSection from './sections/ActiveSessionsSection.jsx';
 import CurrentPlanSection from './sections/CurrentPlanSection.jsx';
 import WhatsappSection from './sections/WhatsappSection.jsx';
 import OfflineSection from './sections/OfflineSection.jsx';
+import KioskSettingsSection from './sections/KioskSettingsSection.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons — 20×20 viewBox, 1.5 stroke-width, currentColor, no fill.
@@ -235,6 +236,14 @@ const IconOffline = (
     {/* cloud with a sync/offline slash */}
     <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
     <path d="M3 3l18 18" />
+  </svg>
+);
+
+const IconKiosk = (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" width="20" height="20" aria-hidden="true">
+    {/* Tablet */}
+    <rect x="4" y="2.5" width="12" height="15" rx="1.5" />
+    <path d="M9 15 h2" />
   </svg>
 );
 
@@ -643,6 +652,21 @@ export const SETTINGS_CATEGORIES = [
         id: 'offline',
         label: 'Offline mode & sync',
         render: () => <OfflineSection />,
+      },
+    ],
+  },
+  {
+    id: 'kiosk',
+    label: 'Kiosk',
+    icon: IconKiosk,
+    gate: (r) => hasPlanFeature(r, 'kioskMode'),
+    sections: [
+      {
+        id: 'kiosk-settings',
+        label: 'Kiosk mode',
+        render: ({ restaurant, notify }) => (
+          <KioskSettingsSection restaurant={restaurant} notify={notify} />
+        ),
       },
     ],
   },

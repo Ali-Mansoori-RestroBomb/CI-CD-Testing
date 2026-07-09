@@ -52,6 +52,7 @@ const CANONICAL_SECTION_IDS = [
   'active-sessions',
   'whatsapp',
   'offline',
+  'kiosk-settings',
 ];
 
 // ---------------------------------------------------------------------------
