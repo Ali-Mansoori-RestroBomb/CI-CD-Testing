@@ -6,6 +6,7 @@ import { exportData } from '../controllers/dataExport.controller.js';
 import { auditMiddleware } from '../middleware/audit.middleware.js';
 import sessionsRouter from './sessions.routes.js';
 import { cancelOrder, voidOrderItem, decrementOrderItem } from '../controllers/order.controller.js';
+import kioskRoutes from './kiosk.routes.js';
 
 const router = express.Router();
 
@@ -56,6 +57,9 @@ router.post('/me/print-agent-token', requireOwnerOrManager, restaurantController
 router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantController.revokePrintAgent);
 
 router.use('/sessions', sessionsRouter);
+
+// ── Kiosk mode (self-order counter tablet) ──
+router.use('/:rid', kioskRoutes);
 
 // ── Data export (DPDPA §12 — 30-day export window) ──
 router.get('/me/data/export', requireOwner, auditMiddleware('export.full'), exportData);
