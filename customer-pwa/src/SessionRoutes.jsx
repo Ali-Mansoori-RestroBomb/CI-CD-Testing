@@ -1,6 +1,6 @@
 import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import CustomerSessionLayout from './layouts/CustomerSessionLayout.jsx';
-import KioskSessionLayout from './layouts/KioskSessionLayout.jsx';
+import KioskApp from './kiosk/KioskApp.jsx';
 import MenuTab from './pages/customer/MenuTab.jsx';
 import OrdersPage from './pages/customer/OrdersPage.jsx';
 import CartPage from './pages/customer/CartPage.jsx';
@@ -70,7 +70,7 @@ export function SessionRoutesKiosk() {
   debug('SessionRoutes', 'SessionRoutesKiosk render');
   return (
     <Routes>
-      <Route path="*" element={<KioskSessionLayout />} />
+      <Route path="*" element={<KioskApp />} />
     </Routes>
   );
 }
