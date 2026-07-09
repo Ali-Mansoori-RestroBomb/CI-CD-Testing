@@ -17,6 +17,8 @@ import { api } from '../api.js';
 import { debug } from '../debug.js';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
+import AttractScreen from './screens/AttractScreen.jsx';
+import OrderTypeScreen from './screens/OrderTypeScreen.jsx';
 
 const STAGES = ['attract', 'orderType', 'menu', 'cart', 'details', 'payment', 'token'];
 
@@ -108,19 +110,21 @@ export default function KioskApp() {
   }
 
   switch (stage) {
-    // Real AttractScreen lands in Task 7; for now any tap starts the flow.
     case 'attract':
+      return <AttractScreen restaurant={config?.restaurant} onStart={() => goTo('orderType')} />;
+    case 'orderType':
       return (
-        <button
-          type="button"
-          data-testid="kiosk-attract"
-          onClick={() => goTo('orderType')}
-          className="flex min-h-screen w-full flex-col items-center justify-center bg-primary-600 text-white"
-        >
-          <p className="text-3xl font-semibold">Tap to start</p>
-        </button>
+        <div data-testid="kiosk-stage-orderType">
+          <OrderTypeScreen
+            orderTypes={config?.orderTypes}
+            onPick={(type) => {
+              setOrderType(type);
+              goTo('menu');
+            }}
+          />
+        </div>
       );
-    // orderType/menu/cart/details/payment/token screens land in Tasks 7-10.
+    // menu/cart/details/payment/token screens land in Tasks 8-10.
     default:
       return (
         <div
