@@ -46,6 +46,25 @@ describe('useKioskMenu', () => {
     expect(getPublicMenu).toHaveBeenCalledWith('rest1');
   });
 
+  it('filters out slot-restricted items (availableNow === false)', async () => {
+    getPublicMenu.mockResolvedValue({
+      items: [
+        // Breakfast-only dish shown at dinner: still isAvailable, but not available now.
+        { _id: '1', name: 'Poha', category: 'Breakfast', isAvailable: true, availableNow: false },
+        { _id: '2', name: 'Paneer Tikka', category: 'Starters', isAvailable: true, availableNow: true },
+      ],
+    });
+
+    const { result } = renderHook(() => useKioskMenu('rest1', 'table-token'));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.categories).toEqual(['Starters']);
+    expect(result.current.itemsByCategory.Breakfast).toBeUndefined();
+    expect(result.current.itemsByCategory.Starters).toHaveLength(1);
+    expect(result.current.itemsByCategory.Starters[0].name).toBe('Paneer Tikka');
+  });
+
   it('surfaces fetch errors', async () => {
     getPublicMenu.mockRejectedValue(new Error('network down'));
 

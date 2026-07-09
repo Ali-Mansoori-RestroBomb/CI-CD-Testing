@@ -4,7 +4,12 @@
  * Reuses the same public menu endpoint the QR-scan flow already calls
  * (`getPublicMenu` in ../api.js -> GET /public/restaurants/:restaurantId/menu).
  * Groups items by `category` (preserving first-seen order) and drops any
- * item explicitly marked unavailable (`isAvailable === false`).
+ * item the server marks unorderable — either explicitly unavailable
+ * (`isAvailable === false`) or not available right now due to a service-slot /
+ * shift window or an expired limited-time offer (`availableNow === false`).
+ * This mirrors what the attended PWA blocks (CustomerSessionLayout /
+ * MenuItemCard) so an unattended kiosk can't order a breakfast-only dish at
+ * dinner.
  *
  * Does NOT re-implement zone pricing — kiosk shows base/variant prices as
  * returned by the menu endpoint, resolved via the counter token context.
@@ -16,7 +21,7 @@ function groupByCategory(items) {
   const categories = [];
   const itemsByCategory = {};
   for (const item of items || []) {
-    if (item.isAvailable === false) continue;
+    if (item.isAvailable === false || item.availableNow === false) continue;
     const category = item.category || 'Other';
     if (!itemsByCategory[category]) {
       itemsByCategory[category] = [];
