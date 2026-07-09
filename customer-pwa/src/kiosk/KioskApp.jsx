@@ -209,6 +209,10 @@ export default function KioskApp() {
   // customer-identifying state (cart contents, name/phone, payment). After
   // IDLE_RESET_MS with no touch/key activity, wipe it and return to Attract
   // for the next customer — Attract itself has nothing to reset from.
+  // On the `token` stage both this watchdog and TokenScreen's own countdown
+  // target the idempotent `resetToAttract` — a second call after stage is
+  // already 'attract' is a no-op, so they never fight. Keep it idempotent if
+  // TokenScreen's timer ever changes.
   useIdleReset({
     enabled: stage !== 'attract',
     timeoutMs: IDLE_RESET_MS,
