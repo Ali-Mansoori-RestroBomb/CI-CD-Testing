@@ -835,8 +835,10 @@ export async function createManualOrder(req, res, next) {
     }
 
     const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
+    // Fetch the FULL restaurant once (superset of the slot/plan/settings fields used below)
+    // in parallel with the menu — dedupes what used to be 3 separate Restaurant.findById round-trips.
     const [restaurantForSlot, menuItems] = await Promise.all([
-      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots settings.zonePricing').lean(),
+      Restaurant.findById(restaurantId).select('settings name legalName address addressLine2 city state stateCode pincode gstin flags plan location segment').lean(),
       menuItemIds.length
         ? MenuItem.find({
             _id: { $in: menuItemIds },
@@ -976,7 +978,7 @@ export async function createManualOrder(req, res, next) {
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name legalName address addressLine2 city state stateCode pincode gstin flags plan location segment').lean();
+    const restaurant = restaurantForSlot; // already fetched with the full field set above — no re-fetch
     let session = null;
     if (!isCounter && !isDelivery) {
       session = await TableSession.findOne({
