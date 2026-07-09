@@ -849,3 +849,22 @@ export async function revokePrintAgent(req, res, next) {
   }
 }
 
+/** PATCH /api/v1/restaurants/me/settings/assistant — auth: requireOwner.
+ *  Body: { name?, gender? } — sets the Sling AI assistant persona (name/gender). */
+export async function updateAssistantSettings(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { name, gender } = req.body || {};
+    const set = {};
+    if (name !== undefined) set['settings.assistant.name'] = String(name).trim().slice(0, 40) || 'Sling';
+    if (gender !== undefined) {
+      if (!['male', 'female'].includes(gender)) return res.status(400).json({ error: "gender must be 'male' or 'female'" });
+      set['settings.assistant.gender'] = gender;
+    }
+    if (!Object.keys(set).length) return res.status(400).json({ error: 'name or gender required' });
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: set });
+    const doc = await Restaurant.findById(restaurantId).select('settings.assistant').lean();
+    res.json({ assistant: doc?.settings?.assistant });
+  } catch (err) { next(err); }
+}
+

@@ -16,6 +16,7 @@ import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx
 import AggregatorAlertBanner from '../../components/aggregator/AggregatorAlertBanner.jsx';
 import TodayReportCard from '../../components/owner/TodayReportCard.jsx';
 import NetTodayCard from '../../components/owner/NetTodayCard.jsx';
+import AdvisorCard from '../../components/owner/AdvisorCard.jsx';
 
 const MAX_READY_ALERTS = 10;
 
@@ -144,6 +145,8 @@ export default function Dashboard() {
           </p>
         )}
       </div>
+
+      {restaurantId && <AdvisorCard restaurantId={restaurantId} />}
 
       {aggregatorOn && (
         <div className="mb-6 space-y-2">

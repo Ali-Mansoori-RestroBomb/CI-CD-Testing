@@ -17,7 +17,7 @@ import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
+import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
 import { startNotificationCron } from './src/services/notificationCron.service.js';
 
 const PORT = process.env.PORT || 5000;
@@ -86,6 +86,7 @@ connectDB().then(() => {
     startFrequentItemsCron();
     startPeakHourPrepWhatsAppCron();
     startDailyPulseCron();
+    startAwarenessProfileCron();
     startDeadHourOfferCron();
     startChurnScanCron();
     startPrepPredictorCron();

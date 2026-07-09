@@ -7,7 +7,7 @@
 
 const BRAIN_URL = process.env.BRAIN_URL || 'http://127.0.0.1:8080';
 const BRAIN_TIMEOUT_MS = 5000;
-const BRAIN_STREAM_TIMEOUT_MS = 30000;
+const BRAIN_STREAM_IDLE_MS = 90000; // SSE idle (silence) timeout — reset on every chunk, NOT a total-duration cap (an agentic answer with tool calls + a slow model legitimately streams for a while)
 /** Pulse generation runs LLM + DB; allow longer than default API calls. */
 const BRAIN_PULSE_GENERATE_TIMEOUT_MS = 120000;
 /** Dead hour check may run LLM + Mongo aggregations. */
@@ -83,13 +83,20 @@ function buildQuery(params = {}) {
 async function streamPost(path, data, req, res) {
   const controller = new AbortController();
   req.on('close', () => controller.abort());
+  // Abort only if the brain goes SILENT for BRAIN_STREAM_IDLE_MS — reset on every chunk below.
+  let idleTimer = null;
+  const armIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(), BRAIN_STREAM_IDLE_MS);
+  };
 
   try {
+    armIdle();
     const response = await fetch(`${BRAIN_URL}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(BRAIN_STREAM_TIMEOUT_MS)]),
+      signal: controller.signal,
     });
 
     if (!response.ok) {
@@ -120,6 +127,7 @@ async function streamPost(path, data, req, res) {
     });
 
     for await (const chunk of response.body) {
+      armIdle(); // reset the idle window on every chunk from the brain
       if (res.writableEnded) break;
       res.write(chunk);
     }
@@ -131,6 +139,8 @@ async function streamPost(path, data, req, res) {
       res.end();
     }
     console.error('[brainClient] streamPost error:', err.message);
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
   }
 }
 
@@ -199,8 +209,13 @@ export const brain = {
   confirmAction: (data) => post('/brain/ask/confirm', data),
   pulse: (restaurantId, dateStr) =>
     get(dateStr ? `/brain/pulse/${restaurantId}?date=${encodeURIComponent(dateStr)}` : `/brain/pulse/${restaurantId}`),
+  advisor: (restaurantId) => get(`/brain/advisor/${restaurantId}`),
   /** Daily pulse generation (cron). pulse_date YYYY-MM-DD IST report day. */
   generatePulse: (body) => post('/brain/pulse/generate', body, BRAIN_PULSE_GENERATE_TIMEOUT_MS),
+  /** Nightly operating-profile generation (cron). body: { restaurant_id }. */
+  generateProfile: (body) => post('/brain/awareness/profile/generate', body, BRAIN_PULSE_GENERATE_TIMEOUT_MS),
+  awarenessProfile: (restaurantId) => get(`/brain/awareness/profile/${restaurantId}`),
+  awarenessLive: (restaurantId) => get(`/brain/awareness/live/${restaurantId}`),
   checkDeadHour: (body) => post('/brain/dead-hour/check', body, BRAIN_DEAD_HOUR_TIMEOUT_MS),
   menuDoctor: (restaurantId, refresh = false) =>
     get(

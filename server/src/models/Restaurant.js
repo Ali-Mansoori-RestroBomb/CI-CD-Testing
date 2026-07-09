@@ -245,6 +245,11 @@ const RestaurantSchema = new Schema(
         redeemValuePerPoint: { type: Number, default: 0 },
         minRedeemPoints:     { type: Number, default: 0 },
       },
+      /** Sling AI assistant persona (name + gender) used by the brain's owner-facing consultant. */
+      assistant: {
+        name: { type: String, default: 'Sling', trim: true, maxlength: 40 },
+        gender: { type: String, enum: ['male', 'female'], default: 'female' },
+      },
       charges: {
         type: [{
           _id: false,

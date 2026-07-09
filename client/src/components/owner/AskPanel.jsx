@@ -21,7 +21,7 @@ export default function AskPanel({
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState(null);
-  const [pending, setPending] = useState(null);
+  const [pending, setPending] = useState([]);  // queue: the model can propose several actions at once
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const historyRef = useRef([]);
@@ -80,7 +80,7 @@ export default function AskPanel({
       const text = q.trim();
       if (!text || streaming) return;
       setError(null);
-      setPending(null);
+      setPending([]);
       pushUser(text);
       streamTextRef.current = '';
       setMessages((m) => [
@@ -117,12 +117,14 @@ export default function AskPanel({
               });
             }
             if (ev.type === 'action' && ev.data?.type === 'confirm') {
-              setPending({
+              const action = {
                 id: ev.data.id,
                 label: ev.data.label,
                 tool: ev.data.tool,
                 params: ev.data.params || {},
-              });
+              };
+              // append to the queue (dedupe by id) so multiple proposals in one turn all render
+              setPending((q) => (q.some((p) => p.id === action.id) ? q : [...q, action]));
             }
             if (ev.type === 'done') {
               const fu = ev.data?.follow_ups;
@@ -183,18 +185,18 @@ export default function AskPanel({
     runAsk(q);
   };
 
-  const onConfirm = async () => {
-    if (!pending || confirmBusy) return;
+  const onConfirm = async (action) => {
+    if (!action || confirmBusy) return;
     setConfirmBusy(true);
     setError(null);
     try {
       const data = await confirmAction({
-        actionId: pending.id,
-        tool: pending.tool,
-        params: pending.params,
+        actionId: action.id,
+        tool: action.tool,
+        params: action.params,
         sessionId: SESSION_ID,
       });
-      setPending(null);
+      setPending((q) => q.filter((p) => p.id !== action.id));  // remove just this one from the queue
       const ok = data?.success !== false && data?.result?.success !== false;
       const r = data?.result;
       let msg;
@@ -252,7 +254,7 @@ export default function AskPanel({
                 onClick={() => {
                   historyRef.current = [];
                   setMessages([]);
-                  setPending(null);
+                  setPending([]);
                 }}
               >
                 Clear
@@ -297,25 +299,25 @@ export default function AskPanel({
             />
           ))}
 
-          {pending && (
-            <div className="mb-4 rounded-2xl border border-amber-200/90 bg-amber-50/90 p-4 text-sm text-amber-950 shadow-sm">
-              <p className="font-medium leading-snug">{pending.label}</p>
+          {pending.map((p) => (
+            <div key={p.id} className="mb-4 rounded-2xl border border-amber-200/90 bg-amber-50/90 p-4 text-sm text-amber-950 shadow-sm">
+              <p className="font-medium leading-snug">{p.label}</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button type="button" size="sm" onClick={onConfirm} disabled={confirmBusy || streaming}>
+                <Button type="button" size="sm" onClick={() => onConfirm(p)} disabled={confirmBusy || streaming}>
                   {confirmBusy ? 'Working…' : 'Confirm'}
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => setPending(null)}
+                  onClick={() => setPending((q) => q.filter((x) => x.id !== p.id))}
                   disabled={confirmBusy}
                 >
                   Dismiss
                 </Button>
               </div>
             </div>
-          )}
+          ))}
 
           {error && (
             <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>

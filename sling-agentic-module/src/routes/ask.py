@@ -9,10 +9,10 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from src.agent.ask_graph import ask_tier2
-from src.agent.coordinator import detect_multi_domain, coordinate
-from src.orchestrator.ask import ask_tier1, sse_event
-from src.orchestrator.ask_classifier import classify_question
+from src.agent.answer_cache import invalidate_restaurant
+from src.agent.sling_agent import run_sling_agent
+from src.services.report_cache import invalidate as report_cache_invalidate
+from src.orchestrator.ask import sse_event
 from src.orchestrator.error_recovery import ErrorType, classify_error
 from src.services.audit_log import log_brain_action
 from src.services.cost_tracker import get_or_create_session
@@ -83,60 +83,14 @@ async def ask_route(req: AskRequest):
             data={"question": req.question},
         ))
 
-        pipeline = "orchestrator"
+        pipeline = "sling"
         try:
-            classification = await classify_question(req.question, req.conversation_history)
-
-            # Multi-domain detection: split and run in parallel
-            multi_tasks = detect_multi_domain(classification, req.question)
-            if multi_tasks:
-                async for event in coordinate(
-                    multi_tasks,
-                    restaurant_id=req.restaurant_id,
-                    question=req.question,
-                    restaurant_name=req.restaurant_name,
-                    segment=req.segment,
-                    classification=classification,
-                ):
-                    yield event
-                pipeline = "coordinator"
-            elif classification.get("complexity") == "complex":
-                async for event in ask_tier2(
-                    restaurant_id=req.restaurant_id,
-                    question=req.question,
-                    restaurant_name=req.restaurant_name,
-                    segment=req.segment,
-                    session_id=req.session_id,
-                    conversation_history=req.conversation_history,
-                    classification=classification,
-                ):
-                    yield event
-                pipeline = "supervisor"
-            else:
-                escalate_ref: dict = {"escalate": False}
-                async for event in ask_tier1(
-                    restaurant_id=req.restaurant_id,
-                    question=req.question,
-                    classification=classification,
-                    restaurant_name=req.restaurant_name,
-                    segment=req.segment,
-                    escalate_ref=escalate_ref,
-                ):
-                    yield event
-                pipeline = "orchestrator"
-                if escalate_ref.get("escalate"):
-                    async for event in ask_tier2(
-                        restaurant_id=req.restaurant_id,
-                        question=req.question,
-                        restaurant_name=req.restaurant_name,
-                        segment=req.segment,
-                        session_id=req.session_id,
-                        conversation_history=req.conversation_history,
-                        classification=classification,
-                    ):
-                        yield event
-                    pipeline = "supervisor"
-
+            async for event in run_sling_agent(
+                restaurant_id=req.restaurant_id, question=req.question,
+                restaurant_name=req.restaurant_name, segment=req.segment,
+                session_id=req.session_id, conversation_history=req.conversation_history,
+            ):
+                yield event
         except Exception as exc:
             log.error("ask_event_generator_error", error=str(exc), restaurant_id=req.restaurant_id)
             yield sse_event("error", _error_sse(exc, fatal=True))
@@ -184,6 +138,10 @@ async def confirm_action(req: ConfirmRequest) -> dict[str, Any]:
 
     try:
         result = await tool_fn(**req.params)
+
+        # A confirmed write changed the data → drop this restaurant's cached read answers + advisor list.
+        invalidate_restaurant(req.restaurant_id)
+        await report_cache_invalidate(req.restaurant_id, "advisor")
 
         await log_brain_action(
             req.restaurant_id,

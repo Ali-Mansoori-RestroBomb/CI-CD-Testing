@@ -17,6 +17,7 @@ import {
 import { hasPlanFeature } from '../config/plans.js';
 import { sendWhatsApp } from './whatsapp.service.js';
 import { deliverPulse } from './whatsapp/pulseDelivery.js';
+import { sendAdvisorBrief } from './whatsapp/advisorDelivery.js';
 import { sendPushForOrder, getOrderPushContext } from './push.service.js';
 import { buildCooccurrenceMap, shouldBuildForRestaurant } from './cooccurrence.service.js';
 import { enrichOrderPayloadWithQueuePosition } from './queuePosition.service.js';
@@ -539,6 +540,26 @@ function formatPulseWhatsApp(restaurantName, pulse) {
   return lines.join('\n');
 }
 
+/** 5 AM IST: compute each restaurant's operating profile (spot semantics, dwell, channel mix). */
+export function startAwarenessProfileCron() {
+  cron.schedule('0 5 * * *', async () => {
+    try {
+      const restaurants = await Restaurant.find({ isSuspended: { $ne: true }, 'plan.isActive': true })
+        .select('_id plan').lean();
+      for (const r of restaurants) {
+        if (!hasPlanFeature(r, 'digest')) continue;
+        try {
+          await brain.generateProfile({ restaurant_id: r._id.toString() });
+        } catch (e) {
+          console.error('[cron] profile failed for', r._id?.toString?.(), e?.message);
+        }
+      }
+    } catch (e) {
+      console.error('[cron] awareness profile cron error', e?.message);
+    }
+  }, { timezone: 'Asia/Kolkata' });
+}
+
 /** 6 AM IST: generate yesterday’s pulse; 7 AM IST: WhatsApp owners (digest plan, active). */
 export function startDailyPulseCron() {
   cron.schedule(
@@ -592,6 +613,11 @@ export function startDailyPulseCron() {
             if (!pulse || !pulse.order_count) continue;
             const msg = formatPulseWhatsApp(r.name, pulse);
             await deliverPulse(r, msg);
+            try {
+              await sendAdvisorBrief(r);   // proactive advisor brief on the same rail; skips itself if no items
+            } catch (e) {
+              console.error('[cron] advisor brief failed for', r._id?.toString?.(), e?.message);
+            }
           } catch (e) {
             console.error(`[pulse] whatsapp failed for ${r._id}:`, e.message);
           }
