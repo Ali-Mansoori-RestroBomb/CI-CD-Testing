@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as publicController from '../controllers/public.controller.js';
 import * as uploadController from '../controllers/upload.controller.js';
@@ -6,6 +7,17 @@ import { submitTreeAnalytics } from '../controllers/qsrAi.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'entryId', 'orderId', 'groupId'));
+
+// Brute-force guard on the 4-digit kiosk exit pin — tighter than the general
+// publicLimiter wrapping all of /api/v1/public (mirrors the print-agent pair
+// claim limiter's 5/min pattern in routes/pairing.routes.js).
+const kioskExitPinLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests' },
+});
 
 router.post('/restaurants/:restaurantId/check-delivery', publicController.checkDelivery);
 router.get('/geocode-pincode/:pincode', publicController.geocodePincode);
@@ -46,6 +58,11 @@ router.post('/leads', publicController.submitLead);
 router.post('/upload-photo', uploadController.uploadPhoto);
 router.get('/restaurants/:restaurantId/resolve-counter', publicController.resolveCounter);
 router.get('/restaurants/:restaurantId/kiosk-config', publicController.getKioskConfig);
+router.post(
+  '/restaurants/:restaurantId/kiosk/verify-exit-pin',
+  kioskExitPinLimiter,
+  publicController.verifyKioskExitPin
+);
 router.post('/restaurants/:restaurantId/tree-analytics', submitTreeAnalytics);
 router.get('/orders/:orderId/queue-position', publicController.getQueuePosition);
 router.get('/restaurants/:restaurantId/ordering-flow', publicController.getOrderingFlow);

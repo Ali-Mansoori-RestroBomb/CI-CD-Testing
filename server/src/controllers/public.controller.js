@@ -2917,8 +2917,8 @@ export async function validateOffer(req, res, next) {
  * Public kiosk-config endpoint — the unauthenticated tablet reads this on boot to
  * know how to behave (payment mode, which order types to offer, whether to ask
  * for name/phone, idle-reset timeout). Never include `exitPinHash` or any pin
- * material — the exit-pin flow is verified via the authenticated owner route
- * (kiosk.controller.js verifyExitPin), not by the kiosk tablet itself.
+ * material — pin verification itself is a separate public endpoint
+ * (`verifyKioskExitPin` below) that only ever returns a boolean verdict.
  * GET /public/restaurants/:restaurantId/kiosk-config
  */
 export async function getKioskConfig(req, res, next) {
@@ -2943,6 +2943,29 @@ export async function getKioskConfig(req, res, next) {
       askPhone: kiosk.askPhone ?? true,
       autoResetSeconds: kiosk.autoResetSeconds ?? 15,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Public: verify a staff exit PIN entered on the (unauthenticated) kiosk
+ * tablet, so a staff member can leave kiosk mode without their own login.
+ * Compares against the bcrypt hash only — the hash itself must never reach
+ * the client, only the boolean verdict. Rate-limited in public.routes.js as a
+ * brute-force guard on a 4-digit pin (10k combinations).
+ * POST /public/restaurants/:restaurantId/kiosk/verify-exit-pin
+ */
+export async function verifyKioskExitPin(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const pin = req.body?.pin;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.kiosk.exitPinHash')
+      .lean();
+    const hash = restaurant?.settings?.kiosk?.exitPinHash;
+    const ok = !!hash && typeof pin === 'string' && bcrypt.compareSync(pin, hash);
+    res.json({ ok });
   } catch (err) {
     next(err);
   }

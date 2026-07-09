@@ -23,9 +23,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, createPaymentOrder, getOrderStatus, getPaymentConfig, placeOrder } from '../api.js';
 import { debug } from '../debug.js';
+import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
+import ExitPinOverlay from './ExitPinOverlay.jsx';
 import AttractScreen from './screens/AttractScreen.jsx';
 import OrderTypeScreen from './screens/OrderTypeScreen.jsx';
 import MenuScreen from './screens/MenuScreen.jsx';
@@ -39,6 +41,7 @@ import TokenScreen from './screens/TokenScreen.jsx';
 const STAGES = ['attract', 'orderType', 'menu', 'cart', 'details', 'payment', 'token'];
 const SELF_PAY_TIMEOUT_SECONDS = 180;
 const SELF_PAY_POLL_MS = 3000;
+const EXIT_LONG_PRESS_MS = 3000;
 
 function CloseIcon() {
   return (
@@ -102,6 +105,7 @@ export default function KioskApp() {
   const [placedOrder, setPlacedOrder] = useState(null);
   const [orderError, setOrderError] = useState('');
   const [selfPay, setSelfPay] = useState({ active: false, qrValue: '', paid: false });
+  const [exitPinOpen, setExitPinOpen] = useState(false);
 
   const menu = useKioskMenu(restaurantId, counterTableToken);
   const menuItemsById = useMemo(() => {
@@ -129,6 +133,35 @@ export default function KioskApp() {
     }
   }, []);
   useEffect(() => () => stopSelfPayPoll(), [stopSelfPayPoll]);
+
+  // Hidden exit gesture: a 3s long-press on the top-left corner hotspot opens
+  // the staff-PIN pad. Releasing early cancels the pending timer so a normal
+  // tap never triggers it.
+  const exitLongPressTimerRef = useRef(null);
+  const startExitLongPress = useCallback(() => {
+    if (exitLongPressTimerRef.current) return;
+    exitLongPressTimerRef.current = setTimeout(() => {
+      exitLongPressTimerRef.current = null;
+      setExitPinOpen(true);
+    }, EXIT_LONG_PRESS_MS);
+  }, []);
+  const cancelExitLongPress = useCallback(() => {
+    if (exitLongPressTimerRef.current) {
+      clearTimeout(exitLongPressTimerRef.current);
+      exitLongPressTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => () => cancelExitLongPress(), [cancelExitLongPress]);
+
+  const closeExitPin = useCallback(() => setExitPinOpen(false), []);
+  // Correct PIN: clear the (legacy) kiosk sessionStorage flag and hand the
+  // tablet back a normal, non-kiosk page — full navigation rather than a
+  // route change so nothing in the kiosk state machine can pull it back in.
+  const handleExit = useCallback(() => {
+    clearKioskSessionFlag();
+    setExitPinOpen(false);
+    window.location.href = '/';
+  }, []);
 
   const goTo = useCallback((nextStage) => {
     if (!STAGES.includes(nextStage)) return;
@@ -456,6 +489,18 @@ export default function KioskApp() {
         </div>
       )}
       {content}
+      <div
+        data-testid="kiosk-exit-hotspot"
+        aria-hidden="true"
+        className="fixed left-0 top-0 z-30 h-14 w-14"
+        onPointerDown={startExitLongPress}
+        onPointerUp={cancelExitLongPress}
+        onPointerLeave={cancelExitLongPress}
+        onPointerCancel={cancelExitLongPress}
+      />
+      {exitPinOpen && (
+        <ExitPinOverlay restaurantId={restaurantId} onExit={handleExit} onClose={closeExitPin} />
+      )}
     </>
   );
 }

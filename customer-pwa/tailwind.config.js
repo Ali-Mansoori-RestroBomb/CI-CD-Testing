@@ -73,6 +73,11 @@ export default {
           from: { transform: 'scale(0.8)', opacity: '0' },
           to: { transform: 'scale(1)', opacity: '1' },
         },
+        shake: {
+          '0%, 100%': { transform: 'translateX(0)' },
+          '20%, 60%': { transform: 'translateX(-6px)' },
+          '40%, 80%': { transform: 'translateX(6px)' },
+        },
       },
       animation: {
         'slide-up': 'slide-up 300ms cubic-bezier(0.34, 1.56, 0.64, 1)',
@@ -86,6 +91,7 @@ export default {
         'sheet-down': 'sheet-down 200ms ease-in',
         'number-roll': 'number-roll 200ms ease-out',
         'token-scale': 'token-scale 300ms cubic-bezier(0.34, 1.56, 0.64, 1)',
+        shake: 'shake 350ms ease-in-out',
       },
     },
   },
