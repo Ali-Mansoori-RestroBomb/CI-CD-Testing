@@ -93,3 +93,27 @@ def test_rush_prep_from_weather_rain_when_no_festival():
 def test_rush_prep_silent_when_nothing():
     assert F._rush_prep_signals({"festival": [], "weather": {"condition": "clear", "temp_c": 25}}) == []
     assert F._rush_prep_signals({"festival": [], "weather": None}) == []
+
+
+def test_compute_includes_rush_prep_from_external():
+    live = {"mode": "normal", "openSpots": 1, "hourOrders": 4, "alerts": []}
+    ext = {"festival": [{"name": "Diwali", "days_away": 1, "food": "mithai"}], "weather": None}
+    async def go():
+        with patch.object(F, "compute_live_state", new=AsyncMock(return_value=live)), \
+             patch.object(F, "get_external_context", new=AsyncMock(return_value=ext)), \
+             patch.object(F, "get_profile", new=AsyncMock(return_value=None)):
+            return await F.compute_floor_signals("r1", "manager")
+    out = asyncio.run(go())
+    assert any(s["type"] == "rush_prep" for s in out["signals"])
+
+def test_compute_survives_external_failure():
+    live = {"mode": "busy", "openSpots": 3, "hourOrders": 9, "alerts": []}
+    async def boom(*a, **k):
+        raise RuntimeError("weather down")
+    async def go():
+        with patch.object(F, "compute_live_state", new=AsyncMock(return_value=live)), \
+             patch.object(F, "get_external_context", new=AsyncMock(side_effect=boom)), \
+             patch.object(F, "get_profile", new=AsyncMock(return_value=None)):
+            return await F.compute_floor_signals("r1", "manager")
+    out = asyncio.run(go())
+    assert any(s["type"] == "pace" for s in out["signals"])   # list survives; ambient signals still there

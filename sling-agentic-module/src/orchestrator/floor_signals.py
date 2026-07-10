@@ -11,6 +11,7 @@ import structlog
 
 from src.awareness.live_state import compute_live_state
 from src.awareness.profile import get_profile
+from src.services.external_context import get_external_context
 
 log = structlog.get_logger()
 
@@ -124,10 +125,19 @@ async def compute_floor_signals(restaurant_id: str, role: str) -> dict:
     except Exception as e:
         log.warning("floor_live_failed", error=str(e))
         return {"signals": []}
+    external = {}
+    try:
+        external = await get_external_context(restaurant_id)
+    except Exception as e:
+        log.warning("floor_external_failed", error=str(e))
     signals: list[dict] = []
     for builder in (_forgotten_tab_signals, _pace_signals, _slow_hour_signals):
         try:
             signals.extend(builder(live))
         except Exception as e:
             log.warning("floor_builder_failed", builder=builder.__name__, error=str(e))
+    try:
+        signals.extend(_rush_prep_signals(external))
+    except Exception as e:
+        log.warning("floor_rush_prep_failed", error=str(e))
     return {"signals": _rank_and_cap(signals, role)}
