@@ -1,6 +1,6 @@
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { sentryEnabled, buildSentryContext, resolveTracesSampleRate } from './sentry.js';
+import { sentryEnabled, buildSentryContext, resolveTracesSampleRate, applySentryContext } from './sentry.js';
 
 describe('server sentry seam', () => {
   const orig = process.env.SENTRY_DSN;
@@ -31,6 +31,22 @@ describe('server sentry seam', () => {
     const ctx = buildSentryContext({ user: { id: 'u1', role: 'owner', restaurantId: 'r9' } });
     assert.deepEqual(ctx.user, { id: 'u1', role: 'owner' });
     assert.equal(ctx.tags.restaurantId, 'r9');
+  });
+
+  test('applySentryContext sets user + restaurantId tag on the scope', () => {
+    const calls = { user: null, tags: {} };
+    const scope = { setUser: (u) => { calls.user = u; }, setTag: (k, v) => { calls.tags[k] = v; } };
+    applySentryContext({ user: { id: 'u1', role: 'owner', restaurantId: 'r9' } }, scope);
+    assert.deepEqual(calls.user, { id: 'u1', role: 'owner' });
+    assert.equal(calls.tags.restaurantId, 'r9');
+  });
+
+  test('applySentryContext is a no-op when req.user is absent', () => {
+    const calls = { user: null, tags: {} };
+    const scope = { setUser: (u) => { calls.user = u; }, setTag: (k, v) => { calls.tags[k] = v; } };
+    applySentryContext({}, scope);
+    assert.equal(calls.user, null);
+    assert.deepEqual(calls.tags, {});
   });
 });
 

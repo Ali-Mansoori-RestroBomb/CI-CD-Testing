@@ -50,17 +50,22 @@ export function buildSentryContext(req) {
   return { user: { id: u.id, role: u.role }, tags };
 }
 
-// Applies context to the current per-request Sentry scope. Never throws.
-export function sentryContextMiddleware(req, res, next) {
+// Applies Sentry tenant context to a Sentry-scope-like object ({ setUser, setTag }).
+// Pure w.r.t. the SDK — the scope is injected so it is unit-testable.
+export function applySentryContext(req, scope) {
+  const { user, tags } = buildSentryContext(req);
+  if (user) scope.setUser(user);
+  for (const [k, v] of Object.entries(tags)) scope.setTag(k, v);
+}
+
+// Error-path context: runs after per-route auth has populated req.user, so the
+// captured error carries the tenant. Enriches the current request scope, then
+// hands the error to Sentry's error handler. Never throws.
+export function sentryErrorContextMiddleware(err, req, res, next) {
   try {
-    if (sentryEnabled()) {
-      const { user, tags } = buildSentryContext(req);
-      const scope = Sentry.getCurrentScope();
-      if (user) scope.setUser(user);
-      for (const [k, v] of Object.entries(tags)) scope.setTag(k, v);
-    }
-  } catch { /* observability must never break a request */ }
-  next();
+    if (sentryEnabled()) applySentryContext(req, Sentry.getCurrentScope());
+  } catch { /* observability must never break error handling */ }
+  next(err);
 }
 
 export function attachSentryErrorHandler(app) {

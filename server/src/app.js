@@ -8,7 +8,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import connectDB from './config/db.js';
-import { sentryContextMiddleware, attachSentryErrorHandler } from './observability/sentry.js';
+import { sentryErrorContextMiddleware, attachSentryErrorHandler } from './observability/sentry.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import authRoutes from './routes/auth.routes.js';
@@ -271,8 +271,6 @@ app.get('/api/v1/brain/health', async (req, res) => {
   res.json(data);
 });
 
-app.use(sentryContextMiddleware);
-
 app.use('/api/v1/internal', brainInternalRoutes);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/restaurants', restaurantRoutes);
@@ -334,6 +332,7 @@ app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
+app.use(sentryErrorContextMiddleware);
 attachSentryErrorHandler(app); // captures errors before the JSON error handler responds
 
 app.use((err, req, res, next) => {
