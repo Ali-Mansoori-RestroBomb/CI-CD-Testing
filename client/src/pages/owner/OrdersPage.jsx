@@ -956,6 +956,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
             price: it.price,
           }))}
           total={settleSheetOrder.total}
+          orderDiscountApplied={settleSheetOrder.discountAmount || 0}
           discounts={discounts}
           upiId={upiId}
           primaryLabel="Pay & print bill"

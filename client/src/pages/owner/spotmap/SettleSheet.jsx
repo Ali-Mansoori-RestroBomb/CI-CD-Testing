@@ -188,6 +188,20 @@ function SplitRow({ row, idx, grandTotal, onChange, onRemove, canRemove }) {
   );
 }
 
+// Flat amount for a cart/order manual discount ({ name, type|discountType, value, maxAmount? })
+// against a gross base. Mirrors the server's percentage/fixed + cap math for a live preview.
+function manualDiscountAmountFor(md, base) {
+  if (!md) return 0;
+  const value = Number(md.value) || 0;
+  const type = md.type || md.discountType;
+  let amt =
+    type === 'percentage'
+      ? Math.round((base * Math.min(100, Math.max(0, value))) / 100)
+      : Math.max(0, value); // fixed
+  if (md.maxAmount != null && Number.isFinite(Number(md.maxAmount))) amt = Math.min(amt, Number(md.maxAmount));
+  return Math.max(0, Math.min(amt, base));
+}
+
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function SettleSheet({
@@ -205,6 +219,10 @@ export default function SettleSheet({
   // cart/order-only
   lineItems,
   total: propTotal,
+  // order-mode only: discount already baked into `total` from when the order was punched
+  // (order.discountAmount). The server REPLACES it if a new offer/discount is chosen at
+  // settle, so we add it back before subtracting the new one (mirrors session replace-logic).
+  orderDiscountApplied = 0,
   primaryLabel = 'Settle & print bill',
   ebillEnabled = false,
   onConfirm,
@@ -289,26 +307,33 @@ export default function SettleSheet({
   // Whether ANY offer is selected (used for mutual exclusivity with discount + loyalty)
   const offerSelected = !!selectedOfferId;
 
-  // Offer discount ALREADY baked into bill.grandTotal, from offers applied at PUNCH
-  // (per-order appliedOffer → billBreakdown.offerDiscountTotal).
-  const appliedOfferDiscount = isSession ? (Number(breakdown.offerDiscountTotal) || 0) : 0;
-
-  // The offer being selected NOW at settle. On the server this becomes a session-level
-  // discount that REPLACES per-order offers (manualDiscount.replacedOffer → computeSessionBill
-  // drops offerDiscountTotal), so the net effective discount is THIS offer alone — not this
-  // offer PLUS the punch-time one. Preview the NET delta so we never double-count an offer
-  // that is already inside grandTotal. Cart mode passes a pre-computed propTotal → stays 0.
+  // ── Live discount preview so the displayed Total — and the split / UPI / redeem targets —
+  //    match what will actually be charged, in EVERY mode: dine-in (session) AND takeaway /
+  //    delivery (cart/order). Previously only session mode previewed, so takeaway & delivery
+  //    showed the original (pre-discount) price. ────────────────────────────────────────────
+  //
+  // Offer being applied now (any mode). Session sends offerId at bill-done; cart/order sends
+  // it at pay/settle — either way the server discounts, so preview it here.
   const previewOfferDiscount =
-    isSession && selectedOfferRow && selectedOfferRow.discountPreview > 0
-      ? selectedOfferRow.discountPreview
-      : 0;
-  const payableTotal =
-    previewOfferDiscount > 0
-      ? Math.max(0, grandTotal + appliedOfferDiscount - previewOfferDiscount)
-      : grandTotal;
-  // True pre-any-offer total (adds back the punch-time offer that the settle offer replaces),
-  // used as the struck-through "before" price when a settle offer is being previewed.
-  const preOfferTotal = grandTotal + appliedOfferDiscount;
+    selectedOfferRow && selectedOfferRow.discountPreview > 0 ? selectedOfferRow.discountPreview : 0;
+  // Manual discount: session already has it inside grandTotal (server breakdown); cart/order
+  // holds it in local state against a GROSS propTotal, so compute + subtract it here.
+  const manualDiscountPreview =
+    !isSession && manualDiscount && !offerSelected ? manualDiscountAmountFor(manualDiscount, grandTotal) : 0;
+  // When a NEW offer/discount is chosen at settle, the server REPLACES the one already baked
+  // into grandTotal rather than stacking (session: manualDiscount.replacedOffer; order:
+  // settle overwrites order.appliedOffer). So add the replaced amount back before subtracting
+  // the new one, to avoid double-counting:
+  //  - session: the punch-time offers (breakdown.offerDiscountTotal)
+  //  - order:   the pay-later order's own discount (orderDiscountApplied)
+  //  - cart:    fresh cart, nothing baked in → 0
+  const applyingNewDiscount = previewOfferDiscount > 0 || manualDiscountPreview > 0;
+  const replacedDiscount = isSession
+    ? (Number(breakdown.offerDiscountTotal) || 0)
+    : (Number(orderDiscountApplied) || 0);
+  // Pre-discount base for the struck-through "before" price.
+  const preOfferTotal = grandTotal + (applyingNewDiscount ? replacedDiscount : 0);
+  const payableTotal = Math.max(0, preOfferTotal - previewOfferDiscount - manualDiscountPreview);
 
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
@@ -1110,6 +1135,9 @@ export default function SettleSheet({
                 <span className="text-xs text-green-700">
                   Discount{manualDiscount.name ? ` (${manualDiscount.name})` : ''}
                 </span>
+                {manualDiscountPreview > 0 && (
+                  <span className="text-xs text-green-700 tabular-nums">−{rupee(manualDiscountPreview)}</span>
+                )}
               </div>
             )}
             {/* Offer discount preview in cart/order mode */}
@@ -1165,7 +1193,7 @@ export default function SettleSheet({
                   <span className="text-sm text-gray-400 line-through tabular-nums">{rupee(grandTotal)}</span>
                   <span className="text-xl font-black text-green-600 tabular-nums">{rupee(0)}</span>
                 </span>
-              ) : previewOfferDiscount > 0 ? (
+              ) : payableTotal < preOfferTotal ? (
                 <span className="flex items-baseline gap-2">
                   <span className="text-sm text-gray-400 line-through tabular-nums">{rupee(preOfferTotal)}</span>
                   <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(payableTotal)}</span>
