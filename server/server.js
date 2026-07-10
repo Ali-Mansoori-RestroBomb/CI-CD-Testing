@@ -1,3 +1,4 @@
+import './src/observability/instrument.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import cluster from 'cluster';
