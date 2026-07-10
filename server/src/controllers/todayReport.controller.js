@@ -29,6 +29,7 @@ import Restaurant from '../models/Restaurant.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
 
 const isYmd = (s) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -144,8 +145,8 @@ export function resolveWindow(query, timezone, offset = 0) {
   return finalizeWindow({ fromYmd: today, toYmd: today, mode: 'day', preset: 'today', label: 'Today' }, timezone, today, offset);
 }
 
-/** Operational live statuses — count toward totals.revenue. */
-const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
+// LIVE_STATUSES now lives in ../utils/orderRollup.js (shared with the Orders-page summary
+// so both pages agree on what counts as a real order).
 /** Pipeline chip statuses (match pipeline-counts, excludes pending_approval / rejected). */
 const PIPELINE_STATUSES = ['received', 'preparing', 'ready'];
 
@@ -193,42 +194,28 @@ export async function getTodaySummary(req, res, next) {
       'internal.isInternal': { $ne: true },
     };
 
-    // Build $facet aggregation
+    // Build $facet aggregation. Stamp _billKey first so count facets collapse dine-in
+    // rounds (which share a TableSession) into one order instead of counting each round.
     const pipeline = [
       { $match: baseMatch },
+      billKeyAddFields,
       {
         $facet: {
-          // Totals across live (non-cancelled) + cancelled breakout
+          // Live order count + revenue at the BILL level (rounds counted once).
           totals: [
+            { $match: { status: { $in: LIVE_STATUSES } } },
+            { $group: { _id: '$_billKey', total: { $sum: { $ifNull: ['$total', 0] } } } },
+            { $group: { _id: null, orders: { $sum: 1 }, revenue: { $sum: '$total' } } },
+          ],
+
+          // Cancelled breakout stays round-level (a voided-amount indicator, unchanged).
+          cancelledTotals: [
+            { $match: { status: 'cancelled' } },
             {
               $group: {
                 _id: null,
-                orders: {
-                  $sum: {
-                    $cond: [{ $in: ['$status', LIVE_STATUSES] }, 1, 0],
-                  },
-                },
-                revenue: {
-                  $sum: {
-                    $cond: [
-                      { $in: ['$status', LIVE_STATUSES] },
-                      { $ifNull: ['$total', 0] },
-                      0,
-                    ],
-                  },
-                },
-                cancelled: {
-                  $sum: { $cond: [{ $eq: ['$status', 'cancelled'] }, 1, 0] },
-                },
-                cancelledAmount: {
-                  $sum: {
-                    $cond: [
-                      { $eq: ['$status', 'cancelled'] },
-                      { $ifNull: ['$total', 0] },
-                      0,
-                    ],
-                  },
-                },
+                cancelled: { $sum: 1 },
+                cancelledAmount: { $sum: { $ifNull: ['$total', 0] } },
               },
             },
           ],
@@ -240,19 +227,29 @@ export async function getTodaySummary(req, res, next) {
           ],
 
           // Channel breakdown (live orders only). tableType='room' → room bucket.
+          // Bill-level: group by (channel, bill) first so a multi-round bill counts once.
           byChannel: [
             { $match: { status: { $in: LIVE_STATUSES } } },
             {
               $group: {
                 _id: {
-                  $cond: [
-                    { $eq: ['$tableType', 'room'] },
-                    'room',
-                    { $ifNull: ['$orderType', 'dine_in'] },
-                  ],
+                  ch: {
+                    $cond: [
+                      { $eq: ['$tableType', 'room'] },
+                      'room',
+                      { $ifNull: ['$orderType', 'dine_in'] },
+                    ],
+                  },
+                  bill: '$_billKey',
                 },
+                total: { $sum: { $ifNull: ['$total', 0] } },
+              },
+            },
+            {
+              $group: {
+                _id: '$_id.ch',
                 orders: { $sum: 1 },
-                revenue: { $sum: { $ifNull: ['$total', 0] } },
+                revenue: { $sum: '$total' },
               },
             },
           ],
@@ -380,14 +377,15 @@ export async function getTodaySummary(req, res, next) {
 
     // Shape the output —  stable keys + fill gaps so the frontend never has holes.
     const totalsRaw = (agg?.totals?.[0]) || {};
+    const cancelledRaw = (agg?.cancelledTotals?.[0]) || {};
     const orders = totalsRaw.orders || 0;
     const revenue = totalsRaw.revenue || 0;
     const totals = {
       orders,
       revenue,
       aov: orders > 0 ? Math.round((revenue / orders) * 100) / 100 : 0,
-      cancelled: totalsRaw.cancelled || 0,
-      cancelledAmount: totalsRaw.cancelledAmount || 0,
+      cancelled: cancelledRaw.cancelled || 0,
+      cancelledAmount: cancelledRaw.cancelledAmount || 0,
       coversEstimate: coversEstimate || 0,
     };
 
