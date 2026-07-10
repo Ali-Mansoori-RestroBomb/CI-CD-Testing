@@ -126,18 +126,18 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
     if (offer.type === 'combo') {
       // Combo: require all comboItems present at the required qty
       const comboItems = Array.isArray(offer.comboItems) ? offer.comboItems : [];
-      let missing = false;
+      const missingNames = [];
       for (const ci of comboItems) {
         const ciIdStr = String(ci.itemId);
         const requiredQty = ci.qty || 1;
         const match = items.find((oi) => String(oi.menuItemId) === ciIdStr);
         if (!match || match.quantity < requiredQty) {
-          missing = true;
-          break;
+          missingNames.push(ci.name || 'item');
         }
       }
-      if (missing) {
-        return { ...base, active: true, eligible: false, discountPreview: 0, reason: 'Combo items missing' };
+      if (missingNames.length) {
+        // Name the missing items so the cashier knows what to add to unlock the combo.
+        return { ...base, active: true, eligible: false, discountPreview: 0, reason: `Add ${missingNames.join(' + ')}` };
       }
       // comboItemTotal = sum of match.price * ci.qty for each combo item
       const comboItemTotal = comboItems.reduce((s, ci) => {

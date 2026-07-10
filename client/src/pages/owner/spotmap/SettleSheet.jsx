@@ -717,6 +717,26 @@ export default function SettleSheet({
                       </button>
                     );
                   })}
+
+                  {/* Live-but-locked offers — shown greyed with the reason they don't yet
+                      apply (e.g. "Add ₹400 more", "Add Combo Toast"), so the cashier can see
+                      which offers exist and how to unlock them. Expired / inactive offers
+                      (active === false) and auto-applied price_override offers stay hidden. */}
+                  {evaluatedOffers
+                    .filter((r) => r.active && !r.eligible && r.type !== 'price_override')
+                    .map((row) => (
+                      <div
+                        key={row.offerId}
+                        aria-label={`${row.label} — locked`}
+                        className="flex items-center justify-between w-full rounded-lg px-3 py-2 text-sm border border-dashed border-gray-200 bg-gray-50 text-gray-400"
+                        style={{ minHeight: 40 }}
+                      >
+                        <span className="font-bold truncate">{row.label}</span>
+                        {row.reason && (
+                          <span className="flex-none ml-2 text-xs font-bold text-gray-400">{row.reason}</span>
+                        )}
+                      </div>
+                    ))}
                 </div>
 
                 {/* Promo code input */}
