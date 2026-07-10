@@ -60,6 +60,7 @@ import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice } from '../utils/zonePrice.js';
 import prepStats from '../services/kitchen/prepStats.instance.js';
 import { createNotification, orderNotificationType } from '../services/notification.service.js';
+import { serveReadyNotice } from '../services/kitchen/serveReadyNotice.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -2392,6 +2393,15 @@ export async function updateOrderStatus(req, res, next) {
         : 'Your order is ready and being prepared to serve.';
       sendPushForOrder(order._id, readyTitle, readyBody, pushCtxReady)
         .catch((err) => console.error('[push]', err.message));
+      // Serve-ready floor ping (dine-in/room): notify floor staff in-app + push +
+      // real-time. Fires whether the cook said "ho gaya" by voice or tapped Ready.
+      if (order.orderType === 'dine_in') {
+        const { title: serveTitle, body: serveBody } = serveReadyNotice(order);
+        createNotification(io, {
+          restaurantId, type: 'order_ready', title: serveTitle, body: serveBody,
+          severity: 'info', refType: 'order', refId: order._id, deepLink: '/kitchen',
+        }).catch((err) => console.error('[kds] serve-ready notify failed:', err.message));
+      }
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
         sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber, order.tokenNumber)
