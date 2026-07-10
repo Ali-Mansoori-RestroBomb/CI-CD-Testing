@@ -8,6 +8,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import connectDB from './config/db.js';
+import { sentryErrorContextMiddleware, attachSentryErrorHandler } from './observability/sentry.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import authRoutes from './routes/auth.routes.js';
@@ -330,6 +331,9 @@ app.use('/api/v1/public', publicLimiter, publicRoutes);
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
+
+app.use(sentryErrorContextMiddleware);
+attachSentryErrorHandler(app); // captures errors before the JSON error handler responds
 
 app.use((err, req, res, next) => {
   console.error(err);

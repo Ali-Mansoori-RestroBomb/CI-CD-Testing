@@ -41,6 +41,9 @@ async def lifespan(app: FastAPI):
 
     from src.config.settings import settings
 
+    from src.observability import init_sentry
+    init_sentry()
+
     if settings.database_url:
         try:
             from src.agent.setup import init_agent, shutdown_agent

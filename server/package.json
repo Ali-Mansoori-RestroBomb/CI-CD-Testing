@@ -22,6 +22,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.74.0",
     "@aws-sdk/client-s3": "^3.990.0",
+    "@sentry/node": "^9.47.1",
     "@socket.io/redis-adapter": "^8.3.0",
     "@whiskeysockets/baileys": "^7.0.0-rc13",
     "archiver": "^7.0.1",

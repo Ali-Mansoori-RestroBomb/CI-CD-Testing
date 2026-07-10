@@ -93,3 +93,6 @@ groq>=0.11
 pywebpush>=2.0.0
 python-dotenv>=1.0.0
 fastembed>=0.8
+
+# Sentry error monitoring (env-gated, see src/observability.py)
+sentry-sdk[fastapi]>=2.64.0

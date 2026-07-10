@@ -93,5 +93,10 @@ class Settings(BaseSettings):
     langfuse_secret_key: str = ""
     langfuse_host: str = "https://cloud.langfuse.com"
 
+    # Sentry error monitoring — leave sentry_dsn empty to disable (no-op).
+    sentry_dsn: str = ""
+    sentry_environment: str = ""
+    sentry_traces_sample_rate: float = 0.1
+
 
 settings = Settings()
