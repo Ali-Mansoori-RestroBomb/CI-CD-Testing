@@ -289,6 +289,17 @@ export default function SettleSheet({
   // Whether ANY offer is selected (used for mutual exclusivity with discount + loyalty)
   const offerSelected = !!selectedOfferId;
 
+  // In SESSION mode the selected offer is applied server-side at bill-done (offerId is sent
+  // in onConfirm), so `bill.grandTotal` is still PRE-offer. Preview that discount here so the
+  // displayed Total — and the split / UPI / redeem targets — reflect what will actually be
+  // charged, instead of showing the original (undiscounted) price. Cart mode passes a
+  // pre-computed propTotal, so previewOfferDiscount stays 0 there (no behavior change).
+  const previewOfferDiscount =
+    isSession && selectedOfferRow && selectedOfferRow.discountPreview > 0
+      ? selectedOfferRow.discountPreview
+      : 0;
+  const payableTotal = Math.max(0, grandTotal - previewOfferDiscount);
+
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
   const effectivePhone = isSession ? (bill?.customerPhone || '') : (orderCust?.phone || customerPhoneProp || '');
@@ -444,7 +455,7 @@ export default function SettleSheet({
     () => splitRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0),
     [splitRows]
   );
-  const splitRemaining = grandTotal - splitSum;
+  const splitRemaining = payableTotal - splitSum;
   const splitBalanced = Math.abs(splitRemaining) < TOL;
 
   function updateSplitRow(idx, field, val) {
@@ -616,7 +627,7 @@ export default function SettleSheet({
 
   const upiAmount =
     payMode === 'upi'
-      ? grandTotal
+      ? payableTotal
       : splitRows.filter((r) => r.method === 'upi').reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
 
   // ─── Render ─────────────────────────────────────────────────────────────────
@@ -1036,11 +1047,20 @@ export default function SettleSheet({
               </div>
             )}
 
-            {/* Offer discount (session-only) */}
+            {/* Offer discount already baked into the orders (session-only) */}
             {isSession && breakdown.offerDiscountTotal > 0 && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-green-700">Offer discount</span>
                 <span className="text-xs text-green-700 tabular-nums">−{rupee(breakdown.offerDiscountTotal)}</span>
+              </div>
+            )}
+
+            {/* Offer being applied now at settle — previewed (session-only). Server applies it
+                at bill-done via offerId, so bill.grandTotal doesn't include it yet. */}
+            {isSession && previewOfferDiscount > 0 && (
+              <div className="flex justify-between py-0.5">
+                <span className="text-xs text-emerald-700">{selectedOfferRow.label}</span>
+                <span className="text-xs text-emerald-700 tabular-nums">−{rupee(previewOfferDiscount)}</span>
               </div>
             )}
 
@@ -1113,8 +1133,13 @@ export default function SettleSheet({
                   <span className="text-sm text-gray-400 line-through tabular-nums">{rupee(grandTotal)}</span>
                   <span className="text-xl font-black text-green-600 tabular-nums">{rupee(0)}</span>
                 </span>
+              ) : previewOfferDiscount > 0 ? (
+                <span className="flex items-baseline gap-2">
+                  <span className="text-sm text-gray-400 line-through tabular-nums">{rupee(grandTotal)}</span>
+                  <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(payableTotal)}</span>
+                </span>
               ) : (
-                <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(grandTotal)}</span>
+                <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(payableTotal)}</span>
               )}
             </div>
           </div>
@@ -1150,7 +1175,7 @@ export default function SettleSheet({
                   key={idx}
                   row={row}
                   idx={idx}
-                  grandTotal={grandTotal}
+                  grandTotal={payableTotal}
                   onChange={updateSplitRow}
                   onRemove={removeSplitRow}
                   canRemove={splitRows.length > 2}
