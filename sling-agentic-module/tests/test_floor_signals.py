@@ -76,3 +76,20 @@ def test_compute_floor_signals_survives_failure():
              patch.object(F, "get_profile", new=AsyncMock(return_value=None)):
             return await F.compute_floor_signals("r1", "floor")
     assert asyncio.run(go()) == {"signals": []}
+
+
+def test_rush_prep_from_festival():
+    ext = {"festival": [{"name": "Diwali", "days_away": 1, "food": "mithai, gift boxes"}], "weather": None}
+    sigs = F._rush_prep_signals(ext)
+    assert sigs and sigs[0]["type"] == "rush_prep"
+    assert "Diwali" in sigs[0]["message"] and "mithai" in sigs[0]["message"]
+    assert sigs[0]["roles"] == ["manager", "floor"]
+
+def test_rush_prep_from_weather_rain_when_no_festival():
+    ext = {"festival": [], "weather": {"condition": "rain", "temp_c": 24}}
+    sigs = F._rush_prep_signals(ext)
+    assert sigs and "baarish" in sigs[0]["message"].lower()
+
+def test_rush_prep_silent_when_nothing():
+    assert F._rush_prep_signals({"festival": [], "weather": {"condition": "clear", "temp_c": 25}}) == []
+    assert F._rush_prep_signals({"festival": [], "weather": None}) == []

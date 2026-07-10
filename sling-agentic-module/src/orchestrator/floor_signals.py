@@ -89,6 +89,35 @@ def _slow_hour_signals(live: dict) -> list[dict]:
     return []
 
 
+def _rush_prep_signals(external: dict) -> list[dict]:
+    fests = (external or {}).get("festival") or []
+    weather = (external or {}).get("weather")
+    msg = sub = None
+    if fests:
+        f = fests[0]
+        when = "aaj" if f.get("days_away") == 0 else ("kal" if f.get("days_away") == 1 else f"{f.get('days_away')} din mein")
+        msg = f"{f['name']} {when} — demand up. {f.get('food', 'festive items')} prep karo."
+        sub = "festival · advance prep"
+    elif weather and weather.get("condition") == "rain":
+        msg = "Baarish aa rahi — chai / coffee / pakora demand badhega. Prep + delivery ready."
+        sub = "weather · rain"
+    elif weather and weather.get("condition") == "hot":
+        msg = "Garmi hai — cold drinks, ice, coffee ready rakho."
+        sub = "weather · hot"
+    if not msg:
+        return []
+    return [{
+        "id": "rush_prep",
+        "type": "rush_prep",
+        "severity": "good",
+        "roles": ["manager", "floor"],
+        "urgency": 0.55,
+        "message": msg,
+        "sub": sub,
+        "action": None,
+    }]
+
+
 async def compute_floor_signals(restaurant_id: str, role: str) -> dict:
     try:
         live = await compute_live_state(restaurant_id)
