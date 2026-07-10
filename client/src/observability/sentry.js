@@ -2,6 +2,12 @@
 // sentryOptions() is the pure, unit-tested seam.
 import * as Sentry from '@sentry/react';
 
+export function resolveTracesSampleRate(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return 0.1;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : 0.1;
+}
+
 export function sentryOptions(env) {
   const dsn = env?.VITE_SENTRY_DSN;
   if (!dsn || String(dsn).trim() === '') return null;
@@ -9,7 +15,7 @@ export function sentryOptions(env) {
     dsn,
     environment: env.VITE_SENTRY_ENVIRONMENT || env.MODE || 'development',
     integrations: [Sentry.browserTracingIntegration()],
-    tracesSampleRate: Number(env.VITE_SENTRY_TRACES_SAMPLE_RATE ?? 0.1),
+    tracesSampleRate: resolveTracesSampleRate(env.VITE_SENTRY_TRACES_SAMPLE_RATE),
   };
 }
 
