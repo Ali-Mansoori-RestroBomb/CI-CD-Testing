@@ -360,4 +360,33 @@ describe('evaluateOffers', () => {
       expect(results[0].active).toBe(true);
     });
   });
+
+  describe('price_override offer — never a selectable settle offer', () => {
+    // price_override offers are applied AUTOMATICALLY per item (the item's price is
+    // overridden when it's added to the cart). They carry no session-level discount, so
+    // they must be ineligible for the settle-sheet picker — otherwise a cashier can
+    // "apply" one that does nothing (or whose target item isn't even in the cart).
+    it('is active but NOT eligible, with zero discountPreview', () => {
+      const offers = [
+        makeOffer({
+          type: 'price_override',
+          value: 0,
+          priceOverrides: [{ itemId: 'item-1', newPrice: 49 }],
+        }),
+      ];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, NOW);
+      expect(results[0].eligible).toBe(false);
+      expect(results[0].discountPreview).toBe(0);
+      expect(results[0].reason).toBe('Auto-applied per item');
+    });
+
+    it('stays ineligible even when its target item IS in the cart', () => {
+      const offers = [
+        makeOffer({ type: 'price_override', value: 0, priceOverrides: [{ itemId: 'item-2', newPrice: 10 }] }),
+      ];
+      const results = evaluateOffers(offers, ITEMS, SUBTOTAL, NOW);
+      expect(results[0].eligible).toBe(false);
+      expect(results[0].discountPreview).toBe(0);
+    });
+  });
 });

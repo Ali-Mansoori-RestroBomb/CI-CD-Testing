@@ -95,6 +95,15 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
       return { ...base, active: false, eligible: false, discountPreview: 0, reason: 'Usage limit reached' };
     }
 
+    // --- 2b. price_override offers are applied AUTOMATICALLY per item: the item's price is
+    // already overridden when it's added to the cart (see getActivePriceOverrides → offerPrice),
+    // so there is no session-level discount to apply at settle (the server returns 0 for them).
+    // They must NOT appear as a selectable "applied" settle offer — otherwise a cashier can
+    // "apply" one that does nothing (and one whose item isn't even in the cart). ---
+    if (offer.type === 'price_override') {
+      return { ...base, active: true, eligible: false, discountPreview: 0, reason: 'Auto-applied per item' };
+    }
+
     // --- 3. Applicable subtotal (mirrors: itemIds scoping) ---
     let applicableSubtotal = subtotal;
     if (Array.isArray(offer.itemIds) && offer.itemIds.length > 0) {
