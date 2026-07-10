@@ -117,3 +117,22 @@ def test_compute_survives_external_failure():
             return await F.compute_floor_signals("r1", "manager")
     out = asyncio.run(go())
     assert any(s["type"] == "pace" for s in out["signals"])   # list survives; ambient signals still there
+
+
+def test_score_upsell_prefers_slow_high_margin():
+    cands = [
+        {"id": "i1", "name": "Pancake", "price": 129, "margin": 90, "velocity": 2},    # slow + high margin → best
+        {"id": "i2", "name": "Chai", "price": 49, "margin": 15, "velocity": 80},        # fast + low margin
+        {"id": "i3", "name": "Fries", "price": 119, "margin": 40, "velocity": 40},
+    ]
+    best = F._score_upsell(cands, stats={})
+    assert best["id"] == "i1" and best["reason"]
+
+def test_score_upsell_converts_breaks_tie():
+    cands = [{"id": "a", "name": "A", "price": 100, "margin": 50, "velocity": 10},
+             {"id": "b", "name": "B", "price": 100, "margin": 50, "velocity": 10}]
+    best = F._score_upsell(cands, stats={"b": {"rate": 0.9}, "a": {"rate": 0.1}})
+    assert best["id"] == "b"     # same margin/velocity → the one that converts wins
+
+def test_score_upsell_empty_none():
+    assert F._score_upsell([], {}) is None

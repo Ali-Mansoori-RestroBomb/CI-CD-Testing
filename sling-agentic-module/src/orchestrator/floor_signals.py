@@ -141,3 +141,23 @@ async def compute_floor_signals(restaurant_id: str, role: str) -> dict:
     except Exception as e:
         log.warning("floor_rush_prep_failed", error=str(e))
     return {"signals": _rank_and_cap(signals, role)}
+
+
+def _score_upsell(candidates: list[dict], stats: dict) -> dict | None:
+    if not candidates:
+        return None
+    max_m = max((c.get("margin", 0) for c in candidates), default=0) or 1
+    max_v = max((c.get("velocity", 0) for c in candidates), default=0) or 1
+    best, best_score, best_reason = None, -1.0, ""
+    for c in candidates:
+        margin_n = max(0.0, c.get("margin", 0)) / max_m           # high margin → high
+        slow_n = 1 - (c.get("velocity", 0) / max_v)               # low velocity → high (slow-mover)
+        rate = stats.get(c.get("id"), {}).get("rate", 0.5)        # converts here (unknown = neutral)
+        score = 0.4 * margin_n + 0.35 * slow_n + 0.25 * rate
+        if score > best_score:
+            reason = ("slow item · margin high" if slow_n > 0.5 and margin_n > 0.5
+                      else "high margin" if margin_n > 0.6
+                      else "slow mover · move it" if slow_n > 0.6
+                      else "yahan chalta hai")
+            best, best_score, best_reason = c, score, reason
+    return {**best, "score": round(best_score, 3), "reason": best_reason}
