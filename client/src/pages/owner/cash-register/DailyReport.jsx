@@ -20,6 +20,20 @@ function reportHtml(r) {
   )).join('');
   const puRows = (r.personalUse?.items || []).map((i) => row(esc(i.name), money(i.amount))).join('');
   const c = r.cash || {};
+  const bm = r.byMethod || {};
+  // A dining-sale payment method row, with its order count and the top items sold on it
+  // shown as indented sub-rows (so the report shows what sold on cash vs UPI etc.).
+  const methodBlock = (label, amount, m) => {
+    const mm = m || {};
+    const head = row(`${label}${mm.count ? ` <span class="q">×${esc(mm.count)} ord</span>` : ''}`, money(amount));
+    const subs = (mm.items || []).map((it) =>
+      `<tr class="sub"><td>${esc(it.name)} <span class="q">×${esc(it.qty)}</span></td><td class="amt">${money(it.revenue)}</td></tr>`
+    ).join('');
+    const disc = mm.discount > 0
+      ? `<tr class="sub"><td class="q">discount given</td><td class="amt q">−${money(mm.discount)}</td></tr>`
+      : '';
+    return head + subs + disc;
+  };
   const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [] };
   const internalBlock = (inc.total?.count || 0) === 0 ? '' : `
         <table>
@@ -64,10 +78,10 @@ function reportHtml(r) {
           <thead><tr><th colspan="2">Dining Sale</th></tr></thead>
           <tbody>
             ${row('<b>Total Dining Sale</b>', `<b>${money(r.dining?.total)}</b>`)}
-            ${row('Cash', money(r.dining?.cash))}
-            ${row('UPI', money(r.dining?.upi))}
-            ${row('Card', money(r.dining?.card))}
-            ${row('Online', money(r.dining?.online))}
+            ${methodBlock('Cash', r.dining?.cash, bm.cash)}
+            ${methodBlock('UPI', r.dining?.upi, bm.upi)}
+            ${methodBlock('Card', r.dining?.card, bm.card)}
+            ${methodBlock('Online', r.dining?.online, bm.online)}
           </tbody>
         </table>
         <table>
@@ -106,6 +120,8 @@ const REPORT_CSS = `
   .rpt td.amt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rpt tr.grp td { background: #fafafa; font-weight: 700; }
   .rpt tr.tot td { border-top: 2px solid #111; }
+  .rpt tr.sub td { background: #fcfcfd; font-size: 11px; color: #374151; }
+  .rpt tr.sub td:first-child { padding-left: 22px; }
   .rpt .q { color: #6b7280; font-size: 11px; }
   .rpt .empty { color: #9ca3af; text-align: center; }
 `;
