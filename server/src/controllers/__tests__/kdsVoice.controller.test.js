@@ -1,0 +1,44 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeKdsVoiceController } from '../kdsVoice.controller.js';
+
+function fakeRes() {
+  return { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+}
+const stt = { transcribe: async () => ({ transcript: 'ho gaya' }) };
+const tts = { synthesize: async () => ({ audio: Buffer.from('WAVDATA') }) };
+const loadOrder = async (rid, oid) => (oid === 'o1' ? { _id: 'o1', tableNumber: 4, items: [{ name: 'Americano', quantity: 1 }] } : null);
+const ctrl = makeKdsVoiceController({ stt, tts, loadOrder });
+
+describe('kdsVoice controller', () => {
+  it('utterance → transcript + command intent', async () => {
+    const req = { params: { restaurantId: 'r1' }, user: { restaurantId: 'r1' }, body: Buffer.from('wav') };
+    const res = fakeRes();
+    await ctrl.postUtterance(req, res, () => {});
+    assert.equal(res.body.transcript, 'ho gaya');
+    assert.equal(res.body.kind, 'command');
+    assert.equal(res.body.intent, 'done');
+  });
+
+  it('utterance rejects a foreign restaurant', async () => {
+    const req = { params: { restaurantId: 'r2' }, user: { restaurantId: 'r1' }, body: Buffer.from('wav') };
+    const res = fakeRes();
+    await ctrl.postUtterance(req, res, () => {});
+    assert.equal(res.statusCode, 403);
+  });
+
+  it('callout → text + base64 audio', async () => {
+    const req = { params: { restaurantId: 'r1' }, user: { restaurantId: 'r1' }, body: { orderId: 'o1' } };
+    const res = fakeRes();
+    await ctrl.postCallout(req, res, () => {});
+    assert.match(res.body.text, /Americano/);
+    assert.equal(Buffer.from(res.body.audioBase64, 'base64').toString(), 'WAVDATA');
+  });
+
+  it('callout 404 for an unknown order', async () => {
+    const req = { params: { restaurantId: 'r1' }, user: { restaurantId: 'r1' }, body: { orderId: 'zzz' } };
+    const res = fakeRes();
+    await ctrl.postCallout(req, res, () => {});
+    assert.equal(res.statusCode, 404);
+  });
+});

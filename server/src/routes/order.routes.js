@@ -13,6 +13,7 @@ import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as orderController from '../controllers/order.controller.js';
 import { approveOrder, rejectOrder } from '../controllers/orderApproval.controller.js';
 import * as kdsController from '../controllers/kds.controller.js';
+import kdsVoice from '../controllers/kdsVoice.instance.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'orderId'));
@@ -150,6 +151,21 @@ router.get(
   requireKitchen,
   requireActivePlan,
   kdsController.getKdsPlan
+);
+
+router.post(
+  '/:restaurantId/kds/voice/utterance',
+  requireKitchen,
+  requireActivePlan,
+  express.raw({ type: 'audio/wav', limit: '2mb' }),
+  kdsVoice.postUtterance
+);
+router.post(
+  '/:restaurantId/kds/voice/callout',
+  requireKitchen,
+  requireActivePlan,
+  express.json({ limit: '256kb' }),
+  kdsVoice.postCallout
 );
 
 export default router;
