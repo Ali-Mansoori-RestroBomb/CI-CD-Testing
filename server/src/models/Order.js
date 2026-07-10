@@ -438,6 +438,12 @@ OrderSchema.index(
 );
 OrderSchema.index({ restaurantId: 1, status: 1 });
 OrderSchema.index({ restaurantId: 1, status: 1, tableType: 1 });
+// Cover the hottest read shape: filter by restaurantId (+ optionally status) over a
+// createdAt window, sorted by createdAt. Used by the dashboard today-summary, KDS /
+// pipeline-counts, the orders list, the shift/drawer widget and analytics — all of which
+// previously seeked on the restaurantId prefix and sorted createdAt in memory.
+OrderSchema.index({ restaurantId: 1, createdAt: -1 });
+OrderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
