@@ -1182,6 +1182,42 @@ export async function createManualOrder(req, res, next) {
     }
     await order.save();
     await finalizeFirstCheck(session, order); // first round → record the session's check number
+
+    // Customer attribution — store/enrich the Customer from this punch so a name + number
+    // entered in Fast POS actually lands on the Customers page (with order count + spend),
+    // independent of loyalty. Upsert by phone, fill a BLANK name without clobbering a real one,
+    // link the order, and bump counters. Best-effort: never fail the punch on this.
+    if (!isInternalPunch && order.customerPhone) {
+      try {
+        const nm = (order.customerName || '').trim();
+        // NOTE: restaurantId + phone come from the (Mongoose-cast) filter on upsert — do NOT
+        // set them in the pipeline, or restaurantId would be stored as a raw string (aggregation
+        // $set does no schema casting) and break every ObjectId match afterwards.
+        const cust = await Customer.findOneAndUpdate(
+          { restaurantId, phone: order.customerPhone },
+          [
+            {
+              $set: {
+                // fill name only when the stored one is missing/blank (don't overwrite a real name)
+                name: { $cond: [{ $in: [{ $ifNull: ['$name', ''] }, ['', null]] }, nm, '$name'] },
+                orderCount: { $add: [{ $ifNull: ['$orderCount', 0] }, 1] },
+                totalSpend: { $add: [{ $ifNull: ['$totalSpend', 0] }, order.total || 0] },
+                lastOrderAt: order.createdAt,
+                lastOrderId: order._id,
+              },
+            },
+          ],
+          { new: true, upsert: true }
+        );
+        if (cust?._id) {
+          order.customerId = cust._id; // so the emit below + any later order.save() persist it
+          await Order.updateOne({ _id: order._id }, { $set: { customerId: cust._id } });
+        }
+      } catch (custErr) {
+        console.error('[punch] customer attribution failed for order', order?._id?.toString(), '—', custErr?.message);
+      }
+    }
+
     notifyRegisterClosedOnOrder(req.app.get('io'), restaurantId).catch(() => {}); // nudge to open drawer if none is running
 
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
