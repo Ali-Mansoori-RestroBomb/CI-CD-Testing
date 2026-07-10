@@ -289,16 +289,26 @@ export default function SettleSheet({
   // Whether ANY offer is selected (used for mutual exclusivity with discount + loyalty)
   const offerSelected = !!selectedOfferId;
 
-  // In SESSION mode the selected offer is applied server-side at bill-done (offerId is sent
-  // in onConfirm), so `bill.grandTotal` is still PRE-offer. Preview that discount here so the
-  // displayed Total — and the split / UPI / redeem targets — reflect what will actually be
-  // charged, instead of showing the original (undiscounted) price. Cart mode passes a
-  // pre-computed propTotal, so previewOfferDiscount stays 0 there (no behavior change).
+  // Offer discount ALREADY baked into bill.grandTotal, from offers applied at PUNCH
+  // (per-order appliedOffer → billBreakdown.offerDiscountTotal).
+  const appliedOfferDiscount = isSession ? (Number(breakdown.offerDiscountTotal) || 0) : 0;
+
+  // The offer being selected NOW at settle. On the server this becomes a session-level
+  // discount that REPLACES per-order offers (manualDiscount.replacedOffer → computeSessionBill
+  // drops offerDiscountTotal), so the net effective discount is THIS offer alone — not this
+  // offer PLUS the punch-time one. Preview the NET delta so we never double-count an offer
+  // that is already inside grandTotal. Cart mode passes a pre-computed propTotal → stays 0.
   const previewOfferDiscount =
     isSession && selectedOfferRow && selectedOfferRow.discountPreview > 0
       ? selectedOfferRow.discountPreview
       : 0;
-  const payableTotal = Math.max(0, grandTotal - previewOfferDiscount);
+  const payableTotal =
+    previewOfferDiscount > 0
+      ? Math.max(0, grandTotal + appliedOfferDiscount - previewOfferDiscount)
+      : grandTotal;
+  // True pre-any-offer total (adds back the punch-time offer that the settle offer replaces),
+  // used as the struck-through "before" price when a settle offer is being previewed.
+  const preOfferTotal = grandTotal + appliedOfferDiscount;
 
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
@@ -1067,16 +1077,18 @@ export default function SettleSheet({
               </div>
             )}
 
-            {/* Offer discount already baked into the orders (session-only) */}
-            {isSession && breakdown.offerDiscountTotal > 0 && (
+            {/* Offer discount already baked into the orders at punch (session-only). Hidden
+                when a settle offer is selected — that REPLACES per-order offers, so showing
+                both would double-count (the selected offer is previewed on its own line). */}
+            {isSession && breakdown.offerDiscountTotal > 0 && previewOfferDiscount === 0 && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-green-700">Offer discount</span>
                 <span className="text-xs text-green-700 tabular-nums">−{rupee(breakdown.offerDiscountTotal)}</span>
               </div>
             )}
 
-            {/* Offer being applied now at settle — previewed (session-only). Server applies it
-                at bill-done via offerId, so bill.grandTotal doesn't include it yet. */}
+            {/* Offer being applied now at settle — previewed (session-only). Replaces any
+                punch-time offer above; net total already reflects the delta in payableTotal. */}
             {isSession && previewOfferDiscount > 0 && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-emerald-700">{selectedOfferRow.label}</span>
@@ -1155,7 +1167,7 @@ export default function SettleSheet({
                 </span>
               ) : previewOfferDiscount > 0 ? (
                 <span className="flex items-baseline gap-2">
-                  <span className="text-sm text-gray-400 line-through tabular-nums">{rupee(grandTotal)}</span>
+                  <span className="text-sm text-gray-400 line-through tabular-nums">{rupee(preOfferTotal)}</span>
                   <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(payableTotal)}</span>
                 </span>
               ) : (
