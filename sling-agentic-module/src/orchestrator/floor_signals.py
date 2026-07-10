@@ -35,3 +35,52 @@ def _rank_and_cap(signals: list[dict], role: str, cap: int = CAP) -> list[dict]:
         s.pop("roles", None)
         out.append(s)
     return out
+
+
+def _forgotten_tab_signals(live: dict) -> list[dict]:
+    out = []
+    for a in live.get("alerts", []):
+        mins = a.get("minutes", 0)
+        out.append({
+            "id": f"forgotten:{a.get('kind')}:{mins}",
+            "type": a.get("kind", "forgotten_tab"),
+            "severity": "warn",
+            "roles": ["floor", "manager"],
+            "urgency": min(1.0, 0.5 + mins / 60.0),   # older → more urgent
+            "message": a.get("message", ""),
+            "sub": "slot venue · open spot",
+            "action": None,
+        })
+    return out
+
+
+def _pace_signals(live: dict) -> list[dict]:
+    mode = live.get("mode")
+    if mode == "busy":
+        spots = live.get("openSpots", 0)
+        return [{
+            "id": "pace:busy",
+            "type": "pace",
+            "severity": "momentum",
+            "roles": ["manager", "floor"],
+            "urgency": 0.6,
+            "message": f"Peak chal raha hai — abhi {spots} spots active.",
+            "sub": "ek aur haath counter pe rakho",
+            "action": None,
+        }]
+    return []
+
+
+def _slow_hour_signals(live: dict) -> list[dict]:
+    if live.get("mode") == "slow":
+        return [{
+            "id": "slow_hour",
+            "type": "slow_hour",
+            "severity": "warn",
+            "roles": ["manager"],
+            "urgency": 0.4,
+            "message": "Abhi slow hai — ek quick offer bhej do, dead time bharo.",
+            "sub": "pace baseline se neeche",
+            "action": None,
+        }]
+    return []

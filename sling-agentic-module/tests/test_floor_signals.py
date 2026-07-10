@@ -1,5 +1,6 @@
 # tests/test_floor_signals.py
 from src.orchestrator.floor_signals import _rank_and_cap
+from src.orchestrator import floor_signals as F
 
 def _sig(id, urg, roles):
     return {"id": id, "type": "t", "severity": "warn", "roles": roles,
@@ -21,3 +22,29 @@ def test_manager_sees_floor_and_manager():
 def test_cap_truncates():
     sigs = [_sig(str(i), i / 10, ["floor"]) for i in range(6)]
     assert len(_rank_and_cap(sigs, "floor", cap=3)) == 3
+
+
+def test_forgotten_tab_signals_from_alerts():
+    live = {"alerts": [{"kind": "forgotten_tab", "minutes": 25, "message": "Spot 25 min se open — bhula toh nahi?"},
+                       {"kind": "stale_session", "minutes": 200, "message": "..."}]}
+    sigs = F._forgotten_tab_signals(live)
+    assert len(sigs) == 2                                  # both alert kinds surface
+    ft = [s for s in sigs if s["type"] == "forgotten_tab"][0]
+    assert ft["severity"] == "warn" and "floor" in ft["roles"] and "manager" in ft["roles"]
+    assert "bhula" in ft["message"] and ft["action"] is None
+
+def test_pace_busy_is_manager_and_floor():
+    sigs = F._pace_signals({"mode": "busy", "openSpots": 5, "hourOrders": 12})
+    assert sigs and sigs[0]["type"] == "pace"
+    assert "manager" in sigs[0]["roles"]
+
+def test_pace_normal_silent():
+    assert F._pace_signals({"mode": "normal", "openSpots": 2, "hourOrders": 5}) == []
+
+def test_slow_hour_is_manager_only():
+    sigs = F._slow_hour_signals({"mode": "slow", "hourOrders": 2})
+    assert sigs and sigs[0]["type"] == "slow_hour"
+    assert sigs[0]["roles"] == ["manager"] and "slow" in sigs[0]["message"].lower()
+
+def test_slow_hour_silent_when_not_slow():
+    assert F._slow_hour_signals({"mode": "busy"}) == []
