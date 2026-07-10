@@ -53,4 +53,23 @@ describe('computeCookNext', () => {
     const { nextOrderId } = computeCookNext(orders, { now: NOW });
     assert.equal(nextOrderId, 'o1'); // oldest
   });
+
+  it('returns a ranked sequence and per-order rank', () => {
+    const orders = [
+      { _id: 'o1', status: 'preparing', createdAt: minsAgo(5), items: [] },
+      { _id: 'o2', status: 'received', createdAt: minsAgo(1), items: [] },
+      { _id: 'o3', status: 'received', createdAt: minsAgo(3), items: [] },
+    ];
+    const predictedReadyById = {
+      o1: { readyAtMs: NOW + 9 * 60000 },
+      o2: { readyAtMs: NOW + 2 * 60000 }, // most urgent -> rank 1
+      o3: { readyAtMs: NOW + 5 * 60000 },
+    };
+    const { sequence, byOrderId, nextOrderId } = computeCookNext(orders, { predictedReadyById, now: NOW });
+    assert.deepEqual(sequence, ['o2', 'o3', 'o1']);
+    assert.equal(nextOrderId, 'o2');
+    assert.equal(byOrderId.o2.rank, 1);
+    assert.equal(byOrderId.o3.rank, 2);
+    assert.equal(byOrderId.o1.rank, 3);
+  });
 });

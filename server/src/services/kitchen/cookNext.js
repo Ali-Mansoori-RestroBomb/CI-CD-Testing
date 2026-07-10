@@ -37,26 +37,25 @@ export function computeCookNext(orders, { predictedReadyById = {}, now = Date.no
     }
   }
 
-  // Next = most urgent active order (least predicted remaining; tie → oldest createdAt).
+  // Full make-order: most urgent first (least predicted remaining, tie → oldest).
   const remainingOf = (o) => {
     const p = predictedReadyById[String(o._id)];
     return p && p.readyAtMs != null ? (p.readyAtMs - now) / 60000 : Infinity;
   };
-  let nextOrderId = null;
-  let best = null;
-  for (const o of active) {
-    const cand = { rem: remainingOf(o), created: new Date(o.createdAt).getTime(), id: String(o._id) };
-    if (!best || cand.rem < best.rem || (cand.rem === best.rem && cand.created < best.created)) {
-      best = cand;
-      nextOrderId = cand.id;
-    }
-  }
+  const ranked = [...active].sort((a, b) => {
+    const ra = remainingOf(a);
+    const rb = remainingOf(b);
+    if (ra !== rb) return ra - rb;
+    return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+  });
+  const sequence = ranked.map((o) => String(o._id));
+  const nextOrderId = sequence[0] || null;
 
   const byOrderId = {};
-  for (const o of active) {
+  ranked.forEach((o, i) => {
     const id = String(o._id);
-    byOrderId[id] = { isNext: id === nextOrderId, batchLabel: batchLabelByOrder.get(id) || null };
-  }
+    byOrderId[id] = { isNext: i === 0, rank: i + 1, batchLabel: batchLabelByOrder.get(id) || null };
+  });
 
-  return { byOrderId, batches, nextOrderId };
+  return { byOrderId, batches, nextOrderId, sequence };
 }
