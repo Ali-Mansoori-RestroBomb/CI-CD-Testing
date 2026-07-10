@@ -1,6 +1,6 @@
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { sentryEnabled, buildSentryContext } from './sentry.js';
+import { sentryEnabled, buildSentryContext, resolveTracesSampleRate } from './sentry.js';
 
 describe('server sentry seam', () => {
   const orig = process.env.SENTRY_DSN;
@@ -31,5 +31,35 @@ describe('server sentry seam', () => {
     const ctx = buildSentryContext({ user: { id: 'u1', role: 'owner', restaurantId: 'r9' } });
     assert.deepEqual(ctx.user, { id: 'u1', role: 'owner' });
     assert.equal(ctx.tags.restaurantId, 'r9');
+  });
+});
+
+describe('resolveTracesSampleRate', () => {
+  test('undefined defaults to 0.1', () => {
+    assert.equal(resolveTracesSampleRate(undefined), 0.1);
+  });
+
+  test('empty string defaults to 0.1', () => {
+    assert.equal(resolveTracesSampleRate(''), 0.1);
+  });
+
+  test('whitespace-only string defaults to 0.1', () => {
+    assert.equal(resolveTracesSampleRate('   '), 0.1);
+  });
+
+  test('non-numeric garbage defaults to 0.1', () => {
+    assert.equal(resolveTracesSampleRate('abc'), 0.1);
+  });
+
+  test('"0" resolves to 0', () => {
+    assert.equal(resolveTracesSampleRate('0'), 0);
+  });
+
+  test('"0.25" resolves to 0.25', () => {
+    assert.equal(resolveTracesSampleRate('0.25'), 0.25);
+  });
+
+  test('"1" resolves to 1', () => {
+    assert.equal(resolveTracesSampleRate('1'), 1);
   });
 });

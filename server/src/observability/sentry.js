@@ -9,6 +9,21 @@ export function sentryEnabled() {
 
 let _initialized = false;
 
+// Pure: default to 0.1 on undefined/null/blank/whitespace/non-finite input. `??` alone
+// is not enough here because `SENTRY_TRACES_SAMPLE_RATE=` (blank, same "blank = accept
+// default" convention as SENTRY_DSN) leaves the env var as '', and Number('') === 0 —
+// which would silently disable trace sampling instead of falling back to the default.
+export function resolveTracesSampleRate(raw) {
+  if (raw === undefined || raw === null) return 0.1;
+  if (typeof raw === 'string' && raw.trim() === '') return 0.1;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : 0.1;
+}
+
+// NOTE: a `true` return means Sentry.init() was called without throwing — it does NOT
+// mean the DSN is deliverable. The SDK swallows a malformed-but-parseable DSN internally
+// (logs a warning, never throws), so callers must not treat this return value as a
+// Sentry health check.
 export function initSentry() {
   if (_initialized || !sentryEnabled()) return false;
   try {
@@ -16,7 +31,7 @@ export function initSentry() {
       dsn: process.env.SENTRY_DSN,
       environment: process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || 'development',
       release: process.env.SENTRY_RELEASE || undefined,
-      tracesSampleRate: Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? 0.1),
+      tracesSampleRate: resolveTracesSampleRate(process.env.SENTRY_TRACES_SAMPLE_RATE),
     });
     _initialized = true;
     return true;
