@@ -134,13 +134,13 @@ describe('evaluateOffers', () => {
   });
 
   describe('combo offer', () => {
-    it('returns eligible:false with "Combo items missing" when items absent', () => {
+    it('returns eligible:false naming the missing items when they are absent', () => {
       const offers = [
         makeOffer({
           type: 'combo',
           comboItems: [
-            { itemId: 'item-99', qty: 1 },
-            { itemId: 'item-88', qty: 1 },
+            { itemId: 'item-99', name: 'Croissant', qty: 1 },
+            { itemId: 'item-88', name: 'Latte', qty: 1 },
           ],
           comboPrice: 300,
         }),
@@ -148,23 +148,25 @@ describe('evaluateOffers', () => {
       const results = evaluateOffers(offers, ITEMS, SUBTOTAL, NOW);
       const r = results[0];
       expect(r.eligible).toBe(false);
-      expect(r.reason).toBe('Combo items missing');
+      // active (still live) but locked — cashier sees what to add
+      expect(r.active).toBe(true);
+      expect(r.reason).toBe('Add Croissant + Latte');
       expect(r.discountPreview).toBe(0);
     });
 
-    it('returns eligible:false when combo item qty insufficient', () => {
+    it('returns eligible:false naming the item when combo qty is insufficient', () => {
       const offers = [
         makeOffer({
           type: 'combo',
           comboItems: [
-            { itemId: 'item-1', qty: 5 }, // only 1 in cart
+            { itemId: 'item-1', name: 'Toast', qty: 5 }, // only 1 in cart
           ],
           comboPrice: 100,
         }),
       ];
       const results = evaluateOffers(offers, ITEMS, SUBTOTAL, NOW);
       expect(results[0].eligible).toBe(false);
-      expect(results[0].reason).toBe('Combo items missing');
+      expect(results[0].reason).toBe('Add Toast');
     });
 
     it('returns eligible:true with comboItemTotal - comboPrice preview when items present', () => {
