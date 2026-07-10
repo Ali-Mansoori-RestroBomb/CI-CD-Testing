@@ -74,3 +74,28 @@ def test_reconcile_marks_miss_when_not_sold():
             await UL.reconcile_upsells("r1", now=now)
     asyncio.run(go())
     assert sug.update_one.await_args[0][1]["$set"]["hit"] is False
+
+
+def test_get_coach_metrics_counts():
+    now = datetime(2026, 7, 10, 15, 0, tzinfo=timezone.utc)
+    sug = _coll()
+    # suggestions coll count_documents used for hits_today + suggestions_last_hour
+    sug.count_documents = AsyncMock(side_effect=[7, 2])   # hits_today=7, suggestions_last_hour=2
+    orders = MagicMock(); orders.count_documents = AsyncMock(return_value=9)   # orders_last_hour=9
+    db = MagicMock(); db.__getitem__ = MagicMock(return_value=orders)
+    async def go():
+        with patch.object(UL, "_coll", return_value=sug), patch.object(UL, "_get_db", return_value=db):
+            return await UL.get_coach_metrics("r1", now=now)
+    m = asyncio.run(go())
+    assert m == {"hits_today": 7, "orders_last_hour": 9, "suggestions_last_hour": 2}
+
+def test_reconcile_all_due_iterates_restaurants():
+    sug = _coll()
+    sug.distinct = AsyncMock(return_value=["r1", "r2"])
+    async def go():
+        with patch.object(UL, "_coll", return_value=sug), \
+             patch.object(UL, "reconcile_upsells", new=AsyncMock(return_value=2)) as rec:
+            total = await UL.reconcile_all_due(now=datetime(2026, 7, 10, tzinfo=timezone.utc))
+            return total, rec
+    total, rec = asyncio.run(go())
+    assert total == 4 and rec.await_count == 2      # 2 restaurants × 2 resolved each

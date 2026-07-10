@@ -81,3 +81,45 @@ async def get_upsell_stats(restaurant_id):
     for it, a in agg.items():
         a["rate"] = round(a["hits"] / a["suggested"], 2) if a["suggested"] else 0.0
     return agg
+
+
+async def get_coach_metrics(restaurant_id, now=None):
+    coll = _coll()
+    db = _get_db()
+    if coll is None or db is None:
+        return {"hits_today": 0, "orders_last_hour": 0, "suggestions_last_hour": 0}
+    now = now or datetime.now(timezone.utc)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    hour_ago = now - timedelta(hours=1)
+    rid = _parse_rid(restaurant_id)
+    try:
+        hits_today = await coll.count_documents({"restaurantId": restaurant_id, "resolved": True, "hit": True,
+                                                 "suggestedAt": {"$gte": day_start}})
+        suggestions_last_hour = await coll.count_documents({"restaurantId": restaurant_id,
+                                                            "suggestedAt": {"$gte": hour_ago}})
+        orders_last_hour = await db["orders"].count_documents({"restaurantId": rid, "createdAt": {"$gte": hour_ago}})
+    except Exception as e:
+        log.warning("coach_metrics_failed", error=str(e)[:120])
+        return {"hits_today": 0, "orders_last_hour": 0, "suggestions_last_hour": 0}
+    return {"hits_today": hits_today, "orders_last_hour": orders_last_hour,
+            "suggestions_last_hour": suggestions_last_hour}
+
+
+async def reconcile_all_due(now=None):
+    coll = _coll()
+    if coll is None:
+        return 0
+    now = now or datetime.now(timezone.utc)
+    try:
+        rids = await coll.distinct("restaurantId", {"resolved": False,
+                                                    "suggestedAt": {"$lte": now - timedelta(minutes=OUTCOME_WINDOW_MIN)}})
+    except Exception as e:
+        log.warning("reconcile_all_failed", error=str(e)[:120])
+        return 0
+    total = 0
+    for rid in rids:
+        try:
+            total += await reconcile_upsells(rid, now=now)
+        except Exception as e:
+            log.warning("reconcile_one_failed", rid=str(rid), error=str(e)[:120])
+    return total
