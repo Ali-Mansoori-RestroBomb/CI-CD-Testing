@@ -83,7 +83,12 @@ gated by `requireKitchen` + `requireActivePlan` + smart-mode + `settings.kds.voi
 
 `Restaurant.settings.kds.voice` (new subdoc): `{ enabled: false, speaker: 'rohan' }`
 (`'rohan' | 'priya'`). Voice affordances render only when `settings.kds.mode === 'smart'` **and**
-`voice.enabled`. Config also readable from env for provider defaults (`SARVAM_TTS_SPEAKER`).
+`voice.enabled`; the two server endpoints enforce the same gate (403 otherwise).
+
+**Stage-1 known limitation:** the callout uses **one global TTS voice** (`SARVAM_TTS_SPEAKER`,
+default `rohan`). The per-restaurant `settings.kds.voice.speaker` field is stored/validated but
+**not yet read** by `postCallout` — wiring it (pass the speaker per synth call) is a small fast
+follow, tracked here so the stored setting isn't mistaken for active.
 
 ## 7. Safety & cost (always-on)
 
