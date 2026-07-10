@@ -136,3 +136,21 @@ def test_score_upsell_converts_breaks_tie():
 
 def test_score_upsell_empty_none():
     assert F._score_upsell([], {}) is None
+
+
+def test_upsell_signals_builds_from_candidates():
+    cands = [{"id": "i1", "name": "Pancake", "price": 129, "margin": 90, "velocity": 2}]
+    async def go():
+        with patch.object(F, "_upsell_candidates", new=AsyncMock(return_value=cands)), \
+             patch.object(F, "get_upsell_stats", new=AsyncMock(return_value={})):
+            return await F._upsell_signals("r1")
+    sigs = asyncio.run(go())
+    assert sigs and sigs[0]["type"] == "upsell" and sigs[0]["roles"] == ["floor"]
+    assert "Pancake" in sigs[0]["message"] and sigs[0]["action"]["tool"] is None  # info coach signal, no write
+
+def test_upsell_signals_empty_when_no_candidates():
+    async def go():
+        with patch.object(F, "_upsell_candidates", new=AsyncMock(return_value=[])), \
+             patch.object(F, "get_upsell_stats", new=AsyncMock(return_value={})):
+            return await F._upsell_signals("r1")
+    assert asyncio.run(go()) == []

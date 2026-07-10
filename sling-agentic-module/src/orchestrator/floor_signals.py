@@ -7,11 +7,16 @@ self-contained ambient signals (forgotten_tab / pace / slow_hour); the 4-factor 
 context (rush_prep), and cart-contextual signals arrive in follow-on plans.
 """
 
+from datetime import datetime, timedelta, timezone
+
 import structlog
 
 from src.awareness.live_state import compute_live_state
 from src.awareness.profile import get_profile
+from src.orchestrator.menu_doctor import _get_recipe_costs
+from src.orchestrator.upsell_learning import get_upsell_stats
 from src.services.external_context import get_external_context
+from src.tools.owner_tools import _get_db, _parse_rid
 
 log = structlog.get_logger()
 
@@ -161,3 +166,51 @@ def _score_upsell(candidates: list[dict], stats: dict) -> dict | None:
                       else "yahan chalta hai")
             best, best_score, best_reason = c, score, reason
     return {**best, "score": round(best_score, 3), "reason": best_reason}
+
+
+async def _upsell_candidates(restaurant_id: str) -> list[dict]:
+    db = _get_db()
+    if db is None:
+        return []
+    rid = _parse_rid(restaurant_id)
+    items = await db["menuitems"].find(
+        {"restaurantId": rid, "isAvailable": {"$ne": False}}, {"name": 1, "price": 1}).to_list(length=2000)
+    try:
+        cost_map = await _get_recipe_costs(restaurant_id)
+    except Exception:
+        cost_map = {}
+    since = datetime.now(timezone.utc) - timedelta(days=14)
+    vel_rows = await db["orders"].aggregate([
+        {"$match": {"restaurantId": rid, "createdAt": {"$gte": since}}},
+        {"$unwind": "$items"},
+        {"$group": {"_id": "$items.menuItemId", "n": {"$sum": 1}}},
+    ]).to_list(length=5000)
+    vel = {str(r["_id"]): r["n"] for r in vel_rows if r.get("_id") is not None}
+    out = []
+    for it in items:
+        iid = str(it["_id"])
+        price = it.get("price", 0) or 0
+        cost = cost_map.get(iid, 0) or 0
+        out.append({"id": iid, "name": it.get("name", "?"), "price": price,
+                    "margin": max(0.0, price - cost), "velocity": vel.get(iid, 0)})
+    return out
+
+
+async def _upsell_signals(restaurant_id: str) -> list[dict]:
+    cands = await _upsell_candidates(restaurant_id)
+    if not cands:
+        return []
+    stats = await get_upsell_stats(restaurant_id)
+    best = _score_upsell(cands, stats)
+    if not best:
+        return []
+    return [{
+        "id": f"upsell:{best['id']}",
+        "type": "upsell",
+        "severity": "momentum",
+        "roles": ["floor"],
+        "urgency": 0.65,
+        "message": f"💰 {best['name']} becho — {best['reason']}.",
+        "sub": f"₹{round(best['price'])} · aaj push karo",
+        "action": {"label": f"Suggest {best['name']}", "tool": None, "params": {"item_id": best["id"]}},
+    }]
