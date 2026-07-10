@@ -31,4 +31,12 @@ describe('buildKdsPlan cook-next annotation', () => {
     assert.equal(t.isNext, false);
     assert.equal(t.batchLabel, null);
   });
+
+  it('sets queueRank in smart mode and null otherwise', () => {
+    const withRank = { o1: { isNext: true, batchLabel: null, rank: 1 } };
+    const smartPlan = buildKdsPlan({ orders: [order], restaurant: smart, now: NOW, cookNextById: withRank });
+    assert.equal(smartPlan.lanes.find((l) => l.key === 'counter').tickets[0].queueRank, 1);
+    const simplePlan = buildKdsPlan({ orders: [order], restaurant: simple, now: NOW, cookNextById: withRank });
+    assert.equal(simplePlan.lanes.find((l) => l.key === 'counter').tickets[0].queueRank, null);
+  });
 });

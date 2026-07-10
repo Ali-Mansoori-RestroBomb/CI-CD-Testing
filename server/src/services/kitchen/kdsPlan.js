@@ -51,6 +51,7 @@ function toTicket(order, now, targets, predicted, smart, cook) {
     etaConfidence,
     isNext: smart ? !!(cook && cook.isNext) : false,
     batchLabel: smart ? (cook && cook.batchLabel) || null : null,
+    queueRank: smart && cook && cook.rank != null ? cook.rank : null,
   };
 }
 
