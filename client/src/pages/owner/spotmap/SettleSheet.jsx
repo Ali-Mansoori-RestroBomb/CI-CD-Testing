@@ -34,7 +34,7 @@
 //   primaryLabel  string  (default: "Settle & print bill")
 //   onConfirm     ({ paymentMethod } | { paymentSplits }, manualDiscount, { offerId, offerCode? }) => void
 
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import axios from '../../../api/axiosInstance.js';
 import { evaluateOffers } from './offerEligibility.js';
@@ -335,9 +335,29 @@ export default function SettleSheet({
   const preOfferTotal = grandTotal + (applyingNewDiscount ? replacedDiscount : 0);
   const payableTotal = Math.max(0, preOfferTotal - previewOfferDiscount - manualDiscountPreview);
 
+  // Existing customer for this bill (session mode): the session fields first, else the customer
+  // captured in Fast POS on the latest ORDER, which the dine-in punch stores on the order (not
+  // the session) and the bill surfaces as `orderCustomerHint`. Without this fallback a customer
+  // added at punch never appears on the settle sheet.
+  const billCustName = isSession ? (bill?.customerName || bill?.orderCustomerHint?.customerName || '') : '';
+  const billCustPhone = isSession ? (bill?.customerPhone || bill?.orderCustomerHint?.customerPhone || '') : '';
+
+  // Seed the editable customer inputs once from the existing customer, so opening the form or
+  // hitting "Save customer" starts pre-filled with what Fast POS captured (without clobbering
+  // anything the cashier types).
+  const seededCustRef = useRef(false);
+  useEffect(() => {
+    if (seededCustRef.current) return;
+    if (billCustName || billCustPhone) {
+      setCustName((p) => (p ? p : billCustName));
+      setCustPhone((p) => (p ? p : billCustPhone));
+      seededCustRef.current = true;
+    }
+  }, [billCustName, billCustPhone]);
+
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
-  const effectivePhone = isSession ? (bill?.customerPhone || '') : (orderCust?.phone || customerPhoneProp || '');
+  const effectivePhone = isSession ? billCustPhone : (orderCust?.phone || customerPhoneProp || '');
   const redeemBalance = effectiveLoyalty?.balance ?? 0;
   const showLoyaltyRedeem = !!(effectiveLoyalty?.enabled && effectivePhone && redeemBalance > 0);
   const redeemValuePerPoint = effectiveLoyalty?.redeemValuePerPoint ?? 0;
@@ -687,8 +707,8 @@ export default function SettleSheet({
               Settle — Spot {table.tableNumber}
             </div>
             {(() => {
-              const cName = isSession ? bill?.customerName : orderCust?.name;
-              const cPhone = isSession ? bill?.customerPhone : (orderCust?.phone || customerPhoneProp);
+              const cName = isSession ? billCustName : orderCust?.name;
+              const cPhone = isSession ? billCustPhone : (orderCust?.phone || customerPhoneProp);
               return (cName || cPhone) ? (
                 <div className="text-xs text-gray-500 mt-0.5">
                   {[cName, cPhone].filter(Boolean).join(' · ')}
@@ -975,7 +995,7 @@ export default function SettleSheet({
 
           {/* ── Customer details — collapsible add when none captured (session or takeaway) ─── */}
           {(((isSession
-              ? (!bill?.customerName && !bill?.customerPhone)
+              ? (!billCustName && !billCustPhone)
               : (!orderCust && !customerPhoneProp)) || ebillWantPhone)) && (
             <div className="px-4 pt-1 pb-1">
               {!showCustForm ? (
