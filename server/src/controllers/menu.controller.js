@@ -65,11 +65,12 @@ export async function listItems(req, res, next) {
         { description: { $regex: String(search).trim(), $options: 'i' } },
       ];
     }
-    // Use .lean() so we can attach computed fields without touching stored docs.
-    const items = await MenuItem.find(filter).sort({ category: 1, sortOrder: 1 }).lean();
-
-    // Attach offerPrice (active price_override) — computed per response, never stored.
-    const overrides = await getActivePriceOverrides(restaurantId);
+    // Items + active price-overrides are independent → fetch in parallel.
+    // .lean() so we can attach computed fields (offerPrice) without touching stored docs.
+    const [items, overrides] = await Promise.all([
+      MenuItem.find(filter).sort({ category: 1, sortOrder: 1 }).lean(),
+      getActivePriceOverrides(restaurantId),
+    ]);
     const itemsWithOfferPrice = overrides.size === 0
       ? items
       : items.map((item) => {

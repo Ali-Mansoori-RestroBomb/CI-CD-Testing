@@ -365,15 +365,14 @@ export async function getTodaySummary(req, res, next) {
       },
     ];
 
-    const [agg] = await Order.aggregate(pipeline);
-
-    // Covers estimate — sum of TableSession.partySize for sessions started in the window.
-    const sessions = await TableSession.find({
-      restaurantId: restaurantObjectId,
-      startedAt: { $gte: start, $lt: end },
-    })
-      .select('partySize')
-      .lean();
+    // The order aggregate and the covers query are independent → run in parallel.
+    const [[agg], sessions] = await Promise.all([
+      Order.aggregate(pipeline),
+      TableSession.find({
+        restaurantId: restaurantObjectId,
+        startedAt: { $gte: start, $lt: end },
+      }).select('partySize').lean(),
+    ]);
     const coversEstimate = sessions.reduce(
       (sum, s) => sum + (Number.isFinite(s.partySize) ? s.partySize : 0),
       0
