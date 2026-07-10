@@ -50,7 +50,9 @@ describe('todayReport.controller getTodaySummary', () => {
 
     // Fake $facet output — Order.aggregate returns [ { totals: [...], pipeline: [...], ... } ]
     const aggResult = [{
-      totals: [{ orders: 10, revenue: 4500, cancelled: 2, cancelledAmount: 300 }],
+      totals: [{ orders: 10, revenue: 4500 }],
+      // cancelled is a separate facet now (round-level, independent of the bill-level count).
+      cancelledTotals: [{ cancelled: 2, cancelledAmount: 300 }],
       pipeline: [
         { _id: 'received', count: 3 },
         { _id: 'preparing', count: 2 },
@@ -250,9 +252,11 @@ describe('todayReport.controller getTodaySummary', () => {
       const group = facet.byChannel.find((s) => s.$group)?.$group;
       assert.ok(group, 'byChannel has a $group stage');
 
-      // Assert shape: _id = $cond( tableType == 'room', 'room', orderType )
-      const cond = group._id?.$cond;
-      assert.ok(Array.isArray(cond), 'channel _id uses $cond array form');
+      // Bill-level channel counts: the first $group keys by { ch, bill } so a multi-round
+      // bill counts once. The channel expression lives at _id.ch.
+      // Assert shape: _id.ch = $cond( tableType == 'room', 'room', orderType )
+      const cond = group._id?.ch?.$cond;
+      assert.ok(Array.isArray(cond), 'channel _id.ch uses $cond array form');
       assert.deepEqual(cond[0], { $eq: ['$tableType', 'room'] }, 'tableType check is first');
       assert.equal(cond[1], 'room', 'room bucket is the then branch');
       assert.deepEqual(cond[2], { $ifNull: ['$orderType', 'dine_in'] }, 'orderType is the fallback');

@@ -158,7 +158,7 @@ function pickGroupStatus(rounds) {
   const list = active.length ? active : rounds;
   return list.reduce((min, r) => ((STATUS_RANK[r.status] ?? 5) < (STATUS_RANK[min.status] ?? 5) ? r : min), list[0]).status;
 }
-function mergeDineInBySession(orders) {
+export function mergeDineInBySession(orders) {
   const groups = new Map();
   const out = [];
   for (const o of orders) {
@@ -172,16 +172,29 @@ function mergeDineInBySession(orders) {
   return out.map((e) => {
     if (!e.__groupKey) return e;
     const rounds = [...groups.get(e.__groupKey)].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-    if (rounds.length === 1) return rounds[0];
-    const first = rounds[0];
+    // Cancelled/rejected rounds keep a stale total but carry no items — exclude them from
+    // the bill's items/subtotal/total/discount so the Total stays consistent with what was
+    // actually served. (A round that only had its item cancelled shouldn't inflate the bill.)
+    const active = rounds.filter((r) => r.status !== 'cancelled' && r.status !== 'rejected');
+    const contributing = active.length ? active : rounds;
+    if (contributing.length === 1) {
+      // One meaningful round — show it directly; its own total/subtotal are already correct.
+      return { ...contributing[0], _rounds: rounds };
+    }
+    const first = contributing[0];
     return {
       ...first,
       _isGroup: true,
       _rounds: rounds,
-      _roundCount: rounds.length,
+      _roundCount: contributing.length,
       checkNumber: first.checkNumber || first.orderNumber,
-      items: rounds.flatMap((r) => r.items || []),
-      total: rounds.reduce((s, r) => s + (Number(r.total) || 0), 0),
+      items: contributing.flatMap((r) => r.items || []),
+      subtotal: contributing.reduce((s, r) => s + (Number(r.subtotal ?? r.total) || 0), 0),
+      total: contributing.reduce((s, r) => s + (Number(r.total) || 0), 0),
+      discountAmount: contributing.reduce(
+        (s, r) => s + (Number(r.discountAmount ?? r.appliedOffer?.discountAmount ?? 0) || 0),
+        0,
+      ),
       status: pickGroupStatus(rounds),
     };
   });
@@ -503,7 +516,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       <div className="flex items-end justify-between">
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">{title}</h1>
-          <p className="mt-1 text-[15px] text-gray-400">{loading ? 'Loading…' : `${total} order${total !== 1 ? 's' : ''}`}</p>
+          <p className="mt-1 text-[15px] text-gray-400">{loading ? 'Loading…' : `${summary ? summary.totalOrders : total} order${(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}`}</p>
         </div>
         <div className="flex items-center gap-3">
           {/* Search */}

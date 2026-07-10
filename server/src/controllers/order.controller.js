@@ -15,6 +15,7 @@ import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.s
 import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
 import { computeSessionBill, isItemAdjustmentReason } from '../services/sessionBill.service.js';
+import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
 import {
   printOrderReceipt,
   buildEscPosOrderReceipt,
@@ -1918,23 +1919,34 @@ export async function ordersSummary(req, res, next) {
     // Bogus/internal punches aren't sales — count them separately and keep them out of the totals.
     const internalMatch = { ...match, 'internal.isInternal': true };
     match['internal.isInternal'] = { $ne: true };
+    // Only live (non-cancelled/rejected) orders count toward the summary — mirrors the
+    // dashboard today-summary so the two pages agree. Cancelled/voided orders are
+    // excluded from both the count and the revenue.
+    match.status = { $in: LIVE_STATUSES };
 
     const [totals, byKind, topItem, internalCount] = await Promise.all([
+      // Count DISTINCT bills (dine-in rounds sharing a session collapse to one order),
+      // then sum their revenue — so multi-round bills count once, not once per round.
       Order.aggregate([
         { $match: match },
-        { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
+        billKeyAddFields,
+        { $group: { _id: '$_billKey', total: { $sum: { $ifNull: ['$total', 0] } } } },
+        { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: '$total' } } },
       ]),
+      // Per-channel bill counts + revenue (rounds of one bill counted once).
       Order.aggregate([
         { $match: match },
+        billKeyAddFields,
         {
-          $project: {
-            kind: {
-              $cond: [{ $eq: ['$tableType', 'room'] }, 'room', '$orderType'],
+          $group: {
+            _id: {
+              kind: { $cond: [{ $eq: ['$tableType', 'room'] }, 'room', '$orderType'] },
+              bill: '$_billKey',
             },
-            total: { $ifNull: ['$total', 0] },
+            total: { $sum: { $ifNull: ['$total', 0] } },
           },
         },
-        { $group: { _id: '$kind', count: { $sum: 1 }, revenue: { $sum: '$total' } } },
+        { $group: { _id: '$_id.kind', count: { $sum: 1 }, revenue: { $sum: '$total' } } },
       ]),
       Order.aggregate([
         { $match: match },
