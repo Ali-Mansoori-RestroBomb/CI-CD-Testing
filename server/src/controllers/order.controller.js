@@ -3047,25 +3047,31 @@ export async function settleCounterOrder(req, res, next) {
     }
     // ---------- End loyalty ----------
 
-    // Print the bill receipt unless the caller settled without printing (print: false).
-    if (req.body?.print !== false) await printOrderReceipt(order, restaurant);
+    // Respond as soon as the order is settled — the receipt print + e-bill are best-effort
+    // side-effects (the print-agent queue is async anyway) and must not block the response.
+    res.status(200).json(order);
 
-    // Fast POS e-bill on settle (Orders page): WhatsApp the invoice PDF, if requested +
-    // configured. Fire-and-forget — the order is already settled.
     const ebillPhone = order.customerPhone || (req.body?.customerPhone ? String(req.body.customerPhone).trim() : '');
-    if (req.body?.sendEbill && ebillPhone && restaurant?.settings?.whatsapp?.ebillEnabled) {
+    const wantPrint = req.body?.print !== false;
+    const wantEbill = !!(req.body?.sendEbill && ebillPhone && restaurant?.settings?.whatsapp?.ebillEnabled);
+    // Exposed for tests to await; production is fire-and-forget.
+    res.settleSideEffects = (async () => {
       try {
-        if (!order.customerPhone) order.customerPhone = ebillPhone; // in-memory, for the PDF header
-        const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
-        await setConsent(restaurantId, ebillPhone, 'in', 'orders_settle');
-        sendEbillWhatsApp({ restaurant, customerPhone: ebillPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber, total: order.total })
-          .catch((e) => console.error('[settleCounterOrder] e-bill whatsapp failed:', e.message));
-      } catch (e) {
-        console.error('[settleCounterOrder] e-bill build failed (order already settled):', e.message);
+        if (wantPrint) await printOrderReceipt(order, restaurant);
+      } catch (e) { console.error('[settleCounterOrder] receipt print failed (order settled):', e.message); }
+      if (wantEbill) {
+        try {
+          if (!order.customerPhone) order.customerPhone = ebillPhone; // in-memory, for the PDF header
+          const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
+          await setConsent(restaurantId, ebillPhone, 'in', 'orders_settle');
+          sendEbillWhatsApp({ restaurant, customerPhone: ebillPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber, total: order.total })
+            .catch((e) => console.error('[settleCounterOrder] e-bill whatsapp failed:', e.message));
+        } catch (e) {
+          console.error('[settleCounterOrder] e-bill build failed (order already settled):', e.message);
+        }
       }
-    }
-
-    return res.status(200).json(order);
+    })();
+    return;
   } catch (err) {
     next(err);
   }
