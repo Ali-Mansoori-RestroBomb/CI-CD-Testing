@@ -145,6 +145,10 @@ async def compute_floor_signals(restaurant_id: str, role: str) -> dict:
         signals.extend(_rush_prep_signals(external))
     except Exception as e:
         log.warning("floor_rush_prep_failed", error=str(e))
+    try:
+        signals.extend(await _upsell_signals(restaurant_id))
+    except Exception as e:
+        log.warning("floor_upsell_failed", error=str(e))
     return {"signals": _rank_and_cap(signals, role)}
 
 

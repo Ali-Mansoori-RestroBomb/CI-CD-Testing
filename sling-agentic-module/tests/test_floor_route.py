@@ -18,3 +18,11 @@ def test_floor_route_defaults_role_floor(client):
     with patch("src.routes.floor.compute_floor_signals", new=fake):
         client.post("/brain/floor/signals", json={"restaurant_id": "r1"})
     assert seen["role"] == "floor"
+
+
+from unittest.mock import AsyncMock as _AM
+def test_upsell_log_route(client):
+    with patch("src.routes.floor.log_upsell", new=_AM()) as lg:
+        resp = client.post("/brain/floor/upsell/log", json={"restaurant_id": "r1", "item_id": "i1", "item_name": "Pancake"})
+    assert resp.status_code == 200 and resp.json()["ok"] is True
+    lg.assert_awaited_once()

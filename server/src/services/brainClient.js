@@ -217,6 +217,7 @@ export const brain = {
   awarenessProfile: (restaurantId) => get(`/brain/awareness/profile/${restaurantId}`),
   awarenessLive: (restaurantId) => get(`/brain/awareness/live/${restaurantId}`),
   floorSignals: (restaurantId, role = 'floor') => post('/brain/floor/signals', { restaurant_id: restaurantId, role }),
+  logUpsell: (restaurantId, itemId, itemName = '') => post('/brain/floor/upsell/log', { restaurant_id: restaurantId, item_id: itemId, item_name: itemName }),
   checkDeadHour: (body) => post('/brain/dead-hour/check', body, BRAIN_DEAD_HOUR_TIMEOUT_MS),
   menuDoctor: (restaurantId, refresh = false) =>
     get(

@@ -154,3 +154,17 @@ def test_upsell_signals_empty_when_no_candidates():
              patch.object(F, "get_upsell_stats", new=AsyncMock(return_value={})):
             return await F._upsell_signals("r1")
     assert asyncio.run(go()) == []
+
+
+def test_compute_includes_upsell():
+    live = {"mode": "normal", "openSpots": 1, "hourOrders": 4, "alerts": []}
+    ups = [{"id": "upsell:i1", "type": "upsell", "severity": "momentum", "roles": ["floor"],
+            "urgency": 0.65, "message": "💰 Pancake becho", "sub": "", "action": None}]
+    async def go():
+        with patch.object(F, "compute_live_state", new=AsyncMock(return_value=live)), \
+             patch.object(F, "get_external_context", new=AsyncMock(return_value={})), \
+             patch.object(F, "get_profile", new=AsyncMock(return_value=None)), \
+             patch.object(F, "_upsell_signals", new=AsyncMock(return_value=ups)):
+            return await F.compute_floor_signals("r1", "floor")
+    out = asyncio.run(go())
+    assert any(s["type"] == "upsell" for s in out["signals"])
