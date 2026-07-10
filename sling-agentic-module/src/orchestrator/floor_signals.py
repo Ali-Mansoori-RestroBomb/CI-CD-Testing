@@ -1,0 +1,37 @@
+# src/orchestrator/floor_signals.py
+"""Floor-signals engine — the brain behind the floor bubble.
+
+Builds the top-N role-gated real-time signals a floor person should see now, from the awareness
+engine's live state + profile. Deterministic, Hinglish, restraint-capped. This module holds the
+self-contained ambient signals (forgotten_tab / pace / slow_hour); the 4-factor upsell, external
+context (rush_prep), and cart-contextual signals arrive in follow-on plans.
+"""
+
+import structlog
+
+from src.awareness.live_state import compute_live_state
+from src.awareness.profile import get_profile
+
+log = structlog.get_logger()
+
+CAP = 3
+
+# Manager is a superset of floor: managers see floor-tagged signals too, but floor
+# staff never see manager-only signals. Kept as an explicit map (rather than
+# baking hierarchy into callers) so signal builders only ever tag the narrowest
+# audience that should own a signal.
+_ROLE_VISIBILITY = {
+    "manager": {"manager", "floor"},
+}
+
+
+def _rank_and_cap(signals: list[dict], role: str, cap: int = CAP) -> list[dict]:
+    visible_roles = _ROLE_VISIBILITY.get(role, {role})
+    keep = [s for s in signals if visible_roles & set(s.get("roles", []))]
+    keep.sort(key=lambda s: s.get("urgency", 0), reverse=True)
+    out = []
+    for s in keep[:cap]:
+        s = dict(s)
+        s.pop("roles", None)
+        out.append(s)
+    return out
