@@ -271,9 +271,24 @@ export async function getCurrentShift(req, res, next) {
     const from = shift.openedAt || shift.createdAt;
     const to = new Date();
 
-    // Orders in window (exclude cancelled) → cash sales + digital totals + sale entries.
-    const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
-      .select('total paymentMethod status orderNumber createdAt tableNumber').lean();
+    // All four window reads are independent — fetch in parallel, then tally in memory.
+    const [orders, expenses, discSessions, creditPOsRaw] = await Promise.all([
+      Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
+        .select('total paymentMethod status orderNumber createdAt tableNumber').lean(),
+      Expense.find({
+        restaurantId: rid, paymentMode: 'cash', 'approval.status': 'approved',
+        'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
+      }).select('type amount paidTo category subCategory poId occurredAt notes inventoryItems')
+        .populate('category', 'name').lean(),
+      TableSession.find({
+        restaurantId: rid, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
+        'payment.paidAt': { $gte: from, $lte: to }, discountAmount: { $gt: 0 },
+      }).select('discountAmount').lean(),
+      PurchaseOrder.find({
+        restaurantId: rid, paymentStatus: 'unpaid', status: 'received',
+        receivedAt: { $gte: from, $lte: to },
+      }).select('totalAmount supplierId receivedAt').populate('supplierId', 'name').lean(),
+    ]);
     let cashSales = 0, upi = 0, card = 0, online = 0, revenue = 0, count = 0;
     const saleEntries = [];
     for (const o of orders) {
@@ -294,13 +309,7 @@ export async function getCurrentShift(req, res, next) {
       });
     }
 
-    // Cash ledger rows in window (approved, not voided).
-    const expenses = await Expense.find({
-      restaurantId: rid, paymentMode: 'cash', 'approval.status': 'approved',
-      'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
-    }).select('type amount paidTo category subCategory poId occurredAt notes inventoryItems')
-      .populate('category', 'name').lean();
-
+    // Cash ledger rows in window (approved, not voided) — fetched above.
     let expenseTotal = 0, withdrawalTotal = 0, depositTotal = 0;
     const entries = [];
     for (const e of expenses) {
@@ -328,22 +337,14 @@ export async function getCurrentShift(req, res, next) {
     // Unified feed: sales (cash/online) + cash ledger movements, newest first.
     const allEntries = [...saleEntries, ...entries].sort((a, b) => new Date(b.at) - new Date(a.at));
 
-    // Discounts on cash-settled bills (incl. lucky free bills) — cash sales count orders at
-    // full total, so net the give-away out or a free bill shows as a false shortage at count.
-    const discSessions = await TableSession.find({
-      restaurantId: rid, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
-      'payment.paidAt': { $gte: from, $lte: to }, discountAmount: { $gt: 0 },
-    }).select('discountAmount').lean();
+    // Discounts on cash-settled bills (fetched above) — net the give-away out so a free
+    // bill doesn't read as a shortage at count.
     const discounts = Math.round(discSessions.reduce((s, x) => s + (x.discountAmount || 0), 0) * 100) / 100;
 
     const openingFloat = shift.openingFloat || 0;
     const expected = openingFloat + cashSales - discounts + depositTotal - expenseTotal - withdrawalTotal;
 
-    // Credit POs received (unpaid) in window → non-cash notes.
-    const creditPOsRaw = await PurchaseOrder.find({
-      restaurantId: rid, paymentStatus: 'unpaid', status: 'received',
-      receivedAt: { $gte: from, $lte: to },
-    }).select('totalAmount supplierId receivedAt').populate('supplierId', 'name').lean();
+    // Credit POs received (unpaid) in window (fetched above) → non-cash notes.
     const creditPOs = creditPOsRaw.map((p) => ({
       poId: String(p._id), supplierName: p.supplierId?.name || 'Supplier',
       amount: p.totalAmount || 0, receivedAt: p.receivedAt,
