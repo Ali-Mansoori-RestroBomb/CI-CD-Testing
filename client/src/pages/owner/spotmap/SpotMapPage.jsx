@@ -402,6 +402,7 @@ export default function SpotMapPage({ fullscreen = false }) {
       table={{ tableId: null, tableNumber: settlingOrder.tokenNumber ? `Token #${settlingOrder.tokenNumber}` : settlingOrder.orderNumber }}
       lineItems={(settlingOrder.items || []).map((it) => ({ name: it.name, quantity: it.quantity, price: it.price }))}
       total={settlingOrder.total}
+      orderDiscountApplied={settlingOrder.discountAmount || 0}
       discounts={discounts}
       charges={presetCharges}
       upiId={upiId}
