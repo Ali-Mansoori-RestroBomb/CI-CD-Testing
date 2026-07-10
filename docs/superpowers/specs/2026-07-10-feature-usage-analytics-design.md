@@ -29,6 +29,33 @@ powered by a self-hosted MongoDB event stream. Internal, read-only.
 - No funnels / retention cohorts / session replay in pass 1.
 - No real-time streaming — near-real-time (event write on request finish) is enough.
 
+### Feature-surface reconciliation (source of truth)
+
+A full codebase sweep (main branch, 2026-07-10) established the real feature
+surface. Findings that shape this design:
+
+- **The canonical feature-key registry already exists:** `server/src/config/plans.js`
+  lines 7–62 (`ALL_FALSE`) is the exhaustive list of plan-gating keys, with tier
+  maps (`PLAN_FEATURES`) and segment overrides (Cafe/Cloud/QSR). `KNOWN_FEATURES`
+  for this tracker is **derived from `plans.js`**, plus a small set of ungated core
+  features that have no plan key (dine-in orders, take-order, menu management,
+  tables, reviews, complaints, staff, settings, printing/KOT, connect/onboarding).
+  This avoids a hand-maintained list that would drift.
+- **~45 features are detectable from a server route** (brain's 7 gated sub-features,
+  inventory, offers, aggregator, reports/PnL/GST, expenses, shifts/cash-register,
+  loyalty, waitlist, room-service, riders, QSR-AI suite, etc.).
+- **~18 gating keys gate CLIENT behavior, not a server route** — `mood`, `waveKds`,
+  `qsrKds`, `kioskMode`, `tokenBoard`, `sizeNudge`, `kitchenNarrator`, `adaptiveEta`,
+  `counterFlow`, `fixedCombos`, `frequentItems`, `comboAnalytics`,
+  `customerCourseTracking`, `whatsappKitchenAlerts`, `captainApp`, `delivery`,
+  `groupOrder`, `cafeMode`. A route middleware cannot see these; they require a
+  **client beacon** (below).
+- **Unmerged worktree features** (kiosk self-pay, smart/voice KDS, floor-signals
+  coach, WhatsApp Tech Provider, zone-reprice) are NOT on main and have no routes
+  yet. The open registry handles them automatically: when those branches merge and
+  hit new routes, unknown feature keys auto-capture with no migration. No action
+  needed now.
+
 ## Architecture
 
 Self-hosted in Mongo, reusing the proven pattern in
@@ -48,7 +75,7 @@ Self-hosted in Mongo, reusing the proven pattern in
   route: String,            // 'POST /brain/ask' for auto events; null for emits
   userId: String,           // req.user.id (best-effort)
   role: String,             // owner | manager | cashier | ...
-  source: String,           // 'auto' (route map) | 'emit' (explicit trackFeature)
+  source: String,           // 'auto' (route map) | 'emit' (server trackFeature) | 'client' (beacon)
   props: Object,            // small, optional
   ts: Date,                 // indexed; TTL 90d
 }
@@ -87,22 +114,31 @@ mounted once in `app.js` on the authenticated restaurant routes):
 
 - Runs on `res.on('finish')`. Logs **only on 2xx** and only when
   `req.user?.restaurantId` (or `req.restaurant`) is present.
-- A `ROUTE_FEATURE_MAP` translates `method + matched-path` → feature key:
+- A `ROUTE_FEATURE_MAP` translates `method + matched-path` → feature key. It is
+  built to cover the ~45 route-detectable features found in the sweep; representative
+  entries:
 
   | Route (pattern) | feature |
   |---|---|
-  | `POST /restaurants/:rid/brain/*` | `brain` |
+  | `POST /restaurants/:rid/brain/ask` (+ `/ask/confirm`, `/advisor`) | `brainAsk` |
+  | `* /restaurants/:rid/brain/pulse`,`/churn`,`/forecast`,`/pricing/*`,`/staff/*`,`/complaints/*`,`/kitchen/*` | `digest` |
+  | `* /restaurants/:rid/brain/inventory/*`,`/prep-today`,`/inventory-alerts` | `inventory` (brain) |
+  | `* /restaurants/:rid/brain/offer-suggestions*` | `deadHourOffers` |
   | `POST /restaurants/:rid/orders/manual` (counter) | `fastPos` |
   | `POST /restaurants/:rid/orders/manual` (dine-in/table) | `takeOrder` |
-  | `GET/POST /restaurants/:rid/inventory/*` | `inventory` |
+  | `* /restaurants/:rid/inventory/*`, `/inventory/unified` | `inventory` |
   | `* /restaurants/:rid/offers/*` | `offers` |
-  | `* /restaurants/:rid/aggregator/*`, dyno webhooks | `aggregator` |
-  | `* /restaurants/:rid/menu/*` (writes) | `menu` |
-  | `GET /restaurants/:rid/**/analytics`, today-summary, reports | `analytics` |
+  | `* /restaurants/:rid/aggregator/*` | `aggregatorSync` |
+  | `* /restaurants/:rid/menu/*` (writes), `/import-csv` | `menu` / `csvImport` |
+  | `GET /restaurants/:rid/analytics/*`, `/menu-matrix`, `/profitability` | `analytics` / `menuMatrix` / `profitabilityAnalytics` |
+  | `* /restaurants/:rid/reports/pnl*`,`/gst`,`/sales/*` | `pnl` / reports |
   | `* /restaurants/:rid/expenses/*` | `expenses` |
-  | loyalty routes | `loyalty` |
-  | `* /restaurants/:rid/waitlist/*` | `waitlist` |
-  | group order routes | `groupOrder` |
+  | `* /restaurants/:rid/shifts/*` | `shiftReports` (cash-register / Z-report) |
+  | loyalty, waitlist, room-service, riders, QSR-AI (`/me/ai/*`) routes | resp. plan keys |
+
+  The full map is generated against the route files enumerated in the sweep; the
+  table above is illustrative, not exhaustive. Feature keys align with `plans.js`
+  keys wherever a plan gate exists.
 
 - **Fire-and-forget**, never blocks or fails the response (wrapped in try/catch,
   no `await` on the response path).
@@ -128,11 +164,32 @@ Both paths funnel through the same `featureUsage.service.js` writer, which:
 `restaurantId` is always cast to `ObjectId` in the writer (learned gotcha: raw
 string ids in a pipeline `$set` never match ObjectId queries).
 
+**3. Client beacon** — for the ~18 features gated in client code that never hit a
+distinguishable server route:
+
+- New endpoint `POST /api/v1/restaurants/:rid/feature-event` (owner/staff JWT),
+  body `{ feature, action?, props? }`. Thin controller → same
+  `featureUsage.service.js` writer, `source: 'client'`. Validates `feature`
+  against `KNOWN_FEATURES` (unknown still accepted + flagged).
+- A small client helper `trackFeature(feature, action?)` in
+  `client/src/api/featureUsage.js` (fire-and-forget, deduped client-side to ~1/60s
+  per feature so it can't spam). Called at the ~18 client-only feature entry points:
+  when the owner actually **enters/uses** the feature UI — kiosk mode launch,
+  wave-KDS board, token board, mood engine, size-nudge config, kitchen narrator,
+  captain app, group-order screen, combo analytics, etc. (Enters-the-feature, not
+  merely renders a nav item.)
+- The same beacon is reusable later for an owner-facing usage card without new infra.
+
 ### Feature-key registry
 
-Open set (like finder's `KNOWN_EVENT_TYPES`): a `KNOWN_FEATURES` frozen set for
-validation; unknown keys are **accepted, never dropped**, and tagged
-`props.unknownFeature = true` so a new feature shows up without a migration.
+Open set (like finder's `KNOWN_EVENT_TYPES`). `KNOWN_FEATURES` is **derived at
+module load from `server/src/config/plans.js` (`ALL_FALSE` keys)** plus a static
+list of ungated core features (dine-in, take-order, menu, tables, reviews,
+complaints, staff, settings, printing, connect/onboarding). Building it from
+`plans.js` means every new plan feature is auto-known. Unknown keys are still
+**accepted, never dropped**, tagged `props.unknownFeature = true` — so a
+route/beacon referencing a not-yet-registered key (e.g. a worktree feature landing
+on main) surfaces without a migration.
 
 ### Consumer — superadmin dashboard
 
@@ -162,6 +219,10 @@ validation; unknown keys are **accepted, never dropped**, and tagged
 - Integration: hit a mapped route through supertest → assert a `feature_events` doc
   and a `feature_usage` rollup exist with correct feature/rid.
 - Endpoint: `GET /superadmin/feature-adoption` returns grid shape; non-superadmin → 403.
+- Beacon: `POST /restaurants/:rid/feature-event` writes an event with `source:'client'`;
+  requires owner/staff JWT (401 without); unknown feature accepted + flagged.
+- Registry: `KNOWN_FEATURES` includes every `plans.js` `ALL_FALSE` key (guards against
+  a plan key that the tracker silently treats as "unknown").
 
 ## Rollout
 
