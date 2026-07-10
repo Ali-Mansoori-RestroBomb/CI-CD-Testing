@@ -5,7 +5,7 @@ import { buildCallout } from '../services/voice/callout.js';
  * Voice endpoints. STT + intent only — the CLIENT applies the command via the existing
  * updateStatus path (full side-effects). Callout returns spoken next-item audio.
  */
-export function makeKdsVoiceController({ stt, tts, loadOrder }) {
+export function makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings }) {
   function assertTenant(req, res) {
     if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
       res.status(403).json({ error: 'Forbidden' });
@@ -17,6 +17,10 @@ export function makeKdsVoiceController({ stt, tts, loadOrder }) {
   async function postUtterance(req, res, next) {
     try {
       if (!assertTenant(req, res)) return;
+      const kds = await loadVoiceSettings(req.params.restaurantId);
+      if (!(kds && kds.mode === 'smart' && kds.voice && kds.voice.enabled)) {
+        return res.status(403).json({ error: 'Voice disabled' });
+      }
       const audio = req.body; // Buffer (express.raw audio/wav)
       if (!audio || !audio.length) return res.status(400).json({ error: 'audio required' });
       const { transcript } = await stt.transcribe(audio, { filename: 'utt.wav', contentType: 'audio/wav' });
@@ -30,6 +34,10 @@ export function makeKdsVoiceController({ stt, tts, loadOrder }) {
   async function postCallout(req, res, next) {
     try {
       if (!assertTenant(req, res)) return;
+      const kds = await loadVoiceSettings(req.params.restaurantId);
+      if (!(kds && kds.mode === 'smart' && kds.voice && kds.voice.enabled)) {
+        return res.status(403).json({ error: 'Voice disabled' });
+      }
       const { orderId } = req.body || {};
       if (!orderId) return res.status(400).json({ error: 'orderId required' });
       const order = await loadOrder(req.params.restaurantId, orderId);

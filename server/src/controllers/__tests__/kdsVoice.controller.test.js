@@ -8,7 +8,8 @@ function fakeRes() {
 const stt = { transcribe: async () => ({ transcript: 'ho gaya' }) };
 const tts = { synthesize: async () => ({ audio: Buffer.from('WAVDATA') }) };
 const loadOrder = async (rid, oid) => (oid === 'o1' ? { _id: 'o1', tableNumber: 4, items: [{ name: 'Americano', quantity: 1 }] } : null);
-const ctrl = makeKdsVoiceController({ stt, tts, loadOrder });
+const loadVoiceSettings = async () => ({ mode: 'smart', voice: { enabled: true } });
+const ctrl = makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings });
 
 describe('kdsVoice controller', () => {
   it('utterance → transcript + command intent', async () => {
@@ -40,5 +41,20 @@ describe('kdsVoice controller', () => {
     const res = fakeRes();
     await ctrl.postCallout(req, res, () => {});
     assert.equal(res.statusCode, 404);
+  });
+
+  it('utterance 403s when voice is disabled', async () => {
+    const gated = makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings: async () => ({ mode: 'smart', voice: { enabled: false } }) });
+    const req = { params: { restaurantId: 'r1' }, user: { restaurantId: 'r1' }, body: Buffer.from('wav') };
+    const res = fakeRes();
+    await gated.postUtterance(req, res, () => {});
+    assert.equal(res.statusCode, 403);
+  });
+  it('callout 403s when not in smart mode', async () => {
+    const gated = makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings: async () => ({ mode: 'normal', voice: { enabled: true } }) });
+    const req = { params: { restaurantId: 'r1' }, user: { restaurantId: 'r1' }, body: { orderId: 'o1' } };
+    const res = fakeRes();
+    await gated.postCallout(req, res, () => {});
+    assert.equal(res.statusCode, 403);
   });
 });
