@@ -48,3 +48,31 @@ def test_slow_hour_is_manager_only():
 
 def test_slow_hour_silent_when_not_slow():
     assert F._slow_hour_signals({"mode": "busy"}) == []
+
+
+import asyncio
+from unittest.mock import patch, AsyncMock
+
+def test_compute_floor_signals_role_gated_and_capped():
+    live = {"mode": "busy", "openSpots": 5, "hourOrders": 12,
+            "alerts": [{"kind": "forgotten_tab", "minutes": 40, "message": "Spot 40 min open"}]}
+    async def go(role):
+        with patch.object(F, "compute_live_state", new=AsyncMock(return_value=live)), \
+             patch.object(F, "get_profile", new=AsyncMock(return_value={"spotSemantics": {"kind": "slot"}})):
+            return await F.compute_floor_signals("r1", role)
+    floor = asyncio.run(go("floor"))
+    mgr = asyncio.run(go("manager"))
+    assert len(floor["signals"]) <= 3
+    # slow_hour is manager-only → never in floor; manager gets forgotten+pace (slow_hour absent since busy)
+    assert all(s["type"] != "slow_hour" for s in floor["signals"])
+    assert any(s["type"] == "forgotten_tab" for s in floor["signals"])
+    assert any(s["type"] == "pace" for s in mgr["signals"])
+
+def test_compute_floor_signals_survives_failure():
+    async def boom(*a, **k):
+        raise RuntimeError("live down")
+    async def go():
+        with patch.object(F, "compute_live_state", new=AsyncMock(side_effect=boom)), \
+             patch.object(F, "get_profile", new=AsyncMock(return_value=None)):
+            return await F.compute_floor_signals("r1", "floor")
+    assert asyncio.run(go()) == {"signals": []}

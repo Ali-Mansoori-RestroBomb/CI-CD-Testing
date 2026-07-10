@@ -84,3 +84,18 @@ def _slow_hour_signals(live: dict) -> list[dict]:
             "action": None,
         }]
     return []
+
+
+async def compute_floor_signals(restaurant_id: str, role: str) -> dict:
+    try:
+        live = await compute_live_state(restaurant_id)
+    except Exception as e:
+        log.warning("floor_live_failed", error=str(e))
+        return {"signals": []}
+    signals: list[dict] = []
+    for builder in (_forgotten_tab_signals, _pace_signals, _slow_hour_signals):
+        try:
+            signals.extend(builder(live))
+        except Exception as e:
+            log.warning("floor_builder_failed", builder=builder.__name__, error=str(e))
+    return {"signals": _rank_and_cap(signals, role)}
