@@ -26,3 +26,9 @@ def test_upsell_log_route(client):
         resp = client.post("/brain/floor/upsell/log", json={"restaurant_id": "r1", "item_id": "i1", "item_name": "Pancake"})
     assert resp.status_code == 200 and resp.json()["ok"] is True
     lg.assert_awaited_once()
+
+
+def test_reconcile_route(client):
+    with patch("src.routes.floor.reconcile_all_due", new=_AM(return_value=5)):
+        resp = client.post("/brain/floor/upsell/reconcile", json={})
+    assert resp.status_code == 200 and resp.json()["resolved"] == 5
