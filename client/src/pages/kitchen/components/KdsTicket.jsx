@@ -34,11 +34,16 @@ export default function KdsTicket({ ticket, identifier, onAdvance }) {
   const border = SLA_BORDER[ticket.sla] || 'border-gray-200';
   return (
     <div className={`rounded-xl border-2 ${ticket.isNext ? 'border-primary-500 shadow-md' : border} bg-white p-3 shadow-sm`}>
-      {(ticket.isNext || ticket.batchLabel) && (
+      {(ticket.isNext || ticket.batchLabel || (ticket.queueRank && ticket.queueRank >= 2)) && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5">
           {ticket.isNext && (
             <span className="rounded-md bg-primary-600 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white">
               Make next
+            </span>
+          )}
+          {!ticket.isNext && ticket.queueRank >= 2 && (
+            <span className="rounded-md border border-gray-200 bg-gray-50 px-2 py-0.5 text-[10px] font-bold text-gray-500">
+              #{ticket.queueRank}
             </span>
           )}
           {ticket.batchLabel && (

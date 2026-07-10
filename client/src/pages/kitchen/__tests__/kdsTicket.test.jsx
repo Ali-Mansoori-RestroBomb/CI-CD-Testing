@@ -75,4 +75,12 @@ describe('KdsTicket', () => {
     expect(screen.getByText(/due now/)).toBeInTheDocument();
     expect(screen.getByText(/est/)).toBeInTheDocument();
   });
+
+  it('shows a queue position chip for rank >= 2 and not for the next card', () => {
+    const { rerender } = render(<KdsTicket ticket={{ ...base, isNext: false, queueRank: 3 }} identifier="token" onAdvance={() => {}} />);
+    expect(screen.getByText('#3')).toBeInTheDocument();
+    rerender(<KdsTicket ticket={{ ...base, isNext: true, queueRank: 1 }} identifier="token" onAdvance={() => {}} />);
+    expect(screen.queryByText('#1')).not.toBeInTheDocument(); // rank 1 shows MAKE NEXT, not #1
+    expect(screen.getByText(/make next/i)).toBeInTheDocument();
+  });
 });
