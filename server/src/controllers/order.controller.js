@@ -1204,6 +1204,11 @@ export async function createManualOrder(req, res, next) {
                 totalSpend: { $add: [{ $ifNull: ['$totalSpend', 0] }, order.total || 0] },
                 lastOrderAt: order.createdAt,
                 lastOrderId: order._id,
+                // Pipeline upserts don't apply schema defaults, so set lastSeenAt explicitly —
+                // it's the "Last visit" the Customers page sorts by (default desc), so a newly
+                // added / just-punched customer sorts to the TOP as expected.
+                lastSeenAt: order.createdAt,
+                firstSeenAt: { $ifNull: ['$firstSeenAt', order.createdAt] },
               },
             },
           ],

@@ -150,6 +150,7 @@ describe('createManualOrder — dine-in customer persists to the session', () =>
     assert.equal(cust.name, 'Ravi Kumar', 'customer name from Fast POS should be stored');
     assert.equal(cust.orderCount, 1, 'orderCount should be incremented to 1');
     assert.equal(cust.totalSpend, 180, 'totalSpend should equal the order total');
+    assert.ok(cust.lastSeenAt, 'lastSeenAt must be set so a new customer sorts to the top of "Last visit"');
 
     const order = await Order.findById(res.body._id).lean();
     assert.equal(String(order.customerId), String(cust._id), 'order should be linked to the customer');
