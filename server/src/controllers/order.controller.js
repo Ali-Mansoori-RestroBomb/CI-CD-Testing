@@ -102,9 +102,15 @@ const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'De
  * @param {{ restaurantId: ObjectId, tableId: ObjectId, now: Date, ownerTokenHash?: string }} opts
  * @returns {Promise<mongoose.Document>}
  */
-export async function upsertOpenSession({ restaurantId, tableId, now = new Date(), ownerTokenHash } = {}) {
+export async function upsertOpenSession({ restaurantId, tableId, now = new Date(), ownerTokenHash, customerName, customerPhone } = {}) {
   const setOnInsert = { restaurantId, tableId, startedAt: now };
   if (ownerTokenHash) setOnInsert.ownerTokenHash = ownerTokenHash;
+  // Stamp the customer onto the session at CREATION (first-punch-wins, no extra write) so the
+  // bill, loyalty lookup (getTableBill reads openSession.customerPhone) and settle sheet see
+  // the customer captured in Fast POS — not just the order. Only on insert, so later punches
+  // never clobber a customer already on the session.
+  if (customerName) setOnInsert.customerName = customerName;
+  if (customerPhone) setOnInsert.customerPhone = customerPhone;
   const session = await TableSession.findOneAndUpdate(
     { restaurantId, tableId, endedAt: null },
     {
@@ -546,7 +552,13 @@ export async function createOrder(req, res, next) {
     let sessionId = null;
     let session = null;
     if (!isDelivery && table && !isCounter) {
-      session = await upsertOpenSession({ restaurantId, tableId: table._id, now: new Date() });
+      session = await upsertOpenSession({
+        restaurantId,
+        tableId: table._id,
+        now: new Date(),
+        customerName: customerNameFinal,
+        customerPhone: customerPhoneFinal,
+      });
       sessionId = session._id;
     }
 
@@ -979,6 +991,11 @@ export async function createManualOrder(req, res, next) {
     }
 
     const restaurant = restaurantForSlot; // already fetched with the full field set above — no re-fetch
+    // Trimmed customer from this punch — stamped onto the session so the bill, loyalty lookup
+    // (getTableBill reads openSession.customerPhone) and settle sheet see the customer captured
+    // in Fast POS, not just the order.
+    const custNameForSession = customerName ? String(customerName).trim().slice(0, 100) : undefined;
+    const custPhoneForSession = customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined;
     let session = null;
     if (!isCounter && !isDelivery) {
       session = await TableSession.findOne({
@@ -993,9 +1010,20 @@ export async function createManualOrder(req, res, next) {
           tableId: table._id,
           startedAt: now,
           lastActivityAt: now,
+          ...(custNameForSession ? { customerName: custNameForSession } : {}),
+          ...(custPhoneForSession ? { customerPhone: custPhoneForSession } : {}),
         });
       } else {
         await touchSessionActivityById(session._id);
+        // Fill the session customer from this punch only if it doesn't have one yet
+        // (first-punch-with-a-customer wins; never overwrite an existing session customer).
+        const custSet = {};
+        if (custNameForSession && !session.customerName) custSet.customerName = custNameForSession;
+        if (custPhoneForSession && !session.customerPhone) custSet.customerPhone = custPhoneForSession;
+        if (Object.keys(custSet).length) {
+          await TableSession.updateOne({ _id: session._id }, { $set: custSet });
+          Object.assign(session, custSet);
+        }
       }
     }
 
