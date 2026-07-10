@@ -11,6 +11,8 @@ import { getLabels } from '../../utils/labels.js';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
+import useKdsVoice from './voice/useKdsVoice.js';
+import { getNextStatus } from './kitchenUtils.js';
 
 export default function KitchenDisplay() {
   const user = useAuthStore((s) => s.user);
@@ -26,6 +28,19 @@ export default function KitchenDisplay() {
   const onAdvance = useCallback((orderId, nextStatus) => {
     updateStatus(orderId, nextStatus);
   }, [updateStatus]);
+
+  const voiceEnabled = restaurant?.settings?.kds?.mode === 'smart' && !!restaurant?.settings?.kds?.voice?.enabled;
+  const onVoiceCommand = useCallback((intent) => {
+    if (intent !== 'done') return; // v1: only 'done' mutates; next/skip re-rank on refetch
+    let nextTicket = null;
+    for (const lane of plan?.lanes || []) { for (const t of lane.tickets || []) if (t.isNext) nextTicket = t; }
+    if (!nextTicket) return;
+    const ns = getNextStatus(nextTicket.status, nextTicket.orderType);
+    if (ns) updateStatus(nextTicket.id, ns);
+  }, [plan, updateStatus]);
+  const { voiceOn, muted, lastHeard, toggleMute, start } = useKdsVoice({
+    restaurantId, plan, enabled: voiceEnabled, onCommand: onVoiceCommand,
+  });
 
   const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
 
@@ -60,6 +75,20 @@ export default function KitchenDisplay() {
 
   return (
     <>
+      {voiceEnabled && (
+        <div className="mb-3 flex items-center gap-3 text-sm">
+          {!voiceOn ? (
+            <button type="button" onClick={start} className="rounded-lg bg-primary-600 px-3 py-1.5 font-semibold text-white">
+              Start voice
+            </button>
+          ) : (
+            <button type="button" onClick={toggleMute} className={`rounded-lg px-3 py-1.5 font-semibold ${muted ? 'bg-gray-200 text-gray-600' : 'bg-green-100 text-green-700'}`}>
+              {muted ? 'Muted' : 'Listening…'}
+            </button>
+          )}
+          {lastHeard && <span className="text-gray-500">heard: "{lastHeard}"</span>}
+        </div>
+      )}
       <KdsBoard
         plan={plan}
         loading={loading}
