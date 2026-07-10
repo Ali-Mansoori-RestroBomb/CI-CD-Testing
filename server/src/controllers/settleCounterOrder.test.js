@@ -239,6 +239,15 @@ describe('settleCounterOrder', () => {
     assert.ok(saved.manualDiscount, 'order.manualDiscount should be persisted');
     assert.equal(saved.manualDiscount.name, '10% off', 'discount name should be preserved');
     assert.equal(saved.manualDiscount.value, 10, 'discount value should be 10');
+
+    // order.total (read by the Orders list, drawer, and analytics) must be the
+    // DISCOUNTED grandTotal — not the gross total. This is the Orders-page fix.
+    assert.equal(saved.total, saved.payment.amount, 'order.total should equal the discounted grandTotal');
+    assert.ok(saved.total < 63, `order.total (${saved.total}) should be the discounted total, not gross 63`);
+
+    // The ₹ discount is recorded on the order for display + reporting.
+    assert.ok(saved.discountAmount > 0, 'order.discountAmount should be > 0');
+    assert.equal(saved.manualDiscount.amount, saved.discountAmount, 'manualDiscount.amount should match the recorded discount');
   });
 
   test('settleCounterOrder with non-existent orderId: 404', async () => {

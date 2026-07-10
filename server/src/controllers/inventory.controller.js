@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import Expense from '../models/Expense.js';
 import Ingredient from '../models/Ingredient.js';
 import Supplier from '../models/Supplier.js';
 import Recipe from '../models/Recipe.js';
@@ -10,6 +11,10 @@ import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
 import { getIO } from '../sockets/io.js';
+import { stockLinkMatch } from '../utils/stockLinkMatch.js';
+import { computeRecipeCost } from '../utils/recipeCost.js';
+import { toBaseQuantity } from '../utils/unitConvert.js';
+import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -239,6 +244,27 @@ export async function listRecipes(req, res, next) {
       .populate('menuItemId', 'name category price')
       .populate('ingredients.ingredientId', 'name unit costPerUnit')
       .lean();
+
+    // Live-recompute cost from current ingredient prices (fixes stale ₹0 bug)
+    for (const doc of recipes) {
+      const costById = {};
+      for (const line of doc.ingredients) {
+        const ing = line.ingredientId;
+        if (ing && ing._id) costById[ing._id.toString()] = ing.costPerUnit || 0;
+      }
+      const lines = doc.ingredients.map((l) => ({
+        ingredientId: l.ingredientId?._id ?? l.ingredientId,
+        quantity: l.quantity,
+        unit: l.unit,
+        variantQuantities: l.variantQuantities,
+        // populated ingredient base unit, used by resolveQty for unit conversion
+        _ingredientUnit: l.ingredientId?.unit,
+      }));
+      doc.calculatedCost = computeRecipeCost(lines, costById, doc.yield, {
+        resolveQty: (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, l._ingredientUnit),
+      });
+    }
+
     res.json(recipes);
   } catch (err) {
     next(err);
@@ -258,23 +284,20 @@ export async function upsertRecipe(req, res, next) {
       ingredientId: i.ingredientId,
       quantity: Number(i.quantity) || 0,
       unit: i.unit || undefined,
+      ...(Array.isArray(i.variantQuantities) ? { variantQuantities: i.variantQuantities } : {}),
     }));
 
+    const yieldVal = Number(recipeYield) || 1;
     let calculatedCost = 0;
     if (recipeIngredients.length > 0) {
       const ids = recipeIngredients.map((i) => i.ingredientId);
       const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
-      const costMap = {};
-      for (const doc of ingDocs) {
-        costMap[doc._id.toString()] = doc.costPerUnit || 0;
-      }
-      for (const ri of recipeIngredients) {
-        calculatedCost += (costMap[ri.ingredientId.toString()] || 0) * ri.quantity;
-      }
+      const costById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
+      const unitById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.unit]));
+      calculatedCost = computeRecipeCost(recipeIngredients, costById, yieldVal, {
+        resolveQty: (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, unitById[String(l.ingredientId)]),
+      });
     }
-
-    const yieldVal = Number(recipeYield) || 1;
-    calculatedCost = calculatedCost / yieldVal;
 
     const recipe = await Recipe.findOneAndUpdate(
       { restaurantId, menuItemId },
@@ -311,23 +334,20 @@ export async function updateRecipe(req, res, next) {
       ingredientId: i.ingredientId,
       quantity: Number(i.quantity) || 0,
       unit: i.unit || undefined,
+      ...(Array.isArray(i.variantQuantities) ? { variantQuantities: i.variantQuantities } : {}),
     }));
 
+    const yieldVal = Number(recipeYield) || 1;
     let calculatedCost = 0;
     if (recipeIngredients.length > 0) {
       const ids = recipeIngredients.map((i) => i.ingredientId);
       const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
-      const costMap = {};
-      for (const doc of ingDocs) {
-        costMap[doc._id.toString()] = doc.costPerUnit || 0;
-      }
-      for (const ri of recipeIngredients) {
-        calculatedCost += (costMap[ri.ingredientId.toString()] || 0) * ri.quantity;
-      }
+      const costById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
+      const unitById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.unit]));
+      calculatedCost = computeRecipeCost(recipeIngredients, costById, yieldVal, {
+        resolveQty: (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, unitById[String(l.ingredientId)]),
+      });
     }
-
-    const yieldVal = Number(recipeYield) || 1;
-    calculatedCost = calculatedCost / yieldVal;
 
     recipe.ingredients = recipeIngredients;
     recipe.yield = yieldVal;
@@ -338,7 +358,7 @@ export async function updateRecipe(req, res, next) {
 
     const updated = await Recipe.findById(recipe._id)
       .populate('menuItemId', 'name category price')
-      .populate('ingredients.ingredientId', 'name unit')
+      .populate('ingredients.ingredientId', 'name unit costPerUnit')
       .lean();
     res.json(updated);
   } catch (err) {
@@ -373,20 +393,14 @@ export async function deleteRecipe(req, res, next) {
 // ---------- Preparations (add-ons: chutneys, sauces; optional charge) ----------
 
 async function computePreparationCost(restaurantId, ingredients, yieldVal) {
-  let calculatedCost = 0;
-  if (ingredients?.length) {
-    const ids = ingredients.map((i) => i.ingredientId);
-    const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
-    const costMap = {};
-    for (const doc of ingDocs) {
-      costMap[doc._id.toString()] = doc.costPerUnit || 0;
-    }
-    for (const ri of ingredients) {
-      calculatedCost += (costMap[ri.ingredientId.toString()] || 0) * ri.quantity;
-    }
-  }
-  const y = Number(yieldVal) || 1;
-  return calculatedCost / y;
+  if (!ingredients?.length) return 0;
+  const ids = ingredients.map((i) => i.ingredientId);
+  const ingDocs = await Ingredient.find({ _id: { $in: ids }, restaurantId }).lean();
+  const costById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
+  const unitById = Object.fromEntries(ingDocs.map((d) => [d._id.toString(), d.unit]));
+  return computeRecipeCost(ingredients, costById, yieldVal, {
+    resolveQty: (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, unitById[String(l.ingredientId)]),
+  });
 }
 
 export async function listPreparations(req, res, next) {
@@ -394,7 +408,31 @@ export async function listPreparations(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const filter = { restaurantId };
     if (req.query.active !== 'false') filter.isActive = true;
-    const items = await Preparation.find(filter).sort({ name: 1 }).lean();
+    const items = await Preparation.find(filter)
+      .sort({ name: 1 })
+      .populate('ingredients.ingredientId', 'name unit costPerUnit')
+      .lean();
+
+    // Live-recompute cost from current ingredient prices (fixes stale ₹0 bug)
+    for (const doc of items) {
+      const costById = {};
+      for (const line of doc.ingredients) {
+        const ing = line.ingredientId;
+        if (ing && ing._id) costById[ing._id.toString()] = ing.costPerUnit || 0;
+      }
+      const lines = doc.ingredients.map((l) => ({
+        ingredientId: l.ingredientId?._id ?? l.ingredientId,
+        quantity: l.quantity,
+        unit: l.unit,
+        variantQuantities: l.variantQuantities,
+        // populated ingredient base unit, used by resolveQty for unit conversion
+        _ingredientUnit: l.ingredientId?.unit,
+      }));
+      doc.calculatedCost = computeRecipeCost(lines, costById, doc.yield, {
+        resolveQty: (l) => toBaseQuantity(resolveLineQuantity(l, {}), l.unit, l._ingredientUnit),
+      });
+    }
+
     res.json(items);
   } catch (err) {
     next(err);
@@ -410,6 +448,7 @@ export async function createPreparation(req, res, next) {
       ingredientId: i.ingredientId,
       quantity: Number(i.quantity) || 0,
       unit: i.unit || undefined,
+      ...(Array.isArray(i.variantQuantities) ? { variantQuantities: i.variantQuantities } : {}),
     }));
     const yieldVal = Number(prepYield) || 1;
     const calculatedCost = await computePreparationCost(restaurantId, recipeIngredients, yieldVal);
@@ -447,6 +486,7 @@ export async function updatePreparation(req, res, next) {
         ingredientId: i.ingredientId,
         quantity: Number(i.quantity) || 0,
         unit: i.unit || undefined,
+        ...(Array.isArray(i.variantQuantities) ? { variantQuantities: i.variantQuantities } : {}),
       }));
     }
     if (prepYield != null) prep.yield = Number(prepYield) || 1;
@@ -607,6 +647,26 @@ export async function receivePurchaseOrder(req, res, next) {
       });
     }
 
+    // Cash payment → book a linked cash expense so it flows into the Cash Register.
+    if (req.body?.paymentMode === 'cash' && po.paymentStatus !== 'paid' && Number(po.totalAmount) > 0) {
+      const now = new Date();
+      const recorderName = req.user?.name || req.user?.email || '';
+      const catId = req.body.expenseCategoryId && mongoose.Types.ObjectId.isValid(String(req.body.expenseCategoryId))
+        ? req.body.expenseCategoryId : null;
+      const exp = await Expense.create({
+        restaurantId, type: 'expense', amount: Math.round((Number(po.totalAmount) || 0) * 100) / 100,
+        occurredAt: now, category: catId, paymentMode: 'cash',
+        paidTo: '', supplierId: po.supplierId || null, poId: po._id,
+        spentBy: { staffId: null, name: recorderName },
+        recordedBy: { userId: req.user?.id || null, name: recorderName, role: req.user?.role || '' },
+        approval: { status: 'approved', by: req.user?.id || null, byName: recorderName, at: now, note: '' },
+        notes: `Cash payment for PO ${po._id}`,
+      });
+      po.paymentStatus = 'paid';
+      po.paidExpenseId = exp._id;
+      await po.save();
+    }
+
     res.json(po);
   } catch (err) {
     next(err);
@@ -660,6 +720,30 @@ export async function quickPurchase(req, res, next) {
         note: note ? String(note).slice(0, 500) : 'Quick stock add',
       }
     );
+
+    // Optional: also record this purchase as a cash expense (void-reversible via inventoryItems).
+    // Stock was already added above, so this just books the spend — no double-add.
+    if (req.body.logAsExpense) {
+      const expAmt = Math.round((Number(req.body.expenseAmount) || 0) * 100) / 100;
+      const catId = req.body.expenseCategoryId;
+      if (expAmt > 0 && catId && mongoose.Types.ObjectId.isValid(String(catId))) {
+        const now = new Date();
+        const recorderName = req.user?.name || req.user?.email || '';
+        await Expense.create({
+          restaurantId, type: 'expense', amount: expAmt, occurredAt: now,
+          category: catId, paymentMode: req.body.paymentMode || 'cash', paidTo: req.body.paidTo || '',
+          spentBy: { staffId: null, name: recorderName },
+          recordedBy: { userId: req.user?.id || null, name: recorderName, role: req.user?.role || '' },
+          approval: { status: 'approved', by: req.user?.id || null, byName: recorderName, at: now, note: '' },
+          inventoryItems: [{ ingredientId, name: ing.name, unit: ing.unit, quantity: qty, amount: expAmt }],
+          notes: 'Quick purchase',
+        });
+        // Set cost from this purchase when a unit cost wasn't explicitly given.
+        if (!(unitCost != null && Number(unitCost) > 0)) {
+          await Ingredient.updateOne({ _id: ingredientId, restaurantId }, { $set: { costPerUnit: Math.round((expAmt / qty) * 100) / 100 } });
+        }
+      }
+    }
 
     const updated = await Ingredient.findOne({ _id: ingredientId, restaurantId });
     res.json(updated);
@@ -1070,9 +1154,8 @@ export async function produce(req, res, next) {
     // 3. Refresh costPerUnit — load component ingredients for current costPerUnit values
     const compIds = components.map((c) => c.ingredientId);
     const compDocs = await Ingredient.find({ _id: { $in: compIds }, restaurantId }).lean();
-    const costMap = new Map(compDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
-    const totalCost = components.reduce((sum, c) => sum + c.quantity * (costMap.get(c.ingredientId.toString()) || 0), 0);
-    const newCostPerUnit = totalCost / batchYield;
+    const costById = Object.fromEntries(compDocs.map((d) => [d._id.toString(), d.costPerUnit || 0]));
+    const newCostPerUnit = computeRecipeCost(components, costById, batchYield);
 
     const updated = await Ingredient.findOneAndUpdate(
       { _id: id, restaurantId },
@@ -1102,6 +1185,186 @@ export async function stockDashboard(req, res, next) {
       lowStockItems: lowStock.map((i) => ({ _id: i._id, name: i.name, currentStock: i.currentStock, minimumStock: i.minimumStock, unit: i.unit })),
       totalStockValue: Math.round(totalValue * 100) / 100,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ── Auto stock-link: suggestions + link/unlink (base menu items) ──────────────
+
+/**
+ * GET /restaurants/:restaurantId/inventory/stock-link-suggestions
+ * For single-product menu items (NO recipe with ingredient lines), return the
+ * current link + the best ingredient suggestion by name. Recipe-BOM items are excluded.
+ */
+export async function stockLinkSuggestions(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const [items, ingredients, recipes] = await Promise.all([
+      MenuItem.find({ restaurantId }).select('_id name priceVariants stockLink').lean(),
+      Ingredient.find({ restaurantId, isActive: { $ne: false } }).select('_id name unit').lean(),
+      Recipe.find({ restaurantId }).select('menuItemId ingredients').lean(),
+    ]);
+    // Exclude menu items that have a recipe with >=1 ingredient line (BOM items untouched).
+    const withRecipe = new Set(
+      recipes.filter((r) => (r.ingredients || []).length > 0).map((r) => String(r.menuItemId)),
+    );
+    const ingById = Object.fromEntries(ingredients.map((i) => [String(i._id), i]));
+    const rows = items
+      .filter((m) => !withRecipe.has(String(m._id)))
+      .map((m) => {
+        const linkedId = m.stockLink?.ingredientId ? String(m.stockLink.ingredientId) : null;
+        const suggestion = linkedId ? null : stockLinkMatch(m.name, ingredients);
+        const suggestedId = suggestion ? String(suggestion.ingredientId) : null;
+        return {
+          menuItemId: String(m._id),
+          name: m.name,
+          hasVariants: (m.priceVariants || []).length > 0,
+          linkedIngredientId: linkedId,
+          linkedIngredientName: linkedId ? ingById[linkedId]?.name ?? null : null,
+          suggestedIngredientId: suggestedId,
+          suggestedIngredientName: suggestedId ? ingById[suggestedId]?.name ?? null : null,
+          suggestionConfidence: suggestion?.confidence ?? 'none',
+        };
+      });
+    res.json({ items: rows, ingredients });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /restaurants/:restaurantId/inventory/stock-links
+ * Body: { links: [{ menuItemId, ingredientId, quantityPerSale? }] }
+ */
+export async function saveStockLinks(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const links = Array.isArray(req.body?.links) ? req.body.links : [];
+    const ops = links
+      .filter((l) => l.menuItemId && l.ingredientId)
+      .map((l) => ({
+        updateOne: {
+          filter: { _id: l.menuItemId, restaurantId },
+          update: {
+            $set: {
+              stockLink: {
+                ingredientId: l.ingredientId,
+                quantityPerSale: Number(l.quantityPerSale) || 1,
+              },
+            },
+          },
+        },
+      }));
+    if (ops.length) await MenuItem.bulkWrite(ops);
+    res.json({ updated: ops.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * DELETE /restaurants/:restaurantId/inventory/stock-links/:menuItemId
+ */
+export async function removeStockLink(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { menuItemId } = req.params;
+    await MenuItem.updateOne({ _id: menuItemId, restaurantId }, { $unset: { stockLink: 1 } });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ── Auto stock-link: add-on (modifier option) suggestions + link/unlink ───────
+
+/**
+ * GET /restaurants/:restaurantId/inventory/addon-link-suggestions
+ * Distinct modifier-option labels across the menu + current ingredientLink + a
+ * name-based ingredient suggestion. Linking is label-scoped (see saveAddonLinks).
+ */
+export async function addonLinkSuggestions(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const [items, ingredients] = await Promise.all([
+      MenuItem.find({ restaurantId, 'modifierGroups.0': { $exists: true } }).select('modifierGroups').lean(),
+      Ingredient.find({ restaurantId, isActive: { $ne: false } }).select('_id name unit').lean(),
+    ]);
+    const ingById = Object.fromEntries(ingredients.map((i) => [String(i._id), i]));
+    // distinct option label → { count, existing link }
+    const byLabel = new Map();
+    for (const m of items) {
+      for (const g of m.modifierGroups || []) {
+        for (const o of g.options || []) {
+          if (!o.label) continue;
+          const cur = byLabel.get(o.label) || { count: 0, link: null };
+          cur.count += 1;
+          if (!cur.link && o.ingredientLink?.ingredientId) cur.link = o.ingredientLink;
+          byLabel.set(o.label, cur);
+        }
+      }
+    }
+    const rows = [...byLabel.entries()].map(([label, { count, link }]) => {
+      const linkedId = link?.ingredientId ? String(link.ingredientId) : null;
+      const suggestion = linkedId ? null : stockLinkMatch(label, ingredients);
+      const suggestedId = suggestion ? String(suggestion.ingredientId) : null;
+      return {
+        label,
+        count,
+        linkedIngredientId: linkedId,
+        linkedIngredientName: linkedId ? ingById[linkedId]?.name ?? null : null,
+        linkedQuantity: link?.quantity ?? null,
+        linkedUnit: link?.unit ?? null,
+        suggestedIngredientId: suggestedId,
+        suggestedIngredientName: suggestedId ? ingById[suggestedId]?.name ?? null : null,
+        suggestionConfidence: suggestion?.confidence ?? 'none',
+      };
+    });
+    res.json({ items: rows, ingredients });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /restaurants/:restaurantId/inventory/addon-links
+ * Body: { links: [{ optionLabel, ingredientId, quantity, unit }] }
+ * Sets ingredientLink on EVERY option with that label across the menu (link once, applies everywhere).
+ */
+export async function saveAddonLinks(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const links = Array.isArray(req.body?.links) ? req.body.links : [];
+    let updated = 0;
+    for (const l of links) {
+      if (!l.optionLabel || !l.ingredientId) continue;
+      const r = await MenuItem.updateMany(
+        { restaurantId, 'modifierGroups.options.label': l.optionLabel },
+        { $set: { 'modifierGroups.$[].options.$[o].ingredientLink': { ingredientId: l.ingredientId, quantity: Number(l.quantity) || 0, unit: l.unit } } },
+        { arrayFilters: [{ 'o.label': l.optionLabel }] },
+      );
+      updated += r.modifiedCount || 0;
+    }
+    res.json({ updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * DELETE /restaurants/:restaurantId/inventory/addon-links/:label
+ */
+export async function removeAddonLink(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const label = req.params.label;
+    await MenuItem.updateMany(
+      { restaurantId, 'modifierGroups.options.label': label },
+      { $unset: { 'modifierGroups.$[].options.$[o].ingredientLink': '' } },
+      { arrayFilters: [{ 'o.label': label }] },
+    );
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

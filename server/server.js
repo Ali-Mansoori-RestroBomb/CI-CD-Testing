@@ -10,12 +10,15 @@ import http from 'http';
 import mongoose from 'mongoose';
 import { Server } from 'socket.io';
 import connectDB from './src/config/db.js';
+import { bootWhatsapp } from './src/services/whatsapp/boot.js';
+import { sessionManager } from './src/services/whatsapp/sessionManager.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
+import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
+import { startNotificationCron } from './src/services/notificationCron.service.js';
 
 const PORT = process.env.PORT || 5000;
 const ALLOWED_PORTS = [5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180];
@@ -66,7 +69,9 @@ attachFinderSocket(io, { groupColl: () => mongoose.connection.db.collection('fin
 setPrinterIo(io);
 
 connectDB().then(() => {
-  const runCrons = !cluster.isWorker || cluster.worker.id === 1;
+  // Dev opt-out: a local server sharing prod Mongo must NOT run crons (they would
+  // double-fire against prod — duplicate WhatsApp/AI/push jobs). Set DISABLE_CRONS=true.
+  const runCrons = (!cluster.isWorker || cluster.worker.id === 1) && process.env.DISABLE_CRONS !== 'true';
   if (runCrons) {
     startComplaintEscalationCron();
     startWhatsAppReviewNudgeCron();
@@ -81,6 +86,7 @@ connectDB().then(() => {
     startFrequentItemsCron();
     startPeakHourPrepWhatsAppCron();
     startDailyPulseCron();
+    startAwarenessProfileCron();
     startDeadHourOfferCron();
     startChurnScanCron();
     startPrepPredictorCron();
@@ -89,6 +95,7 @@ connectDB().then(() => {
     startOverdueCron();
     startMrrSnapshotCron();
     startDailyStockReminderCron();
+    startCashRegisterReminderCron(io);
     startInventoryAlertScanCron();
     startSessionCleanupCron();
     startAggregatorPollingCron();
@@ -96,8 +103,33 @@ connectDB().then(() => {
     startDynoStalePendingCron();
     startManualAvailabilityExpiryCron();
     startOrphanRecipeCleanupCron();
+    startNotificationCron(io);
+    // Reconnect previously-linked WhatsApp numbers (staggered, non-blocking). Only the
+    // primary worker owns the in-process Baileys sessions — same gating as the crons.
+    // Dev opt-out: a local server sharing prod Mongo must NOT reconnect WhatsApp
+    // (it would open a 2nd socket for the same number → the "conflict/replaced" loop).
+    if (process.env.WHATSAPP_DISABLE_BOOT === 'true') {
+      console.log('[whatsapp] boot reconnect disabled (WHATSAPP_DISABLE_BOOT=true)');
+    } else {
+      bootWhatsapp().catch((e) => console.error('[whatsapp] boot reconnect failed:', e.message));
+    }
   }
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
   });
 });
+
+// On shutdown, release WhatsApp connection leases so a redeploy takes over the
+// sessions immediately instead of waiting out the lease TTL. Best-effort with a
+// hard-exit fallback so we never hang the process.
+let shuttingDown = false;
+function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  setTimeout(() => process.exit(0), 3000).unref?.();
+  sessionManager.releaseAllLeases()
+    .catch(() => {})
+    .finally(() => process.exit(0));
+}
+process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.once('SIGINT', () => gracefulShutdown('SIGINT'));

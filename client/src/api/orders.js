@@ -6,6 +6,35 @@ export async function markItemsServed(restaurantId, entries) {
 }
 
 /**
+ * Add one more of an item to a spot's running order — a fresh single-item order
+ * round (its own KOT), same path "Add items" uses. `item` comes from the bill line
+ * and must carry menuItemId (+ optional variant / selectedModifiers) so the re-add
+ * reconstructs the exact same line.
+ */
+export async function addSpotItem(restaurantId, tableId, item, quantity = 1) {
+  const line = {
+    menuItemId: item.menuItemId,
+    quantity,
+    // Server contract: variant price only; it re-resolves modifiers and adds their total.
+    price: item.price,
+    ...(item.variantKey ? { variantKey: item.variantKey, variantLabel: item.variantLabel } : {}),
+    ...(Array.isArray(item.selectedModifiers) && item.selectedModifiers.length
+      ? {
+          selectedModifiers: item.selectedModifiers.map((m) => ({
+            modifierGroupId: m.modifierGroupId,
+            optionId: m.optionId,
+          })),
+        }
+      : {}),
+  };
+  const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, {
+    tableId,
+    items: [line],
+  });
+  return data;
+}
+
+/**
  * Cancel an order.
  * For unsettled orders, only reason is required.
  * For settled orders, password is also required (server enforces this).
@@ -52,5 +81,42 @@ export async function voidOrderItem(restaurantId, orderId, itemId, { reason, rea
     `/restaurants/${restaurantId}/orders/${orderId}/items/${itemId}/cancel`,
     body
   );
+  return data;
+}
+
+/**
+ * Remove ONE unit of an item (the "−" on the spot sheet — undo an accidental extra).
+ * qty>1 → reduces by 1; qty==1 → removes the line. Password only for settled orders.
+ */
+export async function decrementOrderItem(restaurantId, orderId, itemId, { password } = {}) {
+  const body = password ? { password } : {};
+  const { data } = await axios.post(
+    `/restaurants/${restaurantId}/orders/${orderId}/items/${itemId}/decrement`,
+    body
+  );
+  return data;
+}
+
+/**
+ * Reconcile (edit) an order — add/remove/change-qty items, adjust manual discount
+ * and/or ad-hoc charges, optionally send newly-added items to the kitchen.
+ * Owner/manager only (server-enforced). Returns { order, delta } where delta is
+ * only meaningful for already-paid orders (>0 = customer owes more, <0 = refund due).
+ * @param {{ items: Array<{ _id?: string, menuItemId: string, quantity: number, variantKey?: string }>,
+ *           manualDiscount?: { amount: number, reason?: string } | null,
+ *           charges?: Array<{ name: string, amount: number }>,
+ *           sendKot?: boolean, note?: string }} body
+ */
+export async function reconcileOrder(restaurantId, orderId, body) {
+  const { data } = await axios.post(`/restaurants/${restaurantId}/orders/${orderId}/reconcile`, body);
+  return data;
+}
+
+/**
+ * Fetch the audit trail for an order — newest first.
+ * Each row: { action, performedBy: { id, name, role }, changes: [{ field, from, to }], note, createdAt }.
+ */
+export async function fetchOrderAudit(restaurantId, orderId) {
+  const { data } = await axios.get(`/restaurants/${restaurantId}/orders/${orderId}/audit`);
   return data;
 }

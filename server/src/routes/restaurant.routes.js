@@ -1,11 +1,11 @@
 import express from 'express';
-import { requireOwner, requireOwnerOrManager, requireRestaurant } from '../middleware/auth.middleware.js';
+import { requireOwner, requireOwnerOrManager, requireRestaurant, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import * as restaurantController from '../controllers/restaurant.controller.js';
 import { exportData } from '../controllers/dataExport.controller.js';
 import { auditMiddleware } from '../middleware/audit.middleware.js';
 import sessionsRouter from './sessions.routes.js';
-import { cancelOrder, voidOrderItem } from '../controllers/order.controller.js';
+import { cancelOrder, voidOrderItem, decrementOrderItem } from '../controllers/order.controller.js';
 
 const router = express.Router();
 
@@ -14,6 +14,7 @@ router.patch('/me/onboarding', requireOwnerOrManager, restaurantController.updat
 router.get('/me/delivery-qr', requireRestaurant, restaurantController.getDeliveryQR);
 router.patch('/me', requireOwnerOrManager, requireActivePlan, restaurantController.patchMe);
 router.post('/me/settings/test-print', requireOwner, requireActivePlan, restaurantController.testPrint);
+router.patch('/me/settings/assistant', requireOwner, restaurantController.updateAssistantSettings);
 router.post('/me/push-subscription', requireOwner, restaurantController.saveOwnerPushSubscriptionHandler);
 router.post('/me/send-marketing-push', requireOwner, requireActivePlan, requirePlanFeature('push'), restaurantController.sendMarketingPush);
 router.get('/me/payment-config', requireOwner, restaurantController.getPaymentConfigOwner);
@@ -48,9 +49,11 @@ router.put(
 router.patch('/me/dismissed-flags', requireOwner, restaurantController.updateDismissedFlags);
 
 // ── Print agent ──
-router.get('/me/print-agent/status', requireOwner, restaurantController.getPrintAgentStatus);
-router.post('/me/print-agent-token', requireOwner, restaurantController.generatePrintAgentToken);
-router.delete('/me/print-agent/:agentId', requireOwner, restaurantController.revokePrintAgent);
+// Paired-device status is a shared operational view — visible to every restaurant role
+// (owner/manager/supervisor/kitchen/captain/cashier), so the header pill works for everyone.
+router.get('/me/print-agent/status', requireRestaurant, restaurantController.getPrintAgentStatus);
+router.post('/me/print-agent-token', requireOwnerOrManager, restaurantController.generatePrintAgentToken);
+router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantController.revokePrintAgent);
 
 router.use('/sessions', sessionsRouter);
 
@@ -59,7 +62,11 @@ router.get('/me/data/export', requireOwner, auditMiddleware('export.full'), expo
 router.delete('/me/data', requireOwner, (_req, res) => res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }));
 
 // ── Order cancellation ──
-router.post('/:restaurantId/orders/:orderId/cancel', requireOwnerOrManager, requireActivePlan, cancelOrder);
-router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireOwnerOrManager, requireActivePlan, voidOrderItem);
+// Spot-map cancel/void: floor + billing staff (owner/manager/supervisor/cashier). Settled
+// orders still require the acting user's password inside the controller.
+router.post('/:restaurantId/orders/:orderId/cancel', requireTableMapOrBilling, requireActivePlan, cancelOrder);
+router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireTableMapOrBilling, requireActivePlan, voidOrderItem);
+// "−" on the spot sheet — remove one unit (undo an accidental extra).
+router.post('/:restaurantId/orders/:orderId/items/:itemId/decrement', requireTableMapOrBilling, requireActivePlan, decrementOrderItem);
 
 export default router;

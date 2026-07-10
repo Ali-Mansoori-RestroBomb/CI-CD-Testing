@@ -5,6 +5,8 @@ import MenuItem from '../models/MenuItem.js';
 import StockLog from '../models/StockLog.js';
 import Restaurant from '../models/Restaurant.js';
 import { getIO } from '../sockets/io.js';
+import { toBaseQuantity } from '../utils/unitConvert.js';
+import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
 
 /**
  * Single write path for Ingredient.currentStock.
@@ -91,6 +93,11 @@ export async function updateIngredientStock(restaurantId, updates, meta = {}) {
       referenceId: meta.referenceId,
       performedBy,
       note: meta.note,
+      // Offline replay: preserve the original movement time + a dedup key so replayed
+      // deductions log correctly (StockLog.timestamp/externalRefId built for this).
+      ...(meta.timestamp ? { timestamp: meta.timestamp } : {}),
+      ...(meta.externalRefId ? { externalRefId: meta.externalRefId } : {}),
+      ...(meta.dataOrigin ? { dataOrigin: meta.dataOrigin } : {}),
     });
   }
   if (logs.length) {
@@ -140,11 +147,23 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
   }
 
   // 1. Pull recipes touching any changed ingredient.
+  const ingOids = ingredientIds.map((id) => new mongoose.Types.ObjectId(String(id)));
   const recipes = await Recipe.find({
     restaurantId: rid,
-    'ingredients.ingredientId': { $in: ingredientIds.map((id) => new mongoose.Types.ObjectId(String(id))) },
+    'ingredients.ingredientId': { $in: ingOids },
   }).lean();
-  if (!recipes.length) return { affectedMenuItemIds: [], changes: [] };
+
+  // 1b. Pull stockLink items whose linked ingredient changed — queried BEFORE early returns
+  //     so stockLink-only items (no recipe) are not skipped by the guards below.
+  const stockLinkMIs = await MenuItem.find({
+    restaurantId: rid,
+    'stockLink.ingredientId': { $in: ingOids },
+  })
+    .select('_id isAvailable availabilityMode manualUnavailableUntil stockLink')
+    .lean();
+
+  // Combined short-circuit: bail only when BOTH recipe path and stockLink path have nothing to do.
+  if (!recipes.length && !stockLinkMIs.length) return { affectedMenuItemIds: [], changes: [] };
 
   // 2. Load MenuItems referenced by those recipes (drop orphans).
   const menuItemIds = [...new Set(recipes.map((r) => String(r.menuItemId)))];
@@ -153,30 +172,69 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
     .lean();
   const miMap = new Map(menuItems.map((m) => [String(m._id), m]));
   const liveRecipes = recipes.filter((r) => miMap.has(String(r.menuItemId)));
-  if (!liveRecipes.length) return { affectedMenuItemIds: [], changes: [] };
 
-  // 3. Load every ingredient referenced by these recipes (fresh values post-bulkWrite).
-  const allIngIds = [...new Set(liveRecipes.flatMap((r) => r.ingredients.map((i) => String(i.ingredientId))))];
-  const ingredients = await Ingredient.find({ _id: { $in: allIngIds }, restaurantId: rid })
-    .select('_id currentStock isActive')
-    .lean();
-  const ingMap = new Map(ingredients.map((i) => [String(i._id), i]));
-
-  // 4. Compute maxServable per leaf MenuItem, honoring manual mode.
+  // Shared state for both recipe and stockLink paths — declared BEFORE the second guard so
+  // the stockLink path can use them even when liveRecipes is empty.
   const now = new Date();
   const menuUpdates = [];
   const changes = [];
   const computedMaxServable = new Map(); // menuItemId -> number (for combo resolution)
+
+  // Combined guard for the live-recipe/live-stockLink check.
+  if (!liveRecipes.length && !stockLinkMIs.length) return { affectedMenuItemIds: [], changes: [] };
+
+  // 3. Load every ingredient referenced by these recipes (fresh values post-bulkWrite).
+  const allIngIds = [...new Set(liveRecipes.flatMap((r) => r.ingredients.map((i) => String(i.ingredientId))))];
+  const ingredients = await Ingredient.find({ _id: { $in: allIngIds }, restaurantId: rid })
+    .select('_id currentStock isActive unit')
+    .lean();
+  const ingMap = new Map(ingredients.map((i) => [String(i._id), i]));
+
+  // 4. Compute maxServable per leaf MenuItem, honoring manual mode.
   for (const r of liveRecipes) {
     const mi = miMap.get(String(r.menuItemId));
     if (!mi) continue;
+
+    // An empty recipe shell (no ingredient lines) deducts nothing and must not
+    // drive availability — skip it so a stockLink on the same item governs instead
+    // (and the dish isn't wrongly flagged unavailable).
+    if (!r.ingredients?.length) continue;
 
     if (mi.availabilityMode === 'manual') {
       const until = mi.manualUnavailableUntil;
       if (!until || new Date(until) > now) continue;
     }
 
-    const maxServable = computeMaxServable(r.ingredients, ingMap);
+    // If any ingredient line has variantQuantities, compute availability per variant
+    // and treat the dish available if ANY variant is servable.
+    const hasVariants = r.ingredients.some(
+      (ri) => Array.isArray(ri.variantQuantities) && ri.variantQuantities.length > 0,
+    );
+    let maxServable;
+    if (hasVariants) {
+      // Collect unique variant descriptors (key OR label) across all recipe lines.
+      // The old code only collected variantKey and dropped label-only entries, causing
+      // dishes whose variants have only variantLabel (no variantKey) to be permanently
+      // unavailable. Build full descriptors so resolveLineQuantity can match by key OR label.
+      const seen = new Set();
+      const variants = [];
+      for (const ri of r.ingredients) {
+        for (const vq of (ri.variantQuantities || [])) {
+          const id = `${vq.variantKey || ''}|${(vq.variantLabel || '').toLowerCase()}`;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          variants.push({ variantKey: vq.variantKey, variantLabel: vq.variantLabel });
+        }
+      }
+      if (variants.length === 0) {
+        // No resolvable descriptors → treat as a non-variant recipe (fallback).
+        maxServable = computeMaxServable(r.ingredients, ingMap);
+      } else {
+        maxServable = variants.some((v) => computeMaxServable(r.ingredients, ingMap, v) > 0) ? 1 : 0;
+      }
+    } else {
+      maxServable = computeMaxServable(r.ingredients, ingMap);
+    }
     computedMaxServable.set(String(mi._id), maxServable);
 
     const newIsAvailable = maxServable > 0;
@@ -188,6 +246,77 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
         },
       });
       changes.push({ menuItemId: String(mi._id), isAvailable: newIsAvailable, reason: 'stock' });
+    }
+  }
+
+  // 4b. Recompute stockLink items whose linked ingredient changed.
+  // These are MenuItems with a stockLink (not recipe-driven) — beverages, per-piece items.
+  // (stockLinkMIs was queried above, before the early-return guards, so stockLink-only items
+  //  whose ingredient depleted are never silently skipped.)
+  if (stockLinkMIs.length) {
+    // Load linked ingredients (fresh values post-bulkWrite).
+    // Filter defensively: the query guarantees stockLink.ingredientId exists, but guard
+    // against mock/malformed data to avoid crashing before the per-item `if (!sl?.ingredientId) continue`.
+    const slIngIds = [...new Set(
+      stockLinkMIs
+        .filter((m) => m.stockLink?.ingredientId)
+        .map((m) => String(m.stockLink.ingredientId)),
+    )];
+    const slIngs = await Ingredient.find({ _id: { $in: slIngIds }, restaurantId: rid })
+      .select('_id currentStock isActive unit')
+      .lean();
+    const slIngMap = new Map(slIngs.map((i) => [String(i._id), i]));
+
+    for (const mi of stockLinkMIs) {
+      // Skip if this item was already handled by recipe-based recompute above.
+      if (computedMaxServable.has(String(mi._id))) continue;
+
+      if (mi.availabilityMode === 'manual') {
+        const until = mi.manualUnavailableUntil;
+        if (!until || new Date(until) > now) continue;
+      }
+
+      const sl = mi.stockLink;
+      if (!sl?.ingredientId) continue;
+      const ing = slIngMap.get(String(sl.ingredientId));
+      if (!ing || ing.isActive === false) {
+        // Ingredient inactive or missing → force unavailable.
+        if (mi.isAvailable) {
+          menuUpdates.push({
+            updateOne: {
+              filter: { _id: mi._id, restaurantId: rid },
+              update: { $set: { isAvailable: false } },
+            },
+          });
+          changes.push({ menuItemId: String(mi._id), isAvailable: false, reason: 'stock' });
+        }
+        continue;
+      }
+
+      // Compute maxServable treating stockLink as a 1-line recipe.
+      // If variantQuantities exist, the item is available if ANY variant is servable.
+      let maxServable;
+      if (Array.isArray(sl.variantQuantities) && sl.variantQuantities.length > 0) {
+        maxServable = sl.variantQuantities.some((vq) => {
+          const perUnit = toBaseQuantity(Number(vq.quantity) || 0, sl.unit, ing.unit);
+          return perUnit > 0 && Math.floor((Number(ing.currentStock) || 0) / perUnit) > 0;
+        }) ? 1 : 0;
+      } else {
+        const perUnit = toBaseQuantity(sl.quantityPerSale ?? 1, sl.unit, ing.unit);
+        maxServable = perUnit > 0 ? Math.floor((Number(ing.currentStock) || 0) / perUnit) : 0;
+      }
+      computedMaxServable.set(String(mi._id), maxServable);
+
+      const newIsAvailable = maxServable > 0;
+      if (newIsAvailable !== mi.isAvailable) {
+        menuUpdates.push({
+          updateOne: {
+            filter: { _id: mi._id, restaurantId: rid },
+            update: { $set: { isAvailable: newIsAvailable } },
+          },
+        });
+        changes.push({ menuItemId: String(mi._id), isAvailable: newIsAvailable, reason: 'stock' });
+      }
     }
   }
 
@@ -229,10 +358,18 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
     }
   }
 
-  // 6. Shadow-mode gate: only persist flips if the restaurant has unifiedInventory enabled.
+  // 6. Gate: only persist availability flips when auto-disable is enabled — either the
+  //    platform unifiedInventory flag OR the owner's Settings toggle
+  //    (settings.inventory.autoDisableOnZeroStock, off by default). Otherwise run in
+  //    shadow mode: compute what WOULD flip, log it, but leave availability untouched.
   if (menuUpdates.length) {
-    const restaurant = await Restaurant.findById(rid).select('flags').lean();
-    if (restaurant?.flags?.unifiedInventory) {
+    const restaurant = await Restaurant.findById(rid)
+      .select('flags.unifiedInventory settings.inventory.autoDisableOnZeroStock')
+      .lean();
+    const enabled =
+      restaurant?.flags?.unifiedInventory === true ||
+      restaurant?.settings?.inventory?.autoDisableOnZeroStock === true;
+    if (enabled) {
       await MenuItem.bulkWrite(menuUpdates, { ordered: false });
     } else {
       console.log(
@@ -253,16 +390,23 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
  * Pure helper: how many portions can this recipe yield given current ingredient stock?
  * Returns 0 when any ingredient is missing, inactive, or insufficient.
  * Ignores zero/negative perUnit entries (garbage recipe rows should not force sold-out).
- * @param {Array<{ ingredientId: any, quantity: number }>} recipeIngredients
- * @param {Map<string, { currentStock: number, isActive?: boolean }>} ingMap
+ *
+ * Supports variant-aware quantities via resolveLineQuantity and unit conversion via toBaseQuantity.
+ * Back-compat: when orderVariant is omitted or a line has no variantQuantities/unit, falls back to
+ * raw ri.quantity (identical behaviour to before this change).
+ *
+ * @param {Array<{ ingredientId: any, quantity: number, unit?: string, variantQuantities?: Array }>} recipeIngredients
+ * @param {Map<string, { currentStock: number, isActive?: boolean, unit?: string }>} ingMap
+ * @param {{ variantKey?: string, variantLabel?: string }} [orderVariant]
  * @returns {number}
  */
-export function computeMaxServable(recipeIngredients, ingMap) {
+export function computeMaxServable(recipeIngredients, ingMap, orderVariant = {}) {
   let maxServable = Infinity;
   for (const ri of recipeIngredients || []) {
     const ing = ingMap.get(String(ri.ingredientId));
     if (!ing || ing.isActive === false) return 0;
-    const perUnit = Number(ri.quantity) || 0;
+    const rawQty = resolveLineQuantity(ri, orderVariant);
+    const perUnit = toBaseQuantity(rawQty, ri.unit, ing.unit);
     if (perUnit <= 0) continue;
     const capacity = Math.floor((Number(ing.currentStock) || 0) / perUnit);
     if (capacity < maxServable) maxServable = capacity;
@@ -336,6 +480,42 @@ export function emitAvailabilityChange(restaurantId, menuItemIds, reason = 'stoc
     io.of('/customer').to(`menu:${restaurantId}`).emit('menu:availability_changed', payload);
   }, DEBOUNCE_MS);
   timersByRestaurant.set(restaurantId, timer);
+}
+
+/**
+ * Turn-ON transition for settings.inventory.autoDisableOnZeroStock: apply current stock
+ * levels to dish availability across the whole menu (disables anything already at zero).
+ * Assumes the setting is already saved as true (recomputeAvailability re-reads it).
+ */
+export async function applyAutoAvailability(restaurantId) {
+  const rid = toObjectId(restaurantId);
+  if (!rid) return { affectedMenuItemIds: [] };
+  const ings = await Ingredient.find({ restaurantId: rid, isActive: true }).select('_id').lean();
+  const ids = ings.map((i) => String(i._id));
+  if (!ids.length) return { affectedMenuItemIds: [] };
+  const { affectedMenuItemIds } = await recomputeAvailability(rid, ids);
+  if (affectedMenuItemIds.length) emitAvailabilityChange(String(rid), affectedMenuItemIds, 'stock');
+  return { affectedMenuItemIds };
+}
+
+/**
+ * Turn-OFF transition: re-enable any auto-mode dish that this feature had disabled, so
+ * nothing is left stuck unavailable. Manual disables use availabilityMode:'manual', so an
+ * auto-mode item that's currently unavailable was only turned off by the stock feature.
+ */
+export async function clearStockDisables(restaurantId) {
+  const rid = toObjectId(restaurantId);
+  if (!rid) return { affectedMenuItemIds: [] };
+  const stuck = await MenuItem.find({
+    restaurantId: rid,
+    isAvailable: false,
+    availabilityMode: { $ne: 'manual' },
+  }).select('_id').lean();
+  const ids = stuck.map((m) => String(m._id));
+  if (!ids.length) return { affectedMenuItemIds: [] };
+  await MenuItem.updateMany({ _id: { $in: stuck.map((m) => m._id) } }, { $set: { isAvailable: true } });
+  emitAvailabilityChange(String(rid), ids, 'stock');
+  return { affectedMenuItemIds: ids };
 }
 
 // ---------- aggregator sync stub ----------

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { statusColor } from './useSpotMapData.js';
-import { PlusIcon, ReceiptIcon, XIcon, ArrowRightIcon } from './spotIcons.jsx';
-import { cancelOrder as cancelOrderApi, voidOrderItem } from '../../../api/orders.js';
-import { transferTableSession } from '../../../api/spotmap.js';
+import { PlusIcon, MinusIcon, ReceiptIcon, XIcon, ArrowRightIcon } from './spotIcons.jsx';
+import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem, decrementOrderItem } from '../../../api/orders.js';
+import { transferTableSession, previewTableTransfer } from '../../../api/spotmap.js';
+import { removeOp } from '../../../services/offlineOutbox.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -43,11 +44,16 @@ function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
     }
     setLoading(true);
     try {
-      const result = await voidOrderItem(restaurantId, item.orderId, item.itemId, {
-        reason,
-        reasonNote: note.trim() || undefined,
-        password:   needsPassword ? password : undefined,
-      });
+      // A merged line can back onto several order rounds — void every underlying item.
+      const refs = item.refs?.length ? item.refs : [{ orderId: item.orderId, itemId: item.itemId }];
+      let result;
+      for (const ref of refs) {
+        result = await voidOrderItem(restaurantId, ref.orderId, ref.itemId, {
+          reason,
+          reasonNote: note.trim() || undefined,
+          password:   needsPassword ? password : undefined,
+        });
+      }
       onSuccess(result);
     } catch (err) {
       const status  = err?.response?.status;
@@ -302,10 +308,16 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const [cancelError, setCancelError] = useState('');
   // Which item's VoidItemForm is currently open (by itemId). Only one at a time.
   const [voidingItemId, setVoidingItemId] = useState(null);
+  // itemId currently being incremented via the + button, plus any add error.
+  const [addingItemId, setAddingItemId] = useState(null);
+  const [removingItemId, setRemovingItemId] = useState(null);
+  const [addError, setAddError] = useState('');
   const [showTransfer, setShowTransfer] = useState(false);
   const [transferTarget, setTransferTarget] = useState('');
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferError, setTransferError] = useState('');
+  const [transferPreview, setTransferPreview] = useState(null); // { zoneChanged, targetZone, oldTotal, newTotal }
+  const latestPreviewTargetRef = useRef(null); // guards against out-of-order preview responses
 
   const settled = table.sessionPaymentStatus === 'paid';
   const items   = Array.isArray(table.items) ? table.items : [];
@@ -314,8 +326,43 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   async function handleConfirmCancel({ reason, password }) {
     setCancelBusy(true);
     setCancelError('');
+    // Offline-pending spot: the order was never sent to the server — just drop it from the
+    // outbox (undo the punch) instead of cancelling a server order that doesn't exist.
+    if (table.offlinePending && Array.isArray(table.offlineClientOpIds)) {
+      try {
+        for (const opId of table.offlineClientOpIds) await removeOp(opId);
+        setShowCancel(false);
+        onItemsChanged?.(); // parent refresh → tile back to Free
+        onClose();
+      } catch (_) {
+        setCancelError('Failed to remove offline order');
+      } finally {
+        setCancelBusy(false);
+      }
+      return;
+    }
+    // A spot's running order can span several order rounds (each Add-items / + punch is
+    // its own Order). "Cancel order" must cancel them ALL, not just table.orderId — else
+    // it only clears one round and the next click hits an already-cancelled order (400).
+    const orderIds = [
+      ...new Set(
+        items
+          .flatMap((it) => (it.refs?.length ? it.refs.map((r) => r.orderId) : [it.orderId]))
+          .filter(Boolean)
+          .map(String)
+      ),
+    ];
+    if (!orderIds.length && table.orderId) orderIds.push(String(table.orderId));
     try {
-      await cancelOrderApi(restaurantId, table.orderId, { reason, password });
+      for (const oid of orderIds) {
+        try {
+          await cancelOrderApi(restaurantId, oid, { reason, password });
+        } catch (err) {
+          // Already cancelled/rejected (e.g. a previously voided-out round) → skip, keep going.
+          if (err?.response?.status === 400) continue;
+          throw err; // 401 wrong password / 403 needs password / network → surface below
+        }
+      }
       setShowCancel(false);
       onClose();
     } catch (err) {
@@ -330,6 +377,42 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
     setVoidingItemId(null);
     // Re-fetch the bill in-place (sheet stays open, voided line renders struck-through).
     onItemsChanged?.();
+  }
+
+  // + button: add one more of an already-ordered item without opening the item grid.
+  // Posts a fresh single-item round (its own KOT), then re-fetches so the merged line
+  // shows the higher quantity.
+  async function handleAddOne(item) {
+    if (!item.menuItemId || addingItemId) return;
+    setAddingItemId(item.itemId);
+    setAddError('');
+    try {
+      await addSpotItem(restaurantId, table.tableId, item);
+      onItemsChanged?.();
+    } catch (err) {
+      setAddError(err?.response?.data?.error || 'Failed to add item. Try again.');
+    } finally {
+      setAddingItemId(null);
+    }
+  }
+
+  // − button: remove one unit of an item (undo an accidental extra). Decrements the
+  // most-recently-added round; when a unit hits zero the server pulls it cleanly.
+  async function handleRemoveOne(item) {
+    if (removingItemId) return;
+    const refs = item.refs?.length ? item.refs : [{ orderId: item.orderId, itemId: item.itemId }];
+    const ref = refs[refs.length - 1];
+    if (!ref?.orderId || !ref?.itemId) return;
+    setRemovingItemId(item.itemId);
+    setAddError('');
+    try {
+      await decrementOrderItem(restaurantId, ref.orderId, ref.itemId);
+      onItemsChanged?.();
+    } catch (err) {
+      setAddError(err?.response?.data?.error || 'Failed to remove one. Try again.');
+    } finally {
+      setRemovingItemId(null);
+    }
   }
 
   async function handleTransfer() {
@@ -400,19 +483,59 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                       className="border-b border-slate-100 last:border-0"
                     >
                       {/* Item row */}
-                      <div className="flex justify-between items-center py-1.5">
-                        <span
-                          className={`text-sm flex-1 ${voided ? 'line-through text-gray-400' : 'text-gray-900'}`}
+                      <div className="flex justify-between items-start py-1.5">
+                        <div
+                          className={`text-sm flex-1 min-w-0 ${voided ? 'line-through text-gray-400' : 'text-gray-900'}`}
                         >
-                          {item.quantity} &times; {item.name}
-                          {voided && (
-                            <span className="ml-2 text-xs font-semibold text-gray-400 not-italic">Voided</span>
+                          {/* Name + variant (variant sits beside the item) */}
+                          <div className="flex items-baseline gap-1.5 flex-wrap">
+                            <span className={voided ? 'line-through' : undefined}>{item.quantity} &times; {item.name}</span>
+                            {item.variantLabel && (
+                              <span className="text-xs font-medium text-slate-500">&middot; {item.variantLabel}</span>
+                            )}
+                            {voided && (
+                              <span className="text-xs font-semibold text-gray-400 not-italic">Voided</span>
+                            )}
+                          </div>
+                          {/* Extras / add-ons (choices) — in brackets, below the item */}
+                          {Array.isArray(item.selectedModifiers) && item.selectedModifiers.length > 0 && (
+                            <div className="mt-0.5 text-xs text-slate-400">
+                              ({item.selectedModifiers.map((m) => m.label).filter(Boolean).join(', ')})
+                            </div>
                           )}
-                        </span>
-                        <div className="flex items-center gap-2 ml-2">
+                          {/* Per-item kitchen note */}
+                          {item.instructions && (
+                            <div className="mt-0.5 text-xs italic text-amber-700">Note: {item.instructions}</div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 ml-2">
                           <span className={`text-sm tabular-nums ${voided ? 'line-through text-gray-400' : 'text-slate-500'}`}>
                             {rupee(item.lineTotal ?? item.quantity * item.price)}
                           </span>
+                          {/* − button — remove one unit (undo an accidental extra) */}
+                          {!voided && hasIds(item) && (
+                            <button
+                              aria-label={`Remove one ${item.name}`}
+                              onClick={() => handleRemoveOne(item)}
+                              disabled={removingItemId === item.itemId}
+                              className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 transition-colors disabled:opacity-40"
+                              style={{ minWidth: 32, minHeight: 32 }}
+                            >
+                              <MinusIcon className="w-4 h-4" />
+                            </button>
+                          )}
+                          {/* + button — add one more of this item (skips the item grid) */}
+                          {!voided && item.menuItemId && (
+                            <button
+                              aria-label={`Add one more ${item.name}`}
+                              onClick={() => handleAddOne(item)}
+                              disabled={addingItemId === item.itemId}
+                              className="p-1 rounded-lg text-blue-600 hover:bg-blue-50 transition-colors disabled:opacity-40"
+                              style={{ minWidth: 32, minHeight: 32 }}
+                            >
+                              <PlusIcon className="w-4 h-4" />
+                            </button>
+                          )}
                           {/* Cancel button — only for non-voided items that have ids */}
                           {!voided && hasIds(item) && (
                             <button
@@ -449,6 +572,10 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
               </ul>
             ) : null}
 
+            {addError && (
+              <p className="pt-1 text-xs text-red-600 font-semibold" role="alert">{addError}</p>
+            )}
+
             {/* Grand total row */}
             <div className="flex justify-between items-center pt-2 pb-1">
               <span className="text-base font-black text-gray-900">Total</span>
@@ -478,7 +605,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
             </button>
             {freeTables.length > 0 && (
               <button
-                onClick={() => { setShowTransfer((v) => !v); setTransferError(''); setTransferTarget(''); }}
+                onClick={() => { setShowTransfer((v) => !v); setTransferError(''); setTransferTarget(''); setTransferPreview(null); }}
                 aria-label="Transfer to another table"
                 aria-expanded={showTransfer}
                 className="flex-1 flex flex-col items-center gap-1 bg-orange-50 text-orange-600 rounded-xl py-3 text-sm font-extrabold border border-orange-200 hover:bg-orange-100 transition-colors"
@@ -506,7 +633,16 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                     key={t.tableId}
                     role="option"
                     aria-selected={transferTarget === t.tableId}
-                    onClick={() => setTransferTarget(t.tableId)}
+                    onClick={async () => {
+                      setTransferTarget(t.tableId);
+                      setTransferPreview(null);
+                      latestPreviewTargetRef.current = t.tableId;
+                      try {
+                        const p = await previewTableTransfer(restaurantId, table.tableId, t.tableId);
+                        // Ignore a stale response if a different target was picked meanwhile.
+                        if (latestPreviewTargetRef.current === t.tableId) setTransferPreview(p);
+                      } catch { /* preview is best-effort; confirm still works */ }
+                    }}
                     className={`w-full text-left rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
                       transferTarget === t.tableId
                         ? 'bg-orange-500 text-white'
@@ -522,6 +658,11 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
               </div>
               {transferError && (
                 <p className="mt-2 text-xs text-red-600 font-semibold" role="alert">{transferError}</p>
+              )}
+              {transferPreview?.zoneChanged && (
+                <p className="mt-2 text-xs font-semibold text-amber-700" role="status">
+                  Moving to {transferPreview.targetZone} — total ₹{transferPreview.oldTotal} → ₹{transferPreview.newTotal}
+                </p>
               )}
               <div className="mt-3 flex gap-2">
                 <button

@@ -4,3 +4,8 @@ import axios from './axiosInstance.js';
 export function listStaff(restaurantId) {
   return axios.get(`/restaurants/${restaurantId}/staff`);
 }
+
+/** List active staff names+roles for the Fast POS "Bogus punch" picker (owner/manager/supervisor/cashier). */
+export function listStaffNames(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/staff/names`);
+}

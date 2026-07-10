@@ -189,6 +189,9 @@ export default function RidersPage() {
                 <Badge variant={r.isActive ? 'success' : 'neutral'}>
                   {r.isActive ? 'Active' : 'Inactive'}
                 </Badge>
+                <Badge variant={r.hasPassword ? 'success' : 'warning'}>
+                  {r.hasPassword ? 'Login enabled' : 'No password — set one to enable login'}
+                </Badge>
               </div>
               <div className="flex gap-2">
                 <Button size="sm" variant="secondary" onClick={() => { setEditingId(r._id); setForm({ name: r.name, phone: r.phone, password: '' }); }}>

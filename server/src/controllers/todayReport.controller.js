@@ -27,11 +27,8 @@ import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import Restaurant from '../models/Restaurant.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
+import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
-
-function todayInTZ(timeZone) {
-  return new Date().toLocaleDateString('en-CA', { timeZone }); // 'YYYY-MM-DD'
-}
 
 const isYmd = (s) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -106,8 +103,12 @@ function finalizeWindow({ fromYmd, toYmd, mode, preset, label }, timezone, today
  * Priority: preset > from/to > date > default(today). All "now" math is in restaurant TZ.
  * Returns { error } on bad input, else { start, end, fromYmd, toYmd, mode, preset, label, days, isLive, today }.
  */
-function resolveWindow(query, timezone, offset = 0) {
-  const today = todayInTZ(timezone);
+export function resolveWindow(query, timezone, offset = 0) {
+  // "today" is the current BUSINESS day (businessDayStart / operating-hours aware),
+  // not the calendar date — so late-night hours (e.g. an outlet whose day starts at
+  // 17:00) still resolve to the evening's session, not an empty future window.
+  // With offset 0 this is identical to the calendar date.
+  const today = businessDayKey(new Date(), timezone, offset);
 
   if (query.preset != null && String(query.preset).trim() !== '') {
     const preset = String(query.preset).trim();
@@ -165,7 +166,7 @@ export async function getTodaySummary(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.timezone settings.businessDayStart segment').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.timezone settings.businessDayStart settings.fastPos.tableTimeLimitMinutes segment').lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
@@ -189,6 +190,7 @@ export async function getTodaySummary(req, res, next) {
       // but keeps us safe if they're added later via a schema migration.
       isPlaceholder: { $ne: true },
       isDummy: { $ne: true },
+      'internal.isInternal': { $ne: true },
     };
 
     // Build $facet aggregation
@@ -363,15 +365,14 @@ export async function getTodaySummary(req, res, next) {
       },
     ];
 
-    const [agg] = await Order.aggregate(pipeline);
-
-    // Covers estimate — sum of TableSession.partySize for sessions started in the window.
-    const sessions = await TableSession.find({
-      restaurantId: restaurantObjectId,
-      startedAt: { $gte: start, $lt: end },
-    })
-      .select('partySize')
-      .lean();
+    // The order aggregate and the covers query are independent → run in parallel.
+    const [[agg], sessions] = await Promise.all([
+      Order.aggregate(pipeline),
+      TableSession.find({
+        restaurantId: restaurantObjectId,
+        startedAt: { $gte: start, $lt: end },
+      }).select('partySize').lean(),
+    ]);
     const coversEstimate = sessions.reduce(
       (sum, s) => sum + (Number.isFinite(s.partySize) ? s.partySize : 0),
       0
@@ -452,6 +453,43 @@ export async function getTodaySummary(req, res, next) {
       ? Math.round(deliveryStats.avgMinutes || 0)
       : null;
 
+    // ── Service speed — same timestamps that drive the live spot-map timer ──────
+    const tableLimitMin = Number(restaurant.settings?.fastPos?.tableTimeLimitMinutes) || 30;
+    // Sessions SETTLED in the window → table turnaround + over-limit + settle responsiveness.
+    const settledSessions = await TableSession.find({
+      restaurantId: restaurantObjectId,
+      endedAt: { $gte: start, $lt: end },
+    })
+      .select('startedAt endedAt billRequestedAt')
+      .lean();
+    let turnSum = 0, turnCount = 0, overLimit = 0, billSum = 0, billCount = 0;
+    for (const s of settledSessions) {
+      if (s.startedAt && s.endedAt) {
+        const mins = (new Date(s.endedAt) - new Date(s.startedAt)) / 60000;
+        if (mins >= 0) { turnSum += mins; turnCount += 1; if (mins > tableLimitMin) overLimit += 1; }
+      }
+      if (s.billRequestedAt && s.endedAt) {
+        const bmins = (new Date(s.endedAt) - new Date(s.billRequestedAt)) / 60000;
+        if (bmins >= 0) { billSum += bmins; billCount += 1; }
+      }
+    }
+    // Actual prep time — orders created in the window that reached "ready".
+    const [prepAgg] = await Order.aggregate([
+      { $match: { ...baseMatch, status: { $ne: 'cancelled' }, readyAt: { $ne: null } } },
+      { $project: { prepMin: { $divide: [{ $subtract: ['$readyAt', '$createdAt'] }, 60000] } } },
+      { $match: { prepMin: { $gte: 0 } } },
+      { $group: { _id: null, avg: { $avg: '$prepMin' }, count: { $sum: 1 } } },
+    ]);
+    const serviceSpeed = {
+      avgPrepMinutes: prepAgg?.count ? Math.round(prepAgg.avg) : null,
+      avgTurnaroundMinutes: turnCount ? Math.round(turnSum / turnCount) : null,
+      avgSettleMinutes: billCount ? Math.round(billSum / billCount) : null,
+      settledSessions: turnCount,
+      overLimitSessions: overLimit,
+      overLimitPct: turnCount ? Math.round((overLimit / turnCount) * 100) : null,
+      tableTimeLimitMinutes: tableLimitMin,
+    };
+
     res.json({
       date: fromYmd,
       timezone,
@@ -465,6 +503,7 @@ export async function getTodaySummary(req, res, next) {
       hourly,
       topItems,
       deliveryAvgMinutes,
+      serviceSpeed,
       meta: { mode, preset, from: fromYmd, to: toYmd, days, label, isLive, today },
     });
   } catch (err) {

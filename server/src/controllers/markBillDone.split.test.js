@@ -11,6 +11,18 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
+// The invoice build + PrintJob queue is now a deferred (post-response) side-effect, so
+// poll briefly for it instead of reading once immediately after the HTTP response.
+async function waitForPrintJobs(PrintJob, restaurantId, minCount = 1, timeoutMs = 4000) {
+  let jobs = [];
+  for (let waited = 0; waited < timeoutMs; waited += 50) {
+    jobs = await PrintJob.find({ restaurantId }).lean();
+    if (jobs.length >= minCount) return jobs;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return jobs;
+}
+
 describe('markBillDone split payment + auto-print', () => {
   let mongoServer, app, Restaurant, Table, TableSession, Order, PrintJob;
 
@@ -166,8 +178,8 @@ describe('markBillDone split payment + auto-print', () => {
       assert.equal(ordUpi.amount, 100, `order ${ord._id}: upi amount should be 100`);
     }
 
-    // 3. A PrintJob must be queued for this restaurant (auto-print on settle)
-    const printJobs = await PrintJob.find({ restaurantId: restaurant._id }).lean();
+    // 3. A PrintJob must be queued for this restaurant (auto-print on settle — deferred).
+    const printJobs = await waitForPrintJobs(PrintJob, restaurant._id);
     assert.ok(printJobs.length >= 1, `expected at least 1 PrintJob, got ${printJobs.length}`);
     const invoiceJob = printJobs.find((j) => j.type === 'invoice' || j.printerKey === 'bill');
     assert.ok(invoiceJob, 'a bill/invoice PrintJob should have been queued');
@@ -209,8 +221,8 @@ describe('markBillDone split payment + auto-print', () => {
     assert.ok(reloadedSession.endedAt, 'session should be closed');
     assert.equal(reloadedSession.payment.status, 'paid');
 
-    // Auto-print queued
-    const printJobs = await PrintJob.find({ restaurantId: restaurant._id }).lean();
+    // Auto-print queued (deferred after the response)
+    const printJobs = await waitForPrintJobs(PrintJob, restaurant._id);
     assert.ok(printJobs.length >= 1, `expected at least 1 PrintJob, got ${printJobs.length}`);
   });
 

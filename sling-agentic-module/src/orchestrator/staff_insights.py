@@ -56,6 +56,7 @@ async def get_staff_insights(restaurant_id: str) -> dict:
             "restaurantId": rid,
             "createdAt": {"$gte": since},
             "takenBy": {"$exists": True},
+            "internal.isInternal": {"$ne": True},
         }},
         {"$group": {
             "_id": "$takenBy",

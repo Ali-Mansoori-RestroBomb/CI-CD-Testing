@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { getCustomerHistory } from '../../api.js';
+import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 
 export default function CinematicWhoDiningView({
   restaurantName,
@@ -14,8 +15,15 @@ export default function CinematicWhoDiningView({
   sessionBasePath,
   loading,
   error,
+  mandatory = false,
 }) {
   const isReturning = Boolean(customerName || customerPhone);
+  // Enforce a real 10-digit mobile (starts 6-9), not just "10+ digits". When capture is
+  // mandatory, also require a valid name. When optional, Continue still needs a valid phone
+  // (Skip is available for customers who don't want to share).
+  const phoneOk = isValidPhone(customerPhone);
+  const nameOk = isValidCustomerName(customerName);
+  const canContinue = mandatory ? (nameOk && phoneOk) : phoneOk;
   const [showPhone, setShowPhone] = useState(isReturning);
   const [usualHistory, setUsualHistory] = useState(null);
   const [usualLoading, setUsualLoading] = useState(false);
@@ -50,7 +58,7 @@ export default function CinematicWhoDiningView({
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && customerPhone?.trim()) onContinue();
+    if (e.key === 'Enter' && canContinue) onContinue();
   };
 
   return (
@@ -103,7 +111,11 @@ export default function CinematicWhoDiningView({
               onKeyDown={handleKeyDown}
               className="w-full rounded-2xl border-2 border-gray-200 bg-white px-5 py-4 text-lg text-gray-900 outline-none transition-colors focus:border-primary-500"
               autoComplete="tel"
+              inputMode="numeric"
             />
+            {customerPhone?.trim() && !phoneOk && (
+              <p className="mt-1.5 px-1 text-sm text-red-600">Enter a valid 10-digit mobile number.</p>
+            )}
           </div>
 
           {usualLoading && (
@@ -139,7 +151,7 @@ export default function CinematicWhoDiningView({
             <button
               type="button"
               onClick={onContinue}
-              disabled={loading || !customerPhone?.trim()}
+              disabled={loading || !canContinue}
               className="w-full rounded-2xl bg-primary-600 py-4 text-lg font-bold text-white shadow-md transition-opacity disabled:opacity-40"
             >
               {loading ? '…' : "Let's go →"}
@@ -154,17 +166,24 @@ export default function CinematicWhoDiningView({
         )}
       </div>
 
-      {/* Skip */}
-      <div className="flex justify-center pb-14 pt-2">
-        <button
-          type="button"
-          onClick={onSkip}
-          disabled={loading}
-          className="text-sm text-gray-400 underline underline-offset-2"
-        >
-          Skip for now
-        </button>
-      </div>
+      {/* Skip — hidden when the owner requires name + mobile */}
+      {!mandatory && (
+        <div className="flex justify-center pb-14 pt-2">
+          <button
+            type="button"
+            onClick={onSkip}
+            disabled={loading}
+            className="text-sm text-gray-400 underline underline-offset-2"
+          >
+            Skip for now
+          </button>
+        </div>
+      )}
+      {mandatory && (
+        <p className="px-6 pb-14 pt-2 text-center text-xs text-gray-400">
+          Your name &amp; mobile number are required to order here.
+        </p>
+      )}
     </div>
   );
 }

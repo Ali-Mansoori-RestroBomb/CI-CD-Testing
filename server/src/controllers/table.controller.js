@@ -2,12 +2,16 @@ import mongoose from 'mongoose';
 import Table from '../models/Table.js';
 import Restaurant from '../models/Restaurant.js';
 import Order from '../models/Order.js';
+import MenuItem from '../models/MenuItem.js';
 import TableSession from '../models/TableSession.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTableQRPdf, generateWaitlistCounterQRPdf } from '../services/qr.service.js';
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
 import { buildEscPosSessionInvoice, queuePrintJob } from '../services/printer.service.js';
+import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
+import { setConsent } from '../services/whatsapp/consent.service.js';
+import { isValidPhone, isValidCustomerName, normalizePhone } from '../utils/phone.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
 import {
   computeSessionBill,
@@ -16,6 +20,7 @@ import {
   isManualDiscountReason,
   isItemAdjustmentReason,
   ordersRawSubtotal,
+  distributeSessionTotals,
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
@@ -28,6 +33,9 @@ import {
 import { resolveAppliedOffer } from '../services/offer.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import Offer from '../models/Offer.js';
+import { resolveByRef } from '../services/notification.service.js';
+import { recordOrderAudit } from '../services/orderAudit.service.js';
+import { repriceOrderLinesForZone } from '../services/zoneReprice.service.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -161,7 +169,11 @@ export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null,
   };
 
   let invoiceNumber;
-  if (allocateInvoiceNumber) {
+  if (options.invoiceNumber) {
+    // Offline replay: use the number the device already leased/printed — no $inc (the
+    // lease already reserved it), so the GST sequence stays gap-free + matches the receipt.
+    invoiceNumber = String(options.invoiceNumber);
+  } else if (allocateInvoiceNumber) {
     const updated = await Restaurant.findByIdAndUpdate(
       restaurantId,
       { $inc: { lastInvoiceNumber: 1 } },
@@ -849,6 +861,20 @@ export async function closeSession(req, res, next) {
 }
 
 /** Mark bill done (manual payment received) and close session. Used from table map. */
+// Predict whether the NEXT settle will be the free "lucky" bill, so the settle sheet can
+// show ₹0 up-front. The server's atomic counter at settle remains authoritative.
+export async function luckyBillNext(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const r = await Restaurant.findById(restaurantId).select('settings.luckyBill').lean();
+    const lb = r?.settings?.luckyBill;
+    if (!lb?.enabled) return res.json({ enabled: false, nextIsFree: false });
+    const everyN = Math.max(1, Number(lb.everyN) || 90);
+    const count = Number(lb.count) || 0;
+    res.json({ enabled: true, everyN, count, nextIsFree: (count + 1) % everyN === 0 });
+  } catch (err) { next(err); }
+}
+
 export async function markBillDone(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -898,7 +924,8 @@ export async function markBillDone(req, res, next) {
       .select('items appliedOffer')
       .lean();
 
-    const restaurantRow = await Restaurant.findById(restaurantId).select('settings plan').lean();
+    // One restaurant read for the whole settle (settings + plan + flags + name) — was 3 separate findByIds.
+    const restaurantRow = await Restaurant.findById(restaurantId).select('settings plan flags name').lean();
     const gstRate = restaurantRow?.settings?.gstRatePercent;
 
     // ---------- Offer on settle (before bill compute) ----------
@@ -994,7 +1021,66 @@ export async function markBillDone(req, res, next) {
     }
     // ---------- End loyalty redeem setup ----------
 
-    const { grandTotal } = computeSessionBill(sessionDoc.toObject ? sessionDoc.toObject() : sessionDoc, orders, gstRate);
+    // Lucky bill: every Nth settled bill is automatically free (100% off). The counter is
+    // separate from order numbers. Atomic $inc + modulo makes it race-safe (no reset needed:
+    // count 90, 180, 270… are the free ones). It overrides any other discount on that bill.
+    let luckyBillHit = false;
+    if (restaurantRow?.settings?.luckyBill?.enabled) {
+      const everyN = Math.max(1, Number(restaurantRow.settings.luckyBill.everyN) || 90);
+      const bumped = await Restaurant.findOneAndUpdate(
+        { _id: restaurantId, 'settings.luckyBill.enabled': true },
+        { $inc: { 'settings.luckyBill.count': 1 } },
+        { new: true, projection: { 'settings.luckyBill.count': 1 } },
+      ).lean();
+      const newCount = bumped?.settings?.luckyBill?.count || 0;
+      if (newCount > 0 && newCount % everyN === 0) {
+        luckyBillHit = true;
+        sessionDoc.manualDiscount = {
+          name: 'Lucky bill — FREE',
+          discountType: 'percentage',
+          value: 100,
+          reason: 'other',                 // enum-safe; label lives in name/reasonNote
+          reasonNote: `Every ${everyN} bills, this one is free`,
+          replacedOffer: true,
+        };
+        sessionDoc.markModified('manualDiscount');
+      }
+    }
+
+    const billForSession = computeSessionBill(sessionDoc.toObject ? sessionDoc.toObject() : sessionDoc, orders, gstRate);
+    const { grandTotal } = billForSession;
+    // Record the total ₹ discount (offer + manual/lucky) so daily reports can tally give-aways.
+    sessionDoc.discountAmount = Math.round(((billForSession.offerDiscountTotal || 0) + (billForSession.manualDiscountAmount || 0)) * 100) / 100;
+
+    // Push the discounted total + each round's discount share onto the orders so the
+    // Orders list, order drawer, and analytics reflect the bill's discount — they all
+    // read order.total / order.discountAmount, not the session. The session-level
+    // discount is distributed across rounds proportional to raw subtotal so the parts
+    // sum exactly to the session grandTotal (correct for flat/capped discounts).
+    if (sessionDoc.discountAmount > 0 && orders.length) {
+      const perOrder = distributeSessionTotals(orders, grandTotal, sessionDoc.discountAmount);
+      const manualLabel = (billForSession.manualDiscountAmount || 0) > 0
+        ? (sessionDoc.manualDiscount?.presetName
+            || sessionDoc.manualDiscount?.reasonNote
+            || billForSession.manualDiscountLabel
+            || 'Discount')
+        : null;
+      await Order.bulkWrite(
+        perOrder.map((p) => {
+          const set = { total: p.total, discountAmount: p.discountAmount };
+          if (manualLabel && p.discountAmount > 0) {
+            set.manualDiscount = {
+              name: manualLabel,
+              discountType: sessionDoc.manualDiscount?.discountType || 'fixed',
+              value: sessionDoc.manualDiscount?.value,
+              amount: p.discountAmount,
+            };
+          }
+          return { updateOne: { filter: { _id: p._id }, update: { $set: set } } };
+        }),
+        { ordered: false },
+      );
+    }
 
     let splits;
     try {
@@ -1016,8 +1102,23 @@ export async function markBillDone(req, res, next) {
     sessionDoc.payment.split = splits;
     sessionDoc.markModified('payment');
 
+    // Stamp the settled payment method on EVERY order in this session. Session settle
+    // records the method on the session only; orders already marked 'served' during the
+    // meal otherwise keep no paymentMethod, so order-level reports (Cash Register live
+    // drawer, today-summary byPayment) miscount the sale — e.g. a cash bill lands in
+    // "online". primaryMethod is 'manual' for split payments (folds into cash downstream).
+    await Order.updateMany(
+      { restaurantId, sessionId: sessionDoc._id, status: { $ne: 'cancelled' } },
+      { $set: {
+        paymentMethod: primaryMethod,
+        'payment.status': 'paid',
+        'payment.method': primaryMethod, // enum now includes upi/card/online (see Order.js)
+        'payment.paidAt': now,
+      } },
+    );
+
     // Phase 2: when spot-map ordering is on, settling auto-serves any still-open items.
-    const rstFlags = await Restaurant.findById(restaurantId).select('flags').lean();
+    const rstFlags = restaurantRow; // reuse the settle's restaurant read
     if (rstFlags?.flags?.spotMapOrdering) {
       const liveOrders = await Order.find({
         restaurantId, tableId: table._id, sessionId: sessionDoc._id,
@@ -1118,41 +1219,70 @@ export async function markBillDone(req, res, next) {
       );
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
-    const restaurantName = restaurant?.name ?? '';
+    const restaurantName = restaurantRow?.name ?? ''; // reuse the settle's restaurant read
     const io = req.app.get('io');
     if (io) {
       io.of('/customer').to(`table:${restaurantId}:${table._id}`).emit('session:closed', { restaurantName });
     }
 
-    // Auto-print bill on settle. Guard in try/catch so a print failure never
-    // breaks the HTTP response — settle has already committed at this point.
-    try {
-      const printResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), {});
-      if (printResult) {
-        const printSettings = printResult.restaurant?.settings || {};
-        if (printSettings.printerType && printSettings.printerType !== 'none') {
-          const escBuf = buildEscPosSessionInvoice({
-            restaurant: printResult.restaurant,
-            table: printResult.table,
-            orders: printResult.orders,
-            gstBreakdown: printResult.gstBreakdown,
-            invoiceNumber: printResult.invoiceNumber,
-            paymentInfo: printResult.paymentInfo,
-            billSummary: printResult.billSummary,
-          });
-          await queuePrintJob(restaurantId, escBuf, {
-            type: 'invoice',
-            printerKey: 'bill',
-            label: `Invoice #${printResult.invoiceNumber} (settle)`,
-          });
+    // Respond as soon as the settle is committed. The invoice PDF build (allocates the
+    // invoice number), thermal print and WhatsApp e-bill are best-effort — the block was
+    // already guarded ("nothing here can break the HTTP response"); deferring it keeps that
+    // posture and stops a slow print/PDF from blocking the settle response.
+    res.json({ success: true, session: sessionDoc, grandTotal, luckyBill: luckyBillHit, message: luckyBillHit ? 'Lucky bill — this one is FREE!' : 'Bill marked paid; table is free.' });
+
+    const wantPrint = req.body?.print !== false; // "Settle" sends print:false; "Settle & print" omits it
+    const wantEbill = !!(req.body?.sendEbill && restaurantRow?.settings?.whatsapp?.ebillEnabled && sessionDoc.customerPhone);
+    // Exposed for tests to await; production is fire-and-forget.
+    res.settleSideEffects = (async () => {
+      if (!wantPrint && !wantEbill) return;
+      // Build the tax invoice PDF ONCE and reuse it for both the thermal print and the e-bill.
+      let invoiceResult = null;
+      try {
+        const offlineInv = req._offlineReplay ? req.body?._offline?.invoiceNumber : undefined;
+        invoiceResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), offlineInv ? { invoiceNumber: offlineInv } : {});
+      } catch (invErr) {
+        console.error('[markBillDone] invoice build failed (settle already committed):', invErr.message);
+      }
+      if (wantPrint && invoiceResult) {
+        try {
+          const printSettings = invoiceResult.restaurant?.settings || {};
+          if (printSettings.printerType && printSettings.printerType !== 'none') {
+            const escBuf = buildEscPosSessionInvoice({
+              restaurant: invoiceResult.restaurant,
+              table: invoiceResult.table,
+              orders: invoiceResult.orders,
+              gstBreakdown: invoiceResult.gstBreakdown,
+              invoiceNumber: invoiceResult.invoiceNumber,
+              paymentInfo: invoiceResult.paymentInfo,
+              billSummary: invoiceResult.billSummary,
+            });
+            await queuePrintJob(restaurantId, escBuf, {
+              type: 'invoice',
+              printerKey: 'bill',
+              label: `Invoice #${invoiceResult.invoiceNumber} (settle)`,
+            });
+          }
+        } catch (printErr) {
+          console.error('[markBillDone] auto-print failed (settle already committed):', printErr.message);
         }
       }
-    } catch (printErr) {
-      console.error('[markBillDone] auto-print failed (settle already committed):', printErr.message);
-    }
-
-    res.json({ success: true, session: sessionDoc, grandTotal, message: 'Bill marked paid; table is free.' });
+      if (wantEbill && invoiceResult?.buffer) {
+        try {
+          await setConsent(restaurantId, sessionDoc.customerPhone, 'in', 'settle_ebill');
+          sendEbillWhatsApp({
+            restaurant: { _id: restaurantId, name: restaurantName, settings: restaurantRow.settings },
+            customerPhone: sessionDoc.customerPhone,
+            pdfBuffer: invoiceResult.buffer,
+            invoiceNumber: invoiceResult.invoiceNumber,
+            total: grandTotal,
+          }).catch((e) => console.error('[markBillDone] e-bill whatsapp failed:', e.message));
+        } catch (e) {
+          console.error('[markBillDone] e-bill build failed (settle already committed):', e.message);
+        }
+      }
+    })();
+    return;
   } catch (err) {
     next(err);
   }
@@ -1196,10 +1326,14 @@ export async function patchSessionGuest(req, res, next) {
 
     const $set = {};
     if (body.customerName !== undefined) {
-      $set.customerName = String(body.customerName).trim().slice(0, 120);
+      const nm = String(body.customerName).trim();
+      if (nm && !isValidCustomerName(nm)) return res.status(400).json({ error: 'Enter a valid name.' });
+      $set.customerName = nm.slice(0, 120);
     }
     if (body.customerPhone !== undefined) {
-      $set.customerPhone = String(body.customerPhone).trim().slice(0, 20);
+      const ph = String(body.customerPhone).trim();
+      if (ph && !isValidPhone(ph)) return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+      $set.customerPhone = ph.slice(0, 20);
     }
 
     if (Object.keys($set).length === 0) {
@@ -1603,6 +1737,9 @@ export async function acknowledgeBillRequest(req, res, next) {
         tableNumber: session.tableId?.tableNumber ?? null,
       });
     }
+    try {
+      await resolveByRef(io, { restaurantId, type: 'bill_asked', refId: session._id });
+    } catch (e) { console.error('[notif] bill:acknowledged', e); }
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -1643,10 +1780,64 @@ export async function transferSession(req, res, next) {
       { $set: { tableId: targetTable._id } }
     );
 
+    // Move the orders to the target table. Crucially, also re-tag tableType/orderType
+    // to the destination's kind — otherwise a bill moved between a counter spot and a
+    // dine-in table keeps its old tag and shows split across the Counter and Dine-in
+    // views (looks like a duplicate/extra order). Mirrors order-creation classification.
+    const isTargetCounter = targetTable.tableType === 'counter';
+    const moveSet = {
+      tableId: targetTable._id,
+      tableNumber: targetTable.tableNumber,
+      tableType: isTargetCounter ? 'counter' : (targetTable.tableType || 'dine_in'),
+      orderType: isTargetCounter ? 'counter' : 'dine_in',
+    };
+    if (!isTargetCounter) moveSet.isTakeaway = false; // a dine-in/room seat is not takeaway
     const updateResult = await Order.updateMany(
       { restaurantId, sessionId: session._id },
-      { $set: { tableId: targetTable._id, tableNumber: targetTable.tableNumber } }
+      { $set: moveSet }
     );
+
+    // Zone re-pricing: only when destination zone differs from source.
+    let repriced = 0;
+    if (sourceTable.isAc !== targetTable.isAc) {
+      const targetZone = targetTable.isAc === true ? 'ac' : null;
+      const movedOrders = await Order.find({ restaurantId, sessionId: session._id, status: { $ne: 'cancelled' } });
+      const menuItemIds = [...new Set(
+        movedOrders.flatMap((o) => (o.items || []).map((i) => i.menuItemId?.toString()).filter(Boolean)),
+      )];
+      const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).lean();
+      const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
+      const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
+      const gstRate = restaurantDoc?.settings?.gstRatePercent;
+
+      for (const order of movedOrders) {
+        // Re-price is best-effort per order: the session/order move already
+        // committed, so a save failure here must not abort the transfer or 500
+        // the response — log and continue.
+        try {
+        const oldTotal = order.total;
+        const { changed } = repriceOrderLinesForZone(order, targetZone, menuMap, restaurantDoc);
+        if (!changed) continue;
+        const proxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
+        const bill = computeSessionBill(proxy, [order.toObject()], gstRate);
+        order.subtotal = bill.rawSubtotal;
+        order.total = bill.grandTotal;
+        order.markModified('items');
+        await order.save();
+        repriced += 1;
+        await recordOrderAudit({
+          req, order, action: 'transfer',
+          changes: [
+            { field: 'zone', from: sourceTable.isAc ? 'AC' : 'Non-AC', to: targetTable.isAc ? 'AC' : 'Non-AC' },
+            { field: 'total', from: oldTotal, to: order.total },
+          ],
+          note: `Transfer ${sourceTable.tableNumber} → ${targetTable.tableNumber}`,
+        });
+        } catch (e) {
+          console.warn('[transfer] re-price failed for order', order?._id?.toString(), '(non-fatal):', e?.message);
+        }
+      }
+    }
 
     const io = req.app?.get?.('io');
     if (io) {
@@ -1670,7 +1861,54 @@ export async function transferSession(req, res, next) {
       ok: true,
       session: { ...session, tableId: targetTable._id },
       movedOrders: updateResult.modifiedCount,
+      repriced,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function transferPreview(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const { targetTableId } = req.body || {};
+    if (!targetTableId || !mongoose.Types.ObjectId.isValid(targetTableId)) {
+      return res.status(400).json({ error: 'targetTableId is required' });
+    }
+    const [sourceTable, targetTable] = await Promise.all([
+      Table.findOne({ _id: tableId, restaurantId }).lean(),
+      Table.findOne({ _id: targetTableId, restaurantId }).lean(),
+    ]);
+    if (!sourceTable) return res.status(404).json({ error: 'Source table not found' });
+    if (!targetTable) return res.status(404).json({ error: 'Target table not found' });
+    const session = await TableSession.findOne({ restaurantId, tableId: sourceTable._id, endedAt: null }).lean();
+    if (!session) return res.status(400).json({ error: 'No open order on this table' });
+
+    const orders = await Order.find({ restaurantId, sessionId: session._id, status: { $ne: 'cancelled' } }).lean();
+    const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
+    const gstRate = restaurantDoc?.settings?.gstRatePercent;
+    const totalOf = (o) => computeSessionBill(o.manualDiscount ? { manualDiscount: o.manualDiscount } : {}, [o], gstRate).grandTotal;
+    const oldTotal = orders.reduce((s, o) => s + totalOf(o), 0);
+
+    if (sourceTable.isAc === targetTable.isAc) {
+      return res.json({ zoneChanged: false, targetZone: targetTable.isAc ? 'AC' : 'Non-AC', oldTotal, newTotal: oldTotal, changedLines: [] });
+    }
+
+    const targetZone = targetTable.isAc === true ? 'ac' : null;
+    const menuItemIds = [...new Set(orders.flatMap((o) => (o.items || []).map((i) => i.menuItemId?.toString()).filter(Boolean)))];
+    const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).lean();
+    const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
+
+    const changedLines = [];
+    let newTotal = 0;
+    for (const o of orders) {
+      const clone = JSON.parse(JSON.stringify(o));
+      const r = repriceOrderLinesForZone(clone, targetZone, menuMap, restaurantDoc);
+      changedLines.push(...r.changedLines);
+      newTotal += totalOf(clone);
+    }
+    return res.json({ zoneChanged: true, targetZone: targetTable.isAc ? 'AC' : 'Non-AC', oldTotal, newTotal, changedLines });
   } catch (err) {
     next(err);
   }

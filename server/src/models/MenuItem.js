@@ -28,6 +28,16 @@ const ModifierOptionSchema = new Schema(
     label: { type: String, required: true },
     priceAdjust: { type: Number, default: 0 },
     preparationId: { type: Schema.Types.ObjectId, ref: 'Preparation' },
+    // Direct stock draw for a single-ingredient add-on (Extra Cheese -> Cheese 30g).
+    // Deducts independent of the dish recipe; coexists with preparationId (both apply).
+    ingredientLink: {
+      type: {
+        ingredientId: { type: Schema.Types.ObjectId, ref: 'Ingredient' },
+        quantity: { type: Number },
+        unit: { type: String },
+      },
+      default: undefined,
+    },
   },
   { _id: false }
 );
@@ -130,6 +140,27 @@ const MenuItemSchema = new Schema(
       kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365', 'other'], default: 'native', index: true },
       importId: { type: Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
       importedAt: { type: Date },
+    },
+    /**
+     * Direct stock-link for beverage / per-piece items that ARE an ingredient and need no recipe.
+     * When set, each sale deducts `resolveLineQuantity(stockLink, variant)` converted to the
+     * ingredient's base unit from `Ingredient.currentStock` via the stock mutator.
+     * Back-compat: items with neither recipe nor stockLink deduct nothing (unchanged behaviour).
+     */
+    stockLink: {
+      type: {
+        ingredientId: { type: Schema.Types.ObjectId, ref: 'Ingredient' },
+        /** Quantity consumed per sale in `unit` (default 1). Overridden by variantQuantities when variant matches. */
+        quantityPerSale: { type: Number, default: 1 },
+        /** Entry unit for quantityPerSale / variantQuantities (e.g. 'ml', 'g', 'piece'). */
+        unit: { type: String },
+        /** Per-variant quantity overrides (same shape as Recipe.ingredients[].variantQuantities). */
+        variantQuantities: {
+          type: [{ _id: false, variantKey: String, variantLabel: String, quantity: Number }],
+          default: undefined,
+        },
+      },
+      default: undefined,
     },
   },
   { timestamps: true }

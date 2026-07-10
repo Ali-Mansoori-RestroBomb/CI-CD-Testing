@@ -1,6 +1,8 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, Suspense } from 'react';
+import BrandLogo from './BrandLogo.jsx';
 import { Outlet, useNavigate, NavLink } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
+import OfflineBanner from '../owner/OfflineBanner.jsx';
 import Button from './Button.jsx';
 import {
   IconDashboard,
@@ -33,6 +35,7 @@ import {
   IconLaunchpad,
   IconBrain,
   IconReports,
+  IconCashRegister,
   IconExpenses,
   IconCustomers,
   IconAggregator,
@@ -59,13 +62,13 @@ export const ICON_MAP = {
   '/complaints': IconComplaints,
   '/onboarding': IconSetup,
   '/kitchen': IconKitchen,
-  '/kitchen/settings': IconSetup,
   '/captain': IconRoomService,
   '/rooms': IconRoom,
   '/room-orders': IconClipboardList,
   '/staff': IconTeam,
   '/inventory': IconClipboardList,
   '/shift-reports': IconChart,
+  '/cash-register': IconCashRegister,
   '/settings': IconSetup,
   '/qsr-pos': IconBolt,
   '/ordering-flow': IconRoute,
@@ -204,7 +207,7 @@ function IconExpandRight() {
   );
 }
 
-export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill }) {
+export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar }) {
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -330,8 +333,10 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   /** Mobile drawer always uses the full (non-collapsed) layout */
   const mobileSidebarContent = (
     <>
-      <div className="flex h-16 items-center border-b border-gray-100 px-4">
-        <span className="text-lg font-bold text-gray-900 truncate">{brandName}</span>
+      <div className="flex h-16 items-center gap-2 border-b border-gray-100 px-4">
+        <BrandLogo size={26} className="shrink-0" />
+        <span className="flex-1 text-lg font-bold text-gray-900 truncate">{brandName}</span>
+        {headerRight && <div className="ml-2 shrink-0">{headerRight}</div>}
       </div>
       <nav className="flex-1 overflow-y-auto px-3 py-2">
         {sidebarGroups ? (
@@ -402,10 +407,14 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   /** Desktop sidebar: full vs rail */
   const desktopSidebarContent = (
     <>
-      {/* Header row: brand + collapse toggle */}
-      <div className={`flex h-16 items-center border-b border-gray-100 ${sidebarCollapsed ? 'flex-col justify-center gap-1 px-2 py-2' : 'px-4'}`}>
+      {/* Header row: brand + notification bell + collapse toggle */}
+      <div className={`flex h-16 items-center border-b border-gray-100 ${sidebarCollapsed ? 'flex-col justify-center gap-1 px-2 py-2' : 'gap-2 px-4'}`}>
+        <BrandLogo size={sidebarCollapsed ? 30 : 26} className="shrink-0" />
         {!sidebarCollapsed && (
           <span className="flex-1 text-lg font-bold text-gray-900 truncate">{brandName}</span>
+        )}
+        {!sidebarCollapsed && headerRight && (
+          <div className="mr-2 shrink-0">{headerRight}</div>
         )}
         <button
           type="button"
@@ -463,7 +472,9 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   );
 
   return (
-    <div
+    <>
+      <OfflineBanner />
+      <div
       className="flex min-h-screen bg-surface-50"
       style={{ '--rb-content-left': sidebarCollapsed ? '4rem' : '16rem' }}
     >
@@ -496,6 +507,10 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
 
       {/* Main content */}
       <main className={`flex-1 overflow-auto transition-[padding] duration-200 ease-in-out motion-reduce:transition-none ${sidebarCollapsed ? 'md:pl-16' : 'md:pl-64'}`}>
+        {/* Top bar (Ask bar) — sticky inside the offset main so it never slides under the sidebar */}
+        {topBar}
+        {/* Urgent notification strip — rendered above page content */}
+        {ticker}
         <div className="p-6 md:p-8">
           <button
             type="button"
@@ -508,9 +523,14 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
             </svg>
             Menu
           </button>
-          <Outlet />
+          {/* Content-area Suspense: lazy page chunks load here so the sidebar + header
+              stay mounted (no full-shell blank / "reload" on tab clicks). */}
+          <Suspense fallback={<div className="flex items-center justify-center py-20"><div className="h-8 w-8 animate-spin rounded-full border-b-2 border-orange-500" /></div>}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
-    </div>
+      </div>
+    </>
   );
 }

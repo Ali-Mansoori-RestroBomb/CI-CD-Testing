@@ -5,6 +5,20 @@ import UpsellEvent from '../models/UpsellEvent.js';
 import Recipe from '../models/Recipe.js';
 import Ingredient from '../models/Ingredient.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
+import Restaurant from '../models/Restaurant.js';
+import { isSingleDay, comparisonYmdRange, businessDayKey, localHour } from '../utils/analyticsPeriod.js';
+import { dateRangeInTZ } from '../utils/dateRange.js';
+import { businessWindow } from '../utils/businessWindow.js';
+
+/**
+ * Resolve the analytics window in the OUTLET'S business day: its timezone + businessDayStart, so
+ * "per day" follows the outlet's set hours (e.g. late-night orders count to the same evening).
+ * Returns { tz, offset, start, end } — start/end are UTC instants ([start, end)) or null.
+ */
+async function tzWindow(restaurantId, from, to) {
+  const r = await Restaurant.findById(restaurantId).select('settings.timezone settings.businessDayStart').lean();
+  return businessWindow(r, from, to);
+}
 
 function assertOwnerAccess(req) {
   const restaurantId = req.params.restaurantId;
@@ -27,15 +41,14 @@ export async function getOverview(req, res, next) {
   try {
     const restaurantId = assertOwnerAccess(req);
     const { from, to } = req.query;
+    // Business-day window: the outlet's timezone + businessDayStart (so "per day" follows set hours).
+    const { tz, offset, start, end } = await tzWindow(restaurantId, from, to);
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
-    if (from || to) {
-      filter.createdAt = {};
-      if (from) filter.createdAt.$gte = new Date(from);
-      if (to) filter.createdAt.$lte = new Date(to);
-    }
+    if (start && end) filter.createdAt = { $gte: start, $lt: end };
     const orders = await Order.find(filter)
       .select('total createdAt tableId tableNumber')
       .lean();
@@ -46,11 +59,10 @@ export async function getOverview(req, res, next) {
     const bySlot = { breakfast: 0, lunch: 0, dinner: 0, late_night: 0 };
     const byTable = {};
     orders.forEach((o) => {
-      const day = new Date(o.createdAt).toISOString().slice(0, 10);
+      const day = businessDayKey(o.createdAt, tz, offset); // group by the outlet's business day
       byDay[day] = (byDay[day] || 0) + (Number(o.total) || 0);
       countByDay[day] = (countByDay[day] || 0) + 1;
-      const hour = new Date(o.createdAt).getUTCHours();
-      bySlot[getTimeSlot(hour)] += Number(o.total) || 0;
+      bySlot[getTimeSlot(localHour(o.createdAt, tz))] += Number(o.total) || 0;
       if (o.tableId) {
         const tid = o.tableId.toString();
         if (!byTable[tid]) byTable[tid] = { tableId: o.tableId, tableNumber: o.tableNumber ?? 0, revenue: 0 };
@@ -66,6 +78,37 @@ export async function getOverview(req, res, next) {
     const revenueByTimeSlot = Object.entries(bySlot).map(([slot, revenue]) => ({ slot, revenue }));
     const revenueByTable = Object.values(byTable).sort((a, b) => a.tableNumber - b.tableNumber);
     const aov = orderCount > 0 ? totalRevenue / orderCount : 0;
+
+    // Period-over-period comparison over the prior business-day window.
+    let comparison = { totalRevenue: 0, orderCount: 0, aov: 0 };
+    if (from && to) {
+      const cmp = comparisonYmdRange(String(from).slice(0, 10), String(to).slice(0, 10));
+      const cmpStart = dateRangeInTZ(cmp.from, tz, undefined, offset).start;
+      const cmpEnd = dateRangeInTZ(cmp.to, tz, undefined, offset).end;
+      const cmpOrders = await Order.find({
+        restaurantId,
+        status: { $in: ['served', 'delivered'] },
+        'internal.isInternal': { $ne: true },
+        createdAt: { $gte: cmpStart, $lt: cmpEnd },
+      }).select('total').lean();
+      const cmpRev = cmpOrders.reduce((s, o) => s + (Number(o.total) || 0), 0);
+      const cmpCount = cmpOrders.length;
+      comparison = { totalRevenue: cmpRev, orderCount: cmpCount, aov: cmpCount ? cmpRev / cmpCount : 0 };
+    }
+
+    // Single business-day → hour-by-hour (wall-clock hour in the outlet's timezone).
+    let hourly;
+    if (from && to && isSingleDay(from, to)) {
+      const byHour = {};
+      for (const o of orders) {
+        const h = localHour(o.createdAt, tz);
+        if (!byHour[h]) byHour[h] = { hour: h, revenue: 0, orders: 0 };
+        byHour[h].revenue += Number(o.total) || 0;
+        byHour[h].orders += 1;
+      }
+      hourly = Object.values(byHour).sort((a, b) => a.hour - b.hour);
+    }
+
     res.json({
       totalRevenue,
       orderCount,
@@ -74,6 +117,8 @@ export async function getOverview(req, res, next) {
       orderVolumeByDay,
       revenueByTimeSlot,
       revenueByTable,
+      comparison,
+      ...(hourly ? { hourly } : {}),
     });
   } catch (err) {
     next(err);
@@ -87,17 +132,15 @@ export async function getRevenue(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
-    if (from || to) {
-      filter.createdAt = {};
-      if (from) filter.createdAt.$gte = new Date(from);
-      if (to) filter.createdAt.$lte = new Date(to);
-    }
+    const { tz, offset, start, end } = await tzWindow(restaurantId, from, to);
+    if (start && end) filter.createdAt = { $gte: start, $lt: end };
     const orders = await Order.find(filter).select('total createdAt').lean();
     const totalRevenue = orders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
     const byDay = {};
     orders.forEach((o) => {
-      const day = new Date(o.createdAt).toISOString().slice(0, 10);
+      const day = businessDayKey(o.createdAt, tz, offset); // outlet's business day
       byDay[day] = (byDay[day] || 0) + (Number(o.total) || 0);
     });
     const daily = Object.entries(byDay)
@@ -163,12 +206,10 @@ export async function getDishes(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
-    if (from || to) {
-      filter.createdAt = {};
-      if (from) filter.createdAt.$gte = new Date(from);
-      if (to) filter.createdAt.$lte = new Date(to);
-    }
+    const { tz, offset, start, end } = await tzWindow(restaurantId, from, to);
+    if (start && end) filter.createdAt = { $gte: start, $lt: end };
     const orders = await Order.find(filter).select('items').lean();
     const map = buildDishMapFromOrders(orders);
     let dishes = Object.values(map)
@@ -193,6 +234,7 @@ export async function getDishes(req, res, next) {
         const prevFilter = {
           restaurantId,
           status: { $in: ['served', 'delivered'] },
+          'internal.isInternal': { $ne: true },
           createdAt: { $gte: fromPrev, $lte: toPrev },
         };
         const prevOrders = await Order.find(prevFilter).select('items').lean();
@@ -204,7 +246,41 @@ export async function getDishes(req, res, next) {
       }
       dishes = computeDishLabels(dishes, prevQuantityMap, prepTimeMap);
     }
-    res.json(dishes);
+
+    // Movers: single-day = top/quiet by count; multi-day = % change vs the comparison range.
+    const qtyThreshold = (q) => q >= 3;
+    const curByName = new Map();
+    for (const d of dishes) curByName.set(d.name, d.quantity);
+    let movers;
+    if (start && end && isSingleDay(from, to)) {
+      const sorted = [...curByName.entries()].map(([name, qty]) => ({ name, qty, pct: null })).sort((a, b) => b.qty - a.qty);
+      movers = { mode: 'count', up: sorted.slice(0, 3), down: sorted.filter((x) => x.qty > 0).slice(-3).reverse() };
+    } else if (start && end) {
+      const cmp = comparisonYmdRange(String(from).slice(0, 10), String(to).slice(0, 10));
+      const cmpStart = dateRangeInTZ(cmp.from, tz, undefined, offset).start;
+      const cmpEnd = dateRangeInTZ(cmp.to, tz, undefined, offset).end;
+      const prevOrders = await Order.find({
+        restaurantId,
+        status: { $in: ['served', 'delivered'] },
+        'internal.isInternal': { $ne: true },
+        createdAt: { $gte: cmpStart, $lt: cmpEnd },
+      }).select('items').lean();
+      const prevByName = new Map();
+      for (const o of prevOrders) for (const it of (o.items || [])) prevByName.set(it.name, (prevByName.get(it.name) || 0) + (Number(it.quantity) || 0));
+      const changes = [...curByName.entries()].map(([name, qty]) => {
+        const prev = prevByName.get(name) || 0;
+        const pct = prev > 0 ? Math.round(((qty - prev) / prev) * 100) : null;
+        return { name, qty, pct };
+      }).filter((c) => c.pct != null && qtyThreshold(c.qty));
+      movers = {
+        mode: 'change',
+        up: changes.filter((c) => c.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 3),
+        down: changes.filter((c) => c.pct < 0).sort((a, b) => a.pct - b.pct).slice(0, 3),
+      };
+    } else {
+      movers = { mode: 'count', up: [], down: [] };
+    }
+    res.json({ dishes, movers });
   } catch (err) {
     next(err);
   }
@@ -217,6 +293,7 @@ export async function getCustomerSegments(req, res, next) {
     const orderFilter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
       customerId: { $exists: true, $ne: null },
     };
     if (from || to) {
@@ -283,6 +360,7 @@ export async function getSizeBreakdown(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
     if (from || to) {
       filter.createdAt = {};
@@ -343,6 +421,7 @@ export async function getUpsellStats(req, res, next) {
       Order.find({
         restaurantId,
         status: { $in: ['served', 'delivered'] },
+        'internal.isInternal': { $ne: true },
         ...(hasDateRange && { createdAt: dateFilter }),
       })
         .select('items total')
@@ -446,6 +525,7 @@ export async function getDishProfitability(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
     if (from || to) {
       filter.createdAt = {};
@@ -518,6 +598,7 @@ export async function getMenuMatrix(req, res, next) {
     const filter = {
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
     };
     if (from || to) {
       filter.createdAt = {};
@@ -602,6 +683,7 @@ export async function getPurchaseSuggestions(req, res, next) {
     const orders = await Order.find({
       restaurantId,
       status: { $in: ['served', 'delivered'] },
+      'internal.isInternal': { $ne: true },
       createdAt: { $gte: thirtyDaysAgo },
     }).select('items').lean();
 

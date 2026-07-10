@@ -1,4 +1,6 @@
 import mongoose from 'mongoose';
+import { getNextToken } from '../services/token.service.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
 const { Schema } = mongoose;
 
@@ -73,6 +75,10 @@ const OrderSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     orderNumber: { type: String },
+    // Dine-in check numbering: a table's bill number (one per session). Null on standalone
+    // orders → reads fall back to orderNumber. Later rounds set it to the session's base number.
+    checkNumber: { type: String, index: true },
+    roundSeq: { type: Number, default: 1 }, // 1 = first round / standalone; 2,3… = later rounds
     tokenNumber: { type: Number },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
@@ -83,6 +89,14 @@ const OrderSchema = new Schema(
     customerPhone: { type: String },
     /** Order source for cloud kitchens: direct (PWA), swiggy, zomato, other. */
     source: { type: String, enum: ['direct', 'swiggy', 'zomato', 'other'], default: 'direct' },
+    /** Offline-mode provenance — set when an order was created on a disconnected
+     *  device and replayed on reconnect. clientOpId is the idempotency key. */
+    offline: {
+      clientOpId: { type: String },
+      deviceId: { type: String },
+      leaseId: { type: String },
+      origin: { type: String, enum: ['offline_device', 'offline_relay'] },
+    },
     delivery: {
       address: { type: String },
       landmark: { type: String },
@@ -113,6 +127,14 @@ const OrderSchema = new Schema(
       default: [],
     },
     roundOff: { type: Number, default: 0 },
+    /**
+     * Total ₹ discount applied to THIS order at settle (manual/preset + offer,
+     * mutually exclusive at the settle endpoints). Written by the settle paths so
+     * the Orders list, order drawer, and analytics reflect the discount. For
+     * dine-in the session-level discount is distributed across the session's
+     * rounds proportional to each round's subtotal.
+     */
+    discountAmount: { type: Number, default: 0 },
     total: { type: Number },
     status: {
       type: String,
@@ -137,7 +159,9 @@ const OrderSchema = new Schema(
     payment: {
       method: {
         type: String,
-        enum: ['cash', 'razorpay', 'cashfree', 'phonepe', 'paytm', 'manual'],
+        // Gateway kinds (razorpay/…) + the general settle methods (cash/upi/card/online/manual)
+        // so a dine-in settle can stamp the actual tender used.
+        enum: ['cash', 'razorpay', 'cashfree', 'phonepe', 'paytm', 'manual', 'upi', 'card', 'online'],
         default: 'cash',
       },
       status: {
@@ -258,30 +282,181 @@ const OrderSchema = new Schema(
      * because counter orders are not wrapped in a session.
      */
     manualDiscount: { type: ManualDiscountSchema, default: undefined },
+    // Bogus / internal punch — food that hit the kitchen but is NOT a sale
+    // (staff meals, complimentary, tasting, owner, remake). Excluded from all revenue.
+    internal: {
+      isInternal: { type: Boolean, default: false },
+      reason: { type: String, enum: ['staff_meal', 'complimentary', 'tasting', 'owner', 'remake'] },
+      staffId: { type: Schema.Types.ObjectId, ref: 'Staff', default: null },
+      staffName: { type: String, default: '' },
+      costValue: { type: Number, default: 0 },
+      menuValue: { type: Number, default: 0 },
+    },
   },
   { timestamps: true }
 );
 
+/**
+ * Compute the next order number for a restaurant by finding the maximum
+ * existing numeric suffix and adding 1.  This is gap-immune: deleting
+ * orders (e.g. cancelled / test) can never cause a collision because we
+ * never use COUNT(*) — we use MAX(suffix) + 1.
+ */
+async function computeNextOrderNumber(restaurantId) {
+  // Also skip past any active offline number leases so online orders never collide
+  // with a range reserved to a disconnected device. Guarded — no-op if the offline
+  // feature (NumberLease model) isn't loaded.
+  const NumberLease = mongoose.models.NumberLease;
+  const [result, leaseAgg] = await Promise.all([
+    mongoose.model('Order').aggregate([
+      { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
+      {
+        $project: {
+          num: {
+            $toLong: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
+          },
+        },
+      },
+      { $group: { _id: null, max: { $max: '$num' } } },
+    ]),
+    NumberLease
+      ? NumberLease.aggregate([
+          { $match: { restaurantId, status: 'active', 'orderNumber.end': { $ne: null } } },
+          { $group: { _id: null, max: { $max: '$orderNumber.end' } } },
+        ])
+      : Promise.resolve([]),
+  ]);
+  const next = Math.max(result[0]?.max ?? 0, leaseAgg[0]?.max ?? 0) + 1;
+  return `ORD-${String(next).padStart(4, '0')}`;
+}
+
 OrderSchema.pre('save', async function (next) {
   if (this.isNew && !this.orderNumber) {
-    const count = await mongoose.model('Order').countDocuments({
-      restaurantId: this.restaurantId,
-    });
-    this.orderNumber = `ORD-${String(count + 1).padStart(4, '0')}`;
+    this.orderNumber = await computeNextOrderNumber(this.restaurantId);
+  }
+  // Daily "Order #": every new order (dine-in, delivery, counter, aggregator)
+  // gets a per-business-day sequential token, unless one was already assigned
+  // (offline replay carries its leased token — never overwrite it). The counter
+  // resets per business day in the outlet's timezone (businessDayStart aware).
+  if (this.isNew && this.tokenNumber == null) {
+    let tz = 'Asia/Kolkata';
+    let offset = 0;
+    const Restaurant = mongoose.models.Restaurant;
+    if (Restaurant && this.restaurantId) {
+      const r = await Restaurant.findById(this.restaurantId)
+        .select('settings.timezone settings.businessDayStart')
+        .lean();
+      tz = r?.settings?.timezone || 'Asia/Kolkata';
+      offset = businessDayOffsetMinutes(r);
+    }
+    this.tokenNumber = await getNextToken(this.restaurantId, tz, offset);
   }
   next();
 });
 
+/**
+ * Override the instance `save()` to add a retry loop for E11000
+ * duplicate-key errors on the orderNumber unique index.
+ *
+ * Why override `save` (the document method) rather than `statics.create`
+ * or a post-save error hook?
+ *   - A `statics.create` override only protects `Order.create(...)`.  The
+ *     primary order paths (`order.controller.js`) use
+ *     `new Order(data); await order.save()`, which would bypass it and
+ *     get no retry.  Overriding `save` covers BOTH idioms because
+ *     `Model.create()` internally calls `doc.save()`.
+ *   - A post-save error hook is unreliable here: Mongoose's
+ *     error-middleware `next()` only suppresses the error at the
+ *     outermost save layer, so 3+ concurrent creates still surface
+ *     E11000 to the caller even though the doc landed in the DB.
+ *
+ * The retry reuses the SAME document instance (callers keep their
+ * reference for post-save work like socket emits / offer bumps): on
+ * collision we clear `orderNumber` so the pre-save hook recomputes
+ * max+1 against the now-higher maximum, then re-run the underlying save.
+ * The insert failed, so the doc is still `isNew` and the next attempt
+ * races for the next free slot.  With N concurrent creates the worst
+ * case is N-1 retries for the last one to land.
+ */
+const _baseSave = mongoose.Model.prototype.save;
+OrderSchema.methods.save = async function (...args) {
+  const MAX_RETRIES = 5;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await _baseSave.apply(this, args);
+    } catch (err) {
+      const isOrderNumberDup =
+        err?.code === 11000 &&
+        (err.keyPattern?.orderNumber ||
+          String(err.message).includes('orderNumber'));
+      if (isOrderNumberDup && attempt < MAX_RETRIES && this.isNew) {
+        // Another concurrent insert claimed this number; clear it so the
+        // pre-save hook recomputes max+1 on the next attempt.
+        this.orderNumber = undefined;
+        continue;
+      }
+      throw err;
+    }
+  }
+};
+
+/**
+ * Belt-and-suspenders override for the static `create()`.  Mongoose's
+ * `Model.create()` internally calls `doc.save()`, so the retry loop above
+ * already fires — these loops therefore NEST (worst case ~36 attempts for
+ * 5+1 retries each).  This wrapper exists so callers using
+ * `Order.create(...)` (e.g. the aggregator webhook + sync paths) get
+ * their own outer retry shell and a FRESH document on each attempt, which
+ * forces the pre-save hook to recompute max+1 against the now-higher
+ * maximum.  Keep the code as-is; the nesting is harmless.
+ */
+const _baseCreate = mongoose.Model.create;
+OrderSchema.statics.create = async function (...args) {
+  const MAX_RETRIES = 5;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      return await _baseCreate.apply(this, args);
+    } catch (err) {
+      if (
+        attempt < MAX_RETRIES &&
+        err?.code === 11000 &&
+        (err.keyPattern?.orderNumber ||
+          String(err.message).includes('orderNumber'))
+      ) {
+        continue;
+      }
+      throw err;
+    }
+  }
+};
+
 OrderSchema.index({ restaurantId: 1, orderNumber: 1 }, { unique: true });
+// Idempotency: a given offline clientOpId maps to at most one order per restaurant.
+OrderSchema.index(
+  { restaurantId: 1, 'offline.clientOpId': 1 },
+  { unique: true, partialFilterExpression: { 'offline.clientOpId': { $type: 'string' } } },
+);
 OrderSchema.index({ restaurantId: 1, status: 1 });
 OrderSchema.index({ restaurantId: 1, status: 1, tableType: 1 });
+// Cover the hottest read shape: filter by restaurantId (+ optionally status) over a
+// createdAt window, sorted by createdAt. Used by the dashboard today-summary, KDS /
+// pipeline-counts, the orders list, the shift/drawer widget and analytics — all of which
+// previously seeked on the restaurantId prefix and sorted createdAt in memory.
+OrderSchema.index({ restaurantId: 1, createdAt: -1 });
+OrderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
 
+// Use partialFilterExpression (not sparse:true) so the unique constraint
+// only covers aggregator orders that actually carry an externalOrderId.
+// With sparse:true the index includes every document where *any* indexed
+// field is present — because restaurantId is always set, that meant every
+// order was indexed and two regular (non-aggregator) orders for the same
+// restaurant would collide on (rid, null, null).
 OrderSchema.index(
   { restaurantId: 1, externalVendor: 1, externalOrderId: 1 },
-  { unique: true, sparse: true }
+  { unique: true, partialFilterExpression: { externalOrderId: { $type: 'string' } } }
 );
 
 OrderSchema.index(

@@ -4,6 +4,7 @@ import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 import { getUpsellCheckoutSuggestions, trackUpsell, getComboProgress, validateOffer } from '../../api.js';
 import ComboProgressBanner from '../../components/menu/ComboProgressBanner.jsx';
 import { getItemBadge } from '../../components/menu/UpsellCard.jsx';
+import { isValidPhone } from '../../utils/phone.js';
 import ServingArrangement from '../../components/cart/ServingArrangement.jsx';
 
 function PencilIcon({ className = 'h-4 w-4' }) {
@@ -147,21 +148,9 @@ export default function CartPage() {
     return { label: combo.label, missing: combo.missing };
   }, [appliedOffer?.id, comboProgress]);
 
-  const autoAppliedRef = useRef(false);
-  useEffect(() => {
-    if (appliedOffer || !activeOffers?.length || autoAppliedRef.current) return;
-    const noCodeOffers = activeOffers.filter((o) => !o.code);
-    if (noCodeOffers.length === 0) return;
-    const applicable = noCodeOffers.filter((o) => {
-      const minAmt = Number(o.minOrderAmount) || 0;
-      return minAmt <= 0 || subtotal >= minAmt;
-    });
-    if (applicable.length === 0) return;
-    const best = applicable.sort((a, b) => (b.value || 0) - (a.value || 0))[0];
-    autoAppliedRef.current = true;
-    setOfferId(best.id);
-    setOfferCode('');
-  }, [activeOffers, subtotal, appliedOffer]);
+  // No auto-apply: offers are never prefilled. The customer applies one from the
+  // "Available offers" list (only shown as Apply when the cart actually qualifies),
+  // and we surface "add ₹X more" / "add items to get the combo" nudges instead.
 
   // Clear validated discount preview when the applied offer is cleared externally (e.g. autoApply resets).
   useEffect(() => {
@@ -509,11 +498,17 @@ export default function CartPage() {
                 const minAmt = Number(o.minOrderAmount) || 0;
                 const meetsMin = minAmt <= 0 || subtotal >= minAmt;
                 const shortfall = minAmt > 0 ? minAmt - subtotal : 0;
+                // Combo offers are only applicable when all their items are in the cart.
+                const combo = Array.isArray(comboProgress)
+                  ? comboProgress.find((c) => String(c.offerId) === String(o.id))
+                  : null;
+                const comboIncomplete = combo && !combo.isComplete;
+                const canApply = meetsMin && !comboIncomplete;
                 return (
                   <div key={o.id} className="rounded border border-gray-100 bg-gray-50 px-2 py-1.5 text-sm">
                     <div className="flex items-center justify-between">
                       <span className="text-gray-700">{o.label}</span>
-                      {meetsMin ? (
+                      {canApply ? (
                         <button
                           type="button"
                           onClick={() => {
@@ -535,12 +530,19 @@ export default function CartPage() {
                         >
                           Apply
                         </button>
-                      ) : (
+                      ) : !meetsMin ? (
                         <span className="text-xs font-medium text-gray-400">Min ₹{minAmt}</span>
+                      ) : (
+                        <span className="text-xs font-medium text-gray-400">Add items</span>
                       )}
                     </div>
                     {!meetsMin && shortfall > 0 && (
                       <p className="mt-1 text-xs text-amber-700">Add ₹{Math.ceil(shortfall)} more to unlock</p>
+                    )}
+                    {meetsMin && comboIncomplete && combo.missing?.length > 0 && (
+                      <p className="mt-1 text-xs text-amber-700">
+                        Add {combo.missing.map((m) => m.name + (m.requiredQty > 1 ? ` ×${m.requiredQty}` : '')).join(', ')} to get this combo
+                      </p>
                     )}
                   </div>
                 );
@@ -561,7 +563,10 @@ export default function CartPage() {
           const diff = Math.ceil(Number(nearOffer.minOrderAmount) - subtotal);
           return (
             <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              <span className="text-lg">🎁</span>
+              <svg className="h-5 w-5 shrink-0 text-amber-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M20 12v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8" />
+                <path d="M2 7h20v5H2zM12 21V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" />
+              </svg>
               <span>Add ₹{diff} more to get <strong>{nearOffer.label}</strong></span>
             </div>
           );
@@ -801,6 +806,15 @@ export default function CartPage() {
                 type="button"
                 onClick={() => {
                   setError('');
+                  // Validate contact numbers before ordering (no OTP, but format must be real).
+                  if (deliveryPhone?.trim() && !isValidPhone(deliveryPhone)) {
+                    setError('Enter a valid 10-digit delivery mobile number.');
+                    return;
+                  }
+                  if (customerPhone?.trim() && !isValidPhone(customerPhone)) {
+                    setError('Enter a valid 10-digit mobile number.');
+                    return;
+                  }
                   if (incompleteCombo) {
                     setShowContinueWithoutComboModal(true);
                   } else {

@@ -131,6 +131,10 @@ const RestaurantSchema = new Schema(
       },
       businessDayStart: { type: String, default: '00:00' },
       whatsappOrderAlerts: { type: Boolean, default: false },
+      whatsapp: {
+        ebillEnabled: { type: Boolean, default: false },
+        pulseEnabled: { type: Boolean, default: false },
+      },
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
         cafeMode: { type: Boolean, default: false },
@@ -155,6 +159,19 @@ const RestaurantSchema = new Schema(
       kot: {
         enabled: { type: Boolean, default: true },
         printForTakeaway: { type: Boolean, default: true },
+      },
+      inventory: {
+        // When true, a dish auto-flips to "unavailable" the moment any ingredient in its
+        // recipe (or its stock-link) hits zero, and flips back when restocked. OFF by
+        // default — availability stays manual unless the owner opts in from Settings.
+        autoDisableOnZeroStock: { type: Boolean, default: false },
+      },
+      // Lucky bill: when enabled, every Nth settled bill is auto-discounted 100% (free).
+      // `count` is a monotonic running tally; the Nth, 2Nth, … settle is the free one.
+      luckyBill: {
+        enabled: { type: Boolean, default: false },
+        everyN: { type: Number, default: 90 },
+        count: { type: Number, default: 0 },
       },
       orderingFlow: {
         mode: { type: String, enum: ['direct', 'guided'], default: 'direct' },
@@ -202,8 +219,22 @@ const RestaurantSchema = new Schema(
       fastPos: {
         captureCustomer: { type: Boolean, default: true },
         showImages: { type: Boolean, default: false },
+        // Spot-map timer: a table/takeaway older than this (minutes) shows red + blinks.
+        // When the order's items have a prep-time estimate, allowed = prepMinutes + buffer;
+        // otherwise allowed = tableTimeLimitMinutes.
+        tableTimeLimitMinutes: { type: Number, default: 30, min: 1, max: 480 },
+        prepBufferMinutes: { type: Number, default: 5, min: 0, max: 120 },
       },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
+      // Cash-register (drawer) open/close push reminders. On by default for outlets
+      // using the register (shiftReports feature). Owner-toggleable.
+      cashRegister: {
+        remindersEnabled: { type: Boolean, default: true },
+      },
+      // Whether the Customer PWA asks for name + mobile while ordering.
+      //   optional  — asks, customer may skip (current behaviour)
+      //   mandatory — must enter name + a valid mobile before the order is placed
+      pwaCustomerCapture: { type: String, enum: ['optional', 'mandatory'], default: 'optional' },
       frequentItemIds: { type: [Schema.Types.ObjectId], default: undefined },
       /** Short notice on customer menu (e.g. Ask Your Restaurant broadcast). Max 500 chars. */
       customerAnnouncement: { type: String, maxlength: 500, default: '' },
@@ -220,6 +251,11 @@ const RestaurantSchema = new Schema(
         earnPointsPer100:    { type: Number, default: 0 },
         redeemValuePerPoint: { type: Number, default: 0 },
         minRedeemPoints:     { type: Number, default: 0 },
+      },
+      /** Sling AI assistant persona (name + gender) used by the brain's owner-facing consultant. */
+      assistant: {
+        name: { type: String, default: 'Sling', trim: true, maxlength: 40 },
+        gender: { type: String, enum: ['male', 'female'], default: 'female' },
       },
       charges: {
         type: [{
@@ -267,6 +303,8 @@ const RestaurantSchema = new Schema(
        * known-key lookup that is read-heavy and write-rare.
        */
       zonePricing: { type: Schema.Types.Mixed, default: undefined },
+      /** Per-type notification prefs (enabled/sound/volume/tone/reAlertMinutes). Defaults applied on read via mergeNotificationSettings(). */
+      notifications: { type: Schema.Types.Mixed, default: {} },
     },
     onboarding: {
       phase: {
@@ -427,6 +465,9 @@ const RestaurantSchema = new Schema(
           lastWebhookAt: { type: Date },
         },
       },
+      whatsapp: {
+        instanceKey: { type: String, default: '' },
+      },
     },
     ownerLastLoginAt: { type: Date },
     /** Owner-dismissable banner flags (key → bool). false = show banner; true = dismissed; absent = never shown. */
@@ -435,6 +476,13 @@ const RestaurantSchema = new Schema(
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
+      inventoryHome: { type: Boolean, default: false },
+    },
+    // Mutable de-dup state for cash-register open/close reminders — the business-day
+    // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
+    cashRegisterReminderState: {
+      lastOpenDay: { type: String, default: null },
+      lastCloseDay: { type: String, default: null },
     },
     connect: {
       enabled: { type: Boolean, default: false },

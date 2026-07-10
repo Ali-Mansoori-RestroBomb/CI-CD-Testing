@@ -19,6 +19,10 @@ export default function ChargesSettings({ settings = {}, onSave }) {
     ...DEFAULT_BILL_LAYOUT,
     ...(settings.billLayout ?? {}),
   }));
+  // GST rate (%). Empty/0 = GST off → bills print directly with no CGST/SGST lines.
+  const [gstRatePercent, setGstRatePercent] = useState(() =>
+    settings.gstRatePercent != null && settings.gstRatePercent !== '' ? String(settings.gstRatePercent) : ''
+  );
   const [saving, setSaving] = useState(false);
 
   const updateCharge = (idx, field, value) => {
@@ -42,7 +46,7 @@ export default function ChargesSettings({ settings = {}, onSave }) {
   const handleSave = async () => {
     setSaving(true);
     try {
-      await onSave({ charges, billLayout });
+      await onSave({ charges, billLayout, gstRatePercent: gstRatePercent.trim() === '' ? 0 : Number(gstRatePercent) });
     } finally {
       setSaving(false);
     }
@@ -162,6 +166,30 @@ export default function ChargesSettings({ settings = {}, onSave }) {
           Add charge
         </button>
       </div>
+
+      {/* GST / Tax */}
+      <fieldset className="rounded-lg border border-gray-200 p-4">
+        <legend className="px-1 text-sm font-semibold text-gray-700">Tax (GST)</legend>
+        <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="charges-gst-rate">GST rate (%)</label>
+        <div className="flex items-center gap-2">
+          <input
+            id="charges-gst-rate"
+            type="number"
+            min="0"
+            max="28"
+            step="0.5"
+            value={gstRatePercent}
+            placeholder="0"
+            onChange={(e) => setGstRatePercent(e.target.value)}
+            className="w-28 rounded border border-gray-200 px-3 py-1.5 text-sm"
+          />
+          <span className="text-sm text-gray-500">%</span>
+        </div>
+        <p className="mt-1.5 text-xs text-gray-500">
+          Split into CGST + SGST on the bill. Leave blank or 0 to turn GST off — bills then print
+          directly with no tax lines.
+        </p>
+      </fieldset>
 
       {/* Bill layout */}
       <fieldset className="rounded-lg border border-gray-200 p-4">

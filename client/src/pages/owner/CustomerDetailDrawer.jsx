@@ -4,6 +4,7 @@ import { getCustomerLoyalty, adjustCustomerLoyalty } from '../../api/customers.j
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
+import { orderDisplayNo } from '../../utils/orderNumber.js';
 import Badge from '../../components/ui/Badge.jsx';
 
 const SEGMENT_STYLES = {
@@ -343,7 +344,7 @@ export default function CustomerDetailDrawer({ customerId, restaurantId, onClose
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-[12px] font-semibold text-gray-900">
-                            {o.orderType === 'counter' && o.tokenNumber ? `Token #${o.tokenNumber}` : `#${o.orderNumber}`}
+                            {orderDisplayNo(o)}
                           </span>
                           <Badge variant={o.status === 'served' || o.status === 'delivered' ? 'success' : o.status === 'cancelled' ? 'danger' : 'neutral'}>
                             {o.status?.replace(/_/g, ' ')}

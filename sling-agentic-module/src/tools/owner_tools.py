@@ -11,6 +11,7 @@ from bson import ObjectId
 
 from src.config.database import get_mongo_client
 from src.config.settings import settings
+from src.orchestrator.tz_util import get_business_tz, to_local
 
 log = structlog.get_logger()
 
@@ -66,22 +67,32 @@ async def query_orders(
     group_by: str | None = None,
     dish_name: str | None = None,
     category: str | None = None,
+    payment_status: str | None = None,
     limit: int = 500,
 ) -> dict:
-    """Query orders: total count, revenue, avg order value, grouped breakdown."""
+    """Query orders: count, revenue, avg order value, grouped breakdown, and payment (paid/unpaid). payment_status='unpaid' finds bills with no payment recorded; 'paid' finds collected ones."""
     db = _get_db()
     if db is None:
         return {"total_orders": 0, "total_revenue": 0, "avg_order_value": 0, "orders_by_group": []}
 
     rid = _parse_rid(restaurant_id)
-    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match: dict = {
+        "restaurantId": rid,
+        "status": {"$in": ["served", "delivered"]},
+        "internal.isInternal": {"$ne": True},
+    }
     match.update(_time_filter(time_start, time_end))
 
     if dish_name:
         match["items.name"] = _dish_regex(dish_name)
 
+    if payment_status == "unpaid":
+        match["paymentMethod"] = None
+    elif payment_status == "paid":
+        match["paymentMethod"] = {"$ne": None}
+
     coll = db["orders"]
-    cursor = coll.find(match, {"items": 1, "total": 1, "createdAt": 1}).limit(limit)
+    cursor = coll.find(match, {"items": 1, "total": 1, "createdAt": 1, "paymentMethod": 1}).limit(limit)
     orders = await cursor.to_list(length=limit)
 
     menu_coll = db["menuitems"]
@@ -112,11 +123,12 @@ async def query_orders(
     total_orders = len(orders)
     avg_value = total_revenue / total_orders if total_orders else 0
 
+    tz = await get_business_tz(db, restaurant_id)
     groups = []
     if group_by == "day":
         by_day: dict = {}
         for o in orders:
-            day = o["createdAt"].strftime("%Y-%m-%d") if o.get("createdAt") else "unknown"
+            day = to_local(o["createdAt"], tz).strftime("%Y-%m-%d") if o.get("createdAt") else "unknown"
             by_day.setdefault(day, {"date": day, "orders": 0, "revenue": 0})
             by_day[day]["orders"] += 1
             by_day[day]["revenue"] += float(o.get("total") or 0)
@@ -124,7 +136,7 @@ async def query_orders(
     elif group_by == "weekday":
         by_wd: dict = {}
         for o in orders:
-            wd = o["createdAt"].strftime("%A") if o.get("createdAt") else "unknown"
+            wd = to_local(o["createdAt"], tz).strftime("%A") if o.get("createdAt") else "unknown"
             by_wd.setdefault(wd, {"weekday": wd, "orders": 0, "revenue": 0})
             by_wd[wd]["orders"] += 1
             by_wd[wd]["revenue"] += float(o.get("total") or 0)
@@ -132,7 +144,7 @@ async def query_orders(
     elif group_by == "hour":
         by_hr: dict = {}
         for o in orders:
-            hr = o["createdAt"].hour if o.get("createdAt") else 0
+            hr = to_local(o["createdAt"], tz).hour if o.get("createdAt") else 0
             label = f"{hr:02d}:00"
             by_hr.setdefault(label, {"hour": label, "orders": 0, "revenue": 0})
             by_hr[label]["orders"] += 1
@@ -159,11 +171,20 @@ async def query_orders(
                 by_cat[cat]["revenue"] += float(item.get("price") or 0) * int(item.get("quantity") or 0)
         groups = sorted(by_cat.values(), key=lambda x: x["revenue"], reverse=True)
 
+    unpaid = [o for o in orders if not o.get("paymentMethod")]
+    by_payment: dict = {}
+    for o in orders:
+        key = o.get("paymentMethod") or "unpaid"
+        by_payment[key] = by_payment.get(key, 0) + 1
+
     return {
         "total_orders": total_orders,
         "total_revenue": round(total_revenue, 2),
         "avg_order_value": round(avg_value, 2),
-        "orders_by_group": groups[:50],
+        "unpaid_orders": len(unpaid),
+        "unpaid_amount": round(sum(float(o.get("total") or 0) for o in unpaid), 2),
+        "by_payment": by_payment,
+        "orders_by_group": groups[:30],
     }
 
 
@@ -181,7 +202,11 @@ async def query_top_items(
         return {"items": []}
 
     rid = _parse_rid(restaurant_id)
-    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match: dict = {
+        "restaurantId": rid,
+        "status": {"$in": ["served", "delivered"]},
+        "internal.isInternal": {"$ne": True},
+    }
     match.update(_time_filter(time_start, time_end))
 
     coll = db["orders"]
@@ -243,6 +268,7 @@ async def query_item_performance(
         "restaurantId": rid,
         "status": {"$in": ["served", "delivered"]},
         "items.name": _dish_regex(item_name_or_id),
+        "internal.isInternal": {"$ne": True},
     }
     match.update(_time_filter(time_start, time_end))
 
@@ -296,6 +322,7 @@ async def query_item_performance(
             "status": {"$in": ["served", "delivered"]},
             "items.name": _dish_regex(item_name_or_id),
             "createdAt": {"$gte": prev_start, "$lt": start_dt},
+            "internal.isInternal": {"$ne": True},
         }
         prev_cursor = coll.find(prev_match, {"items": 1}).limit(1000)
         prev_orders = await prev_cursor.to_list(length=1000)
@@ -331,18 +358,24 @@ async def query_time_patterns(
         return {"patterns": [], "peak": None, "slowest": None}
 
     rid = _parse_rid(restaurant_id)
-    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match: dict = {
+        "restaurantId": rid,
+        "status": {"$in": ["served", "delivered"]},
+        "internal.isInternal": {"$ne": True},
+    }
     match.update(_time_filter(time_start, time_end))
 
     coll = db["orders"]
     cursor = coll.find(match, {"total": 1, "createdAt": 1}).limit(2000)
     orders = await cursor.to_list(length=2000)
 
+    tz = await get_business_tz(db, restaurant_id)
     buckets: dict = {}
     for o in orders:
         dt = o.get("createdAt")
         if not dt:
             continue
+        dt = to_local(dt, tz)
         if granularity == "hour":
             slot = f"{dt.hour:02d}:00"
         elif granularity == "day":
@@ -446,7 +479,11 @@ async def query_customers(
         return {"total_unique": 0, "new_vs_returning": {}, "top": []}
 
     rid = _parse_rid(restaurant_id)
-    match: dict = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    match: dict = {
+        "restaurantId": rid,
+        "status": {"$in": ["served", "delivered"]},
+        "internal.isInternal": {"$ne": True},
+    }
     match.update(_time_filter(time_start, time_end))
 
     coll = db["orders"]
@@ -524,6 +561,110 @@ async def update_item_price(restaurant_id: str, item_id: str, new_price: float) 
         return {"success": False, "error": str(e)}
 
 
+async def add_ingredient_stock(restaurant_id: str, ingredient_id: str, quantity: float,
+                               ingredient_name: str = "", unit: str = "") -> dict:
+    """Add stock to an ingredient via Node internal API (purchase/stock-in)."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/ingredients/{ingredient_id}/add-stock"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.post(url, json={"quantity": quantity, "note": "Added via Sling chat"},
+                                     headers=_internal_headers())
+            if resp.status_code == 200:
+                data = resp.json()
+                return {"success": True, "name": data.get("name", ingredient_name),
+                        "unit": data.get("unit", unit), "before": data.get("before"), "after": data.get("after")}
+            return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except Exception as e:
+        log.error("write_tool_failed", tool="add_ingredient_stock", error=str(e))
+        return {"success": False, "error": str(e)}
+
+
+async def log_ingredient_waste(restaurant_id: str, ingredient_id: str, quantity: float,
+                                ingredient_name: str = "", unit: str = "") -> dict:
+    """Log wasted/spoiled ingredient stock via Node internal API."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/ingredients/{ingredient_id}/waste"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.post(url, json={"quantity": quantity, "note": "Logged via Sling chat"},
+                                     headers=_internal_headers())
+            if resp.status_code == 200:
+                data = resp.json()
+                return {"success": True, "name": data.get("name", ingredient_name),
+                        "unit": data.get("unit", unit), "before": data.get("before"), "after": data.get("after")}
+            return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except Exception as e:
+        log.error("write_tool_failed", tool="log_ingredient_waste", error=str(e))
+        return {"success": False, "error": str(e)}
+
+
+async def create_ingredient(restaurant_id: str, name: str, unit: str,
+                            minimum_stock: float = 0, initial_stock: float = 0) -> dict:
+    """Create a new ingredient (optionally with initial stock) via Node internal API."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/ingredients/create"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.post(
+                url,
+                json={"name": name, "unit": unit, "minimum_stock": minimum_stock, "initial_stock": initial_stock},
+                headers=_internal_headers(),
+            )
+            if resp.status_code == 200:
+                return {"success": True, **resp.json()}
+            if resp.status_code == 409:
+                data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+                return {"success": False, "error": "already_exists", **data}
+            return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except Exception as e:
+        log.error("write_tool_failed", tool="create_ingredient", error=str(e))
+        return {"success": False, "error": str(e)}
+
+
+async def create_offer(
+    restaurant_id: str,
+    label: str,
+    offer_type: str,
+    value: float,
+    item_ids: list[str] | None = None,
+    duration_minutes: int = 120,
+    daily_start: int | None = None,
+    daily_end: int | None = None,
+) -> dict:
+    """Create a time-boxed offer (e.g. happy-hour discount) via Node internal API."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/offers/create"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.post(
+                url,
+                json={
+                    "label": label,
+                    "offer_type": offer_type,
+                    "value": value,
+                    "item_ids": item_ids,
+                    "duration_minutes": duration_minutes,
+                    "daily_start": daily_start,
+                    "daily_end": daily_end,
+                },
+                headers=_internal_headers(),
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                return {
+                    "success": True,
+                    "offer_id": data.get("offer_id"),
+                    "label": data.get("label", label),
+                    "type": data.get("type", offer_type),
+                    "value": data.get("value", value),
+                }
+            return {"success": False, "error": f"HTTP {resp.status_code}: {resp.text[:200]}"}
+    except Exception as e:
+        log.error("write_tool_failed", tool="create_offer", error=str(e))
+        return {"success": False, "error": str(e)}
+
+
 async def create_announcement(restaurant_id: str, text: str, target: str = "all") -> dict:
     """Send announcement via Node.js internal API."""
     base = settings.node_internal_url.rstrip("/")
@@ -544,6 +685,40 @@ async def create_announcement(restaurant_id: str, text: str, target: str = "all"
         return {"success": False, "error": str(e)}
 
 
+async def query_inventory(restaurant_id: str, name: str | None = None) -> dict:
+    """Current ingredient stock levels (currentStock, unit, minimumStock, low flag)."""
+    db = _get_db()
+    if db is None:
+        return {"ingredients": []}
+    match: dict = {"restaurantId": _parse_rid(restaurant_id)}
+    if name:
+        match["name"] = {"$regex": re.escape(name), "$options": "i"}
+    cursor = db["ingredients"].find(
+        match, {"name": 1, "currentStock": 1, "unit": 1, "minimumStock": 1}
+    ).limit(300)
+    rows = await cursor.to_list(length=300)
+    items = []
+    for r in rows:
+        cur = r.get("currentStock", 0) or 0
+        mn = r.get("minimumStock", 0) or 0
+        items.append({
+            "id": str(r.get("_id", "")),  # needed so write tools (add-stock/waste) get the real id
+            "name": r.get("name", ""),
+            "currentStock": cur,
+            "unit": r.get("unit", ""),
+            "minimumStock": mn,
+            "low": bool(mn) and cur <= mn,
+        })
+    total = len(items)
+    items.sort(key=lambda x: (not x["low"], x["currentStock"]))  # low/negative first — most actionable
+    CAP = 40
+    out = {"ingredients": items[:CAP], "count": total}
+    if total > CAP:
+        out["truncated"] = True
+        out["note"] = f"showing {CAP} of {total} (low-stock first) — filter by name for a specific item"
+    return out
+
+
 OWNER_READ_TOOLS = {
     "query_orders": query_orders,
     "query_top_items": query_top_items,
@@ -552,12 +727,17 @@ OWNER_READ_TOOLS = {
     "query_reviews": query_reviews,
     "query_category_breakdown": query_category_breakdown,
     "query_customers": query_customers,
+    "query_inventory": query_inventory,
 }
 
 OWNER_WRITE_TOOLS = {
     "update_item_availability": update_item_availability,
     "update_item_price": update_item_price,
     "create_announcement": create_announcement,
+    "add_ingredient_stock": add_ingredient_stock,
+    "log_ingredient_waste": log_ingredient_waste,
+    "create_ingredient": create_ingredient,
+    "create_offer": create_offer,
 }
 
 OWNER_ALL_TOOLS = {**OWNER_READ_TOOLS, **OWNER_WRITE_TOOLS}

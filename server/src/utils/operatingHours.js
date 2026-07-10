@@ -56,7 +56,42 @@ export function nextOpenTime(restaurant, now = new Date()) {
   return null;
 }
 
+/**
+ * Earliest opening time (minutes past midnight) across all non-closed operating-hours
+ * days — a stable single boundary for "the business day". Returns null when no usable
+ * hours are configured. Overnight venues (opens 17:00, closes 02:00) yield 17:00, so
+ * their late-night orders roll into the same day they opened.
+ */
+export function deriveBusinessDayOffsetFromHours(restaurant) {
+  const hours = restaurant?.settings?.operatingHours;
+  if (!Array.isArray(hours) || hours.length === 0) return null;
+  let min = null;
+  for (const h of hours) {
+    if (h?.closed) continue;
+    const o = parseTimeToMinutes(h.opens);
+    if (o == null) continue;
+    if (min == null || o < min) min = o;
+  }
+  return min;
+}
+
+/**
+ * Minutes-past-midnight at which the outlet's "business day" starts, used to bucket
+ * orders/sales into the right day (Orders, Dashboard, Reports, analytics, tokens…).
+ *
+ * SINGLE deterministic source: the explicit `settings.businessDayStart` — whatever
+ * the owner sets (any start time; the business day runs from there to the same time
+ * next day, so overnight venues like 17:00→17:00 work too). Defaults to 00:00
+ * (calendar day) when unset.
+ *
+ * There is intentionally NO implicit "derive from operating hours" fallback here: that
+ * ambiguity meant two code versions could compute different day-keys for the same
+ * instant, which split the daily Order # into parallel counters. `businessDayStart`
+ * is now the one knob — the same logic applies to every store regardless of its value.
+ * (`deriveBusinessDayOffsetFromHours` remains only to seed businessDayStart for legacy
+ * stores in the one-time freeze migration.)
+ */
 export function businessDayOffsetMinutes(restaurant) {
-  const m = parseTimeToMinutes(restaurant?.settings?.businessDayStart);
-  return m == null ? 0 : m;
+  const explicit = parseTimeToMinutes(restaurant?.settings?.businessDayStart);
+  return explicit != null ? explicit : 0;
 }

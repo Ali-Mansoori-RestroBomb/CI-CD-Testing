@@ -279,19 +279,32 @@ export default function OffersPage() {
 
   const handleImageUpload = (e) => {
     const file = e.target?.files?.[0];
-    if (!file || !file.type.startsWith('image/')) return;
+    e.target.value = ''; // allow re-selecting the same file after an error
+    if (!file) return;
+    if (file.type && !file.type.startsWith('image/')) {
+      setFormError(`That file is not an image (${file.type}). Please choose an image file.`);
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setFormError(`Image is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed is 8 MB.`);
+      return;
+    }
+    setFormError('');
     setUploadingImage(true);
     const reader = new FileReader();
+    reader.onerror = () => {
+      setFormError('Could not read that file. Please try a different image.');
+      setUploadingImage(false);
+    };
     reader.onload = () => {
       const dataUrl = reader.result;
       axios
         .post('/public/upload-photo', { image: dataUrl })
         .then(({ data }) => setForm((p) => ({ ...p, imageUrl: data.url || '' })))
-        .catch(() => setFormError('Image upload failed'))
+        .catch((err) => setFormError(err.response?.data?.error || 'Image upload failed. Please try again.'))
         .finally(() => setUploadingImage(false));
     };
     reader.readAsDataURL(file);
-    e.target.value = '';
   };
 
   const validateForm = () => {

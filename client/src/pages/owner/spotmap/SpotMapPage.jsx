@@ -11,10 +11,12 @@
 //   - fastOrderMode threaded from useRestaurant()
 
 import { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
-import { useSpotMapData } from './useSpotMapData.js';
+import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue } from './useSpotMapData.js';
+import { useSocket } from '../../../hooks/useSocket.js';
 import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
 import OrderScreen from './OrderScreen.jsx';
@@ -87,6 +89,23 @@ export default function SpotMapPage({ fullscreen = false }) {
   const upiId = restaurant?.paymentConfig?.upiId || null;
 
   const { tables, menu, favorites, offers, loading, refresh } = useSpotMapData(restaurantId);
+
+  // Live availability: when any item is flipped available/unavailable (toggle, stock, aggregator),
+  // re-fetch the menu so the Fast POS grid greys/ungreys it immediately — no stale, no hard-refresh.
+  const socket = useSocket();
+  useEffect(() => {
+    if (!socket) return;
+    const onAvail = () => refresh();
+    socket.on('menu:availability_changed', onAvail);
+    return () => { socket.off('menu:availability_changed', onAvail); };
+  }, [socket, refresh]);
+
+  // Offline outbox synced → re-fetch so the offline overlay is replaced by real orders.
+  useEffect(() => {
+    const onSynced = () => refresh();
+    window.addEventListener('rb-offline-synced', onSynced);
+    return () => window.removeEventListener('rb-offline-synced', onSynced);
+  }, [refresh]);
   const { parked, park, resume, remove } = useParkedCarts(restaurantId);
 
   // Screen state
@@ -95,9 +114,38 @@ export default function SpotMapPage({ fullscreen = false }) {
   const [sheetItems, setSheetItems] = useState(null);  // enriched items for RunningOrderSheet
   const [billRefetchKey, setBillRefetchKey] = useState(0); // increment to re-fetch bill in-place
   const [settling, setSettling] = useState(null);       // { table } — shows SettleSheet
+  const [takeawayOrders, setTakeawayOrders] = useState([]); // unpaid counter/takeaway orders
+  const [deliveryOrders, setDeliveryOrders] = useState([]); // active delivery orders
+  const [riders, setRiders] = useState([]); // active riders (for spot-map assignment)
+  const [assigningOrder, setAssigningOrder] = useState(null); // delivery order — rider-picker sheet
+  const [settlingOrder, setSettlingOrder] = useState(null); // counter/delivery order — order-mode SettleSheet
+  const [now, setNow] = useState(Date.now()); // ticks so the elapsed timers climb live
+  const tableLimitMin = restaurant?.settings?.fastPos?.tableTimeLimitMinutes ?? 30;
+  const prepBufferMin = restaurant?.settings?.fastPos?.prepBufferMinutes ?? 5;
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
   const [resumedCart, setResumedCart] = useState(null); // cart to resume in OrderScreen
+
+  // Highlight a spot from a notification deep-link (?highlight=<tableNumber>).
+  // Consumed once when tables finish loading; param is removed from URL so a
+  // manual refresh doesn't re-highlight.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [highlightTableNumber, setHighlightTableNumber] = useState(null);
+
+  useEffect(() => {
+    const tn = searchParams.get('highlight');
+    if (!tn || loading) return;
+    setHighlightTableNumber(tn);
+    // Remove from URL (replace so the back button doesn't re-highlight)
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('highlight');
+      return next;
+    }, { replace: true });
+    // Transient: clear the highlight after 4 s
+    const timer = setTimeout(() => setHighlightTableNumber(null), 4000);
+    return () => clearTimeout(timer);
+  }, [searchParams, loading, setSearchParams]);
 
   // Fill the viewport (handles the AI bar / banners / page padding above this page)
   const [fillRef, fillH] = useFillHeight();
@@ -120,6 +168,71 @@ export default function SpotMapPage({ fullscreen = false }) {
   // Counter target used in takeaway mode (no tableId)
   const takeawayTarget = { label: 'Counter / Takeaway' };
 
+  // Unpaid takeaway/counter orders — surfaced on the spot map so they can be settled here
+  // instead of on the Orders page. Polled so newly-punched takeaways appear.
+  const fetchTakeaway = useCallback(() => {
+    if (!restaurantId) return;
+    axios.get(`/restaurants/${restaurantId}/orders`, {
+      params: { scope: 'counter', paymentStatus: 'unpaid', status: 'received,preparing,ready,served', limit: 50 },
+    })
+      .then(({ data }) => setTakeawayOrders(Array.isArray(data) ? data : (data.orders || [])))
+      .catch(() => {});
+  }, [restaurantId]);
+
+  // Active delivery orders — surfaced on the spot map so they're visible here (not just
+  // the Orders page). Rider assignment still happens on the Orders page.
+  const fetchDelivery = useCallback(() => {
+    if (!restaurantId) return;
+    axios.get(`/restaurants/${restaurantId}/orders`, {
+      params: { scope: 'delivery', status: 'received,preparing,ready,out_for_delivery', limit: 50 },
+    })
+      .then(({ data }) => setDeliveryOrders(Array.isArray(data) ? data : (data.orders || [])))
+      .catch(() => {});
+  }, [restaurantId]);
+
+  // Active riders — for assigning a delivery directly from the spot map.
+  const fetchRiders = useCallback(() => {
+    if (!restaurantId) return;
+    axios.get(`/restaurants/${restaurantId}/riders`, { params: { active: true } })
+      .then(({ data }) => setRiders(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  }, [restaurantId]);
+
+  const assignRiderToOrder = (orderId, riderId) => {
+    if (!riderId) return;
+    axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/assign-rider`, { riderId })
+      .then(() => { setAssigningOrder(null); fetchDelivery(); })
+      .catch((err) => window.alert(err.response?.data?.error || 'Failed to assign rider'));
+  };
+
+  useEffect(() => {
+    fetchTakeaway();
+    fetchDelivery();
+    fetchRiders();
+    const id = setInterval(() => { fetchTakeaway(); fetchDelivery(); }, 8000);
+    return () => clearInterval(id);
+  }, [fetchTakeaway, fetchDelivery, fetchRiders]);
+
+  // Live counter/delivery order updates — refresh the takeaway + delivery trays on
+  // new/updated orders instead of waiting for the 8s poll.
+  useEffect(() => {
+    if (!socket) return;
+    const onOrder = () => { fetchTakeaway(); fetchDelivery(); };
+    socket.on('order:new', onOrder);
+    socket.on('order:updated', onOrder);
+    return () => { socket.off('order:new', onOrder); socket.off('order:updated', onOrder); };
+  }, [socket, fetchTakeaway, fetchDelivery]);
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
+
+  const settleTakeaway = (orderId, payment) =>
+    axios.post(`/restaurants/${restaurantId}/orders/${orderId}/settle`, payment)
+      .then(() => { setSettlingOrder(null); fetchTakeaway(); fetchDelivery(); refresh(); })
+      .catch((err) => window.alert(err.response?.data?.error || 'Settle failed'));
+
   // Fetch bill items whenever the RunningOrderSheet opens for an occupied spot
   useEffect(() => {
     if (!sheet?.tableId) { setSheetItems(null); return; }
@@ -128,18 +241,8 @@ export default function SpotMapPage({ fullscreen = false }) {
       .get(`/restaurants/${restaurantId}/tables/${sheet.tableId}/bill`)
       .then(({ data }) => {
         if (cancelled) return;
-        const items = (data?.orders ?? []).flatMap((o) =>
-          (o.items ?? []).map((item) => ({
-            name:     item.name,
-            quantity: item.quantity,
-            price:    item.price,
-            lineTotal: item.quantity * item.price,
-            orderId:  o._id,
-            itemId:   item._id,
-            voided:   item.billAdjustment?.voided === true,
-          }))
-        );
-        setSheetItems(items);
+        // Merge identical rounds so a repeated item shows as one line (qty summed).
+        setSheetItems(flattenBillOrders(data?.orders));
       })
       .catch(() => {
         // Silently fall back to total-only
@@ -203,6 +306,165 @@ export default function SpotMapPage({ fullscreen = false }) {
   }
 
   // ── Takeaway mode ────────────────────────────────────────────────────────
+  // Shared across the spot-grid home and the takeaway-only home.
+  const takeawayTilesGrid = (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+      {takeawayOrders.map((o) => {
+        const startedAt = o.createdAt ? new Date(o.createdAt).getTime() : null;
+        const overdue = startedAt ? isOverdue(startedAt, now, o.prepMinutes, tableLimitMin, prepBufferMin) : false;
+        return (
+          <button
+            key={o._id}
+            onClick={() => setSettlingOrder(o)}
+            aria-label={`Settle takeaway ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
+            className={`relative flex flex-col items-start rounded-xl border bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100 ${
+              overdue ? 'snake-border border-red-400' : 'border-amber-300'
+            }`}
+          >
+            {startedAt && (
+              <span
+                className={`pointer-events-none absolute bottom-1 right-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none shadow-sm ${
+                  overdue ? 'bg-red-600 text-white' : 'bg-white/90 text-gray-500 border border-gray-200'
+                }`}
+              >
+                {elapsedLabel(startedAt, now)}
+              </span>
+            )}
+            <span className="text-sm font-black text-amber-800">{o.tokenNumber ? `#${o.tokenNumber}` : o.orderNumber}</span>
+            <span className="w-full truncate text-xs text-slate-600">{o.customerName || 'Walk-in'}</span>
+            <span className="mt-1 text-sm font-bold text-slate-800">₹{Number(o.total ?? 0).toFixed(0)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+  // ── Delivery orders ──────────────────────────────────────────────────────
+  // Mirrors the takeaway tray (blue palette). Tapping opens the same order-mode
+  // SettleSheet; rider assignment stays on the Orders page.
+  const deliveryTilesGrid = (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+      {deliveryOrders.map((o) => {
+        const startedAt = o.createdAt ? new Date(o.createdAt).getTime() : null;
+        const overdue = startedAt ? isOverdue(startedAt, now, o.prepMinutes, tableLimitMin, prepBufferMin) : false;
+        const riderName = o.delivery?.riderName;
+        return (
+          <div
+            key={o._id}
+            role="button"
+            tabIndex={0}
+            onClick={() => setSettlingOrder(o)}
+            aria-label={`Delivery order ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber} — tap to settle`}
+            className={`relative flex cursor-pointer flex-col items-start rounded-xl border bg-blue-50 p-3 text-left transition-colors hover:bg-blue-100 ${
+              overdue ? 'snake-border border-red-400' : 'border-blue-300'
+            }`}
+          >
+            {startedAt && (
+              <span
+                className={`pointer-events-none absolute bottom-1 right-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none shadow-sm ${
+                  overdue ? 'bg-red-600 text-white' : 'bg-white/90 text-gray-500 border border-gray-200'
+                }`}
+              >
+                {elapsedLabel(startedAt, now)}
+              </span>
+            )}
+            <span className="text-sm font-black text-blue-800">{o.tokenNumber ? `#${o.tokenNumber}` : o.orderNumber}</span>
+            <span className="w-full truncate text-xs text-slate-600">{o.customerName || o.delivery?.phone || 'Delivery'}</span>
+            {o.delivery?.address && <span className="w-full truncate text-[11px] text-slate-400">{o.delivery.address}</span>}
+            <span className="mt-1 text-sm font-bold text-slate-800">₹{Number(o.total ?? 0).toFixed(0)}</span>
+            {riderName ? (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setAssigningOrder(o); }}
+                className="mt-1 rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white hover:bg-blue-700"
+                title="Reassign rider"
+              >
+                {riderName}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setAssigningOrder(o); }}
+                className="mt-1 rounded-md border border-blue-400 bg-white px-2 py-0.5 text-[11px] font-bold text-blue-700 hover:bg-blue-50"
+              >
+                Assign rider
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const takeawaySettleSheet = settlingOrder ? (
+    <SettleSheet
+      mode="order"
+      restaurantId={restaurantId}
+      table={{ tableId: null, tableNumber: settlingOrder.tokenNumber ? `Token #${settlingOrder.tokenNumber}` : settlingOrder.orderNumber }}
+      lineItems={(settlingOrder.items || []).map((it) => ({ name: it.name, quantity: it.quantity, price: it.price }))}
+      total={settlingOrder.total}
+      orderDiscountApplied={settlingOrder.discountAmount || 0}
+      discounts={discounts}
+      charges={presetCharges}
+      upiId={upiId}
+      primaryLabel="Pay & print bill"
+      customerPhone={settlingOrder.customerPhone || undefined}
+      ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
+      offers={offers}
+      onConfirm={(payment, manualDiscount, offerPayload) => {
+        const extra = offerPayload?.offerId
+          ? { offerId: offerPayload.offerId, ...(offerPayload.offerCode ? { offerCode: offerPayload.offerCode } : {}) }
+          : manualDiscount ? { manualDiscount } : {};
+        settleTakeaway(settlingOrder._id, { ...payment, ...extra });
+      }}
+      onClose={() => setSettlingOrder(null)}
+    />
+  ) : null;
+
+  // Rider picker — assign a delivery directly from the spot map.
+  const riderPickerModal = assigningOrder ? (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={() => setAssigningOrder(null)}>
+      <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-1 flex items-center justify-between">
+          <h3 className="text-[16px] font-black text-slate-900">Assign rider</h3>
+          <button type="button" onClick={() => setAssigningOrder(null)} aria-label="Close" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+          </button>
+        </div>
+        <p className="mb-3 text-xs text-slate-500">
+          {assigningOrder.tokenNumber ? `#${assigningOrder.tokenNumber}` : assigningOrder.orderNumber}
+          {assigningOrder.delivery?.address ? ` · ${assigningOrder.delivery.address}` : ''}
+        </p>
+        {riders.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">
+            No active riders. Add one on the Riders page.
+          </p>
+        ) : (
+          <div className="max-h-72 space-y-1.5 overflow-y-auto">
+            {riders.map((r) => {
+              const current = String(assigningOrder.delivery?.riderId || '') === String(r._id);
+              return (
+                <button
+                  key={r._id}
+                  type="button"
+                  onClick={() => assignRiderToOrder(assigningOrder._id, r._id)}
+                  className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    current ? 'border-blue-500 bg-blue-50' : 'border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <span>
+                    <span className="block text-sm font-bold text-slate-900">{r.name}</span>
+                    <span className="block text-xs text-slate-500 tabular-nums">{r.phone}</span>
+                  </span>
+                  {current && <span className="text-[11px] font-bold text-blue-600">Current</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  ) : null;
+
   if (fastOrderMode === 'takeaway') {
     if (ordering) {
       return (
@@ -229,7 +491,32 @@ export default function SpotMapPage({ fullscreen = false }) {
     }
     return (
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
-        <TakeawayHome onNew={() => setOrdering(takeawayTarget)} />
+        {takeawayOrders.length === 0 ? (
+          <TakeawayHome onNew={() => setOrdering(takeawayTarget)} />
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="shrink-0 p-3">
+              <button
+                onClick={() => setOrdering(takeawayTarget)}
+                className="min-h-[52px] w-full rounded-2xl bg-blue-600 px-6 py-3.5 text-base font-extrabold text-white shadow-md transition-colors hover:bg-blue-700"
+              >
+                + New takeaway order
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto rounded-xl bg-slate-50 p-3">
+              <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>
+              {takeawayTilesGrid}
+              {deliveryOrders.length > 0 && (
+                <div className="mt-3">
+                  <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-blue-600">Delivery · {deliveryOrders.length}</p>
+                  {deliveryTilesGrid}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        {takeawaySettleSheet}
+        {riderPickerModal}
       </div>
     );
   }
@@ -300,6 +587,18 @@ export default function SpotMapPage({ fullscreen = false }) {
       )}
 
       <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50 rounded-xl p-3">
+        {takeawayOrders.length > 0 && (
+          <div className="mb-3">
+            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>
+            {takeawayTilesGrid}
+          </div>
+        )}
+        {deliveryOrders.length > 0 && (
+          <div className="mb-3">
+            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-blue-600">Delivery · {deliveryOrders.length}</p>
+            {deliveryTilesGrid}
+          </div>
+        )}
         {loading ? (
           <div className="text-sm text-gray-500">Loading...</div>
         ) : (
@@ -311,6 +610,10 @@ export default function SpotMapPage({ fullscreen = false }) {
             onAddSpot={() => setAddSpotOpen(true)}
             onOpenParked={() => setParkedOpen(true)}
             onDeleteSpot={handleDeleteSpot}
+            highlightTableNumber={highlightTableNumber}
+            now={now}
+            limitMin={tableLimitMin}
+            bufferMin={prepBufferMin}
           />
         )}
       </div>
@@ -333,16 +636,31 @@ export default function SpotMapPage({ fullscreen = false }) {
       {settling && (
         <SettleSheet
           restaurantId={restaurantId}
+          /* Offline spot: synthesize the bill from the queued items so the sheet shows a
+             total + can settle (the server /bill fetch fails offline). */
+          bill={settling.table.offlinePending ? {
+            grandTotal: settling.table.runningTotal || settling.table.total || 0,
+            billBreakdown: { rawSubtotal: settling.table.runningTotal || settling.table.total || 0 },
+            orders: [{ items: settling.table.items || [] }],
+            customerName: settling.table.customerName,
+            customerPhone: settling.table.customerPhone,
+          } : null}
           table={settling.table}
-          bill={null}
           discounts={discounts}
           charges={presetCharges}
           upiId={upiId}
           offers={offers}
+          ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
           onSettled={handleSettled}
           onClose={() => { setSettling(null); refresh(); }}
         />
       )}
+
+      {/* SettleSheet — takeaway/counter order (order mode) */}
+      {takeawaySettleSheet}
+
+      {/* Rider picker — assign a delivery from the spot map */}
+      {riderPickerModal}
 
       {/* AddSpotModal */}
       {addSpotOpen && (

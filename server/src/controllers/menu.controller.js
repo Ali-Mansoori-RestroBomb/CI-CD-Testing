@@ -2,15 +2,14 @@ import mongoose from 'mongoose';
 import MenuItem from '../models/MenuItem.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
-import { detectCategoryType, getFoodGraphPairings } from '../services/foodGraph.service.js';
-import { UNIVERSAL_PAIRINGS } from '../data/foodGraph.js';
-import { getAICache, setAICache, deleteAICacheByPattern } from '../services/aiCache.service.js';
-import { hasPlanFeature } from '../config/plans.js';
+import { deleteAICacheByPattern } from '../services/aiCache.service.js';
 import { validateComboItems, calculateComboSavings, recalculateComboSavingsForItem } from '../services/combo.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
-import client, { AI_MODELS } from '../services/claudeClient.js';
 import DynoStockChange from '../models/DynoStockChange.js';
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
+import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
+import { getOrComputeReport } from '../services/menuIntelligenceReport.service.js';
+import MenuIntelligenceReport from '../models/MenuIntelligenceReport.js';
 
 async function enqueueStockSync(restaurant, item) {
   if (!restaurant?.integrations?.dyno?.enabled) return;
@@ -66,11 +65,12 @@ export async function listItems(req, res, next) {
         { description: { $regex: String(search).trim(), $options: 'i' } },
       ];
     }
-    // Use .lean() so we can attach computed fields without touching stored docs.
-    const items = await MenuItem.find(filter).sort({ category: 1, sortOrder: 1 }).lean();
-
-    // Attach offerPrice (active price_override) — computed per response, never stored.
-    const overrides = await getActivePriceOverrides(restaurantId);
+    // Items + active price-overrides are independent → fetch in parallel.
+    // .lean() so we can attach computed fields (offerPrice) without touching stored docs.
+    const [items, overrides] = await Promise.all([
+      MenuItem.find(filter).sort({ category: 1, sortOrder: 1 }).lean(),
+      getActivePriceOverrides(restaurantId),
+    ]);
     const itemsWithOfferPrice = overrides.size === 0
       ? items
       : items.map((item) => {
@@ -78,7 +78,19 @@ export async function listItems(req, res, next) {
           return override !== undefined ? { ...item, offerPrice: override } : item;
         });
 
-    res.json(itemsWithOfferPrice);
+    // Ordering surfaces (Fast POS / take-order via /menu/order-items) hide items outside the
+    // current service slot — same as the customer PWA. The owner menu editor (/menu/items) is
+    // left untouched so all items stay editable. If no slot is active, everything shows.
+    let finalItems = itemsWithOfferPrice;
+    if (req.originalUrl?.includes('/order-items')) {
+      const rest = await Restaurant.findById(restaurantId).select('settings.serviceSlots settings.timezone').lean();
+      const currentSlotIds = getCurrentSlotIds(rest);
+      if (currentSlotIds.length > 0) {
+        finalItems = itemsWithOfferPrice.filter((item) => currentSlotIds.some((sid) => isItemAvailableInSlot(item, sid)));
+      }
+    }
+
+    res.json(finalItems);
   } catch (err) {
     next(err);
   }
@@ -301,6 +313,7 @@ export async function createItem(req, res, next) {
       await item.save();
     }
     deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
+    MenuIntelligenceReport.deleteOne({ restaurantId }).catch(() => {});
     res.status(201).json(item);
   } catch (err) {
     next(err);
@@ -350,6 +363,7 @@ export async function updateItem(req, res, next) {
       'comboSavings',
       'zonePricingMode',
       'zonePrices',
+      'stockLink',
     ];
     const filtered = {};
     for (const k of allowed) {
@@ -394,6 +408,7 @@ export async function updateItem(req, res, next) {
       recalculateComboSavingsForItem(restaurantId, itemId).catch(() => {});
     }
     deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
+    MenuIntelligenceReport.deleteOne({ restaurantId }).catch(() => {});
     res.json(item);
   } catch (err) {
     next(err);
@@ -422,6 +437,7 @@ export async function deleteItem(req, res, next) {
       return res.status(404).json({ error: 'Menu item not found' });
     }
     deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
+    MenuIntelligenceReport.deleteOne({ restaurantId }).catch(() => {});
     res.status(204).send();
   } catch (err) {
     next(err);
@@ -751,161 +767,39 @@ export async function syncZomato(req, res, next) {
 export async function getMenuIntelligence(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-
-    const cacheKey = 'menu-intelligence:' + restaurantId;
-    const cached = await getAICache(cacheKey);
-    if (cached) return res.json(cached);
-
-    const [items, restaurant] = await Promise.all([
-      MenuItem.find({ restaurantId }).select('_id name category courseOrder price imageUrl isAvailable').lean(),
-      Restaurant.findById(restaurantId).select('segment settings.upsell plan.tier').lean(),
-    ]);
-    const segment = restaurant?.segment || null;
-    const availableItems = items.filter((i) => i.isAvailable !== false);
-
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const orderCount = await Order.countDocuments({
-      restaurantId,
-      status: { $in: ['served', 'delivered'] },
-      createdAt: { $gte: thirtyDaysAgo },
-    });
-    const mode = orderCount < 50 ? 'day1' : orderCount < 500 ? 'learning' : 'full';
-
-    // Category balance
-    const categoryBalance = {};
-    for (const item of availableItems) {
-      const { categoryType } = detectCategoryType(item);
-      const type = categoryType || 'unknown';
-      if (!categoryBalance[type]) categoryBalance[type] = { categoryType: type, count: 0, items: [] };
-      categoryBalance[type].count++;
-      categoryBalance[type].items.push({ id: item._id, name: item.name });
+    const refresh = req.query.refresh === 'true';
+    if (refresh && req.user.role !== 'owner') {
+      return res.status(403).json({ error: 'Only the owner can refresh menu intelligence.' });
     }
-    const categoryBalanceArr = Object.values(categoryBalance).sort((a, b) => b.count - a.count);
-
-    // Category gaps
-    const categoryGaps = [];
-    const beverageTypes = ['hot_beverage', 'cold_beverage', 'filter_coffee_category'];
-    const bevTypesPresent = beverageTypes.filter((t) => categoryBalance[t]?.count > 0);
-    if (segment === 'cafe' && bevTypesPresent.length < 2) {
-      categoryGaps.push({
-        message: `Only ${bevTypesPresent.length} beverage type(s) found. Cafes typically need hot beverages, cold beverages, and specialty coffee.`,
-        severity: 'warning',
-      });
-    }
-    if (segment === 'qsr' && !categoryBalance['qsr_sides']?.count) {
-      categoryGaps.push({ message: 'No sides (fries, wedges, etc.) detected. QSR menus benefit from sides.', severity: 'warning' });
-    }
-
-    // Price gaps
-    const priceGaps = [];
-    const prices = availableItems.map((i) => i.price).filter(Boolean).sort((a, b) => a - b);
-    if (prices.length > 0) {
-      if (prices[0] > 100) {
-        priceGaps.push({ message: `No items under ₹100. Consider adding affordable options for price-sensitive customers.` });
-      }
-      if (prices.length > 3 && prices[prices.length - 1] - prices[0] > 500) {
-        const mid = Math.floor(prices.length / 2);
-        if (prices[mid + 1] - prices[mid] > 200) {
-          priceGaps.push({ message: `Large price gap detected in mid-range. Consider filling the ₹${prices[mid]}–₹${prices[mid + 1]} range.` });
-        }
-      }
-    }
-
-    // Pairing opportunities
-    const customPairings = restaurant?.settings?.upsell?.customPairings || [];
-    const configuredTriggerIds = new Set(customPairings.map((p) => p.triggerItemId?.toString()));
-    const pairingOpportunities = [];
-    for (const item of availableItems) {
-      if (configuredTriggerIds.has(item._id.toString())) continue;
-      const { categoryType } = detectCategoryType(item);
-      if (!categoryType) continue;
-      const partnerTypes = UNIVERSAL_PAIRINGS[categoryType];
-      if (!partnerTypes) continue;
-      const availablePartners = [];
-      for (const pt of partnerTypes) {
-        const partners = availableItems.filter((i) => {
-          if (i._id.toString() === item._id.toString()) return false;
-          return detectCategoryType(i).categoryType === pt;
-        }).slice(0, 3);
-        availablePartners.push(...partners.map((p) => ({ id: p._id, name: p.name, categoryType: pt })));
-      }
-      if (availablePartners.length > 0) {
-        pairingOpportunities.push({
-          itemId: item._id,
-          itemName: item.name,
-          suggestedPartnerType: partnerTypes[0],
-          availablePartners: availablePartners.slice(0, 5),
-        });
-      }
-    }
-
-    // Combo suggestions (~15% discount)
-    const comboSuggestions = [];
-    const seenComboPairs = new Set();
-    for (const item of availableItems.slice(0, 20)) {
-      const fgPairings = getFoodGraphPairings(item, availableItems, segment, 1);
-      for (const partner of fgPairings) {
-        const pairKey = [item._id.toString(), partner.menuItemId.toString()].sort().join('-');
-        if (seenComboPairs.has(pairKey)) continue;
-        seenComboPairs.add(pairKey);
-        const sumPrice = (item.price || 0) + (partner.price || 0);
-        if (sumPrice <= 0) continue;
-        const discount = Math.round(sumPrice * 0.15);
-        const suggestedComboPrice = sumPrice - discount;
-        comboSuggestions.push({
-          name: `${item.name} + ${partner.name}`,
-          items: [
-            { id: item._id, name: item.name, price: item.price },
-            { id: partner.menuItemId, name: partner.name, price: partner.price },
-          ],
-          suggestedComboPrice,
-          savings: discount,
-        });
-        if (comboSuggestions.length >= 5) break;
-      }
-      if (comboSuggestions.length >= 5) break;
-    }
-
-    const result = {
-      mode,
-      orderCount,
-      categoryBalance: categoryBalanceArr,
-      categoryGaps,
-      pairingOpportunities: pairingOpportunities.slice(0, 15),
-      comboSuggestions,
-      priceGaps,
-      aiSummary: null,
-    };
-
-    // AI summary (Growth+ with mood/AI feature)
-    const apiKey = process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY;
-    if (apiKey && hasPlanFeature(restaurant, 'mood')) {
+    const restaurant = await Restaurant.findById(restaurantId).select('segment settings.upsell plan.tier plan.isActive').lean();
+    if (refresh) {
       const budget = await checkAndIncrementBudget(restaurantId, restaurant?.plan?.tier || 'growth');
-      if (budget.allowed) {
-        try {
-          const summaryPrompt = `Analyze this restaurant menu intelligence data and write a concise 2-3 sentence summary with actionable advice for the restaurant owner.
-Mode: ${mode} (${orderCount} orders in 30 days)
-Segment: ${segment || 'general'}
-Categories: ${categoryBalanceArr.map((c) => `${c.categoryType}(${c.count})`).join(', ')}
-Gaps: ${categoryGaps.map((g) => g.message).join('; ') || 'none'}
-Price range: ₹${prices[0] || 0}–₹${prices[prices.length - 1] || 0}
-Items with no pairings configured: ${pairingOpportunities.length}
-Combo opportunities: ${comboSuggestions.length}`;
-
-          const msg = await client.messages.create({
-            max_tokens: 256,
-            model: AI_MODELS.fast,
-            messages: [{ role: 'user', content: summaryPrompt }],
-          });
-          result.aiSummary = msg.content?.[0]?.type === 'text' ? msg.content[0].text.trim() : null;
-        } catch {
-          // AI summary is optional
-        }
-      }
+      if (!budget.allowed) return res.status(429).json({ error: 'Daily AI limit reached. Try again tomorrow.', code: 'BRAIN_BUDGET' });
     }
+    const { payload } = await getOrComputeReport(restaurantId, restaurant || {}, { refresh });
+    res.json(payload);
+  } catch (err) {
+    next(err);
+  }
+}
 
-    await setAICache(cacheKey, result, 86400);
-    res.json(result);
+export async function applyMenuPairing(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { triggerItemId, suggestItemId } = req.body || {};
+    if (!triggerItemId || !suggestItemId || String(triggerItemId) === String(suggestItemId)) {
+      return res.status(400).json({ error: 'triggerItemId and suggestItemId are required and must differ' });
+    }
+    const count = await MenuItem.countDocuments({ restaurantId, _id: { $in: [triggerItemId, suggestItemId] } });
+    if (count !== 2) return res.status(400).json({ error: 'Both items must belong to this restaurant' });
+    // Idempotent: only push if the pair isn't already configured.
+    const exists = await Restaurant.findOne({ _id: restaurantId, 'settings.upsell.customPairings': { $elemMatch: { triggerItemId, suggestItemId } } }).select('_id').lean();
+    if (!exists) {
+      await Restaurant.updateOne({ _id: restaurantId }, { $push: { 'settings.upsell.customPairings': { triggerItemId, suggestItemId } } });
+    }
+    // Intentionally does NOT invalidate the intelligence report: the report payload
+    // doesn't depend on customPairings, so recomputing (a fresh Sonnet call) would be pure waste.
+    res.json({ ok: true, pairing: { triggerItemId, suggestItemId } });
   } catch (err) {
     next(err);
   }

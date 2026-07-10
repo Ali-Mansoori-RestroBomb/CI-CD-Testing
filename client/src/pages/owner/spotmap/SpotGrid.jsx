@@ -10,7 +10,8 @@
 //   - Colour key strip: compact, readable
 //   - AC/Non-AC section dividers: only when BOTH groups are non-empty
 
-import { statusColor } from './useSpotMapData.js';
+import { useRef, useEffect } from 'react';
+import { statusColor, elapsedLabel, isOverdue } from './useSpotMapData.js';
 import { PlusIcon } from './spotIcons.jsx';
 
 const KEY_STATUSES = ['free', 'preparing', 'ready', 'pending_bill'];
@@ -70,18 +71,43 @@ function ZoneDivider({ label, isAc }) {
   );
 }
 
-/** Renders a grid of spot tiles */
-function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot }) {
+/**
+ * Renders a grid of spot tiles.
+ * When highlightTableNumber matches a tile's tableNumber the tile receives a
+ * blue ring + a brief pulse (motion-safe only) and is scrolled into view.
+ */
+function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, now = Date.now(), limitMin = 30, bufferMin = 5 }) {
+  // Ref points to the highlighted tile's button so we can scroll to it.
+  const highlightRef = useRef(null);
+
+  useEffect(() => {
+    if (highlightRef.current) {
+      highlightRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [highlightTableNumber]);
+
   return (
     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
       {tiles.map((t) => {
         const c = statusColor(t.status);
         const occupied = t.status && t.status !== 'free';
+        const startedAt = occupied && t.sessionStartedAt ? new Date(t.sessionStartedAt).getTime() : null;
+        const overdue = startedAt ? isOverdue(startedAt, now, t.prepMinutes, limitMin, bufferMin) : false;
+        const isHighlighted =
+          highlightTableNumber != null &&
+          String(t.tableNumber) === String(highlightTableNumber);
         return (
           <div key={t.tableId} className="relative">
             <button
+              ref={isHighlighted ? highlightRef : null}
               onClick={() => onTapSpot(t)}
-              className="w-full text-left rounded-xl bg-white border-2 p-3 min-h-[84px] cursor-pointer transition-opacity active:opacity-80"
+              className={`w-full text-left rounded-xl bg-white border-2 p-3 min-h-[84px] cursor-pointer transition-opacity active:opacity-80${
+                isHighlighted
+                  ? ' ring-2 ring-blue-500 ring-offset-2 motion-safe:animate-pulse'
+                  : overdue
+                    ? ' snake-border'
+                    : ''
+              }`}
               style={{
                 borderColor: '#e5e7eb',
                 borderTopWidth: 7,
@@ -107,6 +133,16 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot }) {
                 <div className="text-[11px] text-gray-400 truncate">{t.customerName}</div>
               )}
             </button>
+            {/* Elapsed timer — occupied spots. Red + blink once past the allowed time. */}
+            {occupied && startedAt && (
+              <span
+                className={`pointer-events-none absolute bottom-1 right-1 z-10 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none shadow-sm ${
+                  overdue ? 'bg-red-600 text-white' : 'bg-white/90 text-gray-500 border border-gray-200'
+                }`}
+              >
+                {elapsedLabel(startedAt, now)}
+              </span>
+            )}
             {/* Delete — only for free spots (occupied spots must be settled first) */}
             {!occupied && onDeleteSpot && (
               <button
@@ -129,14 +165,16 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot }) {
 
 /**
  * Props:
- *   tables        TableRow[]
- *   parkedCount   number
- *   onTapSpot     (table) => void
- *   onAddSpot     () => void
- *   onOpenParked  () => void
- *   onDeleteSpot  (table) => void  (optional)
+ *   tables               TableRow[]
+ *   parkedCount          number
+ *   onTapSpot            (table) => void
+ *   onAddSpot            () => void
+ *   onOpenParked         () => void
+ *   onDeleteSpot         (table) => void  (optional)
+ *   highlightTableNumber string|number|null — when set, the matching tile gets a
+ *                        blue ring + pulse and is scrolled into view
  */
-export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false }) {
+export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5 }) {
   const acTables = tables.filter((t) => t.isAc === true);
   const nonAcTables = tables.filter((t) => t.isAc !== true);
   const showSections = acTables.length > 0 && nonAcTables.length > 0;
@@ -165,13 +203,13 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
           <>
             <ZoneDivider label="AC" isAc={true} />
             <div className="mb-3">
-              <SpotTileGrid tiles={acTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} />
+              <SpotTileGrid tiles={acTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} />
             </div>
             <ZoneDivider label="Non-AC" isAc={false} />
-            <SpotTileGrid tiles={nonAcTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} />
+            <SpotTileGrid tiles={nonAcTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} />
           </>
         ) : (
-          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} />
+          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} />
         )}
       </div>
 

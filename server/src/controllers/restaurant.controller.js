@@ -8,6 +8,7 @@ import { hasPlanFeature } from '../config/plans.js';
 import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } from '../services/push.service.js';
 import { encryptSecret } from '../services/payment.service.js';
 import { validateTreeNodes } from '../utils/validateTreeNodes.js';
+import { applyAutoAvailability, clearStockDisables } from '../services/stockMutator.service.js';
 import { buildEscPosOrderReceipt, queuePrintJob } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
 
@@ -199,6 +200,25 @@ export async function patchMe(req, res, next) {
         if (['kds', 'kot_only'].includes(incoming.kitchen.mode)) validKitchen.mode = incoming.kitchen.mode;
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
       }
+      if (incoming.inventory && typeof incoming.inventory === 'object') {
+        const validInv = {};
+        if (typeof incoming.inventory.autoDisableOnZeroStock === 'boolean') {
+          validInv.autoDisableOnZeroStock = incoming.inventory.autoDisableOnZeroStock;
+        }
+        incoming.inventory = { ...(current?.settings?.inventory || {}), ...validInv };
+      }
+      if (incoming.cashRegister && typeof incoming.cashRegister === 'object') {
+        const validCr = {};
+        if (typeof incoming.cashRegister.remindersEnabled === 'boolean') {
+          validCr.remindersEnabled = incoming.cashRegister.remindersEnabled;
+        }
+        incoming.cashRegister = { ...(current?.settings?.cashRegister || {}), ...validCr };
+      }
+      if (incoming.gstRatePercent !== undefined) {
+        const n = Number(incoming.gstRatePercent);
+        // 0 (or blank) turns GST off; clamp to a sane 0–28% range.
+        incoming.gstRatePercent = Number.isFinite(n) && n > 0 ? Math.min(28, n) : 0;
+      }
       updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;
@@ -255,6 +275,12 @@ export async function patchMe(req, res, next) {
         updates.paymentConfig = { ...(current?.paymentConfig || {}), ...incomingPaymentConfig };
       }
     }
+    // Detect an auto-disable-on-zero-stock toggle so we can apply/clear it after saving.
+    const prevAutoStock = current?.settings?.inventory?.autoDisableOnZeroStock === true;
+    const nextAutoStock = updates.settings
+      ? updates.settings?.inventory?.autoDisableOnZeroStock === true
+      : prevAutoStock;
+
     const restaurant = await Restaurant.findByIdAndUpdate(
       restaurantId,
       { $set: updates },
@@ -263,6 +289,16 @@ export async function patchMe(req, res, next) {
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
+
+    // Toggled ON  → apply current stock levels (disable anything already at zero).
+    // Toggled OFF → clear stock-driven disables so no dish is left stuck unavailable.
+    if (nextAutoStock !== prevAutoStock) {
+      const run = nextAutoStock ? applyAutoAvailability : clearStockDisables;
+      run(restaurantId).catch((e) =>
+        console.error('[updateSettings] auto-availability transition failed:', e.message)
+      );
+    }
+
     res.json(restaurant);
   } catch (err) {
     next(err);
@@ -811,5 +847,24 @@ export async function revokePrintAgent(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+/** PATCH /api/v1/restaurants/me/settings/assistant — auth: requireOwner.
+ *  Body: { name?, gender? } — sets the Sling AI assistant persona (name/gender). */
+export async function updateAssistantSettings(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { name, gender } = req.body || {};
+    const set = {};
+    if (name !== undefined) set['settings.assistant.name'] = String(name).trim().slice(0, 40) || 'Sling';
+    if (gender !== undefined) {
+      if (!['male', 'female'].includes(gender)) return res.status(400).json({ error: "gender must be 'male' or 'female'" });
+      set['settings.assistant.gender'] = gender;
+    }
+    if (!Object.keys(set).length) return res.status(400).json({ error: 'name or gender required' });
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: set });
+    const doc = await Restaurant.findById(restaurantId).select('settings.assistant').lean();
+    res.json({ assistant: doc?.settings?.assistant });
+  } catch (err) { next(err); }
 }
 

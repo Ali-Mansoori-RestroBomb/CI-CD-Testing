@@ -53,7 +53,14 @@ async def generate_nudge(
     since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=14)
 
     popular_pipeline = [
-        {"$match": {"restaurantId": rid, "createdAt": {"$gte": since}, "status": {"$in": ["served", "delivered"]}}},
+        {
+            "$match": {
+                "restaurantId": rid,
+                "createdAt": {"$gte": since},
+                "status": {"$in": ["served", "delivered"]},
+                "internal.isInternal": {"$ne": True},
+            }
+        },
         {"$unwind": "$items"},
         {"$group": {"_id": "$items.name", "qty": {"$sum": "$items.quantity"}, "price": {"$first": "$items.price"}}},
         {"$sort": {"qty": -1}},
@@ -110,7 +117,11 @@ async def generate_reorder(restaurant_id: str, customer_phone_hash: str) -> dict
     orders_col = db["orders"]
 
     # Find customer's past orders — try phone hash first, fall back to raw phone
-    query = {"restaurantId": rid, "status": {"$in": ["served", "delivered"]}}
+    query = {
+        "restaurantId": rid,
+        "status": {"$in": ["served", "delivered"]},
+        "internal.isInternal": {"$ne": True},
+    }
     if len(customer_phone_hash) > 20:
         query["customerPhoneHash"] = customer_phone_hash
     else:

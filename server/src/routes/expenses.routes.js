@@ -1,6 +1,6 @@
 import express from 'express';
 import multer from 'multer';
-import { requireBilling, requireOwnerOrManager, requireRestaurantOwner } from '../middleware/auth.middleware.js';
+import { requireExpenseAccess, requireOwnerOrManager, requireRestaurantOwner } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import {
   createExpense, getExpense, listExpenses, voidExpense, expensesSummary,
@@ -14,14 +14,14 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 router.use(validateObjectId('restaurantId'));
 
 // Categories
-router.get('/:restaurantId/expenses/categories', requireBilling, listCategories);
+router.get('/:restaurantId/expenses/categories', requireExpenseAccess, listCategories);
 router.post('/:restaurantId/expenses/categories', requireOwnerOrManager, createCategory);
 router.post('/:restaurantId/expenses/categories/:id/archive', requireOwnerOrManager, validateObjectId('id'), archiveCategory);
 
 // Receipt upload
 router.post(
   '/:restaurantId/expenses/receipt',
-  requireBilling,
+  requireExpenseAccess,
   (req, res, next) => upload.single('file')(req, res, (err) => {
     if (!err) return next();
     if (err instanceof multer.MulterError) {
@@ -34,7 +34,7 @@ router.post(
 );
 
 // Summary (before :id so 'summary' is not captured as an id)
-router.get('/:restaurantId/expenses/summary', requireBilling, expensesSummary);
+router.get('/:restaurantId/expenses/summary', requireExpenseAccess, expensesSummary);
 
 // Approvals (owner only) — must appear before /:id routes
 router.get('/:restaurantId/expenses/pending', requireRestaurantOwner, listPending);
@@ -44,9 +44,9 @@ router.post('/:restaurantId/expenses/:id/approve', requireRestaurantOwner, valid
 router.post('/:restaurantId/expenses/:id/reject', requireRestaurantOwner, validateObjectId('id'), rejectExpense);
 
 // Ledger
-router.post('/:restaurantId/expenses', requireBilling, createExpense);
-router.get('/:restaurantId/expenses', requireBilling, listExpenses);
-router.get('/:restaurantId/expenses/:id', requireBilling, validateObjectId('id'), getExpense);
+router.post('/:restaurantId/expenses', requireExpenseAccess, createExpense);
+router.get('/:restaurantId/expenses', requireExpenseAccess, listExpenses);
+router.get('/:restaurantId/expenses/:id', requireExpenseAccess, validateObjectId('id'), getExpense);
 router.post('/:restaurantId/expenses/:id/void', requireOwnerOrManager, validateObjectId('id'), voidExpense);
 
 export default router;

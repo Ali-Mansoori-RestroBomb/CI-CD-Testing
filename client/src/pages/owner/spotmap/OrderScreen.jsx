@@ -29,7 +29,10 @@ import {
 } from './spotIcons.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
+import BogusPunchSheet from './BogusPunchSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
+import { isValidPhone, isValidCustomerName } from '../../../utils/phone.js';
+import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
@@ -157,11 +160,24 @@ export default function OrderScreen({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [isTakeaway, setIsTakeaway] = useState(fastOrderMode === 'takeaway');
+  const [isDelivery, setIsDelivery] = useState(false);
+  const [delivery, setDelivery] = useState({ address: '', landmark: '', pinCode: '', phone: '' });
+  const [deliveryFee, setDeliveryFee] = useState('');
+  const [deliveryEta, setDeliveryEta] = useState(null);
+  const [deliveryNote, setDeliveryNote] = useState('');
+  const [checkingDelivery, setCheckingDelivery] = useState(false);
+  const [showDeliveryModal, setShowDeliveryModal] = useState(false);
   const [placing, setPlacing] = useState(false);
+  const [editingNoteLine, setEditingNoteLine] = useState(null); // cart lineKey whose note input is open
+  // Synchronous in-flight guard. `placing` state can lag a render behind — offline,
+  // a request resolves before React commits, so rapid re-entry reads a stale
+  // `placing=false` and double-submits. The ref flips immediately, closing that race.
+  const placingRef = useRef(false);
   // Counter-only: skip KOT on this punch
   const [skipKot, setSkipKot] = useState(false);
   // Counter-only: Pay & punch settle sheet
   const [showSettleSheet, setShowSettleSheet] = useState(false);
+  const [bogusOpen, setBogusOpen] = useState(false);
   // E9: controls narrow-viewport slide-up cart sheet
   const [showCartSheet, setShowCartSheet] = useState(false);
   // Offers: the selected offer _id (sent in punch payload as offerId)
@@ -187,6 +203,7 @@ export default function OrderScreen({
 
   /* ── derived ───────────────────────────────────────────── */
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
+  const deliveryAvailable = (restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen') && hasPlanFeature(restaurant, 'delivery');
 
   /** True when the restaurant plan includes the upsell feature. */
   const upsellEnabled = hasPlanFeature(restaurant, 'upsell');
@@ -284,19 +301,14 @@ export default function OrderScreen({
   );
 
   const shown = useMemo(() => {
+    // Out-of-stock items stay visible (rendered disabled), not hidden.
     // Search overrides category
     if (q.trim()) {
-      return (menu || []).filter(
-        (m) =>
-          m.isAvailable !== false &&
-          m.name.toLowerCase().includes(q.trim().toLowerCase())
-      );
+      return (menu || []).filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()));
     }
-    let list;
-    if (cat === 'favorites') list = favorites || [];
-    else if (cat === 'all') list = menu || [];
-    else list = (menu || []).filter((m) => m.category === cat);
-    return list.filter((m) => m.isAvailable !== false);
+    if (cat === 'favorites') return favorites || [];
+    if (cat === 'all') return menu || [];
+    return (menu || []).filter((m) => m.category === cat);
   }, [cat, q, menu, favorites]);
 
   /* ── keyboard fast-keys (E4) ──────────────────────────── */
@@ -305,6 +317,10 @@ export default function OrderScreen({
     if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return;
 
     function handleKey(e) {
+      // Ignore OS key auto-repeat (held key). Without this, holding Enter/1–9 fires
+      // add()/punch() every ~200ms — offline that races setCart([]) and floods the
+      // session with duplicate 1-item orders (see Spot-69 incident).
+      if (e.repeat) return;
       // Ignore when an editable element is focused
       const tag = document.activeElement?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -468,6 +484,12 @@ export default function OrderScreen({
       )
     );
 
+  /** Stable key for a cart line (picker lines have lineId, quick-add lines key off menuItemId). */
+  const lineKey = (c) => c.lineId ?? c.menuItemId;
+  /** Set/clear the per-item kitchen note (instructions) on a cart line. */
+  const setLineNote = (c, text) =>
+    setCart((cart) => cart.map((x) => (lineKey(x) === lineKey(c) ? { ...x, instructions: text } : x)));
+
   /**
    * isZoneMenuItem — true when the item's variants are AC/non-AC zone-based.
    * Handles both items with an explicit `variantType: 'zone'` and legacy items
@@ -505,6 +527,7 @@ export default function OrderScreen({
    * Combo offer items are added via the direct `add()` call (not through here).
    */
   const handleItemTap = (item) => {
+    if (item?.isAvailable === false) return; // out of stock — visible but not orderable
     const m = fullItem(item);
     if (needsPicker(m)) {
       setPickerItem(m);
@@ -557,7 +580,7 @@ export default function OrderScreen({
   // Net total shown in the cart footer = gross minus the selected offer's discount.
   // (The gross `total` is still passed to SettleSheet, which re-applies the offer itself.)
   const offerDiscount = selectedOfferRow?.discountPreview || 0;
-  const netTotal = Math.max(0, total - offerDiscount);
+  const netTotal = Math.max(0, total - offerDiscount) + (isDelivery ? (Number(deliveryFee) || 0) : 0);
 
   function addPresetCharge(p) {
     const amount =
@@ -587,8 +610,25 @@ export default function OrderScreen({
    *   paymentFields : { paymentMethod } | { paymentSplits } | {}  (pay later → empty)
    *   manualDiscount: discount preset | null
    */
-  async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null } = {}) {
-    if (placing || cart.length === 0) return;
+  async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null, internal = null } = {}) {
+    if (placingRef.current || placing || cart.length === 0) return;
+    // Validate captured contact when present (format must be a real mobile / name).
+    // Bogus/internal punches never capture a customer — skip the gate entirely.
+    if (captureCustomer && !internal) {
+      if (customerPhone.trim() && !isValidPhone(customerPhone)) {
+        alert('Enter a valid 10-digit mobile number, or clear the phone field.');
+        return;
+      }
+      if (customerName.trim() && !isValidCustomerName(customerName)) {
+        alert('Enter a valid customer name, or clear the name field.');
+        return;
+      }
+    }
+    if (isDelivery && !internal) {
+      if (!delivery.address.trim() || !/^\d{6}$/.test(delivery.pinCode.trim())) { setShowDeliveryModal(true); return; }
+      if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { setShowDeliveryModal(true); return; }
+    }
+    placingRef.current = true;
     setPlacing(true);
     try {
       const payload = {
@@ -598,6 +638,7 @@ export default function OrderScreen({
           // Server contract: send variant price ONLY (not modifier-inclusive).
           // Server re-resolves selectedModifiers and adds modifier total itself.
           price: c.price,
+          ...(c.instructions?.trim() ? { instructions: c.instructions.trim().slice(0, 140) } : {}),
           ...(c.variantKey ? { variantKey: c.variantKey, variantLabel: c.variantLabel } : {}),
           // Strip display-only fields (label, priceAdjust) — server resolves them
           ...(c.selectedModifiers?.length
@@ -613,7 +654,22 @@ export default function OrderScreen({
       // A Takeaway order is never tied to a spot — even if a spot was tapped, the
       // "Takeaway" toggle routes it to counter/takeaway (else it saves as dine-in
       // and shows under Dine-in in the Orders page).
-      if (target.tableId && !isTakeaway) {
+      if (isDelivery && !internal) {
+        // Delivery: standalone order (never tied to a spot), carries the delivery block.
+        payload.orderType = 'delivery';
+        payload.delivery = {
+          address: delivery.address.trim(),
+          landmark: delivery.landmark.trim() || undefined,
+          pinCode: delivery.pinCode.trim(),
+          phone: delivery.phone.trim() || undefined,
+        };
+        const fee = Number(deliveryFee);
+        if (Number.isFinite(fee) && fee >= 0) payload.deliveryCharge = fee;
+        if (skipKot) payload.skipKot = true;
+        if (paymentFields.paymentMethod) payload.paymentMethod = paymentFields.paymentMethod;
+        if (paymentFields.paymentSplits) payload.paymentSplits = paymentFields.paymentSplits;
+        if (manualDiscount) payload.manualDiscount = manualDiscount;
+      } else if (target.tableId && !isTakeaway) {
         payload.tableId = target.tableId;
       } else {
         payload.orderType = 'counter';
@@ -632,12 +688,16 @@ export default function OrderScreen({
       // OrderScreen-level chip selection since SettleSheet enforces mutual exclusivity).
       const effectiveOfferId = overrideOfferId || selectedOfferId;
       if (effectiveOfferId) payload.offerId = effectiveOfferId;
-      if (captureCustomer && customerName.trim())
+      // Bogus/internal punches carry no customer (staff meal / comp — not a customer visit).
+      if (captureCustomer && !internal && customerName.trim())
         payload.customerName = customerName.trim();
-      if (captureCustomer && customerPhone.trim())
+      if (captureCustomer && !internal && customerPhone.trim())
         payload.customerPhone = customerPhone.trim();
       if (charges.length)
         payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
+      // Bogus punch — internal (₹0, non-sale) order. Server forces total: 0 and
+      // ignores payment fields when internal.isInternal is true.
+      if (internal) payload.internal = internal;
 
       const { data } = await axios.post(
         `/restaurants/${restaurantId}/orders/manual`,
@@ -649,10 +709,15 @@ export default function OrderScreen({
       setCustomerPhone('');
       setSelectedOfferId(null);
       setShowSettleSheet(false);
+      setIsDelivery(false);
+      setDelivery({ address: '', landmark: '', pinCode: '', phone: '' });
+      setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
+      setShowDeliveryModal(false);
       onPunched?.(data);
     } catch (e) {
       alert(e?.response?.data?.error || 'Failed to punch order');
     } finally {
+      placingRef.current = false;
       setPlacing(false);
     }
   }
@@ -677,6 +742,23 @@ export default function OrderScreen({
     onHold?.(cart);
   }
 
+  async function checkDeliveryFee() {
+    const pin = delivery.pinCode.trim();
+    if (!/^\d{6}$/.test(pin)) return;
+    setCheckingDelivery(true);
+    setDeliveryNote('');
+    try {
+      const { data } = await axios.post(`/public/restaurants/${restaurantId}/check-delivery`, { pinCode: pin });
+      setDeliveryFee(String(data.totalDeliveryFee ?? 0));
+      setDeliveryEta(data.estimatedMinutes ?? null);
+      if (data.deliverable === false) setDeliveryNote(data.message || 'Outside delivery area — set a manual fee.');
+    } catch {
+      setDeliveryNote('Could not fetch fee — enter a manual delivery fee.');
+    } finally {
+      setCheckingDelivery(false);
+    }
+  }
+
   // Sync the ref every render so the stable keydown handler always reads the
   // latest closures. add()/punch() close over fresh cart/customerName/etc. on
   // every render; by writing them here (after definition) the effect registered
@@ -685,7 +767,119 @@ export default function OrderScreen({
   handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q };
 
   /* ── render ────────────────────────────────────────────── */
-  const showToggle = fastOrderMode === 'both';
+  const showToggle = fastOrderMode === 'both' || deliveryAvailable;
+
+  const pillCls = (on) =>
+    `flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
+      on ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
+    }`;
+
+  // Shared 2/3-way mode segmented control (Dine-in · Takeaway · Delivery),
+  // rendered in both the desktop sidebar footer and the mobile cart sheet.
+  const modeToggle = (
+    <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
+      {(fastOrderMode === 'both' || fastOrderMode === 'dine_in') && (
+        <button onClick={() => { setIsDelivery(false); setIsTakeaway(false); }}
+          className={pillCls(!isDelivery && !isTakeaway)} aria-pressed={!isDelivery && !isTakeaway}>
+          Dine-in
+        </button>
+      )}
+      {(fastOrderMode === 'both' || fastOrderMode === 'takeaway') && (
+        <button onClick={() => { setIsDelivery(false); setIsTakeaway(true); }}
+          className={pillCls(!isDelivery && isTakeaway)} aria-pressed={!isDelivery && isTakeaway}>
+          Takeaway
+        </button>
+      )}
+      {deliveryAvailable && (
+        <button onClick={() => { setIsTakeaway(false); setIsDelivery(true); setShowDeliveryModal(true); }}
+          className={pillCls(isDelivery)} aria-pressed={isDelivery}>
+          Delivery
+        </button>
+      )}
+    </div>
+  );
+
+  const closeDeliveryModal = () => { setShowDeliveryModal(false); if (!delivery.address.trim()) setIsDelivery(false); };
+  const saveDeliveryModal = () => {
+    if (!delivery.address.trim()) { alert('Enter a delivery address'); return; }
+    if (!/^\d{6}$/.test(delivery.pinCode.trim())) { alert('Enter a valid 6-digit pincode'); return; }
+    if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { alert('Enter a valid 10-digit phone'); return; }
+    setShowDeliveryModal(false);
+  };
+
+  // Compact one-line summary shown in the order panel; tap to open the modal.
+  const deliverySummary = (
+    <button type="button" onClick={() => setShowDeliveryModal(true)}
+      className="w-full text-left mb-2 rounded-xl border border-blue-200 bg-blue-50/60 px-3 py-2 hover:bg-blue-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-black uppercase tracking-wider text-blue-700">Delivery</span>
+        <span className="text-[11px] font-bold text-blue-600">Edit</span>
+      </div>
+      {delivery.address.trim() ? (
+        <div className="text-[13px] font-semibold text-slate-800 truncate">{delivery.address}{delivery.pinCode ? ` · ${delivery.pinCode}` : ''}</div>
+      ) : (
+        <div className="text-[13px] font-semibold text-amber-600">Tap to add delivery address</div>
+      )}
+      <div className="text-[12px] text-slate-500 tabular-nums">Fee ₹{Number(deliveryFee) || 0}{deliveryEta != null ? ` · ~${deliveryEta} min` : ''}</div>
+    </button>
+  );
+
+  // Delivery-details form fields (address/landmark/pincode/phone + advisory, overridable fee),
+  // shown inside the modal.
+  const deliveryForm = (
+    <div className="space-y-2">
+      <input type="text" placeholder="Delivery address" value={delivery.address}
+        onChange={(e) => setDelivery((d) => ({ ...d, address: e.target.value }))}
+        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+      <input type="text" placeholder="Landmark (optional)" value={delivery.landmark}
+        onChange={(e) => setDelivery((d) => ({ ...d, landmark: e.target.value }))}
+        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+      <div className="flex gap-2">
+        <input type="tel" inputMode="numeric" placeholder="Pincode" value={delivery.pinCode}
+          onChange={(e) => setDelivery((d) => ({ ...d, pinCode: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+          onBlur={checkDeliveryFee}
+          className="w-28 rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+        <input type="tel" inputMode="tel" placeholder="Phone" value={delivery.phone}
+          onChange={(e) => setDelivery((d) => ({ ...d, phone: e.target.value }))}
+          className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-[13px] font-medium text-slate-600">Delivery fee ₹</span>
+        <input type="number" min="0" placeholder="0" value={deliveryFee}
+          onChange={(e) => setDeliveryFee(e.target.value)}
+          className="w-24 rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+        {checkingDelivery && <span className="text-xs text-slate-400">checking…</span>}
+        {deliveryEta != null && <span className="text-xs text-slate-500">~{deliveryEta} min</span>}
+      </div>
+      {deliveryNote && <p className="text-xs text-amber-600">{deliveryNote}</p>}
+    </div>
+  );
+
+  // Centered modal for capturing delivery details — keeps the order panel clean.
+  const deliveryModal = showDeliveryModal ? (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={closeDeliveryModal}>
+      <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-[16px] font-black text-slate-900">Delivery details</h3>
+          <button type="button" onClick={closeDeliveryModal} aria-label="Close"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 transition-colors">
+            <XIcon className="w-4 h-4" />
+          </button>
+        </div>
+        {deliveryForm}
+        <div className="mt-4 flex gap-2">
+          <button type="button" onClick={closeDeliveryModal}
+            className="flex-1 rounded-xl border border-slate-200 py-2.5 text-[14px] font-bold text-slate-700 hover:bg-slate-50 transition-colors">
+            Cancel
+          </button>
+          <button type="button" onClick={saveDeliveryModal}
+            className="flex-1 rounded-xl bg-blue-600 py-2.5 text-[14px] font-black text-white hover:bg-blue-700 transition-colors">
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
@@ -715,23 +909,14 @@ export default function OrderScreen({
         </div>
         {/* Compact customer inputs — md+ only, same state as mobile row below */}
         {captureCustomer && (
-          <div data-testid="header-customer-inputs" className="hidden md:flex items-center gap-2 shrink-0">
-            <input
-              className="h-9 w-32 border border-slate-200 rounded-lg px-2.5 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
-              placeholder="Name"
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              autoComplete="off"
-              aria-label="Customer name (header)"
-            />
-            <input
-              className="h-9 w-28 border border-slate-200 rounded-lg px-2.5 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
-              placeholder="Phone"
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              inputMode="tel"
-              autoComplete="off"
-              aria-label="Mobile number (header)"
+          <div data-testid="header-customer-inputs" className="hidden md:block shrink-0">
+            <CustomerAutocomplete
+              variant="header"
+              restaurantId={restaurantId}
+              customerName={customerName}
+              customerPhone={customerPhone}
+              setCustomerName={setCustomerName}
+              setCustomerPhone={setCustomerPhone}
             />
           </div>
         )}
@@ -740,22 +925,13 @@ export default function OrderScreen({
       {/* ── Customer capture row — narrow only (< md) ── */}
       {captureCustomer && (
         <div className="md:hidden flex gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0">
-          <input
-            className="flex-1 h-11 border border-slate-200 rounded-lg px-3 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
-            placeholder="Customer name"
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-            autoComplete="off"
-            aria-label="Customer name"
-          />
-          <input
-            className="flex-1 h-11 border border-slate-200 rounded-lg px-3 text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-blue-400"
-            placeholder="Mobile number"
-            value={customerPhone}
-            onChange={(e) => setCustomerPhone(e.target.value)}
-            inputMode="tel"
-            autoComplete="off"
-            aria-label="Mobile number"
+          <CustomerAutocomplete
+            variant="row"
+            restaurantId={restaurantId}
+            customerName={customerName}
+            customerPhone={customerPhone}
+            setCustomerName={setCustomerName}
+            setCustomerPhone={setCustomerPhone}
           />
         </div>
       )}
@@ -958,6 +1134,11 @@ export default function OrderScreen({
                     const comboItems = isCombo && Array.isArray(offerDef?.comboItems)
                       ? offerDef.comboItems
                       : [];
+                    // Which combo items actually resolve to a live menu item. An offer that
+                    // points at deleted/renamed items must NOT silently apply with nothing.
+                    const resolveItem = (ci) => (menu || []).find((mi) => String(mi._id) === String(ci.itemId));
+                    const missingCount = comboItems.filter((ci) => !resolveItem(ci)).length;
+                    const allMissing = isCombo && comboItems.length > 0 && missingCount === comboItems.length;
 
                     // Saving to display: use discountPreview when eligible (cart already has items),
                     // else compute from menu prices vs comboPrice (always visible on the card).
@@ -996,17 +1177,16 @@ export default function OrderScreen({
                         {isCombo && comboItems.length > 0 && (
                           <div className="px-4 py-2 flex flex-wrap gap-1.5 border-b border-slate-100">
                             {comboItems.map((ci, idx) => {
-                              const m = (menu || []).find(
-                                (mi) => String(mi._id) === String(ci.itemId)
-                              );
+                              const m = resolveItem(ci);
                               const chipLabel = m?.name || ci.name || `Item ${idx + 1}`;
                               return (
                                 <span
                                   key={idx}
-                                  className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 text-[11px] font-bold rounded-full px-2.5 py-1 leading-none"
+                                  className={`inline-flex items-center gap-1 text-[11px] font-bold rounded-full px-2.5 py-1 leading-none ${m ? 'bg-slate-100 text-slate-700' : 'bg-red-50 text-red-600 line-through'}`}
+                                  title={m ? undefined : 'This item is no longer on the menu'}
                                 >
                                   {ci.qty > 1 && (
-                                    <span className="text-slate-500 font-black">
+                                    <span className={m ? 'text-slate-500 font-black' : 'text-red-400 font-black'}>
                                       {ci.qty}×
                                     </span>
                                   )}
@@ -1036,29 +1216,37 @@ export default function OrderScreen({
                           </div>
                           <button
                             aria-label={`Add ${row.label}`}
+                            disabled={allMissing}
                             onClick={() => {
                               if (isCombo) {
-                                // Reuse the existing combo-apply path: add each item × qty, then select
+                                let added = 0;
                                 comboItems.forEach((ci) => {
-                                  const item = (menu || []).find(
-                                    (m) => String(m._id) === String(ci.itemId)
-                                  );
+                                  const item = resolveItem(ci);
                                   if (item) {
                                     const qty = ci.qty || 1;
                                     for (let i = 0; i < qty; i++) add(item);
+                                    added += 1;
                                   }
                                 });
+                                // All items gone → don't apply a discount to an empty cart.
+                                if (added === 0) {
+                                  alert("This offer's items are no longer on the menu. Please fix the offer in Offers settings before using it.");
+                                  return;
+                                }
+                                if (added < comboItems.length) {
+                                  alert(`Heads up: ${comboItems.length - added} item(s) in this offer are no longer on the menu and were skipped — please fix the offer.`);
+                                }
                               }
                               // Select the offer (offer hint appears in the cart)
                               setSelectedOfferId(row.offerId);
                               // Return to the item grid so the user sees the cart updating
                               setView('items');
                             }}
-                            className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white text-[13px] font-black rounded-xl px-4 py-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60"
+                            className={`flex items-center gap-1.5 text-white text-[13px] font-black rounded-xl px-4 py-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60 ${allMissing ? 'bg-slate-300 cursor-not-allowed' : 'bg-orange-500 hover:bg-orange-600 active:bg-orange-700'}`}
                             style={{ minHeight: 40 }}
                           >
                             <PlusIcon className="w-3.5 h-3.5" />
-                            {isCombo ? 'Add' : 'Select'}
+                            {allMissing ? 'Unavailable' : isCombo ? 'Add' : 'Select'}
                           </button>
                         </div>
                       </div>
@@ -1081,18 +1269,28 @@ export default function OrderScreen({
                 const base = baseDisplayPrice(m);
                 const effective = effectivePrice(m);
                 const hasOffer = effective < base;
+                const soldOut = m.isAvailable === false;
                 return (
                   <button
                     key={m._id}
                     onClick={() => handleItemTap(m)}
-                    className={`relative text-left bg-white rounded-xl overflow-hidden transition-all cursor-pointer active:scale-[0.98] motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
-                      qty
-                        ? 'border-2 border-blue-600 shadow-md'
-                        : 'border border-slate-200 hover:border-slate-300 hover:shadow-sm'
+                    disabled={soldOut}
+                    aria-disabled={soldOut}
+                    className={`relative text-left bg-white rounded-xl overflow-hidden transition-all motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                      soldOut
+                        ? 'cursor-not-allowed opacity-60 border border-slate-200'
+                        : `cursor-pointer active:scale-[0.98] ${qty
+                            ? 'border-2 border-blue-600 shadow-md'
+                            : 'border border-slate-200 hover:border-slate-300 hover:shadow-sm'}`
                     }`}
                     style={{ borderTopColor: colour, borderTopWidth: 4 }}
-                    aria-label={`${m.name} — ${rupee(effective)}`}
+                    aria-label={soldOut ? `${m.name} — out of stock` : `${m.name} — ${rupee(effective)}`}
                   >
+                    {soldOut && (
+                      <span className="absolute inset-x-0 top-1/2 z-20 -translate-y-1/2 mx-auto w-max rounded bg-gray-900/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                        Out of stock
+                      </span>
+                    )}
                     {/* Fast-key keycap (E4 wires the handler; render-only here) */}
                     {idx < 9 && (
                       <span
@@ -1202,6 +1400,7 @@ export default function OrderScreen({
 
           {/* Cart lines */}
           <div className="flex-1 overflow-y-auto px-3.5 py-2">
+            {isDelivery && deliverySummary}
             {cart.length === 0 && (
               <div className="text-sm text-slate-400 pt-2">Tap items to add…</div>
             )}
@@ -1221,6 +1420,37 @@ export default function OrderScreen({
                     </div>
                   )}
                   <div className="text-[12px] tabular-nums text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
+                  {/* Per-item note (kitchen instructions) */}
+                  {editingNoteLine === lineKey(c) ? (
+                    <input
+                      autoFocus
+                      type="text"
+                      value={c.instructions || ''}
+                      onChange={(e) => setLineNote(c, e.target.value)}
+                      onBlur={() => setEditingNoteLine(null)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); setEditingNoteLine(null); } }}
+                      placeholder="Note e.g. no onion, less spicy"
+                      maxLength={140}
+                      className="mt-1 w-full text-[12px] px-2 py-1 rounded-md border border-slate-200 bg-white focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    />
+                  ) : c.instructions ? (
+                    <button
+                      type="button"
+                      onClick={() => setEditingNoteLine(lineKey(c))}
+                      className="mt-0.5 max-w-full truncate text-left text-[11px] italic text-amber-700 hover:text-amber-800"
+                      title="Edit note"
+                    >
+                      Note: {c.instructions}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setEditingNoteLine(lineKey(c))}
+                      className="mt-0.5 text-[11px] font-semibold text-blue-600 hover:text-blue-700"
+                    >
+                      + Note
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -1349,7 +1579,7 @@ export default function OrderScreen({
           )}
 
           {/* ── Counter upsell strip — just above Dine-in/Takeaway + total ── */}
-          {upsellSuggestions.length > 0 && (
+          {!isDelivery && upsellSuggestions.length > 0 && (
             <div
               data-testid="upsell-strip-desktop"
               className="mx-3.5 mb-2 rounded-xl border border-amber-200 bg-amber-50 overflow-hidden"
@@ -1415,29 +1645,8 @@ export default function OrderScreen({
 
           {/* Footer: toggle + total + action buttons */}
           <div className="px-3.5 pb-3 pt-2 border-t border-slate-100 shrink-0 mt-2">
-            {/* Dine-in / Takeaway toggle */}
-            {showToggle && (
-              <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
-                <button
-                  onClick={() => setIsTakeaway(false)}
-                  className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
-                    !isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
-                  }`}
-                  aria-pressed={!isTakeaway}
-                >
-                  Dine-in
-                </button>
-                <button
-                  onClick={() => setIsTakeaway(true)}
-                  className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
-                    isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
-                  }`}
-                  aria-pressed={isTakeaway}
-                >
-                  Takeaway
-                </button>
-              </div>
-            )}
+            {/* Dine-in / Takeaway / Delivery toggle (delivery form lives in the scroll area above) */}
+            {showToggle && modeToggle}
 
             {/* Total */}
             <div className="flex justify-between items-baseline mb-2.5">
@@ -1498,27 +1707,49 @@ export default function OrderScreen({
                     Punch (pay later)
                   </button>
                 </div>
+                {cart.length > 0 && (
+                  <button
+                    onClick={() => setBogusOpen(true)}
+                    className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                    style={{ minHeight: 44 }}
+                    aria-label="Bogus punch — internal, not a sale"
+                  >
+                    Bogus punch
+                  </button>
+                )}
               </>
             ) : (
               /* ── Dine-in footer: Hold + Punch (unchanged) ── */
-              <div className="flex gap-2">
-                <button
-                  onClick={hold}
-                  className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
-                  aria-label="Hold order"
-                >
-                  Hold
-                </button>
-                <button
-                  onClick={punch}
-                  disabled={placing || cart.length === 0}
-                  className="flex-1 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                  aria-label="Punch order"
-                >
-                  <CheckIcon className="w-4 h-4" />
-                  {placing ? 'Punching…' : 'Punch'}
-                </button>
-              </div>
+              <>
+                <div className="flex gap-2">
+                  <button
+                    onClick={hold}
+                    className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors"
+                    aria-label="Hold order"
+                  >
+                    Hold
+                  </button>
+                  <button
+                    onClick={punch}
+                    disabled={placing || cart.length === 0}
+                    className="flex-1 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                    aria-label="Punch order"
+                  >
+                    <CheckIcon className="w-4 h-4" />
+                    {placing ? 'Punching…' : 'Punch'}
+                  </button>
+                </div>
+                {cart.length > 0 && (
+                  <button
+                    onClick={() => setBogusOpen(true)}
+                    className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                    style={{ minHeight: 44 }}
+                    aria-label="Bogus punch — internal, not a sale"
+                  >
+                    Bogus punch
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -1574,6 +1805,7 @@ export default function OrderScreen({
 
             {/* Cart lines */}
             <div className="flex-1 overflow-y-auto px-3.5 py-2">
+              {isDelivery && deliverySummary}
               {cart.length === 0 && (
                 <div className="text-sm text-slate-400 pt-2">Tap items to add…</div>
               )}
@@ -1636,7 +1868,7 @@ export default function OrderScreen({
             )}
 
             {/* ── Counter upsell strip (mobile sheet) — same strip, above footer ── */}
-            {upsellSuggestions.length > 0 && (
+            {!isDelivery && upsellSuggestions.length > 0 && (
               <div
                 data-testid="upsell-strip-mobile"
                 className="mx-3.5 mb-2 rounded-xl border border-amber-200 bg-amber-50 overflow-hidden"
@@ -1691,30 +1923,9 @@ export default function OrderScreen({
               </div>
             )}
 
-            {/* Sheet footer: total + Dine-in/Takeaway + action buttons */}
+            {/* Sheet footer: total + Dine-in/Takeaway/Delivery + action buttons */}
             <div className="px-3.5 pb-5 pt-2 border-t border-slate-100 shrink-0">
-              {showToggle && (
-                <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
-                  <button
-                    onClick={() => setIsTakeaway(false)}
-                    className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
-                      !isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
-                    }`}
-                    aria-pressed={!isTakeaway}
-                  >
-                    Dine-in
-                  </button>
-                  <button
-                    onClick={() => setIsTakeaway(true)}
-                    className={`flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
-                      isTakeaway ? 'bg-slate-900 text-white shadow-sm' : 'bg-transparent text-slate-500'
-                    }`}
-                    aria-pressed={isTakeaway}
-                  >
-                    Takeaway
-                  </button>
-                </div>
-              )}
+              {showToggle && modeToggle}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
                 <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
@@ -1768,27 +1979,49 @@ export default function OrderScreen({
                       Punch (pay later)
                     </button>
                   </div>
+                  {cart.length > 0 && (
+                    <button
+                      onClick={() => { setShowCartSheet(false); setBogusOpen(true); }}
+                      className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                      style={{ minHeight: 44 }}
+                      aria-label="Bogus punch — internal, not a sale"
+                    >
+                      Bogus punch
+                    </button>
+                  )}
                 </>
               ) : (
                 /* ── Dine-in footer (sheet) ── */
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => { hold(); setShowCartSheet(false); }}
-                    className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                    aria-label="Hold order"
-                  >
-                    Hold
-                  </button>
-                  <button
-                    onClick={() => { punch(); setShowCartSheet(false); }}
-                    disabled={placing || cart.length === 0}
-                    className="flex-1 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                    aria-label="Punch order"
-                  >
-                    <CheckIcon className="w-4 h-4" />
-                    {placing ? 'Punching…' : 'Punch'}
-                  </button>
-                </div>
+                <>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => { hold(); setShowCartSheet(false); }}
+                      className="flex-none bg-white border border-slate-200 text-slate-900 rounded-xl px-3.5 py-3 text-[14px] font-black hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                      aria-label="Hold order"
+                    >
+                      Hold
+                    </button>
+                    <button
+                      onClick={() => { punch(); setShowCartSheet(false); }}
+                      disabled={placing || cart.length === 0}
+                      className="flex-1 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                      aria-label="Punch order"
+                    >
+                      <CheckIcon className="w-4 h-4" />
+                      {placing ? 'Punching…' : 'Punch'}
+                    </button>
+                  </div>
+                  {cart.length > 0 && (
+                    <button
+                      onClick={() => { setShowCartSheet(false); setBogusOpen(true); }}
+                      className="w-full mt-2 border border-amber-300 bg-amber-50 text-amber-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-amber-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+                      style={{ minHeight: 44 }}
+                      aria-label="Bogus punch — internal, not a sale"
+                    >
+                      Bogus punch
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1825,6 +2058,18 @@ export default function OrderScreen({
           onClose={() => setPickerItem(null)}
         />
       )}
+
+      {/* ── Bogus punch (internal, ₹0, non-sale order) ── */}
+      {bogusOpen && (
+        <BogusPunchSheet
+          rid={restaurantId}
+          onCancel={() => setBogusOpen(false)}
+          onConfirm={(internal) => { setBogusOpen(false); punchWithPayload({ internal }); }}
+        />
+      )}
+
+      {/* ── Delivery details modal ── */}
+      {deliveryModal}
     </div>
   );
 }

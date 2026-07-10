@@ -5,6 +5,7 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import Card from '../../components/ui/Card.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
+import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
 
@@ -38,6 +39,12 @@ export default function QsrPosPage() {
   const labels = getLabels(restaurant?.segment);
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer ?? true;
   const showImages = restaurant?.settings?.fastPos?.showImages ?? false;
+  const deliveryAvailable = (restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen') && hasPlanFeature(restaurant, 'delivery');
+  const [delivery, setDelivery] = useState({ address: '', landmark: '', pinCode: '', phone: '' });
+  const [deliveryFee, setDeliveryFee] = useState('');
+  const [deliveryEta, setDeliveryEta] = useState(null);
+  const [deliveryNote, setDeliveryNote] = useState('');
+  const [checkingDelivery, setCheckingDelivery] = useState(false);
 
   useEffect(() => {
     if (!restaurantId) return;
@@ -51,7 +58,9 @@ export default function QsrPosPage() {
 
   useEffect(() => {
     if (!restaurantId || !restaurant || !hasPlanFeature(restaurant, 'fastPos')) return;
-    axios.get(`/restaurants/${restaurantId}/menu/items`).then(({ data }) => {
+    // /menu/order-items (requireOrdersTableMap) — supervisor-accessible, unlike the
+    // owner-only /menu/items. Fast POS must load for supervisors too.
+    axios.get(`/restaurants/${restaurantId}/menu/order-items`).then(({ data }) => {
       setMenuItems(Array.isArray(data) ? data : data.items || []);
     }).catch(() => {});
     axios.get('/restaurants/me/frequent-items').then(({ data }) => {
@@ -70,20 +79,23 @@ export default function QsrPosPage() {
   useEffect(() => { fetchTables(); }, [fetchTables]);
 
   const categories = useMemo(() => {
-    const cats = [...new Set(menuItems.filter((i) => i.isAvailable !== false).map((i) => i.category))];
+    // Include categories that hold only out-of-stock items — those items stay visible
+    // (shown as disabled "Out of stock"), so their category must remain navigable.
+    const cats = [...new Set(menuItems.map((i) => i.category))];
     const hasCombos = menuItems.some((i) => i.isCombo);
     return ['All', ...cats, ...(hasCombos ? ['Combos'] : [])];
   }, [menuItems]);
 
   const filteredItems = useMemo(() => {
-    const available = menuItems.filter((i) => i.isAvailable !== false);
+    // Keep out-of-stock items in the grid (rendered disabled) instead of hiding them.
+    const all = menuItems;
     const q = query.trim().toLowerCase();
     if (q) {
-      return available.filter((i) => i.name?.toLowerCase().includes(q));
+      return all.filter((i) => i.name?.toLowerCase().includes(q));
     }
-    if (activeCategory === 'All') return available;
-    if (activeCategory === 'Combos') return available.filter((i) => i.isCombo);
-    return available.filter((i) => i.category === activeCategory);
+    if (activeCategory === 'All') return all;
+    if (activeCategory === 'Combos') return all.filter((i) => i.isCombo);
+    return all.filter((i) => i.category === activeCategory);
   }, [menuItems, activeCategory, query]);
 
   const addToCart = useCallback((item, variantKey, variantLabel, price) => {
@@ -106,6 +118,7 @@ export default function QsrPosPage() {
   }, []);
 
   const handleItemClick = useCallback((item) => {
+    if (item.isAvailable === false) return; // out of stock — visible but not orderable
     if (item.priceVariants?.length > 0) {
       setVariantModal(item);
     } else {
@@ -124,19 +137,53 @@ export default function QsrPosPage() {
   const cartTotal = useMemo(() => cart.reduce((s, c) => s + c.price * c.quantity, 0), [cart]);
   const cartCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
 
+  const checkDeliveryFee = useCallback(async () => {
+    const pin = delivery.pinCode.trim();
+    if (!/^\d{6}$/.test(pin)) return;
+    setCheckingDelivery(true);
+    setDeliveryNote('');
+    try {
+      const { data } = await axios.post(`/public/restaurants/${restaurantId}/check-delivery`, { pinCode: pin });
+      setDeliveryFee(String(data.totalDeliveryFee ?? 0));
+      setDeliveryEta(data.estimatedMinutes ?? null);
+      if (data.deliverable === false) setDeliveryNote(data.message || 'Outside delivery area — set a manual fee.');
+    } catch {
+      setDeliveryNote('Could not fetch fee — enter a manual delivery fee.');
+    } finally {
+      setCheckingDelivery(false);
+    }
+  }, [delivery.pinCode, restaurantId]);
+
   const placeOrder = useCallback(async () => {
     if (placing || cart.length === 0) return;
     if (!billing.valid) return;
     const cafeSpotMode = isCafe && orderMode === 'spot';
+    const isDeliveryMode = orderMode === 'delivery';
     if (cafeSpotMode && !selectedTableId) {
       alert(`Please select a ${labels.table.toLowerCase()}`);
       return;
+    }
+    if (isDeliveryMode) {
+      if (!delivery.address.trim()) { alert('Enter a delivery address'); return; }
+      if (!/^\d{6}$/.test(delivery.pinCode.trim())) { alert('Enter a valid 6-digit pincode'); return; }
+      if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { alert('Enter a valid 10-digit phone'); return; }
+    }
+    // Validate captured contact when present (can't OTP-verify, but the format must be real).
+    if (captureCustomer) {
+      if (customerPhone.trim() && !isValidPhone(customerPhone)) {
+        alert('Enter a valid 10-digit mobile number, or clear the phone field.');
+        return;
+      }
+      if (customerName.trim() && !isValidCustomerName(customerName)) {
+        alert('Enter a valid customer name, or clear the name field.');
+        return;
+      }
     }
     setPlacing(true);
     try {
       const payload = {
         customerName: captureCustomer ? (customerName.trim() || undefined) : undefined,
-        customerPhone: captureCustomer ? (customerPhone.trim() || undefined) : undefined,
+        customerPhone: captureCustomer ? (customerPhone.trim() || undefined) : (isDeliveryMode ? delivery.phone.trim() || undefined : undefined),
         items: cart.map((c) => ({
           menuItemId: c.menuItemId,
           quantity: c.quantity,
@@ -147,7 +194,17 @@ export default function QsrPosPage() {
           ? { gstin: billing.gstin, legalName: billing.legalName, isB2B: true }
           : undefined,
       };
-      if (cafeSpotMode) {
+      if (isDeliveryMode) {
+        payload.orderType = 'delivery';
+        payload.delivery = {
+          address: delivery.address.trim(),
+          landmark: delivery.landmark.trim() || undefined,
+          pinCode: delivery.pinCode.trim(),
+          phone: delivery.phone.trim() || undefined,
+        };
+        const fee = Number(deliveryFee);
+        if (Number.isFinite(fee) && fee >= 0) payload.deliveryCharge = fee;
+      } else if (cafeSpotMode) {
         payload.tableId = selectedTableId;
       } else {
         payload.orderType = 'counter';
@@ -168,6 +225,8 @@ export default function QsrPosPage() {
       setIsTakeaway(false);
       setSelectedTableId('');
       setBilling({ gstin: null, legalName: null, isB2B: false, valid: true });
+      setDelivery({ address: '', landmark: '', pinCode: '', phone: '' });
+      setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
       setCartSheetOpen(false);
       fetchTables();
       setTimeout(() => setTokenFlash(null), 3000);
@@ -176,7 +235,7 @@ export default function QsrPosPage() {
     } finally {
       setPlacing(false);
     }
-  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables, billing]);
+  }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables, billing, delivery, deliveryFee]);
 
   const catIdxRef = useRef(0);
   useEffect(() => {
@@ -289,6 +348,14 @@ export default function QsrPosPage() {
             >
               Takeaway
             </button>
+            {deliveryAvailable && (
+              <button
+                onClick={() => { setOrderMode('delivery'); setSelectedTableId(''); }}
+                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'delivery' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              >
+                Delivery
+              </button>
+            )}
           </div>
           {orderMode === 'spot' && (
             <div>
@@ -333,17 +400,53 @@ export default function QsrPosPage() {
       ) : (
         <div className="flex gap-2">
           <button
-            onClick={() => setIsTakeaway(false)}
-            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${!isTakeaway ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+            onClick={() => { setOrderMode('spot'); setIsTakeaway(false); }}
+            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode !== 'delivery' && !isTakeaway ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
           >
             Eat Here
           </button>
           <button
-            onClick={() => setIsTakeaway(true)}
-            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${isTakeaway ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
+            onClick={() => { setOrderMode('spot'); setIsTakeaway(true); }}
+            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode !== 'delivery' && isTakeaway ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
           >
             Takeaway
           </button>
+          {deliveryAvailable && (
+            <button
+              onClick={() => { setOrderMode('delivery'); setIsTakeaway(false); }}
+              className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'delivery' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+            >
+              Delivery
+            </button>
+          )}
+        </div>
+      )}
+      {orderMode === 'delivery' && (
+        <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+          <input type="text" placeholder="Delivery address" value={delivery.address}
+            onChange={(e) => setDelivery((d) => ({ ...d, address: e.target.value }))}
+            className="w-full rounded-lg border px-3 py-2 text-sm" />
+          <input type="text" placeholder="Landmark (optional)" value={delivery.landmark}
+            onChange={(e) => setDelivery((d) => ({ ...d, landmark: e.target.value }))}
+            className="w-full rounded-lg border px-3 py-2 text-sm" />
+          <div className="flex gap-2">
+            <input type="tel" inputMode="numeric" placeholder="Pincode" value={delivery.pinCode}
+              onChange={(e) => setDelivery((d) => ({ ...d, pinCode: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+              onBlur={checkDeliveryFee}
+              className="w-28 rounded-lg border px-3 py-2 text-sm" />
+            <input type="tel" inputMode="tel" placeholder="Phone" value={delivery.phone}
+              onChange={(e) => setDelivery((d) => ({ ...d, phone: e.target.value }))}
+              className="flex-1 rounded-lg border px-3 py-2 text-sm" />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-gray-600">Delivery fee ₹</span>
+            <input type="number" min="0" placeholder="0" value={deliveryFee}
+              onChange={(e) => setDeliveryFee(e.target.value)}
+              className="w-24 rounded-lg border px-3 py-2 text-sm" />
+            {checkingDelivery && <span className="text-xs text-gray-400">checking…</span>}
+            {deliveryEta != null && <span className="text-xs text-gray-500">~{deliveryEta} min</span>}
+          </div>
+          {deliveryNote && <p className="text-xs text-amber-600">{deliveryNote}</p>}
         </div>
       )}
       <B2BInvoiceFields value={billing} onChange={setBilling} />
@@ -496,13 +599,22 @@ export default function QsrPosPage() {
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
-                  {filteredItems.map((item, idx) => (
+                  {filteredItems.map((item, idx) => {
+                    const soldOut = item.isAvailable === false;
+                    return (
                     <button
                       key={item._id}
                       onClick={() => handleItemClick(item)}
-                      className="relative flex flex-col items-center rounded-xl border bg-white p-3 text-center shadow-sm transition hover:shadow-md sm:p-4"
+                      disabled={soldOut}
+                      aria-disabled={soldOut}
+                      className={`relative flex flex-col items-center rounded-xl border bg-white p-3 text-center shadow-sm transition sm:p-4 ${soldOut ? 'cursor-not-allowed opacity-60' : 'hover:shadow-md'}`}
                     >
-                      {item.priceVariants?.length > 0 && (
+                      {soldOut && (
+                        <span className="absolute inset-x-0 top-2 z-10 mx-auto w-max rounded bg-gray-800 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                          Out of stock
+                        </span>
+                      )}
+                      {item.priceVariants?.length > 0 && !soldOut && (
                         <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-blue-500" />
                       )}
                       {item.isCombo && (
@@ -527,7 +639,8 @@ export default function QsrPosPage() {
                       <span className="mt-1 text-base font-bold text-gray-900">₹{item.price}</span>
                       <span className="mt-1 hidden text-xs text-gray-400 sm:inline">{idx + 1}</span>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

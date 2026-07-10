@@ -4,8 +4,12 @@ import axios from '../api/axiosInstance.js';
 import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import AppLayout from '../components/ui/AppLayout.jsx';
 import BillRequestAlert from '../components/BillRequestAlert.jsx';
-import StaffCallListener from '../components/StaffCallListener.jsx';
+import CashDrawerReminderModal from '../components/CashDrawerReminderModal.jsx';
 import PushNotificationPrompt from '../components/PushNotificationPrompt.jsx';
+import NotificationBell from '../components/notifications/NotificationBell.jsx';
+import NotificationTicker from '../components/notifications/NotificationTicker.jsx';
+import { useNotifications } from '../hooks/useNotifications.js';
+import { useWakeLock } from '../hooks/useWakeLock.js';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
@@ -25,11 +29,11 @@ const NAV_GROUPS = [
     { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
     { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier'] },
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
     { to: '/menu/upsell', label: 'Waiter upsell', cafeLabel: 'Counter upsell', hideForQsr: true, feature: 'upsell', roles: ['owner', 'manager'] },
-    { to: '/upsell-settings', label: 'Upsell settings', hideForQsr: true, feature: 'upsell', roles: ['owner', 'manager'] },
     { to: '/menu/intelligence', label: 'Menu Intelligence', feature: 'analytics', roles: ['owner', 'manager'] },
     { to: '/menu/service-slots', label: 'Service slots', cafeLabel: 'Shift hours', roles: ['owner', 'manager'] },
     { to: '/offers', label: 'Offers', roles: ['owner', 'manager'] },
@@ -61,9 +65,8 @@ const NAV_GROUPS = [
     { to: '/combo-templates', label: 'Combo templates', feature: 'buildYourCombo', roles: ['owner', 'manager'] },
   ]},
   { section: 'Settings', links: [
-    { to: '/settings', label: 'General', roles: ['owner', 'manager'] },
+    { to: '/settings', label: 'Settings', roles: ['owner', 'manager'] },
     { to: '/launchpad', label: 'Setup Guide', roles: ['owner', 'manager'] },
-    { to: '/kitchen/settings', label: 'Kitchen settings', cafeLabel: 'Board settings', roles: ['owner', 'manager'] },
     { to: '/captain', label: 'Room service', feature: 'roomService', roles: ['owner', 'manager', 'captain'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/rooms', label: 'Rooms', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
     { to: '/room-orders', label: 'Room orders', feature: 'roomService', roles: ['owner', 'manager'], hideForCafe: true, hideForCloudKitchen: true },
@@ -101,11 +104,16 @@ export function buildSidebarGroups(restaurant, role) {
 }
 
 export default function OwnerLayout() {
+  useWakeLock(); // keep the screen awake across the whole dashboard
   const location = useLocation();
   const user = useAuthStore((s) => s.user);
   const [restaurant, setRestaurant] = useState(null);
   const [askOpen, setAskOpen] = useState(false);
   const [askInitialQuestion, setAskInitialQuestion] = useState('');
+  // Single useNotifications instance — feeds both NotificationBell and NotificationTicker.
+  // Called unconditionally (rules of hooks); effects guard on restaurantId internally.
+  const [bellOpen, setBellOpen] = useState(false);
+  const notifHook = useNotifications(restaurant?._id);
   const refetchRestaurant = useCallback(() => {
     axios.get('/restaurants/me').then(({ data }) => setRestaurant(data)).catch(() => {});
   }, []);
@@ -137,6 +145,16 @@ export default function OwnerLayout() {
   if (role === 'accountant' && !['/reports', '/reports/pnl', '/reports/gst', '/reports/shifts', '/reports/expenses', '/expenses'].includes(location.pathname)) {
     return <Navigate to="/reports/pnl" replace />;
   }
+  // Supervisor is an operational role: POS / order-taking / kitchen only — never the
+  // owner dashboard. Gate on `restaurant` so the landing is segment-correct (cafe/qsr
+  // → Fast POS, else Take order). Allowed pages mirror the supervisor sidebar links.
+  if (role === 'supervisor' && restaurant) {
+    const supervisorPaths = ['/kitchen', '/table-map', '/take-order', '/qsr-pos', '/orders'];
+    if (!supervisorPaths.includes(location.pathname)) {
+      const cafeOrQsr = restaurant.segment === 'cafe' || restaurant.segment === 'qsr';
+      return <Navigate to={cafeOrQsr ? '/qsr-pos' : '/take-order'} replace />;
+    }
+  }
 
   const sidebarGroups = buildSidebarGroups(restaurant, role);
   const planLabel = role === 'owner' && restaurant
@@ -148,13 +166,34 @@ export default function OwnerLayout() {
   const periodEnd = restaurant?.plan?.currentPeriodEndsAt;
   const isExpired = periodEnd && new Date(periodEnd) <= new Date();
 
+  // Notification bell: shown for owner/manager/cashier. When the Ask bar is
+  // present (owner/manager + brainAsk), the bell rides on its right; otherwise
+  // it falls back to the sidebar header so cashiers/non-brainAsk keep it.
+  const showBell = !!restaurant && ['owner', 'manager', 'cashier'].includes(role);
+  const askBarShown =
+    !!restaurant && (role === 'owner' || role === 'manager') && hasPlanFeature(restaurant, 'brainAsk');
+  const bellEl = showBell ? (
+    <NotificationBell
+      restaurantId={restaurant._id}
+      items={notifHook.items}
+      unreadCount={notifHook.unreadCount}
+      settings={notifHook.settings}
+      markRead={notifHook.markRead}
+      markAllRead={notifHook.markAllRead}
+      muted={notifHook.muted}
+      setMuted={notifHook.setMuted}
+      open={bellOpen}
+      onOpenChange={setBellOpen}
+      spotMapOrdering={!!restaurant?.flags?.spotMapOrdering}
+    />
+  ) : null;
+
   return (
     <ProtectedOwner>
       <BillRequestAlert
         restaurantId={restaurant?._id}
         userRole={role}
       />
-      <StaffCallListener restaurantId={restaurant?._id} />
       {restaurant && isExpired ? (
         <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-4">
           <div className="max-w-md rounded-xl border border-red-200 bg-red-50 p-6 text-center">
@@ -174,26 +213,32 @@ export default function OwnerLayout() {
         <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
           {restaurant && <PlanExpiryBanner restaurant={restaurant} />}
           {restaurant && <PrinterModeMigrationBanner restaurant={restaurant} />}
-          {restaurant &&
-            (role === 'owner' || role === 'manager') &&
-            hasPlanFeature(restaurant, 'brainAsk') && (
-              <>
-                <AskSpotlight onAsk={handleAskFromSpotlight} />
-                <AskPanel
-                  restaurantId={restaurant._id}
-                  isOpen={askOpen}
-                  onClose={closeAskPanel}
-                  initialQuestion={askInitialQuestion}
-                />
-              </>
-            )}
+          {askBarShown && (
+            <AskPanel
+              restaurantId={restaurant._id}
+              isOpen={askOpen}
+              onClose={closeAskPanel}
+              initialQuestion={askInitialQuestion}
+            />
+          )}
           <PushNotificationPrompt />
+          <CashDrawerReminderModal restaurant={restaurant} userRole={role} />
           <AppLayout
             sidebarGroups={sidebarGroups}
             brandName={brandName}
             userEmail={userEmail}
             planLabel={planLabel}
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
+            headerRight={askBarShown ? null : bellEl}
+            topBar={askBarShown ? <AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /> : null}
+            ticker={
+              restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
+                <NotificationTicker
+                  items={notifHook.items}
+                  onOpen={() => setBellOpen(true)}
+                />
+              )
+            }
           />
         </RestaurantProvider>
       )}

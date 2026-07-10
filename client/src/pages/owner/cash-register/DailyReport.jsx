@@ -1,0 +1,157 @@
+import { useState, useEffect } from 'react';
+import Button from '../../../components/ui/Button.jsx';
+import { getDailyReport } from '../../../api/cashRegister.js';
+
+const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
+const dateStr = (d) => { try { return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); } catch { return ''; } };
+
+// Escape owner-entered strings (ingredient/vendor/category names) before they enter the
+// HTML string — this feeds innerHTML + a print window, so untrusted text must be neutralised.
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+// One HTML string, used both for the on-screen preview and the print window (DRY + print fidelity).
+const REASON_LABELS = { staff_meal: 'Staff meal', complimentary: 'Complimentary', tasting: 'Tasting', owner: 'Owner', remake: 'Remake' };
+
+function reportHtml(r) {
+  const row = (a, b, cls = '') => `<tr class="${cls}"><td>${a}</td><td class="amt">${b}</td></tr>`;
+  const expRows = (r.expenses?.groups || []).map((g) => (
+    `<tr class="grp"><td colspan="2">${esc(g.category)}</td></tr>` +
+    g.items.map((i) => `<tr><td>${esc(i.name)}${i.qty ? ` <span class="q">${esc(i.qty)} ${esc(i.unit || '')}</span>` : ''}</td><td class="amt">${money(i.amount)}</td></tr>`).join('')
+  )).join('');
+  const puRows = (r.personalUse?.items || []).map((i) => row(esc(i.name), money(i.amount))).join('');
+  const c = r.cash || {};
+  const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [] };
+  const internalBlock = (inc.total?.count || 0) === 0 ? '' : `
+        <table>
+          <thead><tr><th colspan="2">Internal / given away (not sales)</th></tr></thead>
+          <tbody>
+            ${inc.byReason.map((x) => row(`${esc(REASON_LABELS[x.reason] || x.reason)} <span class="q">×${x.count}</span>`, `${money(x.menu)} <span class="q">(cost ${money(x.cost)})</span>`)).join('')}
+            ${row('<b>Total given away</b>', `<b>${money(inc.total.menu)}</b> <span class="q">(cost ${money(inc.total.cost)})</span>`, 'tot')}
+          </tbody>
+        </table>
+        <table>
+          <thead><tr><th colspan="2">By staff</th></tr></thead>
+          <tbody>
+            ${inc.byStaff.map((s) => row(`${esc(s.staffName)} <span class="q">×${s.count}</span>`, `${money(s.menu)} <span class="q">(cost ${money(s.cost)})</span>`)).join('') || '<tr><td colspan="2" class="empty">None</td></tr>'}
+          </tbody>
+        </table>`;
+  return `
+  <div class="rpt">
+    <div class="hd">
+      <div class="cafe">${esc(r.restaurantName) || 'Restaurant'}</div>
+      <div class="dt">Daily Report — ${dateStr(r.date)}${r.status === 'open' ? ' (open, so far)' : ''}</div>
+    </div>
+    <div class="cols">
+      <div class="col">
+        <table>
+          <thead><tr><th colspan="2">Expenses</th></tr></thead>
+          <tbody>
+            ${expRows || '<tr><td colspan="2" class="empty">No expenses</td></tr>'}
+            ${row('<b>TOTAL EXP</b>', `<b>${money(r.expenses?.total)}</b>`, 'tot')}
+          </tbody>
+        </table>
+        <table>
+          <thead><tr><th colspan="2">Personal Use</th></tr></thead>
+          <tbody>
+            ${puRows || '<tr><td colspan="2" class="empty">None</td></tr>'}
+            ${row('<b>TOTAL P.USE</b>', `<b>${money(r.personalUse?.total)}</b>`, 'tot')}
+          </tbody>
+        </table>
+        ${internalBlock}
+      </div>
+      <div class="col">
+        <table>
+          <thead><tr><th colspan="2">Dining Sale</th></tr></thead>
+          <tbody>
+            ${row('<b>Total Dining Sale</b>', `<b>${money(r.dining?.total)}</b>`)}
+            ${row('Cash', money(r.dining?.cash))}
+            ${row('UPI', money(r.dining?.upi))}
+            ${row('Card', money(r.dining?.card))}
+            ${row('Online', money(r.dining?.online))}
+          </tbody>
+        </table>
+        <table>
+          <thead><tr><th colspan="2">Online Sale (Aggregator)</th></tr></thead>
+          <tbody>${row('Swiggy', money(r.online?.swiggy))}${row('Zomato', money(r.online?.zomato))}</tbody>
+        </table>
+        <table>
+          <thead><tr><th colspan="2">Cash</th></tr></thead>
+          <tbody>
+            ${row('Opening float', money(c.openingFloat))}
+            ${row('+ Cash sales', money(c.cashSales))}
+            ${row('+ Deposits', money(c.deposits))}
+            ${row('− Expenses', money(c.expenses))}
+            ${row('− Personal use', money(c.personalUse))}
+            ${c.discounts ? row('− Free bills / discounts', money(c.discounts)) : ''}
+            ${row('<b>Cash in hand</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
+            ${row('Cash in drawer (counted)', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
+            ${row('Variance', c.variance != null ? money(c.variance) : '—')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>`;
+}
+
+const REPORT_CSS = `
+  .rpt { font-family: system-ui, sans-serif; color: #111; max-width: 760px; margin: 0 auto; }
+  .rpt .hd { text-align: center; border-bottom: 2px solid #111; padding-bottom: 6px; margin-bottom: 10px; }
+  .rpt .cafe { font-size: 18px; font-weight: 800; }
+  .rpt .dt { font-size: 12px; color: #444; }
+  .rpt .cols { display: flex; gap: 16px; }
+  .rpt .col { flex: 1; min-width: 0; }
+  .rpt table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 12px; }
+  .rpt th { text-align: left; background: #f3f4f6; padding: 5px 8px; border: 1px solid #d1d5db; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .rpt td { padding: 4px 8px; border: 1px solid #e5e7eb; }
+  .rpt td.amt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rpt tr.grp td { background: #fafafa; font-weight: 700; }
+  .rpt tr.tot td { border-top: 2px solid #111; }
+  .rpt .q { color: #6b7280; font-size: 11px; }
+  .rpt .empty { color: #9ca3af; text-align: center; }
+`;
+
+export default function DailyReport({ rid, onClose }) {
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!rid) return;
+    getDailyReport(rid)
+      .then(({ data }) => setReport(data?.hasData ? data : null))
+      .catch(() => setError('Could not build the report'));
+  }, [rid]);
+
+  const print = () => {
+    if (!report) return;
+    const w = window.open('', '_blank', 'width=900,height=1000');
+    if (!w) return;
+    w.document.write(`<html><head><title>Daily Report</title><style>${REPORT_CSS}
+      @media print { @page { margin: 12mm; } }
+      body { margin: 16px; }</style></head><body>${reportHtml(report)}</body></html>`);
+    w.document.close();
+    w.focus();
+    setTimeout(() => { w.print(); }, 300);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4" role="dialog" aria-modal="true">
+      <div className="relative w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-lg font-bold">Daily report</h3>
+          <div className="flex gap-2">
+            {report && <Button onClick={print}>Print / Save PDF</Button>}
+            <Button variant="secondary" onClick={onClose}>Close</Button>
+          </div>
+        </div>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        {!report && !error && <p className="py-8 text-center text-sm text-gray-400">No data yet — open the drawer and record the day.</p>}
+        {report && (
+          <>
+            <style>{REPORT_CSS}</style>
+            <div dangerouslySetInnerHTML={{ __html: reportHtml(report) }} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

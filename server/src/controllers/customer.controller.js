@@ -2,6 +2,54 @@ import Customer from '../models/Customer.js';
 import Order from '../models/Order.js';
 import LoyaltyTransaction from '../models/LoyaltyTransaction.js';
 import { adjustLoyaltyPoints } from '../services/loyalty.service.js';
+import { isValidPhone, normalizePhone } from '../utils/phone.js';
+
+/**
+ * GET /restaurants/:restaurantId/customers/by-phone?phone=...
+ * Lightweight recognition for the POS/settle capture: returns the existing customer
+ * (name + loyalty) for a valid mobile, matched on the trailing 10 digits so stored
+ * "+91…" / bare numbers both hit. Order-taking staff (incl. supervisor) may call it.
+ */
+export async function lookupByPhone(req, res, next) {
+  try {
+    const restaurantId = req.params.restaurantId;
+    if (req.user?.restaurantId?.toString() !== String(restaurantId)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const raw = String(req.query.phone || '').trim();
+    if (!isValidPhone(raw)) return res.json({ found: false });
+    const ten = normalizePhone(raw);
+    const cust = await Customer.findOne({ restaurantId, phone: { $regex: `${ten}$` } })
+      .select('name phone loyaltyPoints totalOrders')
+      .lean();
+    if (!cust) return res.json({ found: false });
+    res.json({ found: true, name: cust.name || '', phone: cust.phone || ten, loyaltyPoints: cust.loyaltyPoints ?? 0, totalOrders: cust.totalOrders ?? 0 });
+  } catch (err) { next(err); }
+}
+
+/**
+ * GET /restaurants/:restaurantId/customers/search?q=...
+ * Type-ahead for the POS customer capture — matches partial name OR phone, most-recent
+ * first, max 8. Order-taking staff (incl. supervisor) may call it.
+ */
+export async function searchCustomers(req, res, next) {
+  try {
+    const restaurantId = req.params.restaurantId;
+    if (req.user?.restaurantId?.toString() !== String(restaurantId)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const q = String(req.query.q || '').trim();
+    if (q.length < 2) return res.json({ items: [] });
+    const esc = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(esc, 'i');
+    const rows = await Customer.find({ restaurantId, $or: [{ name: re }, { phone: re }] })
+      .sort({ lastSeenAt: -1 })
+      .limit(8)
+      .select('name phone loyaltyPoints totalOrders')
+      .lean();
+    res.json({ items: rows.map((c) => ({ name: c.name || '', phone: c.phone || '', loyaltyPoints: c.loyaltyPoints ?? 0, totalOrders: c.totalOrders ?? 0 })) });
+  } catch (err) { next(err); }
+}
 
 function computeSegment(customer) {
   if (!customer.lastSeenAt || (Date.now() - new Date(customer.lastSeenAt).getTime()) > 60 * 24 * 60 * 60 * 1000) return 'churned';

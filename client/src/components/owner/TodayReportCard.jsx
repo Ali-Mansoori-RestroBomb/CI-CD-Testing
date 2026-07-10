@@ -15,6 +15,7 @@ import ChannelBreakdown from './todayReport/ChannelBreakdown.jsx';
 import PaymentBreakdown from './todayReport/PaymentBreakdown.jsx';
 import TopItemsList from './todayReport/TopItemsList.jsx';
 import ReportDatePicker from './todayReport/ReportDatePicker.jsx';
+import ServiceSpeed from './todayReport/ServiceSpeed.jsx';
 
 const REFRESH_MS = 30_000;
 
@@ -162,6 +163,9 @@ export default function TodayReportCard({ restaurantId, segment, timezone }) {
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <ChannelBreakdown byChannel={data?.byChannel} />
           <PaymentBreakdown byPayment={data?.byPayment} />
+          <div className="md:col-span-2">
+            <ServiceSpeed serviceSpeed={data?.serviceSpeed} />
+          </div>
           <div className="md:col-span-2">
             <TopItemsList items={data?.topItems} />
           </div>

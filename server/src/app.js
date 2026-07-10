@@ -16,6 +16,8 @@ import tableRoutes from './routes/table.routes.js';
 import waitlistRoutes from './routes/waitlist.routes.js';
 import staffRoutes from './routes/staff.routes.js';
 import menuRoutes from './routes/menu.routes.js';
+import offlineRoutes from './routes/offline.routes.js';
+import whatsappRoutes from './routes/whatsapp.routes.js';
 import orderRoutes from './routes/order.routes.js';
 import reviewRoutes from './routes/review.routes.js';
 import complaintRoutes from './routes/complaint.routes.js';
@@ -37,6 +39,7 @@ import unifiedInventoryRoutes from './routes/unifiedInventory.routes.js';
 import todayReportRoutes from './routes/todayReport.routes.js';
 import gstReportRoutes from './routes/gstReport.routes.js';
 import pnlReportRoutes from './routes/pnlReport.routes.js';
+import salesReportRoutes from './routes/salesReport.routes.js';
 import expensesRoutes from './routes/expenses.routes.js';
 import brainRoutes from './routes/brain.routes.js';
 import brainInternalRoutes from './routes/brain.internal.routes.js';
@@ -47,7 +50,9 @@ import customerRoutes from './routes/customer.routes.js';
 import aggregatorRoutes from './routes/aggregator.routes.js';
 import aggregatorWebhookRoutes from './routes/aggregator.webhook.routes.js';
 import superadminAggregatorRoutes from './routes/superadmin.aggregator.routes.js';
+import superadminWhatsappRoutes from './routes/superadmin.whatsapp.routes.js';
 import { restaurantPairingRouter, publicPairingRouter } from './routes/pairing.routes.js';
+import notificationRoutes from './routes/notification.routes.js';
 import connectRoutes from './routes/connect.routes.js';
 import connectFunnelRoutes from './routes/connectFunnel.routes.js';
 import connectPairingRoutes, { claimRouter as connectPairClaimRouter } from './routes/connectPairing.routes.js';
@@ -229,9 +234,11 @@ function finderBodyGuard(req, res, next) {
 // Catch-all for all /finder/* traffic — runs after the specific mounts above.
 app.use('/finder', finderLimiter, finderBodyGuard, finderProxy);
 
-// JSON body: 1MB global; 10MB only for upload-photo (base64 images)
+// JSON body: 1MB global; 14MB only for upload-photo (an 8MB image base64-encodes to
+// ~10.7MB, plus headroom so the controller's own 8MB check is what rejects — with a
+// clear message — rather than a confusing body-parser 413).
 app.use((req, res, next) => {
-  const limit = req.originalUrl?.includes('/upload-photo') ? '10mb' : '1mb';
+  const limit = req.originalUrl?.includes('/upload-photo') ? '14mb' : '1mb';
   return express.json({ limit })(req, res, next);
 });
 app.use(sanitizeBody);
@@ -251,7 +258,8 @@ app.get('/api/v1/health', (req, res) => {
   const db = process.env.MONGODB_URI
     ? (mongoose.connection.readyState === 1 ? 'connected' : 'disconnected')
     : 'not configured';
-  res.json({ status: 'ok', db });
+  // `server` + `ok` let the offline detector reject captive-portal HTML that returns 200.
+  res.json({ status: 'ok', ok: true, server: 'restrobomb', db });
 });
 
 app.get('/api/v1/brain/health', async (req, res) => {
@@ -269,6 +277,8 @@ app.use('/api/v1/restaurants', tableRoutes);
 app.use('/api/v1/restaurants', waitlistRoutes);
 app.use('/api/v1/restaurants', staffRoutes);
 app.use('/api/v1/restaurants', menuRoutes);
+app.use('/api/v1/restaurants', offlineRoutes);
+app.use('/api/v1/restaurants', whatsappRoutes);
 app.use('/api/v1/restaurants', menuTemplateRoutes);
 app.use('/api/v1/restaurants', orderRoutes);
 app.use('/api/v1/restaurants', reviewRoutes);
@@ -287,6 +297,7 @@ app.use('/api/v1/restaurants', unifiedInventoryRoutes);
 app.use('/api/v1/restaurants', todayReportRoutes);
 app.use('/api/v1/restaurants', gstReportRoutes);
 app.use('/api/v1/restaurants', pnlReportRoutes);
+app.use('/api/v1/restaurants', salesReportRoutes);
 app.use('/api/v1/restaurants', expensesRoutes);
 app.use('/api/v1/restaurants', brainRoutes);
 app.use('/api/v1/restaurants/:rid/brain', brainExtensionRoutes);
@@ -294,6 +305,7 @@ app.use('/api/v1/restaurants', comboTemplateRoutes);
 app.use('/api/v1/restaurants', qsrAiRoutes);
 app.use('/api/v1/restaurants', customerRoutes);
 app.use('/api/v1/restaurants/:rid/aggregator', aggregatorRoutes);
+app.use('/api/v1/restaurants/:restaurantId/notifications', notificationRoutes);
 app.use('/api/v1/restaurants/me/print-agent', restaurantPairingRouter);
 app.use('/api/v1/print-agent', publicPairingRouter);
 app.use('/api/v1/connect', connectRoutes);
@@ -301,6 +313,7 @@ app.use('/api/v1/restaurants', connectPairingRoutes);
 app.use('/api/v1/connect-agent', connectPairClaimRouter);
 app.use('/api/v1/superadmin', superadminRoutes);
 app.use('/api/v1/superadmin', superadminAggregatorRoutes);
+app.use('/api/v1/superadmin', superadminWhatsappRoutes);
 app.use('/api/v1/superadmin/connect', connectFunnelRoutes);
 app.post('/api/v1/orders', requireOrderQuota(), orderController.createOrder);
 const publicMax = Math.max(30, parseInt(process.env.RATE_LIMIT_PUBLIC_MAX, 10) || 200);

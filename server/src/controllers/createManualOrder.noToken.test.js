@@ -77,7 +77,7 @@ describe('createManualOrder no-token in spot-map flow', () => {
     return { restaurant, menuItem };
   }
 
-  test('counter/takeaway order has orderNumber but no tokenNumber when spotMapOrdering is true', async () => {
+  test('counter/takeaway order gets orderNumber AND a daily tokenNumber when spotMapOrdering is true', async () => {
     const { default: supertest } = await import('supertest');
     const { restaurant, menuItem } = await seed();
 
@@ -95,6 +95,7 @@ describe('createManualOrder no-token in spot-map flow', () => {
     assert.ok(order, 'Order should exist in DB');
 
     assert.match(order.orderNumber, /^ORD-\d{4}$/, 'orderNumber must match ORD-XXXX');
-    assert.ok(order.tokenNumber == null, 'no token for takeaway in spot-map flow');
+    // Daily-order-number feature: every order (takeaway included) gets a per-business-day token.
+    assert.ok(Number.isInteger(order.tokenNumber) && order.tokenNumber >= 1, 'takeaway gets a daily tokenNumber');
   });
 });

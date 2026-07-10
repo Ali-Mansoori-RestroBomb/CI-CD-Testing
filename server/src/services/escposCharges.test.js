@@ -19,4 +19,14 @@ describe('escpos charges', () => {
     const buf = buildEscPosSessionInvoice({ ...args, restaurant: { ...args.restaurant, settings: { currency: '₹', billLayout: { showCharges: false } } } });
     assert.equal(buf.toString('utf8').includes('Container'), false);
   });
+  test('prints CGST + SGST lines when GST applies', () => {
+    const s = buildEscPosSessionInvoice(args).toString('utf8');
+    assert.ok(s.includes('CGST') && s.includes('SGST') && s.includes('GRAND TOTAL'));
+  });
+  test('omits all GST lines when GST is off (rate 0)', () => {
+    const gstOff = { taxableValue: 110, cgstPercent: 0, sgstPercent: 0, cgstAmount: 0, sgstAmount: 0, totalTax: 0, grandTotal: 110 };
+    const s = buildEscPosSessionInvoice({ ...args, gstBreakdown: gstOff }).toString('utf8');
+    assert.equal(s.includes('CGST'), false, 'no CGST line');
+    assert.equal(s.includes('SGST'), false, 'no SGST line');
+  });
 });

@@ -16,6 +16,8 @@ const ManualDiscountSchema = new Schema(
     discountType: { type: String, enum: ['percentage', 'fixed'] },
     value: { type: Number },
     amount: { type: Number },
+    /** Human-readable preset label (e.g. "10% off") — surfaced on the bill + Orders drawer. */
+    presetName: { type: String },
     reason: {
       type: String,
       enum: ['complaint', 'regular_customer', 'staff_error', 'festival', 'manager_discretion', 'other'],
@@ -32,6 +34,9 @@ const TableSessionSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table', required: true },
+    checkNumber: { type: String, default: null }, // base order number of this table's bill
+    tokenNumber: { type: Number, default: null },  // the bill's daily "Order #" — shared by all rounds
+    roundCount: { type: Number, default: 0 },      // rounds punched on this session so far
     startedAt: { type: Date, default: Date.now },
     /** Last customer-side activity (scan, ping, order); drives idle session auto-close */
     lastActivityAt: { type: Date },
@@ -55,6 +60,9 @@ const TableSessionSchema = new Schema(
       split: { type: [PaymentSplitLineSchema], default: undefined },
     },
     manualDiscount: { type: ManualDiscountSchema, default: undefined },
+    // ₹ discount actually applied on this bill (offer + manual/lucky). Stamped at settle so
+    // reports can tally give-aways without re-deriving from orders.
+    discountAmount: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

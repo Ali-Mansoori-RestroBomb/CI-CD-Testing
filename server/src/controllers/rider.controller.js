@@ -18,7 +18,9 @@ export async function listRiders(req, res, next) {
     const filter = { restaurantId };
     if (active !== undefined) filter.isActive = active === 'true';
     const riders = await Rider.find(filter).sort({ name: 1 }).lean();
-    res.json(riders);
+    // Never expose the bcrypt hash to the client; surface a boolean so the UI can
+    // show whether Fleet login is enabled for each rider.
+    res.json(riders.map(({ passwordHash, ...r }) => ({ ...r, hasPassword: !!passwordHash })));
   } catch (err) {
     next(err);
   }

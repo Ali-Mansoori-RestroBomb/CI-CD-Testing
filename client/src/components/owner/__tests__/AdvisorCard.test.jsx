@@ -1,0 +1,103 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import AdvisorCard from '../AdvisorCard.jsx';
+import { confirmAdvisorAction } from '../../../api/brain.js';
+
+vi.mock('../../../api/brain', () => ({
+  fetchAdvisor: vi.fn(),
+  confirmAdvisorAction: vi.fn(),
+}));
+
+import { fetchAdvisor } from '../../../api/brain.js';
+
+const ITEM = {
+  id: 'stock:i1',
+  category: 'stock',
+  severity: 'high',
+  title: '⚠️ Avocado khatam — reorder karo',
+  action: { label: 'Add 6 piece Avocado', tool: 'add_stock', params: { ingredientId: 'i1', quantity: 6 } },
+};
+
+describe('AdvisorCard', () => {
+  beforeEach(() => {
+    fetchAdvisor.mockReset();
+    confirmAdvisorAction.mockReset();
+  });
+
+  it('renders the top advisor items with their action label', async () => {
+    fetchAdvisor.mockResolvedValue({ items: [ITEM] });
+    render(<AdvisorCard restaurantId="r1" />);
+    expect(await screen.findByText(/Avocado khatam/)).toBeInTheDocument();
+    expect(await screen.findByText(/Add 6 piece Avocado/)).toBeInTheDocument();
+  });
+
+  it('renders nothing when there are no items', async () => {
+    fetchAdvisor.mockResolvedValue({ items: [] });
+    const { container } = render(<AdvisorCard restaurantId="r1" />);
+    await waitFor(() => expect(fetchAdvisor).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('renders acknowledgments', async () => {
+    fetchAdvisor.mockResolvedValue({
+      acknowledgments: ['✅ Milk theek ho gaya'],
+      items: [ITEM],
+    });
+    render(<AdvisorCard restaurantId="r1" />);
+    expect(await screen.findByText(/Milk theek ho gaya/)).toBeInTheDocument();
+  });
+
+  it('renders the card when there are only acknowledgments and no items', async () => {
+    fetchAdvisor.mockResolvedValue({
+      acknowledgments: ['✅ Milk theek ho gaya'],
+      items: [],
+    });
+    const { container } = render(<AdvisorCard restaurantId="r1" />);
+    expect(await screen.findByText(/Milk theek ho gaya/)).toBeInTheDocument();
+    expect(container).not.toBeEmptyDOMElement();
+  });
+
+  it('renders nothing when the fetch fails', async () => {
+    fetchAdvisor.mockRejectedValue(new Error('nope'));
+    const { container } = render(<AdvisorCard restaurantId="r1" />);
+    await waitFor(() => expect(fetchAdvisor).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('confirms an action and optimistically removes the item', async () => {
+    const user = userEvent.setup();
+    fetchAdvisor.mockResolvedValue({ items: [ITEM] });
+    confirmAdvisorAction.mockResolvedValue({ ok: true });
+    render(<AdvisorCard restaurantId="r1" />);
+
+    const button = await screen.findByText(/Add 6 piece Avocado/);
+    await user.click(button);
+
+    expect(confirmAdvisorAction).toHaveBeenCalledWith('r1', ITEM.action);
+    await waitFor(() => expect(screen.queryByText(/Avocado khatam/)).not.toBeInTheDocument());
+  });
+
+  it('caps rendered items at 5', async () => {
+    const items = Array.from({ length: 8 }, (_, i) => ({
+      id: `item-${i}`,
+      category: 'stock',
+      title: `Item number ${i}`,
+    }));
+    fetchAdvisor.mockResolvedValue({ items });
+    render(<AdvisorCard restaurantId="r1" />);
+    await screen.findByText(/Item number 0/);
+    expect(screen.queryByText(/Item number 5/)).not.toBeInTheDocument();
+  });
+
+  it('renders the awareness line when Sling has learned a profile', async () => {
+    fetchAdvisor.mockResolvedValue({
+      awareness: { kind: 'slot', confidence: 'high', summary: 'High-volume counter; peak 20:00.', peak: '20:00' },
+      items: [ITEM],
+      acknowledgments: [],
+    });
+    render(<AdvisorCard restaurantId="r1" />);
+    expect(await screen.findByText(/Sling ne seekha/)).toBeInTheDocument();
+    expect(await screen.findByText(/High-volume counter/)).toBeInTheDocument();
+  });
+});

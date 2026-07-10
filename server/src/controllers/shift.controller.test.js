@@ -14,10 +14,12 @@ describe('shift.controller closeShift cash reconciliation', () => {
   before(async () => { ({ closeShift } = await import('./shift.controller.js')); });
 
   it('expected = float + cashSales + deposits - expenses - withdrawals', async () => {
+    // No open drawer → legacy ad-hoc path.
+    const findOneSpy = mock.method(ShiftReport, 'findOne', async () => null);
     // 2 cash orders = 1000 cash sales
     const orderSpy = mock.method(Order, 'find', () => findLean([
-      { status: 'received', totalAmount: 600, paymentMethod: 'cash' },
-      { status: 'received', totalAmount: 400, paymentMethod: 'cash' },
+      { status: 'received', total: 600, paymentMethod: 'cash' },
+      { status: 'received', total: 400, paymentMethod: 'cash' },
     ]));
     // approved cash expenses: expense 300, withdrawal 200, deposit 100
     const expSpy = mock.method(Expense, 'aggregate', async () => ([
@@ -37,10 +39,11 @@ describe('shift.controller closeShift cash reconciliation', () => {
       assert.equal(saved.openingFloat, 500);
       // variance = 1050 - 1100 = -50 (Under)
       assert.equal(saved.paymentSummary.cash.variance, -50);
-    } finally { orderSpy.mock.restore(); expSpy.mock.restore(); shiftSpy.mock.restore(); }
+    } finally { findOneSpy.mock.restore(); orderSpy.mock.restore(); expSpy.mock.restore(); shiftSpy.mock.restore(); }
   });
 
   it('clamps a negative opening float and sanitises denominations', async () => {
+    const findOneSpy = mock.method(ShiftReport, 'findOne', async () => null);
     const orderSpy = mock.method(Order, 'find', () => findLean([]));
     const expSpy = mock.method(Expense, 'aggregate', async () => ([]));
     let saved = null;
@@ -51,6 +54,6 @@ describe('shift.controller closeShift cash reconciliation', () => {
       assert.equal(res.statusCode, 201);
       assert.equal(saved.openingFloat, 0); // negative clamped to 0
       assert.deepEqual(saved.denominations, [{ note: 500, count: 2 }]); // only the valid row survives
-    } finally { orderSpy.mock.restore(); expSpy.mock.restore(); shiftSpy.mock.restore(); }
+    } finally { findOneSpy.mock.restore(); orderSpy.mock.restore(); expSpy.mock.restore(); shiftSpy.mock.restore(); }
   });
 });

@@ -117,4 +117,14 @@ router.post('/:restaurantId/inventory/alerts/:alertId/create-deal-and-whatsapp',
 router.patch('/:restaurantId/inventory/alerts/:alertId/dismiss', validateObjectId('alertId'), requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.dismissAlert);
 router.patch('/:restaurantId/inventory/alerts/:alertId/mark-acted', validateObjectId('alertId'), requireOwnerOrManager, requireActivePlan, requireInventory, inventoryAlert.markActed);
 
+// Auto stock-link (base menu items): suggestions + link/unlink
+router.get('/:restaurantId/inventory/stock-link-suggestions', requireOwnerOrManager, requireActivePlan, requireInventory, inv.stockLinkSuggestions);
+router.post('/:restaurantId/inventory/stock-links', requireOwnerOrManager, requireActivePlan, requireInventory, inv.saveStockLinks);
+router.delete('/:restaurantId/inventory/stock-links/:menuItemId', requireOwnerOrManager, requireActivePlan, requireInventory, inv.removeStockLink);
+
+// Auto stock-link (add-ons / modifier options): suggestions + label-scoped link/unlink
+router.get('/:restaurantId/inventory/addon-link-suggestions', requireOwnerOrManager, requireActivePlan, requireInventory, inv.addonLinkSuggestions);
+router.post('/:restaurantId/inventory/addon-links', requireOwnerOrManager, requireActivePlan, requireInventory, inv.saveAddonLinks);
+router.delete('/:restaurantId/inventory/addon-links/:label', requireOwnerOrManager, requireActivePlan, requireInventory, inv.removeAddonLink);
+
 export default router;

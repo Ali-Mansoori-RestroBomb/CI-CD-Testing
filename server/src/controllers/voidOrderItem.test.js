@@ -87,7 +87,7 @@ describe('voidOrderItem', () => {
     TableSession = (await import('../models/TableSession.js')).default;
     Table = (await import('../models/Table.js')).default;
 
-    const { voidOrderItem } = await import('./order.controller.js');
+    const { voidOrderItem, decrementOrderItem } = await import('./order.controller.js');
     await Order.init();
 
     app = express();
@@ -127,6 +127,25 @@ describe('voidOrderItem', () => {
         }
       },
       voidOrderItem
+    );
+
+    // Route: POST /:restaurantId/orders/:orderId/items/:itemId/decrement (same auth stub)
+    app.post(
+      '/test/:restaurantId/orders/:orderId/items/:itemId/decrement',
+      async (req, _res, next) => {
+        try {
+          const role = req.headers['x-user-role'] || 'owner';
+          if (role === 'manager') {
+            const staffDoc = await Staff.findOne({ restaurantId: req.params.restaurantId, role: 'manager' }).lean();
+            req.user = { id: staffDoc?._id?.toString() || new mongoose.Types.ObjectId().toString(), email: 'manager@test.com', role: 'manager', restaurantId: req.params.restaurantId };
+          } else {
+            req.user = { id: req.params.restaurantId, email: 'owner@test.com', role: 'owner', restaurantId: req.params.restaurantId };
+          }
+          req.app.set('io', null);
+          next();
+        } catch (err) { next(err); }
+      },
+      decrementOrderItem
     );
 
     // Simple error handler so 500s surface as JSON
@@ -264,6 +283,62 @@ describe('voidOrderItem', () => {
     } finally {
       server.close();
     }
+  });
+
+  it('decrement: qty>1 reduces by one and recomputes total', async () => {
+    const { restaurant, table, session } = await seed();
+    const order = await Order.create({ restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', status: 'received',
+      items: [{ name: 'Momos', price: 100, quantity: 3 }], subtotal: 300, total: 315 });
+    const item = order.items[0];
+    const server = app.listen(0);
+    try {
+      const r = await jsonPost(server, `/test/${restaurant._id}/orders/${order._id}/items/${item._id}/decrement`, {}, { 'X-User-Role': 'owner' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const updated = await Order.findById(order._id).lean();
+      assert.equal(updated.items[0].quantity, 2, 'qty reduced 3→2');
+      assert.notEqual(updated.items[0].billAdjustment?.voided, true, 'not voided');
+      assert.equal(updated.status, 'received');
+      assert.equal(updated.total, Math.round(200 * (1 + GST_RATE / 100)), '2×100 + GST');
+    } finally { server.close(); }
+  });
+
+  it('decrement: last unit with a sibling removes the line, round stays open', async () => {
+    const { restaurant, order, itemA, itemB } = await seed();
+    const server = app.listen(0);
+    try {
+      const r = await jsonPost(server, `/test/${restaurant._id}/orders/${order._id}/items/${itemA._id}/decrement`, {}, { 'X-User-Role': 'owner' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const updated = await Order.findById(order._id).lean();
+      assert.equal(updated.items.length, 1, 'item A pulled');
+      assert.equal(updated.items[0]._id.toString(), itemB._id.toString(), 'B remains');
+      assert.notEqual(updated.status, 'cancelled', 'round still open');
+    } finally { server.close(); }
+  });
+
+  it('decrement: last unit of the only item cancels the empty round', async () => {
+    const { restaurant, table, session } = await seed();
+    const order = await Order.create({ restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', status: 'received',
+      items: [{ name: 'Solo', price: 50, quantity: 1 }], subtotal: 50, total: 53 });
+    const item = order.items[0];
+    const server = app.listen(0);
+    try {
+      const r = await jsonPost(server, `/test/${restaurant._id}/orders/${order._id}/items/${item._id}/decrement`, {}, { 'X-User-Role': 'owner' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const updated = await Order.findById(order._id).lean();
+      assert.equal(updated.status, 'cancelled', 'empty round cancelled');
+      assert.equal(updated.items.length, 0, 'item pulled');
+    } finally { server.close(); }
+  });
+
+  it('decrement: settled order without password → 403', async () => {
+    const { restaurant, order, itemA } = await seed({ settled: true });
+    const server = app.listen(0);
+    try {
+      const r = await jsonPost(server, `/test/${restaurant._id}/orders/${order._id}/items/${itemA._id}/decrement`, {}, { 'X-User-Role': 'owner' });
+      assert.equal(r.status, 403, 'settled needs password');
+    } finally { server.close(); }
   });
 
   it('case 2: settled order (order.payment.status=paid), void without password → 403', async () => {

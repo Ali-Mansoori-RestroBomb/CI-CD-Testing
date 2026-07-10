@@ -26,6 +26,10 @@ export const getDashboard = (rid) =>
 export const quickPurchaseStock = (rid, body) =>
   axios.post(`/restaurants/${rid}/inventory/quick-purchase`, body);
 
+/** Suppliers (used as the "vendor" list on expenses). */
+export const listSuppliers = (rid) => axios.get(`/restaurants/${rid}/inventory/suppliers`);
+export const createSupplier = (rid, body) => axios.post(`/restaurants/${rid}/inventory/suppliers`, body);
+
 /**
  * POST /restaurants/:rid/inventory/items/:id/produce
  * Produce N batches of a Made item, consuming components and incrementing
@@ -66,3 +70,19 @@ export const updatePackagingRule = (rid, id, body) =>
  */
 export const deletePackagingRule = (rid, id) =>
   axios.delete(`/restaurants/${rid}/inventory/packaging-rules/${id}`);
+
+// ── Auto stock-link (base menu items) ─────────────────────────────────────────
+export const getStockLinkSuggestions = (rid) =>
+  axios.get(`/restaurants/${rid}/inventory/stock-link-suggestions`);
+export const saveStockLinks = (rid, links) =>
+  axios.post(`/restaurants/${rid}/inventory/stock-links`, { links });
+export const removeStockLink = (rid, menuItemId) =>
+  axios.delete(`/restaurants/${rid}/inventory/stock-links/${menuItemId}`);
+
+// ── Auto stock-link (add-ons / modifier options) ──────────────────────────────
+export const getAddonLinkSuggestions = (rid) =>
+  axios.get(`/restaurants/${rid}/inventory/addon-link-suggestions`);
+export const saveAddonLinks = (rid, links) =>
+  axios.post(`/restaurants/${rid}/inventory/addon-links`, { links });
+export const removeAddonLink = (rid, label) =>
+  axios.delete(`/restaurants/${rid}/inventory/addon-links/${encodeURIComponent(label)}`);

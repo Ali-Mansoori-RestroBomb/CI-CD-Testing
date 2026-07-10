@@ -10,9 +10,9 @@ import Offer from '../models/Offer.js';
 import Rider from '../models/Rider.js';
 import Customer from '../models/Customer.js';
 import { calculateETA } from '../services/eta.service.js';
-import { getNextToken } from '../services/token.service.js';
 import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../services/combo.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
+import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
 import { computeSessionBill, isItemAdjustmentReason } from '../services/sessionBill.service.js';
 import {
@@ -22,24 +22,34 @@ import {
   sendEscPosToLan,
   queuePrintJob,
 } from '../services/printer.service.js';
+import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
-import { sendPushForOrder, getOrderPushContext, sendPushForNewOrder } from '../services/push.service.js';
+import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
+import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
+import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
+import { setConsent } from '../services/whatsapp/consent.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { resolveAppliedOffer } from '../services/offer.service.js';
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
+import { computeInternalValues } from '../utils/internalPunch.js';
 import { deductPackaging, restorePackaging } from '../services/packaging.service.js';
 import { comparePassword } from '../services/auth.service.js';
+import { reconcileOrder } from '../services/orderReconcile.service.js';
+import { recordOrderAudit } from '../services/orderAudit.service.js';
+import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
+import { reserveRoundNumbering, finalizeFirstCheck } from '../services/checkNumber.service.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
 import { isRestaurantOpen } from '../utils/operatingHours.js';
+import { businessWindow } from '../utils/businessWindow.js';
 import {
   resolveCustomer,
   creditLoyaltyPoints,
@@ -49,6 +59,7 @@ import {
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice } from '../utils/zonePrice.js';
 import prepStats from '../services/kitchen/prepStats.instance.js';
+import { createNotification, orderNotificationType } from '../services/notification.service.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -92,9 +103,15 @@ const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'De
  * @param {{ restaurantId: ObjectId, tableId: ObjectId, now: Date, ownerTokenHash?: string }} opts
  * @returns {Promise<mongoose.Document>}
  */
-export async function upsertOpenSession({ restaurantId, tableId, now = new Date(), ownerTokenHash } = {}) {
+export async function upsertOpenSession({ restaurantId, tableId, now = new Date(), ownerTokenHash, customerName, customerPhone } = {}) {
   const setOnInsert = { restaurantId, tableId, startedAt: now };
   if (ownerTokenHash) setOnInsert.ownerTokenHash = ownerTokenHash;
+  // Stamp the customer onto the session at CREATION (first-punch-wins, no extra write) so the
+  // bill, loyalty lookup (getTableBill reads openSession.customerPhone) and settle sheet see
+  // the customer captured in Fast POS — not just the order. Only on insert, so later punches
+  // never clobber a customer already on the session.
+  if (customerName) setOnInsert.customerName = customerName;
+  if (customerPhone) setOnInsert.customerPhone = customerPhone;
   const session = await TableSession.findOneAndUpdate(
     { restaurantId, tableId, endedAt: null },
     {
@@ -222,6 +239,13 @@ export async function createOrder(req, res, next) {
     if (items.length > MAX_ITEMS) {
       return res.status(400).json({ error: `Maximum ${MAX_ITEMS} items per order` });
     }
+    // Validate customer contact when provided (we can't OTP-verify, but the format must be real).
+    if (customerPhone != null && String(customerPhone).trim() && !isValidPhone(customerPhone)) {
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+    }
+    if (customerName != null && String(customerName).trim() && !isValidCustomerName(customerName)) {
+      return res.status(400).json({ error: 'Enter a valid name.' });
+    }
     for (const line of items) {
       const q = Number(line.quantity);
       if (!Number.isInteger(q) || q < 1 || q > MAX_QTY) {
@@ -259,6 +283,9 @@ export async function createOrder(req, res, next) {
       }
       if (!deliveryPayload?.pinCode || String(deliveryPayload.pinCode).trim().length !== 6) {
         return res.status(400).json({ error: '6-digit pin code required for delivery' });
+      }
+      if (deliveryPayload?.phone != null && String(deliveryPayload.phone).trim() && !isValidPhone(deliveryPayload.phone)) {
+        return res.status(400).json({ error: 'Enter a valid 10-digit delivery mobile number.' });
       }
       const restaurant = await Restaurant.findById(restaurantId).select('settings plan.tier segment').lean();
       const deliveryAllowed = restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen';
@@ -524,8 +551,15 @@ export async function createOrder(req, res, next) {
     }
 
     let sessionId = null;
+    let session = null;
     if (!isDelivery && table && !isCounter) {
-      const session = await upsertOpenSession({ restaurantId, tableId: table._id, now: new Date() });
+      session = await upsertOpenSession({
+        restaurantId,
+        tableId: table._id,
+        now: new Date(),
+        customerName: customerNameFinal,
+        customerPhone: customerPhoneFinal,
+      });
       sessionId = session._id;
     }
 
@@ -615,61 +649,95 @@ export async function createOrder(req, res, next) {
         estimatedDeliveryMinutes: estimatedTime,
       };
     }
-    if (isCounter) {
-      const tz = settings.timezone || 'Asia/Kolkata';
-      orderData.tokenNumber = await getNextToken(restaurantId, tz);
+    // tokenNumber (daily "Order #") is now assigned for ALL order types in the
+    // Order pre-save hook, business-day aware. (Was counter-only + raw-midnight here.)
+
+    // Dine-in check numbering: a later round on an open session gets a suffixed number sharing the
+    // session's check; the first round / standalone orders fall through to the base generator.
+    // Safe: roundSeq is reserved atomically ($inc) + checkNumber is immutable once set, so a round's
+    // suffixed orderNumber can never collide → never hits the base-regen E11000 retry.
+    const roundNumbering = await reserveRoundNumbering(session);
+    if (roundNumbering) {
+      orderData.orderNumber = roundNumbering.orderNumber;
+      orderData.checkNumber = roundNumbering.checkNumber;
+      orderData.roundSeq = roundNumbering.roundSeq;
+      // Later rounds inherit the bill's daily token (pre-save hook then skips) so the
+      // whole table is ONE "Order #", not one per round.
+      if (roundNumbering.tokenNumber != null) orderData.tokenNumber = roundNumbering.tokenNumber;
     }
+
     const order = new Order(orderData);
     await order.save();
-
-    if (appliedOffer?.offerId) {
-      Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
-      recordRedemption({
-        restaurantId,
-        offer: appliedOffer,
-        orderId: order._id,
-        source: isDelivery ? 'delivery' : 'customer',
-        customerPhone: order.customerPhone,
-      }).catch(() => {});
-    }
-
-    await deductItemStock(orderItems, restaurantId, req.app.get('io'));
-    await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
-    await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
-
-    if (order.customerId) {
-      await Customer.updateOne(
-        { _id: order.customerId },
-        {
-          $set: { lastOrderAt: order.createdAt, lastOrderId: order._id },
-          $inc: { orderCount: 1 },
-        }
-      );
-    }
+    await finalizeFirstCheck(session, order); // first round → record the session's check number (in the returned order)
 
     const io = req.app.get('io');
-    if (order.status === 'pending_approval') {
-      if (io) {
-        // Always emit the legacy room-pending event (room-service captain queues listen to this)
+    const isPending = order.status === 'pending_approval';
+    // Emit the real-time signal BEFORE responding so the KDS / dashboard light up instantly.
+    if (io) {
+      if (isPending) {
         io.to(`restaurant:${restaurantId}`).emit('room:order_pending', order.toObject());
-        if (isPwaApprovalOrder) {
-          // Also emit a general event so the Orders page / pending section can react
-          io.to(`restaurant:${restaurantId}`).emit('order:pending_approval', order.toObject());
-        }
-      }
-      // Notify owner/staff via push regardless of which pending path triggered this
-      sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
-      // KOT and receipt are HELD — emitted on approve (Task 3)
-    } else if (!needsPrePay) {
-      if (io) {
+        if (isPwaApprovalOrder) io.to(`restaurant:${restaurantId}`).emit('order:pending_approval', order.toObject());
+      } else if (!needsPrePay) {
         io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
       }
-      sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
-      await printOrderReceipt(order, restaurant);
-      await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
     }
 
+    // Respond NOW — the order is saved + the kitchen already has the socket event. Everything
+    // below is a best-effort side-effect (stock, customer stats, notifications, receipt/KOT
+    // print) that must NOT block the punch. Runs after the response so the counter stays snappy
+    // even under a rush; failures are logged, never surfaced to the (already-served) client.
     res.status(201).json(order);
+
+    // Exposed only so tests can `await res.punchSideEffects` before asserting stock/print/
+    // notifications. Production never awaits it — it's fire-and-forget.
+    res.punchSideEffects = (async () => {
+      try {
+        notifyRegisterClosedOnOrder(io, restaurantId).catch(() => {});
+        if (appliedOffer?.offerId) {
+          Offer.updateOne({ _id: appliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
+          recordRedemption({
+            restaurantId, offer: appliedOffer, orderId: order._id,
+            source: isDelivery ? 'delivery' : 'customer', customerPhone: order.customerPhone,
+          }).catch(() => {});
+        }
+        await deductItemStock(orderItems, restaurantId, io);
+        await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
+        await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
+        if (order.customerId) {
+          await Customer.updateOne(
+            { _id: order.customerId },
+            { $set: { lastOrderAt: order.createdAt, lastOrderId: order._id }, $inc: { orderCount: 1 } }
+          );
+        }
+        if (isPending) {
+          await createNotification(io, {
+            restaurantId, type: 'pwa_order',
+            title: 'Order needs approval',
+            body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
+            severity: 'high', refType: 'order', refId: order._id,
+            deepLink: `/orders?focus=${order._id}`,
+            meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+          });
+          // KOT + receipt are HELD — emitted on approve.
+        } else if (!needsPrePay) {
+          const type = orderNotificationType(order);
+          await createNotification(io, {
+            restaurantId, type,
+            title: type === 'pwa_order' ? 'New PWA order' : 'Order punched',
+            body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
+            severity: type === 'pwa_order' ? 'high' : 'info',
+            refType: 'order', refId: order._id,
+            deepLink: `/orders?focus=${order._id}`,
+            meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+          });
+          await printOrderReceipt(order, restaurant);
+          await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+        }
+      } catch (bgErr) {
+        console.error('[punch] deferred side-effects failed for order', order?._id?.toString(), '—', bgErr?.message);
+      }
+    })();
+    return;
   } catch (err) {
     next(err);
   }
@@ -686,15 +754,44 @@ export async function createManualOrder(req, res, next) {
       isTakeaway: isTakeawayBody,
       customerName,
       customerPhone,
+      delivery: deliveryBody,
+      deliveryCharge: deliveryChargeBody,
     } = req.body;
+
+    // Validate customer contact when provided (format must be a real mobile / name).
+    if (customerPhone != null && String(customerPhone).trim() && !isValidPhone(customerPhone)) {
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+    }
+    if (customerName != null && String(customerName).trim() && !isValidCustomerName(customerName)) {
+      return res.status(400).json({ error: 'Enter a valid name.' });
+    }
 
     // Pay-&-punch inputs
     const skipKot = Boolean(req.body?.skipKot);
-    const paymentMethodBody = req.body?.paymentMethod || null;
-    const paymentSplitsBody = req.body?.paymentSplits || null;
-    const manualDiscountBody = req.body?.manualDiscount || null;
-    const offerIdBody = req.body?.offerId || null;
-    const offerCodeBody = req.body?.offerCode || null;
+    let paymentMethodBody = req.body?.paymentMethod || null;
+    let paymentSplitsBody = req.body?.paymentSplits || null;
+    let manualDiscountBody = req.body?.manualDiscount || null;
+    let offerIdBody = req.body?.offerId || null;
+    let offerCodeBody = req.body?.offerCode || null;
+
+    // Bogus / internal punch — whole order is free and NOT a sale.
+    const internalBody = req.body?.internal;
+    const isInternalPunch = internalBody?.isInternal === true;
+    if (isInternalPunch) {
+      const REASONS = ['staff_meal', 'complimentary', 'tasting', 'owner', 'remake'];
+      if (!REASONS.includes(internalBody.reason)) return res.status(400).json({ error: 'A reason is required for a bogus punch' });
+      if (!internalBody.staffId || !mongoose.Types.ObjectId.isValid(String(internalBody.staffId))) {
+        return res.status(400).json({ error: 'A staff member is required for a bogus punch' });
+      }
+      // Internal punches are always free and already marked paid — make any
+      // payment/offer/discount inputs the caller sent inert so the pay-&-punch
+      // and offer-resolution blocks below never re-monetize the order.
+      paymentMethodBody = null;
+      paymentSplitsBody = null;
+      manualDiscountBody = null;
+      offerIdBody = null;
+      offerCodeBody = null;
+    }
 
     // Mutual exclusivity: offer + other discount at the same time is disallowed.
     if ((offerIdBody || offerCodeBody) && (manualDiscountBody || (req.body?.loyaltyRedeemPoints != null && Number(req.body.loyaltyRedeemPoints) > 0))) {
@@ -733,9 +830,12 @@ export async function createManualOrder(req, res, next) {
       }
     }
 
-    const isCounter = orderTypeBody === 'counter';
+    // Bogus/internal punches are standalone — route them through the counter path so they never
+    // create/join a TableSession or mark a dine-in table occupied, even when started from a table.
+    const isDelivery = orderTypeBody === 'delivery';
+    const isCounter = orderTypeBody === 'counter' || isInternalPunch;
     let table;
-    if (isCounter) {
+    if (isCounter || isDelivery) {
       table = await Table.findOne({ restaurantId, tableType: 'counter', isActive: true });
       if (!table) {
         table = await Table.create({ restaurantId, tableType: 'counter', tableNumber: 0, label: 'Counter Pickup', isActive: true, qrToken: `counter_${restaurantId}_${Date.now()}` });
@@ -748,13 +848,15 @@ export async function createManualOrder(req, res, next) {
     }
 
     const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
+    // Fetch the FULL restaurant once (superset of the slot/plan/settings fields used below)
+    // in parallel with the menu — dedupes what used to be 3 separate Restaurant.findById round-trips.
     const [restaurantForSlot, menuItems] = await Promise.all([
-      Restaurant.findById(restaurantId).select('settings.timezone settings.serviceSlots settings.zonePricing').lean(),
+      Restaurant.findById(restaurantId).select('settings name legalName address addressLine2 city state stateCode pincode gstin flags plan location segment').lean(),
       menuItemIds.length
         ? MenuItem.find({
             _id: { $in: menuItemIds },
             restaurantId,
-            isAvailable: true,
+            ...(isInternalPunch ? {} : { isAvailable: true }), // bogus/internal punch: allow unavailable items
           }).lean()
         : Promise.resolve([]),
     ]);
@@ -795,7 +897,7 @@ export async function createManualOrder(req, res, next) {
       if (isBuildYourComboRequestLine(line)) continue;
       const menuItem = menuMap.get(line.menuItemId?.toString());
       if (!menuItem || !line.quantity || line.quantity < 1) continue;
-      if (currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
+      if (!isInternalPunch && currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
         return res.status(400).json({
           error: 'One or more items are not available in the current service slot. Please check the menu.',
         });
@@ -876,12 +978,27 @@ export async function createManualOrder(req, res, next) {
     }
 
     if (orderItems.length === 0) {
+      // Name the culprit when the requested items were dropped for being unavailable — the bare
+      // "No valid items" is confusing when the item looked orderable (e.g. a stale Fast POS grid).
+      if (!isInternalPunch && menuItemIds.length) {
+        const requested = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).select('name isAvailable').lean();
+        const off = requested.filter((m) => m.isAvailable === false).map((m) => m.name);
+        if (off.length) {
+          const plural = off.length > 1;
+          return res.status(400).json({ error: `${off.join(', ')} ${plural ? 'are' : 'is'} currently unavailable. Mark ${plural ? 'them' : 'it'} available to sell, or use a Bogus punch.` });
+        }
+      }
       return res.status(400).json({ error: 'No valid items' });
     }
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name flags plan').lean();
+    const restaurant = restaurantForSlot; // already fetched with the full field set above — no re-fetch
+    // Trimmed customer from this punch — stamped onto the session so the bill, loyalty lookup
+    // (getTableBill reads openSession.customerPhone) and settle sheet see the customer captured
+    // in Fast POS, not just the order.
+    const custNameForSession = customerName ? String(customerName).trim().slice(0, 100) : undefined;
+    const custPhoneForSession = customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined;
     let session = null;
-    if (!isCounter) {
+    if (!isCounter && !isDelivery) {
       session = await TableSession.findOne({
         restaurantId,
         tableId: table._id,
@@ -894,17 +1011,57 @@ export async function createManualOrder(req, res, next) {
           tableId: table._id,
           startedAt: now,
           lastActivityAt: now,
+          ...(custNameForSession ? { customerName: custNameForSession } : {}),
+          ...(custPhoneForSession ? { customerPhone: custPhoneForSession } : {}),
         });
       } else {
         await touchSessionActivityById(session._id);
+        // Fill the session customer from this punch only if it doesn't have one yet
+        // (first-punch-with-a-customer wins; never overwrite an existing session customer).
+        const custSet = {};
+        if (custNameForSession && !session.customerName) custSet.customerName = custNameForSession;
+        if (custPhoneForSession && !session.customerPhone) custSet.customerPhone = custPhoneForSession;
+        if (Object.keys(custSet).length) {
+          await TableSession.updateOne({ _id: session._id }, { $set: custSet });
+          Object.assign(session, custSet);
+        }
       }
+    }
+
+    let deliveryFee = 0;
+    let deliveryPayload;
+    if (isDelivery) {
+      const deliveryOn = restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen';
+      if (!deliveryOn || !hasPlanFeature(restaurant, 'delivery')) {
+        return res.status(403).json({ error: 'Delivery is not available on this plan.' });
+      }
+      const addr = deliveryBody?.address ? String(deliveryBody.address).trim() : '';
+      const pin = deliveryBody?.pinCode ? String(deliveryBody.pinCode).trim() : '';
+      if (!addr) return res.status(400).json({ error: 'Delivery address is required.' });
+      if (!/^\d{6}$/.test(pin)) return res.status(400).json({ error: 'A valid 6-digit pincode is required.' });
+      if (deliveryBody?.phone && !isValidPhone(deliveryBody.phone)) {
+        return res.status(400).json({ error: 'Enter a valid 10-digit delivery phone.' });
+      }
+      const provided = Number(deliveryChargeBody);
+      if (Number.isFinite(provided) && provided >= 0) {
+        deliveryFee = Math.round(provided * 100) / 100;
+      } else {
+        const dv = await validateDeliverability(restaurant, pin, null);
+        deliveryFee = dv.totalDeliveryFee || 0;
+      }
+      deliveryPayload = {
+        address: addr,
+        landmark: deliveryBody?.landmark ? String(deliveryBody.landmark).trim() : undefined,
+        pinCode: pin,
+        phone: deliveryBody?.phone ? String(deliveryBody.phone).trim() : undefined,
+      };
     }
 
     const estimatedTime = await calculateETA(restaurantId, prepTimes);
     const manualRail = restaurant?.settings?.kitchen?.railModeEnabled === true;
 
     // Phase 3: assemble extra charges (auto-applied presets + ad-hoc), compute round-off.
-    const orderTypeForCharge = isCounter ? 'takeaway' : 'dine_in';
+    const orderTypeForCharge = isDelivery ? 'delivery' : (isCounter ? 'takeaway' : 'dine_in');
     const presetCharges = (restaurant.settings?.charges || [])
       .filter((c) => c.enabled !== false && (c.autoApplyTo === 'all' || c.autoApplyTo === orderTypeForCharge))
       .map((c) => ({
@@ -945,22 +1102,24 @@ export async function createManualOrder(req, res, next) {
         throw err;
       }
     }
-    const finalTotal = Math.max(0, roundedTotal - offerDiscountAmount);
+    const finalTotal = Math.max(0, roundedTotal - offerDiscountAmount) + deliveryFee;
 
     const orderData = {
       restaurantId,
-      orderType: isCounter ? 'counter' : 'dine_in',
+      orderType: isDelivery ? 'delivery' : (isCounter ? 'counter' : 'dine_in'),
       tableId: table._id,
       tableNumber: table.tableNumber,
       sessionId: session?._id || undefined,
-      tableType: isCounter ? 'counter' : table.tableType || 'dine_in',
+      tableType: (isCounter || isDelivery) ? 'counter' : table.tableType || 'dine_in',
       isTakeaway: isCounter ? Boolean(isTakeawayBody) : false,
       customerName: customerName ? String(customerName).trim().slice(0, 100) : undefined,
       customerPhone: customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined,
       items: orderItems,
       subtotal,
-      deliveryCharge: 0,
+      deliveryCharge: deliveryFee,
+      ...(deliveryPayload ? { delivery: deliveryPayload } : {}),
       total: finalTotal,
+      ...(isInternalPunch ? { total: 0, subtotal: 0, paymentMethod: null } : {}),
       charges: orderCharges,
       roundOff,
       ...(manualAppliedOffer && { appliedOffer: manualAppliedOffer }),
@@ -973,12 +1132,99 @@ export async function createManualOrder(req, res, next) {
       const waves = buildWaveProgress(orderItems, restaurant.settings.kitchen);
       if (waves?.length) orderData.waveProgress = waves;
     }
-    if (isCounter && !restaurant?.flags?.spotMapOrdering) {
-      const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
-      orderData.tokenNumber = await getNextToken(restaurantId, tz);
+    // tokenNumber (daily "Order #") is now assigned for ALL order types in the
+    // Order pre-save hook, business-day aware. (Was counter-only + raw-midnight here.)
+
+    // Dine-in check numbering: a later round on an open session gets a suffixed number sharing the
+    // session's check; the first round / standalone orders fall through to the base generator.
+    // Safe: roundSeq is reserved atomically ($inc) + checkNumber is immutable once set, so a round's
+    // suffixed orderNumber can never collide → never hits the base-regen E11000 retry.
+    const roundNumbering = await reserveRoundNumbering(session);
+    if (roundNumbering) {
+      orderData.orderNumber = roundNumbering.orderNumber;
+      orderData.checkNumber = roundNumbering.checkNumber;
+      orderData.roundSeq = roundNumbering.roundSeq;
+      // Later rounds inherit the bill's daily token (pre-save hook then skips) so the
+      // whole table is ONE "Order #", not one per round.
+      if (roundNumbering.tokenNumber != null) orderData.tokenNumber = roundNumbering.tokenNumber;
     }
+
+    // Offline replay: use the device's leased numbers + stamp the idempotency key.
+    // The (restaurantId, offline.clientOpId) unique index makes a re-sent op fail on
+    // save (E11000) so it can never double-create.
+    if (req._offlineReplay && req.body?._offline) {
+      const off = req.body._offline;
+      if (off.orderNumber) orderData.orderNumber = off.orderNumber; // pre-assigned → pre-save hook skips
+      if (off.tokenNumber != null) orderData.tokenNumber = off.tokenNumber;
+      orderData.offline = {
+        clientOpId: off.clientOpId,
+        deviceId: off.deviceId,
+        leaseId: off.leaseId,
+        origin: 'offline_device',
+      };
+      if (off.clientTs) orderData.placedAt = new Date(off.clientTs);
+    }
+
     const order = new Order(orderData);
+    if (isInternalPunch) {
+      const { menuValue, costValue } = await computeInternalValues(orderItems, restaurantId);
+      order.internal = {
+        isInternal: true,
+        reason: internalBody.reason,
+        staffId: internalBody.staffId,
+        staffName: String(internalBody.staffName || '').slice(0, 80),
+        menuValue, costValue,
+      };
+      order.payment = order.payment || {};
+      order.payment.status = 'paid';
+      order.payment.method = 'cash'; // enum-safe placeholder; total is 0
+      order.markModified('internal');
+      order.markModified('payment');
+    }
     await order.save();
+    await finalizeFirstCheck(session, order); // first round → record the session's check number
+
+    // Customer attribution — store/enrich the Customer from this punch so a name + number
+    // entered in Fast POS actually lands on the Customers page (with order count + spend),
+    // independent of loyalty. Upsert by phone, fill a BLANK name without clobbering a real one,
+    // link the order, and bump counters. Best-effort: never fail the punch on this.
+    if (!isInternalPunch && order.customerPhone) {
+      try {
+        const nm = (order.customerName || '').trim();
+        // NOTE: restaurantId + phone come from the (Mongoose-cast) filter on upsert — do NOT
+        // set them in the pipeline, or restaurantId would be stored as a raw string (aggregation
+        // $set does no schema casting) and break every ObjectId match afterwards.
+        const cust = await Customer.findOneAndUpdate(
+          { restaurantId, phone: order.customerPhone },
+          [
+            {
+              $set: {
+                // fill name only when the stored one is missing/blank (don't overwrite a real name)
+                name: { $cond: [{ $in: [{ $ifNull: ['$name', ''] }, ['', null]] }, nm, '$name'] },
+                orderCount: { $add: [{ $ifNull: ['$orderCount', 0] }, 1] },
+                totalSpend: { $add: [{ $ifNull: ['$totalSpend', 0] }, order.total || 0] },
+                lastOrderAt: order.createdAt,
+                lastOrderId: order._id,
+                // Pipeline upserts don't apply schema defaults, so set lastSeenAt explicitly —
+                // it's the "Last visit" the Customers page sorts by (default desc), so a newly
+                // added / just-punched customer sorts to the TOP as expected.
+                lastSeenAt: order.createdAt,
+                firstSeenAt: { $ifNull: ['$firstSeenAt', order.createdAt] },
+              },
+            },
+          ],
+          { new: true, upsert: true }
+        );
+        if (cust?._id) {
+          order.customerId = cust._id; // so the emit below + any later order.save() persist it
+          await Order.updateOne({ _id: order._id }, { $set: { customerId: cust._id } });
+        }
+      } catch (custErr) {
+        console.error('[punch] customer attribution failed for order', order?._id?.toString(), '—', custErr?.message);
+      }
+    }
+
+    notifyRegisterClosedOnOrder(req.app.get('io'), restaurantId).catch(() => {}); // nudge to open drawer if none is running
 
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (manualAppliedOffer?.offerId) {
@@ -1000,7 +1246,18 @@ export async function createManualOrder(req, res, next) {
     if (io) {
       io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
     }
-    sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
+    try {
+      const type = orderNotificationType(order);
+      await createNotification(io, {
+        restaurantId, type,
+        title: type === 'pwa_order' ? 'New PWA order' : 'Order punched',
+        body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
+        severity: type === 'pwa_order' ? 'high' : 'info',
+        refType: 'order', refId: order._id,
+        deepLink: `/orders?focus=${order._id}`,
+        meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+      });
+    } catch (e) { console.error('[notif] manual order create', e); }
 
     // -----------------------------------------------------------------------
     // Pay-&-punch: if a payment method or splits were supplied, record payment
@@ -1067,7 +1324,16 @@ export async function createManualOrder(req, res, next) {
       const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
       const gstRate = restaurant.settings?.gstRatePercent;
       // computeSessionBill expects an array of orders with .items and .charges.
-      const { grandTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+      const { grandTotal, manualDiscountAmount, offerDiscountTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+
+      // Persist the discounted total + discount onto the order (see settleCounterOrder):
+      // order.total is what the Orders list / drawer / analytics read.
+      order.total = grandTotal;
+      order.discountAmount = Math.round(((manualDiscountAmount || 0) + (offerDiscountTotal || 0)) * 100) / 100;
+      if (order.manualDiscount && manualDiscountAmount > 0) {
+        order.manualDiscount.amount = manualDiscountAmount;
+        order.markModified('manualDiscount');
+      }
 
       // Parse splits (mirrors normalizeBillPaymentSplits in table.controller.js).
       let splits;
@@ -1147,9 +1413,25 @@ export async function createManualOrder(req, res, next) {
       await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
     }
 
-    // Bill: only print when a payment was captured at punch time.
-    if (paid) {
+    // Bill: print when a payment was captured at punch time, unless the caller
+    // settled without printing (print: false).
+    if (paid && req.body?.print !== false) {
       await printOrderReceipt(order, restaurant);
+    }
+
+    // Fast POS e-bill: WhatsApp the invoice PDF to the customer, if the cashier
+    // requested it and the restaurant has it configured. Fire-and-forget — the order
+    // is already placed, so nothing here can fail the response.
+    if (paid && req.body?.sendEbill && order.customerPhone && restaurant?.settings?.whatsapp?.ebillEnabled) {
+      try {
+        const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
+        // Customer handed over their number at the counter and asked for the e-bill → record consent.
+        await setConsent(restaurantId, order.customerPhone, 'in', 'fast_pos');
+        sendEbillWhatsApp({ restaurant, customerPhone: order.customerPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber, total: order.total })
+          .catch((e) => console.error('[createManualOrder] e-bill whatsapp failed:', e.message));
+      } catch (e) {
+        console.error('[createManualOrder] e-bill build failed (order already placed):', e.message);
+      }
     }
 
     res.status(201).json(order);
@@ -1512,7 +1794,7 @@ function buildCafeMakeNext(orders) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source } =
+    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus } =
       req.query;
     /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
     const scope = scopeFromQuery || orderType;
@@ -1542,11 +1824,21 @@ export async function listOrders(req, res, next) {
     } else if (scope === 'room') {
       filter.tableType = 'room';
     }
+    if (paymentStatus === 'unpaid') filter['payment.status'] = { $ne: 'paid' };
+    else if (paymentStatus === 'paid') filter['payment.status'] = 'paid';
+    // Bogus/internal punches are a separate section: shown only under the Internal tab, kept out
+    // of the normal management tabs. The kitchen view (KDS) is exempt — internal punches still cook.
+    if (scope === 'internal') {
+      filter['internal.isInternal'] = true;
+    } else if (view !== 'kitchen') {
+      filter['internal.isInternal'] = { $ne: true };
+    }
     if (startDate && endDate) {
-      filter.createdAt = {
-        $gte: new Date(String(startDate)),
-        $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
-      };
+      // Interpret the date range in the outlet's business day (timezone + businessDayStart),
+      // not UTC — so "Today" on the orders page matches the outlet's set hours.
+      const rDoc = await Restaurant.findById(restaurantId).select('settings.timezone settings.businessDayStart').lean();
+      const { start, end } = businessWindow(rDoc, startDate, endDate);
+      filter.createdAt = { $gte: start, $lt: end };
     }
     if (search) {
       const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1596,6 +1888,16 @@ export async function listOrders(req, res, next) {
         return res.json({ orders, total, ...cafeMakeNext });
       }
     }
+    // Takeaway + delivery tiles show a prep-aware timer — attach each order's prep estimate.
+    if ((scope === 'counter' || scope === 'delivery') && orders.length) {
+      const ids = [...new Set(orders.flatMap((o) => (o.items || []).map((it) => it.menuItemId)).filter(Boolean).map(String))];
+      const prep = await MenuItem.find({ restaurantId, _id: { $in: ids } }).select('_id prepTime').lean();
+      const prepMap = new Map(prep.map((m) => [String(m._id), Number(m.prepTime) || 10]));
+      orders = orders.map((o) => ({
+        ...o,
+        prepMinutes: (o.items || []).reduce((s, it) => s + (prepMap.get(String(it.menuItemId)) || 0), 0),
+      }));
+    }
     res.json({ orders, total });
   } catch (err) {
     next(err);
@@ -1609,13 +1911,16 @@ export async function ordersSummary(req, res, next) {
     const { startDate, endDate } = req.query;
     const match = { restaurantId: new mongoose.Types.ObjectId(restaurantId) };
     if (startDate && endDate) {
-      match.createdAt = {
-        $gte: new Date(String(startDate)),
-        $lte: new Date(`${String(endDate).slice(0, 10)}T23:59:59.999Z`),
-      };
+      // Business-day window (outlet timezone + businessDayStart), consistent with listOrders.
+      const rDoc = await Restaurant.findById(restaurantId).select('settings.timezone settings.businessDayStart').lean();
+      const { start, end } = businessWindow(rDoc, startDate, endDate);
+      match.createdAt = { $gte: start, $lt: end };
     }
+    // Bogus/internal punches aren't sales — count them separately and keep them out of the totals.
+    const internalMatch = { ...match, 'internal.isInternal': true };
+    match['internal.isInternal'] = { $ne: true };
 
-    const [totals, byKind, topItem] = await Promise.all([
+    const [totals, byKind, topItem, internalCount] = await Promise.all([
       Order.aggregate([
         { $match: match },
         { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
@@ -1639,10 +1944,11 @@ export async function ordersSummary(req, res, next) {
         { $sort: { qty: -1 } },
         { $limit: 1 },
       ]),
+      Order.countDocuments(internalMatch),
     ]);
 
     const t = totals[0] || { count: 0, revenue: 0 };
-    const countsByTab = { all: t.count, dine_in: 0, delivery: 0, counter: 0, room: 0 };
+    const countsByTab = { all: t.count, dine_in: 0, delivery: 0, counter: 0, room: 0, internal: internalCount };
     const revenueByTab = { dine_in: 0, delivery: 0, counter: 0, room: 0 };
     for (const b of byKind) {
       const k = b._id;
@@ -1742,13 +2048,14 @@ export function computeWaitEstimates(openSessions, waitlistEntries, avgDiningMin
 export async function getActiveOrdersByTable(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining] = await Promise.all([
+    const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining, menuPrep] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings').lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing isAc').lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
       getSmartAvgDining(restaurantId),
+      MenuItem.find({ restaurantId }).select('_id prepTime').lean(),
     ]);
     const settings = restaurant?.settings || {};
     const avgDiningMin =
@@ -1783,67 +2090,46 @@ export async function getActiveOrdersByTable(req, res, next) {
       sessionsByTableId.get(key).push(s);
     }
 
-    const result = await Promise.all(
-      tables.map(async (table) => {
-        const tableSessions = sessionsByTableId.get(table._id.toString());
-        if (!tableSessions || tableSessions.length === 0) {
-          const pendingRoomOrder = table.tableType === 'room'
-            ? await Order.findOne({
-                restaurantId,
-                tableId: table._id,
-                status: 'pending_approval',
-              }).select('_id orderNumber').lean()
-            : null;
-          return {
-            tableId: table._id,
-            tableNumber: table.tableNumber,
-            label: table.label,
-            capacity: table.capacity ?? 4,
-            orderingEnabled: table.orderingEnabled !== false,
-            tableType: table.tableType || 'dine_in',
-            floorOrWing: table.floorOrWing,
-            isAc: !!table.isAc,
-            status: pendingRoomOrder ? 'pending_captain' : 'free',
-            orderId: pendingRoomOrder?._id ?? null,
-            orderNumber: pendingRoomOrder?.orderNumber ?? null,
-            hasOpenSession: false,
-          };
-        }
-        const sessionIds = tableSessions.map((s) => s._id);
-        const activeOrder = await Order.findOne({
-          restaurantId,
-          tableId: table._id,
-          sessionId: { $in: sessionIds },
-          status: { $in: ACTIVE_STATUSES },
-        })
-          .sort({ createdAt: -1 })
-          .select('_id orderNumber status')
-          .lean();
-        const latestOrder = await Order.findOne({
-          restaurantId,
-          tableId: table._id,
-          sessionId: { $in: sessionIds },
-        })
-          .sort({ createdAt: -1 })
-          .select('_id orderNumber status customerId customerName sessionId')
-          .lean();
-        const sessionOrders = await Order.find({
-          restaurantId,
-          tableId: table._id,
-          sessionId: { $in: sessionIds },
-          status: { $nin: ['cancelled'] },
-        }).select('total').lean();
-        const runningTotal = sessionOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
-        let status = activeOrder ? activeOrder.status : 'pending_bill';
-        if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
-        // Primary session: the one containing the most recent order, or the
-        // most recently started if there are no orders (e.g. an empty ghost
-        // session — this case should be rare post-fix).
-        const primarySession = latestOrder?.sessionId
-          ? (tableSessions.find((s) => s._id.toString() === latestOrder.sessionId.toString()) ?? tableSessions[0])
-          : tableSessions.reduce((a, b) => (a.startedAt > b.startedAt ? a : b));
-        const isRoom = table.tableType === 'room';
-        const base = {
+    // Item prep-time map for the spot-map timer's "prep + buffer" allowance.
+    const prepMap = new Map(menuPrep.map((m) => [String(m._id), Number(m.prepTime) || 10]));
+
+    // Batch ALL order reads instead of ~3-4 findOnes PER TABLE (this endpoint is polled
+    // continuously): one query for every open session's orders + one for pending room
+    // orders on empty room tables, then group in memory.
+    const allSessionIds = openSessionsWithExpectedFreeAt.map((s) => s._id);
+    const roomTableIdsNoSession = tables
+      .filter((t) => t.tableType === 'room' && !sessionsByTableId.has(t._id.toString()))
+      .map((t) => t._id);
+    const [sessionOrderRows, pendingRoomRows] = await Promise.all([
+      allSessionIds.length
+        ? Order.find({ restaurantId, sessionId: { $in: allSessionIds } })
+            .select('_id orderNumber status customerId customerName sessionId total items createdAt')
+            .sort({ createdAt: -1 }).lean()
+        : Promise.resolve([]),
+      roomTableIdsNoSession.length
+        ? Order.find({ restaurantId, tableId: { $in: roomTableIdsNoSession }, status: 'pending_approval' })
+            .select('_id orderNumber tableId createdAt').sort({ createdAt: -1 }).lean()
+        : Promise.resolve([]),
+    ]);
+    const ordersBySession = new Map();
+    for (const o of sessionOrderRows) {
+      const k = String(o.sessionId);
+      if (!ordersBySession.has(k)) ordersBySession.set(k, []);
+      ordersBySession.get(k).push(o);
+    }
+    const pendingRoomByTable = new Map();
+    for (const o of pendingRoomRows) {
+      const k = String(o.tableId);
+      if (!pendingRoomByTable.has(k)) pendingRoomByTable.set(k, o); // desc sort → first seen is latest
+    }
+
+    const result = tables.map((table) => {
+      const tableSessions = sessionsByTableId.get(table._id.toString());
+      if (!tableSessions || tableSessions.length === 0) {
+        const pendingRoomOrder = table.tableType === 'room'
+          ? (pendingRoomByTable.get(table._id.toString()) || null)
+          : null;
+        return {
           tableId: table._id,
           tableNumber: table.tableNumber,
           label: table.label,
@@ -1852,29 +2138,64 @@ export async function getActiveOrdersByTable(req, res, next) {
           tableType: table.tableType || 'dine_in',
           floorOrWing: table.floorOrWing,
           isAc: !!table.isAc,
-          status,
-          orderId: latestOrder?._id,
-          orderNumber: latestOrder?.orderNumber,
-          hasOpenSession: true,
-          billRequested: !!primarySession.billRequestedAt,
-          ...(primarySession.billRequestedAt && { billRequestedAt: primarySession.billRequestedAt }),
-          sessionPaymentStatus: primarySession.payment?.status === 'paid' ? 'paid' : 'unpaid',
-          _customerId: latestOrder?.customerId,
-          customerName: latestOrder?.customerName || null,
-          runningTotal: Math.round(runningTotal * 100) / 100,
-          hasManualDiscount: !!primarySession.manualDiscount,
-          manualDiscountAmount: primarySession.manualDiscount?.amount ?? null,
+          status: pendingRoomOrder ? 'pending_captain' : 'free',
+          orderId: pendingRoomOrder?._id ?? null,
+          orderNumber: pendingRoomOrder?.orderNumber ?? null,
+          hasOpenSession: false,
         };
-        if (!isRoom) {
-          const startedAt = primarySession.startedAt;
-          const expectedFreeAtMs = primarySession.expectedFreeAt;
-          base.sessionStartedAt = startedAt;
-          base.expectedFreeAt = new Date(expectedFreeAtMs);
-          base.estimatedMinutesUntilFree = Math.max(0, Math.round((expectedFreeAtMs - nowMs) / 60000));
-        }
-        return base;
-      })
-    );
+      }
+      // All orders across this table's open session(s), newest first.
+      const orders = tableSessions
+        .flatMap((s) => ordersBySession.get(String(s._id)) || [])
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      const latestOrder = orders[0] || null;
+      const activeOrder = orders.find((o) => ACTIVE_STATUSES.includes(o.status)) || null;
+      const sessionOrders = orders.filter((o) => o.status !== 'cancelled');
+      const runningTotal = sessionOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+      const prepMinutes = sessionOrders.reduce(
+        (sum, o) => sum + (o.items || []).reduce((s, it) => s + (prepMap.get(String(it.menuItemId)) || 0), 0),
+        0,
+      );
+      let status = activeOrder ? activeOrder.status : 'pending_bill';
+      if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
+      // Primary session: the one containing the most recent order, or the
+      // most recently started if there are no orders (e.g. an empty ghost session).
+      const primarySession = latestOrder?.sessionId
+        ? (tableSessions.find((s) => s._id.toString() === latestOrder.sessionId.toString()) ?? tableSessions[0])
+        : tableSessions.reduce((a, b) => (a.startedAt > b.startedAt ? a : b));
+      const isRoom = table.tableType === 'room';
+      const base = {
+        tableId: table._id,
+        tableNumber: table.tableNumber,
+        label: table.label,
+        capacity: table.capacity ?? 4,
+        orderingEnabled: table.orderingEnabled !== false,
+        tableType: table.tableType || 'dine_in',
+        floorOrWing: table.floorOrWing,
+        isAc: !!table.isAc,
+        status,
+        orderId: latestOrder?._id,
+        orderNumber: latestOrder?.orderNumber,
+        hasOpenSession: true,
+        billRequested: !!primarySession.billRequestedAt,
+        ...(primarySession.billRequestedAt && { billRequestedAt: primarySession.billRequestedAt }),
+        sessionPaymentStatus: primarySession.payment?.status === 'paid' ? 'paid' : 'unpaid',
+        _customerId: latestOrder?.customerId,
+        customerName: latestOrder?.customerName || null,
+        runningTotal: Math.round(runningTotal * 100) / 100,
+        prepMinutes,
+        hasManualDiscount: !!primarySession.manualDiscount,
+        manualDiscountAmount: primarySession.manualDiscount?.amount ?? null,
+      };
+      if (!isRoom) {
+        const startedAt = primarySession.startedAt;
+        const expectedFreeAtMs = primarySession.expectedFreeAt;
+        base.sessionStartedAt = startedAt;
+        base.expectedFreeAt = new Date(expectedFreeAtMs);
+        base.estimatedMinutesUntilFree = Math.max(0, Math.round((expectedFreeAtMs - nowMs) / 60000));
+      }
+      return base;
+    });
 
     const customerIds = result
       .map((r) => r._customerId)
@@ -1948,6 +2269,7 @@ export async function updateOrderStatus(req, res, next) {
     // Fetch pre-update state: status (for ring cancel logic) + items (for ETA on preparing).
     const preUpdateOrder = await Order.findOne({ _id: orderId, restaurantId }).select('status items source').lean();
     const wasPendingApproval = preUpdateOrder?.status === 'pending_approval';
+    const prevStatus = preUpdateOrder?.status ?? null;
     if (status === 'preparing') {
       update.preparingAt = new Date();
       if (preUpdateOrder?.items?.length) {
@@ -1984,6 +2306,13 @@ export async function updateOrderStatus(req, res, next) {
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
     }
+
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'status_change',
+      changes: [{ field: 'status', from: prevStatus, to: order.status }],
+    });
 
     // Aggregator sync: record target Dyno status code + cancel any pending ring.
     if (order.source === 'swiggy' || order.source === 'zomato') {
@@ -2040,7 +2369,7 @@ export async function updateOrderStatus(req, res, next) {
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin)
+        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin, order.checkNumber, order.tokenNumber)
           .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
       }
     }
@@ -2065,7 +2394,7 @@ export async function updateOrderStatus(req, res, next) {
         .catch((err) => console.error('[push]', err.message));
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready')
+        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber, order.tokenNumber)
           .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
       }
     }
@@ -2161,6 +2490,13 @@ export async function assignRider(req, res, next) {
     order.delivery.pickedUpAt = new Date();
     order.status = 'out_for_delivery';
     await order.save();
+
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'assign_rider',
+      changes: [{ field: 'delivery.riderName', from: null, to: rider.name }],
+    });
 
     const io = req.app.get('io');
     if (io) {
@@ -2435,7 +2771,8 @@ export async function bulkStatus(req, res, next) {
  *   - If unsettled: cancel is allowed without a password (but password is still verified if provided).
  *
  * Guards:
- *   - Already cancelled / served / delivered → 400 "Order cannot be cancelled"
+ *   - Already cancelled / rejected → 400 "Order cannot be cancelled". Served / delivered
+ *     orders remain cancellable (cancel/refund after bill-done); settled ones need the password.
  *   - Inventory restore is idempotent — only runs if order was not already cancelled.
  *
  * Auth: requireOwnerOrManager middleware must be applied before this controller.
@@ -2452,8 +2789,11 @@ export async function cancelOrder(req, res, next) {
       return res.status(404).json({ error: 'Order not found' });
     }
 
-    // 2. Guard: already terminal
-    const TERMINAL = ['cancelled', 'served', 'delivered'];
+    // 2. Guard: only already-cancelled / rejected orders can't be cancelled. Served /
+    // delivered orders CAN still be cancelled (e.g. a cancel/refund after the bill was
+    // marked done — markBillDone flips spot-map orders to 'served'). If the order or its
+    // session is settled, step 4 below still requires the manager's account password.
+    const TERMINAL = ['cancelled', 'rejected'];
     if (TERMINAL.includes(order.status)) {
       return res.status(400).json({ error: 'Order cannot be cancelled' });
     }
@@ -2494,11 +2834,20 @@ export async function cancelOrder(req, res, next) {
     }
 
     // 5. Cancel the order
+    const prevStatus = order.status;
     order.status = 'cancelled';
     order.cancelReason = reason ? String(reason).trim().slice(0, 200) : 'Cancelled by manager';
     order.cancelledBy = req.user.role;
     order.cancelledAt = new Date();
     await order.save();
+
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'cancel',
+      changes: [{ field: 'status', from: prevStatus, to: 'cancelled' }],
+      note: order.cancelReason || '',
+    });
 
     // 6. Restore ingredient stock (best-effort; no-op if no Recipe exists)
     await restoreRecipeStock(order.items, restaurantId, {
@@ -2559,7 +2908,7 @@ export async function cancelOrder(req, res, next) {
  * Body: { paymentMethod } | { paymentSplits } (+ optional manualDiscount)
  *
  * Guards:
- *   - orderType !== 'counter' → 409
+ *   - orderType not in {counter, delivery} → 409
  *   - payment.status === 'paid' → 409 "Order already settled"
  *   - order not found → 404
  *
@@ -2575,13 +2924,17 @@ export async function settleCounterOrder(req, res, next) {
       return res.status(404).json({ error: 'Order not found' });
     }
 
-    if (order.orderType !== 'counter') {
-      return res.status(409).json({ error: 'Only counter/takeaway orders use per-order settle' });
+    if (order.orderType !== 'counter' && order.orderType !== 'delivery') {
+      return res.status(409).json({ error: 'Only counter/takeaway/delivery orders use per-order settle' });
     }
 
     if (order.payment?.status === 'paid') {
       return res.status(409).json({ error: 'Order already settled' });
     }
+
+    // Customer details entered at settle (takeaway has no session to hold them).
+    if (req.body?.customerName && !order.customerName) order.customerName = String(req.body.customerName).trim().slice(0, 100);
+    if (req.body?.customerPhone && !order.customerPhone) order.customerPhone = String(req.body.customerPhone).trim().slice(0, 20);
 
     const restaurant = await Restaurant.findById(restaurantId).lean();
     if (!restaurant) {
@@ -2681,7 +3034,17 @@ export async function settleCounterOrder(req, res, next) {
     // the manualDiscount field (it reads session?.manualDiscount).
     const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
     const gstRate = restaurant.settings?.gstRatePercent;
-    const { grandTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+    const { grandTotal, manualDiscountAmount, offerDiscountTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+
+    // Persist the discounted total + discount onto the order so the Orders list,
+    // order drawer, and analytics (all read order.total) reflect the discount —
+    // not just payment.amount. Without this the Orders page shows the gross total.
+    order.total = grandTotal;
+    order.discountAmount = Math.round(((manualDiscountAmount || 0) + (offerDiscountTotal || 0)) * 100) / 100;
+    if (order.manualDiscount && manualDiscountAmount > 0) {
+      order.manualDiscount.amount = manualDiscountAmount;
+      order.markModified('manualDiscount');
+    }
 
     // Parse splits (mirrors normalizeBillPaymentSplits in table.controller.js).
     let splits;
@@ -2707,6 +3070,14 @@ export async function settleCounterOrder(req, res, next) {
     order.paymentMethod = primaryMethod;
     order.markModified('payment');
     await order.save();
+
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'settle',
+      changes: [{ field: 'payment.status', from: 'unpaid', to: 'paid' }],
+      note: `${order.paymentMethod || 'paid'} ₹${order.payment.amount ?? order.total}`,
+    });
 
     // Best-effort: bump usageCount after successful save (mirrors createOrder).
     if (settleAppliedOffer?.offerId) {
@@ -2757,9 +3128,31 @@ export async function settleCounterOrder(req, res, next) {
     }
     // ---------- End loyalty ----------
 
-    await printOrderReceipt(order, restaurant);
+    // Respond as soon as the order is settled — the receipt print + e-bill are best-effort
+    // side-effects (the print-agent queue is async anyway) and must not block the response.
+    res.status(200).json(order);
 
-    return res.status(200).json(order);
+    const ebillPhone = order.customerPhone || (req.body?.customerPhone ? String(req.body.customerPhone).trim() : '');
+    const wantPrint = req.body?.print !== false;
+    const wantEbill = !!(req.body?.sendEbill && ebillPhone && restaurant?.settings?.whatsapp?.ebillEnabled);
+    // Exposed for tests to await; production is fire-and-forget.
+    res.settleSideEffects = (async () => {
+      try {
+        if (wantPrint) await printOrderReceipt(order, restaurant);
+      } catch (e) { console.error('[settleCounterOrder] receipt print failed (order settled):', e.message); }
+      if (wantEbill) {
+        try {
+          if (!order.customerPhone) order.customerPhone = ebillPhone; // in-memory, for the PDF header
+          const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
+          await setConsent(restaurantId, ebillPhone, 'in', 'orders_settle');
+          sendEbillWhatsApp({ restaurant, customerPhone: ebillPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber, total: order.total })
+            .catch((e) => console.error('[settleCounterOrder] e-bill whatsapp failed:', e.message));
+        } catch (e) {
+          console.error('[settleCounterOrder] e-bill build failed (order already settled):', e.message);
+        }
+      }
+    })();
+    return;
   } catch (err) {
     next(err);
   }
@@ -2883,6 +3276,14 @@ export async function voidOrderItem(req, res, next) {
     order.markModified('items');
     await order.save();
 
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'void_item',
+      changes: [{ field: 'item', from: `${item.name}×${item.billAdjustment?.originalQty ?? item.quantity}`, to: 'voided' }],
+      note: trimmedNote || '',
+    });
+
     // 10. Emit socket update (safe — io may be null in tests)
     const io = req.app.get('io');
     if (io) {
@@ -2893,4 +3294,153 @@ export async function voidOrderItem(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+/**
+ * POST /restaurants/:restaurantId/orders/:orderId/items/:itemId/decrement
+ * Remove ONE unit of an item (the "−" on the spot sheet — undo an accidental extra).
+ * qty>1 → reduce by 1; qty==1 → pull the item, and cancel the round if it empties.
+ * Restores exactly one unit of recipe stock. Settled orders require a password (mirrors void).
+ */
+export async function decrementOrderItem(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId, itemId } = req.params;
+    const { password } = req.body || {};
+
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    const item = order.items.id(itemId);
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+    if (order.status === 'cancelled') return res.status(409).json({ error: 'Cannot edit a cancelled order' });
+    if (item.billAdjustment?.voided) return res.status(409).json({ error: 'Item already voided' });
+
+    // Settled orders require a password (mirrors voidOrderItem).
+    let isSettled = order.payment?.status === 'paid';
+    if (!isSettled && order.sessionId) {
+      const session = await TableSession.findById(order.sessionId).select('payment').lean();
+      if (session?.payment?.status === 'paid') isSettled = true;
+    }
+    if (isSettled) {
+      if (!password || typeof password !== 'string' || !password.trim()) {
+        return res.status(403).json({ error: 'Password required to edit a settled order' });
+      }
+      let passwordHash;
+      if (req.user.role === 'owner') {
+        const restaurant = await Restaurant.findById(req.user.restaurantId).select('owner.passwordHash').lean();
+        passwordHash = restaurant?.owner?.passwordHash;
+      } else {
+        const staffDoc = await Staff.findById(req.user.id).select('passwordHash').lean();
+        passwordHash = staffDoc?.passwordHash;
+      }
+      if (!passwordHash) return res.status(403).json({ error: 'Unable to verify password' });
+      const valid = await comparePassword(password.trim(), passwordHash);
+      if (!valid) return res.status(401).json({ error: 'Incorrect password' });
+    }
+
+    const fromQty = Number(item.quantity) || 0;
+    const itemName = item.name;
+
+    // Restore exactly one unit of recipe stock (best-effort — never blocks the edit).
+    try {
+      await restoreRecipeStock([{ ...item.toObject(), quantity: 1 }], restaurantId, {
+        orderId: order._id,
+        performedBy: req.user.id,
+      });
+    } catch (stockErr) {
+      console.warn('[decrementOrderItem] restoreRecipeStock failed (non-fatal):', stockErr?.message);
+    }
+
+    let removedItem = false;
+    if (fromQty > 1) {
+      item.quantity = fromQty - 1;
+    } else {
+      // Last unit — pull the line cleanly (no struck-through leftover row).
+      order.items.pull(item._id);
+      removedItem = true;
+    }
+
+    // If the round now has no live items, cancel the empty round so it drops off the spot.
+    const hasLiveItems = order.items.some((it) => !it.billAdjustment?.voided);
+    const cancelledEmpty = removedItem && !hasLiveItems;
+    if (cancelledEmpty) {
+      order.status = 'cancelled';
+      order.cancelledAt = new Date();
+      order.cancelReason = 'Removed last item (−)';
+    }
+
+    // Recompute subtotal + total (unless the whole round was cancelled).
+    if (!cancelledEmpty) {
+      const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
+      const gstRate = restaurantDoc?.settings?.gstRatePercent;
+      const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
+      const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+      order.subtotal = bill.rawSubtotal;
+      order.total = bill.grandTotal;
+    }
+
+    order.markModified('items');
+    await order.save();
+
+    await recordOrderAudit({
+      req,
+      order,
+      action: 'void_item',
+      changes: [{ field: 'item', from: `${itemName}×${fromQty}`, to: removedItem ? (cancelledEmpty ? 'round cancelled' : 'removed') : `${itemName}×${item.quantity}` }],
+      note: 'decrement (−) one unit',
+    });
+
+    const io = req.app.get('io');
+    if (io) await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
+
+    return res.status(200).json({ ok: true, order, removedItem, cancelledEmpty });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** POST /restaurants/:restaurantId/orders/:orderId/reconcile — owner/manager only. */
+export async function reconcileOrderController(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const order = await Order.findOne({ _id: req.params.orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    const restaurant = await Restaurant.findById(restaurantId).select('settings').lean();
+
+    let result;
+    try {
+      result = await reconcileOrder(order, restaurant, req.body || {});
+    } catch (e) {
+      if (e.status) return res.status(e.status).json({ error: e.message });
+      throw e;
+    }
+    await result.order.save();
+
+    if (req.body?.sendKot && result.addedItems.length) {
+      try {
+        const full = await Restaurant.findById(restaurantId).lean();
+        await printOrderKOT(result.order, full, { triggeredBy: 'reconcile', onlyItems: result.addedItems.map((i) => i._id) });
+      } catch (e) { console.warn('[reconcile] KOT failed (non-fatal):', e?.message); }
+    }
+
+    await recordOrderAudit({ req, order: result.order, action: 'reconcile', changes: result.changes, note: req.body?.note || '' });
+
+    const io = req.app.get('io');
+    if (io) {
+      const payload = result.order.toObject();
+      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      io.of('/customer').to(`order:${req.params.orderId}`).emit('order:updated', payload);
+    }
+
+    return res.status(200).json({ order: result.order, delta: result.delta });
+  } catch (err) { next(err); }
+}
+
+/** GET /restaurants/:restaurantId/orders/:orderId/audit — owner/manager only. */
+export async function getOrderAudit(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const rows = await OrderAudit.find({ restaurantId, orderId: req.params.orderId }).sort({ createdAt: -1 }).lean();
+    return res.json(rows);
+  } catch (err) { next(err); }
 }

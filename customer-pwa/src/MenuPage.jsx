@@ -68,6 +68,11 @@ import {
 import { getCartCategories } from './hooks/useWaiterNudge.js';
 import ReturningCustomerView from './components/returning/ReturningCustomerView.jsx';
 
+/** A valid mobile = at least 10 digits (ignores spaces / +country prefix punctuation). */
+function isValidMobile(phone) {
+  return (phone || '').replace(/\D/g, '').length >= 10;
+}
+
 export default function MenuPage({ deliveryOnly = false } = {}) {
   const { restaurantId, tableToken } = useParams();
   const effectiveTableToken = deliveryOnly ? 'delivery' : tableToken;
@@ -216,6 +221,9 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     orderType === 'delivery' && menu?.deliveryCharge ? Number(menu.deliveryCharge) : 0;
   const minOrderValue =
     orderType === 'delivery' && menu?.minOrderValue ? Number(menu.minOrderValue) : 0;
+  // Owner setting: whether name+mobile are mandatory before ordering on the PWA.
+  const customerCaptureMandatory =
+    (menu?.settings?.pwaCustomerCapture ?? 'optional') === 'mandatory';
   const total = subtotal + deliveryCharge;
   const canPlaceDelivery =
     orderType !== 'delivery' || (deliveryAddress.trim() && subtotal >= minOrderValue);
@@ -502,6 +510,12 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         setError(`Minimum order value is ₹${minOrderValue}`);
         return;
       }
+    }
+    // Mandatory customer capture: require name + a valid mobile before ordering.
+    if (customerCaptureMandatory && (!customerName.trim() || !isValidMobile(customerPhone))) {
+      setError('Please add your name and mobile number to place the order');
+      setShowWhoDiningModal(true);
+      return;
     }
     setError('');
     setPlacing(true);
@@ -1108,6 +1122,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         customerPhone={customerPhone}
         setCustomerName={setCustomerName}
         setCustomerPhone={setCustomerPhone}
+        mandatory={customerCaptureMandatory}
         onContinue={handleWhoDiningContinue}
         onSkip={handleWhoDiningSkip}
         onOrderUsual={(items) => {

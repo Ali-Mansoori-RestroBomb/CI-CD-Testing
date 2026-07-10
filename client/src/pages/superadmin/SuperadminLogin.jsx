@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import BrandLogo from '../../components/ui/BrandLogo.jsx';
 import { useNavigate } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
@@ -43,8 +44,11 @@ export default function SuperadminLogin() {
     <PageLayout>
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <h1 className="text-2xl font-semibold text-gray-900">RestroBomb Admin</h1>
-          <p className="mt-1 text-sm text-gray-500">Super admin login</p>
+          <div className="flex items-center justify-center gap-2">
+            <BrandLogo size={46} showWordmark />
+            <span className="rounded-md bg-gray-900 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-white">Admin</span>
+          </div>
+          <p className="mt-2 text-sm text-gray-500">Super admin login</p>
         </div>
         <Card>
           <h2 className="mb-4 text-xl font-semibold text-gray-900">Log in</h2>

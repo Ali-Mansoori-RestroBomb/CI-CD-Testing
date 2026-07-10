@@ -26,5 +26,25 @@ router.post(
   validateObjectId('restaurantId'),
   brainInternal.createAutoOffer
 );
+router.post(
+  '/restaurants/:restaurantId/offers/create',
+  validateObjectId('restaurantId'),
+  brainInternal.createChatOffer
+);
+router.post(
+  '/restaurants/:restaurantId/ingredients/:ingredientId/add-stock',
+  validateObjectId('restaurantId', 'ingredientId'),
+  brainInternal.addIngredientStock
+);
+router.post(
+  '/restaurants/:restaurantId/ingredients/:ingredientId/waste',
+  validateObjectId('restaurantId', 'ingredientId'),
+  brainInternal.logIngredientWaste
+);
+router.post(
+  '/restaurants/:restaurantId/ingredients/create',
+  validateObjectId('restaurantId'),
+  brainInternal.createIngredient
+);
 
 export default router;

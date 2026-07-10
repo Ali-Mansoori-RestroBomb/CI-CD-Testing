@@ -1,0 +1,153 @@
+import { test, before, after, beforeEach, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+function mockRes(){return{statusCode:200,body:null,status(c){this.statusCode=c;return this;},json(b){this.body=b;return this;}};}
+const mockReq = (params, body) => ({ params, body, app: { get: () => null }, get: () => 'secret' });
+
+describe('brain-internal operator: add-stock', () => {
+  let mongod, Ingredient, StockLog, Restaurant, ctrl, r, ing;
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY='a'.repeat(64); process.env.BRAIN_INTERNAL_SECRET='secret';
+    mongod = await MongoMemoryServer.create({instance:{launchTimeout:60000}}); await mongoose.connect(mongod.getUri());
+    Ingredient=(await import('../models/Ingredient.js')).default;
+    StockLog=(await import('../models/StockLog.js')).default;
+    Restaurant=(await import('../models/Restaurant.js')).default;
+    ctrl=await import('./brain.internal.controller.js');
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+  beforeEach(async () => {
+    await Promise.all([Ingredient.deleteMany({}), StockLog.deleteMany({}), Restaurant.deleteMany({})]);
+    r = await Restaurant.create({ name:'C', slug:'c-'+Date.now(), owner:{name:'O',email:'o@x.c',phone:'1',passwordHash:'h'}, plan:{tier:'growth',isActive:true} });
+    ing = await Ingredient.create({ restaurantId:r._id, name:'Onion', unit:'kg', currentStock:5, minimumStock:10 });
+  });
+
+  test('adds stock and writes a purchase StockLog', async () => {
+    const res = mockRes();
+    await ctrl.addIngredientStock(mockReq({ restaurantId:String(r._id), ingredientId:String(ing._id) }, { quantity: 20, note:'via chat' }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.before, 5); assert.equal(res.body.after, 25); assert.equal(res.body.unit, 'kg');
+    const fresh = await Ingredient.findById(ing._id).lean();
+    assert.equal(fresh.currentStock, 25);
+    const logs = await StockLog.find({ ingredientId: ing._id }).lean();
+    assert.equal(logs.length, 1); assert.equal(logs[0].type, 'purchase'); assert.equal(logs[0].quantity, 20);
+  });
+
+  test('rejects non-positive quantity', async () => {
+    const res = mockRes();
+    await ctrl.addIngredientStock(mockReq({ restaurantId:String(r._id), ingredientId:String(ing._id) }, { quantity: 0 }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 400);
+  });
+
+  test('404 for unknown ingredient', async () => {
+    const res = mockRes();
+    await ctrl.addIngredientStock(mockReq({ restaurantId:String(r._id), ingredientId:String(new mongoose.Types.ObjectId()) }, { quantity: 5 }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 404);
+  });
+});
+
+describe('brain-internal operator: waste', () => {
+  let mongod, Ingredient, StockLog, Restaurant, ctrl, r, ing;
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY='a'.repeat(64); process.env.BRAIN_INTERNAL_SECRET='secret';
+    mongod = await MongoMemoryServer.create({instance:{launchTimeout:60000}}); await mongoose.connect(mongod.getUri());
+    Ingredient=(await import('../models/Ingredient.js')).default;
+    StockLog=(await import('../models/StockLog.js')).default;
+    Restaurant=(await import('../models/Restaurant.js')).default;
+    ctrl=await import('./brain.internal.controller.js');
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+  beforeEach(async () => {
+    await Promise.all([Ingredient.deleteMany({}), StockLog.deleteMany({}), Restaurant.deleteMany({})]);
+    r = await Restaurant.create({ name:'C', slug:'c-'+Date.now(), owner:{name:'O',email:'o@x.c',phone:'1',passwordHash:'h'}, plan:{tier:'growth',isActive:true} });
+    ing = await Ingredient.create({ restaurantId:r._id, name:'Onion', unit:'kg', currentStock:5, minimumStock:10 });
+  });
+
+  test('logs waste and reduces stock with a waste StockLog', async () => {
+    const res = mockRes();
+    await ctrl.logIngredientWaste(mockReq({ restaurantId:String(r._id), ingredientId:String(ing._id) }, { quantity: 2, note:'spoiled' }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.before, 5); assert.equal(res.body.after, 3);
+    const fresh = await Ingredient.findById(ing._id).lean();
+    assert.equal(fresh.currentStock, 3);
+    const logs = await StockLog.find({ ingredientId: ing._id, type:'waste' }).lean();
+    assert.equal(logs.length, 1);
+  });
+});
+
+describe('brain-internal operator: create offer', () => {
+  let mongod, Restaurant, ctrl, r;
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY='a'.repeat(64); process.env.BRAIN_INTERNAL_SECRET='secret';
+    mongod = await MongoMemoryServer.create({instance:{launchTimeout:60000}}); await mongoose.connect(mongod.getUri());
+    Restaurant=(await import('../models/Restaurant.js')).default;
+    ctrl=await import('./brain.internal.controller.js');
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+  beforeEach(async () => {
+    await Restaurant.deleteMany({});
+    r = await Restaurant.create({ name:'C', slug:'c-'+Date.now(), owner:{name:'O',email:'o@x.c',phone:'1',passwordHash:'h'}, plan:{tier:'growth',isActive:true} });
+  });
+
+  test('creates a percentage offer', async () => {
+    let Offer = (await import('../models/Offer.js')).default;
+    const res = mockRes();
+    await ctrl.createChatOffer(mockReq({ restaurantId:String(r._id) },
+      { label:'Happy Hour', offer_type:'percentage', value:20, duration_minutes:120 }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 200); assert.ok(res.body.offer_id);
+    const o = await Offer.findById(res.body.offer_id).lean();
+    assert.equal(o.type, 'percentage'); assert.equal(o.value, 20); assert.equal(o.isActive, true);
+  });
+  test('rejects bad offer_type/value', async () => {
+    const res = mockRes();
+    await ctrl.createChatOffer(mockReq({ restaurantId:String(r._id) }, { label:'x', offer_type:'percentage' }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 400);
+  });
+  test('converts daily window hours to minutes-from-midnight', async () => {
+    let Offer = (await import('../models/Offer.js')).default;
+    const res = mockRes();
+    await ctrl.createChatOffer(mockReq({ restaurantId:String(r._id) },
+      { label:'Happy Hour', offer_type:'percentage', value:20, daily_start:16, daily_end:18 }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 200);
+    const o = await Offer.findById(res.body.offer_id).lean();
+    assert.equal(o.dailyWindow.start, 960);  // 16:00 = 960 min
+    assert.equal(o.dailyWindow.end, 1080);   // 18:00 = 1080 min
+  });
+});
+
+describe('brain-internal operator: create ingredient', () => {
+  let mongod2, Ingredient, Restaurant, ctrl, r;
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY='a'.repeat(64); process.env.BRAIN_INTERNAL_SECRET='secret';
+    mongod2 = await MongoMemoryServer.create({instance:{launchTimeout:60000}}); await mongoose.connect(mongod2.getUri());
+    Ingredient=(await import('../models/Ingredient.js')).default;
+    Restaurant=(await import('../models/Restaurant.js')).default;
+    ctrl=await import('./brain.internal.controller.js');
+  });
+  after(async () => { await mongoose.disconnect(); await mongod2.stop(); });
+  beforeEach(async () => {
+    await Promise.all([Ingredient.deleteMany({}), Restaurant.deleteMany({})]);
+    r = await Restaurant.create({ name:'C', slug:'c-'+Date.now(), owner:{name:'O',email:'o@x.c',phone:'1',passwordHash:'h'}, plan:{tier:'growth',isActive:true} });
+    await Ingredient.create({ restaurantId:r._id, name:'Onion', unit:'kg', currentStock:5 });
+  });
+  const rq = (body) => ({ params:{ restaurantId:String(r._id) }, body, app:{get:()=>null}, get:()=>'secret' });
+  const rs = () => ({ statusCode:200, body:null, status(c){this.statusCode=c;return this;}, json(b){this.body=b;return this;} });
+
+  test('creates a new ingredient with par + initial stock', async () => {
+    const res = rs();
+    await ctrl.createIngredient(rq({ name:'Garlic', unit:'kg', minimum_stock:3, initial_stock:8 }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 200); assert.ok(res.body.ingredient_id);
+    const ing = await Ingredient.findById(res.body.ingredient_id).lean();
+    assert.equal(ing.name, 'Garlic'); assert.equal(ing.minimumStock, 3); assert.equal(ing.currentStock, 8);
+  });
+  test('rejects duplicate (409, case-insensitive)', async () => {
+    const res = rs();
+    await ctrl.createIngredient(rq({ name:'onion', unit:'kg' }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 409);
+  });
+  test('rejects missing unit (400)', async () => {
+    const res = rs();
+    await ctrl.createIngredient(rq({ name:'X' }), res, (e)=>{throw e;});
+    assert.equal(res.statusCode, 400);
+  });
+});

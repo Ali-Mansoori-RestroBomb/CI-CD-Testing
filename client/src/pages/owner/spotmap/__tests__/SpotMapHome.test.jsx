@@ -2,6 +2,13 @@
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// SpotMapPage now uses useSearchParams — stub it so this file renders without
+// a real Router context (the feature is exercised in SpotMapPage.test.jsx).
+vi.mock('react-router-dom', async (orig) => {
+  const actual = await orig();
+  return { ...actual, useSearchParams: () => [new URLSearchParams(), vi.fn()] };
+});
+
 vi.mock('../../../../api/axiosInstance.js', () => ({
   default: {
     get: vi.fn(() => Promise.resolve({ data: [] })),

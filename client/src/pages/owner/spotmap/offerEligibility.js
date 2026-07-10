@@ -95,6 +95,15 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
       return { ...base, active: false, eligible: false, discountPreview: 0, reason: 'Usage limit reached' };
     }
 
+    // --- 2b. price_override offers are applied AUTOMATICALLY per item: the item's price is
+    // already overridden when it's added to the cart (see getActivePriceOverrides → offerPrice),
+    // so there is no session-level discount to apply at settle (the server returns 0 for them).
+    // They must NOT appear as a selectable "applied" settle offer — otherwise a cashier can
+    // "apply" one that does nothing (and one whose item isn't even in the cart). ---
+    if (offer.type === 'price_override') {
+      return { ...base, active: true, eligible: false, discountPreview: 0, reason: 'Auto-applied per item' };
+    }
+
     // --- 3. Applicable subtotal (mirrors: itemIds scoping) ---
     let applicableSubtotal = subtotal;
     if (Array.isArray(offer.itemIds) && offer.itemIds.length > 0) {
@@ -117,18 +126,18 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
     if (offer.type === 'combo') {
       // Combo: require all comboItems present at the required qty
       const comboItems = Array.isArray(offer.comboItems) ? offer.comboItems : [];
-      let missing = false;
+      const missingNames = [];
       for (const ci of comboItems) {
         const ciIdStr = String(ci.itemId);
         const requiredQty = ci.qty || 1;
         const match = items.find((oi) => String(oi.menuItemId) === ciIdStr);
         if (!match || match.quantity < requiredQty) {
-          missing = true;
-          break;
+          missingNames.push(ci.name || 'item');
         }
       }
-      if (missing) {
-        return { ...base, active: true, eligible: false, discountPreview: 0, reason: 'Combo items missing' };
+      if (missingNames.length) {
+        // Name the missing items so the cashier knows what to add to unlock the combo.
+        return { ...base, active: true, eligible: false, discountPreview: 0, reason: `Add ${missingNames.join(' + ')}` };
       }
       // comboItemTotal = sum of match.price * ci.qty for each combo item
       const comboItemTotal = comboItems.reduce((s, ci) => {

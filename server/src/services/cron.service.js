@@ -16,6 +16,8 @@ import {
 } from './moodPresets.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { sendWhatsApp } from './whatsapp.service.js';
+import { deliverPulse } from './whatsapp/pulseDelivery.js';
+import { sendAdvisorBrief } from './whatsapp/advisorDelivery.js';
 import { sendPushForOrder, getOrderPushContext } from './push.service.js';
 import { buildCooccurrenceMap, shouldBuildForRestaurant } from './cooccurrence.service.js';
 import { enrichOrderPayloadWithQueuePosition } from './queuePosition.service.js';
@@ -23,6 +25,7 @@ import { runPeakPrepWhatsAppTick } from './peakPrepAlert.service.js';
 import { runHealthScoreCron } from './healthScore.service.js';
 import { runAlertCron } from './alertCron.service.js';
 import { runOverdueCron, runMrrSnapshotCron } from './overdueCron.service.js';
+import { runCashRegisterReminderSweep } from './cashRegisterReminder.service.js';
 import Session from '../models/Session.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
@@ -108,7 +111,7 @@ export function startDigestCron() {
           if (!hasPlanFeature(r, 'digest')) continue;
           try {
             const brainUrl = process.env.BRAIN_URL || 'http://127.0.0.1:8080';
-            const today = new Date().toISOString().slice(0, 10);
+            const today = getTodayYmdIST();
             const res = await fetch(`${brainUrl}/brain/pulse/generate`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -468,6 +471,18 @@ export function startStockResetCron() {
   console.log('[cron] Stock reset midnight cron started (midnight Asia/Kolkata)');
 }
 
+/** Calendar today YYYY-MM-DD in Asia/Kolkata (pulse report date). */
+function getTodayYmdIST() {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const g = (t) => parts.find((p) => p.type === t).value;
+  return `${g('year')}-${g('month')}-${g('day')}`;
+}
+
 /** Calendar yesterday YYYY-MM-DD in Asia/Kolkata (pulse report date). */
 function getYesterdayYmdIST() {
   const parts = new Intl.DateTimeFormat('en', {
@@ -525,6 +540,26 @@ function formatPulseWhatsApp(restaurantName, pulse) {
   return lines.join('\n');
 }
 
+/** 5 AM IST: compute each restaurant's operating profile (spot semantics, dwell, channel mix). */
+export function startAwarenessProfileCron() {
+  cron.schedule('0 5 * * *', async () => {
+    try {
+      const restaurants = await Restaurant.find({ isSuspended: { $ne: true }, 'plan.isActive': true })
+        .select('_id plan').lean();
+      for (const r of restaurants) {
+        if (!hasPlanFeature(r, 'digest')) continue;
+        try {
+          await brain.generateProfile({ restaurant_id: r._id.toString() });
+        } catch (e) {
+          console.error('[cron] profile failed for', r._id?.toString?.(), e?.message);
+        }
+      }
+    } catch (e) {
+      console.error('[cron] awareness profile cron error', e?.message);
+    }
+  }, { timezone: 'Asia/Kolkata' });
+}
+
 /** 6 AM IST: generate yesterday’s pulse; 7 AM IST: WhatsApp owners (digest plan, active). */
 export function startDailyPulseCron() {
   cron.schedule(
@@ -577,7 +612,12 @@ export function startDailyPulseCron() {
             const pulse = await brain.pulse(r._id.toString(), ymd);
             if (!pulse || !pulse.order_count) continue;
             const msg = formatPulseWhatsApp(r.name, pulse);
-            await sendWhatsApp(r.owner.phone, msg);
+            await deliverPulse(r, msg);
+            try {
+              await sendAdvisorBrief(r);   // proactive advisor brief on the same rail; skips itself if no items
+            } catch (e) {
+              console.error('[cron] advisor brief failed for', r._id?.toString?.(), e?.message);
+            }
           } catch (e) {
             console.error(`[pulse] whatsapp failed for ${r._id}:`, e.message);
           }
@@ -849,6 +889,20 @@ export function startDailyStockReminderCron() {
     }
   });
   console.log('[cron] Daily stock reminder cron started (10:30 PM IST / 17:00 UTC daily)');
+}
+
+export function startCashRegisterReminderCron(io) {
+  // Every 15 min: nudge outlets to OPEN the register (open, no drawer) or CLOSE it
+  // (drawer left open past closing / day-end). At most one of each per business day.
+  cron.schedule('*/15 * * * *', async () => {
+    try {
+      const sent = await runCashRegisterReminderSweep(io);
+      if (sent > 0) console.log(`[cron] Cash-register reminders sent: ${sent}`);
+    } catch (err) {
+      console.error('[cron] Cash-register reminder error:', err);
+    }
+  });
+  console.log('[cron] Cash-register reminder cron started (every 15 min)');
 }
 
 export function startInventoryAlertScanCron() {

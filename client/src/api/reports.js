@@ -1,5 +1,21 @@
 import axios from './axiosInstance.js';
 
+// ── Sales reports (summary/trend/hourly/items/category/payments/channels) ──
+export async function fetchSalesReport(restaurantId, type, params) {
+  const { data } = await axios.get(`/restaurants/${restaurantId}/reports/sales/${type}`, { params: { ...params, format: 'json' } });
+  return data;
+}
+
+export async function downloadSalesReportCsv(restaurantId, type, params, filenameHint) {
+  const response = await axios.get(`/restaurants/${restaurantId}/reports/sales/${type}`, { params: { ...params, format: 'csv' }, responseType: 'blob' });
+  const url = URL.createObjectURL(response.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `sales-${type}-${filenameHint || 'report'}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export async function fetchGstReport(restaurantId, from, to) {
   const { data } = await axios.get(
     `/restaurants/${restaurantId}/reports/gst`,

@@ -34,7 +34,7 @@ export async function resolveAppliedOffer({ restaurantId, offerId, offerCode, it
     const idSet = new Set(offer.itemIds.map((id) => id.toString()));
     applicableSubtotal = items
       .filter((i) => i.menuItemId && idSet.has(i.menuItemId.toString()))
-      .reduce((s, i) => s + i.price * i.quantity, 0);
+      .reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 0), 0);
   }
 
   const minOrder = Number(offer.minOrderAmount) || 0;
@@ -62,17 +62,22 @@ export async function resolveAppliedOffer({ restaurantId, offerId, offerCode, it
     }
     const comboItemTotal = offer.comboItems.reduce((s, ci) => {
       const match = items.find((oi) => oi.menuItemId?.toString() === ci.itemId.toString());
-      return s + (match ? match.price * (ci.qty || 1) : 0);
+      return s + (match ? (Number(match.price) || 0) * (ci.qty || 1) : 0);
     }, 0);
-    discountAmount = Math.max(0, comboItemTotal - (offer.comboPrice || 0));
+    discountAmount = Math.max(0, comboItemTotal - (Number(offer.comboPrice) || 0));
   } else if (offer.type === 'percentage') {
-    discountAmount = Math.round((applicableSubtotal * Math.min(100, Math.max(0, offer.value))) / 100);
+    discountAmount = Math.round((applicableSubtotal * Math.min(100, Math.max(0, Number(offer.value) || 0))) / 100);
+  } else if (offer.type === 'fixed') {
+    discountAmount = Math.min(Number(offer.value) || 0, applicableSubtotal);
   } else {
-    // fixed
-    discountAmount = Math.min(offer.value, applicableSubtotal);
+    // price_override (applied automatically per item) or any unknown type carries
+    // no cart-level discount — never let an undefined value reach Math.min (→ NaN).
+    discountAmount = 0;
   }
 
-  discountAmount = Math.min(discountAmount, subtotal);
+  // Final guard: a bad/undefined field must never produce NaN, which would fail
+  // the Order's total / payment.amount / appliedOffer.discountAmount number casts.
+  discountAmount = Number.isFinite(discountAmount) ? Math.max(0, Math.min(discountAmount, subtotal)) : 0;
 
   return {
     appliedOffer: {

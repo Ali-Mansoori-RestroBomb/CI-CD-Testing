@@ -61,6 +61,20 @@ describe('resolveAppliedOffer', () => {
     assert.ok(result.appliedOffer.offerId);
   });
 
+  it('price_override offer (value undefined) → discountAmount 0, never NaN', async () => {
+    const rid = fakeRestaurantId();
+    const offer = await makeOffer(rid, { type: 'price_override', value: undefined });
+    const result = await resolveAppliedOffer({
+      restaurantId: rid,
+      offerId: offer._id,
+      items: [],
+      subtotal: 500,
+    });
+    assert.equal(result.discountAmount, 0);
+    assert.equal(Number.isNaN(result.discountAmount), false);
+    assert.equal(Number.isNaN(result.appliedOffer.discountAmount), false);
+  });
+
   it('fixed ₹100 on subtotal 500 → discountAmount 100', async () => {
     const rid = fakeRestaurantId();
     const offer = await makeOffer(rid, { type: 'fixed', value: 100 });

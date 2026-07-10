@@ -21,7 +21,6 @@ import {
   saveSubscription as savePushSubscriptionToDb,
   saveMarketingSubscription,
   isPushConfigured,
-  sendPushToStaffByRole,
 } from '../services/push.service.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { getPlanFeatures, hasPlanFeature } from '../config/plans.js';
@@ -55,6 +54,7 @@ import { computeSessionBill, sanitizeOrdersForCustomer } from '../services/sessi
 import { getFoodGraphPairings, getFoodGraphCheckoutSuggestions } from '../services/foodGraph.service.js';
 import { getSegmentPrompt } from '../services/segmentPrompt.service.js';
 import { geocodePinCode as geocodePinCodeService } from '../services/pincode.service.js';
+import { createNotification } from '../services/notification.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
 import { getCounterQueuePosition } from '../services/queuePosition.service.js';
 import { isRestaurantOpen, nextOpenTime } from '../utils/operatingHours.js';
@@ -713,7 +713,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours settings.zonePricing banners paymentConfig')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture banners paymentConfig')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -833,6 +833,7 @@ export async function getPublicMenu(req, res, next) {
       repeatCustomer: planFeatures.repeatCustomer === true,
       settings: {
         zonePricing: restaurant.settings?.zonePricing ?? undefined,
+        pwaCustomerCapture: restaurant.settings?.pwaCustomerCapture ?? 'optional',
       },
     });
   } catch (err) {
@@ -1475,6 +1476,16 @@ export async function requestBill(req, res, next) {
         requestedAt: session.billRequestedAt,
       });
     }
+    try {
+      await createNotification(io, {
+        restaurantId, type: 'bill_asked',
+        title: `Bill requested — ${table.label || 'Table ' + table.tableNumber}`,
+        severity: 'high',
+        refType: 'session', refId: session._id,
+        deepLink: `/qsr-pos?highlight=${table.tableNumber}`,
+        meta: { tableNumber: table.tableNumber },
+      });
+    } catch (e) { console.error('[notif] bill:requested', e); }
     return res.json({ ok: true, requestedAt: session.billRequestedAt });
   } catch (err) {
     next(err);
@@ -2718,23 +2729,17 @@ export async function callStaff(req, res, next) {
     if (io) {
       io.to(`restaurant:${restaurantId}`).emit('staff:call', payload);
     }
-    const baseUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
-    const url = `${baseUrl}/orders`;
-    if (type === 'waiter') {
-      await sendPushToStaffByRole(restaurantId, ['captain', 'supervisor', 'cashier'], {
-        title: 'Guest calling',
-        body: `Table ${tableNum}: customer is calling for service`,
-        url,
-        tag: 'call-waiter',
+    try {
+      await createNotification(io, {
+        restaurantId, type: 'waiter_call',
+        title: `${payload.callType === 'assistance' ? 'Assistance' : 'Waiter'} call — Table ${payload.tableNumber}`,
+        severity: 'high',
+        refType: 'session', refId: payload.tableSessionId,
+        deepLink: `/qsr-pos?highlight=${payload.tableNumber}`,
+        meta: { ...payload },
       });
-    } else {
-      await sendPushToStaffByRole(restaurantId, ['manager'], {
-        title: 'Assistance needed',
-        body: `Table ${tableNum}: customer needs assistance`,
-        url,
-        tag: 'call-assistance',
-      });
-    }
+    } catch (e) { console.error('[notif] staff:call', e); }
+    // Web push is now fired centrally by createNotification above.
     res.json({ ok: true });
   } catch (err) {
     next(err);

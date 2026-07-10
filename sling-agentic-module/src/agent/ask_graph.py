@@ -19,7 +19,11 @@ from src.services.training_data_service import FEATURE_ASK_TIER2, log_training_e
 from src.prompts.ask_prompts import SUPERVISOR_SYSTEM
 from src.agent.tools.result_budget import truncate_tool_result
 from src.tools.owner_tools import (
+    add_ingredient_stock,
     create_announcement,
+    create_ingredient,
+    create_offer,
+    log_ingredient_waste,
     query_category_breakdown,
     query_customers,
     query_item_performance,
@@ -194,6 +198,70 @@ async def tool_create_announcement(
     return json.dumps(result, default=str)
 
 
+@langchain_tool
+async def tool_add_ingredient_stock(
+    restaurant_id: str,
+    ingredient_id: str,
+    quantity: float,
+    ingredient_name: str = "",
+    unit: str = "",
+) -> str:
+    """Add stock to an ingredient (stock-in / delivery received). ingredient_id comes from query_inventory;
+    ingredient_name and unit are for the confirmation card. Requires owner confirmation."""
+    result = await add_ingredient_stock(restaurant_id, ingredient_id, quantity, ingredient_name, unit)
+    return json.dumps(result, default=str)
+
+
+@langchain_tool
+async def tool_log_ingredient_waste(
+    restaurant_id: str,
+    ingredient_id: str,
+    quantity: float,
+    ingredient_name: str = "",
+    unit: str = "",
+) -> str:
+    """Log wasted/spoiled ingredient stock. ingredient_id from query_inventory. Requires owner confirmation."""
+    result = await log_ingredient_waste(restaurant_id, ingredient_id, quantity, ingredient_name, unit)
+    return json.dumps(result, default=str)
+
+
+@langchain_tool
+async def tool_create_offer(
+    restaurant_id: str,
+    label: str,
+    offer_type: str,
+    value: float,
+    item_ids: list[str] | None = None,
+    duration_minutes: int = 120,
+    daily_start: int | None = None,
+    daily_end: int | None = None,
+) -> str:
+    """Create a time-boxed offer/discount (e.g. "happy hour 4-6pm 20% off"). offer_type is
+    'percentage' or 'fixed'; value is the percent or ₹ amount. item_ids optionally scopes the
+    offer to specific menu items (from query_top_items/query_inventory); omit for storewide.
+    daily_start/daily_end (hour, 0-23) set a recurring daily window. Requires owner confirmation."""
+    result = await create_offer(
+        restaurant_id, label, offer_type, value, item_ids, duration_minutes, daily_start, daily_end
+    )
+    return json.dumps(result, default=str)
+
+
+@langchain_tool
+async def tool_create_ingredient(
+    restaurant_id: str,
+    name: str,
+    unit: str,
+    minimum_stock: float = 0,
+    initial_stock: float = 0,
+) -> str:
+    """Create a NEW ingredient that isn't in inventory yet (e.g. owner says "add onion"). name is the
+    English inventory name, unit e.g. kg/g/piece/litre. Optionally set minimum_stock (par level) and
+    initial_stock (amount already in hand). Use this instead of telling the owner to add it manually.
+    Requires owner confirmation."""
+    result = await create_ingredient(restaurant_id, name, unit, minimum_stock, initial_stock)
+    return json.dumps(result, default=str)
+
+
 ALL_LC_TOOLS = [
     tool_query_orders,
     tool_query_top_items,
@@ -205,9 +273,21 @@ ALL_LC_TOOLS = [
     tool_update_item_availability,
     tool_update_item_price,
     tool_create_announcement,
+    tool_add_ingredient_stock,
+    tool_log_ingredient_waste,
+    tool_create_ingredient,
+    tool_create_offer,
 ]
 
-WRITE_TOOL_NAMES = {"tool_update_item_availability", "tool_update_item_price", "tool_create_announcement"}
+WRITE_TOOL_NAMES = {
+    "tool_update_item_availability",
+    "tool_update_item_price",
+    "tool_create_announcement",
+    "tool_add_ingredient_stock",
+    "tool_log_ingredient_waste",
+    "tool_create_ingredient",
+    "tool_create_offer",
+}
 
 
 def _action_label(tool_name: str, args: dict) -> str:

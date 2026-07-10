@@ -11,7 +11,9 @@ function bufLine(text) {
   const s = String(text ?? '').replace(/[^\x20-\x7E\n\r]/g, '?');
   return Buffer.from(`${s}\n`, 'utf8');
 }
-function bufCut() { return Buffer.from(`${GS}V\x00`, 'binary'); }
+// Feed clear of the cutter before the full cut — the head sits ~2-3cm above the blade,
+// so cutting immediately (GS V 0) chops off the last line(s).
+function bufCut() { return Buffer.from(`\n\n\n\n\n${GS}V\x00`, 'binary'); }
 
 function channelLabel(order) {
   if (order.source === 'swiggy') return 'SWIGGY';
@@ -71,7 +73,9 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   }).formatToParts(created);
   const hh = timeParts.find((p) => p.type === 'hour')?.value ?? '00';
   const mm = timeParts.find((p) => p.type === 'minute')?.value ?? '00';
-  parts.push(bufLine(`${o.orderNumber || ''}          ${hh}:${mm}`));
+  const checkNo = o.checkNumber || o.orderNumber || '';
+  const roundSuffix = o.roundSeq && o.roundSeq > 1 ? ` · Round ${o.roundSeq}` : '';
+  parts.push(bufLine(`${checkNo}${roundSuffix}          ${hh}:${mm}`));
   const meta = [];
   if (o.tableNumber != null) meta.push(`Table ${o.tableNumber}`);
   if (o.tokenNumber != null) meta.push(`Token #${o.tokenNumber}`);

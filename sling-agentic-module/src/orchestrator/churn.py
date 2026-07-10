@@ -70,6 +70,7 @@ async def _get_customer_order_history(restaurant_id: str) -> list[dict]:
                 "status": {"$in": ["served", "delivered"]},
                 "customerPhone": {"$exists": True, "$ne": ""},
                 "createdAt": {"$gte": since},
+                "internal.isInternal": {"$ne": True},
             }
         },
         {"$sort": {"createdAt": 1}},

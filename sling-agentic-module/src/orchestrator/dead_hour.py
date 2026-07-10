@@ -69,6 +69,7 @@ async def _is_dead_hour(rid: ObjectId, threshold: int) -> bool:
                 "restaurantId": rid,
                 "status": {"$in": ["served", "delivered"]},
                 "createdAt": {"$gte": since},
+                "internal.isInternal": {"$ne": True},
             }
         },
         {
@@ -115,6 +116,7 @@ async def _get_slow_items(restaurant_id: str, rid: ObjectId) -> list[dict]:
                 "restaurantId": rid,
                 "status": {"$in": ["served", "delivered"]},
                 "createdAt": {"$gte": since},
+                "internal.isInternal": {"$ne": True},
             }
         },
         {"$unwind": "$items"},

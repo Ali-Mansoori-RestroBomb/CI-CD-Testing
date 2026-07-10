@@ -87,7 +87,7 @@ export default function BillView({
             {byOrder.map((order, orderIndex) => (
               <div key={order._id || order.orderNumber} className={`border-b border-gray-100 py-4 last:border-0 ${orderIndex % 2 === 1 ? 'bg-gray-50 -mx-5 px-5' : ''}`}>
                 <div className="mb-2 flex justify-between text-sm">
-                  <span className="font-medium text-gray-900">Order #{order.orderNumber}</span>
+                  <span className="font-medium text-gray-900">Order #{order.checkNumber || order.orderNumber}</span>
                   <span className="text-gray-500">{formatTime(order.createdAt)}</span>
                 </div>
                 <ul className="space-y-1.5 text-sm text-gray-700">

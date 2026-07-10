@@ -15,6 +15,8 @@ import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import InventoryTile from './InventoryTile.jsx';
 import { getDashboard } from '../../../api/inventory.js';
+import InventoryAlertBanner from '../../../components/owner/InventoryAlertBanner.jsx';
+import { InventoryOfferSuggestions } from '../InventoryPage.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons (no emoji, no external icon lib)
@@ -137,6 +139,7 @@ function formatCurrency(v) {
 export default function InventoryHome() {
   const restaurant = useRestaurant();
   const navigate = useNavigate();
+  const restaurantId = restaurant?._id;
 
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -170,6 +173,9 @@ export default function InventoryHome() {
         title="Inventory"
         description={statusLine}
       />
+
+      <InventoryAlertBanner restaurantId={restaurantId} />
+      <InventoryOfferSuggestions restaurantId={restaurantId} />
 
       {/* Group 1: Every day */}
       <section aria-labelledby="group-everyday">
@@ -233,6 +239,17 @@ export default function InventoryHome() {
             subtitle="Bills of materials"
             icon={<IconBeaker />}
             onClick={() => navigate('/inventory/recipes')}
+          />
+          <InventoryTile
+            title="Link to stock"
+            subtitle="Beverages & add-ons → ingredient"
+            icon={(
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-6 w-6" aria-hidden="true">
+                <path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+            )}
+            onClick={() => navigate('/inventory/stock-links')}
           />
           <InventoryTile
             title="Reports"

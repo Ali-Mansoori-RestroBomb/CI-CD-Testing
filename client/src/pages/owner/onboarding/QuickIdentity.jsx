@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import BrandLogo from '../../../components/ui/BrandLogo.jsx';
 import { useNavigate } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
@@ -65,8 +66,8 @@ export default function QuickIdentity() {
     <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4 py-12">
       <div className="w-full max-w-md">
         <div className="mb-8 text-center">
-          <h1 className="text-2xl font-bold text-gray-900">RestroBomb</h1>
-          <p className="mt-2 text-gray-500">Let&apos;s get you started</p>
+          <div className="flex justify-center"><BrandLogo size={48} showWordmark /></div>
+          <p className="mt-3 text-gray-500">Let&apos;s get you started</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">

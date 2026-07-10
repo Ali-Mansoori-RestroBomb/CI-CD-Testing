@@ -57,6 +57,49 @@ export function ordersRawSubtotal(orders) {
   return (orders || []).reduce((sum, o) => sum + orderRawSubtotal(o), 0);
 }
 
+/**
+ * Split `total` across `weights` proportionally, rounded to 2 decimals, with the
+ * parts summing EXACTLY to `total` (largest-remainder). Falls back to an even
+ * split when all weights are zero. Returns an array aligned to `weights`.
+ */
+export function allocateByWeight(weights, total) {
+  const n = weights.length;
+  if (n === 0) return [];
+  const totalCents = Math.round((Number(total) || 0) * 100);
+  const wSum = weights.reduce((s, w) => s + (Number(w) || 0), 0);
+  const ideal = weights.map((w) =>
+    wSum > 0 ? (totalCents * (Number(w) || 0)) / wSum : totalCents / n,
+  );
+  const base = ideal.map((v) => Math.floor(v));
+  let remainder = totalCents - base.reduce((s, c) => s + c, 0);
+  const order = ideal
+    .map((v, i) => ({ i, frac: v - base[i] }))
+    .sort((a, b) => b.frac - a.frac);
+  for (let k = 0; remainder > 0 && k < n; k += 1, remainder -= 1) {
+    base[order[k].i] += 1;
+  }
+  return base.map((c) => c / 100);
+}
+
+/**
+ * Distribute a session-level grandTotal and total discount across the session's
+ * orders proportional to each order's raw subtotal. Per-order parts sum exactly
+ * to the session figures — correct for flat/capped session discounts (a per-order
+ * recompute would multiply a flat discount by the number of rounds).
+ * Returns [{ _id, total, discountAmount }] aligned to `orders`.
+ */
+export function distributeSessionTotals(orders, grandTotal, totalDiscount) {
+  const list = orders || [];
+  const weights = list.map((o) => orderRawSubtotal(o));
+  const totals = allocateByWeight(weights, grandTotal);
+  const discounts = allocateByWeight(weights, totalDiscount);
+  return list.map((o, i) => ({
+    _id: o._id,
+    total: totals[i],
+    discountAmount: discounts[i],
+  }));
+}
+
 /** Offer discount for one order, capped to that order's raw subtotal. */
 export function cappedOfferDiscountForOrder(order) {
   const raw = orderRawSubtotal(order);
@@ -173,6 +216,7 @@ export function computeSessionBill(session, orders, gstRatePercent) {
     offerDiscountTotal,
     subtotalAfterOffers,
     manualDiscountAmount,
+    manualDiscountLabel: (md?.name || md?.reasonNote || '').toString().slice(0, 40) || null,
     replacedOfferApplied: replaced,
     charges,
     chargesTotal: bill.chargesTotal,

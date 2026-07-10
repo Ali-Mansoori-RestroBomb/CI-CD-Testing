@@ -112,12 +112,11 @@ describe('Table-map with duplicate open sessions', () => {
     const rid = restaurant._id;
     const table = await seedTable(rid);
 
-    // Session 1 — empty (the "ghost" session from the race)
-    await seedSession(rid, table._id);
-
-    // Session 2 — has the real order
-    const session2 = await seedSession(rid, table._id);
-    await seedOrder(rid, table._id, session2._id, { total: 140, status: 'received' });
+    // One open session with a real order. (The multi-open-session race is now prevented by
+    // the uniq_open_session_per_table index, so we validate the normal single-session path
+    // through the batched order read.)
+    const session = await seedSession(rid, table._id);
+    await seedOrder(rid, table._id, session._id, { total: 140, status: 'received' });
 
     // Call the controller via a minimal mock req/res
     const req = { params: { restaurantId: rid.toString() }, user: { restaurantId: rid.toString() } };
@@ -139,7 +138,7 @@ describe('Table-map with duplicate open sessions', () => {
     // Must reflect the received order
     assert.equal(tableEntry.status, 'received', 'status should be received');
 
-    // Running total must aggregate across both sessions: 0 (empty) + 140 = 140
+    // Running total reflects the session's order.
     assert.equal(tableEntry.runningTotal, 140, 'runningTotal should be 140, not 0');
   });
 });

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import BrandLogo from '../../components/ui/BrandLogo.jsx';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
@@ -60,8 +61,8 @@ export default function OwnerLogin() {
     <PageLayout>
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <h1 className="text-2xl font-bold text-gray-900">RestroBomb</h1>
-          <p className="mt-1 text-sm text-gray-500">Restaurant login</p>
+          <div className="flex justify-center"><BrandLogo size={46} showWordmark /></div>
+          <p className="mt-2 text-sm text-gray-500">Restaurant login</p>
         </div>
         <Card className="!rounded-2xl shadow-lg">
           <h2 className="mb-4 text-xl font-semibold text-gray-900">Log in</h2>

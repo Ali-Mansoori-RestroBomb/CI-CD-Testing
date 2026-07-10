@@ -34,10 +34,14 @@
 //   primaryLabel  string  (default: "Settle & print bill")
 //   onConfirm     ({ paymentMethod } | { paymentSplits }, manualDiscount, { offerId, offerCode? }) => void
 
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import axios from '../../../api/axiosInstance.js';
 import { evaluateOffers } from './offerEligibility.js';
+import { isValidPhone } from '../../../utils/phone.js';
+import { useRestaurant } from '../../../context/RestaurantContext.jsx';
+import { dispatchPrint } from '../../../services/printDispatcher.js';
+import { printOrderReceiptViaBrowser } from '../../../services/browserPrinter.js';
 
 // ─── Inline SVG Icons (no emoji) ─────────────────────────────────────────────
 
@@ -184,6 +188,20 @@ function SplitRow({ row, idx, grandTotal, onChange, onRemove, canRemove }) {
   );
 }
 
+// Flat amount for a cart/order manual discount ({ name, type|discountType, value, maxAmount? })
+// against a gross base. Mirrors the server's percentage/fixed + cap math for a live preview.
+function manualDiscountAmountFor(md, base) {
+  if (!md) return 0;
+  const value = Number(md.value) || 0;
+  const type = md.type || md.discountType;
+  let amt =
+    type === 'percentage'
+      ? Math.round((base * Math.min(100, Math.max(0, value))) / 100)
+      : Math.max(0, value); // fixed
+  if (md.maxAmount != null && Number.isFinite(Number(md.maxAmount))) amt = Math.min(amt, Number(md.maxAmount));
+  return Math.max(0, Math.min(amt, base));
+}
+
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function SettleSheet({
@@ -201,7 +219,12 @@ export default function SettleSheet({
   // cart/order-only
   lineItems,
   total: propTotal,
+  // order-mode only: discount already baked into `total` from when the order was punched
+  // (order.discountAmount). The server REPLACES it if a new offer/discount is chosen at
+  // settle, so we add it back before subtracting the new one (mirrors session replace-logic).
+  orderDiscountApplied = 0,
   primaryLabel = 'Settle & print bill',
+  ebillEnabled = false,
   onConfirm,
   // loyalty
   // { enabled, balance, redeemValuePerPoint, minRedeemPoints }
@@ -214,9 +237,11 @@ export default function SettleSheet({
   offerId: initialOfferId = null,
 }) {
   const isSession = mode === 'session';
+  const restaurant = useRestaurant();
 
   // Live bill — refreshed after discount/charge apply (session only)
   const [bill, setBill] = useState(isSession ? initialBill : null);
+  const [printing, setPrinting] = useState(false);
   const [picker, setPicker] = useState(null); // 'discount' | 'charge' | null
   const [payMode, setPayMode] = useState('cash'); // 'cash' | 'upi' | 'card' | 'split'
   const [splitRows, setSplitRows] = useState([
@@ -236,6 +261,12 @@ export default function SettleSheet({
   const [custName, setCustName] = useState('');
   const [custPhone, setCustPhone] = useState('');
   const [savingCust, setSavingCust] = useState(false);
+  const [recognizedCust, setRecognizedCust] = useState(null); // { name, loyaltyPoints, totalOrders }
+  const [orderCust, setOrderCust] = useState(null); // order-mode captured customer { name, phone }
+  // Type-ahead: matches for the customer name/phone inputs
+  const [custMatches, setCustMatches] = useState([]);
+  const [custQuery, setCustQuery] = useState(''); // text driving the search (name or phone field)
+  const [showCustDropdown, setShowCustDropdown] = useState(false);
   // Loyalty redeem
   const [redeemPoints, setRedeemPoints] = useState('');
   // Offers
@@ -276,9 +307,57 @@ export default function SettleSheet({
   // Whether ANY offer is selected (used for mutual exclusivity with discount + loyalty)
   const offerSelected = !!selectedOfferId;
 
+  // ── Live discount preview so the displayed Total — and the split / UPI / redeem targets —
+  //    match what will actually be charged, in EVERY mode: dine-in (session) AND takeaway /
+  //    delivery (cart/order). Previously only session mode previewed, so takeaway & delivery
+  //    showed the original (pre-discount) price. ────────────────────────────────────────────
+  //
+  // Offer being applied now (any mode). Session sends offerId at bill-done; cart/order sends
+  // it at pay/settle — either way the server discounts, so preview it here.
+  const previewOfferDiscount =
+    selectedOfferRow && selectedOfferRow.discountPreview > 0 ? selectedOfferRow.discountPreview : 0;
+  // Manual discount: session already has it inside grandTotal (server breakdown); cart/order
+  // holds it in local state against a GROSS propTotal, so compute + subtract it here.
+  const manualDiscountPreview =
+    !isSession && manualDiscount && !offerSelected ? manualDiscountAmountFor(manualDiscount, grandTotal) : 0;
+  // When a NEW offer/discount is chosen at settle, the server REPLACES the one already baked
+  // into grandTotal rather than stacking (session: manualDiscount.replacedOffer; order:
+  // settle overwrites order.appliedOffer). So add the replaced amount back before subtracting
+  // the new one, to avoid double-counting:
+  //  - session: the punch-time offers (breakdown.offerDiscountTotal)
+  //  - order:   the pay-later order's own discount (orderDiscountApplied)
+  //  - cart:    fresh cart, nothing baked in → 0
+  const applyingNewDiscount = previewOfferDiscount > 0 || manualDiscountPreview > 0;
+  const replacedDiscount = isSession
+    ? (Number(breakdown.offerDiscountTotal) || 0)
+    : (Number(orderDiscountApplied) || 0);
+  // Pre-discount base for the struck-through "before" price.
+  const preOfferTotal = grandTotal + (applyingNewDiscount ? replacedDiscount : 0);
+  const payableTotal = Math.max(0, preOfferTotal - previewOfferDiscount - manualDiscountPreview);
+
+  // Existing customer for this bill (session mode): the session fields first, else the customer
+  // captured in Fast POS on the latest ORDER, which the dine-in punch stores on the order (not
+  // the session) and the bill surfaces as `orderCustomerHint`. Without this fallback a customer
+  // added at punch never appears on the settle sheet.
+  const billCustName = isSession ? (bill?.customerName || bill?.orderCustomerHint?.customerName || '') : '';
+  const billCustPhone = isSession ? (bill?.customerPhone || bill?.orderCustomerHint?.customerPhone || '') : '';
+
+  // Seed the editable customer inputs once from the existing customer, so opening the form or
+  // hitting "Save customer" starts pre-filled with what Fast POS captured (without clobbering
+  // anything the cashier types).
+  const seededCustRef = useRef(false);
+  useEffect(() => {
+    if (seededCustRef.current) return;
+    if (billCustName || billCustPhone) {
+      setCustName((p) => (p ? p : billCustName));
+      setCustPhone((p) => (p ? p : billCustPhone));
+      seededCustRef.current = true;
+    }
+  }, [billCustName, billCustPhone]);
+
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
-  const effectivePhone = isSession ? (bill?.customerPhone || '') : (customerPhoneProp || '');
+  const effectivePhone = isSession ? billCustPhone : (orderCust?.phone || customerPhoneProp || '');
   const redeemBalance = effectiveLoyalty?.balance ?? 0;
   const showLoyaltyRedeem = !!(effectiveLoyalty?.enabled && effectivePhone && redeemBalance > 0);
   const redeemValuePerPoint = effectiveLoyalty?.redeemValuePerPoint ?? 0;
@@ -299,6 +378,15 @@ export default function SettleSheet({
       // Ignore — user sees stale total until next action
     }
   }, [isSession, restaurantId, table.tableId]);
+
+  // Lucky-bill preview: will the next settle be the free one? (show ₹0 up-front)
+  const [luckyFree, setLuckyFree] = useState(false);
+  useEffect(() => {
+    if (!isSession || !restaurantId) return;
+    axios.get(`/restaurants/${restaurantId}/lucky-bill/next`)
+      .then(({ data }) => setLuckyFree(!!data?.nextIsFree))
+      .catch(() => setLuckyFree(false));
+  }, [isSession, restaurantId]);
 
   // ── Mount fetch — parent passes bill={null}; self-populate on open (session) ─
   useEffect(() => {
@@ -347,8 +435,60 @@ export default function SettleSheet({
   }
 
   // ── Save customer details (open session) ────────────────────────────────────
+  // Recognize a returning customer once a valid mobile is entered — prefill the name.
+  useEffect(() => {
+    if (!restaurantId || !table?.tableId || !isValidPhone(custPhone)) { setRecognizedCust(null); return; }
+    let cancelled = false;
+    axios
+      .get(`/restaurants/${restaurantId}/customers/by-phone`, { params: { phone: custPhone.trim() } })
+      .then(({ data }) => {
+        if (cancelled) return;
+        if (data?.found) {
+          setRecognizedCust(data);
+          if (data.name) setCustName((prev) => (prev.trim() ? prev : data.name));
+        } else setRecognizedCust(null);
+      })
+      .catch(() => { if (!cancelled) setRecognizedCust(null); });
+    return () => { cancelled = true; };
+  }, [custPhone, restaurantId, table?.tableId]);
+
+  // ── Type-ahead: search saved customers by name OR phone as the user types ────
+  useEffect(() => {
+    const q = custQuery.trim();
+    if (!restaurantId || q.length < 2) { setCustMatches([]); return; }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      axios
+        .get(`/restaurants/${restaurantId}/customers/search`, { params: { q } })
+        .then(({ data }) => { if (!cancelled) setCustMatches(data?.items || []); })
+        .catch(() => { if (!cancelled) setCustMatches([]); });
+    }, 250);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [custQuery, restaurantId]);
+
+  // Fill both fields from a picked suggestion and close the dropdown.
+  function pickCustomer(c) {
+    setCustName(c.name || '');
+    setCustPhone(c.phone || '');
+    setCustMatches([]);
+    setShowCustDropdown(false);
+  }
+
   async function saveCustomer() {
     if (savingCust || (!custName.trim() && !custPhone.trim())) return;
+    if (custPhone.trim() && !isValidPhone(custPhone)) {
+      setError('Enter a valid 10-digit mobile number.');
+      return;
+    }
+    // Order mode (takeaway) has no session to patch — capture locally and send it with
+    // the settle call (server saves it onto the order).
+    if (!isSession) {
+      setOrderCust({ name: custName.trim(), phone: custPhone.trim() });
+      setEbillWantPhone(false);
+      setShowCustForm(false);
+      setError('');
+      return;
+    }
     setSavingCust(true);
     setError('');
     try {
@@ -370,7 +510,7 @@ export default function SettleSheet({
     () => splitRows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0),
     [splitRows]
   );
-  const splitRemaining = grandTotal - splitSum;
+  const splitRemaining = payableTotal - splitSum;
   const splitBalanced = Math.abs(splitRemaining) < TOL;
 
   function updateSplitRow(idx, field, val) {
@@ -385,9 +525,19 @@ export default function SettleSheet({
 
   // ── Primary action ──────────────────────────────────────────────────────────
   const canSettle = payMode !== 'split' || splitBalanced;
+  const [ebillWantPhone, setEbillWantPhone] = useState(false);
 
-  async function handleSettle() {
+  async function handleSettle(print = true, ebill = false) {
     if (!canSettle || settling) return;
+    // E-bill needs a customer phone — both session and takeaway have the in-sheet
+    // customer form, so expand it and prompt inline (no browser alert).
+    const ebillPhone = effectivePhone.trim();
+    if (ebill && !ebillPhone) {
+      setEbillWantPhone(true);
+      setShowCustForm(true);
+      setError('Add the customer’s phone number to send the e-bill.');
+      return;
+    }
     setSettling(true);
     setError('');
     try {
@@ -408,6 +558,17 @@ export default function SettleSheet({
         body = { ...body, loyaltyRedeemPoints: redeemParsed };
       }
 
+      // "Settle" (no print) → tell the server to skip the bill receipt.
+      // Default (Settle & print) sends nothing, so existing behavior is unchanged.
+      if (!print) body = { ...body, print: false };
+      if (ebill) body = { ...body, sendEbill: true };
+      // Order mode (takeaway) has no session — send the captured customer with the settle
+      // so the server saves it onto the order (and uses it for the receipt + e-bill).
+      if (!isSession) {
+        if (orderCust?.name) body = { ...body, customerName: orderCust.name };
+        if (ebillPhone) body = { ...body, customerPhone: ebillPhone };
+      }
+
       if (isSession) {
         // Session mode: when an offer is selected, send offerId/offerCode directly to
         // bill-done. The server resolves and validates the discount authoritatively via
@@ -421,7 +582,10 @@ export default function SettleSheet({
             ...(promoCode && !selectedOfferId ? { offerCode: promoCode } : {}),
           };
         }
-        await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
+        const { data: settleRes } = await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
+        if (settleRes?.luckyBill) {
+          window.alert('LUCKY BILL!\n\nThis order is FREE — collect ₹0 from the customer.');
+        }
         onSettled?.();
       } else {
         // cart/order mode: hand off to parent; no HTTP call here.
@@ -436,6 +600,48 @@ export default function SettleSheet({
       setError(e?.response?.data?.error || 'Failed to settle bill');
     } finally {
       setSettling(false);
+    }
+  }
+
+  // Print the bill WITHOUT settling/collecting payment — mainly for delivery/takeaway,
+  // where the customer or rider gets the bill before paying. Session mode prints the live
+  // invoice via the configured printer; cart/order mode (no server order yet) prints a
+  // draft from the current cart client-side (browser print — works on any printer).
+  async function handlePrintBill() {
+    if (printing) return;
+    setPrinting(true);
+    setError('');
+    try {
+      if (isSession) {
+        if (!bill) throw new Error('No bill to print yet.');
+        await dispatchPrint({ restaurant, bill, type: 'invoice', source: 'bill-print' });
+      } else {
+        const items = (lineItems || []).map((li) => ({
+          name: li.name,
+          quantity: li.quantity,
+          price: li.price,
+          variantLabel: li.variantLabel,
+          selectedModifiers: li.selectedModifiers,
+          instructions: li.instructions,
+        }));
+        if (!items.length) throw new Error('Add items to the order first.');
+        const draft = {
+          orderNumber: '',
+          items,
+          subtotal: Number(propTotal) || 0,
+          total: Number(propTotal) || 0,
+          customerName: orderCust?.name || undefined,
+          customerPhone: effectivePhone || undefined,
+          isTakeaway: true,
+          orderType: 'counter',
+          createdAt: new Date().toISOString(),
+        };
+        printOrderReceiptViaBrowser(draft, restaurant, 'bill');
+      }
+    } catch (e) {
+      setError(e?.response?.data?.error || e?.message || 'Could not print the bill.');
+    } finally {
+      setPrinting(false);
     }
   }
 
@@ -476,7 +682,7 @@ export default function SettleSheet({
 
   const upiAmount =
     payMode === 'upi'
-      ? grandTotal
+      ? payableTotal
       : splitRows.filter((r) => r.method === 'upi').reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
 
   // ─── Render ─────────────────────────────────────────────────────────────────
@@ -500,11 +706,15 @@ export default function SettleSheet({
             <div id="settle-sheet-title" className="text-base font-black text-gray-900">
               Settle — Spot {table.tableNumber}
             </div>
-            {(bill?.customerName || bill?.customerPhone) && (
-              <div className="text-xs text-gray-500 mt-0.5">
-                {[bill.customerName, bill.customerPhone].filter(Boolean).join(' · ')}
-              </div>
-            )}
+            {(() => {
+              const cName = isSession ? billCustName : orderCust?.name;
+              const cPhone = isSession ? billCustPhone : (orderCust?.phone || customerPhoneProp);
+              return (cName || cPhone) ? (
+                <div className="text-xs text-gray-500 mt-0.5">
+                  {[cName, cPhone].filter(Boolean).join(' · ')}
+                </div>
+              ) : null;
+            })()}
           </div>
           <button
             onClick={onClose}
@@ -562,6 +772,26 @@ export default function SettleSheet({
                       </button>
                     );
                   })}
+
+                  {/* Live-but-locked offers — shown greyed with the reason they don't yet
+                      apply (e.g. "Add ₹400 more", "Add Combo Toast"), so the cashier can see
+                      which offers exist and how to unlock them. Expired / inactive offers
+                      (active === false) and auto-applied price_override offers stay hidden. */}
+                  {evaluatedOffers
+                    .filter((r) => r.active && !r.eligible && r.type !== 'price_override')
+                    .map((row) => (
+                      <div
+                        key={row.offerId}
+                        aria-label={`${row.label} — locked`}
+                        className="flex items-center justify-between w-full rounded-lg px-3 py-2 text-sm border border-dashed border-gray-200 bg-gray-50 text-gray-400"
+                        style={{ minHeight: 40 }}
+                      >
+                        <span className="font-bold truncate">{row.label}</span>
+                        {row.reason && (
+                          <span className="flex-none ml-2 text-xs font-bold text-gray-400">{row.reason}</span>
+                        )}
+                      </div>
+                    ))}
                 </div>
 
                 {/* Promo code input */}
@@ -763,8 +993,10 @@ export default function SettleSheet({
             </div>
           )}
 
-          {/* ── Customer details — collapsible add when none captured (session only) ─── */}
-          {isSession && !bill?.customerName && !bill?.customerPhone && (
+          {/* ── Customer details — collapsible add when none captured (session or takeaway) ─── */}
+          {(((isSession
+              ? (!billCustName && !billCustPhone)
+              : (!orderCust && !customerPhoneProp)) || ebillWantPhone)) && (
             <div className="px-4 pt-1 pb-1">
               {!showCustForm ? (
                 <button
@@ -789,13 +1021,15 @@ export default function SettleSheet({
                       <XIcon className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="relative flex gap-2">
                     <input
                       className="flex-1 border border-gray-200 rounded-lg px-3 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-blue-400"
                       style={{ minHeight: 40 }}
                       placeholder="Customer name"
                       value={custName}
-                      onChange={(e) => setCustName(e.target.value)}
+                      onChange={(e) => { setCustName(e.target.value); setCustQuery(e.target.value); setShowCustDropdown(true); }}
+                      onFocus={() => { if (custName.trim().length >= 2) { setCustQuery(custName); setShowCustDropdown(true); } }}
+                      onBlur={() => setTimeout(() => setShowCustDropdown(false), 150)}
                       aria-label="Customer name"
                       autoComplete="off"
                     />
@@ -804,12 +1038,43 @@ export default function SettleSheet({
                       style={{ minHeight: 40 }}
                       placeholder="Mobile number"
                       value={custPhone}
-                      onChange={(e) => setCustPhone(e.target.value)}
+                      onChange={(e) => { setCustPhone(e.target.value); setCustQuery(e.target.value); setShowCustDropdown(true); }}
+                      onFocus={() => { if (custPhone.trim().length >= 2) { setCustQuery(custPhone); setShowCustDropdown(true); } }}
+                      onBlur={() => setTimeout(() => setShowCustDropdown(false), 150)}
                       aria-label="Mobile number"
                       inputMode="tel"
                       autoComplete="off"
                     />
+                    {/* Type-ahead suggestions — pick to fill name + number */}
+                    {showCustDropdown && custMatches.length > 0 && (
+                      <div className="absolute left-0 right-0 top-full mt-1 z-30 overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg" style={{ maxHeight: 224 }}>
+                        {custMatches.map((c, i) => (
+                          <button
+                            key={`${c.phone}-${i}`}
+                            type="button"
+                            onMouseDown={(e) => { e.preventDefault(); pickCustomer(c); }}
+                            className="block w-full border-b border-gray-100 px-3 py-2 text-left transition-colors last:border-0 hover:bg-blue-50"
+                          >
+                            <div className="truncate text-sm font-semibold text-gray-900">{c.name || 'No name'}</div>
+                            <div className="truncate text-xs text-gray-500">
+                              {c.phone || '—'}
+                              {c.totalOrders ? ` · ${c.totalOrders} orders` : ''}
+                              {c.loyaltyPoints ? ` · ${c.loyaltyPoints} pts` : ''}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
+                  {custPhone.trim() && !isValidPhone(custPhone) && (
+                    <p className="mt-1 text-xs font-semibold text-red-600">Enter a valid 10-digit mobile number.</p>
+                  )}
+                  {recognizedCust && (
+                    <p className="mt-1 text-xs font-semibold text-green-700">
+                      Returning customer{recognizedCust.totalOrders ? ` · ${recognizedCust.totalOrders} orders` : ''}
+                      {recognizedCust.loyaltyPoints ? ` · ${recognizedCust.loyaltyPoints} pts` : ''}
+                    </p>
+                  )}
                   <button
                     onClick={saveCustomer}
                     disabled={savingCust || (!custName.trim() && !custPhone.trim())}
@@ -857,11 +1122,22 @@ export default function SettleSheet({
               </div>
             )}
 
-            {/* Offer discount (session-only) */}
-            {isSession && breakdown.offerDiscountTotal > 0 && (
+            {/* Offer discount already baked into the orders at punch (session-only). Hidden
+                when a settle offer is selected — that REPLACES per-order offers, so showing
+                both would double-count (the selected offer is previewed on its own line). */}
+            {isSession && breakdown.offerDiscountTotal > 0 && previewOfferDiscount === 0 && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-green-700">Offer discount</span>
                 <span className="text-xs text-green-700 tabular-nums">−{rupee(breakdown.offerDiscountTotal)}</span>
+              </div>
+            )}
+
+            {/* Offer being applied now at settle — previewed (session-only). Replaces any
+                punch-time offer above; net total already reflects the delta in payableTotal. */}
+            {isSession && previewOfferDiscount > 0 && (
+              <div className="flex justify-between py-0.5">
+                <span className="text-xs text-emerald-700">{selectedOfferRow.label}</span>
+                <span className="text-xs text-emerald-700 tabular-nums">−{rupee(previewOfferDiscount)}</span>
               </div>
             )}
 
@@ -879,6 +1155,9 @@ export default function SettleSheet({
                 <span className="text-xs text-green-700">
                   Discount{manualDiscount.name ? ` (${manualDiscount.name})` : ''}
                 </span>
+                {manualDiscountPreview > 0 && (
+                  <span className="text-xs text-green-700 tabular-nums">−{rupee(manualDiscountPreview)}</span>
+                )}
               </div>
             )}
             {/* Offer discount preview in cart/order mode */}
@@ -919,10 +1198,29 @@ export default function SettleSheet({
               </div>
             )}
 
+            {luckyFree && (
+              <div className="mt-2 flex items-center justify-between rounded-lg bg-green-50 px-3 py-2">
+                <span className="text-sm font-bold text-green-700">Lucky bill — this order is FREE</span>
+                <span className="text-xs font-semibold text-green-600 tabular-nums">−{rupee(grandTotal)}</span>
+              </div>
+            )}
+
             {/* Total */}
             <div className="flex justify-between items-baseline pt-2 border-t-2 border-dashed border-gray-200 mt-1">
               <span className="text-base font-black text-gray-900">Total</span>
-              <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(grandTotal)}</span>
+              {luckyFree ? (
+                <span className="flex items-baseline gap-2">
+                  <span className="text-sm text-gray-400 line-through tabular-nums">{rupee(grandTotal)}</span>
+                  <span className="text-xl font-black text-green-600 tabular-nums">{rupee(0)}</span>
+                </span>
+              ) : payableTotal < preOfferTotal ? (
+                <span className="flex items-baseline gap-2">
+                  <span className="text-sm text-gray-400 line-through tabular-nums">{rupee(preOfferTotal)}</span>
+                  <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(payableTotal)}</span>
+                </span>
+              ) : (
+                <span className="text-xl font-black text-gray-900 tabular-nums">{rupee(payableTotal)}</span>
+              )}
             </div>
           </div>
 
@@ -957,7 +1255,7 @@ export default function SettleSheet({
                   key={idx}
                   row={row}
                   idx={idx}
-                  grandTotal={grandTotal}
+                  grandTotal={payableTotal}
                   onChange={updateSplitRow}
                   onRemove={removeSplitRow}
                   canRemove={splitRows.length > 2}
@@ -1017,18 +1315,54 @@ export default function SettleSheet({
 
         </div>{/* end scrollable body */}
 
-        {/* ── Sticky footer: primary action ───────────────────────────── */}
-        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white">
+        {/* ── Sticky footer: print (no payment) · Settle + Settle & print · Settle & e-bill ── */}
+        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white flex flex-col gap-2">
+          {/* Print the bill without collecting payment — for delivery/takeaway handoff. */}
           <button
-            onClick={handleSettle}
-            disabled={settling || !canSettle}
-            aria-label={primaryLabel}
-            className="w-full flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
-            style={{ minHeight: 52 }}
+            onClick={handlePrintBill}
+            disabled={printing || !canSettle}
+            aria-label="Print bill without settling"
+            className="w-full flex items-center justify-center gap-2 bg-white border border-gray-300 text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-2.5 text-sm font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+            style={{ minHeight: 44 }}
           >
-            <PrintIcon className="w-5 h-5" />
-            {settling ? 'Settling…' : primaryLabel}
+            <PrintIcon className="w-4 h-4" />
+            {printing ? 'Printing…' : 'Print bill (no payment)'}
           </button>
+          <div className="flex gap-2">
+            <button
+              onClick={() => handleSettle(false)}
+              disabled={settling || !canSettle}
+              aria-label="Settle without printing"
+              className="flex-1 flex items-center justify-center bg-white border border-gray-300 text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3.5 text-base font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+              style={{ minHeight: 52 }}
+            >
+              {settling ? 'Settling…' : 'Settle'}
+            </button>
+            <button
+              onClick={() => handleSettle(true)}
+              disabled={settling || !canSettle}
+              aria-label={primaryLabel}
+              className="flex-[1.6] flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
+              style={{ minHeight: 52 }}
+            >
+              <PrintIcon className="w-5 h-5" />
+              {settling ? 'Settling…' : primaryLabel}
+            </button>
+          </div>
+          {ebillEnabled && (
+            <button
+              onClick={() => handleSettle(false, true)}
+              disabled={settling || !canSettle}
+              aria-label="Settle and send e-bill on WhatsApp"
+              className="w-full flex items-center justify-center gap-2 bg-white border border-emerald-600 text-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3 text-base font-bold transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+              style={{ minHeight: 48 }}
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className="w-5 h-5" aria-hidden="true">
+                <path d="M10 3.5a6 6 0 00-5.2 9l-.8 3 3.1-.8A6 6 0 1010 3.5z" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {settling ? 'Settling…' : 'Settle & e-bill'}
+            </button>
+          )}
         </div>
       </div>
     </div>

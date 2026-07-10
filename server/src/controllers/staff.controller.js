@@ -28,6 +28,16 @@ export async function list(req, res, next) {
   }
 }
 
+export async function listNames(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const staff = await Staff.find({ restaurantId, isActive: { $ne: false } }).select('name role').sort({ name: 1 }).lean();
+    res.json(staff.map((s) => ({ _id: s._id, name: s.name, role: s.role })));
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function create(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);

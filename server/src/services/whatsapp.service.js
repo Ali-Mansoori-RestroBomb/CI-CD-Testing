@@ -119,12 +119,15 @@ export async function sendWhatsAppTemplate(toPhone, name, components = [], langu
  * Uses free-form text — customer triggered the session by placing an order,
  * so we are within the 24-hour service window.
  */
-export async function sendOrderWhatsApp(phone, restaurantName, orderNumber, status, etaMin) {
+export async function sendOrderWhatsApp(phone, restaurantName, orderNumber, status, etaMin, checkNumber, tokenNumber) {
   let body;
+  // Prefer the daily "Order #" (tokenNumber) the customer sees on their receipt/screen;
+  // fall back to the dine-in bill number, then the permanent ORD id.
+  const displayNumber = tokenNumber != null ? tokenNumber : (checkNumber || orderNumber);
   if (status === 'preparing') {
-    body = `🍽️  ${restaurantName}\nYour order #${orderNumber} is being prepared!${etaMin != null ? `\nEstimated time: ~${etaMin} min` : ''}`;
+    body = `🍽️  ${restaurantName}\nYour order #${displayNumber} is being prepared!${etaMin != null ? `\nEstimated time: ~${etaMin} min` : ''}`;
   } else if (status === 'ready') {
-    body = `🍽️  ${restaurantName}\nYour order #${orderNumber} is ready!`;
+    body = `🍽️  ${restaurantName}\nYour order #${displayNumber} is ready!`;
   } else {
     return false;
   }

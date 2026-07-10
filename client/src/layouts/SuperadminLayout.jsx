@@ -16,6 +16,7 @@ export default function SuperadminLayout() {
     { to: '/superadmin/system-health', label: 'System Health' },
     { to: '/superadmin/aggregator/health', label: 'Aggregator Health' },
     { to: '/superadmin/finder-insights', label: 'Finder Insights' },
+    { to: '/superadmin/whatsapp', label: 'WhatsApp' },
   ];
 
   if (user?.role === 'root') {

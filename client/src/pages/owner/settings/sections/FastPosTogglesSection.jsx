@@ -1,0 +1,122 @@
+/**
+ * FastPosTogglesSection — captureCustomer + showImages toggles + spot-map timer
+ * settings (table time limit, prep buffer) for Fast POS.
+ *
+ * Gate: hasPlanFeature(r, 'fastPos') — enforced at the category level in the registry.
+ * Props: { restaurant, save, refetch, notify }
+ *   save(patchBody) — PATCH /restaurants/me, then refetch + success toast (from shell).
+ *
+ * Every save sends the COMPLETE fastPos sub-object so no field is dropped.
+ */
+import { useState, useEffect } from 'react';
+
+export default function FastPosTogglesSection({ restaurant, save, refetch }) {
+  const fp = restaurant?.settings?.fastPos || {};
+  const [captureCustomer, setCaptureCustomer] = useState(fp.captureCustomer ?? true);
+  const [showImages, setShowImages] = useState(fp.showImages ?? false);
+  const [tableLimit, setTableLimit] = useState(fp.tableTimeLimitMinutes ?? 30);
+  const [prepBuffer, setPrepBuffer] = useState(fp.prepBufferMinutes ?? 5);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const f = restaurant?.settings?.fastPos || {};
+    setCaptureCustomer(f.captureCustomer ?? true);
+    setShowImages(f.showImages ?? false);
+    setTableLimit(f.tableTimeLimitMinutes ?? 30);
+    setPrepBuffer(f.prepBufferMinutes ?? 5);
+  }, [restaurant?.settings?.fastPos]);
+
+  // Persist the full fastPos object (never a partial write).
+  const persist = async (over) => {
+    const next = {
+      captureCustomer, showImages,
+      tableTimeLimitMinutes: tableLimit, prepBufferMinutes: prepBuffer,
+      ...over,
+    };
+    setSaving(true);
+    try { if (save) await save({ settings: { fastPos: next } }); }
+    finally { refetch?.(); setSaving(false); }
+  };
+
+  const toggle = (field, next) => {
+    if (field === 'captureCustomer') setCaptureCustomer(next);
+    else setShowImages(next);
+    persist({ [field]: next });
+  };
+
+  const saveNumber = (field, raw, min, max, fallback) => {
+    const n = Math.max(min, Math.min(max, Math.round(Number(raw) || fallback)));
+    if (field === 'tableTimeLimitMinutes') setTableLimit(n);
+    else setPrepBuffer(n);
+    persist({ [field]: n });
+  };
+
+  return (
+    <div className="space-y-3">
+      {/* Capture customer name + phone */}
+      <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 transition hover:bg-slate-100 focus-within:ring-2 focus-within:ring-orange-500/30">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+          checked={captureCustomer}
+          disabled={saving}
+          onChange={(e) => toggle('captureCustomer', e.target.checked)}
+          aria-label="Capture customer name and phone"
+        />
+        <span>
+          <span className="block text-sm font-medium text-slate-800">Capture customer name &amp; phone</span>
+          <span className="mt-0.5 block text-xs text-slate-500">
+            Shows a name&nbsp;+&nbsp;phone row at the top of Fast POS. Turn off for high-volume counters.
+          </span>
+        </span>
+      </label>
+
+      {/* Show item images on tiles */}
+      <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 transition hover:bg-slate-100 focus-within:ring-2 focus-within:ring-orange-500/30">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+          checked={showImages}
+          disabled={saving}
+          onChange={(e) => toggle('showImages', e.target.checked)}
+          aria-label="Show item images on tiles"
+        />
+        <span>
+          <span className="block text-sm font-medium text-slate-800">Show item images on tiles</span>
+          <span className="mt-0.5 block text-xs text-slate-500">
+            Adds a thumbnail to each menu tile. Best for visual menus.
+          </span>
+        </span>
+      </label>
+
+      {/* Spot-map timer */}
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+        <p className="text-sm font-medium text-slate-800">Table timer</p>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Each spot &amp; takeaway shows how long it's been open. Past the allowed time it turns red and blinks.
+          When the order's items have a prep‑time estimate we use <b>prep&nbsp;+&nbsp;buffer</b>; otherwise the table limit below.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-4">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-slate-700">Table time limit (min)</span>
+            <input
+              type="number" min={1} max={480} value={tableLimit} disabled={saving}
+              onChange={(e) => setTableLimit(e.target.value)}
+              onBlur={(e) => saveNumber('tableTimeLimitMinutes', e.target.value, 1, 480, 30)}
+              className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-slate-700">Prep buffer (min)</span>
+            <input
+              type="number" min={0} max={120} value={prepBuffer} disabled={saving}
+              onChange={(e) => setPrepBuffer(e.target.value)}
+              onBlur={(e) => saveNumber('prepBufferMinutes', e.target.value, 0, 120, 5)}
+              className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
+            />
+          </label>
+        </div>
+      </div>
+    </div>
+  );
+}

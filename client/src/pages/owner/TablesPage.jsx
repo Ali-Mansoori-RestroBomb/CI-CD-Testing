@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
+import { orderDisplayNo } from '../../utils/orderNumber.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Input from '../../components/ui/Input.jsx';
@@ -252,7 +253,7 @@ export default function TablesPage() {
     axios
       .patch(`/restaurants/${restaurantId}/orders/${order._id}/status`, { status: 'served', paymentMethod })
       .then(() => {
-        setSuccessMessage(`Token #${order.tokenNumber || order.orderNumber} marked as paid`);
+        setSuccessMessage(`Order ${orderDisplayNo(order)} marked as paid`);
         setTimeout(() => setSuccessMessage(''), 4000);
         fetchCounterOrders();
       })
@@ -329,7 +330,7 @@ export default function TablesPage() {
         const blob = new Blob([data], { type: 'application/pdf' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = 'tableos-all-tables-qr.pdf';
+        link.download = 'restrobomb-all-tables-qr.pdf';
         link.click();
         URL.revokeObjectURL(link.href);
       })
@@ -469,7 +470,7 @@ export default function TablesPage() {
               ) : (
                 <ul className="space-y-3">
                   {counterOrders.map((order) => {
-                    const tokenLabel = order.tokenNumber ? `Token #${order.tokenNumber}` : `#${order.orderNumber}`;
+                    const tokenLabel = orderDisplayNo(order);
                     const isServed = order.status === 'served';
                     const statusColors = {
                       received: 'bg-blue-100 text-blue-800',
@@ -1026,7 +1027,7 @@ export default function TablesPage() {
                       {billData.orders.map((order) => (
                         <div key={order._id} className="mb-4 rounded-lg border border-gray-100 bg-gray-50 p-3">
                           <div className="flex justify-between text-sm font-medium text-gray-700">
-                            <span>Order #{order.orderNumber}</span>
+                            <span>Order #{order.checkNumber || order.orderNumber}</span>
                             <span>
                               {order.createdAt
                                 ? new Date(order.createdAt).toLocaleString(undefined, {

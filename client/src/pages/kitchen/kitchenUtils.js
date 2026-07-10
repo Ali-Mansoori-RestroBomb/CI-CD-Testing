@@ -64,9 +64,10 @@ export function getNextStatus(current, orderType) {
   return i < flow.length - 1 ? flow[i + 1] : null;
 }
 
-/** Counter KDS: large token #, smaller internal order ref when both exist. */
+/** KDS headline: large daily token #, smaller internal ORD ref when both exist.
+ *  Applies to ALL order types now that every order carries a daily token. */
 export function kdsCounterDisplay(order) {
-  if (!order || order.orderType !== 'counter') return null;
+  if (!order) return null;
   const tok = order.tokenNumber;
   const ord = order.orderNumber;
   const hasTok = tok != null && String(tok).trim() !== '';

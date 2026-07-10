@@ -399,4 +399,51 @@ describe('cancelOrder', () => {
       server.close();
     }
   });
+
+  it('case 6: served + settled order + correct manager password → 200, cancelled, stock restored (cancel after bill-done)', async () => {
+    const { restaurant, order, ingredient } = await seed({ sessionPaid: true });
+    // markBillDone flips spot-map session orders to 'served'; reproduce that state.
+    await Order.findByIdAndUpdate(order._id, { $set: { status: 'served', servedAt: new Date() } });
+    await Ingredient.findByIdAndUpdate(ingredient._id, { $set: { currentStock: 900 } });
+
+    const server = app.listen(0);
+    try {
+      const result = await jsonPost(
+        server,
+        `/test/${restaurant._id}/orders/${order._id}/cancel`,
+        { password: MANAGER_PASSWORD },
+        { 'X-User-Role': 'manager' }
+      );
+      assert.equal(result.status, 200, `Expected 200 but got ${result.status}: ${JSON.stringify(result.body)}`);
+
+      const updated = await Order.findById(order._id).lean();
+      assert.equal(updated.status, 'cancelled', 'A served + settled order must be cancellable with the password');
+
+      const updatedIngredient = await Ingredient.findById(ingredient._id).lean();
+      assert.equal(updatedIngredient.currentStock, 1000, 'Stock should be restored after cancelling a served order');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('case 7: served + settled order, no password → 403 (still password-gated after bill-done)', async () => {
+    const { restaurant, order } = await seed({ sessionPaid: true });
+    await Order.findByIdAndUpdate(order._id, { $set: { status: 'served', servedAt: new Date() } });
+
+    const server = app.listen(0);
+    try {
+      const result = await jsonPost(
+        server,
+        `/test/${restaurant._id}/orders/${order._id}/cancel`,
+        {},
+        { 'X-User-Role': 'owner' }
+      );
+      assert.equal(result.status, 403, `Expected 403 but got ${result.status}: ${JSON.stringify(result.body)}`);
+
+      const notCancelled = await Order.findById(order._id).lean();
+      assert.equal(notCancelled.status, 'served', 'Served + settled order must not cancel without a password');
+    } finally {
+      server.close();
+    }
+  });
 });
