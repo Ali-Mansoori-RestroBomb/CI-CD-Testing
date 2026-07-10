@@ -41,3 +41,60 @@ def get_festival_context(today: date, within_days: int = 3) -> list[dict]:
             out.append({**f, "days_away": days})
     out.sort(key=lambda x: x["days_away"])
     return out
+
+
+from src.tools.owner_tools import _get_db, _parse_rid
+
+
+async def _restaurant_city(restaurant_id: str) -> str | None:
+    db = _get_db()
+    if db is None:
+        return None
+    try:
+        r = await db["restaurants"].find_one({"_id": _parse_rid(restaurant_id)}, {"city": 1})
+        return (r or {}).get("city")
+    except Exception:
+        return None
+
+
+def _classify_weather(temp_c: float, main: str) -> str:
+    m = (main or "").lower()
+    if "rain" in m or "drizzle" in m or "thunder" in m:
+        return "rain"
+    if temp_c >= 34:
+        return "hot"
+    if temp_c <= 12:
+        return "cold"
+    if "clear" in m:
+        return "clear"
+    return "other"
+
+
+async def get_weather(restaurant_id: str) -> dict | None:
+    key = os.environ.get("WEATHER_API_KEY")
+    if not key:
+        return None
+    city = await _restaurant_city(restaurant_id)
+    if not city:
+        return None
+    try:
+        import httpx
+        url = "https://api.openweathermap.org/data/2.5/weather"
+        async with httpx.AsyncClient(timeout=6.0) as c:
+            resp = await c.get(url, params={"q": f"{city},IN", "appid": key, "units": "metric"})
+        if resp.status_code != 200:
+            return None
+        d = resp.json()
+        temp = float(d["main"]["temp"])
+        main = (d.get("weather") or [{}])[0].get("main", "")
+        return {"temp_c": round(temp, 1), "condition": _classify_weather(temp, main), "desc": main}
+    except Exception as e:
+        log.warning("weather_fetch_failed", error=str(e)[:120])
+        return None
+
+
+async def get_external_context(restaurant_id: str, now: datetime | None = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    festival = get_festival_context(now.date(), within_days=3)
+    weather = await get_weather(restaurant_id)
+    return {"festival": festival, "weather": weather}
