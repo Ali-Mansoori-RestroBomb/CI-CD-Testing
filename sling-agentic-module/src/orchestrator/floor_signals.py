@@ -41,14 +41,17 @@ def _forgotten_tab_signals(live: dict) -> list[dict]:
     out = []
     for a in live.get("alerts", []):
         mins = a.get("minutes", 0)
+        kind = a.get("kind", "forgotten_tab")
+        # forgotten_tab = a slot venue's abandoned order-slot; stale_session = a seat venue's unclosed table
+        sub = "slot venue · open spot" if kind == "forgotten_tab" else "table · possibly unclosed"
         out.append({
-            "id": f"forgotten:{a.get('kind')}:{mins}",
-            "type": a.get("kind", "forgotten_tab"),
+            "id": f"forgotten:{kind}:{mins}",
+            "type": kind,
             "severity": "warn",
             "roles": ["floor", "manager"],
             "urgency": min(1.0, 0.5 + mins / 60.0),   # older → more urgent
             "message": a.get("message", ""),
-            "sub": "slot venue · open spot",
+            "sub": sub,
             "action": None,
         })
     return out
