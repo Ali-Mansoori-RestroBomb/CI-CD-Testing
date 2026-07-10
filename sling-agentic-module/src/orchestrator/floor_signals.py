@@ -14,7 +14,7 @@ import structlog
 from src.awareness.live_state import compute_live_state
 from src.awareness.profile import get_profile
 from src.orchestrator.menu_doctor import _get_recipe_costs
-from src.orchestrator.upsell_learning import get_upsell_stats
+from src.orchestrator.upsell_learning import get_coach_metrics, get_upsell_stats
 from src.services.external_context import get_external_context
 from src.tools.owner_tools import _get_db, _parse_rid
 
@@ -149,6 +149,11 @@ async def compute_floor_signals(restaurant_id: str, role: str) -> dict:
         signals.extend(await _upsell_signals(restaurant_id))
     except Exception as e:
         log.warning("floor_upsell_failed", error=str(e))
+    try:
+        metrics = await get_coach_metrics(restaurant_id)
+        signals.extend(_coach_signals(metrics))
+    except Exception as e:
+        log.warning("floor_coach_failed", error=str(e))
     return {"signals": _rank_and_cap(signals, role)}
 
 
@@ -218,3 +223,27 @@ async def _upsell_signals(restaurant_id: str) -> list[dict]:
         "sub": f"₹{round(best['price'])} · aaj push karo",
         "action": {"label": f"Suggest {best['name']}", "tool": None, "params": {"item_id": best["id"]}},
     }]
+
+
+STREAK_MIN = 5          # celebrate at/above this many upsells today
+MISSED_ORDERS_MIN = 5   # this many orders in the last hour with zero upsells = a nudge
+
+
+def _coach_signals(metrics: dict) -> list[dict]:
+    out = []
+    hits = metrics.get("hits_today", 0)
+    orders_hr = metrics.get("orders_last_hour", 0)
+    sugg_hr = metrics.get("suggestions_last_hour", 0)
+    if hits >= STREAK_MIN:
+        out.append({
+            "id": "staff_streak", "type": "staff_streak", "severity": "good", "roles": ["floor"],
+            "urgency": 0.3, "message": f"Aaj {hits} upsell hue — badhiya team! 🔥",
+            "sub": "kal se tez chal rahe ho", "action": None,
+        })
+    if orders_hr >= MISSED_ORDERS_MIN and sugg_hr == 0:
+        out.append({
+            "id": "missed_upsell", "type": "missed_upsell", "severity": "warn", "roles": ["floor"],
+            "urgency": 0.35, "message": f"Pichhle ghante {orders_hr} orders, ek bhi upsell nahi — yaad rakho.",
+            "sub": "har order pe ek suggestion", "action": None,
+        })
+    return out

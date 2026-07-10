@@ -168,3 +168,28 @@ def test_compute_includes_upsell():
             return await F.compute_floor_signals("r1", "floor")
     out = asyncio.run(go())
     assert any(s["type"] == "upsell" for s in out["signals"])
+
+
+def test_coach_streak_fires_above_threshold():
+    sigs = F._coach_signals({"hits_today": 7, "orders_last_hour": 3, "suggestions_last_hour": 2})
+    ss = [s for s in sigs if s["type"] == "staff_streak"]
+    assert ss and "7" in ss[0]["message"] and ss[0]["roles"] == ["floor"]
+
+def test_coach_missed_fires_when_orders_no_suggestions():
+    sigs = F._coach_signals({"hits_today": 0, "orders_last_hour": 8, "suggestions_last_hour": 0})
+    assert any(s["type"] == "missed_upsell" for s in sigs)
+
+def test_coach_silent_when_normal():
+    assert F._coach_signals({"hits_today": 1, "orders_last_hour": 2, "suggestions_last_hour": 1}) == []
+
+def test_compute_includes_coach_signals():
+    live = {"mode": "normal", "openSpots": 1, "hourOrders": 4, "alerts": []}
+    async def go():
+        with patch.object(F, "compute_live_state", new=AsyncMock(return_value=live)), \
+             patch.object(F, "get_external_context", new=AsyncMock(return_value={})), \
+             patch.object(F, "get_profile", new=AsyncMock(return_value=None)), \
+             patch.object(F, "_upsell_signals", new=AsyncMock(return_value=[])), \
+             patch.object(F, "get_coach_metrics", new=AsyncMock(return_value={"hits_today": 7, "orders_last_hour": 3, "suggestions_last_hour": 2})):
+            return await F.compute_floor_signals("r1", "floor")
+    out = asyncio.run(go())
+    assert any(s["type"] == "staff_streak" for s in out["signals"])
