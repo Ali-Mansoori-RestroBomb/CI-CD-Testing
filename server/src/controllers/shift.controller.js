@@ -258,6 +258,52 @@ export async function openShift(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/**
+ * Break down sales by payment method for the drawer view: per method (cash / upi / card /
+ * online) return order count, amount, discount given, and the top items sold on that method.
+ * `cash` folds in `manual`; null/other payment methods bucket into `online` (mirrors the
+ * existing cash/digital sums so the counts line up with the amounts already shown).
+ * Orders must be fetched with `items` + `discountAmount` selected.
+ */
+export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
+  const bucket = (m) =>
+    (m === 'cash' || m === 'manual') ? 'cash'
+      : m === 'upi' ? 'upi'
+        : m === 'card' ? 'card'
+          : 'online';
+  const bm = {
+    cash: { count: 0, amount: 0, discount: 0, _items: new Map() },
+    upi: { count: 0, amount: 0, discount: 0, _items: new Map() },
+    card: { count: 0, amount: 0, discount: 0, _items: new Map() },
+    online: { count: 0, amount: 0, discount: 0, _items: new Map() },
+  };
+  for (const o of orders) {
+    if (o.status === 'cancelled') continue;
+    const b = bm[bucket(o.paymentMethod)];
+    b.count += 1;
+    b.amount += o.total || 0;
+    b.discount += o.discountAmount || 0;
+    for (const it of o.items || []) {
+      const name = it.name || 'Item';
+      const cur = b._items.get(name) || { name, qty: 0, revenue: 0 };
+      const qty = Number(it.quantity) || 0;
+      cur.qty += qty;
+      cur.revenue += qty * (Number(it.price) || 0);
+      b._items.set(name, cur);
+    }
+  }
+  const round2 = (n) => Math.round(n * 100) / 100;
+  const out = {};
+  for (const [k, b] of Object.entries(bm)) {
+    const items = [...b._items.values()]
+      .sort((a, z) => z.qty - a.qty)
+      .slice(0, topN)
+      .map((i) => ({ name: i.name, qty: i.qty, revenue: round2(i.revenue) }));
+    out[k] = { count: b.count, amount: round2(b.amount), discount: round2(b.discount), items };
+  }
+  return out;
+}
+
 export async function getCurrentShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -274,7 +320,7 @@ export async function getCurrentShift(req, res, next) {
     // All four window reads are independent — fetch in parallel, then tally in memory.
     const [orders, expenses, discSessions, creditPOsRaw] = await Promise.all([
       Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
-        .select('total paymentMethod status orderNumber createdAt tableNumber').lean(),
+        .select('total paymentMethod status orderNumber createdAt tableNumber items discountAmount').lean(),
       Expense.find({
         restaurantId: rid, paymentMode: 'cash', 'approval.status': 'approved',
         'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
@@ -360,6 +406,8 @@ export async function getCurrentShift(req, res, next) {
       inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
       entries: allEntries, creditPOs,
       orders: { count, revenue },
+      // Per-payment-method breakdown: count / amount / discount / top items sold on each.
+      byMethod: buildPaymentBreakdown(orders),
     });
   } catch (err) { next(err); }
 }
@@ -385,7 +433,9 @@ export async function getDailyReport(req, res, next) {
 
     // ---- Sales (exclude cancelled) ----
     const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' }, 'internal.isInternal': { $ne: true } })
-      .select('total paymentMethod source').lean();
+      .select('total paymentMethod source items discountAmount').lean();
+    // Dining-only (exclude Swiggy/Zomato) per-method breakdown with top items sold.
+    const byMethod = buildPaymentBreakdown(orders.filter((o) => o.source !== 'swiggy' && o.source !== 'zomato'));
     const dining = { total: 0, cash: 0, upi: 0, card: 0, online: 0 };
     const online = { swiggy: 0, zomato: 0 };
     for (const o of orders) {
@@ -469,6 +519,7 @@ export async function getDailyReport(req, res, next) {
       status: shift.status,
       openedAt: shift.openedAt,
       dining,
+      byMethod,
       online,
       expenses: { groups: expenses, total: expenseTotal },
       personalUse: { items: personalUse, total: personalTotal },

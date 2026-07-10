@@ -1,4 +1,5 @@
 import Card from '../../../components/ui/Card.jsx';
+import MethodRow from './MethodRow.jsx';
 
 const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
 
@@ -16,11 +17,15 @@ function Row({ label, value, sign, tone }) {
 
 export default function DrawerSummary({ current }) {
   const c = current?.cash || {};
+  // Per-method detail (count + top items) for the cash bucket; fall back to the plain
+  // sales amount when an older shift payload has no byMethod.
+  const cashMethod = current?.byMethod?.cash || { count: 0, amount: c.sales, discount: 0, items: [] };
   return (
     <Card title="Cash drawer">
       <div className="divide-y divide-gray-50">
         <Row label="Opening float" value={current?.openingFloat} />
-        <Row label="Cash sales" value={c.sales} sign="+" tone="add" />
+        {/* Cash sales — tap to see what sold on cash. Discount stays on its own row below. */}
+        <MethodRow label="Cash sales" method={cashMethod} sign="+" tone="add" showDiscount={false} />
         <Row label="Deposits" value={c.deposits} sign="+" tone="add" />
         <Row label="Expenses" value={c.expenses} sign="−" />
         <Row label="Personal use" value={c.withdrawals} sign="−" />
