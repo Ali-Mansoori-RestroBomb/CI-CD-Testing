@@ -113,7 +113,25 @@ gated by `requireKitchen` + `requireActivePlan` + smart-mode + `settings.kds.voi
   asserts POST shape + dispatch/refetch; `KdsTicket` renders MAKE NEXT vs `#N` chip.
 - Grammar/router/callout/providers already covered (42 voice tests).
 
-## 10. Out of scope (later)
+## 10. Out of scope for this stage
 
-Ask-Sling wake-word Q&A → brain, WebSocket streaming, per-station/multi-device speakers, offline
-Piper fallback in the live loop, and the daily voice-cost cap.
+WebSocket streaming, offline Piper fallback in the live loop, and the daily voice-cost cap.
+The larger conversational-expediter capabilities are **not dropped — they are later phases**
+(§11), because they depend on a kitchen state/memory model that does not exist yet.
+
+## 11. Phased roadmap (agreed)
+
+This spec/plan is **Stage 1 only** — the reusable voice plumbing everything else rides on. The
+full vision is a *conversational expediter with memory*, built in phases:
+
+- **Stage 1 — Voice plumbing (this doc):** callouts + always-on hands-free `done/next` + the
+  cook-next queue on cards. Proves the STT/TTS/grammar/dispatch chain end-to-end.
+- **Stage 2 — Kitchen state model + memory:** stations config; per-station live "what's cooking
+  / free" state; remembered assignments + timing. *Prerequisite: order items don't carry a
+  station today (only coursed `waveProgress` does) — this stage adds the station-level state.*
+- **Stage 3 — Conversational expediter:** Sling proactively asks **"ye ho gaya kya? kitna time?"**,
+  parses the cook's answer (haan/nahi + duration) to keep the memory fresh (no stove sensors, so
+  the conversation *is* the state feed); dispatches the next item **to the free station/cook** by
+  voice instead of one linear order at a time.
+
+Each stage ships working software on its own; Stage 1 is the foundation the other two extend.
