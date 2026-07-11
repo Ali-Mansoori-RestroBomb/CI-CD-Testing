@@ -7,7 +7,7 @@ import { hashPassword, generateSecurePassword } from '../services/auth.service.j
 import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/email.service.js';
 import { PLAN_FEATURES, applySegmentTemplate, isPlanTemplateAllowedForSegment } from '../config/plans.js';
 import { generateDynoToken } from '../utils/dynoToken.js';
-import { deriveServiceModel, SERVICE_MODEL_MODES } from '../utils/serviceModel.js';
+import { deriveServiceModel, serviceModelForMode, SERVICE_MODEL_MODES } from '../utils/serviceModel.js';
 
 const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
 const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom'];
@@ -476,9 +476,7 @@ export async function createRestaurant(req, res, next) {
     }
     const segment = segmentForPlan;
     const smOverride = SERVICE_MODEL_MODES.includes(rest.serviceModelMode) ? rest.serviceModelMode : null;
-    const serviceModel = smOverride
-      ? { ...deriveServiceModel(segment), mode: smOverride }
-      : deriveServiceModel(segment);
+    const serviceModel = smOverride ? serviceModelForMode(smOverride) : deriveServiceModel(segment);
     const settings = {
       ...(segment === 'cloud_kitchen' ? { deliveryEnabled: true } : {}),
       serviceModel,

@@ -25,12 +25,14 @@ test('createRestaurant derives counter_token for a qsr store', async () => {
   assert.equal(created.settings.serviceModel.dineInLabel, 'Eat-in');
 });
 
-test('createRestaurant honours an explicit serviceModelMode override', async () => {
+test('createRestaurant honours an explicit serviceModelMode override, deriving sub-fields from the chosen mode', async () => {
   const [req, res, next] = mockReqRes({
     owner: { name: 'B', email: `ovr_${Date.now()}@t.co`, phone: '9990002222' },
-    restaurant: { name: 'Cafe Hybrid', segment: 'cafe', serviceModelMode: 'hybrid' },
+    restaurant: { name: 'Cafe CounterToken', segment: 'cafe', serviceModelMode: 'counter_token' },
   });
   await createRestaurant(req, res, next);
-  const created = await Restaurant.findOne({ name: 'Cafe Hybrid' }).lean();
-  assert.equal(created.settings.serviceModel.mode, 'hybrid');
+  const created = await Restaurant.findOne({ name: 'Cafe CounterToken' }).lean();
+  assert.equal(created.settings.serviceModel.mode, 'counter_token');
+  assert.equal(created.settings.serviceModel.dineInLabel, 'Eat-in');
+  assert.equal(created.settings.serviceModel.defaultDashboard, 'tokens');
 });

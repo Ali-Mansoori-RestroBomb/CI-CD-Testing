@@ -16,7 +16,11 @@ export function modeForSegment(segment) {
   return 'table_service';
 }
 
+export function serviceModelForMode(mode) {
+  const safeMode = MODE_DEFAULTS[mode] ? mode : 'table_service';
+  return { mode: safeMode, ...MODE_DEFAULTS[safeMode] };
+}
+
 export function deriveServiceModel(segment) {
-  const mode = modeForSegment(segment);
-  return { mode, ...MODE_DEFAULTS[mode] };
+  return serviceModelForMode(modeForSegment(segment));
 }
