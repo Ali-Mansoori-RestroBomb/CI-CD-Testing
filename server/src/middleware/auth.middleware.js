@@ -43,6 +43,9 @@ export async function authenticate(req, res, next) {
       role: decoded.role,
       restaurantId: decoded.restaurantId || null,
       permissions: decoded.permissions || [],
+      actingAs: decoded.actingAs || null,
+      groupId: decoded.groupId || null,
+      access: decoded.access || null,
     };
     next();
   } catch (err) {
@@ -62,6 +65,7 @@ export function authorize(...roles) {
 
 export const requireOwner = [authenticate, authorize('owner')];
 export const requireSuperadmin = [authenticate, authorize('superadmin', 'root')];
+export const requireGroupOwner = [authenticate, authorize('group_owner')];
 
 /** Require user to have one of the roles and have restaurantId (for restaurant-scoped routes). */
 export function requireRestaurantRole(...roles) {
