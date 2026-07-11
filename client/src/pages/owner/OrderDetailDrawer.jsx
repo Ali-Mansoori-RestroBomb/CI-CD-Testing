@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import Badge from '../../components/ui/Badge.jsx';
 import { orderDisplayNo } from '../../utils/orderNumber.js';
 import { voidOrderItem, approveOrder, rejectOrder } from '../../api/orders.js';
@@ -201,7 +201,10 @@ function Timeline({ order }) {
  * VoidItemForm — inline reason + optional note + optional password (settled orders).
  * Renders inside the line-item row after the Cancel button is clicked.
  */
-function VoidItemForm({ item, isSettled, restaurantId, orderId, onSuccess, onCancel }) {
+// `sources` = the underlying item(s) this display line represents: [{ itemId, orderId }].
+// A consolidated line (e.g. "3x Eggs Benedict" spanning rounds) voids each underlying
+// item, in its own round-order, with the same reason.
+function VoidItemForm({ sources, formId, isSettled, restaurantId, onSuccess, onCancel }) {
   const [reason, setReason]             = useState('cancelled');
   const [note,   setNote]               = useState('');
   const [password, setPassword]         = useState('');
@@ -219,11 +222,14 @@ function VoidItemForm({ item, isSettled, restaurantId, orderId, onSuccess, onCan
     }
     setLoading(true);
     try {
-      const result = await voidOrderItem(restaurantId, orderId, item._id, {
-        reason,
-        reasonNote: note.trim() || undefined,
-        password:   needsPassword ? password : undefined,
-      });
+      let result;
+      for (const s of sources) {
+        result = await voidOrderItem(restaurantId, s.orderId, s.itemId, {
+          reason,
+          reasonNote: note.trim() || undefined,
+          password:   needsPassword ? password : undefined,
+        });
+      }
       onSuccess(result);
     } catch (err) {
       const status  = err?.response?.status;
@@ -249,13 +255,13 @@ function VoidItemForm({ item, isSettled, restaurantId, orderId, onSuccess, onCan
       {/* Reason select */}
       <div>
         <label
-          htmlFor={`void-reason-${item._id}`}
+          htmlFor={`void-reason-${formId}`}
           className="mb-1 block text-[11px] font-medium text-gray-500"
         >
           Reason
         </label>
         <select
-          id={`void-reason-${item._id}`}
+          id={`void-reason-${formId}`}
           aria-label="Reason"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
@@ -281,13 +287,13 @@ function VoidItemForm({ item, isSettled, restaurantId, orderId, onSuccess, onCan
       {needsPassword && (
         <div>
           <label
-            htmlFor={`void-pw-${item._id}`}
+            htmlFor={`void-pw-${formId}`}
             className="mb-1 block text-[11px] font-medium text-gray-500"
           >
             Password
           </label>
           <input
-            id={`void-pw-${item._id}`}
+            id={`void-pw-${formId}`}
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -365,6 +371,31 @@ export default function OrderDetailDrawer({
   if (order !== initialOrder && voidingItemId === null) {
     setOrder(initialOrder);
   }
+
+  // Consolidate identical items into one display line (e.g. three "1x Eggs Benedict" from
+  // separate rounds → "3x Eggs Benedict"). Group by name + variant + modifiers + note +
+  // voided-state; keep each underlying item's { itemId, orderId } so a void hits the right
+  // round-order (order.items may span rounds, each tagged with _orderId by the list merge).
+  const displayItems = useMemo(() => {
+    const groups = new Map();
+    for (const it of order?.items || []) {
+      const voided = it.billAdjustment?.voided === true;
+      const mods = (it.modifiers || []).map((m) => m.name || m).join(',');
+      const key = [it.name, it.variant || it.variantLabel || '', mods,
+        it.specialInstructions || it.instructions || '', voided].join('|');
+      const src = { itemId: it._id, orderId: it._orderId || order?._id };
+      const g = groups.get(key);
+      if (g) { g.quantity += Number(it.quantity) || 0; g.sources.push(src); }
+      else {
+        groups.set(key, {
+          key, name: it.name, variant: it.variant, modifiers: it.modifiers,
+          specialInstructions: it.specialInstructions, price: Number(it.price) || 0,
+          quantity: Number(it.quantity) || 0, voided, sources: [src],
+        });
+      }
+    }
+    return [...groups.values()];
+  }, [order?.items, order?._id]);
 
   if (!order) return null;
 
@@ -524,35 +555,35 @@ export default function OrderDetailDrawer({
           <div>
             <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Items</p>
             <div className="rounded-2xl bg-black/[0.02] divide-y divide-gray-100">
-              {order.items?.map((item, i) => {
-                const voided       = item.billAdjustment?.voided === true;
-                const isOpen       = voidingItemId === item._id;
+              {displayItems.map((g) => {
+                const voided = g.voided;
+                const isOpen = voidingItemId === g.key;
 
                 return (
-                  <div key={item._id || i} className="px-4 py-3">
+                  <div key={g.key} className="px-4 py-3">
                     <div className="flex items-start justify-between gap-2">
                       {/* Item details */}
                       <div className={`flex-1 ${voided ? 'opacity-50' : ''}`}>
                         <p className={`text-sm font-medium ${voided ? 'text-gray-400 line-through' : 'text-gray-900'}`}>
-                          {item.quantity}x {item.name}
+                          {g.quantity}x {g.name}
                         </p>
-                        {item.variant && (
-                          <p className="text-[12px] text-gray-400">{item.variant}</p>
+                        {g.variant && (
+                          <p className="text-[12px] text-gray-400">{g.variant}</p>
                         )}
-                        {item.modifiers?.length > 0 && (
+                        {g.modifiers?.length > 0 && (
                           <p className="text-[12px] text-gray-400">
-                            {item.modifiers.map((m) => m.name || m).join(', ')}
+                            {g.modifiers.map((m) => m.name || m).join(', ')}
                           </p>
                         )}
-                        {item.specialInstructions && (
-                          <p className="text-[12px] italic text-amber-600">"{item.specialInstructions}"</p>
+                        {g.specialInstructions && (
+                          <p className="text-[12px] italic text-amber-600">"{g.specialInstructions}"</p>
                         )}
                       </div>
 
                       {/* Price + action column */}
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <span className={`text-sm font-medium ${voided ? 'text-gray-400 line-through' : 'text-gray-700'}`}>
-                          ₹{item.price * item.quantity}
+                          ₹{g.price * g.quantity}
                         </span>
 
                         {voided ? (
@@ -565,12 +596,13 @@ export default function OrderDetailDrawer({
                             Voided
                           </span>
                         ) : (
-                          /* Cancel control — 44×44 hit area via p-2.5 (10px padding around 24px icon) */
+                          /* Cancel control — 44×44 hit area via p-2.5 (10px padding around 24px icon).
+                             On a consolidated line this cancels every unit it represents. */
                           <button
-                            aria-label="Cancel item"
-                            onClick={() => setVoidingItemId(isOpen ? null : item._id)}
+                            aria-label={g.sources.length > 1 ? `Cancel all ${g.quantity} ${g.name}` : 'Cancel item'}
+                            onClick={() => setVoidingItemId(isOpen ? null : g.key)}
                             className="flex items-center justify-center rounded-full p-2.5 text-gray-400 transition hover:bg-red-50 hover:text-red-500"
-                            title="Cancel this item"
+                            title={g.sources.length > 1 ? `Cancel all ${g.quantity}` : 'Cancel this item'}
                           >
                             <svg
                               width="14"
@@ -588,13 +620,13 @@ export default function OrderDetailDrawer({
                       </div>
                     </div>
 
-                    {/* Inline void form — appears below the row */}
+                    {/* Inline void form — appears below the row. Voids every underlying unit. */}
                     {isOpen && !voided && (
                       <VoidItemForm
-                        item={item}
+                        sources={g.sources}
+                        formId={g.key}
                         isSettled={isSettled}
                         restaurantId={restaurantId}
-                        orderId={order._id}
                         onSuccess={handleVoidSuccess}
                         onCancel={() => setVoidingItemId(null)}
                       />

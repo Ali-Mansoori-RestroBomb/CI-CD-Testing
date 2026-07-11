@@ -188,7 +188,9 @@ export function mergeDineInBySession(orders) {
       _rounds: rounds,
       _roundCount: contributing.length,
       checkNumber: first.checkNumber || first.orderNumber,
-      items: contributing.flatMap((r) => r.items || []),
+      // Tag each item with its round's order id so the detail drawer can void the correct
+      // round-order (the merged bill's own _id is only the first round).
+      items: contributing.flatMap((r) => (r.items || []).map((it) => ({ ...it, _orderId: r._id }))),
       subtotal: contributing.reduce((s, r) => s + (Number(r.subtotal ?? r.total) || 0), 0),
       total: contributing.reduce((s, r) => s + (Number(r.total) || 0), 0),
       discountAmount: contributing.reduce(
