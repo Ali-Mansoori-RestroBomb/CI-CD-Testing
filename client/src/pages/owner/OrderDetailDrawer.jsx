@@ -380,16 +380,19 @@ export default function OrderDetailDrawer({
     const groups = new Map();
     for (const it of order?.items || []) {
       const voided = it.billAdjustment?.voided === true;
-      const mods = (it.modifiers || []).map((m) => m.name || m).join(',');
-      const key = [it.name, it.variant || it.variantLabel || '', mods,
-        it.specialInstructions || it.instructions || '', voided].join('|');
+      // Order items carry modifiers on `selectedModifiers` (e.g. ["Jain"]); older/other
+      // shapes use `modifiers`. Include them in the key so a Jain item stays its own line.
+      const modList = (it.selectedModifiers?.length ? it.selectedModifiers : it.modifiers) || [];
+      const mods = modList.map((m) => m.label || m.name || m).join(',');
+      const note = it.specialInstructions || it.instructions || '';
+      const key = [it.name, it.variant || it.variantLabel || '', mods, note, voided].join('|');
       const src = { itemId: it._id, orderId: it._orderId || order?._id };
       const g = groups.get(key);
       if (g) { g.quantity += Number(it.quantity) || 0; g.sources.push(src); }
       else {
         groups.set(key, {
-          key, name: it.name, variant: it.variant, modifiers: it.modifiers,
-          specialInstructions: it.specialInstructions, price: Number(it.price) || 0,
+          key, name: it.name, variant: it.variant || it.variantLabel, modifiers: modList,
+          specialInstructions: note, price: Number(it.price) || 0,
           quantity: Number(it.quantity) || 0, voided, sources: [src],
         });
       }
@@ -572,7 +575,7 @@ export default function OrderDetailDrawer({
                         )}
                         {g.modifiers?.length > 0 && (
                           <p className="text-[12px] text-gray-400">
-                            {g.modifiers.map((m) => m.name || m).join(', ')}
+                            {g.modifiers.map((m) => m.label || m.name || m).join(', ')}
                           </p>
                         )}
                         {g.specialInstructions && (

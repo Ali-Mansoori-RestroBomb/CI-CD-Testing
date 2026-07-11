@@ -339,3 +339,26 @@ describe('OrderDetailDrawer — per-item cancel/void', () => {
     });
   });
 });
+
+describe('OrderDetailDrawer — item consolidation', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  const eb = (id, mods = []) => ({
+    _id: id, name: 'Eggs Benedict', price: 320, quantity: 1,
+    selectedModifiers: mods, billAdjustment: { voided: false },
+  });
+  const order = (items) => ({ _id: 'ord1', orderNumber: 'ORD-1', status: 'preparing', orderType: 'dine_in', items });
+
+  it('merges identical items into one Nx line', () => {
+    renderDrawer(order([eb('a'), eb('b'), eb('c')]));
+    expect(screen.getByText('3x Eggs Benedict')).toBeInTheDocument();
+    expect(screen.queryByText('1x Eggs Benedict')).not.toBeInTheDocument();
+  });
+
+  it('keeps an item with a different modifier (Jain) as its own line', () => {
+    renderDrawer(order([eb('a'), eb('b'), eb('c', [{ label: 'Jain' }])]));
+    expect(screen.getByText('2x Eggs Benedict')).toBeInTheDocument();
+    expect(screen.getByText('1x Eggs Benedict')).toBeInTheDocument();
+    expect(screen.getByText('Jain')).toBeInTheDocument();
+  });
+});
