@@ -30,6 +30,7 @@ import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
+import { computeTodaySummary } from '../utils/todaySummary.js';
 
 const isYmd = (s) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -146,9 +147,9 @@ export function resolveWindow(query, timezone, offset = 0) {
 }
 
 // LIVE_STATUSES now lives in ../utils/orderRollup.js (shared with the Orders-page summary
-// so both pages agree on what counts as a real order).
-/** Pipeline chip statuses (match pipeline-counts, excludes pending_approval / rejected). */
-const PIPELINE_STATUSES = ['received', 'preparing', 'ready'];
+// so both pages agree on what counts as a real order). Pipeline chip statuses (received/
+// preparing/ready) now live in ../utils/todaySummary.js alongside the totals/byChannel/
+// byPayment/topItems facets this controller used to compute inline.
 
 function assertAccess(req) {
   const restaurantId = req.params.restaurantId;
@@ -196,76 +197,14 @@ export async function getTodaySummary(req, res, next) {
 
     // Build $facet aggregation. Stamp _billKey first so count facets collapse dine-in
     // rounds (which share a TableSession) into one order instead of counting each round.
+    // totals/cancelledTotals/pipeline/byChannel/byPayment/topItems are computed by the
+    // shared computeTodaySummary() (see ../utils/todaySummary.js) and merged in below —
+    // this facet keeps only the fields specific to this controller's response shape.
     const pipeline = [
       { $match: baseMatch },
       billKeyAddFields,
       {
         $facet: {
-          // Live order count + revenue at the BILL level (rounds counted once).
-          totals: [
-            { $match: { status: { $in: LIVE_STATUSES } } },
-            { $group: { _id: '$_billKey', total: { $sum: { $ifNull: ['$total', 0] } } } },
-            { $group: { _id: null, orders: { $sum: 1 }, revenue: { $sum: '$total' } } },
-          ],
-
-          // Cancelled breakout stays round-level (a voided-amount indicator, unchanged).
-          cancelledTotals: [
-            { $match: { status: 'cancelled' } },
-            {
-              $group: {
-                _id: null,
-                cancelled: { $sum: 1 },
-                cancelledAmount: { $sum: { $ifNull: ['$total', 0] } },
-              },
-            },
-          ],
-
-          // Pipeline (live chip counts)
-          pipeline: [
-            { $match: { status: { $in: PIPELINE_STATUSES } } },
-            { $group: { _id: '$status', count: { $sum: 1 } } },
-          ],
-
-          // Channel breakdown (live orders only). tableType='room' → room bucket.
-          // Bill-level: group by (channel, bill) first so a multi-round bill counts once.
-          byChannel: [
-            { $match: { status: { $in: LIVE_STATUSES } } },
-            {
-              $group: {
-                _id: {
-                  ch: {
-                    $cond: [
-                      { $eq: ['$tableType', 'room'] },
-                      'room',
-                      { $ifNull: ['$orderType', 'dine_in'] },
-                    ],
-                  },
-                  bill: '$_billKey',
-                },
-                total: { $sum: { $ifNull: ['$total', 0] } },
-              },
-            },
-            {
-              $group: {
-                _id: '$_id.ch',
-                orders: { $sum: 1 },
-                revenue: { $sum: '$total' },
-              },
-            },
-          ],
-
-          // Payment breakdown (live only). paymentMethod null → 'unpaid'.
-          byPayment: [
-            { $match: { status: { $in: LIVE_STATUSES } } },
-            {
-              $group: {
-                _id: { $ifNull: ['$paymentMethod', 'unpaid'] },
-                orders: { $sum: 1 },
-                revenue: { $sum: { $ifNull: ['$total', 0] } },
-              },
-            },
-          ],
-
           // Hourly buckets (0-23) in restaurant timezone. Over a multi-day window this is
           // an hour-of-day pattern (totals per hour aggregated across all days in the range).
           hourly: [
@@ -306,31 +245,6 @@ export async function getTodaySummary(req, res, next) {
             { $group: { _id: '$slot', revenue: { $sum: '$total' } } },
           ],
 
-          // Top 5 items by qty across live orders.
-          topItems: [
-            { $match: { status: { $in: LIVE_STATUSES } } },
-            { $unwind: '$items' },
-            {
-              $group: {
-                _id: {
-                  menuItemId: '$items.menuItemId',
-                  name: '$items.name',
-                },
-                qty: { $sum: { $ifNull: ['$items.quantity', 0] } },
-                revenue: {
-                  $sum: {
-                    $multiply: [
-                      { $ifNull: ['$items.quantity', 0] },
-                      { $ifNull: ['$items.price', 0] },
-                    ],
-                  },
-                },
-              },
-            },
-            { $sort: { qty: -1 } },
-            { $limit: 5 },
-          ],
-
           // Delivery elapsed minutes (received → deliveredAt) for completed deliveries.
           deliveryStats: [
             {
@@ -362,9 +276,11 @@ export async function getTodaySummary(req, res, next) {
       },
     ];
 
-    // The order aggregate and the covers query are independent → run in parallel.
-    const [[agg], sessions] = await Promise.all([
+    // The order aggregate, the shared totals/pipeline/byChannel/byPayment/topItems
+    // rollup, and the covers query are all independent → run in parallel.
+    const [[agg], summary, sessions] = await Promise.all([
       Order.aggregate(pipeline),
+      computeTodaySummary(restaurantObjectId, { start, end }),
       TableSession.find({
         restaurantId: restaurantObjectId,
         startedAt: { $gte: start, $lt: end },
@@ -376,53 +292,14 @@ export async function getTodaySummary(req, res, next) {
     );
 
     // Shape the output —  stable keys + fill gaps so the frontend never has holes.
-    const totalsRaw = (agg?.totals?.[0]) || {};
-    const cancelledRaw = (agg?.cancelledTotals?.[0]) || {};
-    const orders = totalsRaw.orders || 0;
-    const revenue = totalsRaw.revenue || 0;
-    const totals = {
-      orders,
-      revenue,
-      aov: orders > 0 ? Math.round((revenue / orders) * 100) / 100 : 0,
-      cancelled: cancelledRaw.cancelled || 0,
-      cancelledAmount: cancelledRaw.cancelledAmount || 0,
-      coversEstimate: coversEstimate || 0,
-    };
-
-    const pipelineCounts = { received: 0, preparing: 0, ready: 0 };
-    for (const row of agg?.pipeline || []) {
-      if (row._id && pipelineCounts[row._id] !== undefined) {
-        pipelineCounts[row._id] = row.count || 0;
-      }
-    }
-
-    const channelTemplate = {
-      dine_in: { orders: 0, revenue: 0 },
-      delivery: { orders: 0, revenue: 0 },
-      counter: { orders: 0, revenue: 0 },
-      room: { orders: 0, revenue: 0 },
-    };
-    for (const row of agg?.byChannel || []) {
-      const key = row._id || 'dine_in';
-      if (!channelTemplate[key]) channelTemplate[key] = { orders: 0, revenue: 0 };
-      channelTemplate[key] = { orders: row.orders || 0, revenue: row.revenue || 0 };
-    }
-
-    const paymentTemplate = {
-      cash: { orders: 0, revenue: 0 },
-      upi: { orders: 0, revenue: 0 },
-      card: { orders: 0, revenue: 0 },
-      online: { orders: 0, revenue: 0 },
-      unpaid: { orders: 0, revenue: 0 },
-    };
-    for (const row of agg?.byPayment || []) {
-      let key = row._id || 'unpaid';
-      // 'manual' paymentMethod → bucket into cash for display simplicity.
-      if (key === 'manual') key = 'cash';
-      if (!paymentTemplate[key]) paymentTemplate[key] = { orders: 0, revenue: 0 };
-      paymentTemplate[key].orders += row.orders || 0;
-      paymentTemplate[key].revenue += row.revenue || 0;
-    }
+    // totals/pipeline/byChannel/byPayment/topItems come from the shared rollup
+    // (../utils/todaySummary.js) so the dashboard and the group consolidated view
+    // agree on how a "live order" / "bill" / "channel" is counted.
+    const totals = { ...summary.totals, coversEstimate: coversEstimate || 0 };
+    const pipelineCounts = summary.pipeline;
+    const channelTemplate = summary.byChannel;
+    const paymentTemplate = summary.byPayment;
+    const topItems = summary.topItems;
 
     const hourly = Array.from({ length: 24 }, (_, h) => ({ hour: h, orders: 0, revenue: 0 }));
     for (const row of agg?.hourly || []) {
@@ -438,13 +315,6 @@ export async function getTodaySummary(req, res, next) {
         byTimeSlot[row._id] = row.revenue || 0;
       }
     }
-
-    const topItems = (agg?.topItems || []).map((it) => ({
-      menuItemId: it._id?.menuItemId ? String(it._id.menuItemId) : null,
-      name: it._id?.name || 'Unknown item',
-      qty: it.qty || 0,
-      revenue: it.revenue || 0,
-    }));
 
     const deliveryStats = agg?.deliveryStats?.[0] || {};
     const deliveryAvgMinutes = deliveryStats.count
