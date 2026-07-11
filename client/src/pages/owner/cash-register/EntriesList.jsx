@@ -43,7 +43,13 @@ export default function EntriesList({ entries = [], creditPOs = [], rid, canOper
           const isIncome = e.kind === 'sale' || e.kind === 'deposit';
           const sub = e.kind === 'sale'
             ? `${(e.method || e.channel || '').toUpperCase()}${e.channel === 'online' ? '' : ''}`
-            : [e.item ? `${e.item.quantity} ${e.item.unit}` : (e.category || null), e.vendor ? `from ${e.vendor}` : null].filter(Boolean).join(' · ');
+            : [
+                e.item ? `${e.item.quantity} ${e.item.unit}` : (e.category || null),
+                e.vendor ? `from ${e.vendor}` : null,
+                // Non-cash money-out (UPI/card/bank) — show the mode so it's clear this
+                // didn't come out of the cash drawer.
+                e.mode && e.mode !== 'cash' ? String(e.mode).toUpperCase() : null,
+              ].filter(Boolean).join(' · ');
           return (
             <li key={e.id} className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-gray-50/70">
               <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${k.dot}`} aria-hidden />

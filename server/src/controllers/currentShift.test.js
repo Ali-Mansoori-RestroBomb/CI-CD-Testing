@@ -44,7 +44,7 @@ describe('getCurrentShift', () => {
     const approved = { status: 'approved' };
     await Expense.create({ restaurantId: rid, type: 'expense', amount: 1200, paymentMode: 'cash', approval: approved, paidTo: 'Veg', occurredAt: new Date() });
     await Expense.create({ restaurantId: rid, type: 'withdrawal', amount: 500, paymentMode: 'cash', approval: approved, occurredAt: new Date() });
-    // non-cash expense ignored
+    // non-cash expense: shown in the feed but NOT deducted from the cash drawer.
     await Expense.create({ restaurantId: rid, type: 'expense', amount: 300, paymentMode: 'upi', approval: approved, occurredAt: new Date() });
 
     const res = mockRes();
@@ -53,14 +53,19 @@ describe('getCurrentShift', () => {
     assert.equal(res.body.cash.sales, 8450);
     assert.equal(res.body.cash.expenses, 1200);
     assert.equal(res.body.cash.withdrawals, 500);
-    assert.equal(res.body.cash.expected, 2000 + 8450 - 1200 - 500); // 8750
+    assert.equal(res.body.cash.expected, 2000 + 8450 - 1200 - 500); // 8750 — UPI ₹300 NOT deducted
     assert.equal(res.body.digital.upi, 4200);
     assert.equal(res.body.digital.total, 4200);                 // upi+card+online
     assert.equal(res.body.inAllTotal, 8750 + 4200);             // cash expected + digital
-    // Unified feed = sales (cash ORD-1, online ORD-2) + cash movements (expense, withdrawal).
-    const cashMoves = res.body.entries.filter((e) => e.kind !== 'sale');
-    assert.equal(cashMoves.length, 2);
-    assert.ok(cashMoves.every((e) => e.channel === 'cash'));
+    // Money-out feed now includes ALL modes: cash expense + cash withdrawal + the UPI expense.
+    const moneyOut = res.body.entries.filter((e) => e.kind !== 'sale');
+    assert.equal(moneyOut.length, 3);
+    // The two cash movements are channel 'cash'; the UPI expense is a non-cash (online) entry
+    // carrying its mode — visible in the feed but excluded from the cash-drawer math above.
+    assert.equal(moneyOut.filter((e) => e.channel === 'cash').length, 2);
+    const upiExpense = moneyOut.find((e) => e.mode === 'upi');
+    assert.ok(upiExpense, 'UPI expense appears in the entries feed');
+    assert.equal(upiExpense.channel, 'online');
     const sales = res.body.entries.filter((e) => e.kind === 'sale');
     assert.equal(sales.length, 2);
     assert.equal(sales.filter((s) => s.channel === 'online').length, 1); // the UPI order

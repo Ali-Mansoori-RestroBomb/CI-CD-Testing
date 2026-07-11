@@ -322,9 +322,9 @@ export async function getCurrentShift(req, res, next) {
       Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
         .select('total paymentMethod status orderNumber createdAt tableNumber items discountAmount').lean(),
       Expense.find({
-        restaurantId: rid, paymentMode: 'cash', 'approval.status': 'approved',
+        restaurantId: rid, 'approval.status': 'approved',
         'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
-      }).select('type amount paidTo category subCategory poId occurredAt notes inventoryItems')
+      }).select('type amount paymentMode paidTo category subCategory poId occurredAt notes inventoryItems')
         .populate('category', 'name').lean(),
       TableSession.find({
         restaurantId: rid, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
@@ -355,14 +355,20 @@ export async function getCurrentShift(req, res, next) {
       });
     }
 
-    // Cash ledger rows in window (approved, not voided) — fetched above.
+    // Money-out ledger rows in window (approved, not voided, ALL payment modes) — fetched
+    // above. Only CASH movements reduce the physical drawer (the *Total accumulators); the
+    // non-cash rows (UPI/card/bank) still show in the feed so the register reflects the
+    // Expenses ledger, but they never touch cash-in-hand.
     let expenseTotal = 0, withdrawalTotal = 0, depositTotal = 0;
     const entries = [];
     for (const e of expenses) {
       const amt = e.amount || 0;
-      if (e.type === 'expense') expenseTotal += amt;
-      else if (e.type === 'withdrawal') withdrawalTotal += amt;
-      else if (e.type === 'deposit') depositTotal += amt;
+      const isCash = e.paymentMode === 'cash';
+      if (isCash) {
+        if (e.type === 'expense') expenseTotal += amt;
+        else if (e.type === 'withdrawal') withdrawalTotal += amt;
+        else if (e.type === 'deposit') depositTotal += amt;
+      }
       const item = Array.isArray(e.inventoryItems) && e.inventoryItems[0] ? e.inventoryItems[0] : null;
       const categoryName = e.category?.name || '';
       // Primary title = what was bought / paid, in plain words.
@@ -371,7 +377,8 @@ export async function getCurrentShift(req, res, next) {
         || (e.type === 'withdrawal' ? (e.subCategory || e.notes || e.paidTo || 'Personal use') : null)
         || e.subCategory || e.paidTo || categoryName || (e.type === 'deposit' ? 'Cash deposit' : 'Expense');
       entries.push({
-        id: String(e._id), kind: e.type, channel: 'cash',
+        id: String(e._id), kind: e.type, channel: isCash ? 'cash' : 'online',
+        mode: e.paymentMode,
         label: title, title,
         category: categoryName,
         vendor: e.paidTo || '',
