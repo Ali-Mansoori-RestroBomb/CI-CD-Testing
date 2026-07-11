@@ -297,7 +297,8 @@ export default function Dashboard() {
       )}
 
       {/* Token display for counter orders */}
-      {(restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr') && (
+      {(restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' ||
+        ['counter_token', 'hybrid'].includes(restaurant?.settings?.serviceModel?.mode)) && (
         <div className="mb-8">
           <TokenDisplay />
         </div>

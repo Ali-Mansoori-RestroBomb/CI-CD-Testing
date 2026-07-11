@@ -29,7 +29,7 @@ const NAV_GROUPS = [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
     { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', cloudLabel: 'KDS', qsrLabel: 'Token Board', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
     { to: '/prep-today', label: "Today's prep", feature: 'inventory', roles: ['owner', 'manager'] },
-    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
+    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
     { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
     { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier'] },
@@ -82,6 +82,7 @@ export function buildSidebarGroups(restaurant, role) {
   const isCafe = restaurant?.segment === 'cafe';
   const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
   const isQsr = restaurant?.segment === 'qsr';
+  const serviceMode = restaurant?.settings?.serviceModel?.mode;
 
   return NAV_GROUPS.map((group) => {
     if (group.segment === 'qsr' && !isQsr) return null;
@@ -91,6 +92,7 @@ export function buildSidebarGroups(restaurant, role) {
       .filter((l) => !(isCafe && l.hideForCafe))
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .filter((l) => !(isQsr && l.hideForQsr))
+      .filter((l) => !(serviceMode === 'counter_token' && l.hideForCounterToken))
       .map((l) => ({
         ...l,
         to: isCafe && l.cafeTo ? l.cafeTo : l.to,
