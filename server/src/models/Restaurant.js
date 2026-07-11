@@ -6,6 +6,8 @@ const RestaurantSchema = new Schema(
   {
     name: { type: String, required: true },
     slug: { type: String, unique: true, sparse: true },
+    /** Denormalized chain membership. Source of truth is RestaurantGroup.branches[]; kept in sync on attach/detach. */
+    groupId: { type: Schema.Types.ObjectId, ref: 'RestaurantGroup', default: null, index: true },
     owner: {
       name: { type: String, required: true },
       email: { type: String, required: true, unique: true },
