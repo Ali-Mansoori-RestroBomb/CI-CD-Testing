@@ -219,6 +219,16 @@ export async function patchMe(req, res, next) {
         // 0 (or blank) turns GST off; clamp to a sane 0–28% range.
         incoming.gstRatePercent = Number.isFinite(n) && n > 0 ? Math.min(28, n) : 0;
       }
+      if (incoming.serviceModel && typeof incoming.serviceModel === 'object') {
+        const sm = incoming.serviceModel;
+        const validSM = {};
+        if (['assigned', 'free'].includes(sm.seating)) validSM.seating = sm.seating;
+        if (['table', 'token'].includes(sm.callBy)) validSM.callBy = sm.callBy;
+        if (typeof sm.dineInLabel === 'string') validSM.dineInLabel = sm.dineInLabel.trim().slice(0, 24);
+        if (['tablemap', 'tokens', 'orders'].includes(sm.defaultDashboard)) validSM.defaultDashboard = sm.defaultDashboard;
+        // `mode` is superadmin-only — deliberately not read here.
+        incoming.serviceModel = { ...(current?.settings?.serviceModel || {}), ...validSM };
+      }
       updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;
