@@ -29,6 +29,7 @@ import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
 import ExitPinOverlay from './ExitPinOverlay.jsx';
+import './kiosk-theme.css';
 import AttractScreen from './screens/AttractScreen.jsx';
 import OrderTypeScreen from './screens/OrderTypeScreen.jsx';
 import MenuScreen from './screens/MenuScreen.jsx';
@@ -61,7 +62,7 @@ function findModifierGroupId(menuItem, optionId) {
 }
 
 /** Builds the payload for the existing public order endpoint from the kiosk cart. */
-function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems, customer, menuItemsById, paymentMethod }) {
+function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems, customer, menuItemsById, paymentMethod, orderNote, tip }) {
   const items = (cartItems || []).map((line) => {
     const menuItem = menuItemsById[line.itemId];
     const selectedModifiers = (line.addOns || []).map((addOn) => ({
@@ -77,6 +78,7 @@ function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems
       variantKey: line.variantKey ?? undefined,
       variantLabel: line.variantLabel ?? undefined,
       selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
+      instructions: line.instructions?.trim() || undefined,
       source: 'manual',
     };
   });
@@ -89,6 +91,8 @@ function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems
     items,
     customerName: customer?.name?.trim() || undefined,
     customerPhone: customer?.phone?.trim() || undefined,
+    customerNote: orderNote?.trim() || undefined,
+    tip: tip || undefined,
     paymentMethod,
   };
 }
@@ -101,6 +105,8 @@ export default function KioskApp() {
   const [stage, setStage] = useState('attract');
   const [orderType, setOrderType] = useState(null);
   const [customer, setCustomer] = useState({ name: '', phone: '' });
+  const [orderNote, setOrderNote] = useState('');
+  const [tip, setTip] = useState(0);
   const [counterTableToken, setCounterTableToken] = useState(null);
   const [counterError, setCounterError] = useState('');
   const [openItem, setOpenItem] = useState(null);
@@ -198,6 +204,8 @@ export default function KioskApp() {
     cart.clear();
     setOrderType(null);
     setCustomer({ name: '', phone: '' });
+    setOrderNote('');
+    setTip(0);
     setOpenItem(null);
     setPlacedOrder(null);
     setOrderError('');
@@ -229,8 +237,10 @@ export default function KioskApp() {
         customer,
         menuItemsById,
         paymentMethod,
+        orderNote,
+        tip,
       }),
-    [restaurantId, counterTableToken, orderType, cart.items, customer, menuItemsById]
+    [restaurantId, counterTableToken, orderType, cart.items, customer, menuItemsById, orderNote, tip]
   );
 
   const handleCounterPay = useCallback(async () => {
@@ -376,12 +386,20 @@ export default function KioskApp() {
   let content;
   switch (stage) {
     case 'attract':
-      content = <AttractScreen restaurant={config?.restaurant} onStart={() => goTo('orderType')} />;
+      content = (
+        <AttractScreen
+          restaurant={config?.restaurant}
+          brandColor={config?.brandColor}
+          backgroundImageUrl={config?.backgroundImageUrl}
+          onStart={() => goTo('orderType')}
+        />
+      );
       break;
     case 'orderType':
       content = (
         <div data-testid="kiosk-stage-orderType">
           <OrderTypeScreen
+            restaurant={config?.restaurant}
             orderTypes={config?.orderTypes}
             onPick={(type) => {
               setOrderType(type);
@@ -395,6 +413,7 @@ export default function KioskApp() {
       content = (
         <>
           <MenuScreen
+            restaurant={config?.restaurant}
             categories={menu.categories}
             itemsByCategory={menu.itemsByCategory}
             cart={cart}
@@ -418,6 +437,7 @@ export default function KioskApp() {
     case 'cart':
       content = (
         <CartScreen
+          restaurant={config?.restaurant}
           cart={cart}
           onQty={(lineId, delta) => {
             const line = cart.items.find((l) => l.lineId === lineId);
@@ -427,16 +447,29 @@ export default function KioskApp() {
           onRemove={cart.remove}
           onAddMore={() => goTo('menu')}
           onCheckout={() => goTo('details')}
+          onBack={() => goTo('menu')}
+          onLineNote={cart.setNote}
+          orderNote={orderNote}
+          onOrderNote={setOrderNote}
+          tip={tip}
+          onTip={setTip}
         />
       );
       break;
     case 'details':
       content = (
         <DetailsScreen
+          restaurant={config?.restaurant}
           askName={config?.askName}
           askPhone={config?.askPhone}
           onSubmit={({ name, phone }) => {
             setCustomer({ name, phone });
+            paymentFiredRef.current = false;
+            goTo('payment');
+          }}
+          onBack={() => goTo('cart')}
+          onSkip={() => {
+            setCustomer({ name: '', phone: '' });
             paymentFiredRef.current = false;
             goTo('payment');
           }}
@@ -486,7 +519,10 @@ export default function KioskApp() {
   }
 
   return (
-    <>
+    <div
+      className={config?.brandColor ? 'kiosk-themed' : undefined}
+      style={config?.brandColor ? { '--kiosk-accent': config.brandColor } : undefined}
+    >
       {orderError && (
         <div
           data-testid="kiosk-order-error"
@@ -517,6 +553,6 @@ export default function KioskApp() {
       {exitPinOpen && (
         <ExitPinOverlay restaurantId={restaurantId} onExit={handleExit} onClose={closeExitPin} />
       )}
-    </>
+    </div>
   );
 }

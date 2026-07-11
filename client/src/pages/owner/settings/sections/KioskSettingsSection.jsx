@@ -18,7 +18,7 @@
  */
 import { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { getKioskSettings, updateKioskSettings } from '../../../../api/kiosk.js';
+import { getKioskSettings, updateKioskSettings, uploadKioskBackground } from '../../../../api/kiosk.js';
 
 const IconCopy = (
   <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" width="16" height="16" aria-hidden="true">
@@ -69,6 +69,7 @@ export default function KioskSettingsSection({ restaurant, notify }) {
   const [saving, setSaving] = useState(false);
   const [pin, setPin] = useState('');
   const [savingPin, setSavingPin] = useState(false);
+  const [uploadingBg, setUploadingBg] = useState(false);
 
   useEffect(() => {
     if (!rid) return undefined;
@@ -106,6 +107,29 @@ export default function KioskSettingsSection({ restaurant, notify }) {
       notify?.('error', e?.response?.data?.error || 'Save failed');
     } finally {
       setSavingPin(false);
+    }
+  };
+
+  const onPickBackground = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingBg(true);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Could not read that file'));
+        reader.readAsDataURL(file);
+      });
+      const url = await uploadKioskBackground(dataUrl);
+      const { kiosk: updated } = await updateKioskSettings(rid, { backgroundImageUrl: url });
+      setKiosk(updated);
+      notify?.('success', 'Background image saved');
+    } catch (err) {
+      notify?.('error', err?.response?.data?.error || 'Upload failed');
+    } finally {
+      setUploadingBg(false);
     }
   };
 
@@ -289,6 +313,78 @@ export default function KioskSettingsSection({ restaurant, notify }) {
           >
             {kiosk.hasExitPin ? 'Change PIN' : 'Save PIN'}
           </button>
+        </div>
+      </div>
+
+      {/* Branding — brand color + attract background image */}
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+        <p className="mb-1 text-sm font-medium text-slate-700">Branding</p>
+        <p className="mb-3 text-xs text-slate-500">
+          Sets the kiosk's brand color (attract screen + buttons) and the attract-screen background graphic.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-4">
+          {/* Brand color */}
+          <div className="flex items-center gap-2">
+            <input
+              type="color"
+              aria-label="Brand color"
+              value={kiosk.brandColor || '#e2571e'}
+              disabled={saving}
+              onChange={(e) => persist({ brandColor: e.target.value })}
+              className="h-10 w-14 cursor-pointer rounded-lg border border-slate-300 bg-white p-1"
+            />
+            <div className="text-xs">
+              <p className="font-medium text-slate-700">{kiosk.brandColor || 'Default'}</p>
+              {kiosk.brandColor && (
+                <button
+                  type="button"
+                  onClick={() => persist({ brandColor: null })}
+                  disabled={saving}
+                  className="text-slate-500 underline hover:text-slate-700 disabled:opacity-50"
+                >
+                  Reset color
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Background image */}
+          <div className="flex items-center gap-3">
+            {kiosk.backgroundImageUrl ? (
+              <img
+                src={kiosk.backgroundImageUrl}
+                alt="Kiosk background preview"
+                className="h-14 w-24 rounded-lg border border-slate-300 object-cover"
+              />
+            ) : (
+              <div className="flex h-14 w-24 items-center justify-center rounded-lg border border-dashed border-slate-300 text-[10px] text-slate-400">
+                No image
+              </div>
+            )}
+            <div className="text-xs">
+              <label className="inline-block cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50">
+                {uploadingBg ? 'Uploading…' : kiosk.backgroundImageUrl ? 'Replace image' : 'Upload background'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={uploadingBg || saving}
+                  onChange={onPickBackground}
+                />
+              </label>
+              {kiosk.backgroundImageUrl && (
+                <button
+                  type="button"
+                  onClick={() => persist({ backgroundImageUrl: null })}
+                  disabled={saving}
+                  className="ml-2 text-slate-500 underline hover:text-slate-700 disabled:opacity-50"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 

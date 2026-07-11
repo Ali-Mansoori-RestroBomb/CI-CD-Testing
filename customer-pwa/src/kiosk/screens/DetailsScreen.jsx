@@ -10,6 +10,8 @@
  * Submit always calls `onSubmit({ name, phone })`.
  */
 import { useState } from 'react';
+import KioskHeader from './KioskHeader.jsx';
+import KioskDoodles from './KioskDoodles.jsx';
 
 const KEYPAD_ROWS = [
   ['1', '2', '3'],
@@ -42,7 +44,7 @@ function ConfirmIcon() {
   );
 }
 
-export default function DetailsScreen({ askName, askPhone, onSubmit }) {
+export default function DetailsScreen({ restaurant, askName, askPhone, onSubmit, onBack, onSkip }) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
 
@@ -66,96 +68,78 @@ export default function DetailsScreen({ askName, askPhone, onSubmit }) {
   };
 
   return (
-    <div
-      data-testid="kiosk-details-screen"
-      className="flex min-h-screen w-full flex-col bg-gray-50 px-4 py-6"
-    >
-      <p className="mb-4 text-2xl font-extrabold text-gray-900">Your details</p>
+    <div data-testid="kiosk-details-screen" className="flex min-h-screen w-full flex-col bg-stone-50">
+      <KioskHeader restaurant={restaurant} onBack={onBack} />
 
-      {askName && (
-        <div className="mb-4">
-          <p className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-400">
-            Name (for the token)
-          </p>
-          <input
-            type="text"
-            data-testid="kiosk-details-name-input"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Enter name"
-            className="min-h-[52px] w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-lg text-gray-900"
-          />
-        </div>
-      )}
+      <div className="relative flex flex-1 flex-col px-4 py-6 sm:px-6">
+        <KioskDoodles />
+        <div className="relative z-10 flex flex-1 flex-col">
+        <p className="mb-1 text-2xl font-extrabold tracking-tight text-stone-900">Your details</p>
+        <p className="mb-5 text-sm text-stone-500">So we can call your name when your order is ready.</p>
 
-      {askPhone && (
-        <div className="mb-4">
-          <p className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-400">Phone</p>
-          <p
-            data-testid="kiosk-details-phone-display"
-            className="min-h-[52px] w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-lg font-semibold tracking-wide text-gray-900"
-          >
-            {phone || <span className="text-gray-400">Enter phone number</span>}
-          </p>
-
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {KEYPAD_ROWS.flat().map((key) => {
-              if (key === 'backspace') {
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    data-testid="kiosk-keypad-backspace"
-                    aria-label="Backspace"
-                    onClick={() => handleKey(key)}
-                    className="flex min-h-[52px] items-center justify-center rounded-xl bg-gray-100 text-gray-700 active:scale-95"
-                  >
-                    <BackspaceIcon />
-                  </button>
-                );
-              }
-              if (key === 'confirm') {
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    data-testid="kiosk-details-submit"
-                    aria-label="Confirm"
-                    disabled={!isValid}
-                    onClick={() => handleKey(key)}
-                    className="flex min-h-[52px] items-center justify-center rounded-xl bg-primary-600 text-white active:scale-95 disabled:opacity-40"
-                  >
-                    <ConfirmIcon />
-                  </button>
-                );
-              }
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  data-testid={`kiosk-keypad-${key}`}
-                  onClick={() => handleKey(key)}
-                  className="flex min-h-[52px] items-center justify-center rounded-xl bg-gray-100 text-xl font-bold text-gray-900 active:scale-95"
-                >
-                  {key}
-                </button>
-              );
-            })}
+        {askName && (
+          <div className="mb-4">
+            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-stone-400">Name (for the token)</p>
+            <input
+              type="text"
+              data-testid="kiosk-details-name-input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Enter name"
+              className="min-h-[52px] w-full rounded-xl border border-stone-200 bg-white px-4 py-3 text-lg text-stone-900 focus:border-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-600/20"
+            />
           </div>
-        </div>
-      )}
+        )}
 
-      {!askPhone && (
-        <button
-          type="button"
-          data-testid="kiosk-details-submit"
-          disabled={!isValid}
-          onClick={handleSubmit}
-          className="mt-auto min-h-[56px] w-full rounded-2xl bg-primary-600 text-lg font-extrabold text-white shadow-widget transition-transform active:scale-95 disabled:opacity-40"
-        >
-          Continue
-        </button>
-      )}
+        {askPhone && (
+          <div className="mb-4">
+            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-stone-400">Phone</p>
+            <p
+              data-testid="kiosk-details-phone-display"
+              className="min-h-[52px] w-full rounded-xl border border-stone-200 bg-white px-4 py-3 text-lg font-semibold tracking-wide text-stone-900"
+            >
+              {phone || <span className="text-stone-400">Enter phone number</span>}
+            </p>
+
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              {KEYPAD_ROWS.flat().map((key) => {
+                if (key === 'backspace') {
+                  return (
+                    <button key={key} type="button" data-testid="kiosk-keypad-backspace" aria-label="Backspace" onClick={() => handleKey(key)} className="flex min-h-[52px] items-center justify-center rounded-xl bg-stone-100 text-stone-700 active:scale-95">
+                      <BackspaceIcon />
+                    </button>
+                  );
+                }
+                if (key === 'confirm') {
+                  return (
+                    <button key={key} type="button" data-testid="kiosk-details-submit" aria-label="Confirm" disabled={!isValid} onClick={() => handleKey(key)} className="flex min-h-[52px] items-center justify-center rounded-xl bg-primary-600 text-white active:scale-95 disabled:opacity-40">
+                      <ConfirmIcon />
+                    </button>
+                  );
+                }
+                return (
+                  <button key={key} type="button" data-testid={`kiosk-keypad-${key}`} onClick={() => handleKey(key)} className="flex min-h-[52px] items-center justify-center rounded-xl bg-stone-100 text-xl font-bold text-stone-900 active:scale-95">
+                    {key}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {!askPhone && (
+          <button type="button" data-testid="kiosk-details-submit" disabled={!isValid} onClick={handleSubmit} className="mt-auto min-h-[56px] w-full rounded-2xl bg-primary-600 text-lg font-extrabold text-white shadow-widget transition-transform active:scale-95 disabled:opacity-40">
+            Continue
+          </button>
+        )}
+
+        {onSkip && (
+          <button type="button" data-testid="kiosk-details-skip" onClick={onSkip} className={`min-h-[48px] w-full rounded-2xl text-base font-semibold text-stone-500 transition-colors hover:text-stone-800 ${askPhone ? 'mt-4' : 'mt-2'}`}>
+            Skip for now
+          </button>
+        )}
+        </div>
+      </div>
     </div>
   );
 }

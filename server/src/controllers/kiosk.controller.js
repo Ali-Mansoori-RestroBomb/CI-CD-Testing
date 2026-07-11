@@ -54,6 +54,12 @@ export async function updateKioskSettings(req, res, next) {
     if (typeof b.exitPin === 'string' && /^\d{4}$/.test(b.exitPin)) {
       set['settings.kiosk.exitPinHash'] = bcrypt.hashSync(b.exitPin, 10);
     }
+    if (b.brandColor === null || (typeof b.brandColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(b.brandColor))) {
+      set['settings.kiosk.brandColor'] = b.brandColor;
+    }
+    if (b.backgroundImageUrl === null || (typeof b.backgroundImageUrl === 'string' && /^https?:\/\//.test(b.backgroundImageUrl))) {
+      set['settings.kiosk.backgroundImageUrl'] = b.backgroundImageUrl;
+    }
     if (Object.keys(set).length > 0) {
       await Restaurant.updateOne({ _id: req.user.restaurantId }, { $set: set });
     }

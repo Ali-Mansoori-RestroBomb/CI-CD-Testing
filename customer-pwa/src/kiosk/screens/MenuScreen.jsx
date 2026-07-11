@@ -1,58 +1,199 @@
 /**
- * MenuScreen — category rail + item grid + running cart bar.
+ * MenuScreen — branding header + visual category rail + search + systematic
+ * bento grid + running cart bar.
  *
- * The big sticky category rail filters the visible grid to `itemsByCategory`
- * for the tapped category. Each item card renders a veg/non-veg mark, name,
- * and price; items with `priceVariants` and/or `modifierGroups` get a
- * "Customize" button (opens ItemSheet via `onCustomize`), everything else
- * gets a one-tap "Add" button (`onQuickAdd`) — this mirrors what the sheet
- * needs vs. what can go straight into the cart. The cart bar is hidden while
- * empty and otherwise shows the live `cart.count`/`cart.total`, tapping
- * through to the Cart screen via `onViewCart`.
+ * Warm, minimal treatment (Benne-Bros-inspired polish over a bento skeleton):
+ *   - A sticky KioskHeader carries the brand + a live cart pill.
+ *   - The left rail lists categories as a round photo thumbnail + label; the
+ *     active category is marked in the brand accent.
+ *   - A search field filters across the whole menu.
+ *   - The grid is a *systematic* bento — items group in fives (one 2×2 feature +
+ *     four 1×1) with the feature alternating side per group, `grid-flow-dense`.
+ *   - Each tile shows its live quantity: a simple item flips to a −/qty/+
+ *     stepper once in the cart; a customisable item shows a count badge. The
+ *     count bumps (micro-animation) whenever it changes.
+ *
+ * The card body is tappable (add / open ItemSheet); the stepper's −/+ are real
+ * buttons that stop propagation so they adjust quantity without re-triggering
+ * the card. Items with `priceVariants`/`modifierGroups` open the ItemSheet via
+ * `onCustomize`; the rest add via `onQuickAdd`.
  */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import KioskHeader from './KioskHeader.jsx';
 
-function VegMark({ veg }) {
-  const color = veg ? 'text-success-600' : 'text-danger-600';
+function VegMark({ veg, className = '' }) {
+  const color = veg ? 'text-green-600' : 'text-red-600';
   return (
-    <svg
-      viewBox="0 0 20 20"
-      className={`h-3.5 w-3.5 shrink-0 ${color}`}
-      role="img"
-      aria-label={veg ? 'Vegetarian' : 'Non-vegetarian'}
-    >
-      <rect x="1.5" y="1.5" width="17" height="17" rx="3" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <circle cx="10" cy="10" r="4.2" fill="currentColor" />
+    <svg viewBox="0 0 20 20" className={`shrink-0 ${color} ${className}`} role="img" aria-label={veg ? 'Vegetarian' : 'Non-vegetarian'}>
+      <rect x="1.5" y="1.5" width="17" height="17" rx="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <circle cx="10" cy="10" r="4.4" fill="currentColor" />
     </svg>
   );
 }
 
-function CartIcon() {
+function PlusIcon({ className = 'h-4 w-4' }) {
   return (
-    <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2}
-        d="M3 3h2l.4 2M7 13h10l3-8H5.4M7 13L5.4 5M7 13l-2 5h13M9 21a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z"
-      />
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden>
+      <path d="M12 5v14M5 12h14" />
     </svg>
   );
 }
 
-function priceLabel(item) {
+function MinusIcon({ className = 'h-4 w-4' }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden>
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+function SearchIcon({ className = 'h-5 w-5' }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" />
+    </svg>
+  );
+}
+
+function BagIcon({ className = 'h-5 w-5' }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M6 2 4 6v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6l-2-4Z" /><path d="M4 6h16" /><path d="M16 10a4 4 0 0 1-8 0" />
+    </svg>
+  );
+}
+
+/** Fork + knife glyph (Lucide "utensils") — neutral image fallback. */
+function DishGlyph({ className = 'h-8 w-8' }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`text-stone-300 ${className}`} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" /><path d="M7 2v20" /><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7" />
+    </svg>
+  );
+}
+
+function priceParts(item) {
   if (item.priceVariants?.length) {
     const min = Math.min(...item.priceVariants.map((v) => v.price));
-    return `from ₹${min}`;
+    return { prefix: 'from ', amount: `₹${min}` };
   }
-  return `₹${item.price}`;
+  return { prefix: '', amount: `₹${item.price}` };
 }
 
 function isCustomizable(item) {
   return Boolean(item.priceVariants?.length || item.modifierGroups?.length);
 }
 
+function itemBadge(item) {
+  if (item.badge) return item.badge;
+  if (item.isBestseller || item.isPopular || item.isTopSeller) return 'Popular';
+  return null;
+}
+
+/** Systematic bento: per group of 5, one 2×2 feature; its slot alternates
+ *  first/last each group so features zig-zag left↔right for symmetry. */
+function isFeature(index) {
+  const group = Math.floor(index / 5);
+  const pos = index % 5;
+  return group % 2 === 0 ? pos === 0 : pos === 4;
+}
+
+/** Round category chip: thumbnail (or glyph) + label, brand-marked when active. */
+function CategoryChip({ category, image, selected, onClick }) {
+  return (
+    <button
+      type="button"
+      data-testid={`kiosk-category-${category}`}
+      aria-pressed={selected}
+      onClick={onClick}
+      className="group flex flex-col items-center gap-2 rounded-2xl px-1.5 py-2.5 text-center transition-colors"
+    >
+      <span className={`flex h-14 w-14 items-center justify-center overflow-hidden rounded-full bg-stone-100 ring-2 transition-all ${selected ? 'ring-primary-600' : 'ring-transparent group-hover:ring-stone-300'}`}>
+        {image ? <img src={image} alt="" loading="lazy" className="h-full w-full object-cover" /> : <DishGlyph className="h-6 w-6" />}
+      </span>
+      <span className={`line-clamp-2 text-[12.5px] leading-tight tracking-tight ${selected ? 'font-bold text-stone-900' : 'font-medium text-stone-500'}`}>{category}</span>
+    </button>
+  );
+}
+
+function ItemTile({ item, index, qty, onCustomize, onQuickAdd, onDec }) {
+  const [failed, setFailed] = useState(false);
+  const hasImage = Boolean(item.imageUrl) && !failed;
+  const feature = isFeature(index);
+  const customizable = isCustomizable(item);
+  const price = priceParts(item);
+  const badge = itemBadge(item);
+  const activate = () => (customizable ? onCustomize(item) : onQuickAdd(item));
+  const span = feature ? 'col-span-2 row-span-2' : 'col-span-1 row-span-1';
+  const stop = (e) => e.stopPropagation();
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      data-testid={`kiosk-item-${item._id}`}
+      onClick={activate}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); } }}
+      aria-label={`${customizable ? 'Customise' : 'Add'} ${item.name}, ${price.prefix}${price.amount}`}
+      className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-[20px] bg-white text-left ring-1 ring-stone-900/[0.07] transition-all duration-200 hover:ring-stone-900/15 active:scale-[0.985] ${span}`}
+    >
+      <div className="relative min-h-0 flex-1 bg-stone-100">
+        {hasImage ? (
+          <img src={item.imageUrl} alt={item.name} loading="lazy" onError={() => setFailed(true)} className="absolute inset-0 h-full w-full object-cover" />
+        ) : (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <DishGlyph className={feature ? 'h-12 w-12' : 'h-8 w-8'} />
+          </div>
+        )}
+        <span className="absolute left-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-md bg-white/95 shadow-sm">
+          <VegMark veg={item.isVeg !== false} className="h-3.5 w-3.5" />
+        </span>
+        {qty > 0 && customizable && (
+          <span key={qty} className="absolute right-2.5 top-2.5 flex h-7 min-w-[28px] animate-pill-bump items-center justify-center rounded-full bg-primary-600 px-1.5 text-[13px] font-bold tabular-nums text-white shadow-sm">
+            {qty}
+          </span>
+        )}
+        {qty === 0 && badge && (
+          <span className="absolute right-2.5 top-2.5 rounded-full bg-primary-600 px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-wide text-white shadow-sm">{badge}</span>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-1.5 px-3.5 py-3">
+        <p className={`line-clamp-1 font-semibold tracking-tight text-stone-900 ${feature ? 'text-[17px]' : 'text-[15px]'}`}>{item.name}</p>
+        {feature && item.description && <p className="line-clamp-1 text-[13px] text-stone-500">{item.description}</p>}
+        <div className="mt-0.5 flex items-center justify-between gap-2">
+          <p className={`font-semibold tabular-nums tracking-tight text-stone-900 ${feature ? 'text-lg' : 'text-[15px]'}`}>
+            {price.prefix && <span className="mr-0.5 text-[11px] font-medium text-stone-400">{price.prefix}</span>}
+            {price.amount}
+          </p>
+
+          {customizable ? (
+            <span data-testid={`kiosk-item-action-${item._id}`} className="flex min-h-[34px] items-center rounded-full border border-stone-300 bg-white px-3.5 text-[13px] font-semibold text-stone-800 transition-transform group-active:scale-95">
+              Customise
+            </span>
+          ) : qty > 0 ? (
+            <span className="flex items-center gap-1.5" onClick={stop}>
+              <button type="button" aria-label={`Remove one ${item.name}`} onClick={() => onDec(item)} className="flex h-9 w-9 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 transition-transform active:scale-90">
+                <MinusIcon />
+              </button>
+              <span key={qty} className="w-5 animate-pill-bump text-center text-[15px] font-bold tabular-nums text-stone-900">{qty}</span>
+              <button type="button" data-testid={`kiosk-item-action-${item._id}`} aria-label={`Add one ${item.name}`} onClick={() => onQuickAdd(item)} className="flex h-9 w-9 items-center justify-center rounded-full bg-primary-600 text-white shadow-sm transition-transform active:scale-90">
+                <PlusIcon />
+              </button>
+            </span>
+          ) : (
+            <button type="button" data-testid={`kiosk-item-action-${item._id}`} aria-label={`Add ${item.name}`} onClick={(e) => { stop(e); onQuickAdd(item); }} className="flex h-9 w-9 items-center justify-center rounded-full bg-primary-600 text-white shadow-sm transition-transform active:scale-90">
+              <PlusIcon />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function MenuScreen({
+  restaurant,
   categories,
   itemsByCategory,
   cart,
@@ -61,69 +202,96 @@ export default function MenuScreen({
   onViewCart,
 }) {
   const [activeCategory, setActiveCategory] = useState(categories?.[0] || null);
+  const [query, setQuery] = useState('');
   const effectiveCategory = categories?.includes(activeCategory) ? activeCategory : categories?.[0];
-  const items = (effectiveCategory && itemsByCategory?.[effectiveCategory]) || [];
+
+  const categoryThumbs = useMemo(() => {
+    const map = {};
+    (categories || []).forEach((c) => {
+      map[c] = (itemsByCategory?.[c] || []).find((it) => it.imageUrl)?.imageUrl || null;
+    });
+    return map;
+  }, [categories, itemsByCategory]);
+
+  // Live per-item quantity (summed across variant lines) for tile counters.
+  const qtyByItemId = useMemo(() => {
+    const map = {};
+    (cart?.items || []).forEach((line) => { map[line.itemId] = (map[line.itemId] || 0) + line.qty; });
+    return map;
+  }, [cart?.items]);
+
+  const decSimple = (item) => {
+    const lineId = `${item._id}||`;
+    const line = (cart?.items || []).find((l) => l.lineId === lineId);
+    if (line) cart.setQty(lineId, line.qty - 1);
+  };
+
+  const q = query.trim().toLowerCase();
+  const searching = q.length > 0;
+  const items = searching
+    ? (categories || []).flatMap((c) => itemsByCategory?.[c] || []).filter((it) => it.name?.toLowerCase().includes(q))
+    : (effectiveCategory && itemsByCategory?.[effectiveCategory]) || [];
 
   return (
-    <div data-testid="kiosk-menu-screen" className="flex min-h-screen w-full flex-col bg-gray-50 pb-28">
-      <div className="sticky top-0 z-10 flex gap-2 overflow-x-auto bg-white px-4 py-3 shadow-sm">
-        {(categories || []).map((category) => {
-          const selected = category === effectiveCategory;
-          return (
-            <button
-              key={category}
-              type="button"
-              data-testid={`kiosk-category-${category}`}
-              aria-pressed={selected}
-              onClick={() => setActiveCategory(category)}
-              className={`min-h-[44px] shrink-0 rounded-xl px-5 py-2.5 text-base font-bold transition-colors ${
-                selected ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700'
-              }`}
-            >
-              {category}
-            </button>
-          );
-        })}
-      </div>
+    <div data-testid="kiosk-menu-screen" className="flex min-h-screen w-full flex-col bg-stone-50">
+      <KioskHeader restaurant={restaurant} cartCount={cart?.count || 0} onCart={onViewCart} />
 
-      <div className="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-3">
-        {items.map((item) => {
-          const customizable = isCustomizable(item);
-          return (
-            <div
-              key={item._id}
-              data-testid={`kiosk-item-${item._id}`}
-              className="flex flex-col gap-2 rounded-2xl border border-gray-200 bg-white p-3 shadow-sm"
-            >
-              {item.imageUrl ? (
-                <img
-                  src={item.imageUrl}
-                  alt={item.name}
-                  className="h-24 w-full rounded-xl object-cover"
-                />
-              ) : (
-                <div className="h-24 w-full rounded-xl bg-gray-100" aria-hidden />
-              )}
-              <div className="flex items-center gap-1.5">
-                <VegMark veg={item.isVeg !== false} />
-                <p className="line-clamp-2 flex-1 text-sm font-bold text-gray-900">{item.name}</p>
-              </div>
-              <p className="text-sm font-semibold text-gray-600">{priceLabel(item)}</p>
-              <button
-                type="button"
-                data-testid={`kiosk-item-action-${item._id}`}
-                onClick={() => (customizable ? onCustomize(item) : onQuickAdd(item))}
-                className={`mt-auto min-h-[44px] rounded-xl px-3 py-2.5 text-sm font-extrabold transition-transform active:scale-95 ${
-                  customizable
-                    ? 'border-2 border-primary-600 text-primary-600'
-                    : 'bg-primary-600 text-white'
-                }`}
-              >
-                {customizable ? 'Customize' : 'Add'}
-              </button>
+      <div className="flex flex-1 pb-28">
+        {/* Visual category rail (left) */}
+        <nav aria-label="Menu categories" className="sticky top-16 z-20 flex h-[calc(100vh-4rem)] w-24 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-stone-200 bg-stone-50 px-1.5 py-4 sm:w-28">
+          {(categories || []).map((category) => (
+            <CategoryChip
+              key={category}
+              category={category}
+              image={categoryThumbs[category]}
+              selected={!searching && category === effectiveCategory}
+              onClick={() => { setQuery(''); setActiveCategory(category); }}
+            />
+          ))}
+        </nav>
+
+        {/* Right panel: search + bento over a symmetric dot-grid ground */}
+        <div className="relative flex-1 px-5 py-5 sm:px-8">
+          <div className="pointer-events-none absolute inset-0 z-0" aria-hidden style={{ backgroundImage: 'radial-gradient(rgba(28,25,23,0.05) 1px, transparent 1px)', backgroundSize: '22px 22px', backgroundPosition: 'center' }} />
+
+          <div className="relative z-10 mb-4">
+            <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-stone-400"><SearchIcon /></span>
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search the menu"
+              aria-label="Search the menu"
+              className="h-12 w-full rounded-full border border-stone-200 bg-white pl-12 pr-4 text-[15px] text-stone-900 placeholder:text-stone-400 focus:border-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-600/20"
+            />
+          </div>
+
+          <div className="relative z-10 mb-4 flex items-baseline justify-between">
+            <h1 className="text-[24px] font-bold tracking-tight text-stone-900">{searching ? 'Search results' : effectiveCategory}</h1>
+            <span className="text-[13px] tabular-nums text-stone-400">{items.length} item{items.length === 1 ? '' : 's'}</span>
+          </div>
+
+          {items.length === 0 ? (
+            <div className="relative z-10 flex flex-col items-center justify-center gap-2 py-24 text-center">
+              <DishGlyph className="h-10 w-10" />
+              <p className="text-[15px] font-medium text-stone-500">No dishes match “{query}”.</p>
             </div>
-          );
-        })}
+          ) : (
+            <div className="relative z-10 grid auto-rows-[9.75rem] grid-flow-dense grid-cols-2 gap-4 lg:grid-cols-4">
+              {items.map((item, index) => (
+                <ItemTile
+                  key={item._id}
+                  item={item}
+                  index={index}
+                  qty={qtyByItemId[item._id] || 0}
+                  onCustomize={onCustomize}
+                  onQuickAdd={onQuickAdd}
+                  onDec={decSimple}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {cart?.count > 0 && (
@@ -131,13 +299,15 @@ export default function MenuScreen({
           type="button"
           data-testid="kiosk-cart-bar"
           onClick={onViewCart}
-          className="fixed inset-x-4 bottom-4 flex min-h-[56px] items-center justify-between rounded-2xl bg-primary-600 px-5 py-4 text-white shadow-widget active:scale-95"
+          className="fixed inset-x-5 bottom-5 z-30 flex min-h-[60px] items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-widget transition-transform active:scale-[0.99]"
         >
-          <span className="flex items-center gap-2 text-base font-bold">
-            <CartIcon />
-            {cart.count} item{cart.count === 1 ? '' : 's'}
+          <span className="flex items-center gap-2.5 text-stone-700">
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-stone-100"><BagIcon /></span>
+            <span className="text-[15px] font-medium tabular-nums">
+              <span key={cart.count} className="inline-block animate-pill-bump font-bold text-stone-900">{cart.count} item{cart.count === 1 ? '' : 's'}</span> · ₹{cart.total}
+            </span>
           </span>
-          <span className="text-base font-extrabold">View cart · ₹{cart.total} ›</span>
+          <span className="rounded-xl bg-primary-600 px-5 py-2.5 text-[15px] font-semibold tracking-tight text-white">View order →</span>
         </button>
       )}
     </div>

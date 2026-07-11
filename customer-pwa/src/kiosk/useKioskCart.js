@@ -65,6 +65,10 @@ export function useKioskCart() {
     setItems((prev) => prev.filter((line) => line.lineId !== lineId));
   }, []);
 
+  const setNote = useCallback((lineId, note) => {
+    setItems((prev) => prev.map((line) => (line.lineId === lineId ? { ...line, instructions: note } : line)));
+  }, []);
+
   const clear = useCallback(() => {
     setItems([]);
   }, []);
@@ -75,5 +79,5 @@ export function useKioskCart() {
     [items]
   );
 
-  return { items, add, setQty, remove, clear, count, total };
+  return { items, add, setQty, remove, setNote, clear, count, total };
 }

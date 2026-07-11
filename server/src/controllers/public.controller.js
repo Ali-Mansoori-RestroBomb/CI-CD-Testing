@@ -2942,6 +2942,8 @@ export async function getKioskConfig(req, res, next) {
       askName: kiosk.askName ?? true,
       askPhone: kiosk.askPhone ?? true,
       autoResetSeconds: kiosk.autoResetSeconds ?? 15,
+      brandColor: kiosk.brandColor ?? null, // hex — attract bg + kiosk accents
+      backgroundImageUrl: kiosk.backgroundImageUrl ?? null, // attract-screen graphic
       // AttractScreen shows this in place of the generic "Welcome" — nested
       // to match the `restaurant` shape KioskApp already passes through.
       restaurant: { name: restaurant.name },

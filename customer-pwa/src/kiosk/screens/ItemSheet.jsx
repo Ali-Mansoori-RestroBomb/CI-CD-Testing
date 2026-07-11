@@ -125,144 +125,136 @@ export default function ItemSheet({ item, onAdd, onClose }) {
       role="dialog"
       aria-modal="true"
     >
-      <div className="max-h-[90vh] w-full overflow-y-auto rounded-t-3xl bg-white px-5 pb-6 pt-4 shadow-widget">
-        <div className="flex items-start justify-between border-b border-gray-100 pb-4">
-          <div>
-            <p className="text-lg font-extrabold text-gray-900">{item.name}</p>
+      <div className="flex h-[80vh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-widget">
+        {/* Fixed top zone — everything the customer must reach lives here:
+            title, quantity, total, and the Add button. Options scroll below. */}
+        <div className="shrink-0 border-b border-stone-200 px-5 pt-4 sm:px-6">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="truncate text-xl font-extrabold tracking-tight text-stone-900">{item.name}</p>
+              {item.description && <p className="mt-0.5 line-clamp-1 text-sm text-stone-500">{item.description}</p>}
+            </div>
+            <button
+              type="button"
+              data-testid="kiosk-item-sheet-close"
+              onClick={onClose}
+              aria-label="Close"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors active:bg-stone-100"
+            >
+              <CloseIcon />
+            </button>
           </div>
-          <button
-            type="button"
-            data-testid="kiosk-item-sheet-close"
-            onClick={onClose}
-            aria-label="Close"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 active:bg-gray-100"
-          >
-            <CloseIcon />
-          </button>
+
+          {/* Action row: quantity + Add (with live total) */}
+          <div className="mb-4 mt-4 flex items-center gap-3">
+            <div className="flex shrink-0 items-center gap-2 rounded-2xl border border-stone-200 px-2 py-1.5">
+              <button
+                type="button"
+                data-testid="kiosk-qty-dec"
+                aria-label="Decrease quantity"
+                onClick={() => setQty((q) => Math.max(1, q - 1))}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-stone-700 active:scale-90 disabled:opacity-40"
+                disabled={qty <= 1}
+              >
+                <MinusIcon />
+              </button>
+              <span data-testid="kiosk-qty-value" className="w-7 text-center text-lg font-extrabold tabular-nums text-stone-900">
+                {qty}
+              </span>
+              <button
+                type="button"
+                data-testid="kiosk-qty-inc"
+                aria-label="Increase quantity"
+                onClick={() => setQty((q) => q + 1)}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-stone-700 active:scale-90"
+              >
+                <PlusIcon />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              data-testid="kiosk-item-sheet-add"
+              onClick={handleAdd}
+              disabled={Boolean(unsatisfiedGroup)}
+              className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-primary-600 px-4 text-lg font-extrabold text-white shadow-sm transition-opacity active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <span>{unsatisfiedGroup ? `Choose ${unsatisfiedGroup.name}` : 'Add'}</span>
+              {!unsatisfiedGroup && <span className="tabular-nums">· ₹{lineTotal}</span>}
+            </button>
+          </div>
+
+          {unsatisfiedGroup && (
+            <p data-testid="kiosk-item-sheet-required-hint" className="pb-3 text-sm font-semibold text-red-600">
+              Please choose {unsatisfiedGroup.name} to continue.
+            </p>
+          )}
         </div>
 
-        {variants.length > 0 && (
-          <div className="mt-4">
-            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-400">
-              Choose size · required
-            </p>
-            <div className="flex flex-col gap-2">
-              {variants.map((variant) => {
-                const selected = variant.key === variantKey;
-                return (
-                  <button
-                    key={variant.key}
-                    type="button"
-                    data-testid={`kiosk-variant-${variant.key}`}
-                    aria-pressed={selected}
-                    onClick={() => setVariantKey(variant.key)}
-                    className={`flex min-h-[52px] items-center justify-between rounded-xl border-2 px-4 py-3 text-left text-base font-semibold transition-colors ${
-                      selected
-                        ? 'border-primary-600 bg-primary-50 text-primary-700'
-                        : 'border-gray-200 text-gray-700'
-                    }`}
-                  >
-                    <span>{variant.label}</span>
-                    <span>₹{variant.price}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {modifierGroups.map((group) => {
-          const max = group.max ?? 1;
-          const groupLabel = group.required
-            ? 'required'
-            : max > 1
-              ? `optional · up to ${max}`
-              : 'optional';
-          return (
-          <div key={group.id} className="mt-4">
-            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-400">
-              {group.name} · {groupLabel}
-            </p>
-            <div className="flex flex-col gap-2">
-              {(group.options || []).map((option) => {
-                const selected = selectedAddOnIds.includes(option.id);
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    data-testid={`kiosk-addon-${option.id}`}
-                    aria-pressed={selected}
-                    onClick={() => toggleAddOn(group, option.id)}
-                    className={`flex min-h-[52px] items-center justify-between rounded-xl border-2 px-4 py-3 text-left text-base font-semibold transition-colors ${
-                      selected
-                        ? 'border-primary-600 bg-primary-50 text-primary-700'
-                        : 'border-gray-200 text-gray-700'
-                    }`}
-                  >
-                    <span>
-                      {option.label} <span className="text-sm font-normal text-gray-500">+₹{option.priceAdjust}</span>
-                    </span>
-                    <span
-                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
-                        selected ? 'bg-primary-600' : 'bg-gray-200'
+        {/* Scrollable options */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 sm:px-6">
+          {variants.length > 0 && (
+            <div className="mb-5">
+              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-stone-400">Choose size · required</p>
+              <div className="flex flex-col gap-2">
+                {variants.map((variant) => {
+                  const selected = variant.key === variantKey;
+                  return (
+                    <button
+                      key={variant.key}
+                      type="button"
+                      data-testid={`kiosk-variant-${variant.key}`}
+                      aria-pressed={selected}
+                      onClick={() => setVariantKey(variant.key)}
+                      className={`flex min-h-[56px] items-center justify-between rounded-2xl border-2 px-4 py-3 text-left text-base font-semibold transition-colors ${
+                        selected ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-stone-200 text-stone-700'
                       }`}
                     >
-                      <span
-                        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
-                          selected ? 'translate-x-5' : 'translate-x-0.5'
-                        }`}
-                      />
-                    </span>
-                  </button>
-                );
-              })}
+                      <span>{variant.label}</span>
+                      <span className="tabular-nums">₹{variant.price}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-          );
-        })}
+          )}
 
-        <div className="mt-5">
-          <p className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-400">Quantity</p>
-          <div className="flex items-center justify-center gap-6">
-            <button
-              type="button"
-              data-testid="kiosk-qty-dec"
-              aria-label="Decrease quantity"
-              onClick={() => setQty((q) => Math.max(1, q - 1))}
-              className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-primary-600 text-primary-600 active:scale-95"
-            >
-              <MinusIcon />
-            </button>
-            <span data-testid="kiosk-qty-value" className="w-8 text-center text-xl font-extrabold text-gray-900">
-              {qty}
-            </span>
-            <button
-              type="button"
-              data-testid="kiosk-qty-inc"
-              aria-label="Increase quantity"
-              onClick={() => setQty((q) => q + 1)}
-              className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-primary-600 text-primary-600 active:scale-95"
-            >
-              <PlusIcon />
-            </button>
-          </div>
+          {modifierGroups.map((group) => {
+            const max = group.max ?? 1;
+            const groupLabel = group.required ? 'required' : max > 1 ? `optional · up to ${max}` : 'optional';
+            return (
+              <div key={group.id} className="mb-5">
+                <p className="mb-2 text-xs font-bold uppercase tracking-wide text-stone-400">
+                  {group.name} · {groupLabel}
+                </p>
+                <div className="flex flex-col gap-2">
+                  {(group.options || []).map((option) => {
+                    const selected = selectedAddOnIds.includes(option.id);
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        data-testid={`kiosk-addon-${option.id}`}
+                        aria-pressed={selected}
+                        onClick={() => toggleAddOn(group, option.id)}
+                        className={`flex min-h-[56px] items-center justify-between rounded-2xl border-2 px-4 py-3 text-left text-base font-semibold transition-colors ${
+                          selected ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-stone-200 text-stone-700'
+                        }`}
+                      >
+                        <span>
+                          {option.label} <span className="text-sm font-normal text-stone-500">+₹{option.priceAdjust}</span>
+                        </span>
+                        <span className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${selected ? 'bg-primary-600' : 'bg-stone-200'}`}>
+                          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${selected ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </div>
-
-        {unsatisfiedGroup && (
-          <p data-testid="kiosk-item-sheet-required-hint" className="mt-4 text-sm font-semibold text-danger-600">
-            Please choose {unsatisfiedGroup.name} to continue
-          </p>
-        )}
-
-        <button
-          type="button"
-          data-testid="kiosk-item-sheet-add"
-          onClick={handleAdd}
-          disabled={Boolean(unsatisfiedGroup)}
-          className="mt-6 min-h-[52px] w-full rounded-2xl bg-primary-600 text-lg font-extrabold text-white shadow-widget transition-opacity active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          Add · ₹{lineTotal}
-        </button>
       </div>
     </div>
   );

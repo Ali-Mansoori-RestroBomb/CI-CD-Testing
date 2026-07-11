@@ -6,6 +6,9 @@
  * enabled, only that tile renders. Tapping a tile reports the picked value
  * ('dine_in' | 'takeaway') via onPick.
  */
+import KioskHeader from './KioskHeader.jsx';
+import KioskDoodles from './KioskDoodles.jsx';
+
 const TILES = [
   {
     key: 'dineIn',
@@ -41,16 +44,16 @@ const TILES = [
   },
 ];
 
-export default function OrderTypeScreen({ orderTypes, onPick }) {
+export default function OrderTypeScreen({ restaurant, orderTypes, onPick }) {
   const tiles = TILES.filter((tile) => orderTypes?.[tile.key]);
 
   return (
-    <div
-      data-testid="kiosk-order-type-screen"
-      className="flex min-h-screen w-full flex-col items-center justify-center gap-8 bg-gray-50 px-6 py-10"
-    >
-      <p className="text-2xl font-bold text-gray-900 sm:text-4xl">How are you dining?</p>
-      <div className="grid w-full max-w-2xl grid-cols-1 gap-6 sm:grid-cols-2">
+    <div data-testid="kiosk-order-type-screen" className="flex min-h-screen w-full flex-col bg-stone-50">
+      <KioskHeader restaurant={restaurant} />
+      <div className="relative flex flex-1 flex-col items-center justify-center gap-8 px-6 py-10">
+      <KioskDoodles />
+      <p className="relative z-10 text-2xl font-bold tracking-tight text-stone-900 sm:text-4xl">How would you like to enjoy your meal?</p>
+      <div className="relative z-10 grid w-full max-w-2xl grid-cols-1 gap-6 sm:grid-cols-2">
         {tiles.map((tile) => (
           <button
             key={tile.key}
@@ -63,6 +66,7 @@ export default function OrderTypeScreen({ orderTypes, onPick }) {
             <span className="text-xl font-extrabold sm:text-2xl">{tile.label}</span>
           </button>
         ))}
+      </div>
       </div>
     </div>
   );

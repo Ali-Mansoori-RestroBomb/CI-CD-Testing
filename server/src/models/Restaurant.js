@@ -230,6 +230,8 @@ const RestaurantSchema = new Schema(
         askPhone: { type: Boolean, default: true },
         autoResetSeconds: { type: Number, default: 15, min: 5, max: 120 },
         exitPinHash: { type: String, default: null },
+        brandColor: { type: String, default: null }, // hex e.g. "#e2571e" — attract bg + kiosk accents
+        backgroundImageUrl: { type: String, default: null }, // attract-screen background graphic
       },
       // Cash-register (drawer) open/close push reminders. On by default for outlets
       // using the register (shiftReports feature). Owner-toggleable.
