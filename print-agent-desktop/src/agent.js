@@ -23,11 +23,30 @@ function sendHello(s, agentId) {
   });
 }
 
-function stopHeartbeat() {
+export function stopHeartbeat() {
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
   }
+}
+
+/**
+ * Arm a periodic agent:hello heartbeat so the server keeps treating this agent
+ * as connected (server marks an agent stale after 90s of silence — see
+ * AGENT_STALE_MS in restaurant.controller.js). The socket staying open is NOT
+ * enough; lastSeenAt only advances on agent:hello.
+ * Idempotent: clears any existing timer before arming a new one, so reconnects
+ * never stack duplicate intervals.
+ * @param {object} s — socket.io client (or fake with emit)
+ * @param {string} agentId
+ * @param {{ intervalMs?: number, send?: function }} [opts] — injectable for tests
+ */
+export function startHeartbeat(s, agentId, opts = {}) {
+  const intervalMs = opts.intervalMs ?? HEARTBEAT_MS;
+  const send = opts.send ?? sendHello;
+  stopHeartbeat();
+  heartbeatTimer = setInterval(() => send(s, agentId), intervalMs);
+  return heartbeatTimer;
 }
 
 /**
@@ -75,15 +94,16 @@ export function startAgent() {
   socket.on('connect', () => {
     console.log('[agent] Connected — sending agent:hello');
     agentEvents.emit('status', 'connected', 'Connected to RestroBomb');
-    socket.emit('agent:hello', {
-      agentId,
-      version: pkg.version,
-      printerKeys: Object.keys(readConfigWithPrinters().printers || {}),
-    });
+    sendHello(socket, agentId);
+    // Keep lastSeenAt fresh: re-send hello every HEARTBEAT_MS (< server's 90s
+    // stale window). Without this the dashboard flips us to "offline" ~90s after
+    // connect even though the socket is still open.
+    startHeartbeat(socket, agentId);
   });
 
   socket.on('disconnect', (reason) => {
     console.warn('[agent] Disconnected: ' + reason);
+    stopHeartbeat();
     agentEvents.emit('status', 'disconnected', 'Disconnected: ' + reason);
   });
 
@@ -98,6 +118,7 @@ export function startAgent() {
 }
 
 export function stopAgent() {
+  stopHeartbeat();
   if (socket) { socket.disconnect(); socket = null; }
 }
 

@@ -423,8 +423,16 @@ export async function getDailyReport(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const rid = new mongoose.Types.ObjectId(restaurantId);
 
-    let shift = await ShiftReport.findOne({ restaurantId, status: 'open' }).lean();
-    if (!shift) shift = await ShiftReport.findOne({ restaurantId, status: 'closed' }).sort({ closedAt: -1 }).lean();
+    // A specific past shift (from the Day-Close history) — else the open shift, else the
+    // most recently closed one.
+    let shift;
+    const { shiftId } = req.query || {};
+    if (shiftId && mongoose.Types.ObjectId.isValid(String(shiftId))) {
+      shift = await ShiftReport.findOne({ _id: shiftId, restaurantId }).lean();
+    } else {
+      shift = await ShiftReport.findOne({ restaurantId, status: 'open' }).lean();
+      if (!shift) shift = await ShiftReport.findOne({ restaurantId, status: 'closed' }).sort({ closedAt: -1 }).lean();
+    }
     if (!shift) return res.json({ hasData: false });
 
     const from = shift.openedAt || shift.createdAt;
@@ -448,25 +456,33 @@ export async function getDailyReport(req, res, next) {
       dining[m] += amt;
     }
 
-    // ---- Expenses / personal use / deposits (cash, approved, in window) ----
+    // ---- Expenses / personal use / deposits (approved, in window; ALL payment modes) ----
+    // Show every recorded expense (cash + UPI/card/bank) in the money-out sections so the
+    // report matches the Expenses ledger. Only CASH movements reduce cash-in-hand — those
+    // are tallied separately (cash*Total) and drive the drawer math below.
     const expDocs = await Expense.find({
-      restaurantId: rid, paymentMode: 'cash', 'approval.status': 'approved',
+      restaurantId: rid, 'approval.status': 'approved',
       'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
-    }).select('type amount paidTo subCategory notes category inventoryItems poId').populate('category', 'name').lean();
+    }).select('type amount paymentMode paidTo subCategory notes category inventoryItems poId').populate('category', 'name').lean();
 
     const groups = {}; // categoryName -> items[]
     const personalUse = [];
-    let expenseTotal = 0, personalTotal = 0, depositTotal = 0;
+    let expenseTotal = 0, personalTotal = 0, depositTotal = 0;             // all modes (display)
+    let cashExpenseTotal = 0, cashPersonalTotal = 0, cashDepositTotal = 0; // cash only (drawer math)
     for (const e of expDocs) {
       const amt = e.amount || 0;
-      if (e.type === 'withdrawal') { personalUse.push({ name: e.subCategory || e.notes || e.paidTo || 'Personal use', amount: amt }); personalTotal += amt; continue; }
-      if (e.type === 'deposit') { depositTotal += amt; continue; }
-      expenseTotal += amt;
+      const isCash = e.paymentMode === 'cash';
+      if (e.type === 'withdrawal') {
+        personalUse.push({ name: e.subCategory || e.notes || e.paidTo || 'Personal use', amount: amt, mode: e.paymentMode });
+        personalTotal += amt; if (isCash) cashPersonalTotal += amt; continue;
+      }
+      if (e.type === 'deposit') { depositTotal += amt; if (isCash) cashDepositTotal += amt; continue; }
+      expenseTotal += amt; if (isCash) cashExpenseTotal += amt;
       const cat = e.category?.name || 'Other';
       const item = Array.isArray(e.inventoryItems) && e.inventoryItems[0] ? e.inventoryItems[0] : null;
       (groups[cat] = groups[cat] || []).push({
         name: item?.name || e.subCategory || e.paidTo || (e.poId ? 'PO payment' : 'Expense'),
-        qty: item ? item.quantity : null, unit: item ? item.unit : null, amount: amt,
+        qty: item ? item.quantity : null, unit: item ? item.unit : null, amount: amt, mode: e.paymentMode,
       });
     }
     const expenses = Object.entries(groups)
@@ -484,7 +500,9 @@ export async function getDailyReport(req, res, next) {
 
     const openingFloat = shift.openingFloat || 0;
     const cashSales = dining.cash;
-    const cashInHand = Math.round((openingFloat + cashSales - discounts + depositTotal - expenseTotal - personalTotal) * 100) / 100;
+    // Only CASH movements affect the physical drawer — UPI/card/bank expenses are shown in
+    // the report but never reduce cash-in-hand.
+    const cashInHand = Math.round((openingFloat + cashSales - discounts + cashDepositTotal - cashExpenseTotal - cashPersonalTotal) * 100) / 100;
     const counted = shift.status === 'closed' ? (shift.paymentSummary?.cash?.actual ?? null) : null;
 
     // Internal / given-away (bogus punches) in the window — by reason and by staff.
@@ -527,7 +545,8 @@ export async function getDailyReport(req, res, next) {
       discounts,
       internal,
       cash: {
-        openingFloat, cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, personalUse: personalTotal,
+        // CASH block reflects the physical-drawer math → cash-only movements.
+        openingFloat, cashSales, discounts, deposits: cashDepositTotal, expenses: cashExpenseTotal, personalUse: cashPersonalTotal,
         cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,
       },
     });

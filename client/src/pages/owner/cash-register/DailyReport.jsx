@@ -14,11 +14,14 @@ const REASON_LABELS = { staff_meal: 'Staff meal', complimentary: 'Complimentary'
 
 function reportHtml(r) {
   const row = (a, b, cls = '') => `<tr class="${cls}"><td>${a}</td><td class="amt">${b}</td></tr>`;
+  // Non-cash expenses (UPI/card/bank) are shown too — tag the mode so it's clear which
+  // rows are cash vs not (only cash ones reduce cash-in-hand below).
+  const modeTag = (m) => (m && m !== 'cash' ? ` <span class="q">${esc(String(m).toUpperCase())}</span>` : '');
   const expRows = (r.expenses?.groups || []).map((g) => (
     `<tr class="grp"><td colspan="2">${esc(g.category)}</td></tr>` +
-    g.items.map((i) => `<tr><td>${esc(i.name)}${i.qty ? ` <span class="q">${esc(i.qty)} ${esc(i.unit || '')}</span>` : ''}</td><td class="amt">${money(i.amount)}</td></tr>`).join('')
+    g.items.map((i) => `<tr><td>${esc(i.name)}${i.qty ? ` <span class="q">${esc(i.qty)} ${esc(i.unit || '')}</span>` : ''}${modeTag(i.mode)}</td><td class="amt">${money(i.amount)}</td></tr>`).join('')
   )).join('');
-  const puRows = (r.personalUse?.items || []).map((i) => row(esc(i.name), money(i.amount))).join('');
+  const puRows = (r.personalUse?.items || []).map((i) => row(`${esc(i.name)}${modeTag(i.mode)}`, money(i.amount))).join('');
   const c = r.cash || {};
   const bm = r.byMethod || {};
   // A dining-sale payment method row, with its order count and the top items sold on it
@@ -126,16 +129,17 @@ const REPORT_CSS = `
   .rpt .empty { color: #9ca3af; text-align: center; }
 `;
 
-export default function DailyReport({ rid, onClose }) {
+export default function DailyReport({ rid, shiftId, onClose }) {
   const [report, setReport] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!rid) return;
-    getDailyReport(rid)
+    setReport(null); setError('');
+    getDailyReport(rid, shiftId)
       .then(({ data }) => setReport(data?.hasData ? data : null))
       .catch(() => setError('Could not build the report'));
-  }, [rid]);
+  }, [rid, shiftId]);
 
   const print = () => {
     if (!report) return;

@@ -62,19 +62,48 @@ private class FakeSocket : Socket(null, "/", null) {
     }
 }
 
-// ---- Helpers -----------------------------------------------------------------------
+// ---- FakeHeartbeatScheduler --------------------------------------------------------
 
-/** Creates a [SocketIoClient] backed by [FakeSocket]; no real sockets are opened. */
-private fun makeClient(): Pair<SocketIoClient, FakeSocket> {
-    val fake = FakeSocket()
-    val client = SocketIoClient(socketFactory = { _, _ -> fake })
-    return client to fake
+/**
+ * Records the scheduled heartbeat task and lets tests fire ticks synchronously, so the
+ * heartbeat can be verified without real wall-clock time. A single [cancelled] flag
+ * reflects the most recently armed handle (sufficient: the client only ever holds one).
+ */
+private class FakeHeartbeatScheduler : HeartbeatScheduler {
+    var periodMs: Long? = null
+    var task: (() -> Unit)? = null
+    var scheduleCount = 0
+    var cancelled = false
+
+    override fun scheduleAtFixedRate(periodMs: Long, task: () -> Unit): HeartbeatHandle {
+        this.periodMs = periodMs
+        this.task = task
+        scheduleCount++
+        cancelled = false
+        return HeartbeatHandle { cancelled = true }
+    }
+
+    /** Fire the scheduled task [times] times, as a real timer would on each interval. */
+    fun tick(times: Int = 1) = repeat(times) { task?.invoke() }
 }
 
-private fun startClient(agentId: String = "agent-1", version: String = "1.0.0"): Pair<SocketIoClient, FakeSocket> {
-    val (client, fake) = makeClient()
+// ---- Helpers -----------------------------------------------------------------------
+
+/** Creates a [SocketIoClient] backed by [FakeSocket]; no real sockets or timers are opened. */
+private fun makeClient(): Triple<SocketIoClient, FakeSocket, FakeHeartbeatScheduler> {
+    val fake = FakeSocket()
+    val scheduler = FakeHeartbeatScheduler()
+    val client = SocketIoClient(socketFactory = { _, _ -> fake }, heartbeatScheduler = scheduler)
+    return Triple(client, fake, scheduler)
+}
+
+private fun startClient(
+    agentId: String = "agent-1",
+    version: String = "1.0.0",
+): Triple<SocketIoClient, FakeSocket, FakeHeartbeatScheduler> {
+    val (client, fake, scheduler) = makeClient()
     client.start("https://api.example.com", "tok-abc", agentId, version)
-    return client to fake
+    return Triple(client, fake, scheduler)
 }
 
 // ---- Tests -------------------------------------------------------------------------
@@ -122,7 +151,7 @@ class SocketIoClientTest {
         assertEquals(SocketIoClient.ConnState.Connected, client.conn.value)
 
         val hellos = fake.emitted.filter { it.first == "agent:hello" }
-        assertEquals("agent:hello emitted exactly once", 1, hellos.size)
+        assertEquals("agent:hello emitted once on connect (before any heartbeat tick)", 1, hellos.size)
 
         val payload = hellos[0].second.firstOrNull() as? JSONObject
             ?: error("Expected JSONObject for agent:hello")
@@ -258,5 +287,61 @@ class SocketIoClientTest {
         assertEquals(1, received.size)
         assertNull("blank label should be null", received[0].label)
         assertNull("blank type should be null", received[0].type)
+    }
+
+    // 12. Heartbeat: re-sends agent:hello once per scheduled tick (keeps lastSeenAt fresh).
+    @Test
+    fun `heartbeat re-sends agent hello on each tick`() {
+        val (_, fake, scheduler) = startClient(agentId = "agent-9", version = "1.0.1")
+
+        fake.fire(Socket.EVENT_CONNECT)
+
+        // One hello from connect; heartbeat armed at the 30s interval.
+        assertEquals(1, fake.emitted.count { it.first == "agent:hello" })
+        assertEquals(30_000L, scheduler.periodMs)
+
+        scheduler.tick(3)
+
+        assertEquals(
+            "1 connect hello + 3 heartbeat hellos",
+            4,
+            fake.emitted.count { it.first == "agent:hello" },
+        )
+    }
+
+    // 13. Heartbeat is cancelled when the socket disconnects.
+    @Test
+    fun `heartbeat cancelled on disconnect`() {
+        val (_, fake, scheduler) = startClient()
+        fake.fire(Socket.EVENT_CONNECT)
+        assertTrue("heartbeat armed on connect", scheduler.scheduleCount == 1 && !scheduler.cancelled)
+
+        fake.fire(Socket.EVENT_DISCONNECT)
+        assertTrue("heartbeat cancelled on disconnect", scheduler.cancelled)
+    }
+
+    // 14. Heartbeat is cancelled on stop().
+    @Test
+    fun `heartbeat cancelled on stop`() {
+        val (client, fake, scheduler) = startClient()
+        fake.fire(Socket.EVENT_CONNECT)
+
+        client.stop()
+
+        assertTrue("heartbeat cancelled on stop", scheduler.cancelled)
+    }
+
+    // 15. Reconnect re-arms the heartbeat without stacking (cancels the previous first).
+    @Test
+    fun `reconnect re-arms heartbeat without stacking`() {
+        val (_, fake, scheduler) = startClient()
+        fake.fire(Socket.EVENT_CONNECT)
+        fake.fire(Socket.EVENT_CONNECT) // socket.io fires connect again after a reconnect
+
+        assertEquals("startHeartbeat runs once per connect", 2, scheduler.scheduleCount)
+        // After the latest arm, exactly one tick still yields exactly one hello (no duplicate timers).
+        val before = fake.emitted.count { it.first == "agent:hello" }
+        scheduler.tick(1)
+        assertEquals("single timer fires once per tick", before + 1, fake.emitted.count { it.first == "agent:hello" })
     }
 }

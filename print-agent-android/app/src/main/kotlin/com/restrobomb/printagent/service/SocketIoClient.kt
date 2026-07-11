@@ -12,9 +12,47 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Timer
+import java.util.TimerTask
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "SocketIoClient"
+
+/**
+ * How often the agent re-sends `agent:hello`. The server marks an agent stale after 90s
+ * of silence (AGENT_STALE_MS in restaurant.controller.js) and `lastSeenAt` only advances
+ * on `agent:hello` — the socket merely staying open is NOT enough. 30s gives two missed
+ * beats of tolerance before the dashboard flips us to "offline".
+ */
+private const val HEARTBEAT_MS = 30_000L
+
+/** Cancels a running heartbeat. */
+fun interface HeartbeatHandle {
+    fun cancel()
+}
+
+/**
+ * Schedules a repeating heartbeat task. Injectable so unit tests can drive ticks
+ * deterministically instead of waiting on real wall-clock time.
+ */
+fun interface HeartbeatScheduler {
+    fun scheduleAtFixedRate(periodMs: Long, task: () -> Unit): HeartbeatHandle
+}
+
+/** Production scheduler: a daemon [Timer] so it never keeps the process alive on its own. */
+private class TimerHeartbeatScheduler : HeartbeatScheduler {
+    override fun scheduleAtFixedRate(periodMs: Long, task: () -> Unit): HeartbeatHandle {
+        val timer = Timer("agent-heartbeat", /* isDaemon = */ true)
+        timer.scheduleAtFixedRate(
+            object : TimerTask() {
+                override fun run() = task()
+            },
+            periodMs,
+            periodMs,
+        )
+        return HeartbeatHandle { timer.cancel() }
+    }
+}
 
 class SocketIoClient(
     /**
@@ -29,6 +67,11 @@ class SocketIoClient(
      * leave this null — the FakeSocket path never opens a real connection.
      */
     private val okHttpClient: OkHttpClient? = null,
+    /**
+     * Injectable heartbeat scheduler. Production uses a daemon [Timer]; tests supply a
+     * fake that lets them fire ticks synchronously.
+     */
+    private val heartbeatScheduler: HeartbeatScheduler = TimerHeartbeatScheduler(),
 ) {
     // ---- State types ---------------------------------------------------------------
 
@@ -61,6 +104,7 @@ class SocketIoClient(
     private var agentId: String = ""
     private var appVersion: String = "1.0.0"
     private var printerKeys: List<String> = listOf("bill", "kot")
+    private var heartbeatHandle: HeartbeatHandle? = null
 
     // ---- Lifecycle -----------------------------------------------------------------
 
@@ -103,20 +147,14 @@ class SocketIoClient(
         socket = socketFactory(serverUrl, opts).apply {
             on(Socket.EVENT_CONNECT) {
                 _conn.value = ConnState.Connected
-                emit(
-                    "agent:hello",
-                    JSONObject().apply {
-                        put("agentId", agentId)
-                        put("version", appVersion)
-                        put(
-                            "printerKeys",
-                            JSONArray().apply { printerKeys.forEach { put(it) } },
-                        )
-                    },
-                )
+                sendHello()
+                // Keep lastSeenAt fresh; without this the dashboard flips us to "offline"
+                // ~90s after connect even though the socket is still open.
+                startHeartbeat()
             }
 
             on(Socket.EVENT_DISCONNECT) {
+                stopHeartbeat()
                 _conn.value = ConnState.Disconnected
             }
 
@@ -156,6 +194,31 @@ class SocketIoClient(
         }
     }
 
+    // ---- Heartbeat -----------------------------------------------------------------
+
+    /** Emits a single `agent:hello` with the current agent identity + printer keys. */
+    private fun sendHello() {
+        socket?.emit(
+            "agent:hello",
+            JSONObject().apply {
+                put("agentId", agentId)
+                put("version", appVersion)
+                put("printerKeys", JSONArray().apply { printerKeys.forEach { put(it) } })
+            },
+        )
+    }
+
+    /** (Re)arms the heartbeat. Idempotent: cancels any prior timer so reconnects don't stack. */
+    private fun startHeartbeat() {
+        stopHeartbeat()
+        heartbeatHandle = heartbeatScheduler.scheduleAtFixedRate(HEARTBEAT_MS) { sendHello() }
+    }
+
+    private fun stopHeartbeat() {
+        heartbeatHandle?.cancel()
+        heartbeatHandle = null
+    }
+
     // ---- Outbound events -----------------------------------------------------------
 
     /**
@@ -184,6 +247,7 @@ class SocketIoClient(
      * After calling [stop], [conn] transitions to [ConnState.Disconnected].
      */
     fun stop() {
+        stopHeartbeat()
         socket?.disconnect()
         socket?.off()
         socket = null

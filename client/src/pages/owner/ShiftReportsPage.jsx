@@ -8,7 +8,7 @@ import Button from '../../components/ui/Button.jsx';
 import Card from '../../components/ui/Card.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
-import StatCard from '../../components/ui/StatCard.jsx';
+import DailyReport from './cash-register/DailyReport.jsx';
 
 // Same day/period presets + look as the other reports (Sales/P&L) — the server
 // resolves them into the business-day window via resolveWindow.
@@ -45,8 +45,7 @@ export default function ShiftReportsPage() {
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [detailId, setDetailId] = useState(null);
-  const [detail, setDetail] = useState(null);
+  const [reportShiftId, setReportShiftId] = useState(null);
   const [preset, setPreset] = useState('last_30');
   const [custom, setCustom] = useState({ from: '', to: '' });
   const [customOpen, setCustomOpen] = useState(false);
@@ -67,12 +66,6 @@ export default function ShiftReportsPage() {
 
   const pickPreset = (key) => { setCustomOpen(false); setCustom({ from: '', to: '' }); setPreset(key); };
 
-  const viewDetail = (id) => {
-    setDetailId(id);
-    axios.get(`/restaurants/${restaurantId}/shifts/${id}`)
-      .then(({ data }) => setDetail(data))
-      .catch(() => setError('Failed to load details'));
-  };
 
   return (
     <div>
@@ -102,59 +95,9 @@ export default function ShiftReportsPage() {
         )}
       </div>
 
-      {detail && (
-        <Card title={`Shift Report — ${new Date(detail.closedAt).toLocaleString('en-IN')}`} className="mb-6">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-4">
-            <StatCard label="Total Orders" value={detail.totalOrders} />
-            <StatCard label="Revenue" value={`₹${(detail.totalRevenue || 0).toLocaleString()}`} />
-            <StatCard label="Cancelled" value={detail.cancelledOrders} />
-            <StatCard label="Cancelled Amount" value={`₹${(detail.cancelledAmount || 0).toLocaleString()}`} />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-lg border p-3">
-              <p className="text-xs text-gray-500">Cash Expected</p>
-              <p className="text-lg font-semibold">₹{(detail.paymentSummary?.cash?.expected || 0).toLocaleString()}</p>
-            </div>
-            <div className="rounded-lg border p-3">
-              <p className="text-xs text-gray-500">Cash Actual</p>
-              <p className="text-lg font-semibold">₹{(detail.paymentSummary?.cash?.actual || 0).toLocaleString()}</p>
-            </div>
-            <div className={`rounded-lg border p-3 ${(detail.paymentSummary?.cash?.variance || 0) < 0 ? 'border-red-200 bg-red-50' : ''}`}>
-              <p className="text-xs text-gray-500">Cash Variance</p>
-              <p className={`text-lg font-semibold ${(detail.paymentSummary?.cash?.variance || 0) < 0 ? 'text-red-600' : 'text-green-600'}`}>
-                ₹{(detail.paymentSummary?.cash?.variance || 0).toLocaleString()}
-              </p>
-            </div>
-            <div className="rounded-lg border p-3">
-              <p className="text-xs text-gray-500">Card / UPI / Online</p>
-              <p className="text-lg font-semibold">
-                ₹{(detail.paymentSummary?.card?.total || 0).toLocaleString()} / ₹{(detail.paymentSummary?.upi?.total || 0).toLocaleString()} / ₹{(detail.paymentSummary?.online?.total || 0).toLocaleString()}
-              </p>
-            </div>
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-lg border p-3">
-              <p className="text-xs text-gray-500">Opening float</p>
-              <p className="text-base font-semibold">₹{(detail.openingFloat || 0).toLocaleString()}</p>
-            </div>
-            <div className="rounded-lg border p-3">
-              <p className="text-xs text-gray-500">Cash expenses</p>
-              <p className="text-base font-semibold">₹{(detail.paymentSummary?.cash?.expenses || 0).toLocaleString()}</p>
-            </div>
-            <div className="rounded-lg border p-3">
-              <p className="text-xs text-gray-500">Cash withdrawals</p>
-              <p className="text-base font-semibold">₹{(detail.paymentSummary?.cash?.withdrawals || 0).toLocaleString()}</p>
-            </div>
-            <div className="rounded-lg border p-3">
-              <p className="text-xs text-gray-500">Cash deposits</p>
-              <p className="text-base font-semibold">₹{(detail.paymentSummary?.cash?.payIns || 0).toLocaleString()}</p>
-            </div>
-          </div>
-          {detail.notes && <p className="mt-3 text-sm text-gray-500">Notes: {detail.notes}</p>}
-          <div className="mt-4 flex justify-end">
-            <Button variant="secondary" onClick={() => { setDetailId(null); setDetail(null); }}>Close</Button>
-          </div>
-        </Card>
+      {/* Full day-close report — same view as the Cash Register's Daily Report. */}
+      {reportShiftId && (
+        <DailyReport rid={restaurantId} shiftId={reportShiftId} onClose={() => setReportShiftId(null)} />
       )}
 
       {loading ? (
@@ -182,7 +125,7 @@ export default function ShiftReportsPage() {
                     ₹{(r.paymentSummary?.cash?.variance || 0).toLocaleString()}
                   </td>
                   <td className="px-4 py-3">
-                    <Button variant="secondary" size="sm" onClick={() => viewDetail(r._id)}>View</Button>
+                    <Button variant="secondary" size="sm" onClick={() => setReportShiftId(r._id)}>View</Button>
                   </td>
                 </tr>
               ))}

@@ -62,4 +62,48 @@ describe('getDailyReport', () => {
     assert.equal(r.cash.cashInHand, 1170);
     assert.equal(r.cash.cashInDrawer, null); // still open
   });
+
+  it('shows non-cash (UPI) expenses in the report but excludes them from cash-in-hand', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const ridStr = String(rid);
+    const user = { restaurantId: ridStr, id: String(new mongoose.Types.ObjectId()), name: 'R' };
+    await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'Kebabji' });
+    const gas = await ExpenseCategory.create({ restaurantId: rid, name: 'Gas', kind: 'expense', pnlGroup: 'cogs' });
+    await openShift({ params: { restaurantId: ridStr }, user, body: { openingFloat: 0 } }, mockRes(), (e) => { if (e) throw e; });
+    await Order.create({ restaurantId: rid, orderNumber: 'O1', orderType: 'dine_in', total: 1000, paymentMethod: 'cash', status: 'served' });
+    const approved = { status: 'approved' };
+    await Expense.create({ restaurantId: rid, type: 'expense', amount: 700, paymentMode: 'upi', approval: approved, category: gas._id, subCategory: 'Gas', occurredAt: new Date() });
+    await Expense.create({ restaurantId: rid, type: 'expense', amount: 100, paymentMode: 'cash', approval: approved, category: gas._id, subCategory: 'Coal', occurredAt: new Date() });
+
+    const res = mockRes();
+    await getDailyReport({ params: { restaurantId: ridStr }, user }, res, (e) => { if (e) throw e; });
+    const r = res.body;
+    assert.equal(r.expenses.total, 800, 'EXPENSES section = all modes (700 UPI + 100 cash)');
+    assert.equal(r.cash.expenses, 100, 'CASH block − Expenses = cash only');
+    assert.equal(r.cash.cashInHand, 900, '0 + 1000 − 100 cash (UPI 700 NOT deducted)');
+    const items = r.expenses.groups.flatMap((g) => g.items);
+    assert.ok(items.some((i) => i.mode === 'upi'), 'UPI expense present with its mode for display');
+  });
+
+  it('reports on a specific past shift via ?shiftId (not the open one)', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const ridStr = String(rid);
+    const user = { restaurantId: ridStr, id: String(new mongoose.Types.ObjectId()), name: 'R' };
+    await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'X' });
+    const gas = await ExpenseCategory.create({ restaurantId: rid, name: 'Gas', kind: 'expense' });
+    const past = await ShiftReport.create({
+      restaurantId: rid, status: 'closed', openingFloat: 0,
+      shiftDate: new Date('2026-07-01T00:00:00Z'),
+      openedAt: new Date('2026-07-01T00:00:00Z'), closedAt: new Date('2026-07-01T12:00:00Z'),
+    });
+    // An open shift exists now — shiftId must still target the PAST one.
+    await openShift({ params: { restaurantId: ridStr }, user, body: { openingFloat: 0 } }, mockRes(), (e) => { if (e) throw e; });
+    await Expense.create({ restaurantId: rid, type: 'expense', amount: 250, paymentMode: 'cash', approval: { status: 'approved' }, category: gas._id, subCategory: 'PastGas', occurredAt: new Date('2026-07-01T06:00:00Z') });
+
+    const res = mockRes();
+    await getDailyReport({ params: { restaurantId: ridStr }, user, query: { shiftId: String(past._id) } }, res, (e) => { if (e) throw e; });
+    assert.equal(res.body.hasData, true);
+    assert.equal(res.body.expenses.total, 250, 'reports the past shift window, not the open shift');
+    assert.equal(res.body.status, 'closed');
+  });
 });

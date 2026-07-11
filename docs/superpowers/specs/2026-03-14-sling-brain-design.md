@@ -706,14 +706,14 @@ For restaurants wanting batch-level inventory tracking (multiple batches per ing
 
 | # | Feature | Pipeline |
 |---|---------|----------|
-| 8 | "Ask Your Restaurant" | Supervisor |
-| 9 | Revenue/Order Query Tools | Supervisor tools |
-| 10 | Complaint Intelligence | Orchestrator |
-| 11 | Inventory Alerts (expiry, low stock, waste) | Orchestrator |
-| 12 | Smart Offer Generation | Orchestrator |
-| 13 | Menu Doctor | Orchestrator |
-| 14 | Revenue Forecasting | Orchestrator |
-| 15 | Review Response Generator | Supervisor |
+| 8 | "Ask Your Restaurant" | Supervisor | - done
+| 9 | Revenue/Order Query Tools | Supervisor tools | 
+| 10 | Complaint Intelligence | Orchestrator | - google reviews 
+| 11 | Inventory Alerts (expiry, low stock, waste) | Orchestrator | - done
+| 12 | Smart Offer Generation | Orchestrator | - done
+| 13 | Menu Doctor | Orchestrator | - done
+| 14 | Revenue Forecasting | Orchestrator | - done
+| 15 | Review Response Generator | Supervisor | - 
 
 ### Phase 3: Customer Intelligence (Weeks 7-10)
 
@@ -724,45 +724,45 @@ For restaurants wanting batch-level inventory tracking (multiple batches per ing
 | 18 | Smart Reorder (one-tap repeat) | Orchestrator |
 | 19 | Brain-Powered Nudges | Orchestrator |
 | 20 | Cross-Visit Chat Memory | Supervisor |
-| 21 | Churn Prediction + Recovery Offers | Orchestrator |
-| 22 | Customer LTV Scoring | Orchestrator |
-| 23 | Birthday/Anniversary Detection | Orchestrator |
-| 24 | Allergy Guardian | Supervisor |
-| 25 | Taste Profile Evolution | Orchestrator |
+| 21 | Churn Prediction + Recovery Offers | Orchestrator |  - done - recovery offers - automate whatsapp
+| 22 | Customer LTV Scoring | Orchestrator | - Customer LTV(LifeTime Value ) 1.5k - 
+| 23 | Birthday/Anniversary Detection | Orchestrator | - normal
+| 24 | Allergy Guardian | Supervisor | - AI
+| 25 | Taste Profile Evolution | Orchestrator | 
 | 26 | Group Memory | Supervisor |
-| 27 | Sentiment Tracker | Orchestrator |
-| 28 | Cart Abandonment Recovery | Orchestrator |
+| 27 | Sentiment Tracker | Orchestrator | - 
+| 28 | Cart Abandonment Recovery | Orchestrator | - Cloud - whatsapp 
 
 ### Phase 4: Kitchen & Operations (Weeks 11-14)
 
 | # | Feature | Pipeline |
 |---|---------|----------|
-| 29 | Prep Quantity Predictor | Orchestrator |
-| 30 | Kitchen Bottleneck Detection | Orchestrator |
-| 31 | Smart Order Sequencing (KDS) | Orchestrator |
-| 32 | Peak Rush Forecast | Orchestrator |
-| 33 | Staff Performance Scoring | Orchestrator |
-| 34 | Shift Optimization | Orchestrator |
-| 35 | Training Recommendations | Orchestrator |
-| 36 | Demand Forecasting (7-day) | Orchestrator |
-| 37 | Station Load Balancing | Orchestrator |
+| 29 | Prep Quantity Predictor | Orchestrator | - done
+| 30 | Kitchen Bottleneck Detection | Orchestrator | - not working in production 
+| 31 | Smart Order Sequencing (KDS) | Orchestrator | - not working has a bug
+| 32 | Peak Rush Forecast | Orchestrator | - half baked - 
+| 33 | Staff Performance Scoring | Orchestrator | 
+| 34 | Shift Optimization | Orchestrator | - 
+| 35 | Training Recommendations | Orchestrator | 
+| 36 | Demand Forecasting (7-day) | Orchestrator | - Done
+| 37 | Station Load Balancing | Orchestrator | - 
 
 ### Phase 5: Smart Pricing & Marketing (Weeks 15-18)
 
 | # | Feature | Pipeline |
 |---|---------|----------|
-| 38 | Dead Hour Offers | Orchestrator |
-| 39 | Dynamic Happy Hour | Orchestrator |
-| 40 | Margin-Aware Pricing | Orchestrator |
-| 41 | Combo Optimizer | Orchestrator |
-| 42 | Festival Pricing Calendar | Orchestrator |
-| 43 | Surge Pricing Suggestions | Orchestrator |
-| 44 | Auto Campaign Triggers | Orchestrator |
-| 45 | Best Dish for Promotion | Orchestrator |
-| 46 | WhatsApp Campaign Intelligence | Orchestrator |
-| 47 | Ingredient Substitution | Orchestrator |
-| 48 | Cost Spike Alerts | Orchestrator |
-| 49 | Cash Flow Predictor | Orchestrator |
+| 38 | Dead Hour Offers | Orchestrator | -  Done
+| 39 | Dynamic Happy Hour | Orchestrator | - Done
+| 40 | Margin-Aware Pricing | Orchestrator | - Bug
+| 41 | Combo Optimizer | Orchestrator | Done
+| 42 | Festival Pricing Calendar | Orchestrator | - 
+| 43 | Surge Pricing Suggestions | Orchestrator | - 
+| 44 | Auto Campaign Triggers | Orchestrator | 
+| 45 | Best Dish for Promotion | Orchestrator | - bestseller
+| 46 | WhatsApp Campaign Intelligence | Orchestrator | 
+| 47 | Ingredient Substitution | Orchestrator | - 
+| 48 | Cost Spike Alerts | Orchestrator | 
+| 49 | Cash Flow Predictor | Orchestrator | 
 
 ### Phase 6: Segment-Specific (Weeks 19-22)
 
@@ -795,6 +795,11 @@ For restaurants wanting batch-level inventory tracking (multiple batches per ing
 | 69 | Hygiene Score Predictor | Orchestrator |
 
 ---
+
+## Phase 8: Staff Execution 
+| # | Feature | 
+| 70 | Automate Smart Payroll and Attendance 
+| 71 | Selfie based Attendance System - With timestamp
 
 ## 9. Plan Gating
 

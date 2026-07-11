@@ -1,6 +1,6 @@
-import { test, describe } from 'node:test';
+import { test, describe, mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { handlePrintJob } from '../src/agent.js';
+import { handlePrintJob, startHeartbeat, stopHeartbeat } from '../src/agent.js';
 
 describe('agent — handlePrintJob', () => {
   test('routes by printerKey, emits print:ack with status=ok on success', async () => {
@@ -47,5 +47,43 @@ describe('agent — handlePrintJob', () => {
       jobId: 'job-3', payload: Buffer.from('x').toString('base64'),
     }, { agentId: 'a', route: fakeRoute });
     assert.equal(routed, 'bill');
+  });
+});
+
+describe('agent — heartbeat keeps lastSeenAt fresh', () => {
+  afterEach(() => {
+    stopHeartbeat();
+    mock.timers.reset();
+  });
+
+  test('re-sends hello every interval until stopped (prevents false "offline")', () => {
+    mock.timers.enable({ apis: ['setInterval'] });
+    const sent = [];
+    const send = (s, id) => sent.push(id);
+
+    startHeartbeat({}, 'agent-x', { intervalMs: 30000, send });
+    assert.equal(sent.length, 0, 'heartbeat arms a timer, does not send immediately');
+
+    mock.timers.tick(30000);
+    mock.timers.tick(30000);
+    mock.timers.tick(30000);
+    assert.equal(sent.length, 3, 'sends one hello per interval');
+    assert.deepEqual(sent, ['agent-x', 'agent-x', 'agent-x']);
+
+    stopHeartbeat();
+    mock.timers.tick(30000);
+    assert.equal(sent.length, 3, 'no further hellos after stop');
+  });
+
+  test('arming twice does not stack duplicate timers (reconnect-safe)', () => {
+    mock.timers.enable({ apis: ['setInterval'] });
+    const sent = [];
+    const send = (s, id) => sent.push(id);
+
+    startHeartbeat({}, 'a', { intervalMs: 30000, send });
+    startHeartbeat({}, 'a', { intervalMs: 30000, send });
+
+    mock.timers.tick(30000);
+    assert.equal(sent.length, 1, 'only the most recent timer fires, not both');
   });
 });
