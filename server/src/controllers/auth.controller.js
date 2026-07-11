@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import Restaurant from '../models/Restaurant.js';
+import RestaurantGroup from '../models/RestaurantGroup.js';
 import Admin from '../models/Admin.js';
 import Staff from '../models/Staff.js';
 import AuditLog from '../models/AuditLog.js';
@@ -192,6 +193,31 @@ export async function login(req, res, next) {
         },
         onboardingPhase: ownerOnboardingPhaseDoc(restaurant),
       });
+    }
+
+    // Chain group owner (owner tab only). Branch/staff logins are checked first, so
+    // group emails — kept distinct at create time — resolve unambiguously here.
+    if (roleHint === 'owner') {
+      const group = await RestaurantGroup.findOne({ 'owner.email': ownerEmailRegexExact(email) });
+      const groupHash = group?.owner?.passwordHash || DUMMY_HASH;
+      const groupMatch = await comparePassword(password, groupHash);
+      if (group && groupMatch) {
+        if (group.isActive === false) return res.status(403).json({ error: 'Account deactivated.' });
+        const token = signToken({
+          id: group._id.toString(),
+          role: 'group_owner',
+          groupId: group._id.toString(),
+          restaurantId: null,
+          email: group.owner.email,
+        });
+        RestaurantGroup.updateOne({ _id: group._id }, { $set: { ownerLastLoginAt: new Date() } }).catch(() => {});
+        await createSession(token, group._id, 'RestaurantGroup', null, req);
+        setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
+        return res.json({
+          kind: 'group',
+          user: { id: group._id, role: 'group_owner', groupId: group._id, email: group.owner.email },
+        });
+      }
     }
 
     const staff = await Staff.findOne({ email: email.trim().toLowerCase() });

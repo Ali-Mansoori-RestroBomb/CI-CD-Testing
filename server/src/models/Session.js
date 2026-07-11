@@ -5,8 +5,8 @@ const { Schema } = mongoose;
 const SessionSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, required: true },
-    userModel: { type: String, enum: ['Restaurant', 'Staff'], required: true },
-    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
+    userModel: { type: String, enum: ['Restaurant', 'Staff', 'RestaurantGroup'], required: true },
+    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: false },
 
     tokenHash: { type: String, required: true, unique: true },
 
