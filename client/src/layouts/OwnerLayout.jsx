@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useLocation, Navigate } from 'react-router-dom';
 import axios from '../api/axiosInstance.js';
 import ProtectedOwner from '../components/ProtectedOwner.jsx';
@@ -16,6 +16,9 @@ import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
+import ShortcutsPanel from '../components/owner/ShortcutsPanel.jsx';
+import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
+import { loadCustom, buildKeyMap } from '../utils/shortcuts.js';
 import { useAuthStore } from '../store/authStore.js';
 import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
 import { getLabels } from '../utils/labels.js';
@@ -157,6 +160,24 @@ export default function OwnerLayout() {
   }
 
   const sidebarGroups = buildSidebarGroups(restaurant, role);
+
+  // Navigation shortcuts (g + letter), per-user customizable. Decorate each nav link with the
+  // letter it "owns" (conflict-resolved) so the sidebar can show a hint, and drive the chords.
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shortcutsVer, setShortcutsVer] = useState(0);
+  const navRoutes = useMemo(() => sidebarGroups.flatMap((g) => g.links.map((l) => l.to)), [sidebarGroups]);
+  const routeToLetter = useMemo(() => {
+    const map = buildKeyMap(navRoutes, loadCustom(user?.id));
+    const inv = {};
+    for (const [letter, route] of Object.entries(map)) inv[route] = letter;
+    return inv;
+  }, [navRoutes, user?.id, shortcutsVer]);
+  const decoratedGroups = useMemo(
+    () => sidebarGroups.map((g) => ({ ...g, links: g.links.map((l) => ({ ...l, shortcut: routeToLetter[l.to] })) })),
+    [sidebarGroups, routeToLetter]
+  );
+  useGoToShortcuts({ routes: navRoutes, userId: user?.id, onHelp: () => setShortcutsOpen(true), enabled: !shortcutsOpen });
+
   const planLabel = role === 'owner' && restaurant
     ? `${getSegmentPlanName(restaurant)}${restaurant.plan?.billingInterval === 'yearly' ? ' (yearly)' : ''}`
     : null;
@@ -223,8 +244,15 @@ export default function OwnerLayout() {
           )}
           <PushNotificationPrompt />
           <CashDrawerReminderModal restaurant={restaurant} userRole={role} />
+          <ShortcutsPanel
+            open={shortcutsOpen}
+            onClose={() => setShortcutsOpen(false)}
+            groups={sidebarGroups}
+            userId={user?.id}
+            onChange={() => setShortcutsVer((v) => v + 1)}
+          />
           <AppLayout
-            sidebarGroups={sidebarGroups}
+            sidebarGroups={decoratedGroups}
             brandName={brandName}
             userEmail={userEmail}
             planLabel={planLabel}

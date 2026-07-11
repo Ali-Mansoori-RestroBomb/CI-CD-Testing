@@ -171,6 +171,11 @@ function renderNavLink(link, onClose, collapsed) {
     >
       {Icon && <Icon />}
       <span>{link.label}</span>
+      {link.shortcut && (
+        <kbd className="ml-auto hidden rounded border border-gray-200 bg-gray-50 px-1 text-[10px] font-semibold leading-4 text-gray-400 lg:inline-block">
+          G{link.shortcut.toUpperCase()}
+        </kbd>
+      )}
     </NavLink>
   );
 }
