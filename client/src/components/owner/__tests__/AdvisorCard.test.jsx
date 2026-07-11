@@ -9,7 +9,12 @@ vi.mock('../../../api/brain', () => ({
   confirmAdvisorAction: vi.fn(),
 }));
 
+vi.mock('../../../api/inventory', () => ({
+  quickPurchaseStock: vi.fn(() => Promise.resolve({ data: {} })),
+}));
+
 import { fetchAdvisor } from '../../../api/brain.js';
+import { quickPurchaseStock } from '../../../api/inventory.js';
 
 const ITEM = {
   id: 'stock:i1',
@@ -100,4 +105,36 @@ describe('AdvisorCard', () => {
     expect(await screen.findByText(/Sling ne seekha/)).toBeInTheDocument();
     expect(await screen.findByText(/High-volume counter/)).toBeInTheDocument();
   });
+
+  it('a stock reorder opens a qty+price form and does a real quick-purchase, then drops the row', async () => {
+    const STOCK_ITEM = {
+      id: 'stock:i1', category: 'stock', severity: 'high',
+      title: '⚠️ Onion khatam — reorder karo',
+      action: {
+        label: 'Add 11620 gms Onion', tool: 'tool_add_ingredient_stock',
+        params: { ingredient_id: 'i1', quantity: 11620, unit: 'gms', ingredient_name: 'Onion' },
+      },
+    };
+    fetchAdvisor.mockResolvedValue({ items: [STOCK_ITEM] });
+    render(<AdvisorCard restaurantId="r1" />);
+
+    // Tapping the nudge opens the form (does NOT one-tap) with the qty prefilled.
+    await screen.findByText(/Onion khatam/);
+    await userEvent.click(screen.getByText('Add 11620 gms Onion'));
+    const qty = await screen.findByLabelText(/quantity to add/i);
+    expect(qty).toHaveValue(11620);
+    expect(confirmAdvisorAction).not.toHaveBeenCalled();
+
+    // Enter a total paid + submit → quick-purchase with unitCost = total/qty, row removed.
+    await userEvent.clear(qty);
+    await userEvent.type(qty, '2000');
+    await userEvent.type(screen.getByLabelText(/total price paid/i), '1000');
+    await userEvent.click(screen.getByRole('button', { name: /add stock/i }));
+
+    await waitFor(() => expect(quickPurchaseStock).toHaveBeenCalledWith('r1', expect.objectContaining({
+      ingredientId: 'i1', quantity: 2000, unitCost: 0.5,
+    })));
+    await waitFor(() => expect(screen.queryByText(/Onion khatam/)).not.toBeInTheDocument());
+  });
+
 });
