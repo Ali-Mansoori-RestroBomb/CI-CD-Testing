@@ -233,6 +233,13 @@ const RestaurantSchema = new Schema(
         brandColor: { type: String, default: null }, // hex e.g. "#e2571e" — attract bg + kiosk accents
         backgroundImageUrl: { type: String, default: null }, // attract-screen background graphic
       },
+      serviceModel: {
+        mode: { type: String, enum: ['table_service', 'counter_token', 'hybrid'], default: 'table_service' },
+        seating: { type: String, enum: ['assigned', 'free'], default: 'assigned' },
+        callBy: { type: String, enum: ['table', 'token'], default: 'table' },
+        dineInLabel: { type: String, default: 'Dine-in' },
+        defaultDashboard: { type: String, enum: ['tablemap', 'tokens', 'orders'], default: 'tablemap' },
+      },
       // Cash-register (drawer) open/close push reminders. On by default for outlets
       // using the register (shiftReports feature). Owner-toggleable.
       cashRegister: {
