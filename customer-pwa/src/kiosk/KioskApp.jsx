@@ -401,6 +401,7 @@ export default function KioskApp() {
           <OrderTypeScreen
             restaurant={config?.restaurant}
             orderTypes={config?.orderTypes}
+            dineInLabel={config?.dineInLabel}
             onPick={(type) => {
               setOrderType(type);
               goTo('menu');

@@ -44,8 +44,10 @@ const TILES = [
   },
 ];
 
-export default function OrderTypeScreen({ restaurant, orderTypes, onPick }) {
-  const tiles = TILES.filter((tile) => orderTypes?.[tile.key]);
+export default function OrderTypeScreen({ restaurant, orderTypes, onPick, dineInLabel }) {
+  const tiles = TILES.filter((tile) => orderTypes?.[tile.key]).map((tile) =>
+    tile.key === 'dineIn' && dineInLabel ? { ...tile, label: dineInLabel } : tile
+  );
 
   return (
     <div data-testid="kiosk-order-type-screen" className="flex min-h-screen w-full flex-col bg-stone-50">
