@@ -13,6 +13,7 @@ import * as superadminPaymentController from '../controllers/superadminPayment.c
 import * as leadController from '../controllers/lead.controller.js';
 import { getSystemHealth } from '../controllers/systemHealth.controller.js';
 import * as finderInsights from '../controllers/finderInsights.controller.js';
+import * as groupAdmin from '../controllers/groupAdmin.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('id'));
@@ -36,6 +37,15 @@ router.patch('/leads/:id/follow-ups/:followUpId/complete', ...requirePermission(
 router.get('/restaurants', ...requirePermission('restaurants'), superadminController.listRestaurants);
 router.patch('/restaurants/:id', ...requirePermission('restaurants'), superadminController.updateRestaurant);
 router.post('/restaurants/:id/warn', ...requirePermission('restaurants'), superadminController.issueWarning);
+
+router.get('/groups', ...requirePermission('restaurants'), groupAdmin.listGroups);
+router.post('/groups', ...requirePermission('restaurants'), groupAdmin.createGroup);
+router.get('/groups/:id', ...requirePermission('restaurants'), groupAdmin.getGroup);
+router.patch('/groups/:id', ...requirePermission('restaurants'), groupAdmin.updateGroup);
+router.post('/groups/:id/branches', ...requirePermission('restaurants'), groupAdmin.attachBranch);
+router.patch('/groups/:id/branches/:rid', ...requirePermission('restaurants'), groupAdmin.updateBranchAccess);
+router.delete('/groups/:id/branches/:rid', ...requirePermission('restaurants'), groupAdmin.detachBranch);
+router.post('/groups/:id/reset-password', ...requirePermission('restaurants'), groupAdmin.resetGroupPassword);
 router.post('/restaurants', ...requirePermission('restaurants'), superadminController.createRestaurant);
 router.patch('/restaurants/:id/test-store', ...requirePermission('admin_management'), superadminController.toggleTestStore);
 router.use('/restaurants/:id', restaurantDetailRouter);
