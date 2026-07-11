@@ -5,6 +5,7 @@ purely from persistence (no reply-tracking). Mongo collection `advice_ledger`, o
 (restaurantId, itemId): {firstSeenAt, lastSeenAt, timesShown, dailyLoss, resolvedAt}.
 """
 
+import re
 from datetime import datetime, timezone
 
 import structlog
@@ -28,8 +29,26 @@ def _daily_loss(item: dict) -> float:
     return 0.0
 
 
+def _item_label(item: dict) -> str:
+    """Human-readable subject for a ledger item — never a raw id.
+
+    Prefers the action's ingredient_name; else the item title stripped of its leading
+    emoji/warning glyphs and trailing advice clause ("… khatam", "… kam hai", "… (…)").
+    """
+    params = (item.get("action") or {}).get("params") or {}
+    if params.get("ingredient_name"):
+        return str(params["ingredient_name"]).strip()
+    title = re.sub(r"^[^A-Za-z0-9(]+", "", str(item.get("title") or "")).strip()
+    for sep in (" khatam", " kam hai", " ("):
+        i = title.find(sep)
+        if i > 0:
+            return title[:i].strip()
+    return title or str(item.get("id", "")).split(":", 1)[-1]
+
+
 def _resolved_ack(doc: dict, days: int) -> str:
-    name = str(doc.get("itemId", "")).split(":", 1)[-1]
+    # Prefer the stored human label; fall back to the id-tail only for legacy rows.
+    name = doc.get("label") or str(doc.get("itemId", "")).split(":", 1)[-1]
     if days >= 1:
         return f"✅ {name} theek ho gaya ({days} din baad) — badhiya! Aur ₹ bachega ab."
     return f"✅ {name} theek ho gaya — badhiya!"
@@ -80,8 +99,11 @@ async def review_and_record(restaurant_id: str, items: list[dict], now: datetime
                 it["title"] = f"⏰ {days} din se pending — {it['title']} (ab tak ~₹{accrued} ka nuksan)"
                 it["urgency"] = min(1.0, float(it.get("urgency") or 0.5) + 0.2)
             try:
+                # Backfill the human label on existing open rows so their eventual ack
+                # shows a name, not the raw id.
                 await coll.update_one({"_id": prev["_id"]},
-                                      {"$set": {"lastSeenAt": now}, "$inc": {"timesShown": 1}})
+                                      {"$set": {"lastSeenAt": now, "label": _item_label(it)},
+                                       "$inc": {"timesShown": 1}})
             except Exception:
                 pass
         else:
@@ -89,7 +111,8 @@ async def review_and_record(restaurant_id: str, items: list[dict], now: datetime
                 await coll.update_one(
                     {"restaurantId": restaurant_id, "itemId": it["id"]},
                     {"$set": {"restaurantId": restaurant_id, "itemId": it["id"],
-                              "category": it.get("category"), "firstSeenAt": now,
+                              "category": it.get("category"), "label": _item_label(it),
+                              "firstSeenAt": now,
                               "lastSeenAt": now, "dailyLoss": daily, "resolvedAt": None},
                      "$inc": {"timesShown": 1}},
                     upsert=True,

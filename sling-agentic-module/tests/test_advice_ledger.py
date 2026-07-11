@@ -65,3 +65,44 @@ def test_get_history_returns_every_suggestion_ever():
     allh, coll = asyncio.run(go())
     assert len(allh) == 2                                          # resolved + open, nothing dropped
     assert coll.find.call_args_list[-1][0][0].get("resolvedAt") is None  # open-only filter applied
+
+
+def test_item_label_prefers_ingredient_name():
+    it = {'id': 'stock:6a3618029aeb6f102d024835',
+          'title': '⚠️ Tomato Ketchup khatam (-270 piece) — reorder karo',
+          'action': {'params': {'ingredient_name': 'Tomato Ketchup'}}}
+    assert al._item_label(it) == 'Tomato Ketchup'
+
+
+def test_item_label_falls_back_to_cleaned_title():
+    it = {'id': 'stock:abc', 'title': '⚠️ Oregano Flakes khatam (-79 piece) — reorder karo'}
+    assert al._item_label(it) == 'Oregano Flakes'
+
+
+def test_resolved_ack_uses_label_not_id():
+    ack = al._resolved_ack({'label': 'Tomato Ketchup', 'itemId': 'stock:6a3618029aeb6f102d024835'}, 1)
+    assert 'Tomato Ketchup' in ack
+    assert '6a3618029aeb6f102d024835' not in ack
+
+
+def test_resolved_ack_legacy_row_without_label_still_works():
+    # No label (legacy row) → falls back to the id tail (no crash).
+    ack = al._resolved_ack({'itemId': 'stock:xyz'}, 0)
+    assert 'theek ho gaya' in ack
+
+
+def test_record_stores_label_for_ack(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    coll = MagicMock()
+    cur = MagicMock(); cur.to_list = AsyncMock(return_value=[])
+    coll.find = MagicMock(return_value=cur)
+    coll.update_one = AsyncMock()
+    monkeypatch.setattr(al, '_coll', lambda: coll)
+    item = {'id': 'stock:i1', 'category': 'stock', 'impact_inr': 400,
+            'title': '⚠️ Onion khatam', 'action': {'params': {'ingredient_name': 'Onion'}}}
+    asyncio.run(al.review_and_record('r1', [item]))
+    # the upsert $set must carry the human label
+    _, kwargs = coll.update_one.call_args
+    set_doc = coll.update_one.call_args[0][1]['$set']
+    assert set_doc['label'] == 'Onion'
