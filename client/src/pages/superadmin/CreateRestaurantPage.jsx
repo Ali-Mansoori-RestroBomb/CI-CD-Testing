@@ -48,6 +48,7 @@ const INITIAL_FORM = {
   trialDays: '',
   tableLimitOverride: '',
   segment: '',
+  serviceModelMode: '',
   customLabel: '',
   customMonthlyPrice: '',
   planNotes: '',
@@ -141,6 +142,7 @@ export default function CreateRestaurantPage() {
       trialDays: form.trialDays !== '' ? Math.max(0, Number(form.trialDays) || 0) : undefined,
       tableLimitOverride: form.tableLimitOverride !== '' && Number(form.tableLimitOverride) > 0 ? Number(form.tableLimitOverride) : undefined,
       segment: form.segment || undefined,
+      serviceModelMode: form.serviceModelMode || undefined,
       featureOverrides: buildFeatureOverrides(),
       customLabel: form.planTier === 'custom' && form.customLabel?.trim() ? form.customLabel.trim() : undefined,
       customMonthlyPrice: form.planTier === 'custom' && form.customMonthlyPrice !== '' ? Number(form.customMonthlyPrice) : undefined,
@@ -248,6 +250,18 @@ export default function CreateRestaurantPage() {
             {SEGMENT_OPTIONS.map((opt) => (
               <option key={opt.value || 'none'} value={opt.value}>{opt.label}</option>
             ))}
+          </select>
+
+          <h2 className="font-medium text-gray-900">Service model</h2>
+          <select
+            value={form.serviceModelMode}
+            onChange={(e) => setForm((p) => ({ ...p, serviceModelMode: e.target.value }))}
+            className="w-full rounded border border-gray-300 px-3 py-2"
+          >
+            <option value="">Auto (from segment)</option>
+            <option value="table_service">Table service (seated)</option>
+            <option value="counter_token">Counter / token (self-order, sit anywhere)</option>
+            <option value="hybrid">Hybrid (both)</option>
           </select>
 
           <h2 className="font-medium text-gray-900">Plan template</h2>
