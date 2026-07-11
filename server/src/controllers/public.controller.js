@@ -2924,7 +2924,7 @@ export async function validateOffer(req, res, next) {
 export async function getKioskConfig(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk settings.serviceModel').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
 
     const kiosk = restaurant.settings?.kiosk;
@@ -2944,6 +2944,7 @@ export async function getKioskConfig(req, res, next) {
       autoResetSeconds: kiosk.autoResetSeconds ?? 15,
       brandColor: kiosk.brandColor ?? null, // hex — attract bg + kiosk accents
       backgroundImageUrl: kiosk.backgroundImageUrl ?? null, // attract-screen graphic
+      dineInLabel: restaurant.settings?.serviceModel?.dineInLabel ?? 'Dine-in',
       // AttractScreen shows this in place of the generic "Welcome" — nested
       // to match the `restaurant` shape KioskApp already passes through.
       restaurant: { name: restaurant.name },
