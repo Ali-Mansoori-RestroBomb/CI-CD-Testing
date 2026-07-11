@@ -30,7 +30,9 @@ function snapshotFromOrderItems(orderItems) {
     quantity: it.quantity,
     variantLabel: it.variantLabel,
     modifiers: (it.selectedModifiers || []).map((m) => m.label).filter(Boolean),
-    specialInstructions: it.specialInstructions,
+    // Per-item kitchen note is stored on OrderItem.instructions; keep the fallback for
+    // pre-built snapshots that already carry `specialInstructions` (reprint replays).
+    specialInstructions: it.instructions || it.specialInstructions,
     stationName: it.stationName,
   }));
 }
