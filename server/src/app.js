@@ -61,6 +61,8 @@ import brainExtensionRoutes from './routes/brainExtension.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
 import * as orderController from './controllers/order.controller.js';
 import { sanitizeBody } from './middleware/sanitize.js';
+import groupRoutes from './routes/group.routes.js';
+import { enforceViewOnly } from './middleware/viewOnly.middleware.js';
 import finderProxy from './routes/finder-proxy.js';
 import { getFinderLimitConfig, makeSseTracker } from './finder_limits.js';
 import { requireOrderQuota } from './middleware/planFeatures.js';
@@ -243,6 +245,7 @@ app.use((req, res, next) => {
   return express.json({ limit })(req, res, next);
 });
 app.use(sanitizeBody);
+app.use(enforceViewOnly);
 
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 
@@ -273,6 +276,7 @@ app.get('/api/v1/brain/health', async (req, res) => {
 
 app.use('/api/v1/internal', brainInternalRoutes);
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1', groupRoutes);
 app.use('/api/v1/restaurants', restaurantRoutes);
 app.use('/api/v1/restaurants', tableRoutes);
 app.use('/api/v1/restaurants', waitlistRoutes);
