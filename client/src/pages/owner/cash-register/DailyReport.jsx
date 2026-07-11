@@ -85,6 +85,7 @@ function reportHtml(r) {
             ${methodBlock('UPI', r.dining?.upi, bm.upi)}
             ${methodBlock('Card', r.dining?.card, bm.card)}
             ${methodBlock('Online', r.dining?.online, bm.online)}
+            ${r.dining?.unpaid > 0 ? methodBlock('Unpaid (open bills)', r.dining?.unpaid, bm.unpaid) : ''}
           </tbody>
         </table>
         <table>

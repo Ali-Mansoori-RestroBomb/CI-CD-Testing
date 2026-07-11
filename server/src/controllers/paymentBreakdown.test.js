@@ -23,11 +23,21 @@ describe('buildPaymentBreakdown', () => {
     assert.equal(bm.card.count, 0);
   });
 
-  test('null/other payment method buckets into online', () => {
+  test('missing payment method buckets into UNPAID, not online', () => {
     const bm = buildPaymentBreakdown(orders);
+    assert.equal(bm.unpaid.count, 1, 'the null-payment order is unpaid (still open / cooking)');
+    assert.equal(bm.unpaid.amount, 50);
+    assert.equal(bm.unpaid.items[0].name, 'Water');
+    assert.equal(bm.online.count, 0, 'online only counts explicit online payments');
+  });
+
+  test('explicit online payment counts as online, not unpaid', () => {
+    const bm = buildPaymentBreakdown([
+      { status: 'served', paymentMethod: 'online', total: 300, items: [{ name: 'Combo', quantity: 1, price: 300 }] },
+    ]);
     assert.equal(bm.online.count, 1);
-    assert.equal(bm.online.amount, 50);
-    assert.equal(bm.online.items[0].name, 'Water');
+    assert.equal(bm.online.amount, 300);
+    assert.equal(bm.unpaid.count, 0);
   });
 
   test('cancelled orders are excluded entirely', () => {

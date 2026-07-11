@@ -106,4 +106,21 @@ describe('getDailyReport', () => {
     assert.equal(res.body.expenses.total, 250, 'reports the past shift window, not the open shift');
     assert.equal(res.body.status, 'closed');
   });
+
+  it('classifies an unsettled order (no payment method) as unpaid, not online', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const ridStr = String(rid);
+    const user = { restaurantId: ridStr, id: String(new mongoose.Types.ObjectId()), name: 'R' };
+    await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'Y' });
+    await openShift({ params: { restaurantId: ridStr }, user, body: { openingFloat: 0 } }, mockRes(), (e) => { if (e) throw e; });
+    // Order still cooking / table open — no paymentMethod yet.
+    await Order.create({ restaurantId: rid, orderNumber: 'U1', orderType: 'dine_in', total: 400, status: 'preparing' });
+    // A genuinely online-paid order.
+    await Order.create({ restaurantId: rid, orderNumber: 'U2', orderType: 'dine_in', total: 200, paymentMethod: 'online', status: 'served' });
+
+    const res = mockRes();
+    await getDailyReport({ params: { restaurantId: ridStr }, user }, res, (e) => { if (e) throw e; });
+    assert.equal(res.body.dining.unpaid, 400, 'no-payment order is unpaid');
+    assert.equal(res.body.dining.online, 200, 'only an explicit online payment is online');
+  });
 });

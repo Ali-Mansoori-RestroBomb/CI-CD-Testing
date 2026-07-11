@@ -266,16 +266,20 @@ export async function openShift(req, res, next) {
  * Orders must be fetched with `items` + `discountAmount` selected.
  */
 export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
+  // A missing payment method = not yet settled (order still cooking / open table) → 'unpaid',
+  // NOT 'online'. Only an explicit 'online' method counts as an online sale.
   const bucket = (m) =>
     (m === 'cash' || m === 'manual') ? 'cash'
       : m === 'upi' ? 'upi'
         : m === 'card' ? 'card'
-          : 'online';
+          : m === 'online' ? 'online'
+            : 'unpaid';
   const bm = {
     cash: { count: 0, amount: 0, discount: 0, _items: new Map() },
     upi: { count: 0, amount: 0, discount: 0, _items: new Map() },
     card: { count: 0, amount: 0, discount: 0, _items: new Map() },
     online: { count: 0, amount: 0, discount: 0, _items: new Map() },
+    unpaid: { count: 0, amount: 0, discount: 0, _items: new Map() },
   };
   for (const o of orders) {
     if (o.status === 'cancelled') continue;
@@ -335,22 +339,26 @@ export async function getCurrentShift(req, res, next) {
         receivedAt: { $gte: from, $lte: to },
       }).select('totalAmount supplierId receivedAt').populate('supplierId', 'name').lean(),
     ]);
-    let cashSales = 0, upi = 0, card = 0, online = 0, revenue = 0, count = 0;
+    let cashSales = 0, upi = 0, card = 0, online = 0, unpaid = 0, revenue = 0, count = 0;
     const saleEntries = [];
     for (const o of orders) {
       if (o.status === 'cancelled') continue;
       const amt = o.total || 0;
       revenue += amt; count += 1;
       const isCashSale = o.paymentMethod === 'cash' || o.paymentMethod === 'manual';
+      // No payment method yet = order still cooking / table open → UNPAID, not online.
+      const isUnpaid = !o.paymentMethod;
       if (isCashSale) cashSales += amt;
       else if (o.paymentMethod === 'upi') upi += amt;
       else if (o.paymentMethod === 'card') card += amt;
-      else online += amt;
+      else if (o.paymentMethod === 'online') online += amt;
+      else unpaid += amt;
       saleEntries.push({
         id: String(o._id), kind: 'sale', channel: isCashSale ? 'cash' : 'online',
         title: o.tableNumber != null ? `Table ${o.tableNumber}` : (o.orderNumber || 'Sale'),
         label: o.orderNumber || 'Sale',
-        method: o.paymentMethod || 'online',
+        method: o.paymentMethod || 'unpaid',
+        unpaid: isUnpaid,
         amount: amt, at: o.createdAt,
       });
     }
@@ -409,7 +417,9 @@ export async function getCurrentShift(req, res, next) {
       openedAt: shift.openedAt, openedByName: shift.openedByName || '',
       openingFloat,
       cash: { sales: cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, expected },
-      digital: { upi, card, online, total: Math.round((upi + card + online) * 100) / 100 },
+      // `unpaid` = orders not yet settled (still cooking / open table) — money not collected,
+      // so it's excluded from the online total and the "in all" collected total below.
+      digital: { upi, card, online, unpaid, total: Math.round((upi + card + online) * 100) / 100 },
       inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
       entries: allEntries, creditPOs,
       orders: { count, revenue },
@@ -451,15 +461,17 @@ export async function getDailyReport(req, res, next) {
       .select('total paymentMethod source items discountAmount').lean();
     // Dining-only (exclude Swiggy/Zomato) per-method breakdown with top items sold.
     const byMethod = buildPaymentBreakdown(orders.filter((o) => o.source !== 'swiggy' && o.source !== 'zomato'));
-    const dining = { total: 0, cash: 0, upi: 0, card: 0, online: 0 };
+    const dining = { total: 0, cash: 0, upi: 0, card: 0, online: 0, unpaid: 0 };
     const online = { swiggy: 0, zomato: 0 };
     for (const o of orders) {
       const amt = o.total || 0;
       if (o.source === 'swiggy') { online.swiggy += amt; continue; }
       if (o.source === 'zomato') { online.zomato += amt; continue; }
       dining.total += amt;
+      // No payment method = not yet settled (still cooking / open table) → 'unpaid', not 'online'.
       const m = (o.paymentMethod === 'cash' || o.paymentMethod === 'manual') ? 'cash'
-        : o.paymentMethod === 'upi' ? 'upi' : o.paymentMethod === 'card' ? 'card' : 'online';
+        : o.paymentMethod === 'upi' ? 'upi' : o.paymentMethod === 'card' ? 'card'
+          : o.paymentMethod === 'online' ? 'online' : 'unpaid';
       dining[m] += amt;
     }
 
