@@ -17,7 +17,7 @@ describe('order summaries — bill-level count + cancelled exclusion', () => {
     Restaurant = (await import('../models/Restaurant.js')).default;
     Order = (await import('../models/Order.js')).default;
     await Order.init();
-    const { ordersSummary } = await import('./order.controller.js');
+    const { ordersSummary, listOrders } = await import('./order.controller.js');
     const { getTodaySummary } = await import('./todayReport.controller.js');
     app = express();
     app.use(express.json());
@@ -28,6 +28,7 @@ describe('order summaries — bill-level count + cancelled exclusion', () => {
     };
     app.get('/test/:restaurantId/summary', auth, ordersSummary);
     app.get('/test/:restaurantId/today', auth, getTodaySummary);
+    app.get('/test/:restaurantId/orders', auth, listOrders);
   });
 
   after(async () => {
@@ -94,5 +95,46 @@ describe('order summaries — bill-level count + cancelled exclusion', () => {
     assert.equal(res.body.totals.cancelledAmount, 230, '140 + 90 voided');
     assert.equal(res.body.byChannel.dine_in.orders, 2, 'dine-in channel counts bills, not rounds');
     assert.equal(res.body.byChannel.counter.orders, 1);
+  });
+
+  test('ordersSummary: countsByAction buckets every status for the action bar', async () => {
+    const { default: supertest } = await import('supertest');
+    const rid = restaurant._id;
+    const mk = (o) => Order.create({ restaurantId: rid, source: 'direct', orderType: 'counter', tableType: 'counter', ...o });
+    await mk({ status: 'pending_approval', total: 100, items: [] });
+    await mk({ status: 'preparing', total: 100, items: [] });
+    await mk({ status: 'received', total: 100, items: [] });
+    await mk({ status: 'ready', total: 100, items: [] });
+    await mk({ status: 'out_for_delivery', orderType: 'delivery', total: 100, items: [] });
+    await mk({ status: 'served', total: 100, payment: { status: 'paid' }, items: [] });   // settled → not to_settle
+    await mk({ status: 'served', total: 100, items: [] });                                  // unsettled → to_settle
+    await mk({ status: 'cancelled', total: 100, items: [] });
+    await mk({ status: 'rejected', total: 100, items: [] });
+
+    const res = await supertest(app).get(`/test/${rid}/summary`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const c = res.body.countsByAction;
+    assert.equal(c.needs_approval, 1);
+    assert.equal(c.in_kitchen, 2, 'received + preparing');
+    assert.equal(c.ready, 1);
+    assert.equal(c.out_for_delivery, 1);
+    assert.equal(c.to_settle, 1, 'served + not paid');
+    assert.equal(c.cancelled, 2, 'cancelled + rejected');
+  });
+
+  test('listOrders: discounted=true returns only orders with a discount', async () => {
+    const { default: supertest } = await import('supertest');
+    const rid = restaurant._id;
+    const mk = (o) => Order.create({ restaurantId: rid, source: 'direct', orderType: 'counter', tableType: 'counter', status: 'served', items: [], ...o });
+    await mk({ orderNumber: 'D1', total: 90, discountAmount: 10 });
+    await mk({ orderNumber: 'D2', total: 100, discountAmount: 0 });
+    await mk({ orderNumber: 'D3', total: 45, discountAmount: 55 });
+
+    const all = await supertest(app).get(`/test/${rid}/orders`);
+    assert.equal(all.body.total, 3, 'all orders without the filter');
+    const disc = await supertest(app).get(`/test/${rid}/orders?discounted=true`);
+    assert.equal(disc.body.total, 2, 'only D1 + D3 carried a discount');
+    const nums = disc.body.orders.map((o) => o.orderNumber).sort();
+    assert.deepEqual(nums, ['D1', 'D3']);
   });
 });

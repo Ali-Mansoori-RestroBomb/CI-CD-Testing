@@ -1796,7 +1796,7 @@ function buildCafeMakeNext(orders) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus } =
+    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus, discounted } =
       req.query;
     /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
     const scope = scopeFromQuery || orderType;
@@ -1828,6 +1828,8 @@ export async function listOrders(req, res, next) {
     }
     if (paymentStatus === 'unpaid') filter['payment.status'] = { $ne: 'paid' };
     else if (paymentStatus === 'paid') filter['payment.status'] = 'paid';
+    // Only bills that carried a discount / free-bill give-away.
+    if (discounted === 'true') filter.discountAmount = { $gt: 0 };
     // Bogus/internal punches are a separate section: shown only under the Internal tab, kept out
     // of the normal management tabs. The kitchen view (KDS) is exempt — internal punches still cook.
     if (scope === 'internal') {
@@ -1921,12 +1923,15 @@ export async function ordersSummary(req, res, next) {
     // Bogus/internal punches aren't sales — count them separately and keep them out of the totals.
     const internalMatch = { ...match, 'internal.isInternal': true };
     match['internal.isInternal'] = { $ne: true };
+    // Action-bar counts span EVERY status (incl. pending_approval / cancelled), so capture
+    // the match before the live-status filter narrows the sales figures below.
+    const actionMatch = { ...match };
     // Only live (non-cancelled/rejected) orders count toward the summary — mirrors the
     // dashboard today-summary so the two pages agree. Cancelled/voided orders are
     // excluded from both the count and the revenue.
     match.status = { $in: LIVE_STATUSES };
 
-    const [totals, byKind, topItem, internalCount] = await Promise.all([
+    const [totals, byKind, topItem, internalCount, actionAgg] = await Promise.all([
       // Count DISTINCT bills (dine-in rounds sharing a session collapse to one order),
       // then sum their revenue — so multi-round bills count once, not once per round.
       Order.aggregate([
@@ -1958,9 +1963,40 @@ export async function ordersSummary(req, res, next) {
         { $limit: 1 },
       ]),
       Order.countDocuments(internalMatch),
+      // Action buckets — raw-order counts of what needs attention, across all statuses.
+      Order.aggregate([
+        { $match: actionMatch },
+        {
+          $group: {
+            _id: null,
+            needs_approval: { $sum: { $cond: [{ $eq: ['$status', 'pending_approval'] }, 1, 0] } },
+            in_kitchen: { $sum: { $cond: [{ $in: ['$status', ['received', 'preparing']] }, 1, 0] } },
+            ready: { $sum: { $cond: [{ $eq: ['$status', 'ready'] }, 1, 0] } },
+            out_for_delivery: { $sum: { $cond: [{ $eq: ['$status', 'out_for_delivery'] }, 1, 0] } },
+            to_settle: {
+              $sum: {
+                $cond: [
+                  { $and: [{ $in: ['$status', ['served', 'delivered']] }, { $ne: ['$payment.status', 'paid'] }] },
+                  1, 0,
+                ],
+              },
+            },
+            cancelled: { $sum: { $cond: [{ $in: ['$status', ['cancelled', 'rejected']] }, 1, 0] } },
+          },
+        },
+      ]),
     ]);
 
     const t = totals[0] || { count: 0, revenue: 0 };
+    const a = actionAgg[0] || {};
+    const countsByAction = {
+      needs_approval: a.needs_approval || 0,
+      in_kitchen: a.in_kitchen || 0,
+      ready: a.ready || 0,
+      out_for_delivery: a.out_for_delivery || 0,
+      to_settle: a.to_settle || 0,
+      cancelled: a.cancelled || 0,
+    };
     const countsByTab = { all: t.count, dine_in: 0, delivery: 0, counter: 0, room: 0, internal: internalCount };
     const revenueByTab = { dine_in: 0, delivery: 0, counter: 0, room: 0 };
     for (const b of byKind) {
@@ -1975,6 +2011,7 @@ export async function ordersSummary(req, res, next) {
       avgOrderValue: t.count ? Math.round((t.revenue / t.count) * 100) / 100 : 0,
       countsByTab,
       revenueByTab,
+      countsByAction,
       topItem: topItem[0] ? { name: topItem[0]._id, quantity: topItem[0].qty } : null,
     });
   } catch (err) {

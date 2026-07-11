@@ -26,6 +26,9 @@ import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 import DynoSyncStatus from '../../components/aggregator/DynoSyncStatus.jsx';
 import SettleSheet from './spotmap/SettleSheet.jsx';
+import OrdersActionBar from '../../components/owner/OrdersActionBar.jsx';
+import OrdersFilterChips from '../../components/owner/OrdersFilterChips.jsx';
+import { ACTION_PRESETS, activePreset, presetLabel, PAYMENT_LABEL, SOURCE_LABEL } from './ordersFilters.js';
 
 const PAGE_SIZE = 25;
 
@@ -270,6 +273,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState(''); // '' | 'paid' | 'unpaid'
+  const [discountedOnly, setDiscountedOnly] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState(''); // '' | 'direct' | 'swiggy' | 'zomato'
   const [typeTab, setTypeTab] = useState('all');
   const [datePreset, setDatePreset] = useState('today');
   const [customStart, setCustomStart] = useState('');
@@ -305,6 +311,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       limit: PAGE_SIZE,
       skip: page * PAGE_SIZE,
       ...(statusFilter ? { status: statusFilter } : {}),
+      ...(paymentFilter ? { paymentStatus: paymentFilter } : {}),
+      ...(discountedOnly ? { discounted: 'true' } : {}),
+      ...(sourceFilter ? { source: sourceFilter } : {}),
       ...(isRoomOnlyPage ? { tableType: 'room' } : typeTab !== 'all' ? { scope: typeTab } : {}),
       ...(search ? { search } : {}),
       startDate, endDate,
@@ -317,7 +326,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       })
       .catch(() => setError('Failed to load orders'))
       .finally(() => setLoading(false));
-  }, [restaurantId, statusFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
+  }, [restaurantId, statusFilter, paymentFilter, discountedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
 
   // Whole-order cancel (shared hook — settled-password gate + inventory restore).
   const cancel = useCancelOrder({ restaurantId, onCancelled: () => fetchOrders() });
@@ -369,7 +378,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   }, [socket, restaurantId, fetchOrders, fetchSummary]);
 
   // Reset page when filters change
-  useEffect(() => { setPage(0); }, [statusFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
+  useEffect(() => { setPage(0); }, [statusFilter, paymentFilter, discountedOnly, sourceFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
 
   const updateStatus = (orderId, status) => {
     axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, { status })
@@ -511,6 +520,39 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   };
 
   const totalPages = Math.ceil(total / PAGE_SIZE);
+
+  // Action bar ↔ filters. A preset sets (status, payment); tapping the active one clears it.
+  const currentPreset = activePreset(statusFilter, paymentFilter);
+  const applyPreset = (key) => {
+    const p = ACTION_PRESETS.find((x) => x.key === key);
+    if (!p) return;
+    if (currentPreset === key) { setStatusFilter(''); setPaymentFilter(''); }
+    else { setStatusFilter(p.status); setPaymentFilter(p.payment); }
+  };
+
+  // Active-filter chips — one per non-default filter, each with its own clear().
+  const statusLabelFor = (v) => resolvedStatusOptions.find((o) => o.value === v)?.label || v;
+  const DATE_LABEL = { yesterday: 'Yesterday', week: 'This week', month: 'This month', custom: 'Custom range' };
+  const TYPE_LABEL = { dine_in: 'Dine-in', delivery: 'Delivery', counter: 'Counter', room: 'Room service', internal: 'Internal' };
+  const filterChips = [];
+  if (currentPreset) {
+    filterChips.push({ key: 'preset', label: presetLabel(currentPreset), clear: () => { setStatusFilter(''); setPaymentFilter(''); } });
+  } else {
+    if (statusFilter) filterChips.push({ key: 'status', label: statusLabelFor(statusFilter), clear: () => setStatusFilter('') });
+    if (paymentFilter) filterChips.push({ key: 'payment', label: PAYMENT_LABEL[paymentFilter], clear: () => setPaymentFilter('') });
+  }
+  if (discountedOnly) filterChips.push({ key: 'discounted', label: 'Discounted', clear: () => setDiscountedOnly(false) });
+  if (sourceFilter) filterChips.push({ key: 'source', label: SOURCE_LABEL[sourceFilter], clear: () => setSourceFilter('') });
+  if (!isRoomOnlyPage && typeTab !== 'all') filterChips.push({ key: 'type', label: TYPE_LABEL[typeTab] || typeTab, clear: () => setTypeTab('all') });
+  if (datePreset !== 'today') filterChips.push({ key: 'date', label: DATE_LABEL[datePreset] || datePreset, clear: () => setDatePreset('today') });
+  const clearAllFilters = () => {
+    setStatusFilter(''); setPaymentFilter(''); setDiscountedOnly(false); setSourceFilter('');
+    if (!isRoomOnlyPage) setTypeTab('all');
+    setDatePreset('today');
+  };
+  const showSource = !!restaurant?.integrations?.dyno?.enabled;
+  const selectCls = 'h-9 rounded-full bg-black/[0.04] px-3 pr-7 text-[13px] font-medium text-gray-500 focus:outline-none';
+  const selectArrow = { appearance: 'none', backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center' };
 
   return (
     <div className="min-h-screen px-8 py-8 lg:px-12 lg:py-10">
@@ -681,6 +723,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         </div>
       )}
 
+      {/* Needs-you-now action bar — tap to filter by what needs doing */}
+      <div className="mt-5">
+        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Needs you now</p>
+        <OrdersActionBar counts={summary?.countsByAction} active={currentPreset} onSelect={applyPreset} />
+      </div>
+
       {/* Tabs */}
       {!isRoomOnlyPage && (
         <div className="mt-4 flex flex-wrap gap-2">
@@ -731,7 +779,40 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
             <option key={opt.value || 'all'} value={opt.value}>{opt.label}</option>
           ))}
         </select>
+
+        {/* Payment */}
+        <select value={paymentFilter} onChange={(e) => setPaymentFilter(e.target.value)} className={selectCls} style={selectArrow} aria-label="Payment">
+          <option value="">Any payment</option>
+          <option value="paid">Paid</option>
+          <option value="unpaid">Unpaid</option>
+        </select>
+
+        {/* Source (only when the aggregator is connected) */}
+        {showSource && (
+          <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} className={selectCls} style={selectArrow} aria-label="Source">
+            <option value="">Any source</option>
+            <option value="direct">Direct</option>
+            <option value="swiggy">Swiggy</option>
+            <option value="zomato">Zomato</option>
+          </select>
+        )}
+
+        {/* Discounted toggle */}
+        <button
+          type="button"
+          aria-pressed={discountedOnly}
+          onClick={() => setDiscountedOnly((v) => !v)}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition ${discountedOnly ? 'bg-gray-900 text-white' : 'bg-black/[0.04] text-gray-500 hover:bg-black/[0.06]'}`}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M15 3l-6 6m0-6 6 6" />
+          </svg>
+          Discounted
+        </button>
       </div>
+
+      {/* Active filters */}
+      <OrdersFilterChips chips={filterChips} onClearAll={clearAllFilters} />
 
       {/* Content */}
       <div className="mt-6">
@@ -740,7 +821,15 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
             {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
           </div>
         ) : orders.length === 0 ? (
-          <EmptyState icon={<IconOrders />} title="No orders yet" description="New orders will appear here when customers place them." />
+          filterChips.length > 0 || search ? (
+            <EmptyState
+              icon={<IconOrders />}
+              title="No orders match these filters"
+              description="Try clearing a filter or widening the date range to see more."
+            />
+          ) : (
+            <EmptyState icon={<IconOrders />} title="No orders yet" description="New orders will appear here when customers place them." />
+          )
         ) : viewMode === 'table' ? (
           /* TABLE VIEW */
           <div className="overflow-x-auto rounded-2xl bg-white shadow-sm">
