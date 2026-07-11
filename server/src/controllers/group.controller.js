@@ -3,6 +3,8 @@ import Restaurant from '../models/Restaurant.js';
 import { signToken } from '../services/auth.service.js';
 import { createLoginSession } from '../services/sessionCreate.js';
 import { setAuthCookie, AUTH_COOKIE } from '../services/cookieAuth.js';
+import { computeTodaySummary } from '../utils/todaySummary.js';
+import { dateRangeInTZ } from '../utils/dateRange.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -41,7 +43,7 @@ export async function enterBranch(req, res, next) {
     const link = group.branches.find((b) => String(b.restaurantId) === rid);
     if (!link) return res.status(403).json({ error: 'Not a branch of your group.' });
     const resto = await Restaurant.findById(rid).select('name isActive').lean();
-    if (!resto) return res.status(404).json({ error: 'Branch not found' });
+    if (!resto || resto.isActive === false) return res.status(404).json({ error: 'Branch not found' });
 
     const token = signToken({
       id: group._id.toString(),
@@ -58,4 +60,59 @@ export async function enterBranch(req, res, next) {
   } catch (err) { next(err); }
 }
 
-export async function getGroupSummary(req, res) { res.json({ branches: [], totals: {} }); }
+export async function getGroupSummary(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const ids = group.branches.map((b) => b.restaurantId);
+    const restos = await Restaurant.find({ _id: { $in: ids } })
+      .select('name city isActive settings.timezone').lean();
+    const byId = Object.fromEntries(restos.map((r) => [String(r._id), r]));
+    const dateStr = (req.query.date && String(req.query.date).trim()) || null;
+
+    const rows = await Promise.all(group.branches.map(async (link) => {
+      const r = byId[String(link.restaurantId)];
+      const base = { restaurantId: String(link.restaurantId), name: r?.name || 'Unknown', city: r?.city || null, access: link.access };
+      if (!r) return { ...base, sales: 0, orders: 0, trendPct: null, live: false, _top: [], _pl: { received: 0, preparing: 0, ready: 0 } };
+      try {
+        const tz = r.settings?.timezone || 'Asia/Kolkata';
+        const ymd = dateStr || new Date().toLocaleDateString('en-CA', { timeZone: tz });
+        const { start, end } = dateRangeInTZ(ymd, tz);
+        const prevYmd = new Date(new Date(`${ymd}T00:00:00`).getTime() - 86400e3).toLocaleDateString('en-CA');
+        const prev = dateRangeInTZ(prevYmd, tz);
+        const [today, yest] = await Promise.all([
+          computeTodaySummary(r._id, { start, end }),
+          computeTodaySummary(r._id, { start: prev.start, end: prev.end }),
+        ]);
+        const ySales = yest.totals.revenue || 0;
+        const trendPct = ySales > 0 ? Math.round(((today.totals.revenue - ySales) / ySales) * 100) : null;
+        return { ...base, sales: today.totals.revenue, orders: today.totals.orders, trendPct, live: true, _top: today.topItems, _pl: today.pipeline };
+      } catch {
+        return { ...base, sales: 0, orders: 0, trendPct: null, live: false, _top: [], _pl: { received: 0, preparing: 0, ready: 0 } };
+      }
+    }));
+
+    const sales = rows.reduce((s, b) => s + (b.sales || 0), 0);
+    const orders = rows.reduce((s, b) => s + (b.orders || 0), 0);
+    const pipeline = rows.reduce((acc, b) => {
+      acc.received += b._pl?.received || 0;
+      acc.preparing += b._pl?.preparing || 0;
+      acc.ready += b._pl?.ready || 0;
+      return acc;
+    }, { received: 0, preparing: 0, ready: 0 });
+    const topMap = new Map();
+    for (const b of rows) for (const it of b._top || []) {
+      const cur = topMap.get(it.name) || { name: it.name, qty: 0, sales: 0 };
+      cur.qty += it.qty || 0; cur.sales += it.revenue || 0; topMap.set(it.name, cur);
+    }
+    const topItems = [...topMap.values()].sort((a, b) => b.qty - a.qty).slice(0, 5);
+    const branches = rows.map(({ _top, _pl, ...b }) => b);
+
+    res.json({
+      date: dateStr || new Date().toLocaleDateString('en-CA'),
+      totals: { sales, orders, avgOrderValue: orders ? Math.round((sales / orders) * 100) / 100 : 0, branchCount: rows.length },
+      pipeline,
+      branches, topItems,
+    });
+  } catch (err) { next(err); }
+}
