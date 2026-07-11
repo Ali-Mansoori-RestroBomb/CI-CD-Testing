@@ -164,18 +164,31 @@ export default function AdvisorCard({ restaurantId }) {
     setRowState((prev) => { const next = { ...prev }; delete next[id]; return next; });
   }, []);
 
+  // After an action (restock/confirm) the advisor is stale — force a fresh recompute so the
+  // 24h cache is overwritten and a page reload doesn't re-show the item we just fixed.
+  const refetchFresh = useCallback(() => {
+    fetchAdvisor(restaurantId, { refresh: true })
+      .then((data) => {
+        setItems(Array.isArray(data?.items) ? data.items : []);
+        setAcknowledgments(Array.isArray(data?.acknowledgments) ? data.acknowledgments : []);
+        setAwareness(data?.awareness || null);
+      })
+      .catch(() => { /* keep the optimistic state on failure */ });
+  }, [restaurantId]);
+
   const handleAction = useCallback(async (item) => {
     setRowState((prev) => ({ ...prev, [item.id]: { status: 'pending' } }));
     try {
       await confirmAdvisorAction(restaurantId, item.action);
       clearRow(item.id);
+      refetchFresh();
       showToast({ type: 'success', message: `Done — ${item.action.label}` });
     } catch (err) {
       const message = err?.response?.data?.error || 'Could not complete this action';
       setRowState((prev) => ({ ...prev, [item.id]: { status: 'error', message } }));
       showToast({ type: 'error', message });
     }
-  }, [restaurantId, showToast, clearRow]);
+  }, [restaurantId, showToast, clearRow, refetchFresh]);
 
   // Stock nudges → real quick-purchase (adds stock via stockMutator + records cost).
   const handleRestock = useCallback(async (item, { quantity, total }) => {
@@ -195,13 +208,14 @@ export default function AdvisorCard({ restaurantId }) {
       });
       setFormId(null);
       clearRow(item.id);
+      refetchFresh();
       showToast({ type: 'success', message: `Added ${quantity} ${p.unit || ''} ${p.ingredient_name || ''}`.trim() });
     } catch (err) {
       const message = err?.response?.data?.error || 'Could not add stock';
       setRowState((prev) => ({ ...prev, [item.id]: { status: 'error', message } }));
       showToast({ type: 'error', message });
     }
-  }, [restaurantId, showToast, clearRow]);
+  }, [restaurantId, showToast, clearRow, refetchFresh]);
 
   // Stock reorder → open the qty/price form; every other action stays one-tap.
   const openAction = useCallback((item) => {

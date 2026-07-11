@@ -209,7 +209,7 @@ export const brain = {
   confirmAction: (data) => post('/brain/ask/confirm', data),
   pulse: (restaurantId, dateStr) =>
     get(dateStr ? `/brain/pulse/${restaurantId}?date=${encodeURIComponent(dateStr)}` : `/brain/pulse/${restaurantId}`),
-  advisor: (restaurantId) => get(`/brain/advisor/${restaurantId}`),
+  advisor: (restaurantId, refresh = false) => get(`/brain/advisor/${restaurantId}${refresh ? '?refresh=true' : ''}`),
   /** Daily pulse generation (cron). pulse_date YYYY-MM-DD IST report day. */
   generatePulse: (body) => post('/brain/pulse/generate', body, BRAIN_PULSE_GENERATE_TIMEOUT_MS),
   /** Nightly operating-profile generation (cron). body: { restaurant_id }. */

@@ -72,7 +72,8 @@ describe('AdvisorCard', () => {
 
   it('confirms an action and optimistically removes the item', async () => {
     const user = userEvent.setup();
-    fetchAdvisor.mockResolvedValue({ items: [ITEM] });
+    // Initial load has the item; the post-action refresh recompute no longer does.
+    fetchAdvisor.mockResolvedValueOnce({ items: [ITEM] }).mockResolvedValue({ items: [] });
     confirmAdvisorAction.mockResolvedValue({ ok: true });
     render(<AdvisorCard restaurantId="r1" />);
 
@@ -115,7 +116,8 @@ describe('AdvisorCard', () => {
         params: { ingredient_id: 'i1', quantity: 11620, unit: 'gms', ingredient_name: 'Onion' },
       },
     };
-    fetchAdvisor.mockResolvedValue({ items: [STOCK_ITEM] });
+    // Initial load has the low-stock item; the refresh after restock does not.
+    fetchAdvisor.mockResolvedValueOnce({ items: [STOCK_ITEM] }).mockResolvedValue({ items: [] });
     render(<AdvisorCard restaurantId="r1" />);
 
     // Tapping the nudge opens the form (does NOT one-tap) with the qty prefilled.

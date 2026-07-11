@@ -8,8 +8,10 @@ export function getExpectedStock(restaurantId, ingredientIds) {
   return axios.get(`/restaurants/${restaurantId}/brain/expected-stock`, { params });
 }
 
-export const fetchAdvisor = (restaurantId) =>
-  axios.get(`/restaurants/${restaurantId}/brain/advisor`).then((r) => r.data);
+export const fetchAdvisor = (restaurantId, { refresh } = {}) =>
+  axios
+    .get(`/restaurants/${restaurantId}/brain/advisor`, refresh ? { params: { refresh: 'true' } } : undefined)
+    .then((r) => r.data);
 
 export const confirmAdvisorAction = (restaurantId, action) =>
   axios.post(`/restaurants/${restaurantId}/brain/ask/confirm`, {

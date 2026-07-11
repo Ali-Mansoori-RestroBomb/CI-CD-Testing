@@ -510,7 +510,8 @@ export async function inventoryAction(req, res, next) {
 export async function getAdvisor(req, res, next) {
   try {
     const restaurantId = assertOwnerOrManagerAccess(req);
-    const data = await _brain.advisor(restaurantId);
+    const refresh = req.query.refresh === 'true';
+    const data = await _brain.advisor(restaurantId, refresh);
     if (!data) {
       return res.status(502).json({ error: 'Advisor temporarily unavailable' });
     }
