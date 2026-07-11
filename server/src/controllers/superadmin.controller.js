@@ -7,6 +7,7 @@ import { hashPassword, generateSecurePassword } from '../services/auth.service.j
 import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/email.service.js';
 import { PLAN_FEATURES, applySegmentTemplate, isPlanTemplateAllowedForSegment } from '../config/plans.js';
 import { generateDynoToken } from '../utils/dynoToken.js';
+import { deriveServiceModel, SERVICE_MODEL_MODES } from '../utils/serviceModel.js';
 
 const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
 const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom'];
@@ -210,6 +211,9 @@ export async function updateRestaurant(req, res, next) {
     const update = {};
     if (bodySegment !== undefined) {
       update.segment = bodySegment && SEGMENT_ENUM.includes(bodySegment) ? bodySegment : null;
+    }
+    if (req.body.serviceModelMode !== undefined && SERVICE_MODEL_MODES.includes(req.body.serviceModelMode)) {
+      update['settings.serviceModel.mode'] = req.body.serviceModelMode;
     }
     if (planTier !== undefined && VALID_TIERS.includes(planTier)) {
       update['plan.tier'] = planTier;
@@ -471,13 +475,20 @@ export async function createRestaurant(req, res, next) {
       plan.customLabel = String(restCustomLabel).trim().slice(0, 120);
     }
     const segment = segmentForPlan;
-    const settings = segment === 'cloud_kitchen' ? { deliveryEnabled: true } : undefined;
+    const smOverride = SERVICE_MODEL_MODES.includes(rest.serviceModelMode) ? rest.serviceModelMode : null;
+    const serviceModel = smOverride
+      ? { ...deriveServiceModel(segment), mode: smOverride }
+      : deriveServiceModel(segment);
+    const settings = {
+      ...(segment === 'cloud_kitchen' ? { deliveryEnabled: true } : {}),
+      serviceModel,
+    };
     const restaurant = await Restaurant.create({
       name: restaurantName,
       slug,
       owner: { name: ownerName, email, phone, passwordHash },
       city: city || undefined,
-      ...(settings && { settings }),
+      settings,
       address: address || undefined,
       addressLine2: addressLine2 != null ? String(addressLine2).slice(0, 200) : undefined,
       state: state != null ? String(state).slice(0, 100) : undefined,
