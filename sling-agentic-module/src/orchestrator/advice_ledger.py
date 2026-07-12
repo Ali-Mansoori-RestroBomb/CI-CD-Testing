@@ -13,6 +13,8 @@ import structlog
 log = structlog.get_logger()
 
 ESCALATE_AFTER_DAYS = 2
+MAX_ACKNOWLEDGMENTS = 3
+_OID_RE = re.compile(r"^[0-9a-f]{24}$")
 _indexed = False
 
 
@@ -20,6 +22,31 @@ def _coll():
     from src.config.database import get_mongo_client
     client = get_mongo_client()
     return None if client is None else client.get_default_database()["advice_ledger"]
+
+
+def _ing_coll():
+    from src.config.database import get_mongo_client
+    client = get_mongo_client()
+    return None if client is None else client.get_default_database()["ingredients"]
+
+
+async def _lookup_ingredient_names(oids: list[str]) -> dict[str, str]:
+    """Batch-resolve ingredient ObjectId strings → names (for legacy ledger rows
+    saved before labels existed). Best-effort: failures return {}."""
+    if not oids:
+        return {}
+    coll = _ing_coll()
+    if coll is None:
+        return {}
+    try:
+        from bson import ObjectId
+        docs = await coll.find(
+            {"_id": {"$in": [ObjectId(o) for o in oids]}}, {"name": 1}
+        ).to_list(length=len(oids))
+        return {str(d["_id"]): str(d.get("name") or "").strip() for d in docs if d.get("name")}
+    except Exception as e:
+        log.warning("advice_ledger_name_lookup_failed", error=str(e)[:120])
+        return {}
 
 
 def _daily_loss(item: dict) -> float:
@@ -46,9 +73,7 @@ def _item_label(item: dict) -> str:
     return title or str(item.get("id", "")).split(":", 1)[-1]
 
 
-def _resolved_ack(doc: dict, days: int) -> str:
-    # Prefer the stored human label; fall back to the id-tail only for legacy rows.
-    name = doc.get("label") or str(doc.get("itemId", "")).split(":", 1)[-1]
+def _ack_text(name: str, days: int) -> str:
     if days >= 1:
         return f"✅ {name} theek ho gaya ({days} din baad) — badhiya! Aur ₹ bachega ab."
     return f"✅ {name} theek ho gaya — badhiya!"
@@ -68,8 +93,8 @@ async def review_and_record(restaurant_id: str, items: list[dict], now: datetime
         return {"acknowledgments": []}
     by_id = {d.get("itemId"): d for d in open_docs}
 
-    acknowledgments: list[str] = []
     # Resolved: open entries that are no longer in the current brief.
+    resolved: list[tuple[dict, int]] = []
     for d in open_docs:
         if d.get("itemId") not in current_ids:
             first = d.get("firstSeenAt") or now
@@ -80,7 +105,37 @@ async def review_and_record(restaurant_id: str, items: list[dict], now: datetime
                 await coll.update_one({"_id": d["_id"]}, {"$set": {"resolvedAt": now}})
             except Exception:
                 pass
-            acknowledgments.append(_resolved_ack(d, days))
+            resolved.append((d, days))
+
+    # Legacy rows saved before labels existed carry only an id — resolve
+    # ingredient ObjectIds to names in one batch so the owner never sees a raw id.
+    unlabeled_oids = []
+    for d, _days in resolved:
+        if not d.get("label"):
+            tail = str(d.get("itemId", "")).split(":", 1)[-1]
+            if _OID_RE.match(tail):
+                unlabeled_oids.append(tail)
+    names_by_oid = await _lookup_ingredient_names(unlabeled_oids)
+
+    # One ack per subject (stock:<id> and depletion:<id> both track the same
+    # ingredient), keeping the longest-standing row's day count; drop anything
+    # that would render as a raw id; cap so acks can't bury the actual brief.
+    best_by_key: dict[str, tuple[str, int]] = {}  # lowercase name → (display name, days)
+    for d, days in resolved:
+        name = d.get("label")
+        if not name:
+            tail = str(d.get("itemId", "")).split(":", 1)[-1]
+            name = names_by_oid.get(tail)
+        if not name:
+            log.info("advice_ledger_ack_dropped_no_label", item_id=str(d.get("itemId", ""))[:60])
+            continue
+        name = name.strip()
+        key = name.lower()
+        if key not in best_by_key or days > best_by_key[key][1]:
+            best_by_key[key] = (name, days)
+
+    ranked = sorted(best_by_key.values(), key=lambda kv: kv[1], reverse=True)
+    acknowledgments = [_ack_text(name, days) for name, days in ranked[:MAX_ACKNOWLEDGMENTS]]
 
     # Current: escalate persisted, upsert history.
     for it in items:

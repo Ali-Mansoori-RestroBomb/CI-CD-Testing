@@ -32,7 +32,7 @@ def test_persisted_item_escalates_with_accrued_loss():
 
 def test_resolved_item_yields_acknowledgment():
     now = datetime(2026, 7, 7, tzinfo=timezone.utc)
-    open_docs = [{"_id": "d1", "itemId": "stock:i1", "category": "stock",
+    open_docs = [{"_id": "d1", "itemId": "stock:i1", "category": "stock", "label": "Avocado",
                   "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
     items = [{"id": "payments:unpaid", "category": "payments", "impact_inr": 500, "urgency": 0.7, "title": "unpaid"}]
     async def go():
@@ -80,15 +80,93 @@ def test_item_label_falls_back_to_cleaned_title():
 
 
 def test_resolved_ack_uses_label_not_id():
-    ack = al._resolved_ack({'label': 'Tomato Ketchup', 'itemId': 'stock:6a3618029aeb6f102d024835'}, 1)
-    assert 'Tomato Ketchup' in ack
-    assert '6a3618029aeb6f102d024835' not in ack
+    # Labeled row → ack carries the label (full flow, not just the formatter).
+    now = datetime(2026, 7, 7, tzinfo=timezone.utc)
+    open_docs = [{"_id": "d1", "itemId": "stock:6a3618029aeb6f102d024835", "category": "stock",
+                  "label": "Tomato Ketchup", "firstSeenAt": now - timedelta(days=1),
+                  "dailyLoss": 400, "resolvedAt": None}]
+    async def go():
+        with patch.object(al, "_coll", return_value=_fake_coll(open_docs)):
+            return await al.review_and_record("r1", [], now=now)
+    out = asyncio.run(go())
+    assert len(out["acknowledgments"]) == 1
+    assert 'Tomato Ketchup' in out["acknowledgments"][0]
+    assert '6a3618029aeb6f102d024835' not in out["acknowledgments"][0]
 
 
-def test_resolved_ack_legacy_row_without_label_still_works():
-    # No label (legacy row) → falls back to the id tail (no crash).
-    ack = al._resolved_ack({'itemId': 'stock:xyz'}, 0)
-    assert 'theek ho gaya' in ack
+def _fake_ing_coll(named_docs):
+    """named_docs: list of {'_id': ..., 'name': ...} the ingredients lookup returns."""
+    coll = MagicMock()
+    cur = MagicMock(); cur.to_list = AsyncMock(return_value=named_docs)
+    coll.find = MagicMock(return_value=cur)
+    return coll
+
+
+def test_legacy_row_without_label_resolves_ingredient_name():
+    # Legacy ledger row (pre-label) whose id tail is an ingredient ObjectId —
+    # the ack must show the ingredient's NAME, looked up at ack time.
+    now = datetime(2026, 7, 7, tzinfo=timezone.utc)
+    oid = "6a34779c7461c4c3d8ece946"
+    open_docs = [{"_id": "d1", "itemId": f"stock:{oid}", "category": "stock",
+                  "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
+    async def go():
+        with patch.object(al, "_coll", return_value=_fake_coll(open_docs)), \
+             patch.object(al, "_ing_coll", return_value=_fake_ing_coll([{"_id": oid, "name": "Maida"}])):
+            return await al.review_and_record("r1", [], now=now)
+    out = asyncio.run(go())
+    assert len(out["acknowledgments"]) == 1
+    assert "Maida" in out["acknowledgments"][0]
+    assert oid not in out["acknowledgments"][0]
+
+
+def test_legacy_row_unresolvable_is_dropped_not_shown_raw():
+    # If no label and the id can't be resolved to a name, DROP the ack —
+    # never render a raw ObjectId to the owner.
+    now = datetime(2026, 7, 7, tzinfo=timezone.utc)
+    open_docs = [{"_id": "d1", "itemId": "stock:6a34779c7461c4c3d8ece946", "category": "stock",
+                  "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
+    async def go():
+        with patch.object(al, "_coll", return_value=_fake_coll(open_docs)), \
+             patch.object(al, "_ing_coll", return_value=_fake_ing_coll([])):
+            return await al.review_and_record("r1", [], now=now)
+    out = asyncio.run(go())
+    assert out["acknowledgments"] == []
+
+
+def test_same_ingredient_under_two_prefixes_acks_once():
+    # stock:<id> and depletion:<id> both resolving → one ack, not two.
+    now = datetime(2026, 7, 7, tzinfo=timezone.utc)
+    open_docs = [
+        {"_id": "d1", "itemId": "stock:i9", "category": "stock", "label": "Maida",
+         "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None},
+        {"_id": "d2", "itemId": "depletion:i9", "category": "stock", "label": "Maida",
+         "firstSeenAt": now - timedelta(days=1), "dailyLoss": 0, "resolvedAt": None},
+    ]
+    async def go():
+        with patch.object(al, "_coll", return_value=_fake_coll(open_docs)):
+            return await al.review_and_record("r1", [], now=now)
+    out = asyncio.run(go())
+    assert len(out["acknowledgments"]) == 1
+    assert "Maida" in out["acknowledgments"][0]
+    assert "2 din" in out["acknowledgments"][0]  # keeps the longer-standing row's days
+
+
+def test_acknowledgments_capped_at_three():
+    now = datetime(2026, 7, 7, tzinfo=timezone.utc)
+    open_docs = [
+        {"_id": f"d{i}", "itemId": f"stock:i{i}", "category": "stock", "label": f"Ing{i}",
+         "firstSeenAt": now - timedelta(days=i + 1), "dailyLoss": 100, "resolvedAt": None}
+        for i in range(6)
+    ]
+    async def go():
+        coll = _fake_coll(open_docs)
+        with patch.object(al, "_coll", return_value=coll):
+            res = await al.review_and_record("r1", [], now=now)
+            return res, coll
+    out, coll = asyncio.run(go())
+    assert len(out["acknowledgments"]) == 3
+    # ...but ALL six rows still get resolvedAt stamped in the ledger.
+    assert coll.update_one.await_count == 6
 
 
 def test_record_stores_label_for_ack(monkeypatch):
