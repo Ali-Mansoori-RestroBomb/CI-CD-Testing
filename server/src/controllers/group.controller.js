@@ -6,6 +6,7 @@ import { createLoginSession } from '../services/sessionCreate.js';
 import { setAuthCookie, AUTH_COOKIE } from '../services/cookieAuth.js';
 import { computeTodaySummary } from '../utils/todaySummary.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
+import { resolveBranchWindow } from '../utils/branchWindow.js';
 import { forEachBranch } from '../services/groupFanout.js';
 import { computeExpenseSummary } from '../utils/expenseSummary.js';
 import Offer from '../models/Offer.js';
@@ -154,16 +155,6 @@ export async function getGroupSummary(req, res, next) {
       branches, topItems,
     });
   } catch (err) { next(err); }
-}
-
-function resolveBranchWindow(r, from, to) {
-  const tz = r.settings?.timezone || 'Asia/Kolkata';
-  const todayYmd = new Date().toLocaleDateString('en-CA', { timeZone: tz });
-  const f = from || todayYmd;
-  const t = to || todayYmd;
-  const start = dateRangeInTZ(f, tz).start;
-  const end = dateRangeInTZ(t, tz).end;
-  return { start, end };
 }
 
 export async function buildLeaderboardReport(group, { metric: rawMetric, from, to } = {}) {
