@@ -15,6 +15,7 @@ import Alert from '../../components/ui/Alert.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import { IconTable } from '../../components/icons/index.jsx';
 import BillManagementModal from '../../components/owner/BillManagementModal.jsx';
+import SelfOrderQrCard from '../../components/owner/SelfOrderQrCard.jsx';
 import { dispatchPrint } from '../../services/printDispatcher.js';
 
 const BILL_REQUESTS_POLL_MS = 20000;
@@ -30,6 +31,7 @@ export default function TablesPage() {
   const isQsr = restaurant?.segment === 'qsr';
   const labels = getLabels(restaurant?.segment);
   const showMergedTables = !isCashier && !isQsr && restaurant && hasPlanFeature(restaurant, 'waitlist');
+  const showSelfOrderQr = ['counter_token', 'hybrid'].includes(restaurant?.settings?.serviceModel?.mode);
   const [tables, setTables] = useState([]);
   const [mergedTables, setMergedTables] = useState([]);
   const [mergedTablesLoading, setMergedTablesLoading] = useState(false);
@@ -643,6 +645,12 @@ export default function TablesPage() {
           </>
         }
       />
+
+      {showSelfOrderQr && (
+        <div className="mb-6">
+          <SelfOrderQrCard />
+        </div>
+      )}
 
       {error && (
         <Alert variant="error" onDismiss={() => setError('')} className="mb-4">
