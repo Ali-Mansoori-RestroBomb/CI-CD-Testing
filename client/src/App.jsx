@@ -88,6 +88,7 @@ const DynoHealthPage = lazy(() => import('./pages/superadmin/DynoHealthPage.jsx'
 const SystemHealthPage = lazy(() => import('./pages/superadmin/SystemHealthPage.jsx'));
 const FinderInsightsPage = lazy(() => import('./pages/superadmin/FinderInsightsPage.jsx'));
 const WhatsappAdminPage = lazy(() => import('./pages/superadmin/WhatsappAdminPage.jsx'));
+const GroupsPage = lazy(() => import('./pages/superadmin/GroupsPage.jsx'));
 const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
 const GroupHome = lazy(() => import('./pages/group/GroupHome.jsx'));
 
@@ -216,6 +217,7 @@ function App() {
           <Route path="aggregator/health" element={<DynoHealthPage />} />
           <Route path="finder-insights" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><FinderInsightsPage /></Suspense>} />
           <Route path="whatsapp" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><WhatsappAdminPage /></Suspense>} />
+          <Route path="groups" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupsPage /></Suspense>} />
         </Route>
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>

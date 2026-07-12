@@ -8,6 +8,7 @@ export default function SuperadminLayout() {
   const links = [
     { to: '/superadmin', label: 'Dashboard' },
     { to: '/superadmin/restaurants', label: 'Restaurants' },
+    { to: '/superadmin/groups', label: 'Chains' },
     { to: '/superadmin/support', label: 'Support' },
     { to: '/superadmin/alerts', label: 'Alerts' },
     { to: '/superadmin/payments', label: 'Payments' },
