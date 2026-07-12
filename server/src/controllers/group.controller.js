@@ -163,6 +163,32 @@ function resolveBranchWindow(r, from, to) {
   return { start, end };
 }
 
+export async function getGroupLeaderboard(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const metric = ['sales', 'orders', 'aov', 'growth'].includes(req.query.metric) ? req.query.metric : 'sales';
+    const from = req.query.from ? String(req.query.from).trim() : null;
+    const to = req.query.to ? String(req.query.to).trim() : null;
+    const rows = await forEachBranch(group, async (r) => {
+      const { start, end } = resolveBranchWindow(r, from, to);
+      const cur = await computeTodaySummary(r._id, { start, end });
+      let growthPct = null;
+      if (metric === 'growth') {
+        const span = end - start;
+        const prev = await computeTodaySummary(r._id, { start: new Date(start.getTime() - span), end: new Date(start.getTime()) });
+        const p = prev.totals.revenue || 0;
+        growthPct = p > 0 ? Math.round(((cur.totals.revenue - p) / p) * 10000) / 100 : null;
+      }
+      return { sales: cur.totals.revenue, orders: cur.totals.orders, aov: cur.totals.aov, growthPct };
+    });
+    const branches = rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, access: row.access, live: !row.error && !!row.value, sales: row.value?.sales || 0, orders: row.value?.orders || 0, aov: row.value?.aov || 0, growthPct: row.value?.growthPct ?? null }));
+    const key = metric === 'growth' ? 'growthPct' : metric;
+    branches.sort((a, b) => ((b[key] ?? -Infinity) - (a[key] ?? -Infinity)) || (b.sales - a.sales));
+    res.json({ range: { from, to }, metric, branches, best: branches[0]?.restaurantId || null, worst: branches[branches.length - 1]?.restaurantId || null });
+  } catch (err) { next(err); }
+}
+
 export async function getGroupSalesReport(req, res, next) {
   try {
     const group = await loadGroup(req);
