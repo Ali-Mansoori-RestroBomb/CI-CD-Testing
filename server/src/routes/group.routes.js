@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, requireGroupContext } from '../middleware/auth.middleware.js';
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
+import { getGroupPnl } from '../controllers/groupFinance.controller.js';
 
 const router = Router();
 
@@ -19,5 +20,6 @@ router.get('/group/offers', authenticate, requireGroupContext, getGroupOffers);
 router.post('/group/offers', authenticate, requireGroupContext, createGroupOffers);
 router.patch('/group/offers/toggle', authenticate, requireGroupContext, toggleGroupOffers);
 router.post('/group/resume', authenticate, resumeGroup);
+router.get('/group/finance/pnl', authenticate, requireGroupContext, getGroupPnl);
 
 export default router;
