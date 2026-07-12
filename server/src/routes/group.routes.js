@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticate, requireGroupContext } from '../middleware/auth.middleware.js';
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
-import { getGroupPnl, getGroupGst, getGroupCash } from '../controllers/groupFinance.controller.js';
+import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
 
 const router = Router();
 
@@ -23,5 +23,7 @@ router.post('/group/resume', authenticate, resumeGroup);
 router.get('/group/finance/pnl', authenticate, requireGroupContext, getGroupPnl);
 router.get('/group/finance/gst', authenticate, requireGroupContext, getGroupGst);
 router.get('/group/finance/cash', authenticate, requireGroupContext, getGroupCash);
+router.get('/group/finance/approvals', authenticate, requireGroupContext, getGroupApprovals);
+router.post('/group/finance/approvals/:rid/:expenseId', authenticate, requireGroupContext, actGroupApproval);
 
 export default router;

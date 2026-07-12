@@ -4,6 +4,8 @@ import { buildPnlReport } from '../services/pnl.service.js';
 import { buildGstReportData } from '../services/gstReport.service.js';
 import { computeCashFlow } from '../utils/cashFlow.js';
 import { resolveBranchWindow } from '../utils/branchWindow.js';
+import Expense from '../models/Expense.js';
+import ExpenseCategory from '../models/ExpenseCategory.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -90,5 +92,76 @@ export async function getGroupCash(req, res, next) {
     for (const k of Object.keys(combined)) combined[k] = r2(combined[k]);
     combined.netCash = r2(combined.cashSales + combined.cashInDeposit - combined.cashOutExpense - combined.cashOutWithdrawal);
     res.json({ range: { from, to }, combined, branches });
+  } catch (err) { next(err); }
+}
+
+export async function getGroupApprovals(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const rows = await forEachBranch(group, async (rst) => {
+      const expenses = await Expense.find({
+        restaurantId: rst._id,
+        'approval.status': 'pending',
+        'voided.isVoided': { $ne: true },
+      }).sort({ occurredAt: -1 }).lean();
+      const categoryIds = [...new Set(expenses.map((e) => e.category).filter(Boolean).map(String))];
+      const categories = categoryIds.length
+        ? await ExpenseCategory.find({ _id: { $in: categoryIds } }).select('name').lean()
+        : [];
+      const catById = new Map(categories.map((c) => [String(c._id), c.name]));
+      return expenses.map((e) => ({
+        id: String(e._id),
+        amount: e.amount,
+        type: e.type,
+        subCategory: e.subCategory || '',
+        categoryName: e.category ? (catById.get(String(e.category)) || null) : null,
+        paidTo: e.paidTo || '',
+        occurredAt: e.occurredAt,
+        loggedByName: e.loggedBy?.name || '',
+      }));
+    });
+    let totalPending = 0;
+    const branches = rows.map((row) => {
+      const live = !row.error;
+      const pending = row.value || [];
+      totalPending += pending.length;
+      return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, pending };
+    });
+    res.json({ branches, totalPending });
+  } catch (err) { next(err); }
+}
+
+export async function actGroupApproval(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const rid = String(req.params.rid);
+    const expenseId = String(req.params.expenseId);
+    const link = group.branches.find((b) => String(b.restaurantId) === rid);
+    if (!link) return res.status(403).json({ error: 'Not a branch of your group.' });
+    if (link.access !== 'full') return res.status(403).json({ error: 'This branch is view-only for your group account.' });
+
+    const { action, note } = req.body || {};
+    if (action !== 'approve' && action !== 'reject') {
+      return res.status(400).json({ error: "action must be 'approve' or 'reject'." });
+    }
+
+    const expense = await Expense.findOne({
+      _id: expenseId,
+      restaurantId: rid,
+      'approval.status': 'pending',
+      'voided.isVoided': { $ne: true },
+    });
+    if (!expense) return res.status(404).json({ error: 'Pending expense not found.' });
+
+    expense.approval.status = action === 'approve' ? 'approved' : 'rejected';
+    expense.approval.by = req.user.id;
+    expense.approval.byName = 'Group owner';
+    expense.approval.at = new Date();
+    expense.approval.note = note || '';
+    await expense.save();
+
+    res.json({ ok: true, id: String(expense._id), status: expense.approval.status });
   } catch (err) { next(err); }
 }
