@@ -13,6 +13,7 @@ export default function OwnerLogin() {
   const navigate = useNavigate();
   const location = useLocation();
   const setAuth = useAuthStore((s) => s.setAuth);
+  const setGroupSession = useAuthStore((s) => s.setGroupSession);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [email, setEmail] = useState('');
@@ -40,6 +41,11 @@ export default function OwnerLogin() {
     setLoading(true);
     try {
       const { data } = await axios.post('/auth/login', { email, password, role });
+      if (data.kind === 'group') {
+        setGroupSession(data.user);
+        navigate('/group', { replace: true });
+        return;
+      }
       setAuth(data.user);
       if (data.user.role === 'kitchen') {
         navigate('/kitchen', { replace: true });

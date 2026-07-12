@@ -1,0 +1,17 @@
+import axiosInstance from './axiosInstance.js';
+
+export const getGroupMe = () => axiosInstance.get('/group/me').then((r) => r.data);
+export const getGroupSummary = (date) => axiosInstance.get('/group/summary', { params: date ? { date } : {} }).then((r) => r.data);
+export const enterBranchApi = (rid) => axiosInstance.post(`/group/branches/${rid}/enter`).then((r) => r.data); // → { token, restaurantId, access, branchName }
+export const resumeGroupApi = () => axiosInstance.post('/group/resume').then((r) => r.data); // → { user }
+
+// Superadmin
+export const listGroups = () => axiosInstance.get('/superadmin/groups').then((r) => r.data);
+export const createGroup = (body) => axiosInstance.post('/superadmin/groups', body).then((r) => r.data);
+export const getGroup = (id) => axiosInstance.get(`/superadmin/groups/${id}`).then((r) => r.data);
+export const attachBranch = (id, body) => axiosInstance.post(`/superadmin/groups/${id}/branches`, body).then((r) => r.data);
+export const updateBranchAccess = (id, rid, access) =>
+  axiosInstance.patch(`/superadmin/groups/${id}/branches/${rid}`, { access }).then((r) => r.data);
+export const detachBranch = (id, rid) => axiosInstance.delete(`/superadmin/groups/${id}/branches/${rid}`).then((r) => r.data);
+export const resetGroupPassword = (id, password) =>
+  axiosInstance.post(`/superadmin/groups/${id}/reset-password`, { password }).then((r) => r.data);
