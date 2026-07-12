@@ -13,7 +13,7 @@ export async function forEachBranch(group, fn, opts = {}) {
 
   return Promise.all(links.map(async (link) => {
     const r = byId.get(String(link.restaurantId));
-    const base = { restaurantId: String(link.restaurantId), name: r?.name || 'Unknown', access: link.access };
+    const base = { restaurantId: String(link.restaurantId), name: r?.name || 'Unknown', city: r?.city ?? null, access: link.access };
     if (!r) return { ...base, error: 'branch not found' };
     if (opts.writesOnly && link.access === 'view') return { ...base, skipped: 'view-only' };
     try {

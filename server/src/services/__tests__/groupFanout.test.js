@@ -19,6 +19,7 @@ test('runs fn per branch and returns values', async () => {
   const out = await forEachBranch(group, async (r) => r.name.toLowerCase());
   assert.equal(out.length, 2);
   assert.deepEqual(out.map((x) => x.value).sort(), ['a', 'b']);
+  assert.ok(out.every((x) => 'city' in x));
 });
 
 test('a throwing branch degrades to error without failing others', async () => {

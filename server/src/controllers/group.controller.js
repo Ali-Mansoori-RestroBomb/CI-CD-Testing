@@ -185,7 +185,7 @@ export async function getGroupSalesReport(req, res, next) {
         for (const k of Object.keys(byChannel)) { byChannel[k].orders += s.byChannel[k]?.orders || 0; byChannel[k].revenue += s.byChannel[k]?.revenue || 0; }
         for (const it of s.topItems || []) { const cur = topMap.get(it.name) || { name: it.name, qty: 0, sales: 0 }; cur.qty += it.qty || 0; cur.sales += it.revenue || 0; topMap.set(it.name, cur); }
       }
-      return { restaurantId: row.restaurantId, name: row.name, city: null, access: row.access, sales: bSales, orders: bOrders, avgOrderValue: bOrders ? Math.round((bSales / bOrders) * 100) / 100 : 0, live };
+      return { restaurantId: row.restaurantId, name: row.name, city: row.city ?? null, access: row.access, sales: bSales, orders: bOrders, avgOrderValue: bOrders ? Math.round((bSales / bOrders) * 100) / 100 : 0, live };
     });
     const topItems = [...topMap.values()].sort((a, b) => b.qty - a.qty).slice(0, 10);
 
