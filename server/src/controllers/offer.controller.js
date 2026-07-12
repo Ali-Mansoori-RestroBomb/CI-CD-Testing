@@ -3,6 +3,7 @@ import MenuItem from '../models/MenuItem.js';
 import { assertRestaurantAccess } from '../middleware/auth.middleware.js';
 import { isOfferLiveNow } from '../services/offerTiming.js';
 import { clearPriceOverrideCache } from '../services/offerPrice.service.js';
+import { createOfferForRestaurant } from '../services/offer.service.js';
 
 export async function listOffers(req, res, next) {
   try {
@@ -31,93 +32,7 @@ export async function listOffers(req, res, next) {
 export async function createOffer(req, res, next) {
   try {
     const restaurantId = assertRestaurantAccess(req, ['owner', 'manager']);
-    const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, maxUses, comboItems, comboPrice, priceOverrides, dailyWindow, days } = req.body;
-
-    if (!label || !type || !startAt || !endAt) {
-      return res.status(400).json({ error: 'label, type, startAt, endAt required' });
-    }
-    if (!['percentage', 'fixed', 'combo', 'price_override'].includes(type)) {
-      return res.status(400).json({ error: 'type must be percentage, fixed, combo, or price_override' });
-    }
-
-    const offerData = {
-      restaurantId,
-      label: String(label).trim().slice(0, 200),
-      type,
-      minOrderAmount: minOrderAmount != null ? Number(minOrderAmount) : undefined,
-      code: code != null && String(code).trim() ? String(code).trim().slice(0, 50) : undefined,
-      itemIds: Array.isArray(itemIds) && itemIds.length > 0 ? itemIds : undefined,
-      startAt: new Date(startAt),
-      endAt: new Date(endAt),
-      isActive: true,
-      maxUses: maxUses != null ? Math.max(0, Number(maxUses)) : undefined,
-    };
-
-    if (dailyWindow && (dailyWindow.start != null || dailyWindow.end != null)) {
-      offerData.dailyWindow = { start: Number(dailyWindow.start), end: Number(dailyWindow.end) };
-    }
-    if (Array.isArray(days) && days.length) {
-      offerData.days = days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
-    }
-
-    if (type === 'price_override') {
-      if (!Array.isArray(priceOverrides) || priceOverrides.length === 0) {
-        return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
-      }
-      for (const entry of priceOverrides) {
-        if (!entry.itemId) {
-          return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
-        }
-        const np = Number(entry.newPrice);
-        if (!Number.isFinite(np) || np < 0) {
-          return res.status(400).json({ error: 'Price override needs at least one dish with a new price' });
-        }
-      }
-      offerData.priceOverrides = priceOverrides.map((e) => ({
-        itemId:   e.itemId,
-        newPrice: Number(e.newPrice),
-      }));
-    } else if (type === 'combo') {
-      if (!Array.isArray(comboItems) || comboItems.length < 2 || comboItems.length > 6) {
-        return res.status(400).json({ error: 'combo requires 2–6 comboItems' });
-      }
-      if (comboPrice == null || Number(comboPrice) <= 0) {
-        return res.status(400).json({ error: 'comboPrice required and must be > 0' });
-      }
-      const itemObjIds = comboItems.map((ci) => ci.itemId);
-      const menuItems = await MenuItem.find({ _id: { $in: itemObjIds }, restaurantId }).select('_id name price').lean();
-      if (menuItems.length !== new Set(itemObjIds.map(String)).size) {
-        return res.status(400).json({ error: 'All comboItems must belong to this restaurant' });
-      }
-      const byId = new Map(menuItems.map((m) => [m._id.toString(), m]));
-      let sumIndividual = 0;
-      const resolvedComboItems = comboItems.map((ci) => {
-        const m = byId.get(ci.itemId.toString?.() ?? ci.itemId);
-        const qty = Math.max(1, parseInt(ci.qty, 10) || 1);
-        sumIndividual += (m?.price ?? 0) * qty;
-        return { itemId: ci.itemId, qty, name: m?.name ?? ci.name ?? '' };
-      });
-      if (Number(comboPrice) >= sumIndividual) {
-        return res.status(400).json({ error: `comboPrice must be less than sum of individual prices (₹${sumIndividual})` });
-      }
-      offerData.comboItems = resolvedComboItems;
-      offerData.comboPrice = Number(comboPrice);
-      offerData.value = sumIndividual - Number(comboPrice);
-    } else {
-      if (value == null || Number.isNaN(Number(value))) {
-        return res.status(400).json({ error: 'value required for percentage/fixed offers' });
-      }
-      if (type === 'percentage' && (value < 0 || value > 100)) {
-        return res.status(400).json({ error: 'percentage value must be 0–100' });
-      }
-      if (type === 'fixed' && value < 0) {
-        return res.status(400).json({ error: 'fixed value must be >= 0' });
-      }
-      offerData.value = Number(value);
-    }
-
-    const offer = await Offer.create(offerData);
-    if (offer.type === 'price_override') clearPriceOverrideCache();
+    const offer = await createOfferForRestaurant(restaurantId, req.body, req.user);
     res.status(201).json(offer);
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });

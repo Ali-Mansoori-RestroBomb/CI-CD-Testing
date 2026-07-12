@@ -1,11 +1,114 @@
 import Offer from '../models/Offer.js';
+import MenuItem from '../models/MenuItem.js';
 import { isOfferLiveNow } from './offerTiming.js';
+import { clearPriceOverrideCache } from './offerPrice.service.js';
 
 const bad = (m) => {
   const e = new Error(m);
   e.status = 400;
   return e;
 };
+
+/**
+ * Validate + build + create an Offer for a restaurant. Shared by the per-branch
+ * controller (offer.controller.js:createOffer) and the chain-group fan-out path.
+ *
+ * @param {string|mongoose.Types.ObjectId} restaurantId
+ * @param {object} body - raw request body (label, type, value, ...)
+ * @param {object} [actor] - req.user, currently unused but accepted for future auditing
+ * @returns {Promise<Offer>}
+ * @throws {Error} err with err.status=400 on validation failure
+ */
+export async function createOfferForRestaurant(restaurantId, body, actor) {
+  const { label, type, value, minOrderAmount, code, itemIds, startAt, endAt, maxUses, comboItems, comboPrice, priceOverrides, dailyWindow, days } = body;
+
+  if (!label || !type || !startAt || !endAt) {
+    throw bad('label, type, startAt, endAt required');
+  }
+  if (!['percentage', 'fixed', 'combo', 'price_override'].includes(type)) {
+    throw bad('type must be percentage, fixed, combo, or price_override');
+  }
+
+  const offerData = {
+    restaurantId,
+    label: String(label).trim().slice(0, 200),
+    type,
+    minOrderAmount: minOrderAmount != null ? Number(minOrderAmount) : undefined,
+    code: code != null && String(code).trim() ? String(code).trim().slice(0, 50) : undefined,
+    itemIds: Array.isArray(itemIds) && itemIds.length > 0 ? itemIds : undefined,
+    startAt: new Date(startAt),
+    endAt: new Date(endAt),
+    isActive: true,
+    maxUses: maxUses != null ? Math.max(0, Number(maxUses)) : undefined,
+  };
+
+  if (dailyWindow && (dailyWindow.start != null || dailyWindow.end != null)) {
+    offerData.dailyWindow = { start: Number(dailyWindow.start), end: Number(dailyWindow.end) };
+  }
+  if (Array.isArray(days) && days.length) {
+    offerData.days = days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+  }
+
+  if (type === 'price_override') {
+    if (!Array.isArray(priceOverrides) || priceOverrides.length === 0) {
+      throw bad('Price override needs at least one dish with a new price');
+    }
+    for (const entry of priceOverrides) {
+      if (!entry.itemId) {
+        throw bad('Price override needs at least one dish with a new price');
+      }
+      const np = Number(entry.newPrice);
+      if (!Number.isFinite(np) || np < 0) {
+        throw bad('Price override needs at least one dish with a new price');
+      }
+    }
+    offerData.priceOverrides = priceOverrides.map((e) => ({
+      itemId:   e.itemId,
+      newPrice: Number(e.newPrice),
+    }));
+  } else if (type === 'combo') {
+    if (!Array.isArray(comboItems) || comboItems.length < 2 || comboItems.length > 6) {
+      throw bad('combo requires 2–6 comboItems');
+    }
+    if (comboPrice == null || Number(comboPrice) <= 0) {
+      throw bad('comboPrice required and must be > 0');
+    }
+    const itemObjIds = comboItems.map((ci) => ci.itemId);
+    const menuItems = await MenuItem.find({ _id: { $in: itemObjIds }, restaurantId }).select('_id name price').lean();
+    if (menuItems.length !== new Set(itemObjIds.map(String)).size) {
+      throw bad('All comboItems must belong to this restaurant');
+    }
+    const byId = new Map(menuItems.map((m) => [m._id.toString(), m]));
+    let sumIndividual = 0;
+    const resolvedComboItems = comboItems.map((ci) => {
+      const m = byId.get(ci.itemId.toString?.() ?? ci.itemId);
+      const qty = Math.max(1, parseInt(ci.qty, 10) || 1);
+      sumIndividual += (m?.price ?? 0) * qty;
+      return { itemId: ci.itemId, qty, name: m?.name ?? ci.name ?? '' };
+    });
+    if (Number(comboPrice) >= sumIndividual) {
+      throw bad(`comboPrice must be less than sum of individual prices (₹${sumIndividual})`);
+    }
+    offerData.comboItems = resolvedComboItems;
+    offerData.comboPrice = Number(comboPrice);
+    offerData.value = sumIndividual - Number(comboPrice);
+  } else {
+    if (value == null || Number.isNaN(Number(value))) {
+      throw bad('value required for percentage/fixed offers');
+    }
+    if (type === 'percentage' && (value < 0 || value > 100)) {
+      throw bad('percentage value must be 0–100');
+    }
+    if (type === 'fixed' && value < 0) {
+      throw bad('fixed value must be >= 0');
+    }
+    offerData.value = Number(value);
+  }
+
+  const offer = await Offer.create(offerData);
+  if (offer.type === 'price_override') clearPriceOverrideCache();
+  return offer;
+}
 
 /**
  * Resolve and validate an offer, computing the discount amount.
