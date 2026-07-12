@@ -2,8 +2,8 @@ import axiosInstance from './axiosInstance.js';
 
 export const getGroupMe = () => axiosInstance.get('/group/me').then((r) => r.data);
 export const getGroupSummary = (date) => axiosInstance.get('/group/summary', { params: date ? { date } : {} }).then((r) => r.data);
-export const getGroupSalesReport = (from, to) =>
-  axiosInstance.get('/group/reports/sales', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
+export const getGroupSalesReport = (type, from, to) =>
+  axiosInstance.get(`/group/reports/sales/${type}`, { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
 export const getGroupExpenseReport = (from, to) =>
   axiosInstance.get('/group/reports/expenses', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
 export const enterBranchApi = (rid) => axiosInstance.post(`/group/branches/${rid}/enter`).then((r) => r.data); // → { token, restaurantId, access, branchName }
