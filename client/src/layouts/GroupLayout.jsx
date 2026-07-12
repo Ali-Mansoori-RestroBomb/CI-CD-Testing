@@ -27,6 +27,18 @@ const navItems = [
     ),
   },
   {
+    to: '/group/finance',
+    label: 'Finance',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
+        <rect x="3" y="7" width="18" height="12" rx="2" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M3 10h18" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M7 15h3" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="16.5" cy="15" r="1.25" />
+      </svg>
+    ),
+  },
+  {
     to: '/group/offers',
     label: 'Offers',
     icon: (

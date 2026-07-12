@@ -93,6 +93,7 @@ const GroupsPage = lazy(() => import('./pages/superadmin/GroupsPage.jsx'));
 const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
 const GroupHome = lazy(() => import('./pages/group/GroupHome.jsx'));
 const GroupReports = lazy(() => import('./pages/group/GroupReports.jsx'));
+const GroupFinance = lazy(() => import('./pages/group/GroupFinance.jsx'));
 const GroupOffers = lazy(() => import('./pages/group/GroupOffers.jsx'));
 const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
 
@@ -128,6 +129,7 @@ function App() {
         <Route path="/group" element={<GroupLayout />}>
           <Route index element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupHome /></Suspense>} />
           <Route path="reports" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupReports /></Suspense>} />
+          <Route path="finance" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupFinance /></Suspense>} />
           <Route path="offers" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupOffers /></Suspense>} />
           <Route path="branches" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupBranches /></Suspense>} />
         </Route>

@@ -28,6 +28,16 @@ export const groupReportExportUrl = (report, { from, to, format = 'csv', type, m
   return `${axiosInstance.defaults.baseURL}/group/reports/export/${report}?${params.toString()}`;
 };
 
+export const getGroupPnl = (from, to) =>
+  axiosInstance.get('/group/finance/pnl', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
+export const getGroupGst = (from, to) =>
+  axiosInstance.get('/group/finance/gst', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
+export const getGroupCash = (from, to) =>
+  axiosInstance.get('/group/finance/cash', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
+export const getGroupApprovals = () => axiosInstance.get('/group/finance/approvals').then((r) => r.data);
+export const actGroupApproval = (rid, expenseId, action, note) =>
+  axiosInstance.post(`/group/finance/approvals/${rid}/${expenseId}`, { action, note }).then((r) => r.data);
+
 export const getGroupOffers = () => axiosInstance.get('/group/offers').then((r) => r.data);
 export const createGroupOffer = (body) => axiosInstance.post('/group/offers', body).then((r) => r.data);
 export const toggleGroupOffers = (body) => axiosInstance.patch('/group/offers/toggle', body).then((r) => r.data);
