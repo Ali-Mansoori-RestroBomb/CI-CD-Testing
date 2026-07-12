@@ -10,6 +10,8 @@ import { forEachBranch } from '../services/groupFanout.js';
 import { computeExpenseSummary } from '../utils/expenseSummary.js';
 import Offer from '../models/Offer.js';
 import { createOfferForRestaurant } from '../services/offer.service.js';
+import { runSalesReport } from '../services/salesReport.service.js';
+import { SALES_TYPES, mergeSalesByType } from '../utils/salesMerge.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -198,6 +200,25 @@ export async function getGroupSalesReport(req, res, next) {
       totals: { sales, orders, avgOrderValue: orders ? Math.round((sales / orders) * 100) / 100 : 0, branchCount: rows.length },
       byPayment, byChannel, branches, topItems,
     });
+  } catch (err) { next(err); }
+}
+
+export async function getGroupSalesReportByType(req, res, next) {
+  try {
+    const type = req.params.type || 'summary';
+    if (!SALES_TYPES.includes(type)) return res.status(400).json({ error: `Unknown sales report type: ${type}` });
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const from = req.query.from ? String(req.query.from).trim() : null;
+    const to = req.query.to ? String(req.query.to).trim() : null;
+    const rows = await forEachBranch(group, async (r) => {
+      const tz = r.settings?.timezone || 'Asia/Kolkata';
+      const { start, end } = resolveBranchWindow(r, from, to);
+      return runSalesReport(type, r._id, start, end, tz);
+    });
+    const combined = mergeSalesByType(type, rows.map((row) => row.value));
+    const branches = rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, city: row.city ?? null, access: row.access, live: !row.error && !!row.value, data: row.value || null }));
+    res.json({ type, range: { from, to }, combined, branches });
   } catch (err) { next(err); }
 }
 
