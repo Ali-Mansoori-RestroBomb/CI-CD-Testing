@@ -80,6 +80,8 @@ async def _get_historical_orders(restaurant_id: str, weekday: int) -> list[dict]
                 "menuItemId": "$items.menuItemId",
                 "qty": "$items.quantity",
                 "hour": {"$hour": {"date": "$createdAt", "timezone": tz}},
+                # Business date — predictions are per-DAY totals, not per order line.
+                "day": {"$dateToString": {"format": "%Y-%m-%d", "date": "$createdAt", "timezone": tz}},
             }
         },
     ]
@@ -88,9 +90,20 @@ async def _get_historical_orders(restaurant_id: str, weekday: int) -> list[dict]
 
 
 def _build_predictions(orders: list[dict]) -> dict:
+    """Forecast per-dish demand per slot as an average of DAILY TOTALS.
+
+    Regression guard: averaging items.quantity across order LINES predicts the
+    typical line size (~1-2) regardless of daily volume — a dish selling 40/day
+    in qty-1 lines read 'Make 2'. So: sum per business day, then average across
+    the days the store actually traded in that slot (an item that sold on 1 of
+    3 active days averages over all 3 — rare items must not look like daily
+    staples).
+    """
+    # slot → item → {name, per-day totals}; slot → set of active business days.
     slot_item: dict[str, dict[str, dict]] = defaultdict(
-        lambda: defaultdict(lambda: {"name": "", "quantities": []})
+        lambda: defaultdict(lambda: {"name": "", "by_day": defaultdict(int)})
     )
+    slot_days: dict[str, set] = defaultdict(set)
 
     for o in orders:
         hour = int(o.get("hour") or 0) % 24
@@ -98,26 +111,24 @@ def _build_predictions(orders: list[dict]) -> dict:
         iid = str(o.get("menuItemId") or o.get("name") or "unknown")
         name = o.get("name") or "Unknown"
         qty = int(o.get("qty") or 1)
+        day = str(o.get("day") or "")
         slot_item[slot][iid]["name"] = name
-        slot_item[slot][iid]["quantities"].append(qty)
+        slot_item[slot][iid]["by_day"][day] += qty
+        slot_days[slot].add(day)
 
     predictions: dict[str, list] = {}
     for slot_name, _, _ in TIME_SLOTS:
         items = slot_item.get(slot_name, {})
+        active_days = max(1, len(slot_days.get(slot_name, set())))
         slot_preds = []
         for iid, data in items.items():
-            qtys = data["quantities"]
-            if not qtys:
+            by_day = data["by_day"]
+            if not by_day:
                 continue
-            avg = sum(qtys) / len(qtys)
-            occurrences = len(qtys)
-            confidence = (
-                "high"
-                if occurrences >= LOOKBACK_WEEKS * 3
-                else "medium"
-                if occurrences >= LOOKBACK_WEEKS
-                else "low"
-            )
+            total = sum(by_day.values())
+            avg = total / active_days
+            days_sold = len(by_day)
+            confidence = "high" if days_sold >= 3 else "medium" if days_sold >= 2 else "low"
             predicted = ceil(avg * (1 + PREP_BUFFER_PCT / 100))
             slot_preds.append(
                 {
