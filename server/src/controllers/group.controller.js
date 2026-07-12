@@ -60,6 +60,34 @@ export async function enterBranch(req, res, next) {
   } catch (err) { next(err); }
 }
 
+export async function resumeGroup(req, res, next) {
+  try {
+    if (!(req.user?.groupId && req.user?.actingAs === 'group')) {
+      return res.status(403).json({ error: 'Not in a group branch session.' });
+    }
+    const group = await RestaurantGroup.findById(req.user.groupId);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+
+    const token = signToken({
+      id: group._id.toString(),
+      role: 'group_owner',
+      groupId: group._id.toString(),
+      restaurantId: null,
+      email: group.owner.email,
+    });
+    await createLoginSession(token, group._id, 'RestaurantGroup', null, req);
+    setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
+    res.json({
+      user: {
+        id: String(group._id),
+        role: 'group_owner',
+        groupId: String(group._id),
+        email: group.owner.email,
+      },
+    });
+  } catch (err) { next(err); }
+}
+
 export async function getGroupSummary(req, res, next) {
   try {
     const group = await loadGroup(req);
