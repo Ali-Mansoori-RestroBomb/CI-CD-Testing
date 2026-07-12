@@ -49,7 +49,7 @@ describe('OffersReportTab', () => {
       </MemoryRouter>
     );
     expect((await screen.findAllByText('Flat 10% off')).length).toBeGreaterThan(0);
-    expect(screen.getByText('Bandra')).toBeInTheDocument();
+    expect(screen.getAllByText('Bandra')[0]).toBeInTheDocument();
   });
 
   it('exports CSV via window.open with the offers export URL', async () => {
@@ -58,7 +58,7 @@ describe('OffersReportTab', () => {
         <OffersReportTab range={{ from: '2026-07-12', to: '2026-07-12' }} />
       </MemoryRouter>
     );
-    await screen.findByText('Bandra');
+    await screen.findAllByText('Bandra');
     fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
     expect(window.open).toHaveBeenCalledWith(
       expect.stringContaining('/group/reports/export/offers'),

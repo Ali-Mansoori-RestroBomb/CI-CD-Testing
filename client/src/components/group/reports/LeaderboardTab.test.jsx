@@ -45,7 +45,7 @@ describe('LeaderboardTab', () => {
 
   it('renders branches ranked with a Top badge on the best branch', async () => {
     render(<MemoryRouter><LeaderboardTab range={{ from: '2026-07-12', to: '2026-07-12' }} /></MemoryRouter>);
-    await screen.findByText('Bandra');
+    await screen.findAllByText('Bandra');
 
     const rows = screen.getAllByTestId('leaderboard-row');
     expect(rows[0]).toHaveTextContent('Bandra');
@@ -55,7 +55,7 @@ describe('LeaderboardTab', () => {
 
   it('refetches with metric "orders" when the Orders button is clicked', async () => {
     render(<MemoryRouter><LeaderboardTab range={{ from: '2026-07-12', to: '2026-07-12' }} /></MemoryRouter>);
-    await screen.findByText('Bandra');
+    await screen.findAllByText('Bandra');
 
     fireEvent.click(screen.getByRole('button', { name: /Orders/i }));
 
@@ -66,7 +66,7 @@ describe('LeaderboardTab', () => {
 
   it('shows "—" for a branch with a null growthPct', async () => {
     render(<MemoryRouter><LeaderboardTab range={{ from: '2026-07-12', to: '2026-07-12' }} /></MemoryRouter>);
-    await screen.findByText('Bandra');
+    await screen.findAllByText('Bandra');
 
     const rows = screen.getAllByTestId('leaderboard-row');
     expect(rows[1]).toHaveTextContent('—');
@@ -75,7 +75,7 @@ describe('LeaderboardTab', () => {
 
   it('exports CSV via window.open with the leaderboard export URL', async () => {
     render(<MemoryRouter><LeaderboardTab range={{ from: '2026-07-12', to: '2026-07-12' }} /></MemoryRouter>);
-    await screen.findByText('Bandra');
+    await screen.findAllByText('Bandra');
 
     fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
     expect(window.open).toHaveBeenCalledWith(

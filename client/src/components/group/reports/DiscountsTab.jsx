@@ -2,94 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getGroupDiscountsReport, enterBranchApi, groupReportExportUrl } from '../../../api/group.js';
 import { useAuthStore } from '../../../store/authStore.js';
-
-const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-
-function DiscountIcon() {
-  return (
-    <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="6" cy="6" r="1.5" /><circle cx="14" cy="14" r="1.5" /><path d="M14.5 5.5l-9 9" />
-    </svg>
-  );
-}
-
-function ExportIcon() {
-  return (
-    <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M10 3v9M10 12l-3-3M10 12l3-3" /><path d="M4 14v1a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-1" />
-    </svg>
-  );
-}
-
-function ViewIcon() {
-  return (
-    <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 10s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z" /><circle cx="10" cy="10" r="2" />
-    </svg>
-  );
-}
-
-function Kpi({ label, value, sub, hero }) {
-  return (
-    <div className={`rounded-xl border p-4 ${hero ? 'border-primary-200 bg-primary-50/50' : 'border-gray-200 bg-white'}`}>
-      <div className="text-xs font-medium text-gray-500">{label}</div>
-      <div className={`mt-1 font-semibold tabular-nums ${hero ? 'text-2xl text-primary-700' : 'text-lg text-gray-900'}`}>{value}</div>
-      {sub != null && <div className="mt-0.5 text-xs text-gray-400">{sub}</div>}
-    </div>
-  );
-}
-
-function ExportButtons({ range, onExport }) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <button type="button" onClick={() => onExport('csv')}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">
-        <ExportIcon />Export CSV
-      </button>
-      <button type="button" onClick={() => onExport('pdf')}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">
-        <ExportIcon />Export PDF
-      </button>
-    </div>
-  );
-}
-
-function BranchTable({ branches, onOpen }) {
-  return (
-    <div className="overflow-x-auto rounded-lg border border-gray-200">
-      <table className="min-w-full text-sm">
-        <thead className="bg-gray-50 text-gray-600">
-          <tr>
-            <th className="px-3 py-2 text-left font-medium">Branch</th>
-            <th className="px-3 py-2 text-right font-medium">Discount</th>
-            <th className="px-3 py-2 text-right font-medium">Cancelled</th>
-            <th className="px-3 py-2 text-right font-medium">Refunded</th>
-            <th className="px-3 py-2 text-right font-medium">Action</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-gray-100">
-          {(branches || []).length === 0 && (
-            <tr><td colSpan={5} className="px-3 py-6 text-center text-gray-400">No data for this period.</td></tr>
-          )}
-          {(branches || []).map((b) => (
-            <tr key={b.restaurantId} className="hover:bg-gray-50">
-              <td className="px-3 py-2">{b.name}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{inr(b.discountTotal)}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{b.cancelledCount ?? 0} · {inr(b.cancelledAmount)}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{b.refundedCount ?? 0} · {inr(b.refundedAmount)}</td>
-              <td className="px-3 py-2 text-right">
-                <button type="button" onClick={() => onOpen(b)}
-                  className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100">
-                  <ViewIcon />View full report
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+import { inr, num, StatBand, Panel, SectionTitle, CompareBars, LedgerTable, ExportBar, ReportHead, LoadingState, ErrorState } from './ui.jsx';
 
 export default function DiscountsTab({ range }) {
   const navigate = useNavigate();
@@ -99,17 +12,11 @@ export default function DiscountsTab({ range }) {
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
-    try {
-      const res = await getGroupDiscountsReport(range.from, range.to);
-      setPayload(res);
-    } catch (e) {
-      setError(e?.response?.data?.error || 'Failed to load report');
-    } finally {
-      setLoading(false);
-    }
+    try { setPayload(await getGroupDiscountsReport(range.from, range.to)); }
+    catch (e) { setError(e?.response?.data?.error || 'Failed to load report'); }
+    finally { setLoading(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range.from, range.to]);
-
   useEffect(() => { load(); }, [load]);
 
   const openBranch = async (branch) => {
@@ -118,54 +25,46 @@ export default function DiscountsTab({ range }) {
       const groupId = useAuthStore.getState().user?.groupId;
       useAuthStore.getState().enterBranchSession({
         user: { role: 'owner', restaurantId: r.restaurantId, actingAs: 'group', access: r.access, groupId },
-        restaurantId: r.restaurantId,
-        name: r.branchName || branch.name,
-        access: r.access,
+        restaurantId: r.restaurantId, name: r.branchName || branch.name, access: r.access,
       });
       navigate('/reports/sales' + (range?.from ? `?from=${range.from}&to=${range.to}` : ''));
-    } catch (e) {
-      setError(e?.response?.data?.error || e?.message || 'Failed to enter branch');
-    }
+    } catch (e) { setError(e?.response?.data?.error || e?.message || 'Couldn’t open that branch.'); }
   };
-
-  const handleExport = (format) => {
-    window.open(groupReportExportUrl('discounts', { from: range.from, to: range.to, format }), '_blank');
-  };
+  const handleExport = (format) => window.open(groupReportExportUrl('discounts', { from: range.from, to: range.to, format }), '_blank');
 
   const t = payload?.totals || {};
+  const branches = payload?.branches || [];
+  const compareRows = branches.map((b) => ({
+    id: b.restaurantId, name: b.name, value: b.discountTotal || 0, valueLabel: inr(b.discountTotal),
+    secondary: `${num(b.cancelledCount)} canc · ${num(b.refundedCount)} ref`, access: b.access, live: b.live, _b: b,
+  }));
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-sm font-medium text-gray-700">
-          <DiscountIcon />Discounts
-        </div>
-        <ExportButtons range={range} onExport={handleExport} />
-      </div>
-
-      {payload?.range && (
-        <div className="flex items-center gap-2 text-sm text-gray-500">
-          <span className="font-medium text-gray-700">{payload.range.from}</span>
-          <span className="text-gray-300">→</span>
-          <span className="font-medium text-gray-700">{payload.range.to}</span>
-        </div>
-      )}
-
-      {loading && <div className="py-10 text-center text-gray-400">Loading…</div>}
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
-
+      <ReportHead eyebrow="Discounts & cancellations" title="Where money leaks" hint="Discounts given, plus cancelled and refunded orders — watch the outliers." right={<ExportBar onExport={handleExport} />} />
+      {loading && <LoadingState />}
+      {error && <ErrorState message={error} />}
       {!loading && !error && payload && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Kpi label="Total discount" value={inr(t.discountTotal)} hero />
-            <Kpi label="Cancelled" value={t.cancelledCount ?? 0} sub={inr(t.cancelledAmount)} />
-            <Kpi label="Refunded" value={t.refundedCount ?? 0} sub={inr(t.refundedAmount)} />
-          </div>
-
-          <div>
-            <div className="mb-1 text-sm font-medium text-gray-700">By branch</div>
-            <BranchTable branches={payload.branches} onOpen={openBranch} />
-          </div>
+          <StatBand
+            hero={{ label: 'Total discount given', value: inr(t.discountTotal), sub: `${num(t.discountedOrders)} discounted orders` }}
+            stats={[
+              { label: 'Cancelled', value: num(t.cancelledCount), sub: inr(t.cancelledAmount) },
+              { label: 'Refunded', value: num(t.refundedCount), sub: inr(t.refundedAmount) },
+            ]}
+          />
+          <Panel>
+            <SectionTitle hint="Discount given per branch — the taller the bar, the more it gives away.">By branch</SectionTitle>
+            <CompareBars rows={compareRows} onOpen={(r) => openBranch(r._b)} />
+          </Panel>
+          <Panel>
+            <SectionTitle>Detail</SectionTitle>
+            <LedgerTable
+              head={['Branch', 'Discount', 'Cancelled', 'Refunded']}
+              right={[1, 2, 3]} mono={[1, 2, 3]}
+              rows={branches.map((b) => [b.name, inr(b.discountTotal), `${num(b.cancelledCount)} · ${inr(b.cancelledAmount)}`, `${num(b.refundedCount)} · ${inr(b.refundedAmount)}`])}
+              empty="No discounts or cancellations in this window." />
+          </Panel>
         </div>
       )}
     </div>

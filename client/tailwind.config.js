@@ -6,8 +6,21 @@ export default {
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
         chat: ['"IBM Plex Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['"IBM Plex Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+        mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       colors: {
+        // "The Ledger" — warm hospitality-finance palette for the chain reports console.
+        ledger: {
+          paper: '#FBF9F6',
+          card: '#FFFFFF',
+          ink: '#1C1917',
+          muted: '#78716C',
+          faint: '#A8A29E',
+          line: '#EFEAE3',
+          brand: '#EA580C',
+          brandsoft: '#FFF4ED',
+        },
         primary: {
           50: '#fff7ed',
           100: '#ffedd5',
@@ -26,6 +39,8 @@ export default {
         surface: { 50: '#f9fafb', 100: '#f3f4f6' },
       },
       boxShadow: {
+        ledger: '0 1px 2px 0 rgb(28 25 23 / 0.04), 0 4px 16px -6px rgb(28 25 23 / 0.08)',
+        'ledger-lift': '0 2px 4px 0 rgb(28 25 23 / 0.05), 0 12px 28px -10px rgb(234 88 12 / 0.16)',
         card: '0 1px 3px 0 rgb(0 0 0 / 0.06), 0 1px 2px -1px rgb(0 0 0 / 0.06)',
         'card-hover': '0 4px 6px -1px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.06)',
         dropdown: '0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.04)',
@@ -36,9 +51,14 @@ export default {
           '0%, 100%': { opacity: '1', boxShadow: '0 0 0 4px rgba(239, 68, 68, 0.4)' },
           '50%': { opacity: '0.85', boxShadow: '0 0 0 8px rgba(239, 68, 68, 0.5)' },
         },
+        'ledger-rise': {
+          '0%': { opacity: '0', transform: 'translateY(6px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
+        },
       },
       animation: {
         'bill-pulse': 'bill-pulse 1.5s ease-in-out infinite',
+        'ledger-rise': 'ledger-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both',
       },
     },
   },
