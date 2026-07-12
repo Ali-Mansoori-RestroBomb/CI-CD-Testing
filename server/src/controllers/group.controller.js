@@ -15,6 +15,7 @@ import { SALES_TYPES, mergeSalesByType } from '../utils/salesMerge.js';
 import { computeOfferReport } from '../utils/offerReport.js';
 import { computeDiscountReport } from '../utils/discountReport.js';
 import { computePaymentMixReport } from '../utils/paymentReport.js';
+import { groupReportToCsv, groupReportToPdf } from '../services/groupReportExport.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -165,29 +166,34 @@ function resolveBranchWindow(r, from, to) {
   return { start, end };
 }
 
+export async function buildLeaderboardReport(group, { metric: rawMetric, from, to } = {}) {
+  const metric = ['sales', 'orders', 'aov', 'growth'].includes(rawMetric) ? rawMetric : 'sales';
+  from = from ? String(from).trim() : null;
+  to = to ? String(to).trim() : null;
+  const rows = await forEachBranch(group, async (r) => {
+    const { start, end } = resolveBranchWindow(r, from, to);
+    const cur = await computeTodaySummary(r._id, { start, end });
+    let growthPct = null;
+    if (metric === 'growth') {
+      const span = end - start;
+      const prev = await computeTodaySummary(r._id, { start: new Date(start.getTime() - span), end: new Date(start.getTime()) });
+      const p = prev.totals.revenue || 0;
+      growthPct = p > 0 ? Math.round(((cur.totals.revenue - p) / p) * 10000) / 100 : null;
+    }
+    return { sales: cur.totals.revenue, orders: cur.totals.orders, aov: cur.totals.aov, growthPct };
+  });
+  const branches = rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, access: row.access, live: !row.error && !!row.value, sales: row.value?.sales || 0, orders: row.value?.orders || 0, aov: row.value?.aov || 0, growthPct: row.value?.growthPct ?? null }));
+  const key = metric === 'growth' ? 'growthPct' : metric;
+  branches.sort((a, b) => ((b[key] ?? -Infinity) - (a[key] ?? -Infinity)) || (b.sales - a.sales));
+  return { range: { from, to }, metric, branches, best: branches[0]?.restaurantId || null, worst: branches[branches.length - 1]?.restaurantId || null };
+}
+
 export async function getGroupLeaderboard(req, res, next) {
   try {
     const group = await loadGroup(req);
     if (!group) return res.status(404).json({ error: 'Group not found' });
-    const metric = ['sales', 'orders', 'aov', 'growth'].includes(req.query.metric) ? req.query.metric : 'sales';
-    const from = req.query.from ? String(req.query.from).trim() : null;
-    const to = req.query.to ? String(req.query.to).trim() : null;
-    const rows = await forEachBranch(group, async (r) => {
-      const { start, end } = resolveBranchWindow(r, from, to);
-      const cur = await computeTodaySummary(r._id, { start, end });
-      let growthPct = null;
-      if (metric === 'growth') {
-        const span = end - start;
-        const prev = await computeTodaySummary(r._id, { start: new Date(start.getTime() - span), end: new Date(start.getTime()) });
-        const p = prev.totals.revenue || 0;
-        growthPct = p > 0 ? Math.round(((cur.totals.revenue - p) / p) * 10000) / 100 : null;
-      }
-      return { sales: cur.totals.revenue, orders: cur.totals.orders, aov: cur.totals.aov, growthPct };
-    });
-    const branches = rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, access: row.access, live: !row.error && !!row.value, sales: row.value?.sales || 0, orders: row.value?.orders || 0, aov: row.value?.aov || 0, growthPct: row.value?.growthPct ?? null }));
-    const key = metric === 'growth' ? 'growthPct' : metric;
-    branches.sort((a, b) => ((b[key] ?? -Infinity) - (a[key] ?? -Infinity)) || (b.sales - a.sales));
-    res.json({ range: { from, to }, metric, branches, best: branches[0]?.restaurantId || null, worst: branches[branches.length - 1]?.restaurantId || null });
+    const result = await buildLeaderboardReport(group, { metric: req.query.metric, from: req.query.from, to: req.query.to });
+    res.json(result);
   } catch (err) { next(err); }
 }
 
@@ -232,22 +238,27 @@ export async function getGroupSalesReport(req, res, next) {
   } catch (err) { next(err); }
 }
 
+export async function buildSalesReport(group, { type = 'summary', from, to } = {}) {
+  from = from ? String(from).trim() : null;
+  to = to ? String(to).trim() : null;
+  const rows = await forEachBranch(group, async (r) => {
+    const tz = r.settings?.timezone || 'Asia/Kolkata';
+    const { start, end } = resolveBranchWindow(r, from, to);
+    return runSalesReport(type, r._id, start, end, tz);
+  });
+  const combined = mergeSalesByType(type, rows.map((row) => row.value));
+  const branches = rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, city: row.city ?? null, access: row.access, live: !row.error && !!row.value, data: row.value || null }));
+  return { type, range: { from, to }, combined, branches };
+}
+
 export async function getGroupSalesReportByType(req, res, next) {
   try {
     const type = req.params.type || 'summary';
     if (!SALES_TYPES.includes(type)) return res.status(400).json({ error: `Unknown sales report type: ${type}` });
     const group = await loadGroup(req);
     if (!group) return res.status(404).json({ error: 'Group not found' });
-    const from = req.query.from ? String(req.query.from).trim() : null;
-    const to = req.query.to ? String(req.query.to).trim() : null;
-    const rows = await forEachBranch(group, async (r) => {
-      const tz = r.settings?.timezone || 'Asia/Kolkata';
-      const { start, end } = resolveBranchWindow(r, from, to);
-      return runSalesReport(type, r._id, start, end, tz);
-    });
-    const combined = mergeSalesByType(type, rows.map((row) => row.value));
-    const branches = rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, city: row.city ?? null, access: row.access, live: !row.error && !!row.value, data: row.value || null }));
-    res.json({ type, range: { from, to }, combined, branches });
+    const result = await buildSalesReport(group, { type, from: req.query.from, to: req.query.to });
+    res.json(result);
   } catch (err) { next(err); }
 }
 
@@ -274,68 +285,78 @@ export async function getGroupExpenseReport(req, res, next) {
   } catch (err) { next(err); }
 }
 
+export async function buildDiscountsReport(group, { from, to } = {}) {
+  from = from ? String(from).trim() : null;
+  to = to ? String(to).trim() : null;
+  const rows = await forEachBranch(group, async (r) => {
+    const { start, end } = resolveBranchWindow(r, from, to);
+    return computeDiscountReport(r._id, { start, end });
+  });
+  let discountTotal = 0, discountedOrders = 0, cancelledCount = 0, cancelledAmount = 0, refundedCount = 0, refundedAmount = 0;
+  const branches = rows.map((row) => {
+    const s = row.value; const live = !row.error && !!s;
+    const d = s || { discountTotal: 0, discountedOrders: 0, cancelledCount: 0, cancelledAmount: 0, refundedCount: 0, refundedAmount: 0 };
+    discountTotal += d.discountTotal;
+    discountedOrders += d.discountedOrders;
+    cancelledCount += d.cancelledCount;
+    cancelledAmount += d.cancelledAmount;
+    refundedCount += d.refundedCount;
+    refundedAmount += d.refundedAmount;
+    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, ...d };
+  });
+  return {
+    range: { from, to },
+    totals: {
+      discountTotal: Math.round(discountTotal * 100) / 100,
+      discountedOrders,
+      cancelledCount,
+      cancelledAmount: Math.round(cancelledAmount * 100) / 100,
+      refundedCount,
+      refundedAmount: Math.round(refundedAmount * 100) / 100,
+      branchCount: rows.length,
+    },
+    branches,
+  };
+}
+
 export async function getGroupDiscountsReport(req, res, next) {
   try {
     const group = await loadGroup(req);
     if (!group) return res.status(404).json({ error: 'Group not found' });
-    const from = req.query.from ? String(req.query.from).trim() : null;
-    const to = req.query.to ? String(req.query.to).trim() : null;
-    const rows = await forEachBranch(group, async (r) => {
-      const { start, end } = resolveBranchWindow(r, from, to);
-      return computeDiscountReport(r._id, { start, end });
-    });
-    let discountTotal = 0, discountedOrders = 0, cancelledCount = 0, cancelledAmount = 0, refundedCount = 0, refundedAmount = 0;
-    const branches = rows.map((row) => {
-      const s = row.value; const live = !row.error && !!s;
-      const d = s || { discountTotal: 0, discountedOrders: 0, cancelledCount: 0, cancelledAmount: 0, refundedCount: 0, refundedAmount: 0 };
-      discountTotal += d.discountTotal;
-      discountedOrders += d.discountedOrders;
-      cancelledCount += d.cancelledCount;
-      cancelledAmount += d.cancelledAmount;
-      refundedCount += d.refundedCount;
-      refundedAmount += d.refundedAmount;
-      return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, ...d };
-    });
-    res.json({
-      range: { from, to },
-      totals: {
-        discountTotal: Math.round(discountTotal * 100) / 100,
-        discountedOrders,
-        cancelledCount,
-        cancelledAmount: Math.round(cancelledAmount * 100) / 100,
-        refundedCount,
-        refundedAmount: Math.round(refundedAmount * 100) / 100,
-        branchCount: rows.length,
-      },
-      branches,
-    });
+    const result = await buildDiscountsReport(group, { from: req.query.from, to: req.query.to });
+    res.json(result);
   } catch (err) { next(err); }
+}
+
+export async function buildOffersReport(group, { from, to } = {}) {
+  from = from ? String(from).trim() : null;
+  to = to ? String(to).trim() : null;
+  const rows = await forEachBranch(group, async (r) => {
+    const { start, end } = resolveBranchWindow(r, from, to);
+    return computeOfferReport(r._id, { start, end });
+  });
+  const map = new Map();
+  for (const row of rows) for (const off of row.value || []) {
+    const key = off.code || off.label;
+    const cur = map.get(key) || { key, label: off.label, type: off.type, redemptions: 0, discountGiven: 0, revenueOnOffer: 0 };
+    cur.redemptions += off.redemptions;
+    cur.discountGiven += off.discountGiven;
+    cur.revenueOnOffer += off.revenueOnOffer;
+    map.set(key, cur);
+  }
+  const combined = [...map.values()]
+    .map((c) => ({ ...c, discountGiven: Math.round(c.discountGiven * 100) / 100, revenueOnOffer: Math.round(c.revenueOnOffer * 100) / 100 }))
+    .sort((a, b) => b.redemptions - a.redemptions);
+  const branches = rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, access: row.access, live: !row.error, offers: row.value || [] }));
+  return { range: { from, to }, combined, branches };
 }
 
 export async function getGroupOffersReport(req, res, next) {
   try {
     const group = await loadGroup(req);
     if (!group) return res.status(404).json({ error: 'Group not found' });
-    const from = req.query.from ? String(req.query.from).trim() : null;
-    const to = req.query.to ? String(req.query.to).trim() : null;
-    const rows = await forEachBranch(group, async (r) => {
-      const { start, end } = resolveBranchWindow(r, from, to);
-      return computeOfferReport(r._id, { start, end });
-    });
-    const map = new Map();
-    for (const row of rows) for (const off of row.value || []) {
-      const key = off.code || off.label;
-      const cur = map.get(key) || { key, label: off.label, type: off.type, redemptions: 0, discountGiven: 0, revenueOnOffer: 0 };
-      cur.redemptions += off.redemptions;
-      cur.discountGiven += off.discountGiven;
-      cur.revenueOnOffer += off.revenueOnOffer;
-      map.set(key, cur);
-    }
-    const combined = [...map.values()]
-      .map((c) => ({ ...c, discountGiven: Math.round(c.discountGiven * 100) / 100, revenueOnOffer: Math.round(c.revenueOnOffer * 100) / 100 }))
-      .sort((a, b) => b.redemptions - a.redemptions);
-    const branches = rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, access: row.access, live: !row.error, offers: row.value || [] }));
-    res.json({ range: { from, to }, combined, branches });
+    const result = await buildOffersReport(group, { from: req.query.from, to: req.query.to });
+    res.json(result);
   } catch (err) { next(err); }
 }
 
@@ -373,48 +394,53 @@ export async function createGroupOffers(req, res, next) {
   } catch (err) { next(err); }
 }
 
+export async function buildPaymentsReport(group, { from, to } = {}) {
+  from = from ? String(from).trim() : null;
+  to = to ? String(to).trim() : null;
+  const rows = await forEachBranch(group, async (r) => {
+    const { start, end } = resolveBranchWindow(r, from, to);
+    return computePaymentMixReport(r._id, { start, end });
+  });
+
+  const emptyByMethod = () => ({ cash: { orders: 0, revenue: 0 }, upi: { orders: 0, revenue: 0 }, card: { orders: 0, revenue: 0 }, online: { orders: 0, revenue: 0 }, unpaid: { orders: 0, revenue: 0 } });
+  const emptyBySource = () => ({ direct: 0, swiggy: 0, zomato: 0, other: 0 });
+  const byMethod = emptyByMethod();
+  const bySource = emptyBySource();
+  let unsettledCount = 0, unsettledAmount = 0, total = 0;
+
+  const branches = rows.map((row) => {
+    const s = row.value;
+    const live = !row.error && !!s;
+    if (s) {
+      for (const k of Object.keys(byMethod)) { byMethod[k].orders += s.byMethod[k]?.orders || 0; byMethod[k].revenue += s.byMethod[k]?.revenue || 0; }
+      for (const k of Object.keys(bySource)) bySource[k] += s.bySource[k] || 0;
+      unsettledCount += s.unsettledCount || 0;
+      unsettledAmount += s.unsettledAmount || 0;
+      total += s.total || 0;
+    }
+    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, ...(s || {}) };
+  });
+
+  const r2 = (n) => Math.round((n || 0) * 100) / 100;
+  for (const k of Object.keys(byMethod)) byMethod[k].revenue = r2(byMethod[k].revenue);
+  for (const k of Object.keys(bySource)) bySource[k] = r2(bySource[k]);
+  total = r2(total);
+  unsettledAmount = r2(unsettledAmount);
+  const aggregatorSharePct = total > 0 ? r2(((bySource.swiggy + bySource.zomato) / total) * 100) : 0;
+
+  return {
+    range: { from, to },
+    combined: { byMethod, bySource, aggregatorSharePct, unsettledCount, unsettledAmount, total },
+    branches,
+  };
+}
+
 export async function getGroupPaymentsReport(req, res, next) {
   try {
     const group = await loadGroup(req);
     if (!group) return res.status(404).json({ error: 'Group not found' });
-    const from = req.query.from ? String(req.query.from).trim() : null;
-    const to = req.query.to ? String(req.query.to).trim() : null;
-    const rows = await forEachBranch(group, async (r) => {
-      const { start, end } = resolveBranchWindow(r, from, to);
-      return computePaymentMixReport(r._id, { start, end });
-    });
-
-    const emptyByMethod = () => ({ cash: { orders: 0, revenue: 0 }, upi: { orders: 0, revenue: 0 }, card: { orders: 0, revenue: 0 }, online: { orders: 0, revenue: 0 }, unpaid: { orders: 0, revenue: 0 } });
-    const emptyBySource = () => ({ direct: 0, swiggy: 0, zomato: 0, other: 0 });
-    const byMethod = emptyByMethod();
-    const bySource = emptyBySource();
-    let unsettledCount = 0, unsettledAmount = 0, total = 0;
-
-    const branches = rows.map((row) => {
-      const s = row.value;
-      const live = !row.error && !!s;
-      if (s) {
-        for (const k of Object.keys(byMethod)) { byMethod[k].orders += s.byMethod[k]?.orders || 0; byMethod[k].revenue += s.byMethod[k]?.revenue || 0; }
-        for (const k of Object.keys(bySource)) bySource[k] += s.bySource[k] || 0;
-        unsettledCount += s.unsettledCount || 0;
-        unsettledAmount += s.unsettledAmount || 0;
-        total += s.total || 0;
-      }
-      return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, ...(s || {}) };
-    });
-
-    const r2 = (n) => Math.round((n || 0) * 100) / 100;
-    for (const k of Object.keys(byMethod)) byMethod[k].revenue = r2(byMethod[k].revenue);
-    for (const k of Object.keys(bySource)) bySource[k] = r2(bySource[k]);
-    total = r2(total);
-    unsettledAmount = r2(unsettledAmount);
-    const aggregatorSharePct = total > 0 ? r2(((bySource.swiggy + bySource.zomato) / total) * 100) : 0;
-
-    res.json({
-      range: { from, to },
-      combined: { byMethod, bySource, aggregatorSharePct, unsettledCount, unsettledAmount, total },
-      branches,
-    });
+    const result = await buildPaymentsReport(group, { from: req.query.from, to: req.query.to });
+    res.json(result);
   } catch (err) { next(err); }
 }
 
@@ -437,5 +463,42 @@ export async function toggleGroupOffers(req, res, next) {
       }
     }
     res.json({ updated, skipped });
+  } catch (err) { next(err); }
+}
+
+const REPORT_BUILDERS = {
+  sales: (group, opts) => buildSalesReport(group, opts),
+  offers: (group, opts) => buildOffersReport(group, opts),
+  leaderboard: (group, opts) => buildLeaderboardReport(group, opts),
+  discounts: (group, opts) => buildDiscountsReport(group, opts),
+  payments: (group, opts) => buildPaymentsReport(group, opts),
+};
+
+export async function exportGroupReport(req, res, next) {
+  try {
+    const report = req.params.report;
+    const builder = REPORT_BUILDERS[report];
+    if (!builder) return res.status(400).json({ error: `Unknown report: ${report}` });
+    const format = req.query.format === 'pdf' ? 'pdf' : 'csv';
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+
+    const data = await builder(group, {
+      from: req.query.from,
+      to: req.query.to,
+      type: req.query.type || 'summary',
+      metric: req.query.metric,
+    });
+
+    if (format === 'pdf') {
+      const buf = await groupReportToPdf(report, data, group.name);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="chain_${report}.pdf"`);
+      return res.send(buf);
+    }
+
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="chain_${report}_${req.query.from || 'today'}.csv"`);
+    res.send(groupReportToCsv(report, data));
   } catch (err) { next(err); }
 }
