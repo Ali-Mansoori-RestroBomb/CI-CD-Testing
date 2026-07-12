@@ -17,7 +17,7 @@ import { computeOfferReport } from '../utils/offerReport.js';
 import { computeDiscountReport } from '../utils/discountReport.js';
 import { computePaymentMixReport } from '../utils/paymentReport.js';
 import { groupReportToCsv, groupReportToPdf } from '../services/groupReportExport.js';
-import { buildPnlData, buildGstData } from './groupFinance.controller.js';
+import { buildPnlData, buildGstData, buildCashData } from './groupFinance.controller.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -466,6 +466,7 @@ const REPORT_BUILDERS = {
   payments: (group, opts) => buildPaymentsReport(group, opts),
   pnl: (group, opts) => buildPnlData(group, opts),
   gst: (group, opts) => buildGstData(group, opts),
+  cash: (group, opts) => buildCashData(group, opts),
 };
 
 export async function exportGroupReport(req, res, next) {

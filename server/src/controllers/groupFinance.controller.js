@@ -75,31 +75,35 @@ export async function getGroupGst(req, res, next) {
   } catch (err) { next(err); }
 }
 
+export async function buildCashData(group, { from, to } = {}) {
+  from = from ? String(from).trim() : null;
+  to = to ? String(to).trim() : null;
+  const rows = await forEachBranch(group, async (r) => {
+    const { start, end } = resolveBranchWindow(r, from, to);
+    return computeCashFlow(r._id, { start, end });
+  });
+  const combined = { cashSales: 0, cashOutExpense: 0, cashOutWithdrawal: 0, cashInDeposit: 0, netCash: 0 };
+  const branches = rows.map((row) => {
+    const c = row.value;
+    const live = !row.error && !!c;
+    if (c) {
+      combined.cashSales += c.cashSales || 0;
+      combined.cashOutExpense += c.cashOutExpense || 0;
+      combined.cashOutWithdrawal += c.cashOutWithdrawal || 0;
+      combined.cashInDeposit += c.cashInDeposit || 0;
+    }
+    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, cashSales: r2(c?.cashSales), cashOutExpense: r2(c?.cashOutExpense), cashOutWithdrawal: r2(c?.cashOutWithdrawal), cashInDeposit: r2(c?.cashInDeposit), netCash: r2(c?.netCash) };
+  });
+  for (const k of Object.keys(combined)) combined[k] = r2(combined[k]);
+  combined.netCash = r2(combined.cashSales + combined.cashInDeposit - combined.cashOutExpense - combined.cashOutWithdrawal);
+  return { range: { from, to }, combined, branches };
+}
+
 export async function getGroupCash(req, res, next) {
   try {
     const group = await loadGroup(req);
     if (!group) return res.status(404).json({ error: 'Group not found' });
-    const from = req.query.from ? String(req.query.from).trim() : null;
-    const to = req.query.to ? String(req.query.to).trim() : null;
-    const rows = await forEachBranch(group, async (r) => {
-      const { start, end } = resolveBranchWindow(r, from, to);
-      return computeCashFlow(r._id, { start, end });
-    });
-    const combined = { cashSales: 0, cashOutExpense: 0, cashOutWithdrawal: 0, cashInDeposit: 0, netCash: 0 };
-    const branches = rows.map((row) => {
-      const c = row.value;
-      const live = !row.error && !!c;
-      if (c) {
-        combined.cashSales += c.cashSales || 0;
-        combined.cashOutExpense += c.cashOutExpense || 0;
-        combined.cashOutWithdrawal += c.cashOutWithdrawal || 0;
-        combined.cashInDeposit += c.cashInDeposit || 0;
-      }
-      return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, cashSales: r2(c?.cashSales), cashOutExpense: r2(c?.cashOutExpense), cashOutWithdrawal: r2(c?.cashOutWithdrawal), cashInDeposit: r2(c?.cashInDeposit), netCash: r2(c?.netCash) };
-    });
-    for (const k of Object.keys(combined)) combined[k] = r2(combined[k]);
-    combined.netCash = r2(combined.cashSales + combined.cashInDeposit - combined.cashOutExpense - combined.cashOutWithdrawal);
-    res.json({ range: { from, to }, combined, branches });
+    res.json(await buildCashData(group, { from: req.query.from, to: req.query.to }));
   } catch (err) { next(err); }
 }
 

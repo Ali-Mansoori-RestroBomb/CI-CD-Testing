@@ -88,6 +88,14 @@ function csvGst(data) {
   return rows.join('\n') + '\n';
 }
 
+function csvCash(data) {
+  const rows = [csvRow(['Branch', 'Cash sales', 'Expenses', 'Withdrawals', 'Deposits', 'Net'])];
+  for (const b of data?.branches || []) {
+    rows.push(csvRow([b.name, b.cashSales ?? 0, b.cashOutExpense ?? 0, b.cashOutWithdrawal ?? 0, b.cashInDeposit ?? 0, b.netCash ?? 0]));
+  }
+  return rows.join('\n') + '\n';
+}
+
 const CSV_BUILDERS = {
   sales: csvSales,
   leaderboard: csvLeaderboard,
@@ -96,6 +104,7 @@ const CSV_BUILDERS = {
   payments: csvPayments,
   pnl: csvPnl,
   gst: csvGst,
+  cash: csvCash,
 };
 
 export function groupReportToCsv(report, data) {
@@ -112,6 +121,7 @@ const REPORT_TITLES = {
   payments: 'Payments Report',
   pnl: 'P&L Report',
   gst: 'GST Report',
+  cash: 'Cash Report',
 };
 
 function pdfRowsFor(report, data) {

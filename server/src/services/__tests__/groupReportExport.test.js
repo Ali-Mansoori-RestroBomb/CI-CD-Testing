@@ -44,3 +44,12 @@ test('gst CSV has header + one row per branch', () => {
   assert.match(csv, /27ABCDE1234F1Z5/);
   assert.match(csv, /1000/);
 });
+
+test('cash CSV has header + one row per branch', () => {
+  const data = { branches: [ { name: 'A', cashSales: 500, cashOutExpense: 100, cashOutWithdrawal: 50, cashInDeposit: 0, netCash: 350 } ] };
+  const csv = groupReportToCsv('cash', data);
+  const lines = csv.trim().split('\n');
+  assert.match(lines[0], /Cash sales/);
+  assert.match(csv, /A/);
+  assert.match(csv, /350/);
+});
