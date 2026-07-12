@@ -231,6 +231,97 @@ export async function voidExpense(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/**
+ * PATCH /:restaurantId/expenses/:id — fix a mistaken entry in place (wrong
+ * date/amount/mode/vendor/note) instead of void + re-enter. Owner/manager only
+ * (route-gated). Records every change in editHistory.
+ *
+ * Amount is locked on stock-purchase (inventoryItems) and PO-linked expenses:
+ * their amount is derived from stock lines / the PO, and inventory already moved.
+ */
+export async function editExpense(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const b = req.body || {};
+
+    const expense = await Expense.findOne({ _id: req.params.id, restaurantId });
+    if (!expense) return res.status(404).json({ error: 'Expense not found' });
+    if (expense.voided?.isVoided) return res.status(409).json({ error: 'Cannot edit a voided entry — record a new one instead' });
+
+    const changes = [];
+    const set = {};
+
+    if (b.amount != null) {
+      if (Array.isArray(expense.inventoryItems) && expense.inventoryItems.length) {
+        return res.status(400).json({ error: 'Amount of a stock purchase comes from its stock lines — void and re-enter to change it' });
+      }
+      if (expense.poId) {
+        return res.status(400).json({ error: 'Amount of a purchase order payment comes from the PO — void and re-enter to change it' });
+      }
+      const amount = Number(b.amount);
+      if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'amount must be greater than 0' });
+      if (amount > 10_000_000) return res.status(400).json({ error: 'amount exceeds the maximum of 10000000' });
+      if (amount !== expense.amount) {
+        changes.push({ field: 'amount', from: String(expense.amount), to: String(amount) });
+        set.amount = amount;
+      }
+    }
+
+    if (b.occurredAt != null) {
+      const occurredAt = new Date(b.occurredAt);
+      if (Number.isNaN(occurredAt.getTime())) return res.status(400).json({ error: 'Invalid occurredAt date' });
+      if (occurredAt.getTime() !== new Date(expense.occurredAt).getTime()) {
+        changes.push({ field: 'occurredAt', from: new Date(expense.occurredAt).toISOString(), to: occurredAt.toISOString() });
+        set.occurredAt = occurredAt;
+      }
+    }
+
+    if (b.paymentMode != null) {
+      const paymentMode = String(b.paymentMode);
+      if (!VALID_MODES.includes(paymentMode)) return res.status(400).json({ error: 'Invalid paymentMode' });
+      if (paymentMode !== expense.paymentMode) {
+        changes.push({ field: 'paymentMode', from: expense.paymentMode, to: paymentMode });
+        set.paymentMode = paymentMode;
+      }
+    }
+
+    for (const field of ['paidTo', 'notes', 'subCategory']) {
+      if (b[field] != null && String(b[field]) !== (expense[field] || '')) {
+        changes.push({ field, from: expense[field] || '', to: String(b[field]) });
+        set[field] = String(b[field]);
+      }
+    }
+
+    if (b.category != null) {
+      if (!mongoose.Types.ObjectId.isValid(String(b.category))) return res.status(400).json({ error: 'Invalid category id' });
+      if (String(b.category) !== String(expense.category || '')) {
+        changes.push({ field: 'category', from: String(expense.category || ''), to: String(b.category) });
+        set.category = b.category;
+      }
+    }
+
+    if (!changes.length) return res.status(400).json({ error: 'Nothing to change' });
+
+    const updated = await Expense.findOneAndUpdate(
+      { _id: expense._id, restaurantId, 'voided.isVoided': { $ne: true } },
+      {
+        $set: set,
+        $push: {
+          editHistory: {
+            at: new Date(),
+            by: toObjectIdOrNull(req.user?.id),
+            byName: req.user?.name || req.user?.email || '',
+            changes,
+          },
+        },
+      },
+      { new: true, runValidators: true },
+    ).lean();
+    if (!updated) return res.status(404).json({ error: 'Expense not found or already voided' });
+    res.json(updated);
+  } catch (err) { next(err); }
+}
+
 export async function expensesSummary(req, res, next) {
   try {
     const restaurantId = assertAccess(req);

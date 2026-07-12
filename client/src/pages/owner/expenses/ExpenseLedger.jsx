@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { listExpenses, expensesSummary, voidExpense } from '../../../api/expenses.js';
+import { listExpenses, expensesSummary, voidExpense, editExpense } from '../../../api/expenses.js';
 import Card from '../../../components/ui/Card.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 
@@ -57,6 +57,13 @@ export default function ExpenseLedger({ restaurantId, refreshKey, canManage = fa
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not void the entry');
     }
+  };
+
+  const [editing, setEditing] = useState(null); // the row being edited, or null
+  const onSaveEdit = async (id, body) => {
+    await editExpense(restaurantId, id, body);
+    setEditing(null);
+    fetchAll();
   };
 
   const setFilter = (k, v) => setFilters((f) => ({ ...f, [k]: v }));
@@ -118,7 +125,10 @@ export default function ExpenseLedger({ restaurantId, refreshKey, canManage = fa
                     <td className="text-right font-medium">{formatINR(r.amount)}</td>
                     <td className="text-right">
                       {canManage && (
-                        <button type="button" onClick={() => onVoid(r._id)} className="text-xs text-rose-600 hover:underline">Void</button>
+                        <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                          <button type="button" onClick={() => setEditing(r)} className="text-xs text-blue-600 hover:underline">Edit</button>
+                          <button type="button" onClick={() => onVoid(r._id)} className="text-xs text-rose-600 hover:underline">Void</button>
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -128,6 +138,113 @@ export default function ExpenseLedger({ restaurantId, refreshKey, canManage = fa
           </div>
         )}
       </Card>
+
+      {editing && (
+        <EditEntrySheet
+          entry={editing}
+          onClose={() => setEditing(null)}
+          onSave={onSaveEdit}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Fix a mistaken entry in place (wrong date/amount/mode) instead of void + re-enter. */
+function EditEntrySheet({ entry, onClose, onSave }) {
+  // Amount is derived for stock purchases / PO payments — locked there (server enforces too).
+  const amountLocked = (Array.isArray(entry.inventoryItems) && entry.inventoryItems.length > 0) || !!entry.poId;
+  const toLocalDate = (d) => { try { const x = new Date(d); return Number.isNaN(x.getTime()) ? '' : `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; } catch { return ''; } };
+  const [form, setForm] = useState({
+    amount: String(entry.amount ?? ''),
+    date: toLocalDate(entry.occurredAt),
+    paymentMode: entry.paymentMode || 'cash',
+    paidTo: entry.paidTo || '',
+    notes: entry.notes || '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    const body = {};
+    if (!amountLocked && Number(form.amount) !== Number(entry.amount)) body.amount = Number(form.amount);
+    if (form.date && form.date !== toLocalDate(entry.occurredAt)) {
+      // Keep the original time of day; only the calendar date was wrong.
+      const orig = new Date(entry.occurredAt);
+      const [y, m, d] = form.date.split('-').map(Number);
+      const merged = new Date(orig);
+      merged.setFullYear(y, m - 1, d);
+      body.occurredAt = merged.toISOString();
+    }
+    if (form.paymentMode !== entry.paymentMode) body.paymentMode = form.paymentMode;
+    if (form.paidTo !== (entry.paidTo || '')) body.paidTo = form.paidTo;
+    if (form.notes !== (entry.notes || '')) body.notes = form.notes;
+    if (!Object.keys(body).length) { onClose(); return; }
+    setSaving(true);
+    setError('');
+    try {
+      await onSave(entry._id, body);
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Could not save the changes');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center" onClick={onClose}>
+      <form
+        onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl"
+      >
+        <h3 className="text-base font-semibold text-gray-900">Edit entry</h3>
+        <p className="mt-0.5 text-xs text-gray-500">Every change is kept in the entry's history.</p>
+
+        {error && <Alert variant="error" className="mt-3">{error}</Alert>}
+
+        <div className="mt-4 space-y-3">
+          <label className="block">
+            <span className="text-xs font-medium uppercase tracking-wide text-gray-500">Amount (₹)</span>
+            <input
+              type="number" min="0.01" step="0.01" value={form.amount} disabled={amountLocked}
+              onChange={(e) => set('amount', e.target.value)}
+              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm disabled:bg-gray-50 disabled:text-gray-400"
+            />
+            {amountLocked && (
+              <span className="mt-1 block text-[11px] text-gray-400">
+                Amount comes from the stock lines / purchase order — void and re-enter to change it.
+              </span>
+            )}
+          </label>
+          <label className="block">
+            <span className="text-xs font-medium uppercase tracking-wide text-gray-500">Date</span>
+            <input type="date" value={form.date} onChange={(e) => set('date', e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm" />
+          </label>
+          <label className="block">
+            <span className="text-xs font-medium uppercase tracking-wide text-gray-500">Payment mode</span>
+            <select value={form.paymentMode} onChange={(e) => set('paymentMode', e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
+              {MODES.map((m) => <option key={m} value={m}>{m.toUpperCase()}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-xs font-medium uppercase tracking-wide text-gray-500">Paid to</span>
+            <input type="text" value={form.paidTo} onChange={(e) => set('paidTo', e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm" />
+          </label>
+          <label className="block">
+            <span className="text-xs font-medium uppercase tracking-wide text-gray-500">Note</span>
+            <input type="text" value={form.notes} onChange={(e) => set('notes', e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm" />
+          </label>
+        </div>
+
+        <div className="mt-5 flex gap-2">
+          <button type="button" onClick={onClose} className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium text-gray-600">Cancel</button>
+          <button type="submit" disabled={saving} className="flex-1 rounded-xl bg-gray-900 py-2.5 text-sm font-semibold text-white disabled:opacity-60">
+            {saving ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

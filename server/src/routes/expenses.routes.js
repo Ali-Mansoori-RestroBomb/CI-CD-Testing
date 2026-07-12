@@ -3,7 +3,7 @@ import multer from 'multer';
 import { requireExpenseAccess, requireOwnerOrManager, requireRestaurantOwner } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import {
-  createExpense, getExpense, listExpenses, voidExpense, expensesSummary,
+  createExpense, getExpense, listExpenses, voidExpense, editExpense, expensesSummary,
   listCategories, createCategory, archiveCategory, uploadReceipt,
   approveExpense, rejectExpense, listPending, getExpenseSettings, updateExpenseSettings,
 } from '../controllers/expenses.controller.js';
@@ -48,5 +48,7 @@ router.post('/:restaurantId/expenses', requireExpenseAccess, createExpense);
 router.get('/:restaurantId/expenses', requireExpenseAccess, listExpenses);
 router.get('/:restaurantId/expenses/:id', requireExpenseAccess, validateObjectId('id'), getExpense);
 router.post('/:restaurantId/expenses/:id/void', requireOwnerOrManager, validateObjectId('id'), voidExpense);
+// Fix a mistaken date/amount/mode in place — owner/manager, audit-trailed (editHistory).
+router.patch('/:restaurantId/expenses/:id', requireOwnerOrManager, validateObjectId('id'), editExpense);
 
 export default router;

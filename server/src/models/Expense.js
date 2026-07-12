@@ -51,6 +51,18 @@ const ExpenseSchema = new Schema(
       default: undefined,
     },
 
+    // In-place corrections (wrong date/amount at entry) — audit trail, newest last.
+    editHistory: {
+      type: [{
+        _id: false,
+        at: { type: Date, required: true },
+        by: { type: Schema.Types.ObjectId, default: null },
+        byName: { type: String, default: '' },
+        changes: [{ _id: false, field: String, from: String, to: String }],
+      }],
+      default: undefined,
+    },
+
     voided: {
       isVoided: { type: Boolean, default: false },
       by: { type: Schema.Types.ObjectId, default: null },

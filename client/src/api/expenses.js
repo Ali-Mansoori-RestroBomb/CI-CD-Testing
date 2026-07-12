@@ -15,6 +15,9 @@ export function createExpense(restaurantId, body) {
 export function voidExpense(restaurantId, id, reason) {
   return axios.post(`/restaurants/${restaurantId}/expenses/${id}/void`, { reason });
 }
+export function editExpense(restaurantId, id, body) {
+  return axios.patch(`/restaurants/${restaurantId}/expenses/${id}`, body);
+}
 export function listExpenseCategories(restaurantId) {
   return axios.get(`/restaurants/${restaurantId}/expenses/categories`);
 }
