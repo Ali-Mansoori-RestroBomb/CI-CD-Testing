@@ -23,7 +23,7 @@ function mkRes() {
   };
 }
 
-test('exportGroupReport csv for leaderboard includes branch name', async () => {
+test('exportGroupReport csv for leaderboard includes branch name and date range', async () => {
   const now = new Date();
   const rA = await Restaurant.create({ name: 'Bandra Branch', owner: { name: 'o', email: `a${Date.now()}${Math.random()}@x.com`, phone: '1', passwordHash: 'h' }, settings: { timezone: 'Asia/Kolkata' } });
   await Order.create([
@@ -36,6 +36,7 @@ test('exportGroupReport csv for leaderboard includes branch name', async () => {
   await exportGroupReport(req, res, (e) => { throw e; });
   assert.equal(res.headers['Content-Type'], 'text/csv');
   assert.match(res.sentBody, /Bandra Branch/);
+  assert.match(res.headers['Content-Disposition'], new RegExp(`chain_leaderboard_${ymd}_${ymd}\\.csv`));
 });
 
 test('exportGroupReport rejects unknown report with 400', async () => {

@@ -14,7 +14,7 @@ router.get('/group/reports/discounts', authenticate, requireGroupContext, getGro
 router.get('/group/reports/offers', authenticate, requireGroupContext, getGroupOffersReport);
 router.get('/group/reports/leaderboard', authenticate, requireGroupContext, getGroupLeaderboard);
 router.get('/group/reports/payments', authenticate, requireGroupContext, getGroupPaymentsReport);
-router.get('/group/reports/:report/export', authenticate, requireGroupContext, exportGroupReport);
+router.get('/group/reports/export/:report', authenticate, requireGroupContext, exportGroupReport);
 router.get('/group/offers', authenticate, requireGroupContext, getGroupOffers);
 router.post('/group/offers', authenticate, requireGroupContext, createGroupOffers);
 router.patch('/group/offers/toggle', authenticate, requireGroupContext, toggleGroupOffers);

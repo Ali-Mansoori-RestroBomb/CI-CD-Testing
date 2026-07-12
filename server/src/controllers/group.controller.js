@@ -483,6 +483,9 @@ export async function exportGroupReport(req, res, next) {
     const group = await loadGroup(req);
     if (!group) return res.status(404).json({ error: 'Group not found' });
 
+    const from = req.query.from || 'today';
+    const to = req.query.to || from;
+
     const data = await builder(group, {
       from: req.query.from,
       to: req.query.to,
@@ -493,12 +496,12 @@ export async function exportGroupReport(req, res, next) {
     if (format === 'pdf') {
       const buf = await groupReportToPdf(report, data, group.name);
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="chain_${report}.pdf"`);
+      res.setHeader('Content-Disposition', `attachment; filename="chain_${report}_${from}_${to}.pdf"`);
       return res.send(buf);
     }
 
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="chain_${report}_${req.query.from || 'today'}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="chain_${report}_${from}_${to}.csv"`);
     res.send(groupReportToCsv(report, data));
   } catch (err) { next(err); }
 }
