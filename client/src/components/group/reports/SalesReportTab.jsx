@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
-import { getGroupSalesReport } from '../../../api/group.js';
+import { useNavigate } from 'react-router-dom';
+import { getGroupSalesReport, enterBranchApi } from '../../../api/group.js';
+import { useAuthStore } from '../../../store/authStore.js';
 
 const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
@@ -143,24 +145,79 @@ function branchMetrics(type, data) {
   return { sales: 0, orders: 0 };
 }
 
-function BranchComparison({ view, branches }) {
-  const rows = (branches || []).map((b) => {
-    const m = branchMetrics(view, b.data);
-    return [b.name, inr(m.sales), m.orders, b.access];
-  });
+function OpenIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 10s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z" /><circle cx="10" cy="10" r="2" />
+    </svg>
+  );
+}
+
+function BranchComparison({ view, branches, onOpen }) {
   return (
     <div>
       <div className="mb-1 text-sm font-medium text-gray-700">By branch</div>
-      <Table head={['Branch', 'Sales', 'Orders', 'Access']} right={[1, 2]} rows={rows} />
+      <div className="overflow-x-auto rounded-lg border border-gray-200">
+        <table className="min-w-full text-sm">
+          <thead className="bg-gray-50 text-gray-600">
+            <tr>
+              <th className="px-3 py-2 text-left font-medium">Branch</th>
+              <th className="px-3 py-2 text-right font-medium">Sales</th>
+              <th className="px-3 py-2 text-right font-medium">Orders</th>
+              <th className="px-3 py-2 text-left font-medium">Access</th>
+              <th className="px-3 py-2 text-right font-medium">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {(branches || []).length === 0 && (
+              <tr><td colSpan={5} className="px-3 py-6 text-center text-gray-400">No data for this period.</td></tr>
+            )}
+            {(branches || []).map((b) => {
+              const m = branchMetrics(view, b.data);
+              return (
+                <tr key={b.restaurantId} className="hover:bg-gray-50">
+                  <td className="px-3 py-2">{b.name}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{inr(m.sales)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{m.orders}</td>
+                  <td className="px-3 py-2">{b.access}</td>
+                  <td className="px-3 py-2 text-right">
+                    <button type="button" onClick={() => onOpen(b)}
+                      className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100">
+                      <OpenIcon />View full report
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
 
 export default function SalesReportTab({ range }) {
+  const navigate = useNavigate();
   const [view, setView] = useState('summary');
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const openBranch = async (branch) => {
+    try {
+      const r = await enterBranchApi(branch.restaurantId);
+      const groupId = useAuthStore.getState().user?.groupId;
+      useAuthStore.getState().enterBranchSession({
+        user: { role: 'owner', restaurantId: r.restaurantId, actingAs: 'group', access: r.access, groupId },
+        restaurantId: r.restaurantId,
+        name: r.branchName || branch.name,
+        access: r.access,
+      });
+      navigate('/reports/sales' + (range?.from ? `?from=${range.from}&to=${range.to}` : ''));
+    } catch (e) {
+      setError(e?.response?.data?.error || e?.message || 'Failed to enter branch');
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -216,7 +273,7 @@ export default function SalesReportTab({ range }) {
           {view === 'payments' && <PaymentsView combined={combined} />}
           {view === 'channels' && <ChannelsView combined={combined} />}
 
-          <BranchComparison view={view} branches={branches} />
+          <BranchComparison view={view} branches={branches} onOpen={openBranch} />
         </div>
       )}
     </div>

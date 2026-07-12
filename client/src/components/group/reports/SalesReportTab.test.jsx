@@ -1,8 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../../../api/group.js', () => ({
   getGroupSalesReport: vi.fn(),
+  enterBranchApi: vi.fn(),
+}));
+
+vi.mock('../../../store/authStore.js', () => ({
+  useAuthStore: Object.assign(() => ({}), {
+    getState: () => ({ user: { groupId: 'g1' }, enterBranchSession: vi.fn() }),
+  }),
 }));
 
 import { getGroupSalesReport } from '../../../api/group.js';
@@ -38,14 +46,14 @@ describe('SalesReportTab', () => {
   });
 
   it('renders combined sales + per-branch rows', async () => {
-    render(<SalesReportTab range={{ from: '2026-07-12', to: '2026-07-12' }} />);
+    render(<MemoryRouter><SalesReportTab range={{ from: '2026-07-12', to: '2026-07-12' }} /></MemoryRouter>);
     expect(await screen.findByText('₹500')).toBeInTheDocument();
     expect(screen.getByText('Bandra')).toBeInTheDocument();
     expect(screen.getByText('Powai')).toBeInTheDocument();
   });
 
   it('refetches with type "items" when the Items view is clicked', async () => {
-    render(<SalesReportTab range={{ from: '2026-07-12', to: '2026-07-12' }} />);
+    render(<MemoryRouter><SalesReportTab range={{ from: '2026-07-12', to: '2026-07-12' }} /></MemoryRouter>);
     await screen.findByText('₹500');
 
     fireEvent.click(screen.getByRole('button', { name: /Items/i }));

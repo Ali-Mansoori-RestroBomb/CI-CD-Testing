@@ -2,6 +2,8 @@ import { useState } from 'react';
 import SalesReportTab from '../../components/group/reports/SalesReportTab.jsx';
 import OffersReportTab from '../../components/group/reports/OffersReportTab.jsx';
 import LeaderboardTab from '../../components/group/reports/LeaderboardTab.jsx';
+import DiscountsTab from '../../components/group/reports/DiscountsTab.jsx';
+import PaymentsTab from '../../components/group/reports/PaymentsTab.jsx';
 import ExpensesReportTab from '../../components/group/reports/ExpensesReportTab.jsx';
 
 function pad2(n) { return String(n).padStart(2, '0'); }
@@ -53,6 +55,12 @@ function TabIcon({ tab }) {
       </svg>
     );
   }
+  if (tab === 'discounts') {
+    return <svg {...common}><circle cx="6" cy="6" r="1.5" /><circle cx="14" cy="14" r="1.5" /><path d="M14.5 5.5l-9 9" /></svg>;
+  }
+  if (tab === 'payments') {
+    return <svg {...common}><rect x="3" y="5" width="14" height="10" rx="2" /><path d="M3 9h14M7 12h2" /></svg>;
+  }
   return <svg {...common}><rect x="3" y="5" width="14" height="10" rx="2" /><path d="M3 9h14M7 12h2" /></svg>;
 }
 
@@ -69,6 +77,8 @@ const TABS = [
   { key: 'sales', label: 'Sales', Component: SalesReportTab },
   { key: 'offers', label: 'Offers', Component: OffersReportTab },
   { key: 'leaderboard', label: 'Leaderboard', Component: LeaderboardTab },
+  { key: 'discounts', label: 'Discounts', Component: DiscountsTab },
+  { key: 'payments', label: 'Payments', Component: PaymentsTab },
   { key: 'expenses', label: 'Expenses', Component: ExpensesReportTab },
 ];
 

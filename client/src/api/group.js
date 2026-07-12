@@ -10,8 +10,22 @@ export const getGroupOffersReport = (from, to) =>
   axiosInstance.get('/group/reports/offers', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
 export const getGroupLeaderboard = (metric, from, to) =>
   axiosInstance.get('/group/reports/leaderboard', { params: { ...(metric ? { metric } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
+export const getGroupDiscountsReport = (from, to) =>
+  axiosInstance.get('/group/reports/discounts', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
+export const getGroupPaymentsReport = (from, to) =>
+  axiosInstance.get('/group/reports/payments', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
 export const enterBranchApi = (rid) => axiosInstance.post(`/group/branches/${rid}/enter`).then((r) => r.data); // → { token, restaurantId, access, branchName }
 export const resumeGroupApi = () => axiosInstance.post('/group/resume').then((r) => r.data); // → { user }
+
+// report ∈ {sales,offers,leaderboard,discounts,payments}
+export const groupReportExportUrl = (report, { from, to, format = 'csv', type } = {}) => {
+  const params = new URLSearchParams();
+  if (from) params.set('from', from);
+  if (to) params.set('to', to);
+  params.set('format', format);
+  if (type) params.set('type', type);
+  return `${axiosInstance.defaults.baseURL}/group/reports/export/${report}?${params.toString()}`;
+};
 
 export const getGroupOffers = () => axiosInstance.get('/group/offers').then((r) => r.data);
 export const createGroupOffer = (body) => axiosInstance.post('/group/offers', body).then((r) => r.data);
