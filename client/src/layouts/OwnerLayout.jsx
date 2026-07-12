@@ -235,7 +235,6 @@ export default function OwnerLayout() {
         </div>
       ) : (
         <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
-          <GroupBanner />
           {restaurant && <PlanExpiryBanner restaurant={restaurant} />}
           {restaurant && <PrinterModeMigrationBanner restaurant={restaurant} />}
           {askBarShown && (
@@ -262,6 +261,7 @@ export default function OwnerLayout() {
             planLabel={planLabel}
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
             headerRight={askBarShown ? null : bellEl}
+            groupBar={<GroupBanner />}
             topBar={askBarShown ? <AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /> : null}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (

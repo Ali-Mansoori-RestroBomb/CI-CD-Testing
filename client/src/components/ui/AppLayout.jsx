@@ -212,7 +212,7 @@ function IconExpandRight() {
   );
 }
 
-export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar }) {
+export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar, groupBar }) {
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -512,6 +512,8 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
 
       {/* Main content */}
       <main className={`flex-1 overflow-auto transition-[padding] duration-200 ease-in-out motion-reduce:transition-none ${sidebarCollapsed ? 'md:pl-16' : 'md:pl-64'}`}>
+        {/* Group "acting as branch" bar — sits inside the offset main so it never slides under the sidebar */}
+        {groupBar}
         {/* Top bar (Ask bar) — sticky inside the offset main so it never slides under the sidebar */}
         {topBar}
         {/* Urgent notification strip — rendered above page content */}
