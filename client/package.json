@@ -9,10 +9,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@ricky0123/vad-web": "^0.0.30",
     "@sentry/react": "^9.47.1",
     "axios": "^1.7.7",
     "jspdf": "^4.1.0",
     "jspdf-autotable": "^5.0.7",
+    "onnxruntime-web": "^1.27.0",
     "qrcode.react": "^3.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
