@@ -11,6 +11,7 @@ import NotificationTicker from '../components/notifications/NotificationTicker.j
 import { useNotifications } from '../hooks/useNotifications.js';
 import { useWakeLock } from '../hooks/useWakeLock.js';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
+import GroupBanner from '../components/group/GroupBanner.jsx';
 import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
@@ -234,6 +235,7 @@ export default function OwnerLayout() {
         </div>
       ) : (
         <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
+          <GroupBanner />
           {restaurant && <PlanExpiryBanner restaurant={restaurant} />}
           {restaurant && <PrinterModeMigrationBanner restaurant={restaurant} />}
           {askBarShown && (
