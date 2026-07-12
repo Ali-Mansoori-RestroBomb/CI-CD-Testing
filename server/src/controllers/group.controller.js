@@ -12,6 +12,7 @@ import Offer from '../models/Offer.js';
 import { createOfferForRestaurant } from '../services/offer.service.js';
 import { runSalesReport } from '../services/salesReport.service.js';
 import { SALES_TYPES, mergeSalesByType } from '../utils/salesMerge.js';
+import { computeOfferReport } from '../utils/offerReport.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -242,6 +243,33 @@ export async function getGroupExpenseReport(req, res, next) {
       return { restaurantId: row.restaurantId, name: row.name, access: row.access, expense: e, withdrawal: w, deposit: d, net: e + w - d, live };
     });
     res.json({ range: { from, to }, totals: { expense, withdrawal, deposit, net: expense + withdrawal - deposit, branchCount: rows.length }, byPaymentMode, branches });
+  } catch (err) { next(err); }
+}
+
+export async function getGroupOffersReport(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const from = req.query.from ? String(req.query.from).trim() : null;
+    const to = req.query.to ? String(req.query.to).trim() : null;
+    const rows = await forEachBranch(group, async (r) => {
+      const { start, end } = resolveBranchWindow(r, from, to);
+      return computeOfferReport(r._id, { start, end });
+    });
+    const map = new Map();
+    for (const row of rows) for (const off of row.value || []) {
+      const key = off.code || off.label;
+      const cur = map.get(key) || { key, label: off.label, type: off.type, redemptions: 0, discountGiven: 0, revenueOnOffer: 0 };
+      cur.redemptions += off.redemptions;
+      cur.discountGiven += off.discountGiven;
+      cur.revenueOnOffer += off.revenueOnOffer;
+      map.set(key, cur);
+    }
+    const combined = [...map.values()]
+      .map((c) => ({ ...c, discountGiven: Math.round(c.discountGiven * 100) / 100, revenueOnOffer: Math.round(c.revenueOnOffer * 100) / 100 }))
+      .sort((a, b) => b.redemptions - a.redemptions);
+    const branches = rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, access: row.access, live: !row.error, offers: row.value || [] }));
+    res.json({ range: { from, to }, combined, branches });
   } catch (err) { next(err); }
 }
 
