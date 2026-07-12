@@ -14,6 +14,7 @@ import { runSalesReport } from '../services/salesReport.service.js';
 import { SALES_TYPES, mergeSalesByType } from '../utils/salesMerge.js';
 import { computeOfferReport } from '../utils/offerReport.js';
 import { computeDiscountReport } from '../utils/discountReport.js';
+import { computePaymentMixReport } from '../utils/paymentReport.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -369,6 +370,51 @@ export async function createGroupOffers(req, res, next) {
       catch (e) { failed.push({ restaurantId: rid, error: e.message }); }
     }
     res.status(created.length ? 201 : 200).json({ created, skipped, failed });
+  } catch (err) { next(err); }
+}
+
+export async function getGroupPaymentsReport(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const from = req.query.from ? String(req.query.from).trim() : null;
+    const to = req.query.to ? String(req.query.to).trim() : null;
+    const rows = await forEachBranch(group, async (r) => {
+      const { start, end } = resolveBranchWindow(r, from, to);
+      return computePaymentMixReport(r._id, { start, end });
+    });
+
+    const emptyByMethod = () => ({ cash: { orders: 0, revenue: 0 }, upi: { orders: 0, revenue: 0 }, card: { orders: 0, revenue: 0 }, online: { orders: 0, revenue: 0 }, unpaid: { orders: 0, revenue: 0 } });
+    const emptyBySource = () => ({ direct: 0, swiggy: 0, zomato: 0, other: 0 });
+    const byMethod = emptyByMethod();
+    const bySource = emptyBySource();
+    let unsettledCount = 0, unsettledAmount = 0, total = 0;
+
+    const branches = rows.map((row) => {
+      const s = row.value;
+      const live = !row.error && !!s;
+      if (s) {
+        for (const k of Object.keys(byMethod)) { byMethod[k].orders += s.byMethod[k]?.orders || 0; byMethod[k].revenue += s.byMethod[k]?.revenue || 0; }
+        for (const k of Object.keys(bySource)) bySource[k] += s.bySource[k] || 0;
+        unsettledCount += s.unsettledCount || 0;
+        unsettledAmount += s.unsettledAmount || 0;
+        total += s.total || 0;
+      }
+      return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, ...(s || {}) };
+    });
+
+    const r2 = (n) => Math.round((n || 0) * 100) / 100;
+    for (const k of Object.keys(byMethod)) byMethod[k].revenue = r2(byMethod[k].revenue);
+    for (const k of Object.keys(bySource)) bySource[k] = r2(bySource[k]);
+    total = r2(total);
+    unsettledAmount = r2(unsettledAmount);
+    const aggregatorSharePct = total > 0 ? r2(((bySource.swiggy + bySource.zomato) / total) * 100) : 0;
+
+    res.json({
+      range: { from, to },
+      combined: { byMethod, bySource, aggregatorSharePct, unsettledCount, unsettledAmount, total },
+      branches,
+    });
   } catch (err) { next(err); }
 }
 
