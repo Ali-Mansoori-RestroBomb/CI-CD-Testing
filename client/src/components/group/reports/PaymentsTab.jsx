@@ -86,17 +86,14 @@ function MethodSplit({ byMethod }) {
 }
 
 function SourceSplit({ bySource }) {
-  const rows = Object.entries(SOURCE_LABELS).map(([key, label]) => {
-    const s = bySource?.[key] || { orders: 0, revenue: 0 };
-    return [label, s.orders ?? 0, inr(s.revenue)];
-  });
+  // Backend contract: bySource is a flat map of revenue numbers ({ direct, swiggy, zomato, other }).
+  const rows = Object.entries(SOURCE_LABELS).map(([key, label]) => [label, inr(bySource?.[key] ?? 0)]);
   return (
     <div className="overflow-x-auto rounded-lg border border-gray-200">
       <table className="min-w-full text-sm">
         <thead className="bg-gray-50 text-gray-600">
           <tr>
             <th className="px-3 py-2 text-left font-medium">Source</th>
-            <th className="px-3 py-2 text-right font-medium">Orders</th>
             <th className="px-3 py-2 text-right font-medium">Revenue</th>
           </tr>
         </thead>
@@ -105,7 +102,6 @@ function SourceSplit({ bySource }) {
             <tr key={i} className="hover:bg-gray-50">
               <td className="px-3 py-2">{r[0]}</td>
               <td className="px-3 py-2 text-right tabular-nums">{r[1]}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{r[2]}</td>
             </tr>
           ))}
         </tbody>
