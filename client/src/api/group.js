@@ -6,6 +6,10 @@ export const getGroupSalesReport = (type, from, to) =>
   axiosInstance.get(`/group/reports/sales/${type}`, { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
 export const getGroupExpenseReport = (from, to) =>
   axiosInstance.get('/group/reports/expenses', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
+export const getGroupOffersReport = (from, to) =>
+  axiosInstance.get('/group/reports/offers', { params: { ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
+export const getGroupLeaderboard = (metric, from, to) =>
+  axiosInstance.get('/group/reports/leaderboard', { params: { ...(metric ? { metric } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}) } }).then((r) => r.data);
 export const enterBranchApi = (rid) => axiosInstance.post(`/group/branches/${rid}/enter`).then((r) => r.data); // → { token, restaurantId, access, branchName }
 export const resumeGroupApi = () => axiosInstance.post('/group/resume').then((r) => r.data); // → { user }
 

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import SalesReportTab from '../../components/group/reports/SalesReportTab.jsx';
+import OffersReportTab from '../../components/group/reports/OffersReportTab.jsx';
+import LeaderboardTab from '../../components/group/reports/LeaderboardTab.jsx';
 import ExpensesReportTab from '../../components/group/reports/ExpensesReportTab.jsx';
 
 function pad2(n) { return String(n).padStart(2, '0'); }
@@ -30,18 +32,28 @@ function presetRange(key) {
 }
 
 function TabIcon({ tab }) {
+  const common = { viewBox: '0 0 20 20', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
   if (tab === 'sales') {
+    return <svg {...common}><path d="M3 15l4-5 3 3 6-8" /><path d="M13 5h3v3" /></svg>;
+  }
+  if (tab === 'offers') {
     return (
-      <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M3 15l4-5 3 3 6-8" /><path d="M13 5h3v3" />
+      <svg {...common}>
+        <path d="M9 3l2 2h4a1 1 0 0 1 1 1v4l2 2-2 2v4a1 1 0 0 1-1 1h-4l-2 2-2-2H3a1 1 0 0 1-1-1v-4l-2-2 2-2V6a1 1 0 0 1 1-1h4l2-2z" />
+        <circle cx="7.5" cy="8.5" r="0.75" fill="currentColor" /><path d="M7 13l6-6" />
       </svg>
     );
   }
-  return (
-    <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="5" width="14" height="10" rx="2" /><path d="M3 9h14M7 12h2" />
-    </svg>
-  );
+  if (tab === 'leaderboard') {
+    return (
+      <svg {...common}>
+        <path d="M6 4h8v3a4 4 0 0 1-8 0V4z" />
+        <path d="M6 5H4a2 2 0 0 0 2 3M14 5h2a2 2 0 0 1-2 3" />
+        <path d="M8 11v2M12 11v2M7 16h6M8 13h4l1 3H7l1-3z" />
+      </svg>
+    );
+  }
+  return <svg {...common}><rect x="3" y="5" width="14" height="10" rx="2" /><path d="M3 9h14M7 12h2" /></svg>;
 }
 
 function CalendarIcon() {
@@ -55,6 +67,8 @@ function CalendarIcon() {
 // Tabs are listed here so later tasks (Offers/Leaderboard/Discounts/Payments) can append entries.
 const TABS = [
   { key: 'sales', label: 'Sales', Component: SalesReportTab },
+  { key: 'offers', label: 'Offers', Component: OffersReportTab },
+  { key: 'leaderboard', label: 'Leaderboard', Component: LeaderboardTab },
   { key: 'expenses', label: 'Expenses', Component: ExpensesReportTab },
 ];
 
