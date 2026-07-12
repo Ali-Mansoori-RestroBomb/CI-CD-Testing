@@ -126,6 +126,88 @@ describe('resolveAppliedOffer', () => {
     assert.equal(result.discountAmount, 50);
   });
 
+  it('combo offer × 4 complete sets → discount multiplied (9 Teas ORD-1421 repro)', async () => {
+    const rid = fakeRestaurantId();
+    const toastId = new mongoose.Types.ObjectId();
+    const chaiId = new mongoose.Types.ObjectId();
+    const offer = await makeOffer(rid, {
+      type: 'combo',
+      value: undefined,
+      comboItems: [
+        { itemId: toastId, qty: 1, name: 'Lehsuniya Toast' },
+        { itemId: chaiId, qty: 1, name: 'Masala Maar Ke' },
+      ],
+      comboPrice: 49,
+    });
+    const items = [
+      { menuItemId: toastId, price: 70, quantity: 4 },
+      { menuItemId: chaiId, price: 15, quantity: 4 },
+    ];
+    const result = await resolveAppliedOffer({
+      restaurantId: rid,
+      offerId: offer._id,
+      items,
+      subtotal: 340,
+    });
+    // one set = 70 + 15 = 85 → 85 − 49 = 36; 4 complete sets → 144
+    assert.equal(result.discountAmount, 144);
+  });
+
+  it('combo multiplier limited by the scarcest item (4 toast + 2 chai → 2 sets)', async () => {
+    const rid = fakeRestaurantId();
+    const toastId = new mongoose.Types.ObjectId();
+    const chaiId = new mongoose.Types.ObjectId();
+    const offer = await makeOffer(rid, {
+      type: 'combo',
+      value: undefined,
+      comboItems: [
+        { itemId: toastId, qty: 1, name: 'Toast' },
+        { itemId: chaiId, qty: 1, name: 'Chai' },
+      ],
+      comboPrice: 49,
+    });
+    const items = [
+      { menuItemId: toastId, price: 70, quantity: 4 },
+      { menuItemId: chaiId, price: 15, quantity: 2 },
+    ];
+    const result = await resolveAppliedOffer({
+      restaurantId: rid,
+      offerId: offer._id,
+      items,
+      subtotal: 310,
+    });
+    assert.equal(result.discountAmount, 72);
+  });
+
+  it('combo counts the same item split across cart lines (9 Teas ORD-1420 repro)', async () => {
+    const rid = fakeRestaurantId();
+    const toastId = new mongoose.Types.ObjectId();
+    const chaiId = new mongoose.Types.ObjectId();
+    const offer = await makeOffer(rid, {
+      type: 'combo',
+      value: undefined,
+      comboItems: [
+        { itemId: toastId, qty: 2, name: 'Toast' },
+        { itemId: chaiId, qty: 1, name: 'Chai' },
+      ],
+      comboPrice: 120,
+    });
+    // Toast requirement (qty 2) is met only when the two 1-qty lines are summed.
+    const items = [
+      { menuItemId: toastId, price: 70, quantity: 1 },
+      { menuItemId: toastId, price: 70, quantity: 1 },
+      { menuItemId: chaiId, price: 15, quantity: 1 },
+    ];
+    const result = await resolveAppliedOffer({
+      restaurantId: rid,
+      offerId: offer._id,
+      items,
+      subtotal: 155,
+    });
+    // set = 70×2 + 15 = 155 → 155 − 120 = 35
+    assert.equal(result.discountAmount, 35);
+  });
+
   it('itemIds-scoped: discount computed only on matching items subtotal', async () => {
     const rid = fakeRestaurantId();
     const scopedItemId = new mongoose.Types.ObjectId();

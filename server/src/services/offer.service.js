@@ -46,13 +46,26 @@ export async function resolveAppliedOffer({ restaurantId, offerId, offerCode, it
   if (offer.type === 'combo') {
     if (!Array.isArray(offer.comboItems) || offer.comboItems.length === 0)
       throw bad('Invalid combo offer configuration');
+    // Aggregate cart quantities per menu item — the same item can arrive split
+    // across multiple cart lines (e.g. added twice at Fast POS).
+    const cartQty = new Map();
+    const cartPrice = new Map();
+    for (const oi of items) {
+      const key = oi.menuItemId?.toString();
+      if (!key) continue;
+      cartQty.set(key, (cartQty.get(key) || 0) + (Number(oi.quantity) || 0));
+      if (!cartPrice.has(key)) cartPrice.set(key, Number(oi.price) || 0);
+    }
     const missingComboItems = [];
+    let comboSets = Infinity;
     for (const ci of offer.comboItems) {
       const ciIdStr = ci.itemId.toString();
       const requiredQty = ci.qty || 1;
-      const match = items.find((oi) => oi.menuItemId?.toString() === ciIdStr);
-      if (!match || match.quantity < requiredQty) {
-        missingComboItems.push({ name: ci.name || match?.name || 'Required item', requiredQty });
+      const haveQty = cartQty.get(ciIdStr) || 0;
+      if (haveQty < requiredQty) {
+        missingComboItems.push({ name: ci.name || 'Required item', requiredQty });
+      } else {
+        comboSets = Math.min(comboSets, Math.floor(haveQty / requiredQty));
       }
     }
     if (missingComboItems.length > 0) {
@@ -61,10 +74,13 @@ export async function resolveAppliedOffer({ restaurantId, offerId, offerCode, it
       throw e;
     }
     const comboItemTotal = offer.comboItems.reduce((s, ci) => {
-      const match = items.find((oi) => oi.menuItemId?.toString() === ci.itemId.toString());
-      return s + (match ? (Number(match.price) || 0) * (ci.qty || 1) : 0);
+      const price = cartPrice.get(ci.itemId.toString()) || 0;
+      return s + price * (ci.qty || 1);
     }, 0);
-    discountAmount = Math.max(0, comboItemTotal - (Number(offer.comboPrice) || 0));
+    // The discount applies once per COMPLETE combo set in the cart: 4× toast +
+    // 4× chai with a toast+chai combo = 4 sets, each at the combo price.
+    if (!Number.isFinite(comboSets) || comboSets < 1) comboSets = 1;
+    discountAmount = Math.max(0, comboItemTotal - (Number(offer.comboPrice) || 0)) * comboSets;
   } else if (offer.type === 'percentage') {
     discountAmount = Math.round((applicableSubtotal * Math.min(100, Math.max(0, Number(offer.value) || 0))) / 100);
   } else if (offer.type === 'fixed') {

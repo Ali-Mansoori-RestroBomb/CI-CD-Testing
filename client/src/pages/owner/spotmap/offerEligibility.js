@@ -124,27 +124,42 @@ export function evaluateOffers(offers, items, subtotal, now = Date.now()) {
     let discountAmount = 0;
 
     if (offer.type === 'combo') {
-      // Combo: require all comboItems present at the required qty
+      // Combo: require all comboItems present at the required qty.
+      // Aggregate cart quantities per menu item — the same item can be split
+      // across multiple cart lines (e.g. added twice at Fast POS).
       const comboItems = Array.isArray(offer.comboItems) ? offer.comboItems : [];
+      const cartQty = new Map();
+      const cartPrice = new Map();
+      for (const oi of items) {
+        const key = oi.menuItemId != null ? String(oi.menuItemId) : null;
+        if (!key) continue;
+        cartQty.set(key, (cartQty.get(key) || 0) + (Number(oi.quantity) || 0));
+        if (!cartPrice.has(key)) cartPrice.set(key, Number(oi.price) || 0);
+      }
       const missingNames = [];
+      let comboSets = Infinity;
       for (const ci of comboItems) {
         const ciIdStr = String(ci.itemId);
         const requiredQty = ci.qty || 1;
-        const match = items.find((oi) => String(oi.menuItemId) === ciIdStr);
-        if (!match || match.quantity < requiredQty) {
+        const haveQty = cartQty.get(ciIdStr) || 0;
+        if (haveQty < requiredQty) {
           missingNames.push(ci.name || 'item');
+        } else {
+          comboSets = Math.min(comboSets, Math.floor(haveQty / requiredQty));
         }
       }
       if (missingNames.length) {
         // Name the missing items so the cashier knows what to add to unlock the combo.
         return { ...base, active: true, eligible: false, discountPreview: 0, reason: `Add ${missingNames.join(' + ')}` };
       }
-      // comboItemTotal = sum of match.price * ci.qty for each combo item
+      // comboItemTotal = sum of price * ci.qty for each combo item, then the
+      // discount applies once per COMPLETE combo set in the cart (mirrors server).
       const comboItemTotal = comboItems.reduce((s, ci) => {
-        const match = items.find((oi) => String(oi.menuItemId) === String(ci.itemId));
-        return s + (match ? match.price * (ci.qty || 1) : 0);
+        const price = cartPrice.get(String(ci.itemId)) || 0;
+        return s + price * (ci.qty || 1);
       }, 0);
-      discountAmount = Math.max(0, comboItemTotal - (offer.comboPrice || 0));
+      if (!Number.isFinite(comboSets) || comboSets < 1) comboSets = 1;
+      discountAmount = Math.max(0, comboItemTotal - (offer.comboPrice || 0)) * comboSets;
     } else if (offer.type === 'percentage') {
       // Math.round(applicableSubtotal * clamp(value, 0, 100) / 100)
       discountAmount = Math.round(

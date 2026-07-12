@@ -174,6 +174,59 @@ describe('manualOrderOffer (createManualOrder)', () => {
   });
 
   // ---------------------------------------------------------------------------
+  // Case 1b: combo offer punched with 4 complete sets in one order
+  //   (9 Teas ORD-1421 repro: 4× toast @70 + 4× chai @15, combo @49)
+  //   - subtotal = 340; per-set discount = 85 − 49 = 36; 4 sets → 144
+  //   - total = 340 − 144 = 196
+  // ---------------------------------------------------------------------------
+  test('createManualOrder with combo offerId × 4 sets: discount 144, total 196', async () => {
+    const { default: supertest } = await import('supertest');
+    const restaurant = await seedRestaurant();
+    const toast = await seedMenuItem(restaurant._id, { price: 70 });
+    const chai = await seedMenuItem(restaurant._id, { price: 15 });
+    const offer = await Offer.create({
+      restaurantId: restaurant._id,
+      label: 'Toast + Chai @ 49',
+      type: 'combo',
+      comboItems: [
+        { itemId: toast._id, qty: 1, name: 'Toast' },
+        { itemId: chai._id, qty: 1, name: 'Chai' },
+      ],
+      comboPrice: 49,
+      isActive: true,
+      startAt: new Date(Date.now() - 1000 * 60 * 60),
+      endAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
+      usageCount: 0,
+    });
+
+    const res = await supertest(app)
+      .post(`/manual/${restaurant._id}/orders`)
+      .send({
+        orderType: 'counter',
+        items: [
+          { menuItemId: toast._id.toString(), quantity: 4, price: 70 },
+          { menuItemId: chai._id.toString(), quantity: 4, price: 15 },
+        ],
+        offerId: offer._id.toString(),
+      });
+
+    assert.equal(res.status, 201, `expected 201, got ${res.status}: ${JSON.stringify(res.body)}`);
+
+    const savedOrder = await Order.findOne({ restaurantId: restaurant._id }).lean();
+    assert.ok(savedOrder, 'order should have been created');
+    assert.equal(
+      savedOrder.appliedOffer?.discountAmount,
+      144,
+      `appliedOffer.discountAmount should be 144 (36 × 4 sets), got ${savedOrder.appliedOffer?.discountAmount}`,
+    );
+    assert.equal(
+      savedOrder.total,
+      196,
+      `order.total should be 196 (340 − 144), got ${savedOrder.total}`,
+    );
+  });
+
+  // ---------------------------------------------------------------------------
   // Case 2: createManualOrder with offerId AND manualDiscount → 400, no order
   // ---------------------------------------------------------------------------
   test('createManualOrder with offerId + manualDiscount: 400, no order created', async () => {

@@ -200,6 +200,68 @@ describe('evaluateOffers', () => {
       // comboItemTotal=200*1=200, discount=max(0,200-0)=200, cap to 500 => 200
       expect(results[0].discountPreview).toBe(200);
     });
+
+    it('multiplies the discount by the number of complete combo sets (9 Teas repro)', () => {
+      const offers = [
+        makeOffer({
+          type: 'combo',
+          comboItems: [
+            { itemId: 'toast', name: 'Lehsuniya Toast', qty: 1 },
+            { itemId: 'chai', name: 'Masala Maar Ke', qty: 1 },
+          ],
+          comboPrice: 49,
+        }),
+      ];
+      const items = [
+        { menuItemId: 'toast', price: 70, quantity: 4 },
+        { menuItemId: 'chai', price: 15, quantity: 4 },
+      ];
+      const results = evaluateOffers(offers, items, 340, NOW);
+      // one set = 85 − 49 = 36; 4 complete sets → 144
+      expect(results[0].eligible).toBe(true);
+      expect(results[0].discountPreview).toBe(144);
+    });
+
+    it('limits combo sets by the scarcest item', () => {
+      const offers = [
+        makeOffer({
+          type: 'combo',
+          comboItems: [
+            { itemId: 'toast', name: 'Toast', qty: 1 },
+            { itemId: 'chai', name: 'Chai', qty: 1 },
+          ],
+          comboPrice: 49,
+        }),
+      ];
+      const items = [
+        { menuItemId: 'toast', price: 70, quantity: 4 },
+        { menuItemId: 'chai', price: 15, quantity: 2 },
+      ];
+      const results = evaluateOffers(offers, items, 310, NOW);
+      expect(results[0].discountPreview).toBe(72);
+    });
+
+    it('sums the same item split across cart lines', () => {
+      const offers = [
+        makeOffer({
+          type: 'combo',
+          comboItems: [
+            { itemId: 'toast', name: 'Toast', qty: 2 },
+            { itemId: 'chai', name: 'Chai', qty: 1 },
+          ],
+          comboPrice: 120,
+        }),
+      ];
+      const items = [
+        { menuItemId: 'toast', price: 70, quantity: 1 },
+        { menuItemId: 'toast', price: 70, quantity: 1 },
+        { menuItemId: 'chai', price: 15, quantity: 1 },
+      ];
+      const results = evaluateOffers(offers, items, 155, NOW);
+      // set = 70×2 + 15 = 155 → 155 − 120 = 35
+      expect(results[0].eligible).toBe(true);
+      expect(results[0].discountPreview).toBe(35);
+    });
   });
 
   describe('itemIds scoping', () => {
