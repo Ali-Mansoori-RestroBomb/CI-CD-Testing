@@ -25,8 +25,8 @@ export async function closeShift(req, res, next) {
 
     // Prefer the currently-open drawer; fall back to the legacy ad-hoc window.
     const openDrawer = await ShiftReport.findOne({ restaurantId, status: 'open' });
-    const shiftStart = openDrawer?.openedAt
-      ? new Date(openDrawer.openedAt)
+    const shiftStart = (openDrawer?.windowFrom || openDrawer?.openedAt)
+      ? new Date(openDrawer.windowFrom || openDrawer.openedAt)
       : (req.body.openedAt ? new Date(req.body.openedAt) : new Date(new Date().setHours(0, 0, 0, 0)));
     const shiftEnd = new Date();
     const openingFloatResolved = openDrawer
@@ -239,12 +239,29 @@ export async function openShift(req, res, next) {
 
     const openingFloat = Math.max(0, Number(req.body?.openingFloat) || 0);
     const now = new Date();
+
+    // Late open must not orphan the morning's sales: the register window starts at
+    // the business-day start (or the previous drawer's close, whichever is later),
+    // not at the moment the cashier taps "Open".
+    const rest = await Restaurant.findById(restaurantId).select('settings.businessDayStart').lean();
+    const offsetMin = businessDayOffsetMinutes(rest);
+    const dayStart = new Date(now);
+    dayStart.setHours(0, 0, 0, 0);
+    dayStart.setMinutes(dayStart.getMinutes() + offsetMin);
+    if (dayStart > now) dayStart.setDate(dayStart.getDate() - 1); // before day-start hour → the business day began yesterday
+    const lastClose = await ShiftReport.findOne({ restaurantId, status: 'closed' })
+      .sort({ closedAt: -1 }).select('closedAt').lean();
+    let windowFrom = dayStart;
+    if (lastClose?.closedAt && new Date(lastClose.closedAt) > windowFrom) windowFrom = new Date(lastClose.closedAt);
+    if (windowFrom > now) windowFrom = now;
+
     try {
       const shift = await ShiftReport.create({
         restaurantId,
         status: 'open',
         shiftDate: now,
         openedAt: now,
+        windowFrom,
         openedBy: req.user.id,
         openedByName: req.user.name || req.user.email,
         openingFloat,
@@ -318,7 +335,7 @@ export async function getCurrentShift(req, res, next) {
     }
 
     const rid = new mongoose.Types.ObjectId(restaurantId);
-    const from = shift.openedAt || shift.createdAt;
+    const from = shift.windowFrom || shift.openedAt || shift.createdAt;
     const to = new Date();
 
     // All four window reads are independent — fetch in parallel, then tally in memory.
@@ -467,7 +484,7 @@ export async function getDailyReport(req, res, next) {
     }
     if (!shift) return res.json({ hasData: false });
 
-    const from = shift.openedAt || shift.createdAt;
+    const from = shift.windowFrom || shift.openedAt || shift.createdAt;
     const to = shift.status === 'closed' ? (shift.closedAt || new Date()) : new Date();
     const restaurant = await Restaurant.findById(rid).select('name').lean();
 

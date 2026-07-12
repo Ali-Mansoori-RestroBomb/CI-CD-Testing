@@ -7,6 +7,10 @@ const ShiftReportSchema = new Schema(
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     shiftDate: { type: Date, required: true },
     openedAt: { type: Date },
+    // Where the register window actually starts. On a late open this anchors BACK
+    // to max(last drawer close, business-day start) so pre-open orders still count.
+    // Old shifts lack it — consumers fall back to openedAt.
+    windowFrom: { type: Date, default: null },
     closedAt: { type: Date, default: Date.now },
     closedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     closedByName: { type: String },
