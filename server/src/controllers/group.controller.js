@@ -6,6 +6,7 @@ import { setAuthCookie, AUTH_COOKIE } from '../services/cookieAuth.js';
 import { computeTodaySummary } from '../utils/todaySummary.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { forEachBranch } from '../services/groupFanout.js';
+import { computeExpenseSummary } from '../utils/expenseSummary.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -194,5 +195,28 @@ export async function getGroupSalesReport(req, res, next) {
       totals: { sales, orders, avgOrderValue: orders ? Math.round((sales / orders) * 100) / 100 : 0, branchCount: rows.length },
       byPayment, byChannel, branches, topItems,
     });
+  } catch (err) { next(err); }
+}
+
+export async function getGroupExpenseReport(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const from = req.query.from ? String(req.query.from).trim() : null;
+    const to = req.query.to ? String(req.query.to).trim() : null;
+    const rows = await forEachBranch(group, async (r) => {
+      const { start, end } = resolveBranchWindow(r, from, to);
+      return computeExpenseSummary(r._id, { start, end });
+    });
+    const byPaymentMode = { cash: 0, upi: 0, card: 0, bank: 0, credit: 0 };
+    let expense = 0, withdrawal = 0, deposit = 0;
+    const branches = rows.map((row) => {
+      const s = row.value; const live = !row.error && !!s;
+      const e = s?.expense || 0, w = s?.withdrawal || 0, d = s?.deposit || 0;
+      expense += e; withdrawal += w; deposit += d;
+      if (s) for (const k of Object.keys(byPaymentMode)) byPaymentMode[k] += s.byPaymentMode[k] || 0;
+      return { restaurantId: row.restaurantId, name: row.name, access: row.access, expense: e, withdrawal: w, deposit: d, net: e, live };
+    });
+    res.json({ range: { from, to }, totals: { expense, withdrawal, deposit, net: expense, branchCount: rows.length }, byPaymentMode, branches });
   } catch (err) { next(err); }
 }
