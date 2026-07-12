@@ -30,6 +30,9 @@ function accessFromReq(req) {
  * that lacks `access` (normal owners, staff, public).
  */
 export function enforceViewOnly(req, res, next) {
+  // Group navigation + logout are never branch writes — a view-only session must still switch/leave.
+  const path = req.path || '';
+  if (path.startsWith('/api/v1/group/') || path === '/api/v1/restaurants/sessions/logout') return next();
   if (MUTATING.has(req.method) && !READ_ALLOWLIST.has(req.path) && accessFromReq(req) === 'view') {
     return res.status(403).json({ error: 'This branch is view-only for your group account.' });
   }

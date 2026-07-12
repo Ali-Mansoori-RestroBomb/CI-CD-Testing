@@ -67,6 +67,13 @@ export const requireOwner = [authenticate, authorize('owner')];
 export const requireSuperadmin = [authenticate, authorize('superadmin', 'root')];
 export const requireGroupOwner = [authenticate, authorize('group_owner')];
 
+/** Group context: either the pure group_owner session OR an owner token acting as the group inside a branch. */
+export function requireGroupContext(req, res, next) {
+  const u = req.user;
+  if (u?.groupId && (u.role === 'group_owner' || u.actingAs === 'group')) return next();
+  return res.status(403).json({ error: 'Forbidden' });
+}
+
 /** Require user to have one of the roles and have restaurantId (for restaurant-scoped routes). */
 export function requireRestaurantRole(...roles) {
   return (req, res, next) => {

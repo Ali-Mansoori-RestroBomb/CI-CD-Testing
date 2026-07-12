@@ -30,16 +30,21 @@ export default function BranchSwitcher() {
   };
 
   const onPick = async (b) => {
-    const r = await enterBranchApi(b.restaurantId);
-    const groupId = useAuthStore.getState().user?.groupId;
-    useAuthStore.getState().enterBranchSession({
-      user: { role: 'owner', restaurantId: r.restaurantId, actingAs: 'group', access: r.access, groupId },
-      restaurantId: r.restaurantId,
-      name: r.branchName || b.name,
-      access: r.access,
-    });
-    setOpen(false);
-    navigate('/dashboard');
+    try {
+      const r = await enterBranchApi(b.restaurantId);
+      const groupId = useAuthStore.getState().user?.groupId;
+      useAuthStore.getState().enterBranchSession({
+        user: { role: 'owner', restaurantId: r.restaurantId, actingAs: 'group', access: r.access, groupId },
+        restaurantId: r.restaurantId,
+        name: r.branchName || b.name,
+        access: r.access,
+      });
+      navigate('/dashboard');
+    } catch {
+      // enter-branch failed — leave the user on the switcher, dropdown still shown
+    } finally {
+      setOpen(false);
+    }
   };
 
   return (

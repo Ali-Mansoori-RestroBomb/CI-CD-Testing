@@ -81,15 +81,19 @@ export default function GroupHome() {
   const visibleBranches = branches.filter((b) => !hidden.includes(b.restaurantId));
 
   const open = async (b) => {
-    const r = await enterBranchApi(b.restaurantId);
-    const groupId = useAuthStore.getState().user?.groupId;
-    useAuthStore.getState().enterBranchSession({
-      user: { role: 'owner', restaurantId: r.restaurantId, actingAs: 'group', access: r.access, groupId },
-      restaurantId: r.restaurantId,
-      name: r.branchName || b.name,
-      access: r.access,
-    });
-    navigate('/dashboard');
+    try {
+      const r = await enterBranchApi(b.restaurantId);
+      const groupId = useAuthStore.getState().user?.groupId;
+      useAuthStore.getState().enterBranchSession({
+        user: { role: 'owner', restaurantId: r.restaurantId, actingAs: 'group', access: r.access, groupId },
+        restaurantId: r.restaurantId,
+        name: r.branchName || b.name,
+        access: r.access,
+      });
+      navigate('/dashboard');
+    } catch (e) {
+      setError(e?.response?.data?.error || e?.message || 'Failed to enter branch');
+    }
   };
 
   if (loading) {
