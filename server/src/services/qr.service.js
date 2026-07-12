@@ -242,3 +242,62 @@ export async function generateSingleTableQRPdf(table, restaurantId, restaurantNa
   doc.end();
   return bufferPromise;
 }
+
+/**
+ * Find-or-create the store's single "Counter Pickup" table (tableType 'counter'),
+ * backfilling a qrToken if missing. One home for the counter-token logic, shared
+ * by public resolveCounter and the self-order QR generators.
+ */
+export async function getOrCreateCounterTable(restaurantId) {
+  let table = await Table.findOne({ restaurantId, tableType: 'counter', isActive: true });
+  if (!table) {
+    table = await Table.create({
+      restaurantId,
+      tableType: 'counter',
+      tableNumber: 0,
+      label: 'Counter Pickup',
+      isActive: true,
+      qrToken: `counter_${restaurantId}_${Date.now()}`,
+    });
+  } else if (!table.qrToken) {
+    table.qrToken = `counter_${restaurantId}_${Date.now()}`;
+    await table.save();
+  }
+  return table;
+}
+
+const SELF_ORDER_TAGLINE = 'Scan to order · pay at counter · sit anywhere';
+
+/** Preview payload for the self-order QR. `restaurant` needs { _id, slug }. */
+export async function getSelfOrderQrPayload(restaurant) {
+  const table = await getOrCreateCounterTable(restaurant._id);
+  const url = getQrUrlForToken(restaurant._id, table.qrToken, restaurant.slug, 'counter');
+  const pngDataUrl = await QRCode.toDataURL(url, { width: 320, margin: 1 });
+  return { url, pngDataUrl };
+}
+
+/** Printable A4 PDF of the self-order QR. `restaurant` needs { _id, name, slug }. */
+export async function generateSelfOrderQRPdf(restaurant) {
+  const table = await getOrCreateCounterTable(restaurant._id);
+  const url = getQrUrlForToken(restaurant._id, table.qrToken, restaurant.slug, 'counter');
+  const qrSize = 260;
+  const buf = await QRCode.toBuffer(url, { width: qrSize, margin: 1, type: 'png' });
+
+  const doc = new PDFDocument({ size: 'A4', margin: 40 });
+  const chunks = [];
+  doc.on('data', (chunk) => chunks.push(chunk));
+  const bufferPromise = new Promise((resolve, reject) => {
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+  });
+
+  doc.moveDown(2);
+  doc.fontSize(26).text(restaurant.name || 'Restaurant', { align: 'center' });
+  doc.moveDown(1.5);
+  const imgX = (doc.page.width - doc.page.margins.left - doc.page.margins.right) / 2 - qrSize / 2 + doc.page.margins.left;
+  doc.image(buf, imgX, doc.y, { width: qrSize, height: qrSize });
+  doc.moveDown(1.5);
+  doc.fontSize(14).text(SELF_ORDER_TAGLINE, { align: 'center' });
+  doc.end();
+  return bufferPromise;
+}

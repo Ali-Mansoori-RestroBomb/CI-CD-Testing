@@ -57,6 +57,7 @@ import { geocodePinCode as geocodePinCodeService } from '../services/pincode.ser
 import { createNotification } from '../services/notification.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
 import { getCounterQueuePosition } from '../services/queuePosition.service.js';
+import { getOrCreateCounterTable } from '../services/qr.service.js';
 import { isRestaurantOpen, nextOpenTime } from '../utils/operatingHours.js';
 import { resolveAppliedOffer } from '../services/offer.service.js';
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
@@ -2753,21 +2754,7 @@ export async function resolveCounter(req, res, next) {
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     if (restaurant.isSuspended) return res.status(403).json({ error: 'Restaurant unavailable' });
 
-    let table = await Table.findOne({ restaurantId, tableType: 'counter', isActive: true });
-    if (!table) {
-      table = await Table.create({
-        restaurantId,
-        tableType: 'counter',
-        tableNumber: 0,
-        label: 'Counter Pickup',
-        isActive: true,
-        qrToken: `counter_${restaurantId}_${Date.now()}`,
-      });
-    } else if (!table.qrToken) {
-      // Backfill token for counter tables created before fix
-      table.qrToken = `counter_${restaurantId}_${Date.now()}`;
-      await table.save();
-    }
+    const table = await getOrCreateCounterTable(restaurantId);
     res.json({ tableToken: table.qrToken, tableId: table._id, restaurantName: restaurant.name });
   } catch (err) {
     next(err);
