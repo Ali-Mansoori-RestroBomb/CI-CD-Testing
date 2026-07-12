@@ -1,5 +1,7 @@
+import { useState, useEffect } from 'react';
 import { NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore.js';
+import { getGroupMe } from '../api/group.js';
 
 const navItems = [
   {
@@ -53,13 +55,21 @@ const navItems = [
 
 export default function GroupLayout() {
   const navigate = useNavigate();
+  const [groupName, setGroupName] = useState('Your group');
+
+  useEffect(() => {
+    let cancelled = false;
+    getGroupMe()
+      .then((me) => {
+        if (!cancelled && me?.group?.name) setGroupName(me.group.name);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   if (!useAuthStore.getState().isGroup()) {
     return <Navigate to="/login" replace />;
   }
-
-  const group = useAuthStore((s) => s.group);
-  const groupName = group?.name || 'Your group';
 
   const handleLogout = async () => {
     await useAuthStore.getState().logout();

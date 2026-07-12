@@ -156,7 +156,9 @@ function CreateOfferPanel({ branches, onCreated }) {
       {error && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
       {result && (
         <div className="rounded-lg border border-primary-200 bg-primary-50 px-3 py-2 text-sm text-primary-700">
-          Created in {result.created ?? 0}{result.skipped ? `, skipped ${result.skipped} (view-only)` : ''}{result.failed ? `, failed ${result.failed}` : ''}.
+          Created in {result.created?.length ?? 0}
+          {result.skipped?.length ? `, skipped ${result.skipped.length} (view-only / not a member)` : ''}
+          {result.failed?.length ? `, failed ${result.failed.length}` : ''}.
         </div>
       )}
 

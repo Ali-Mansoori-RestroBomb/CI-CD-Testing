@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import Restaurant from '../models/Restaurant.js';
 import { signToken } from '../services/auth.service.js';
@@ -217,9 +218,9 @@ export async function getGroupExpenseReport(req, res, next) {
       const e = s?.expense || 0, w = s?.withdrawal || 0, d = s?.deposit || 0;
       expense += e; withdrawal += w; deposit += d;
       if (s) for (const k of Object.keys(byPaymentMode)) byPaymentMode[k] += s.byPaymentMode[k] || 0;
-      return { restaurantId: row.restaurantId, name: row.name, access: row.access, expense: e, withdrawal: w, deposit: d, net: e, live };
+      return { restaurantId: row.restaurantId, name: row.name, access: row.access, expense: e, withdrawal: w, deposit: d, net: e + w - d, live };
     });
-    res.json({ range: { from, to }, totals: { expense, withdrawal, deposit, net: expense, branchCount: rows.length }, byPaymentMode, branches });
+    res.json({ range: { from, to }, totals: { expense, withdrawal, deposit, net: expense + withdrawal - deposit, branchCount: rows.length }, byPaymentMode, branches });
   } catch (err) { next(err); }
 }
 
@@ -267,8 +268,13 @@ export async function toggleGroupOffers(req, res, next) {
     for (const p of pairs || []) {
       const link = memberById.get(String(p.restaurantId));
       if (!link || link.access === 'view') { skipped.push({ ...p, reason: link ? 'view-only' : 'not-a-member' }); continue; }
-      const r = await Offer.updateOne({ _id: p.offerId, restaurantId: p.restaurantId }, { $set: { isActive: !!isActive } });
-      if (r.matchedCount) updated.push(p); else skipped.push({ ...p, reason: 'not-found' });
+      if (!mongoose.isValidObjectId(p.offerId)) { skipped.push({ ...p, reason: 'not-found' }); continue; }
+      try {
+        const r = await Offer.updateOne({ _id: p.offerId, restaurantId: p.restaurantId }, { $set: { isActive: !!isActive } });
+        if (r.matchedCount) updated.push(p); else skipped.push({ ...p, reason: 'not-found' });
+      } catch {
+        skipped.push({ ...p, reason: 'error' });
+      }
     }
     res.json({ updated, skipped });
   } catch (err) { next(err); }
