@@ -5,6 +5,7 @@ import OwnerLogin from './pages/owner/OwnerLogin.jsx';
 // Eager: login, layouts, route gates, landing — needed for first paint / to host lazy children.
 import SuperadminLogin from './pages/superadmin/SuperadminLogin.jsx';
 import OwnerLayout from './layouts/OwnerLayout.jsx';
+import GroupLayout from './layouts/GroupLayout.jsx';
 import ReportsLayout from './layouts/ReportsLayout.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
 import InventoryRouteGate from './pages/owner/InventoryRouteGate.jsx';
@@ -91,6 +92,9 @@ const WhatsappAdminPage = lazy(() => import('./pages/superadmin/WhatsappAdminPag
 const GroupsPage = lazy(() => import('./pages/superadmin/GroupsPage.jsx'));
 const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
 const GroupHome = lazy(() => import('./pages/group/GroupHome.jsx'));
+const GroupReports = lazy(() => import('./pages/group/GroupReports.jsx'));
+const GroupOffers = lazy(() => import('./pages/group/GroupOffers.jsx'));
+const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
 
 
 function App() {
@@ -121,7 +125,12 @@ function App() {
         {/* Chrome-free full-screen POS — outside OwnerLayout, provides its own auth + RestaurantProvider */}
         <Route path="/pos" element={<FullScreenPos />} />
         {/* Group owner consolidated dashboard — cookie-based session, outside OwnerLayout */}
-        <Route path="/group" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupHome /></Suspense>} />
+        <Route path="/group" element={<GroupLayout />}>
+          <Route index element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupHome /></Suspense>} />
+          <Route path="reports" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupReports /></Suspense>} />
+          <Route path="offers" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupOffers /></Suspense>} />
+          <Route path="branches" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupBranches /></Suspense>} />
+        </Route>
         <Route path="/" element={<OwnerLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
