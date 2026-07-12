@@ -11,12 +11,38 @@ function saveUser(u) {
   try { u ? localStorage.setItem(USER_KEY, JSON.stringify(u)) : localStorage.removeItem(USER_KEY); } catch { /* ignore */ }
 }
 
+// Which branch (if any) a group owner is currently "inside". Persisted so a reload
+// keeps the operator in the branch they were viewing; server-side the auth cookie
+// already carries the branch token, this just tracks UI state.
+const ACTIVE_BRANCH_KEY = 'rb-active-branch';
+function loadActiveBranch() {
+  try { return JSON.parse(localStorage.getItem(ACTIVE_BRANCH_KEY) || 'null'); } catch { return null; }
+}
+function saveActiveBranch(ab) {
+  try { ab ? localStorage.setItem(ACTIVE_BRANCH_KEY, JSON.stringify(ab)) : localStorage.removeItem(ACTIVE_BRANCH_KEY); } catch { /* ignore */ }
+}
+
 export const useAuthStore = create((set) => ({
   user: loadUser(),
+  activeBranch: loadActiveBranch(),
   setAuth: (user) => { saveUser(user); set({ user }); },
+  // Group owner login: no branch is active yet.
+  setGroupSession: (user) => { saveUser(user); saveActiveBranch(null); set({ user, activeBranch: null }); },
+  // Group owner enters a branch: server has already swapped the auth cookie to the
+  // branch token; track the branch user + which branch here.
+  enterBranchSession: ({ user, restaurantId, name, access }) => {
+    saveUser(user);
+    const ab = { restaurantId, name, access };
+    saveActiveBranch(ab);
+    set({ user, activeBranch: ab });
+  },
+  // Server has re-minted the group cookie (via POST /group/resume); restore group user.
+  backToGroup: (user) => { saveUser(user); saveActiveBranch(null); set({ user, activeBranch: null }); },
+  isGroup: () => useAuthStore.getState().user?.role === 'group_owner',
   logout: async () => {
     saveUser(null);
-    set({ user: null });
+    saveActiveBranch(null);
+    set({ user: null, activeBranch: null });
     try {
       await api.post('/restaurants/sessions/logout');
     } catch (_) { /* ignore */ }
