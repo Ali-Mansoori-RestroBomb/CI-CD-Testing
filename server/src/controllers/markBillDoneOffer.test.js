@@ -262,6 +262,56 @@ describe('markBillDone offer path', () => {
     assert.ok(res.body.error, 'error message should be present');
   });
 
+  test('combo offer at settle: voided component does NOT count → 400', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, table, session, order2 } = await seed();
+
+    const Order = mongoose.model('Order');
+    const Offer = mongoose.model('Offer');
+    const biryaniId = new mongoose.Types.ObjectId();
+    const lassiId = new mongoose.Types.ObjectId();
+    // Stamp menuItemIds (seed() items have none) and VOID the Lassi line.
+    const biryaniOrder = await Order.findOne({ sessionId: session._id, 'items.0.name': 'Biryani' });
+    await Order.updateOne(
+      { _id: biryaniOrder._id },
+      { $set: { 'items.0.menuItemId': biryaniId } },
+    );
+    await Order.updateOne(
+      { _id: order2._id },
+      {
+        $set: {
+          'items.0.menuItemId': lassiId,
+          'items.0.billAdjustment': { voided: true, reason: 'cancelled' },
+        },
+      },
+    );
+    // Combo requires Biryani + Lassi — Lassi is voided, so it must not qualify.
+    const comboOffer = await Offer.create({
+      restaurantId: restaurant._id,
+      label: 'Biryani + Lassi @ 250',
+      type: 'combo',
+      comboItems: [
+        { itemId: biryaniId, qty: 1, name: 'Biryani' },
+        { itemId: lassiId, qty: 1, name: 'Lassi' },
+      ],
+      comboPrice: 250,
+      isActive: true,
+      startAt: new Date(Date.now() - 1000),
+      endAt: new Date(Date.now() + 86400000),
+      usageCount: 0,
+    });
+
+    const res = await supertest(app)
+      .post(`/test/${restaurant._id}/tables/${table._id}/bill-done`)
+      .send({ paymentMethod: 'cash', offerId: String(comboOffer._id) });
+
+    assert.equal(
+      res.status,
+      400,
+      `combo with voided component must be rejected at session settle; got ${res.status}: ${JSON.stringify(res.body)}`,
+    );
+  });
+
   test('no offer → bill unchanged (grandTotal = subtotal = 300)', async () => {
     const { default: supertest } = await import('supertest');
     const { restaurant, table } = await seed();

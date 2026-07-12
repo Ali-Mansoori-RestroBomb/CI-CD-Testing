@@ -514,4 +514,102 @@ describe('manualOrderOffer (settleCounterOrder)', () => {
     const savedOrder = await Order2.findById(order._id).lean();
     assert.notEqual(savedOrder.payment?.status, 'paid', 'order must NOT be paid when mutual exclusivity guard fires');
   });
+
+  // ---------------------------------------------------------------------------
+  // Voided items must NOT count toward offer eligibility at settle
+  // ---------------------------------------------------------------------------
+  test('settleCounterOrder combo offer with a voided component: 400, not eligible', async () => {
+    const { default: supertest } = await import('supertest');
+    const restaurant = await seedRestaurant2();
+    const burgerId = new mongoose.Types.ObjectId();
+    const pizzaId = new mongoose.Types.ObjectId();
+    const offer = await Offer2.create({
+      restaurantId: restaurant._id,
+      label: 'Burger + Pizza @ 400',
+      type: 'combo',
+      comboItems: [
+        { itemId: burgerId, qty: 1, name: 'Burger' },
+        { itemId: pizzaId, qty: 1, name: 'Pizza' },
+      ],
+      comboPrice: 400,
+      isActive: true,
+      startAt: new Date(Date.now() - 1000 * 60 * 60),
+      endAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
+      usageCount: 0,
+    });
+    // Pizza line was voided — only the burger is payable.
+    const order = await Order2.create({
+      restaurantId: restaurant._id,
+      orderType: 'counter',
+      tableType: 'counter',
+      status: 'received',
+      items: [
+        { menuItemId: burgerId, name: 'Burger', price: 200, quantity: 1 },
+        { menuItemId: pizzaId, name: 'Pizza', price: 300, quantity: 1, billAdjustment: { voided: true, reason: 'cancelled' } },
+      ],
+      subtotal: 200,
+      total: 200,
+      charges: [],
+    });
+
+    const res = await supertest(app2)
+      .post(`/settle/${restaurant._id}/orders/${order._id}/settle`)
+      .send({ paymentMethod: 'cash', offerId: offer._id.toString() });
+
+    assert.equal(
+      res.status,
+      400,
+      `combo with voided component must be rejected; got ${res.status}: ${JSON.stringify(res.body)}`,
+    );
+    const savedOrder = await Order2.findById(order._id).lean();
+    assert.notEqual(savedOrder.payment?.status, 'paid', 'order must NOT be paid');
+  });
+
+  test('settleCounterOrder itemIds-scoped offer ignores voided items in its base', async () => {
+    const { default: supertest } = await import('supertest');
+    const restaurant = await seedRestaurant2();
+    const burgerId = new mongoose.Types.ObjectId();
+    const pizzaId = new mongoose.Types.ObjectId();
+    // 50% off pizzas only
+    const offer = await Offer2.create({
+      restaurantId: restaurant._id,
+      label: 'Half-price pizza',
+      type: 'percentage',
+      value: 50,
+      itemIds: [pizzaId],
+      isActive: true,
+      startAt: new Date(Date.now() - 1000 * 60 * 60),
+      endAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
+      usageCount: 0,
+    });
+    const order = await Order2.create({
+      restaurantId: restaurant._id,
+      orderType: 'counter',
+      tableType: 'counter',
+      status: 'received',
+      items: [
+        { menuItemId: burgerId, name: 'Burger', price: 200, quantity: 1 },
+        // Two pizzas punched, one voided — only ₹300 of pizza is payable.
+        { menuItemId: pizzaId, name: 'Pizza', price: 300, quantity: 1 },
+        { menuItemId: pizzaId, name: 'Pizza', price: 300, quantity: 1, billAdjustment: { voided: true, reason: 'cancelled' } },
+      ],
+      subtotal: 500,
+      total: 500,
+      charges: [],
+    });
+
+    const res = await supertest(app2)
+      .post(`/settle/${restaurant._id}/orders/${order._id}/settle`)
+      .send({ paymentMethod: 'cash', offerId: offer._id.toString() });
+
+    assert.equal(res.status, 200, `expected 200, got ${res.status}: ${JSON.stringify(res.body)}`);
+    const savedOrder = await Order2.findById(order._id).lean();
+    // 50% of the ONE live pizza (₹300) = ₹150 — not ₹300 for both.
+    assert.equal(
+      savedOrder.appliedOffer?.discountAmount,
+      150,
+      `discount must be 150 (50% of the non-voided pizza), got ${savedOrder.appliedOffer?.discountAmount}`,
+    );
+    assert.equal(savedOrder.total, 350, `total should be 350 (500 − 150), got ${savedOrder.total}`);
+  });
 });

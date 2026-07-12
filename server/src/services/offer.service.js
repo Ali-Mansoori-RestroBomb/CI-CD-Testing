@@ -29,6 +29,41 @@ export async function resolveAppliedOffer({ restaurantId, offerId, offerCode, it
   if (offer.maxUses != null && (offer.usageCount || 0) >= offer.maxUses)
     throw bad('This offer has reached its usage limit');
 
+  const result = computeOfferDiscount(offer, items, subtotal);
+  if (!result.eligible) {
+    if (result.reason === 'combo_config') throw bad('Invalid combo offer configuration');
+    if (result.reason === 'combo_missing') {
+      const e = bad('Combo requires all items in cart with sufficient quantity');
+      e.missingComboItems = result.missingComboItems;
+      throw e;
+    }
+    // min_order
+    throw bad(result.minOrder ? `This offer requires a minimum order of ₹${result.minOrder}` : 'Offer not applicable to this order');
+  }
+  const { discountAmount } = result;
+
+  return {
+    appliedOffer: {
+      offerId: offer._id,
+      code: offer.code || undefined,
+      label: offer.label,
+      discountAmount,
+    },
+    discountAmount,
+  };
+}
+
+/**
+ * Pure discount math for an offer against a set of cart items — no time-window,
+ * usage-count, or DB checks. Used by resolveAppliedOffer (which throws on
+ * ineligibility) and by recomputeAppliedOffer (void/decrement re-pricing,
+ * which treats ineligibility as discount 0).
+ *
+ * @returns {{ eligible: boolean, discountAmount: number,
+ *             reason?: 'min_order'|'combo_missing'|'combo_config',
+ *             minOrder?: number, missingComboItems?: Array }}
+ */
+export function computeOfferDiscount(offer, items, subtotal) {
   let applicableSubtotal = subtotal;
   if (Array.isArray(offer.itemIds) && offer.itemIds.length > 0) {
     const idSet = new Set(offer.itemIds.map((id) => id.toString()));
@@ -39,13 +74,13 @@ export async function resolveAppliedOffer({ restaurantId, offerId, offerCode, it
 
   const minOrder = Number(offer.minOrderAmount) || 0;
   if (applicableSubtotal < minOrder)
-    throw bad(minOrder ? `This offer requires a minimum order of ₹${minOrder}` : 'Offer not applicable to this order');
+    return { eligible: false, reason: 'min_order', minOrder, discountAmount: 0 };
 
   let discountAmount = 0;
 
   if (offer.type === 'combo') {
     if (!Array.isArray(offer.comboItems) || offer.comboItems.length === 0)
-      throw bad('Invalid combo offer configuration');
+      return { eligible: false, reason: 'combo_config', discountAmount: 0 };
     // Aggregate cart quantities per menu item — the same item can arrive split
     // across multiple cart lines (e.g. added twice at Fast POS).
     const cartQty = new Map();
@@ -69,9 +104,7 @@ export async function resolveAppliedOffer({ restaurantId, offerId, offerCode, it
       }
     }
     if (missingComboItems.length > 0) {
-      const e = bad('Combo requires all items in cart with sufficient quantity');
-      e.missingComboItems = missingComboItems;
-      throw e;
+      return { eligible: false, reason: 'combo_missing', missingComboItems, discountAmount: 0 };
     }
     const comboItemTotal = offer.comboItems.reduce((s, ci) => {
       const price = cartPrice.get(ci.itemId.toString()) || 0;
@@ -95,13 +128,30 @@ export async function resolveAppliedOffer({ restaurantId, offerId, offerCode, it
   // the Order's total / payment.amount / appliedOffer.discountAmount number casts.
   discountAmount = Number.isFinite(discountAmount) ? Math.max(0, Math.min(discountAmount, subtotal)) : 0;
 
-  return {
-    appliedOffer: {
-      offerId: offer._id,
-      code: offer.code || undefined,
-      label: offer.label,
-      discountAmount,
-    },
-    discountAmount,
-  };
+  return { eligible: true, discountAmount };
+}
+
+/**
+ * Re-price an order's stored appliedOffer against its remaining LIVE (non-voided)
+ * items — called after void/decrement so a stale discount can't outlive the items
+ * that earned it (e.g. 50% on ₹1000, void ₹500 → old code kept ₹500 off → total ₹0;
+ * a voided combo component no longer completes the combo).
+ *
+ * Deliberately skips time-window/usage checks: the offer was valid when applied;
+ * editing the order later (even after the offer window closed) must not
+ * invalidate it — only resize it. If the Offer doc was deleted, the stored
+ * amount is left as-is (computeSessionBill still caps it at the live subtotal).
+ */
+export async function recomputeAppliedOffer(order) {
+  if (!order?.appliedOffer?.offerId) return;
+  const offer = await Offer.findById(order.appliedOffer.offerId).lean();
+  if (!offer) return;
+  const liveItems = (order.items || [])
+    .filter((it) => it?.billAdjustment?.voided !== true)
+    .map((it) => ({ menuItemId: it.menuItemId, price: it.price, quantity: it.quantity }));
+  const liveSubtotal = liveItems.reduce(
+    (s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0);
+  const result = computeOfferDiscount(offer, liveItems, liveSubtotal);
+  order.appliedOffer.discountAmount = result.eligible ? result.discountAmount : 0;
+  if (typeof order.markModified === 'function') order.markModified('appliedOffer');
 }

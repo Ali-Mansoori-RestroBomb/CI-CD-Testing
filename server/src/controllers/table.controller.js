@@ -21,6 +21,7 @@ import {
   isItemAdjustmentReason,
   ordersRawSubtotal,
   distributeSessionTotals,
+  isItemVoided,
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
@@ -946,12 +947,16 @@ export async function markBillDone(req, res, next) {
     if (offerIdBill || (offerCodeBill && String(offerCodeBill).trim())) {
       // Build item list across all session orders for resolveAppliedOffer.
       const sessionSubtotal = ordersRawSubtotal(orders);
+      // Voided lines must not count toward offer eligibility or its base —
+      // otherwise a voided combo component still "completes" the combo.
       const sessionItems = orders.flatMap((o) =>
-        (o.items || []).map((it) => ({
-          menuItemId: it.menuItemId,
-          price: Number(it.price) || 0,
-          quantity: Number(it.quantity) || 0,
-        }))
+        (o.items || [])
+          .filter((it) => !isItemVoided(it))
+          .map((it) => ({
+            menuItemId: it.menuItemId,
+            price: Number(it.price) || 0,
+            quantity: Number(it.quantity) || 0,
+          }))
       );
       try {
         ({ appliedOffer: billAppliedOffer, discountAmount: billOfferDiscountAmount } = await resolveAppliedOffer({

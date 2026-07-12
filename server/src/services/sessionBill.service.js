@@ -100,6 +100,18 @@ export function distributeSessionTotals(orders, grandTotal, totalDiscount) {
   }));
 }
 
+/**
+ * Normalize a discount type to the canonical vocabulary ('fixed' | 'percentage').
+ * Discount PRESETS (Restaurant.settings.discounts) use 'flat'/'percent' and the
+ * client forwards them raw — without normalization they fail the
+ * ManualDiscountSchema enum and apply ₹0 in the bill math below.
+ */
+export function normalizeDiscountType(type) {
+  if (type === 'flat') return 'fixed';
+  if (type === 'percent') return 'percentage';
+  return type;
+}
+
 /** Offer discount for one order, capped to that order's raw subtotal. */
 export function cappedOfferDiscountForOrder(order) {
   const raw = orderRawSubtotal(order);
@@ -135,11 +147,14 @@ export function computeSessionBill(session, orders, gstRatePercent) {
   let manualDiscountAmount = 0;
   const md = session?.manualDiscount;
   if (md && subtotalAfterOffers > 0) {
-    const type = md.discountType || md.type;
+    const type = normalizeDiscountType(md.discountType || md.type);
     const value = Number(md.value);
     if (type === 'percentage' && Number.isFinite(value)) {
       const v = Math.min(100, Math.max(0, value));
       manualDiscountAmount = Math.round((subtotalAfterOffers * v) / 100);
+      // "10% up to ₹100" presets carry maxAmount — cap the percentage there.
+      const cap = Number(md.maxAmount);
+      if (Number.isFinite(cap) && cap > 0) manualDiscountAmount = Math.min(manualDiscountAmount, cap);
     } else if (type === 'fixed' && Number.isFinite(value)) {
       manualDiscountAmount = Math.max(0, value);
     } else if (Number.isFinite(Number(md.amount)) && Number(md.amount) > 0) {

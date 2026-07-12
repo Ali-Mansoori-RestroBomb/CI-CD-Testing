@@ -14,7 +14,7 @@ import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../serv
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
-import { computeSessionBill, isItemAdjustmentReason } from '../services/sessionBill.service.js';
+import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal } from '../services/sessionBill.service.js';
 import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
 import {
   printOrderReceipt,
@@ -31,7 +31,7 @@ import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { hasPlanFeature } from '../config/plans.js';
-import { resolveAppliedOffer } from '../services/offer.service.js';
+import { resolveAppliedOffer, recomputeAppliedOffer } from '../services/offer.service.js';
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
@@ -1313,7 +1313,9 @@ export async function createManualOrder(req, res, next) {
       if (manualDiscountBody && !loyaltyPreviewManual) {
         order.manualDiscount = {
           name: manualDiscountBody.name,
-          discountType: manualDiscountBody.type || manualDiscountBody.discountType,
+          // Presets arrive as 'flat'/'percent' — normalize or the schema enum
+          // rejects the save and the bill math applies ₹0.
+          discountType: normalizeDiscountType(manualDiscountBody.type || manualDiscountBody.discountType),
           value: Number(manualDiscountBody.value) || 0,
           maxAmount: manualDiscountBody.maxAmount != null ? Number(manualDiscountBody.maxAmount) : undefined,
         };
@@ -2964,8 +2966,12 @@ export async function settleCounterOrder(req, res, next) {
           restaurantId,
           offerId: offerIdSettle,
           offerCode: offerCodeSettle,
-          items: (order.items || []).map((i) => ({ menuItemId: i.menuItemId, price: i.price, quantity: i.quantity })),
-          subtotal: order.subtotal || 0,
+          // Voided lines must not count toward offer eligibility or its base —
+          // otherwise a voided combo component still "completes" the combo.
+          items: (order.items || [])
+            .filter((i) => !isItemVoided(i))
+            .map((i) => ({ menuItemId: i.menuItemId, price: i.price, quantity: i.quantity })),
+          subtotal: orderRawSubtotal(order),
         }));
       } catch (err) {
         if (err.status === 400) {
@@ -3024,7 +3030,9 @@ export async function settleCounterOrder(req, res, next) {
     if (manualDiscountBody && !loyaltyPreview) {
       order.manualDiscount = {
         name: manualDiscountBody.name,
-        discountType: manualDiscountBody.type || manualDiscountBody.discountType,
+        // Presets arrive as 'flat'/'percent' — normalize or the schema enum
+        // rejects the save and the bill math applies ₹0.
+        discountType: normalizeDiscountType(manualDiscountBody.type || manualDiscountBody.discountType),
         value: Number(manualDiscountBody.value) || 0,
         maxAmount: manualDiscountBody.maxAmount != null ? Number(manualDiscountBody.maxAmount) : undefined,
       };
@@ -3265,6 +3273,9 @@ export async function voidOrderItem(req, res, next) {
 
     // 9. Recompute subtotal + total via computeSessionBill
     //    Build a session-like proxy for manualDiscount (same pattern as settleCounterOrder).
+    //    First re-price the stored offer against the remaining live items — the
+    //    voided line must not keep earning its share of the discount.
+    await recomputeAppliedOffer(order);
     const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
     const gstRate = restaurantDoc?.settings?.gstRatePercent;
     const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
@@ -3371,6 +3382,8 @@ export async function decrementOrderItem(req, res, next) {
 
     // Recompute subtotal + total (unless the whole round was cancelled).
     if (!cancelledEmpty) {
+      // Re-price the stored offer against the remaining live items first.
+      await recomputeAppliedOffer(order);
       const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
       const gstRate = restaurantDoc?.settings?.gstRatePercent;
       const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
