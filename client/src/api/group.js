@@ -9,6 +9,10 @@ export const getGroupExpenseReport = (from, to) =>
 export const enterBranchApi = (rid) => axiosInstance.post(`/group/branches/${rid}/enter`).then((r) => r.data); // → { token, restaurantId, access, branchName }
 export const resumeGroupApi = () => axiosInstance.post('/group/resume').then((r) => r.data); // → { user }
 
+export const getGroupOffers = () => axiosInstance.get('/group/offers').then((r) => r.data);
+export const createGroupOffer = (body) => axiosInstance.post('/group/offers', body).then((r) => r.data);
+export const toggleGroupOffers = (body) => axiosInstance.patch('/group/offers/toggle', body).then((r) => r.data);
+
 // Superadmin
 export const listGroups = () => axiosInstance.get('/superadmin/groups').then((r) => r.data);
 export const createGroup = (body) => axiosInstance.post('/superadmin/groups', body).then((r) => r.data);
