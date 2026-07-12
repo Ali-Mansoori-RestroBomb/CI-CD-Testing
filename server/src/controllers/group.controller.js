@@ -5,6 +5,7 @@ import { createLoginSession } from '../services/sessionCreate.js';
 import { setAuthCookie, AUTH_COOKIE } from '../services/cookieAuth.js';
 import { computeTodaySummary } from '../utils/todaySummary.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
+import { forEachBranch } from '../services/groupFanout.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -141,6 +142,57 @@ export async function getGroupSummary(req, res, next) {
       totals: { sales, orders, avgOrderValue: orders ? Math.round((sales / orders) * 100) / 100 : 0, branchCount: rows.length },
       pipeline,
       branches, topItems,
+    });
+  } catch (err) { next(err); }
+}
+
+function resolveBranchWindow(r, from, to) {
+  const tz = r.settings?.timezone || 'Asia/Kolkata';
+  const todayYmd = new Date().toLocaleDateString('en-CA', { timeZone: tz });
+  const f = from || todayYmd;
+  const t = to || todayYmd;
+  const start = dateRangeInTZ(f, tz).start;
+  const end = dateRangeInTZ(t, tz).end;
+  return { start, end };
+}
+
+export async function getGroupSalesReport(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const from = req.query.from ? String(req.query.from).trim() : null;
+    const to = req.query.to ? String(req.query.to).trim() : null;
+
+    const rows = await forEachBranch(group, async (r) => {
+      const { start, end } = resolveBranchWindow(r, from, to);
+      return computeTodaySummary(r._id, { start, end });
+    });
+
+    const emptyPay = () => ({ cash: { orders: 0, revenue: 0 }, upi: { orders: 0, revenue: 0 }, card: { orders: 0, revenue: 0 }, online: { orders: 0, revenue: 0 }, unpaid: { orders: 0, revenue: 0 } });
+    const emptyCh = () => ({ dine_in: { orders: 0, revenue: 0 }, delivery: { orders: 0, revenue: 0 }, counter: { orders: 0, revenue: 0 }, room: { orders: 0, revenue: 0 } });
+    const byPayment = emptyPay();
+    const byChannel = emptyCh();
+    const topMap = new Map();
+    let sales = 0, orders = 0;
+    const branches = rows.map((row) => {
+      const s = row.value;
+      const live = !row.error && !!s;
+      const bSales = s?.totals?.revenue || 0;
+      const bOrders = s?.totals?.orders || 0;
+      sales += bSales; orders += bOrders;
+      if (s) {
+        for (const k of Object.keys(byPayment)) { byPayment[k].orders += s.byPayment[k]?.orders || 0; byPayment[k].revenue += s.byPayment[k]?.revenue || 0; }
+        for (const k of Object.keys(byChannel)) { byChannel[k].orders += s.byChannel[k]?.orders || 0; byChannel[k].revenue += s.byChannel[k]?.revenue || 0; }
+        for (const it of s.topItems || []) { const cur = topMap.get(it.name) || { name: it.name, qty: 0, sales: 0 }; cur.qty += it.qty || 0; cur.sales += it.revenue || 0; topMap.set(it.name, cur); }
+      }
+      return { restaurantId: row.restaurantId, name: row.name, city: null, access: row.access, sales: bSales, orders: bOrders, avgOrderValue: bOrders ? Math.round((bSales / bOrders) * 100) / 100 : 0, live };
+    });
+    const topItems = [...topMap.values()].sort((a, b) => b.qty - a.qty).slice(0, 10);
+
+    res.json({
+      range: { from, to },
+      totals: { sales, orders, avgOrderValue: orders ? Math.round((sales / orders) * 100) / 100 : 0, branchCount: rows.length },
+      byPayment, byChannel, branches, topItems,
     });
   } catch (err) { next(err); }
 }
