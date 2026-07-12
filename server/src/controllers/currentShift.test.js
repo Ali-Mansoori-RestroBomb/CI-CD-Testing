@@ -46,6 +46,10 @@ describe('getCurrentShift', () => {
     await Expense.create({ restaurantId: rid, type: 'withdrawal', amount: 500, paymentMode: 'cash', approval: approved, occurredAt: new Date() });
     // non-cash expense: shown in the feed but NOT deducted from the cash drawer.
     await Expense.create({ restaurantId: rid, type: 'expense', amount: 300, paymentMode: 'upi', approval: approved, occurredAt: new Date() });
+    // non-cash withdrawal (bank) — counts toward digital money-out too.
+    await Expense.create({ restaurantId: rid, type: 'withdrawal', amount: 700, paymentMode: 'bank', approval: approved, occurredAt: new Date() });
+    // credit expense — pay-later, NOT money out yet: excluded from digitalOut totals.
+    await Expense.create({ restaurantId: rid, type: 'expense', amount: 900, paymentMode: 'credit', approval: approved, occurredAt: new Date() });
 
     const res = mockRes();
     await getCurrentShift({ params: { restaurantId: ridStr }, user }, res, (e) => { if (e) throw e; });
@@ -57,9 +61,14 @@ describe('getCurrentShift', () => {
     assert.equal(res.body.digital.upi, 4200);
     assert.equal(res.body.digital.total, 4200);                 // upi+card+online
     assert.equal(res.body.inAllTotal, 8750 + 4200);             // cash expected + digital
-    // Money-out feed now includes ALL modes: cash expense + cash withdrawal + the UPI expense.
+    // Digital money-out summary: UPI ₹300 expense + bank ₹700 withdrawal.
+    // Credit (pay-later) is NOT money out yet, so the ₹900 row is excluded.
+    assert.equal(res.body.digitalOut.expenses, 300);
+    assert.equal(res.body.digitalOut.withdrawals, 700);
+    assert.equal(res.body.digitalOut.total, 1000);
+    // Money-out feed includes ALL modes: 2 cash + UPI expense + bank withdrawal + credit expense.
     const moneyOut = res.body.entries.filter((e) => e.kind !== 'sale');
-    assert.equal(moneyOut.length, 3);
+    assert.equal(moneyOut.length, 5);
     // The two cash movements are channel 'cash'; the UPI expense is a non-cash (online) entry
     // carrying its mode — visible in the feed but excluded from the cash-drawer math above.
     assert.equal(moneyOut.filter((e) => e.channel === 'cash').length, 2);

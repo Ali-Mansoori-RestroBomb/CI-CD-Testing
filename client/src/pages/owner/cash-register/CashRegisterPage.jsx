@@ -141,7 +141,7 @@ export default function CashRegisterPage() {
           {/* Cash drawer · Online drawer · Quick add */}
           <div className="grid gap-4 lg:grid-cols-3">
             <DrawerSummary current={current} />
-            <OnlineDrawer digital={current.digital} byMethod={current.byMethod} />
+            <OnlineDrawer digital={current.digital} digitalOut={current.digitalOut} byMethod={current.byMethod} />
             <QuickAdd rid={rid} onAdded={refresh} />
           </div>
 

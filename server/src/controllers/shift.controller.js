@@ -368,6 +368,11 @@ export async function getCurrentShift(req, res, next) {
     // non-cash rows (UPI/card/bank) still show in the feed so the register reflects the
     // Expenses ledger, but they never touch cash-in-hand.
     let expenseTotal = 0, withdrawalTotal = 0, depositTotal = 0;
+    // Digital money-out (UPI/card/bank) tracked separately: it never touches the
+    // physical drawer, but the register must still RECORD it — otherwise a UPI
+    // expense from the Expenses tab looks like it vanished. 'credit' is pay-later,
+    // not money out yet, so it stays out of these totals (feed-only).
+    let digitalExpenseTotal = 0, digitalWithdrawalTotal = 0;
     const entries = [];
     for (const e of expenses) {
       const amt = e.amount || 0;
@@ -376,6 +381,9 @@ export async function getCurrentShift(req, res, next) {
         if (e.type === 'expense') expenseTotal += amt;
         else if (e.type === 'withdrawal') withdrawalTotal += amt;
         else if (e.type === 'deposit') depositTotal += amt;
+      } else if (e.paymentMode !== 'credit') {
+        if (e.type === 'expense') digitalExpenseTotal += amt;
+        else if (e.type === 'withdrawal') digitalWithdrawalTotal += amt;
       }
       const item = Array.isArray(e.inventoryItems) && e.inventoryItems[0] ? e.inventoryItems[0] : null;
       const categoryName = e.category?.name || '';
@@ -420,6 +428,13 @@ export async function getCurrentShift(req, res, next) {
       // `unpaid` = orders not yet settled (still cooking / open table) — money not collected,
       // so it's excluded from the online total and the "in all" collected total below.
       digital: { upi, card, online, unpaid, total: Math.round((upi + card + online) * 100) / 100 },
+      // Money paid OUT digitally (UPI/card/bank) in this shift window — recorded
+      // for visibility; does not change cash `expected` or the collected totals.
+      digitalOut: {
+        expenses: Math.round(digitalExpenseTotal * 100) / 100,
+        withdrawals: Math.round(digitalWithdrawalTotal * 100) / 100,
+        total: Math.round((digitalExpenseTotal + digitalWithdrawalTotal) * 100) / 100,
+      },
       inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
       entries: allEntries, creditPOs,
       orders: { count, revenue },
