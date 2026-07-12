@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 vi.mock('../../../api/group.js', () => ({
   getGroupSalesReport: vi.fn(),
   enterBranchApi: vi.fn(),
+  groupReportExportUrl: vi.fn((report, { format = 'csv' } = {}) => `http://localhost:5000/api/v1/group/reports/export/${report}?format=${format}`),
 }));
 
 vi.mock('../../../store/authStore.js', () => ({
@@ -43,6 +44,7 @@ describe('SalesReportTab', () => {
       if (type === 'items') return Promise.resolve(itemsPayload);
       return Promise.resolve(summaryPayload);
     });
+    vi.spyOn(window, 'open').mockImplementation(() => {});
   });
 
   it('renders combined sales + per-branch rows', async () => {
@@ -62,5 +64,17 @@ describe('SalesReportTab', () => {
       expect(getGroupSalesReport).toHaveBeenCalledWith('items', '2026-07-12', '2026-07-12');
     });
     expect(await screen.findByText('Tea')).toBeInTheDocument();
+  });
+
+  it('exports CSV via window.open with the sales export URL', async () => {
+    render(<MemoryRouter><SalesReportTab range={{ from: '2026-07-12', to: '2026-07-12' }} /></MemoryRouter>);
+    await screen.findByText('₹500');
+
+    fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
+    expect(window.open).toHaveBeenCalledWith(
+      expect.stringContaining('/group/reports/export/sales'),
+      '_blank'
+    );
+    expect(window.open).toHaveBeenCalledWith(expect.stringContaining('format=csv'), '_blank');
   });
 });

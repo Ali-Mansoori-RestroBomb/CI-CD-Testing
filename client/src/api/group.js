@@ -18,12 +18,13 @@ export const enterBranchApi = (rid) => axiosInstance.post(`/group/branches/${rid
 export const resumeGroupApi = () => axiosInstance.post('/group/resume').then((r) => r.data); // → { user }
 
 // report ∈ {sales,offers,leaderboard,discounts,payments}
-export const groupReportExportUrl = (report, { from, to, format = 'csv', type } = {}) => {
+export const groupReportExportUrl = (report, { from, to, format = 'csv', type, metric } = {}) => {
   const params = new URLSearchParams();
   if (from) params.set('from', from);
   if (to) params.set('to', to);
   params.set('format', format);
   if (type) params.set('type', type);
+  if (metric) params.set('metric', metric);
   return `${axiosInstance.defaults.baseURL}/group/reports/export/${report}?${params.toString()}`;
 };
 

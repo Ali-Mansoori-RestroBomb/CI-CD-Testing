@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../../api/group.js', () => ({
   getGroupSalesReport: vi.fn().mockResolvedValue({
@@ -20,14 +21,14 @@ describe('GroupReports', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('renders the Sales tab by default with combined KPIs + per-branch rows', async () => {
-    render(<GroupReports/>);
+    render(<MemoryRouter><GroupReports/></MemoryRouter>);
     expect(await screen.findByText('₹500')).toBeInTheDocument();
     expect(screen.getByText('Bandra')).toBeInTheDocument();
     expect(screen.getByText('Powai')).toBeInTheDocument();
   });
 
   it('switches to the Expenses tab', async () => {
-    render(<GroupReports/>);
+    render(<MemoryRouter><GroupReports/></MemoryRouter>);
     await screen.findByText('₹500');
     fireEvent.click(screen.getByRole('button', { name: /Expenses/i }));
     expect(await screen.findByText('By payment mode')).toBeInTheDocument();

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getGroupSalesReport, enterBranchApi } from '../../../api/group.js';
+import { getGroupSalesReport, enterBranchApi, groupReportExportUrl } from '../../../api/group.js';
 import { useAuthStore } from '../../../store/authStore.js';
 
 const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -145,6 +145,29 @@ function branchMetrics(type, data) {
   return { sales: 0, orders: 0 };
 }
 
+function ExportIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 3v9M10 12l-3-3M10 12l3-3" /><path d="M4 14v1a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-1" />
+    </svg>
+  );
+}
+
+function ExportButtons({ onExport }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <button type="button" onClick={() => onExport('csv')}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">
+        <ExportIcon />Export CSV
+      </button>
+      <button type="button" onClick={() => onExport('pdf')}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">
+        <ExportIcon />Export PDF
+      </button>
+    </div>
+  );
+}
+
 function OpenIcon() {
   return (
     <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -237,19 +260,26 @@ export default function SalesReportTab({ range }) {
   const combined = payload?.combined;
   const branches = payload?.branches || [];
 
+  const handleExport = (format) => {
+    window.open(groupReportExportUrl('sales', { from: range.from, to: range.to, format, type: view }), '_blank');
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1">
-        {VIEWS.map((v) => {
-          const on = view === v.key;
-          return (
-            <button key={v.key} type="button"
-              onClick={() => { if (v.key !== view) { setPayload(null); setView(v.key); } }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${on ? 'bg-white text-gray-900 shadow-sm ring-1 ring-black/5' : 'text-gray-500 hover:text-gray-900'}`}>
-              <ViewIcon view={v.key} />{v.label}
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1">
+          {VIEWS.map((v) => {
+            const on = view === v.key;
+            return (
+              <button key={v.key} type="button"
+                onClick={() => { if (v.key !== view) { setPayload(null); setView(v.key); } }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${on ? 'bg-white text-gray-900 shadow-sm ring-1 ring-black/5' : 'text-gray-500 hover:text-gray-900'}`}>
+                <ViewIcon view={v.key} />{v.label}
+              </button>
+            );
+          })}
+        </div>
+        <ExportButtons onExport={handleExport} />
       </div>
 
       {payload?.range && (
