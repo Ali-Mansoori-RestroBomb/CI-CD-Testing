@@ -133,7 +133,7 @@ export default function GroupFinance() {
         </div>
 
         {activeTabDef.key !== 'approvals' && (
-          <p className="mt-8 text-center font-mono text-[11px] text-ledger-faint">Showing {prettyRange(range)} · figures are net of tax</p>
+          <p className="mt-8 text-center font-mono text-[11px] text-ledger-faint">Consolidated across all branches{tab === 'approvals' ? '' : ` · ${prettyRange(range)}`}</p>
         )}
       </div>
     </div>
