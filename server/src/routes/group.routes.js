@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireGroupContext } from '../middleware/auth.middleware.js';
-import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupLeaderboard } from '../controllers/group.controller.js';
+import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupLeaderboard } from '../controllers/group.controller.js';
 
 const router = Router();
 
@@ -10,6 +10,7 @@ router.get('/group/summary', authenticate, requireGroupContext, getGroupSummary)
 router.get('/group/reports/sales', authenticate, requireGroupContext, getGroupSalesReportByType);
 router.get('/group/reports/sales/:type', authenticate, requireGroupContext, getGroupSalesReportByType);
 router.get('/group/reports/expenses', authenticate, requireGroupContext, getGroupExpenseReport);
+router.get('/group/reports/discounts', authenticate, requireGroupContext, getGroupDiscountsReport);
 router.get('/group/reports/offers', authenticate, requireGroupContext, getGroupOffersReport);
 router.get('/group/reports/leaderboard', authenticate, requireGroupContext, getGroupLeaderboard);
 router.get('/group/offers', authenticate, requireGroupContext, getGroupOffers);

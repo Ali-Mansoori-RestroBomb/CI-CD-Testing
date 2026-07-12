@@ -13,6 +13,7 @@ import { createOfferForRestaurant } from '../services/offer.service.js';
 import { runSalesReport } from '../services/salesReport.service.js';
 import { SALES_TYPES, mergeSalesByType } from '../utils/salesMerge.js';
 import { computeOfferReport } from '../utils/offerReport.js';
+import { computeDiscountReport } from '../utils/discountReport.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -269,6 +270,44 @@ export async function getGroupExpenseReport(req, res, next) {
       return { restaurantId: row.restaurantId, name: row.name, access: row.access, expense: e, withdrawal: w, deposit: d, net: e + w - d, live };
     });
     res.json({ range: { from, to }, totals: { expense, withdrawal, deposit, net: expense + withdrawal - deposit, branchCount: rows.length }, byPaymentMode, branches });
+  } catch (err) { next(err); }
+}
+
+export async function getGroupDiscountsReport(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const from = req.query.from ? String(req.query.from).trim() : null;
+    const to = req.query.to ? String(req.query.to).trim() : null;
+    const rows = await forEachBranch(group, async (r) => {
+      const { start, end } = resolveBranchWindow(r, from, to);
+      return computeDiscountReport(r._id, { start, end });
+    });
+    let discountTotal = 0, discountedOrders = 0, cancelledCount = 0, cancelledAmount = 0, refundedCount = 0, refundedAmount = 0;
+    const branches = rows.map((row) => {
+      const s = row.value; const live = !row.error && !!s;
+      const d = s || { discountTotal: 0, discountedOrders: 0, cancelledCount: 0, cancelledAmount: 0, refundedCount: 0, refundedAmount: 0 };
+      discountTotal += d.discountTotal;
+      discountedOrders += d.discountedOrders;
+      cancelledCount += d.cancelledCount;
+      cancelledAmount += d.cancelledAmount;
+      refundedCount += d.refundedCount;
+      refundedAmount += d.refundedAmount;
+      return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, ...d };
+    });
+    res.json({
+      range: { from, to },
+      totals: {
+        discountTotal: Math.round(discountTotal * 100) / 100,
+        discountedOrders,
+        cancelledCount,
+        cancelledAmount: Math.round(cancelledAmount * 100) / 100,
+        refundedCount,
+        refundedAmount: Math.round(refundedAmount * 100) / 100,
+        branchCount: rows.length,
+      },
+      branches,
+    });
   } catch (err) { next(err); }
 }
 
