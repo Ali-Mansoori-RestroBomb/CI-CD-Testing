@@ -118,7 +118,7 @@ export async function getGroupApprovals(req, res, next) {
         categoryName: e.category ? (catById.get(String(e.category)) || null) : null,
         paidTo: e.paidTo || '',
         occurredAt: e.occurredAt,
-        loggedByName: e.loggedBy?.name || '',
+        loggedByName: e.recordedBy?.name || e.spentBy?.name || '',
       }));
     });
     let totalPending = 0;
