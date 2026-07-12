@@ -72,12 +72,30 @@ function csvPayments(data) {
   return rows.join('\n') + '\n';
 }
 
+function csvPnl(data) {
+  const rows = [csvRow(['Branch', 'Revenue', 'COGS', 'Gross profit', 'Net profit', 'Net %'])];
+  for (const b of data?.branches || []) {
+    rows.push(csvRow([b.name, b.revenue ?? 0, b.cogs ?? 0, b.grossProfit ?? 0, b.netProfit ?? 0, b.netMarginPct ?? 0]));
+  }
+  return rows.join('\n') + '\n';
+}
+
+function csvGst(data) {
+  const rows = [csvRow(['Branch', 'GSTIN', 'Taxable', 'CGST', 'SGST', 'Tax payable'])];
+  for (const b of data?.branches || []) {
+    rows.push(csvRow([b.name, b.gstin ?? '', b.taxable ?? 0, b.cgst ?? 0, b.sgst ?? 0, b.totalTax ?? 0]));
+  }
+  return rows.join('\n') + '\n';
+}
+
 const CSV_BUILDERS = {
   sales: csvSales,
   leaderboard: csvLeaderboard,
   offers: csvOffers,
   discounts: csvDiscounts,
   payments: csvPayments,
+  pnl: csvPnl,
+  gst: csvGst,
 };
 
 export function groupReportToCsv(report, data) {
@@ -92,6 +110,8 @@ const REPORT_TITLES = {
   offers: 'Offers Report',
   discounts: 'Discounts Report',
   payments: 'Payments Report',
+  pnl: 'P&L Report',
+  gst: 'GST Report',
 };
 
 function pdfRowsFor(report, data) {

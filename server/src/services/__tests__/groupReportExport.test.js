@@ -26,3 +26,21 @@ test('offers CSV has header + one row per combined offer', () => {
   assert.match(csv, /Flat 10%/);
   assert.match(csv, /450\.5/);
 });
+
+test('pnl CSV has header + one row per branch', () => {
+  const data = { branches: [ { name: 'A', revenue: 1000, cogs: 300, grossProfit: 700, netProfit: 200, netMarginPct: 20 } ] };
+  const csv = groupReportToCsv('pnl', data);
+  const lines = csv.trim().split('\n');
+  assert.match(lines[0], /Revenue/);
+  assert.match(csv, /A/);
+  assert.match(csv, /1000/);
+});
+
+test('gst CSV has header + one row per branch', () => {
+  const data = { branches: [ { name: 'A', gstin: '27ABCDE1234F1Z5', taxable: 1000, cgst: 90, sgst: 90, totalTax: 180 } ] };
+  const csv = groupReportToCsv('gst', data);
+  const lines = csv.trim().split('\n');
+  assert.match(lines[0], /GSTIN/);
+  assert.match(csv, /27ABCDE1234F1Z5/);
+  assert.match(csv, /1000/);
+});
