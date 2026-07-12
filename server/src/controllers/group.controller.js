@@ -7,6 +7,8 @@ import { computeTodaySummary } from '../utils/todaySummary.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { forEachBranch } from '../services/groupFanout.js';
 import { computeExpenseSummary } from '../utils/expenseSummary.js';
+import Offer from '../models/Offer.js';
+import { createOfferForRestaurant } from '../services/offer.service.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -218,5 +220,56 @@ export async function getGroupExpenseReport(req, res, next) {
       return { restaurantId: row.restaurantId, name: row.name, access: row.access, expense: e, withdrawal: w, deposit: d, net: e, live };
     });
     res.json({ range: { from, to }, totals: { expense, withdrawal, deposit, net: expense, branchCount: rows.length }, byPaymentMode, branches });
+  } catch (err) { next(err); }
+}
+
+export async function getGroupOffers(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const rows = await forEachBranch(group, async (r) => {
+      const offers = await Offer.find({ restaurantId: r._id }).sort({ startAt: -1 }).lean();
+      return offers.map((o) => ({ id: String(o._id), label: o.label, type: o.type, value: o.value, code: o.code || null, isActive: o.isActive, startAt: o.startAt, endAt: o.endAt }));
+    });
+    res.json({ branches: rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, access: row.access, offers: row.value || [] })) });
+  } catch (err) { next(err); }
+}
+
+export async function createGroupOffers(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const { restaurantIds, ...offerBody } = req.body || {};
+    if (offerBody.type === 'combo' || offerBody.type === 'price_override' || (Array.isArray(offerBody.itemIds) && offerBody.itemIds.length)) {
+      return res.status(400).json({ error: 'Item-scoped offers must be created inside a branch.' });
+    }
+    const requested = new Set((restaurantIds || []).map(String));
+    const created = [], skipped = [], failed = [];
+    const memberById = new Map(group.branches.map((b) => [String(b.restaurantId), b]));
+    for (const rid of requested) {
+      const link = memberById.get(rid);
+      if (!link) { skipped.push({ restaurantId: rid, reason: 'not-a-member' }); continue; }
+      if (link.access === 'view') { skipped.push({ restaurantId: rid, reason: 'view-only' }); continue; }
+      try { const offer = await createOfferForRestaurant(rid, offerBody, req.user); created.push({ restaurantId: rid, offerId: String(offer._id) }); }
+      catch (e) { failed.push({ restaurantId: rid, error: e.message }); }
+    }
+    res.status(created.length ? 201 : 200).json({ created, skipped, failed });
+  } catch (err) { next(err); }
+}
+
+export async function toggleGroupOffers(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const { pairs, isActive } = req.body || {};
+    const memberById = new Map(group.branches.map((b) => [String(b.restaurantId), b]));
+    const updated = [], skipped = [];
+    for (const p of pairs || []) {
+      const link = memberById.get(String(p.restaurantId));
+      if (!link || link.access === 'view') { skipped.push({ ...p, reason: link ? 'view-only' : 'not-a-member' }); continue; }
+      const r = await Offer.updateOne({ _id: p.offerId, restaurantId: p.restaurantId }, { $set: { isActive: !!isActive } });
+      if (r.matchedCount) updated.push(p); else skipped.push({ ...p, reason: 'not-found' });
+    }
+    res.json({ updated, skipped });
   } catch (err) { next(err); }
 }
