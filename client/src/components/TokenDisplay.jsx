@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import axios from '../api/axiosInstance.js';
 import { useAuthStore } from '../store/authStore.js';
 import { useSocket } from '../hooks/useSocket.js';
 import Button from './ui/Button.jsx';
@@ -66,6 +67,40 @@ export default function TokenDisplay({ fullScreen = false }) {
     }
   }, []);
 
+  // Seed with the counter orders already in flight — without this, opening the
+  // board mid-day starts blank until the next socket event.
+  useEffect(() => {
+    if (!restaurantId) return;
+    let cancelled = false;
+    axios
+      .get(`/restaurants/${restaurantId}/orders`, {
+        params: { scope: 'counter', status: 'preparing,ready', limit: MAX_TOKENS * 2 },
+      })
+      .then(({ data }) => {
+        if (cancelled) return;
+        const making = [];
+        const ready = [];
+        for (const o of data?.orders || []) {
+          const token = o.tokenNumber || o.orderNumber;
+          if (!token) continue;
+          const entry = { token, isTakeaway: o.isTakeaway === true, at: Date.now() };
+          if (o.status === 'ready') { ready.push(entry); lastChimedRef.current.add(token); }
+          else if (o.status === 'preparing') making.push(entry);
+        }
+        // Socket events may have landed while the fetch was in flight — keep those.
+        setReadyTokens((prev) => {
+          const seen = new Set(prev.map((t) => t.token));
+          return [...prev, ...ready.filter((t) => !seen.has(t.token))].slice(0, MAX_TOKENS);
+        });
+        setMakingTokens((prev) => {
+          const seen = new Set(prev.map((t) => t.token));
+          return [...prev, ...making.filter((t) => !seen.has(t.token))].slice(0, MAX_TOKENS);
+        });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [restaurantId]);
+
   useEffect(() => {
     if (!socket || !restaurantId) return;
     socket.on('order:ready', handleOrderReady);
@@ -112,7 +147,11 @@ export default function TokenDisplay({ fullScreen = false }) {
                   #{t.token}
                 </span>
                 <span className="mt-0.5 text-[10px] text-green-600">READY</span>
-                {t.isTakeaway && <span className="mt-0.5 text-[10px]">📦</span>}
+                {t.isTakeaway && (
+                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="Takeaway" className="mt-0.5 text-green-600">
+                    <path d="M16.5 9.4 7.55 4.24" /><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><path d="M3.27 6.96 12 12.01l8.73-5.05" /><path d="M12 22.08V12" />
+                  </svg>
+                )}
               </button>
             ))}
           </div>
@@ -135,7 +174,11 @@ export default function TokenDisplay({ fullScreen = false }) {
                 <span className={`font-semibold text-blue-700 ${fullScreen ? 'text-xl' : 'text-sm'}`}>
                   #{t.token}
                 </span>
-                {t.isTakeaway && <span className="text-[10px]">📦</span>}
+                {t.isTakeaway && (
+                  <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="Takeaway" className="text-blue-600">
+                    <path d="M16.5 9.4 7.55 4.24" /><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><path d="M3.27 6.96 12 12.01l8.73-5.05" /><path d="M12 22.08V12" />
+                  </svg>
+                )}
               </div>
             ))}
           </div>

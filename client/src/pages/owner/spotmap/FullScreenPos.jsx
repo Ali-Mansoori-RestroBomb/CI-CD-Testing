@@ -9,6 +9,7 @@ import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
 import SpotMapPage from './SpotMapPage.jsx';
+import TokenDisplay from '../../../components/TokenDisplay.jsx';
 import CashDrawerReminderModal from '../../../components/CashDrawerReminderModal.jsx';
 import { useWakeLock } from '../../../hooks/useWakeLock.js';
 import {
@@ -25,6 +26,19 @@ export default function FullScreenPos() {
   const [restaurant, setRestaurant] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [isFs, setIsFs] = useState(() => isFullscreen());
+  // POS ⇄ Pickup-board switch (flag-gated per store). Sticky across reloads so a
+  // counter tab left on the board stays on the board.
+  const [showBoard, setShowBoard] = useState(() => {
+    try { return localStorage.getItem('rb_pos_view') === 'board'; } catch { return false; }
+  });
+  const toggleBoard = () => {
+    setShowBoard((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('rb_pos_view', next ? 'board' : 'pos'); } catch { /* private mode */ }
+      return next;
+    });
+  };
+  const pickupBoardEnabled = Boolean(restaurant?.flags?.pickupBoard);
 
   const refetchRestaurant = useCallback(() => {
     setLoadError(false);
@@ -82,8 +96,35 @@ export default function FullScreenPos() {
       <CashDrawerReminderModal restaurant={restaurant} userRole={user?.role} />
       {/* Full-bleed container — no sidebar, no header, covers the entire viewport */}
       <div className="fixed inset-0 bg-white overflow-hidden">
-        {/* ── Corner control bar — top-right, unobtrusive ── */}
-        <div className="absolute top-2 right-2 z-10 flex items-center gap-1.5">
+        {/* ── Corner control bar — top-right, unobtrusive. Above the pickup board's
+            fixed z-50 overlay so the switch stays reachable in board mode. ── */}
+        <div className="absolute top-2 right-2 z-[60] flex items-center gap-1.5">
+          {/* POS ⇄ Pickup-board switch — flag-gated per store (flags.pickupBoard) */}
+          {pickupBoardEnabled && (
+            <button
+              onClick={toggleBoard}
+              aria-label={showBoard ? 'Switch to POS' : 'Switch to pickup board'}
+              className="flex items-center gap-1.5 min-h-[40px] rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
+            >
+              {showBoard ? (
+                /* grid icon — back to the POS spot map */
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1" />
+                  <rect x="14" y="3" width="7" height="7" rx="1" />
+                  <rect x="3" y="14" width="7" height="7" rx="1" />
+                  <rect x="14" y="14" width="7" height="7" rx="1" />
+                </svg>
+              ) : (
+                /* monitor icon — customer-facing pickup board */
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="2" y="3" width="20" height="14" rx="2" />
+                  <path d="M8 21h8" />
+                  <path d="M12 17v4" />
+                </svg>
+              )}
+              {showBoard ? 'POS' : 'Pickup board'}
+            </button>
+          )}
           {/* Browser-fullscreen toggle — expand/compress icons; synced to fullscreenchange */}
           <button
             onClick={() => (isFs ? exitFullscreen() : enterFullscreen())}
@@ -157,8 +198,10 @@ export default function FullScreenPos() {
           </button>
         </div>
 
-        {/* SpotMapPage fills the full-bleed container */}
-        <SpotMapPage fullscreen />
+        {/* SpotMapPage fills the full-bleed container; the pickup board replaces it
+            when switched (its own fixed inset-0 overlay). SpotMapPage unmounts in
+            board mode so its keyboard shortcuts and polling stop. */}
+        {pickupBoardEnabled && showBoard ? <TokenDisplay fullScreen /> : <SpotMapPage fullscreen />}
       </div>
     </RestaurantProvider>
   );
