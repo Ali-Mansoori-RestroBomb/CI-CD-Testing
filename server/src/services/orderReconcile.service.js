@@ -75,6 +75,20 @@ export async function reconcileOrder(order, restaurant, payload) {
   }
 
   // 3. Adjustments.
+  const SETTLE_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
+  let paymentChange = null;
+  if (payload.paymentMethod !== undefined && payload.paymentMethod !== null) {
+    const next = String(payload.paymentMethod);
+    if (!SETTLE_METHODS.includes(next)) throw err(400, 'Invalid payment method');
+    if (!order.paymentMethod) throw err(409, 'Order has no recorded payment to change yet');
+    if (Array.isArray(order.payment?.split) && order.payment.split.length) throw err(409, "Split-payment orders can't change method here — re-settle instead");
+    if (order.payment?.gatewayPaymentId) throw err(409, "Gateway-paid orders can't change payment method");
+    if (next !== order.paymentMethod) {
+      paymentChange = { field: 'payment', from: order.paymentMethod, to: next };
+      order.paymentMethod = next;
+      if (order.payment) order.payment.method = next;
+    }
+  }
   if (payload.manualDiscount !== undefined) order.manualDiscount = payload.manualDiscount || undefined;
   if (Array.isArray(payload.charges)) {
     order.charges = payload.charges
@@ -96,6 +110,7 @@ export async function reconcileOrder(order, restaurant, payload) {
 
   const changes = diffFields(before, { subtotal: order.subtotal, total: order.total }, ['subtotal', 'total']);
   changes.push(...itemChanges);
+  if (paymentChange) changes.push(paymentChange);
   if (addedItems.length) changes.push({ field: 'added', from: null, to: addedItems.map((i) => `${i.name}×${i.quantity}`).join(', ') });
   if (payload.manualDiscount !== undefined) {
     const newDiscountAmount = order.manualDiscount?.amount ?? null;

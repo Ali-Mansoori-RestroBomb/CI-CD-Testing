@@ -104,4 +104,68 @@ describe('orderReconcile.service', () => {
     order.status = 'cancelled'; await order.save();
     await assert.rejects(() => svc.reconcileOrder(order, restaurant, { items: [] }), (e) => e.status === 409);
   });
+
+  describe('payment method change', () => {
+    async function seedSettled(extra = {}) {
+      return Order.create({
+        restaurantId: restaurant._id, orderType: 'counter', tableType: 'counter', status: 'served',
+        orderNumber: 'ORD-0002',
+        items: [{ menuItemId: chai._id, name: 'Chai', price: 50, quantity: 2 }],
+        subtotal: 100, total: 100, charges: [],
+        paymentMethod: 'cash',
+        payment: { status: 'paid', amount: 100, method: 'cash' },
+        ...extra,
+      });
+    }
+
+    const keepItems = (order) => [{ _id: order.items[0]._id.toString(), menuItemId: chai._id.toString(), quantity: 2 }];
+
+    test('cash → upi updates paymentMethod + payment.method and audits it', async () => {
+      const order = await seedSettled();
+      const res = await svc.reconcileOrder(order, restaurant, { items: keepItems(order), paymentMethod: 'upi' });
+      await res.order.save();
+      const saved = await Order.findById(order._id).lean();
+      assert.equal(saved.paymentMethod, 'upi');
+      assert.equal(saved.payment.method, 'upi');
+      assert.ok(res.changes.some((c) => c.field === 'payment' && c.from === 'cash' && c.to === 'upi'));
+    });
+
+    test('same method is a no-op (no audit row)', async () => {
+      const order = await seedSettled();
+      const res = await svc.reconcileOrder(order, restaurant, { items: keepItems(order), paymentMethod: 'cash' });
+      assert.ok(!res.changes.some((c) => c.field === 'payment'));
+    });
+
+    test('invalid method throws 400', async () => {
+      const order = await seedSettled();
+      await assert.rejects(
+        () => svc.reconcileOrder(order, restaurant, { items: keepItems(order), paymentMethod: 'bitcoin' }),
+        (e) => e.status === 400
+      );
+    });
+
+    test('order with no recorded payment throws 409', async () => {
+      const order = await seedOrder();
+      await assert.rejects(
+        () => svc.reconcileOrder(order, restaurant, { items: keepItems(order), paymentMethod: 'upi' }),
+        (e) => e.status === 409
+      );
+    });
+
+    test('split-tender order throws 409', async () => {
+      const order = await seedSettled({ payment: { status: 'paid', amount: 100, method: 'cash', split: [{ method: 'cash', amount: 60 }, { method: 'upi', amount: 40 }] } });
+      await assert.rejects(
+        () => svc.reconcileOrder(order, restaurant, { items: keepItems(order), paymentMethod: 'upi' }),
+        (e) => e.status === 409
+      );
+    });
+
+    test('gateway-paid order throws 409', async () => {
+      const order = await seedSettled({ payment: { status: 'paid', amount: 100, method: 'razorpay', gatewayPaymentId: 'pay_x' } });
+      await assert.rejects(
+        () => svc.reconcileOrder(order, restaurant, { items: keepItems(order), paymentMethod: 'cash' }),
+        (e) => e.status === 409
+      );
+    });
+  });
 });

@@ -42,6 +42,12 @@ export default function OrderReconcilePanel({ restaurantId, order, onCancel, onS
   const [pickedVariantKey, setPickedVariantKey] = useState('');
   const [pickedQty, setPickedQty] = useState(1);
 
+  // Payment method (only for orders already settled with a single, non-gateway tender).
+  const canEditPayment = Boolean(
+    order.paymentMethod && !order.payment?.gatewayPaymentId && !(order.payment?.split?.length)
+  );
+  const [paymentMethod, setPaymentMethod] = useState(order.paymentMethod || '');
+
   // Adjustments.
   const [discountAmount, setDiscountAmount] = useState(order.manualDiscount?.amount || '');
   const [discountReason, setDiscountReason] = useState(order.manualDiscount?.reason || '');
@@ -132,6 +138,9 @@ export default function OrderReconcilePanel({ restaurantId, order, onCancel, onS
         manualDiscount: amount > 0 ? { amount, reason: discountReason.trim() || undefined } : null,
         note: note.trim() || undefined,
       };
+      if (canEditPayment && paymentMethod && paymentMethod !== order.paymentMethod) {
+        body.paymentMethod = paymentMethod;
+      }
       if (addedLines.length) body.sendKot = sendKot;
       const newChargeAmt = Number(chargeAmount);
       if (chargeName.trim() && newChargeAmt > 0) {
@@ -298,6 +307,34 @@ export default function OrderReconcilePanel({ restaurantId, order, onCancel, onS
           </label>
         )}
       </div>
+
+      {/* Payment method */}
+      {canEditPayment && (
+        <div className="rounded-2xl bg-black/[0.02] p-4">
+          <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Payment method</p>
+          <div className="flex flex-wrap gap-2">
+            {['cash', 'upi', 'card', 'online'].map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setPaymentMethod(m)}
+                className={`rounded-full px-4 py-2 text-[13px] font-medium capitalize transition ${
+                  paymentMethod === m
+                    ? 'bg-gray-900 text-white'
+                    : 'bg-black/[0.05] text-gray-600 hover:bg-black/[0.09]'
+                }`}
+              >
+                {m === 'upi' ? 'UPI' : m}
+              </button>
+            ))}
+          </div>
+          {paymentMethod !== order.paymentMethod && (
+            <p className="mt-2 text-[12px] text-amber-600">
+              Was <span className="font-medium capitalize">{order.paymentMethod === 'upi' ? 'UPI' : order.paymentMethod}</span> — will change on save. Cash register and reports update too.
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Discount + charge */}
       <div className="rounded-2xl bg-black/[0.02] p-4 space-y-3">
