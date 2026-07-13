@@ -81,12 +81,17 @@ export async function reconcileOrder(order, restaurant, payload) {
     const next = String(payload.paymentMethod);
     if (!SETTLE_METHODS.includes(next)) throw err(400, 'Invalid payment method');
     if (!order.paymentMethod) throw err(409, 'Order has no recorded payment to change yet');
-    if (Array.isArray(order.payment?.split) && order.payment.split.length) throw err(409, "Split-payment orders can't change method here — re-settle instead");
+    // Settles record payment.split even for a single tender (one line) — only a
+    // genuine multi-tender split is out of scope here.
+    if (Array.isArray(order.payment?.split) && order.payment.split.length > 1) throw err(409, "Split-payment orders can't change method here — re-settle instead");
     if (order.payment?.gatewayPaymentId) throw err(409, "Gateway-paid orders can't change payment method");
     if (next !== order.paymentMethod) {
       paymentChange = { field: 'payment', from: order.paymentMethod, to: next };
       order.paymentMethod = next;
-      if (order.payment) order.payment.method = next;
+      if (order.payment) {
+        order.payment.method = next;
+        if (order.payment.split?.length === 1) order.payment.split[0].method = next;
+      }
     }
   }
   if (payload.manualDiscount !== undefined) order.manualDiscount = payload.manualDiscount || undefined;

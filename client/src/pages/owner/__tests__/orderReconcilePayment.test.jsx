@@ -52,6 +52,12 @@ describe('OrderReconcilePanel payment method', () => {
     expect(screen.queryByText('Payment method')).not.toBeInTheDocument();
   });
 
+  it('shown for a single-line split (how settle records one tender)', () => {
+    const order = baseOrder({ paymentMethod: 'upi', payment: { status: 'paid', method: 'upi', split: [{ method: 'upi', amount: 100 }] } });
+    render(<OrderReconcilePanel restaurantId="r1" order={order} onCancel={() => {}} onSaved={() => {}} />);
+    expect(screen.getByText('Payment method')).toBeInTheDocument();
+  });
+
   it('hidden for split-tender orders', () => {
     const order = baseOrder({ payment: { status: 'paid', method: 'cash', split: [{ method: 'cash', amount: 60 }, { method: 'upi', amount: 40 }] } });
     render(<OrderReconcilePanel restaurantId="r1" order={order} onCancel={() => {}} onSaved={() => {}} />);

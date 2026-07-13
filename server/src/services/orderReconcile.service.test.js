@@ -152,6 +152,16 @@ describe('orderReconcile.service', () => {
       );
     });
 
+    test('single-line split (how settle records one tender) still allows the change', async () => {
+      const order = await seedSettled({ payment: { status: 'paid', amount: 100, method: 'upi', split: [{ method: 'upi', amount: 100 }] }, paymentMethod: 'upi' });
+      const res = await svc.reconcileOrder(order, restaurant, { items: keepItems(order), paymentMethod: 'cash' });
+      await res.order.save();
+      const saved = await Order.findById(order._id).lean();
+      assert.equal(saved.paymentMethod, 'cash');
+      assert.equal(saved.payment.method, 'cash');
+      assert.equal(saved.payment.split[0].method, 'cash', 'the split line follows the new tender');
+    });
+
     test('split-tender order throws 409', async () => {
       const order = await seedSettled({ payment: { status: 'paid', amount: 100, method: 'cash', split: [{ method: 'cash', amount: 60 }, { method: 'upi', amount: 40 }] } });
       await assert.rejects(

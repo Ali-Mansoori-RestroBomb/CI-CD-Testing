@@ -43,8 +43,9 @@ export default function OrderReconcilePanel({ restaurantId, order, onCancel, onS
   const [pickedQty, setPickedQty] = useState(1);
 
   // Payment method (only for orders already settled with a single, non-gateway tender).
+  // Settles record payment.split even for one tender — only >1 lines is a real split.
   const canEditPayment = Boolean(
-    order.paymentMethod && !order.payment?.gatewayPaymentId && !(order.payment?.split?.length)
+    order.paymentMethod && !order.payment?.gatewayPaymentId && !(order.payment?.split?.length > 1)
   );
   const [paymentMethod, setPaymentMethod] = useState(order.paymentMethod || '');
 
