@@ -15,6 +15,7 @@ import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
+import SlingBubble from '../components/sling/SlingBubble.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { useAuthStore } from '../store/authStore.js';
 import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
@@ -222,6 +223,7 @@ export default function OwnerLayout() {
             />
           )}
           <PushNotificationPrompt />
+          {restaurant && <SlingBubble restaurantId={restaurant._id} />}
           <CashDrawerReminderModal restaurant={restaurant} userRole={role} />
           <AppLayout
             sidebarGroups={sidebarGroups}

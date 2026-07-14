@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import structlog
 
-from src.awareness.live_state import compute_live_state
+from src.awareness.live_state import compute_live_state, day_pace
 from src.awareness.profile import get_profile
 from src.orchestrator.menu_doctor import _get_recipe_costs
 from src.orchestrator.upsell_learning import get_coach_metrics, get_upsell_stats
@@ -29,6 +29,23 @@ CAP = 3
 _ROLE_VISIBILITY = {
     "manager": {"manager", "floor"},
 }
+
+
+def _pick(variants, seed):
+    """Deterministic pick — varied phrasing, but stable per entity (so TTS stays cache-friendly)."""
+    h = 0
+    for ch in str(seed):
+        h = (h * 31 + ord(ch)) & 0xFFFFFFFF
+    return variants[h % len(variants)]
+
+
+def _dur(m):
+    """Soft, human time reference instead of a robotic minute count."""
+    if m >= 100:
+        return "kaafi time se"
+    if m >= 60:
+        return "ghante bhar se"
+    return "kaafi der se"
 
 
 def _rank_and_cap(signals: list[dict], role: str, cap: int = CAP) -> list[dict]:
@@ -63,6 +80,13 @@ def _forgotten_tab_signals(live: dict) -> list[dict]:
     return out
 
 
+_PACE = [
+    lambda s: f"Arre peak chal raha hai boss — {s} table active! Ek aur haath counter pe laga do, flow banaye rakho.",
+    lambda s: f"Bheed aa gayi yaar — {s} spot chalu. Thodi speed pakdo, sab khush rahenge!",
+    lambda s: f"Full rush hai abhi — {s} table busy. Tez chalo, momentum mat todo!",
+]
+
+
 def _pace_signals(live: dict) -> list[dict]:
     mode = live.get("mode")
     if mode == "busy":
@@ -73,11 +97,18 @@ def _pace_signals(live: dict) -> list[dict]:
             "severity": "momentum",
             "roles": ["manager", "floor"],
             "urgency": 0.6,
-            "message": f"Peak chal raha hai — abhi {spots} spots active.",
+            "message": _pick(_PACE, spots)(spots),
             "sub": "ek aur haath counter pe rakho",
             "action": None,
         }]
     return []
+
+
+_SLOW_HOUR = [
+    "Abhi thodi shaanti hai — mauka hai, ek quick offer bhej ke dead time bhar lo!",
+    "Arre lull chal raha yaar — ek dead-hour deal nikaalo, tables bhar denge!",
+    "Sust chal raha abhi — chalo ek chhota offer chalu karo, thodi hulchul laayein!",
+]
 
 
 def _slow_hour_signals(live: dict) -> list[dict]:
@@ -88,11 +119,78 @@ def _slow_hour_signals(live: dict) -> list[dict]:
             "severity": "warn",
             "roles": ["manager"],
             "urgency": 0.4,
-            "message": "Abhi slow hai — ek quick offer bhej do, dead time bharo.",
+            "message": _pick(_SLOW_HOUR, live.get("hourOrders", 0)),
             "sub": "pace baseline se neeche",
             "action": None,
         }]
     return []
+
+
+_REENGAGE = [
+    lambda who, m: f"Arre {who} {_dur(m)} baithi hai — ek baar jaake pyaar se pooch, meetha ya thanda chalega kya? 🍽️",
+    lambda who, m: f"Boss, {who} ko time ho gaya baithe — muskura ke pooch le, kuch aur mangwana hai?",
+    lambda who, m: f"{who} pe log aaram se hain {_dur(m)} — mast mauka hai ek dessert ya round offer karne ka!",
+    lambda who, m: f"Yaar {who} dekh — {_dur(m)} baithe hain, thodi mehmaan-nawazi karo, kuch aur poochho na!",
+]
+_REENGAGE_MANY = [
+    lambda n, lst: f"Arre {n} table kaafi der se baithi hain (Table {lst}) — ek-ek ko jaake pooch, dessert ya ek aur round offer karo!",
+    lambda n, lst: f"Boss, {n} table ko time ho gaya (Table {lst}) — sabko pyaar se check karo, kuch aur mangwana hai kya?",
+    lambda n, lst: f"{n} table der se baithi hain (Table {lst}) — thodi mehmaan-nawazi, sabse poochho — meetha ya thanda? 🍽️",
+]
+
+
+def _reengage_signals(live: dict) -> list[dict]:
+    """
+    Tables sitting a while → a floor upsell moment. ONE card covering ALL such tables (not one
+    repetitive card each): names them so the captain can work through the whole floor.
+    """
+    tables = live.get("reengage", [])
+    if not tables:
+        return []
+    nums = [str(t.get("number")) for t in tables if t.get("number") not in (None, "")]
+    oldest = max((t.get("minutes", 0) for t in tables), default=0)
+    if len(tables) == 1:
+        who = f"Table {nums[0]}" if nums else "Ek table"
+        message = _pick(_REENGAGE, nums[0] if nums else oldest)(who, tables[0].get("minutes", 0))
+        sub = "service · upsell moment"
+    else:
+        lst = ", ".join(nums[:6])
+        message = _pick(_REENGAGE_MANY, len(tables))(len(tables), lst)
+        sub = f"{len(tables)} tables · ek-ek check karo"
+    return [{
+        "id": f"reengage:{'-'.join(nums) or oldest}",
+        "type": "reengage",
+        "severity": "warn",
+        "roles": ["floor", "manager"],
+        "urgency": min(0.92, 0.5 + oldest / 200.0),
+        "message": message,
+        "sub": sub,
+        "action": None,
+    }]
+
+
+_SLOW_DAY = [
+    lambda t, p: f"Aaj thoda shaant hai boss — abhi tak {t} order, normal se {p}% kam. Chalo ek offer bhejte hain, jaan daalein!",
+    lambda t, p: f"Arre aaj billing dheeli chal rahi — sirf {t} order. Regulars ko ek pyaara sa WhatsApp maar, wapas bula lein!",
+    lambda t, p: f"Boss aaj crowd kam hai ({t} order, {p}% neeche) — dead time bharo, ek quick deal nikaalo!",
+]
+
+
+def _slow_day_signals(day: dict | None) -> list[dict]:
+    """Aaj ka billing baseline se neeche → nudge to fill the day (offer / regulars)."""
+    if not day or not day.get("low"):
+        return []
+    t, p = day.get("today", 0), day.get("pct", 0)
+    return [{
+        "id": "slow_day",
+        "type": "slow_day",
+        "severity": "warn",
+        "roles": ["manager"],
+        "urgency": 0.5,
+        "message": _pick(_SLOW_DAY, t)(t, p),
+        "sub": "aaj ka pace neeche",
+        "action": None,
+    }]
 
 
 def _rush_prep_signals(external: dict) -> list[dict]:
@@ -136,11 +234,16 @@ async def compute_floor_signals(restaurant_id: str, role: str) -> dict:
     except Exception as e:
         log.warning("floor_external_failed", error=str(e))
     signals: list[dict] = []
-    for builder in (_forgotten_tab_signals, _pace_signals, _slow_hour_signals):
+    for builder in (_forgotten_tab_signals, _reengage_signals, _pace_signals, _slow_hour_signals):
         try:
             signals.extend(builder(live))
         except Exception as e:
             log.warning("floor_builder_failed", builder=builder.__name__, error=str(e))
+    try:
+        day = await day_pace(restaurant_id)
+        signals.extend(_slow_day_signals(day))
+    except Exception as e:
+        log.warning("floor_slow_day_failed", error=str(e))
     try:
         signals.extend(_rush_prep_signals(external))
     except Exception as e:
@@ -219,14 +322,33 @@ async def _upsell_signals(restaurant_id: str) -> list[dict]:
         "severity": "momentum",
         "roles": ["floor"],
         "urgency": 0.65,
-        "message": f"💰 {best['name']} becho — {best['reason']}.",
+        "message": _pick(_UPSELL_SAY, best["id"])(best["name"], best["reason"]),
         "sub": f"₹{round(best['price'])} · aaj push karo",
         "action": {"label": f"Suggest {best['name']}", "tool": None, "params": {"item_id": best["id"]}},
     }]
 
 
+_UPSELL_SAY = [
+    lambda n, r: f"Arre aaj {n} pe zor laga — {r}. Bik jayega, dekhna! 💰",
+    lambda n, r: f"Boss, {n} bech de — {r}. Margin bhi acha milega!",
+    lambda n, r: f"{n} zaroor try karwa aaj — {r}. Customer ko bol ke toh dekh!",
+]
+
+
 STREAK_MIN = 5          # celebrate at/above this many upsells today
 MISSED_ORDERS_MIN = 5   # this many orders in the last hour with zero upsells = a nudge
+
+
+_STREAK = [
+    lambda h: f"Waah! Aaj {h} upsell ho gaye — kya baat hai team, aise hi chalo! 🔥",
+    lambda h: f"Shabaash boss — {h} upsell aaj. Aag laga di, isi tarah! 💪",
+    lambda h: f"Zabardast, {h} upsell nikal diye aaj — mast form mein ho!",
+]
+_MISSED = [
+    lambda o: f"Arre yaar, pichhle ghante {o} order gaye aur ek bhi upsell nahi — chalo, agle pe zaroor bolna!",
+    lambda o: f"Boss, {o} order ho gaye bina kisi suggestion ke — thoda dhyan do, har order pe ek line bol do!",
+    lambda o: f"{o} order nikal gaye ghante mein, upsell zero — koi na, ab se har guest ko ek cheez suggest karo!",
+]
 
 
 def _coach_signals(metrics: dict) -> list[dict]:
@@ -237,13 +359,13 @@ def _coach_signals(metrics: dict) -> list[dict]:
     if hits >= STREAK_MIN:
         out.append({
             "id": "staff_streak", "type": "staff_streak", "severity": "good", "roles": ["floor"],
-            "urgency": 0.3, "message": f"Aaj {hits} upsell hue — badhiya team! 🔥",
+            "urgency": 0.3, "message": _pick(_STREAK, hits)(hits),
             "sub": "kal se tez chal rahe ho", "action": None,
         })
     if orders_hr >= MISSED_ORDERS_MIN and sugg_hr == 0:
         out.append({
             "id": "missed_upsell", "type": "missed_upsell", "severity": "warn", "roles": ["floor"],
-            "urgency": 0.35, "message": f"Pichhle ghante {orders_hr} orders, ek bhi upsell nahi — yaad rakho.",
+            "urgency": 0.35, "message": _pick(_MISSED, orders_hr)(orders_hr),
             "sub": "har order pe ek suggestion", "action": None,
         })
     return out

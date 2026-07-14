@@ -2696,7 +2696,7 @@ export async function trackUpsell(req, res, next) {
       type,
       triggerItemId: triggerItemId || undefined,
       suggestedItemId: suggestedItemId || undefined,
-      source: ['pairing', 'checkout_upsell', 'size_nudge', 'waiter'].includes(source) ? source : 'pairing',
+      source: ['pairing', 'checkout_upsell', 'size_nudge', 'waiter', 'sling_coach'].includes(source) ? source : 'pairing',
     });
     res.status(204).end();
   } catch (err) {

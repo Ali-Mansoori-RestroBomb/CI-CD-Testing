@@ -18,7 +18,7 @@
 //   • Sticky cart footer trigger: visible on narrow, hidden on md+
 //   • No fixed pixel widths on outer containers (overflow-safe)
 
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import {
   PlusIcon,
@@ -36,6 +36,9 @@ import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
+import { fetchCartUpsell } from '../../../api/brain.js';
+import { useSlingCoachStore } from '../../../store/slingCoachStore.js';
+import { flattenBillOrders } from './useSpotMapData.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -435,6 +438,209 @@ export default function OrderScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upsellSuggestions]);
 
+  /* ── Sling coach bridge ────────────────────────────────── */
+  // Publish the live cart-context to the floor bubble so Sling can coach the
+  // operator ("iske saath X bech") instead of showing the generic floor signal.
+  const setCoach = useSlingCoachStore((s) => s.setCoach);
+  const clearCoach = useSlingCoachStore((s) => s.clearCoach);
+  const registerAddHandler = useSlingCoachStore((s) => s.registerAddHandler);
+  const clearAddHandler = useSlingCoachStore((s) => s.clearAddHandler);
+  const registerSizeUpHandler = useSlingCoachStore((s) => s.registerSizeUpHandler);
+  const clearSizeUpHandler = useSlingCoachStore((s) => s.clearSizeUpHandler);
+
+  // Premiumize #1 — SIZE UP: a cart line has a bigger portion available → coach the upgrade.
+  const sizeUp = useMemo(() => {
+    for (const line of cart) {
+      const m = menuById.get(String(line.menuItemId));
+      const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+      if (pv.length < 2) continue;
+      // skip AC/non-AC zone variants — those aren't a size-up
+      if (m?.variantType === 'zone' || pv.every((v) => v.key === 'ac' || v.key === 'non_ac')) continue;
+      const bigger = pv.filter((v) => v.price > line.price).sort((a, b) => a.price - b.price)[0];
+      if (bigger) {
+        return { menuItemId: String(line.menuItemId), name: m.name, toLabel: bigger.label,
+                 variantKey: bigger.key, toPrice: bigger.price, delta: Math.round(bigger.price - line.price) };
+      }
+    }
+    return null;
+  }, [cart, menuById]);
+
+  // Premiumize #2 — COMBO: the table is on/near an active combo → nudge to complete it and save.
+  const comboNudge = useMemo(() => {
+    const cartIds = new Set(cart.map((c) => String(c.menuItemId)));
+    let best = null;
+    for (const o of (offers || [])) {
+      if (o?.type !== 'combo' || !Array.isArray(o.comboItems) || !o.comboItems.length) continue;
+      const items = o.comboItems
+        .map((ci) => ({ id: String(ci.itemId), qty: ci.qty || 1, m: menuById.get(String(ci.itemId)) }))
+        .filter((x) => x.m);
+      if (!items.length) continue;
+      const inCart = items.filter((x) => cartIds.has(x.id));
+      if (!inCart.length) continue;                         // only nudge once they've started the combo
+      const total = items.reduce((s, x) => s + effectivePrice(x.m) * x.qty, 0);
+      const savings = Math.round(Math.max(0, total - (o.comboPrice ?? total)));
+      if (savings <= 0) continue;
+      const missing = items.filter((x) => !cartIds.has(x.id)).map((x) => x.m.name);
+      if (!best || missing.length < best._miss) {
+        best = { name: o.name || o.label || 'Combo', savings, missing, _miss: missing.length };
+      }
+    }
+    return best;
+  }, [cart, offers, menuById]);
+
+  // Wire the one-tap size-up: upgrade the matching cart line to the bigger variant.
+  useEffect(() => {
+    registerSizeUpHandler((sug) => {
+      setCart((c) => {
+        const i = c.findIndex((x) => String(x.menuItemId) === String(sug.menuItemId) && x.price < sug.toPrice);
+        if (i < 0) return c;
+        const n = [...c];
+        n[i] = { ...n[i], variantKey: sug.variantKey, variantLabel: sug.toLabel, price: sug.toPrice };
+        return n;
+      });
+      trackUpsell(restaurantId, { type: 'accepted', suggestedItemId: String(sug.menuItemId), source: 'sling_coach' });
+    });
+    return () => clearSizeUpHandler();
+  }, [registerSizeUpHandler, clearSizeUpHandler, restaurantId]);
+
+  // Running-order awareness: what's ALREADY on this spot's open session. A captain knows the
+  // table — so Sling completes the WHOLE table's meal and never re-suggests what's already there.
+  const [runningItems, setRunningItems] = useState([]); // [{ menuItemId, name }]
+  const prevCartLen = useRef(0);
+  const tableId = target?.tableId;
+  const loadRunning = useCallback(async () => {
+    if (!tableId) { setRunningItems((prev) => (prev.length ? [] : prev)); return; }
+    try {
+      const { data } = await axios.get(`/restaurants/${restaurantId}/tables/${tableId}/bill`);
+      const seen = new Set(); const items = [];
+      for (const l of flattenBillOrders(data?.orders)) {
+        const id = l.menuItemId ? String(l.menuItemId) : null;
+        if (id && !seen.has(id)) { seen.add(id); items.push({ menuItemId: id, name: l.name }); }
+      }
+      // Idempotent: keep the SAME array ref when the id-set is unchanged (avoids re-render churn).
+      setRunningItems((prev) => (prev.map((i) => i.menuItemId).join(',') === items.map((i) => i.menuItemId).join(',') ? prev : items));
+    } catch { setRunningItems((prev) => (prev.length ? [] : prev)); }
+  }, [restaurantId, tableId]);
+  useEffect(() => { loadRunning(); }, [loadRunning]);
+  // Re-read after a punch (cart drops to empty) so round 2 knows round 1.
+  useEffect(() => {
+    if (prevCartLen.current > 0 && cart.length === 0) loadRunning();
+    prevCartLen.current = cart.length;
+  }, [cart.length, loadRunning]);
+
+  // Full table context = items being punched now ∪ what's already running on the spot.
+  const sessionItems = useMemo(() => {
+    const seen = new Set(); const out = [];
+    for (const c of cart) {
+      const id = String(c.menuItemId);
+      if (!seen.has(id)) { seen.add(id); out.push({ menuItemId: id, name: c.name }); }
+    }
+    for (const r of runningItems) {
+      if (!seen.has(r.menuItemId)) { seen.add(r.menuItemId); out.push(r); }
+    }
+    return out;
+  }, [cart, runningItems]);
+  // Stable key over the DISTINCT session items — refetch only when the set changes (not on qty).
+  const cartIdKey = useMemo(
+    () => sessionItems.map((s) => s.menuItemId).sort().join(','),
+    [sessionItems]
+  );
+  // Human label for the whole table ("Paneer + Naan +2") — the coach seed.
+  const cartLabel = useMemo(() => {
+    const names = sessionItems.map((s) => s.name);
+    if (names.length === 0) return null;
+    if (names.length === 1) return names[0];
+    if (names.length === 2) return `${names[0]} + ${names[1]}`;
+    return `${names[0]} + ${names[1]} +${names.length - 2}`;
+  }, [sessionItems]);
+
+  // Basket-aware suggestions: pair against the WHOLE cart, boosting items that
+  // complement more than one thing in it. Excludes anything already in the cart.
+  const [basketSuggestions, setBasketSuggestions] = useState([]);
+  // Only update when the suggestion set actually changed → no needless re-render.
+  const setSuggIfChanged = useCallback((next) => {
+    const sig = (a) => a.map((s) => `${s.menuItemId}:${s.name}:${s.price}`).join('|');
+    setBasketSuggestions((prev) => (sig(prev) === sig(next) ? prev : next));
+  }, []);
+  useEffect(() => {
+    if (!upsellEnabled || !restaurantId || !cartIdKey) { setSuggIfChanged([]); return; }
+    const seedIds = cartIdKey.split(',');
+    const cartSet = new Set(seedIds);
+    let cancelled = false;
+    (async () => {
+      // 1. Buying pattern first: co-occurrence pairings merged across the whole basket.
+      //    This is what customers ACTUALLY buy together — the candidate set, in priority order.
+      const lists = await Promise.all(seedIds.slice(0, 6).map((id) => getUpsellPairings(restaurantId, id).catch(() => [])));
+      if (cancelled) return;
+      const scored = new Map();
+      lists.forEach((list) => (Array.isArray(list) ? list : []).forEach((it, rank) => {
+        const id = String(it.menuItemId);
+        if (cartSet.has(id)) return;           // never suggest what's already in the cart
+        const w = Math.max(1, 4 - rank);       // rank 0→4 … 3→1; sum across seeds = basket fit
+        const cur = scored.get(id);
+        if (cur) cur.score += w; else scored.set(id, { item: it, score: w });
+      }));
+      const candidates = Array.from(scored.values()).sort((a, b) => b.score - a.score).map((x) => x.item);
+      const candidateIds = candidates.map((c) => String(c.menuItemId));
+
+      // 2. Have the brain re-rank WITHIN those real matches by time / weather / margin.
+      //    (candidateIds → brain never invents an item nobody pairs with the cart.)
+      //    With no candidates (new venue), let the brain fall back to a context menu pick.
+      try {
+        const data = await fetchCartUpsell(restaurantId, seedIds, candidateIds.length ? candidateIds : null);
+        const sugg = Array.isArray(data?.suggestions) ? data.suggestions : [];
+        if (!cancelled && sugg.length) {
+          setSuggIfChanged(sugg.map((s) => ({ menuItemId: s.id, name: s.name, price: s.price, reason: s.reason })));
+          return;
+        }
+      } catch { /* brain unavailable — use the raw buying-pattern order */ }
+      if (!cancelled) {
+        setSuggIfChanged(candidates.slice(0, 2).map((c) => ({ menuItemId: c.menuItemId, name: c.name, price: c.price })));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [cartIdKey, upsellEnabled, restaurantId]);
+
+  useEffect(() => {
+    const premium = [];
+    if (sizeUp) {
+      premium.push({ kind: 'sizeup', menuItemId: sizeUp.menuItemId,
+        name: `${sizeUp.name} → ${sizeUp.toLabel}`, price: sizeUp.delta, reason: 'bade size mein zyada value',
+        variantKey: sizeUp.variantKey, toLabel: sizeUp.toLabel, toPrice: sizeUp.toPrice });
+    }
+    if (comboNudge) {
+      premium.push({ kind: 'combo', price: comboNudge.savings,
+        name: comboNudge.missing.length ? `${comboNudge.missing[0]} add → ${comboNudge.name}` : `${comboNudge.name} bana do`,
+        reason: comboNudge.missing.length ? 'combo complete karo' : 'combo bana do' });
+    }
+    const adds = basketSuggestions.map((s) => ({ kind: 'add', menuItemId: s.menuItemId, name: s.name, price: s.price, reason: s.reason }));
+    const suggestions = [...premium, ...adds].slice(0, 3);
+    if (suggestions.length === 0 || !cartLabel) {
+      setCoach(null);
+      return;
+    }
+    setCoach({ seedName: cartLabel, suggestions });
+  }, [sizeUp, comboNudge, basketSuggestions, cartLabel, setCoach]);
+  // One-tap action: tapping a coach suggestion in the bubble drops it into the cart.
+  // Stable handler reads the latest closures via handlersRef; conversions are tagged
+  // `sling_coach` so the ROI receipt can credit Sling for the upsell.
+  useEffect(() => {
+    registerAddHandler((s) => {
+      const h = handlersRef.current;
+      const menuItem = h.menuById?.get(String(s.menuItemId));
+      h.rawAdd?.(menuItem || { _id: s.menuItemId, name: s.name, price: s.price });
+      trackUpsell(h.restaurantId, {
+        type: 'accepted',
+        triggerItemId: h.lastCartItemId,
+        suggestedItemId: String(s.menuItemId),
+        source: 'sling_coach',
+      });
+    });
+    return () => clearAddHandler();
+  }, [registerAddHandler, clearAddHandler]);
+  // Clear when the operator leaves the take-order screen.
+  useEffect(() => () => clearCoach(), [clearCoach]);
+
   /* ── cart helpers ──────────────────────────────────────── */
   // Aggregate quantity across all cart lines (simple + picker) for the same item
   const qtyOf = (id) => cart.filter((c) => c.menuItemId === id).reduce((s, c) => s + c.quantity, 0);
@@ -764,7 +970,7 @@ export default function OrderScreen({
   // every render; by writing them here (after definition) the effect registered
   // once with [] deps will pick them up without a stale-closure bug.
   // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
-  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q };
+  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both' || deliveryAvailable;
@@ -1627,7 +1833,7 @@ export default function OrderScreen({
                       const menuItem = menuById.get(String(s.menuItemId));
                       add(menuItem || { _id: s.menuItemId, name: s.name, price: s.price });
                       trackUpsell(restaurantId, {
-                        type: 'conversion',
+                        type: 'accepted',
                         triggerItemId: lastCartItemId,
                         suggestedItemId: String(s.menuItemId),
                         source: 'pairing',
@@ -1907,7 +2113,7 @@ export default function OrderScreen({
                         const menuItem = menuById.get(String(s.menuItemId));
                         add(menuItem || { _id: s.menuItemId, name: s.name, price: s.price });
                         trackUpsell(restaurantId, {
-                          type: 'conversion',
+                          type: 'accepted',
                           triggerItemId: lastCartItemId,
                           suggestedItemId: String(s.menuItemId),
                           source: 'pairing',

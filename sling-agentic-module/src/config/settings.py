@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     openai_fallback_model: str = "gpt-5"
     # Operations/lookups tier — cheap GPT for tool-calling grunt work; only reasoning stays on Sonnet.
     openai_ops_model: str = "gpt-5-mini"
+    # OpenWeatherMap — powers Sling's weather-aware upsell. Read from settings (.env loads here,
+    # NOT os.environ). Empty = weather factor stays neutral, everything else still works.
+    weather_api_key: str = ""
     # Use a model id your Anthropic key supports (Haiku 4.5; older claude-3-5-haiku-20241022 may 404)
     primary_model: str = "claude-haiku-4-5-20251001"
     smart_model: str = "claude-sonnet-5"

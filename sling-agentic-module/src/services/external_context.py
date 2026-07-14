@@ -71,7 +71,12 @@ def _classify_weather(temp_c: float, main: str) -> str:
 
 
 async def get_weather(restaurant_id: str) -> dict | None:
-    key = os.environ.get("WEATHER_API_KEY")
+    # .env loads into the settings object, not os.environ — read settings first, env as fallback.
+    try:
+        from src.config.settings import settings
+        key = settings.weather_api_key or os.environ.get("WEATHER_API_KEY")
+    except Exception:
+        key = os.environ.get("WEATHER_API_KEY")
     if not key:
         return None
     city = await _restaurant_city(restaurant_id)

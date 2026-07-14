@@ -44,7 +44,7 @@ def test_pace_normal_silent():
 def test_slow_hour_is_manager_only():
     sigs = F._slow_hour_signals({"mode": "slow", "hourOrders": 2})
     assert sigs and sigs[0]["type"] == "slow_hour"
-    assert sigs[0]["roles"] == ["manager"] and "slow" in sigs[0]["message"].lower()
+    assert sigs[0]["roles"] == ["manager"] and sigs[0]["message"]
 
 def test_slow_hour_silent_when_not_slow():
     assert F._slow_hour_signals({"mode": "busy"}) == []
