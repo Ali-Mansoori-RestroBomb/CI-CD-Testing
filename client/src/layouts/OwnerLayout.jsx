@@ -16,6 +16,7 @@ import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
+import SlingBubble from '../components/sling/SlingBubble.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import ShortcutsPanel from '../components/owner/ShortcutsPanel.jsx';
 import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
@@ -246,6 +247,7 @@ export default function OwnerLayout() {
             />
           )}
           <PushNotificationPrompt />
+          {restaurant && <SlingBubble restaurantId={restaurant._id} />}
           <CashDrawerReminderModal restaurant={restaurant} userRole={role} />
           <ShortcutsPanel
             open={shortcutsOpen}

@@ -560,6 +560,18 @@ export function startAwarenessProfileCron() {
   }, { timezone: 'Asia/Kolkata' });
 }
 
+/** Hourly: reconcile due upsell suggestions across all restaurants (closes the relearning loop). */
+export function startUpsellReconcileCron() {
+  cron.schedule('0 * * * *', async () => {
+    try {
+      const res = await brain.reconcileUpsells();
+      if (res && res.resolved) console.log('[cron] upsell reconcile resolved', res.resolved);
+    } catch (e) {
+      console.error('[cron] upsell reconcile failed', e?.message);
+    }
+  }, { timezone: 'Asia/Kolkata' });
+}
+
 /** 6 AM IST: generate yesterday’s pulse; 7 AM IST: WhatsApp owners (digest plan, active). */
 export function startDailyPulseCron() {
   cron.schedule(
