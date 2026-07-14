@@ -59,7 +59,9 @@ import {
 } from '../services/loyalty.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice } from '../utils/zonePrice.js';
+import prepStats from '../services/kitchen/prepStats.instance.js';
 import { createNotification, orderNotificationType } from '../services/notification.service.js';
+import { serveReadyNotice } from '../services/kitchen/serveReadyNotice.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -2424,6 +2426,17 @@ export async function updateOrderStatus(req, res, next) {
       }
     }
     if (order.status === 'ready') {
+      // Predictive-ETA learning: record actual prep time for this order's items.
+      if (order.preparingAt && order.readyAt) {
+        const actualSec = (new Date(order.readyAt).getTime() - new Date(order.preparingAt).getTime()) / 1000;
+        const seedSecFor = (id) => {
+          const line = (order.items || []).find((it) => String(it.menuItemId) === String(id));
+          return line && line.prepTime != null ? line.prepTime * 60 : 600;
+        };
+        prepStats
+          .recordOrderCompletion(restaurantId, order, actualSec, seedSecFor)
+          .catch((e) => console.error('[kds] prep-stats record failed:', e.message));
+      }
       const pushCtxReady = await getOrderPushContext(order);
       const readyTitle = order.tokenNumber ? `Token #${order.tokenNumber} ready!` : 'Order ready';
       const readyBody = order.orderType === 'counter'
@@ -2431,6 +2444,15 @@ export async function updateOrderStatus(req, res, next) {
         : 'Your order is ready and being prepared to serve.';
       sendPushForOrder(order._id, readyTitle, readyBody, pushCtxReady)
         .catch((err) => console.error('[push]', err.message));
+      // Serve-ready floor ping (dine-in/room): notify floor staff in-app + push +
+      // real-time. Fires whether the cook said "ho gaya" by voice or tapped Ready.
+      if (order.orderType === 'dine_in') {
+        const { title: serveTitle, body: serveBody } = serveReadyNotice(order);
+        createNotification(io, {
+          restaurantId, type: 'order_ready', title: serveTitle, body: serveBody,
+          severity: 'info', refType: 'order', refId: order._id, deepLink: '/kitchen',
+        }).catch((err) => console.error('[kds] serve-ready notify failed:', err.message));
+      }
       const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
       if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
         sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber, order.tokenNumber)

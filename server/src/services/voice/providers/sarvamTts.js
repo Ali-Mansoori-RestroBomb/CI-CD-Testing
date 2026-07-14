@@ -1,6 +1,6 @@
 /**
  * Sarvam AI text-to-speech (Bulbul) provider — code-mixed Hindi+English (Hinglish) native.
- * Ported from the KDS voice stack. Returns a WAV audio buffer for a given text.
+ * Implements the synthesize half of the VoiceProvider contract → WAV audio buffer.
  *
  * API: POST https://api.sarvam.ai/text-to-speech (JSON)
  *   header: api-subscription-key
