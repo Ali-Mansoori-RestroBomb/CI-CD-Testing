@@ -8,6 +8,13 @@
 - `2026-07-08-sling-awareness-engine-design.md` (operating profile + live state — the senses)
 - `2026-07-10-sling-floor-signals-design.md` (the floor coach — signals, cart upsell, relearning)
 - `2026-07-10-kds-voice-loop-v1-design.md` (the KDS voice engine — Stage 1 plumbing, cook-next queue)
+- `2026-06-28-sling-smart-kds-design.md` (**the KDS foundation** — the three-mode ladder, adaptive engine, predictive ETA, expediter; voice is Smart mode's mouth)
+- `2026-07-06-fast-pos-delivery-mode-design.md` (**the third floor order mode** — phone-in delivery at the counter; voice ordering must cover it)
+- `2026-04-12-kitchen-upgrade-design.md` (KDS decomposition, **optimistic locking / 409**, push, station filtering — the status path voice writes through)
+
+**Related / historical (context, not merged in detail):**
+- `2026-03-18-cloud-kitchen-delivery-engine-design.md` (deliverability + ETA + rider assignment — the delivery leg behind delivery-mode orders)
+- `2026-03-14-sling-brain-design.md`, `2026-03-31-sling-claude-code-adoptions-design.md` (the *original* brain/agent — largely superseded by the consultant rebuild, which found most of that scaffolding dead; kept for lineage)
 
 This document is the single north-star spec for **one Sling** across every surface, and the plan to make it **hands-free and bidirectional by voice** — captain on the floor and cook in the kitchen, connected.
 
@@ -85,17 +92,24 @@ Sling is **one agentic brain** that is aware of everything a restaurant is doing
 `mark_ready` (ho gaya / done), `callout_next` (next), `hold` (ruko), `skip`.
 
 ### 4.2 Floor / Fast-POS intents (new — the bidirectional half)
+
+Fast POS today has **three order modes** (from the delivery-mode spec): **Spot** (dine-in at a table), **Takeaway** (counter), **Delivery** (phone-in, staff-entered). Voice ordering must cover all three — `set_mode` selects, and the rest of the grammar is mode-agnostic except Delivery's capture step.
+
 | Intent | Hinglish triggers | Action | Risk gate |
 |---|---|---|---|
-| `take_order` | "table 4 ka order le", "naya order" | open/load cart for table | none |
+| `set_mode` | "takeaway", "delivery order", "table ka" | switch Spot / Takeaway / Delivery | none |
+| `take_order` | "table 4 ka order le", "naya order" | open/load cart (spot → table N; else new) | none |
 | `add_item` | "do cappuccino", "ek veg pizza large extra cheese" | resolve item + variant + modifier + qty → add line | none (additive) |
 | `set_qty` / `correct` | "cappuccino ek hi kar do", "pizza hata do" | edit / remove line | none |
-| `query_total` | "total kitna hua", "kitne ka hua" | **speak back** cart + amount | none (read) |
+| `capture_delivery` | "address … pincode … phone …" | fill delivery form (address/pincode/phone) → fee lookup | **read-back confirm** (PII, error-prone by voice) |
+| `query_total` | "total kitna hua", "kitne ka hua" | **speak back** cart + amount (+ delivery fee if any) | none (read) |
 | `query_order` | "table 4 mein kya hai" | speak current items | none (read) |
-| `punch` | "punch kar do", "kitchen bhej do" | send KOT → kitchen | soft confirm |
+| `punch` | "punch kar do", "kitchen bhej do" | send KOT → kitchen (via `createManualOrder`, all modes) | soft confirm |
 | `settle` | "cash se settle", "UPI se pay" | settle payment | **spoken confirm — reads back total + method, waits for haan/confirm** |
 | `print` | "bill nikaal", "print kar" | fire print agent | none (idempotent) |
 | `ask` | "marcopolo mein kya hai", open Q | → Sling agent (menu-RAG) → speak answer | none (read) |
+
+**Delivery by voice is deliberately confirm-heavy.** Address/phone/pincode are error-prone over STT, so `capture_delivery` always reads the parsed address + pincode + phone back before accepting, and the deliverability/fee check stays *advisory* (never blocks the punch) exactly as the delivery-mode spec requires. This is a **later sub-phase of B** — dine-in + takeaway voice ships first; delivery capture follows once item/qty STT is proven.
 
 ### 4.3 The confirm-before-money rule (non-negotiable)
 Additive/read actions execute immediately (low risk). **Money and irreversible actions** (`settle`, large `discount`, `void`) always read back and wait for explicit spoken confirmation: *"Table 4, total ₹640, cash — confirm karun?"* → "haan/confirm" executes, anything else cancels. This mirrors the consultant spec's write-safety pattern (propose → approve → undo → audit) and prevents a mis-heard settle from corrupting a real bill.
@@ -124,6 +138,24 @@ KDS already emits a **serve-ready floor ping** (commit `56fa6520`) when an order
 - **Kitchen → captain:** on `serve-ready`, the existing socket ping reaches `SlingBubble` on the floor, which **speaks it into the captain's earpiece**: *"Table 4 ready — pick up karo."* (Uses the cached TTS path; no new provider.)
 
 Result: the captain never watches the KDS screen and the cook never chases the floor — the loop is spoken, both ways.
+
+---
+
+## 6a. The KDS surface is a three-mode ladder — voice rides only the top rung
+
+From the Smart-KDS spec, the kitchen runs in one of three modes on one engine, and **voice is a Smart-mode-only capability that is always strictly additive**:
+
+| Mode | Board | Voice / AI |
+|---|---|---|
+| **Direct KOT** (`kitchen.mode='kot_only'`) | none — punch prints a ticket | n/a |
+| **Simple board** (Normal KDS) | reliable socket-driven, FIFO/urgency, SLA colours | **none** |
+| **Smart KDS (Sling)** | Simple + AI cook-next, predictive ETA, bottleneck alerts, expediter | **the voice loop lives here** |
+
+**The load-bearing invariant (do not violate):** the board's correctness and speed **never depend on the LLM, STT, or any voice/AI network call.** Voice is a convenience layer on top of a board that is fully usable by tap. If Sarvam is down or the mic is off, the kitchen keeps working. Same on the floor: every voice intent maps to an action the buttons already perform — voice never becomes the *only* path to anything.
+
+**Gating:** floor voice is gated on plan + role + `settings.floor.voice.enabled`; kitchen voice additionally requires Smart mode + `settings.kds.voice.enabled` (403 otherwise) — the existing KDS gate, unchanged.
+
+**Optimistic locking (from the kitchen-upgrade spec):** KDS status updates carry a version field and **409 on conflict** (double-advance race). Voice `mark_ready`/`hold` write through the *same* status path, so a voice command that loses the race must **surface the 409 as a spoken "already done"** rather than silently retrying or corrupting state. The floor `punch`/`settle` similarly reuse `createManualOrder` / the settle path — voice adds no new write pipeline, so all existing guards (pay-&-punch, B2B billing, KOT) apply automatically.
 
 ---
 
@@ -167,11 +199,11 @@ Each phase ships working software and is independently testable.
 
 - **Phase A — Shared voice engine (the spine).** Generalize `commandGrammar`/`voiceRouter` to surface-tagged intents; implement the **per-device single-listener arbitration** (§5); keep kitchen intents working unchanged (regression-gated). Add the floor intent set (§4.2) as grammar + `intentToAction` descriptors. *No UI yet.* Tests: grammar match per surface, arbitration, kitchen regression.
 
-- **Phase B — Sling Phase 2: floor voice ordering.** `useSlingVoice` (mirrors `useKdsVoice`) on Fast POS; `/floor/voice/utterance` + `/floor/voice/callout` endpoints (gated like KDS: plan + role + `settings.floor.voice.enabled`); wire intents to cart actions with the **confirm-before-money** gates (§4.3); Sling speaks confirms/read-backs. Testing limited to **Sip & Kush** for real punch/settle (all other prod stores read-only).
+- **Phase B — Sling Phase 2: floor voice ordering.** `useSlingVoice` (mirrors `useKdsVoice`) on Fast POS; `/floor/voice/utterance` + `/floor/voice/callout` endpoints (gated like KDS: plan + role + `settings.floor.voice.enabled`); wire intents to cart actions with the **confirm-before-money** gates (§4.3); Sling speaks confirms/read-backs. **B1 = Spot + Takeaway** (the common case); **B2 = Delivery capture** (address/pincode/phone read-back + advisory fee, §4.2) once item/qty STT is proven. Testing limited to **Sip & Kush** for real punch/settle (all other prod stores read-only).
 
 - **Phase C — Floor↔kitchen connection.** Voice `punch` → KDS board/cook-next; `serve-ready ping` → captain earpiece TTS (§6). End-to-end: order taken by voice on the floor, cooked and called on the KDS, "ready" spoken back to the floor.
 
-- **Phase D — KDS's own remaining stages** (from the KDS spec §11, unchanged, now on the shared engine):
+- **Phase D — KDS's own remaining stages** (from the KDS voice-loop spec §11 + Smart-KDS spec, unchanged, now on the shared engine). Builds on the already-shipped Smart-KDS pieces: predictive ETA (`plans/2026-06-28-kds-predictive-eta.md`), cook-next (`plans/2026-06-29-kds-cook-next.md`), Normal-mode release (`plans/2026-06-28-kds-release-1-normal.md`).
   - **Stage 2 — Kitchen state model + memory:** per-station live "what's cooking / free" state; remembered assignments + timing. *Prereq: order items don't carry a station today — this stage adds station-level state.*
   - **Stage 3 — Conversational expediter:** Sling proactively asks *"ye ho gaya kya? kitna time?"*, parses the cook's answer (haan/nahi + duration) to keep memory fresh, and dispatches the next item **to the free station** by voice instead of one linear order at a time.
 
