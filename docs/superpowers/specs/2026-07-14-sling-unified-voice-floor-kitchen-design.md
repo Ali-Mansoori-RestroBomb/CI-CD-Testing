@@ -29,9 +29,10 @@ Sling is **one agentic brain** that is aware of everything a restaurant is doing
 | **Owner dashboard + WhatsApp** | owner / manager | consultant · auditor · CFO · marketing | ✅ built (Advisor + proactive) |
 | **Floor bubble** (Fast POS) | counter / waiter | waiter · sales-coach · manager | ✅ built (floor-signals + cart coach + TTS) |
 | **Kitchen display** (KDS) | cook / expediter | expediter · pacer | ✅ Stage 1 built (callouts + done/next) |
+| **Inventory / back-office** | owner / manager / kitchen | store-keeper · auditor | write-tools built (stock-in/waste/PO); **voice = new (this spec)** |
 | **Brain page** | owner | memory ("what Sling learned") | roadmap |
 
-**The gap this spec closes:** today Sling can *speak* on every surface, but you can only *talk back* on none of them (floor) or with two fixed words (kitchen: `done`/`next`). This spec makes the voice loop **bidirectional and hands-free** — run an entire order or an entire cook cycle by voice — and **connects floor to kitchen** so a captain's spoken punch reaches the cook, and a cook's "ready" reaches the captain's earpiece.
+**The gap this spec closes:** today Sling can *speak* on every surface, but you can only *talk back* on none of them (floor) or with two fixed words (kitchen: `done`/`next`). This spec makes the voice loop **bidirectional and hands-free** across **three operational surfaces — floor (Fast POS), kitchen (KDS), and inventory (back-office)** — run an entire order, an entire cook cycle, or the whole inventory book by voice — and **connects floor to kitchen** (a captain's spoken punch reaches the cook; the cook's "ready" reaches the captain's earpiece) **and inventory to the floor** (stock logged in the back instantly gates upsell/availability on the floor).
 
 **One principle throughout (from the floor-signals + awareness specs): live is meaningless without the baseline.** Every voice action and every proactive nudge is interpreted through the per-restaurant **operating profile** (seat vs order-slot, this place's rhythm). That intelligence already exists; voice rides on top of it.
 
@@ -110,6 +111,28 @@ Fast POS today has **three order modes** (from the delivery-mode spec): **Spot**
 | `ask` | "marcopolo mein kya hai", open Q | → Sling agent (menu-RAG) → speak answer | none (read) |
 
 **Delivery by voice is deliberately confirm-heavy.** Address/phone/pincode are error-prone over STT, so `capture_delivery` always reads the parsed address + pincode + phone back before accepting, and the deliverability/fee check stays *advisory* (never blocks the punch) exactly as the delivery-mode spec requires. This is a **later sub-phase of B** — dine-in + takeaway voice ships first; delivery capture follows once item/qty STT is proven.
+
+### 4.3a Inventory / back-office intents (new — full inventory by voice)
+
+The store-keeper's job is even more voice-natural than the POS: hands full of a delivery crate, nobody wants to type. Every intent maps to an **existing** inventory endpoint (`inventory.routes.js`) via the brain's already-built operation tools (propose→approve→undo→audit) — **voice adds no new write pipeline.**
+
+| Intent | Hinglish triggers | Existing endpoint | Risk gate |
+|---|---|---|---|
+| `stock_in` / `receive` | "20 kilo pyaaz aa gaya", "5 litre doodh receive" | `POST …/inventory/quick-purchase` (or PO `/receive`) | **read-back confirm** (qty + unit + item) |
+| `log_waste` | "2 kilo tamatar kharab ho gaya", "doodh phat gaya" | `POST …/inventory/waste` | **read-back confirm** (affects cost/variance) |
+| `stock_count` / `take` | "pyaaz 8 kilo hai", "aaj ka count le" | `POST …/inventory/stock-take` · `PATCH …/daily-stock/:date` | **read-back confirm** (overwrites counted qty) |
+| `query_stock` | "pyaaz kitna bacha", "kya kya khatam hai" | `GET …/inventory/ingredients` · `/dashboard` · `/alerts` | none (read → **speak back**) |
+| `create_po` / `reorder` | "pyaaz ka order laga do", "supplier ko bhej" | `POST …/inventory/purchase-orders` | **spoken confirm** (creates a purchase commitment) |
+| `produce_prep` | "2 kilo gravy bana li" | `POST …/inventory/items/:id/produce` | read-back confirm (consumes BOM) |
+| `low_stock_check` | "kya reorder karna hai", "kal ke liye kya chahiye" | brain `par_suggester` / `expected_stock` / `inventory_alerts` | none (read → **speak the reorder list**) |
+
+**Units are first-class.** Quantities are parsed as `{value, unit}` over the existing **kg/g/ml/litre/piece/dozen** unit system (the inventory units feature) and **always confirmed** — *"20 kilo pyaaz, sahi?"* — because "bees" vs "bis" vs a mis-heard unit corrupts stock and every downstream margin/variance number. Ingredient-name matching (pyaaz→onion) confirms on ambiguity.
+
+**Everything here is a WRITE behind confirm** (except queries): inventory mistakes silently poison food-cost, variance, and reorder math, so the whole surface is confirm-heavy by default — stock-in gets a light read-back, PO/waste/count get explicit confirms. Reuses the exact audit/undo the dashboard writes already have.
+
+**Where it runs:** primarily the **Inventory page**, but the store-keeper is often *at the counter or in the kitchen* when a crate lands — so `stock_in`/`log_waste`/`query_stock` are also reachable from the floor/KDS surfaces when the running user's role is owner/manager/kitchen (role-gated). The per-device arbitration (§5) still holds: one active listener per device.
+
+**Closes a loop with the coach:** once stock is logged by voice, the floor coach's `out_of_stock_catch` and the upsell ranker's slow-mover signals get *live* data — so "pyaaz khatam" spoken in the back instantly stops onion dishes being upsold on the floor. This is the awareness engine already in the spec, now fed by voice.
 
 ### 4.3 The confirm-before-money rule (non-negotiable)
 Additive/read actions execute immediately (low risk). **Money and irreversible actions** (`settle`, large `discount`, `void`) always read back and wait for explicit spoken confirmation: *"Table 4, total ₹640, cash — confirm karun?"* → "haan/confirm" executes, anything else cancels. This mirrors the consultant spec's write-safety pattern (propose → approve → undo → audit) and prevents a mis-heard settle from corrupting a real bill.
@@ -207,7 +230,9 @@ Each phase ships working software and is independently testable.
   - **Stage 2 — Kitchen state model + memory:** per-station live "what's cooking / free" state; remembered assignments + timing. *Prereq: order items don't carry a station today — this stage adds station-level state.*
   - **Stage 3 — Conversational expediter:** Sling proactively asks *"ye ho gaya kya? kitna time?"*, parses the cook's answer (haan/nahi + duration) to keep memory fresh, and dispatches the next item **to the free station** by voice instead of one linear order at a time.
 
-- **Phase E — Native app + on-device wake word.** Tier-3 hands-free ("Chotu"), Porcupine on-device, physical-tap fallback. Native only; carries the conversation-assist consent work (§8).
+- **Phase F — Inventory voice (back-office surface).** `useInventoryVoice` on the Inventory page (+ role-gated reach from floor/KDS); `/inventory/voice/utterance` endpoint routing the §4.3a intents to the **existing** inventory endpoints via the brain operation tools; unit-parse + read-back confirms on every write; queries speak back stock/reorder lists. Rides the Phase A spine and the awareness loop (logged stock → live `out_of_stock_catch`). Independent of the POS/KDS voice, so it can build in parallel with C/D. Testing on **Sip & Kush** for real writes.
+
+- **Phase E — Native app + on-device wake word.** Tier-3 hands-free ("Chotu"), Porcupine on-device, physical-tap fallback. Native only; carries the conversation-assist consent work (§8). *(Ships last — it upgrades all surfaces A–D + F to true hands-free.)*
 
 ---
 
@@ -217,6 +242,7 @@ Each phase ships working software and is independently testable.
 - **Floor voice (B):** `server/src/routes/floorVoice.routes.js` + `server/src/controllers/floorVoice.controller.js` (mirror the KDS voice routes/controller); client `client/src/pages/owner/spotmap/voice/useSlingVoice.js` + wiring in `OrderScreen.jsx` / `SlingBubble.jsx`.
 - **Connection (C):** reuse KDS `serve-ready` socket emit; add floor-bubble listener → TTS. Punch path reuses existing KOT send.
 - **KDS D:** `server/src/services/kitchen/` (station state), `cookNext.js` (dispatch), brain expediter orchestrator; client `useKdsVoice.js` extensions.
+- **Inventory voice (F):** `server/src/routes/inventoryVoice.routes.js` + controller routing to the existing `inventory.controller.js` actions (quick-purchase / waste / stock-take / purchase-orders / produce); brain reuse of `par_suggester` · `expected_stock` · `inventory_alerts` for read-outs; client `client/src/pages/owner/inventory/voice/useInventoryVoice.js`. **No new inventory write endpoints** — voice is a new caller of existing ones.
 - **Brain (ask escalation, menu-RAG):** `sling-agentic-module/src/orchestrator/` (existing agent + RAG) — reused, not new.
 
 ---
@@ -238,3 +264,4 @@ Each phase ships working software and is independently testable.
 - When the cook marks it ready (by voice), the captain **hears** "table 4 ready" in the earpiece.
 - Kitchen `done`/`next` continues to work exactly as before (zero regression).
 - Fixed commands cost **zero LLM**; only open questions hit the brain, on-budget.
+- **Inventory (F):** a store-keeper logs a full delivery, records waste, counts stock, and fires a reorder **entirely by voice** — every write read-back-confirmed with correct qty+unit — and asks "kya reorder karna hai" to hear the list. Logging "pyaaz khatam" in the back immediately stops onion dishes being upsold on the floor.
