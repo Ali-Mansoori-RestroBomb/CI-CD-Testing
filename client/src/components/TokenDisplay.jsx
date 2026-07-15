@@ -27,7 +27,7 @@ function playPickupChime() {
 
 const MAX_TOKENS = 20;
 
-export default function TokenDisplay({ fullScreen = false }) {
+export default function TokenDisplay({ fullScreen = false, alwaysShow = false }) {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
   const socket = useSocket();
@@ -115,10 +115,10 @@ export default function TokenDisplay({ fullScreen = false }) {
     setReadyTokens((prev) => prev.filter((t) => t.token !== token));
   };
 
-  if (readyTokens.length === 0 && makingTokens.length === 0 && !fullScreen) return null;
+  if (readyTokens.length === 0 && makingTokens.length === 0 && !fullScreen && !alwaysShow) return null;
 
   const containerClass = fullScreen
-    ? 'fixed inset-0 z-50 flex flex-col bg-gray-900 p-6 pb-20' // pb-20: /pos floating tab bar sits over the bottom edge
+    ? 'fixed inset-0 z-50 flex flex-col bg-gray-900 p-6'
     : 'rounded-xl border border-gray-200 bg-white p-4 shadow-card';
 
   return (
@@ -189,6 +189,10 @@ export default function TokenDisplay({ fullScreen = false }) {
         <div className="mt-auto border-t border-gray-700 pt-4 text-center text-xl text-gray-300">
           Now serving token {readyTokens.map((t) => `#${t.token}`).join(' and ')}
         </div>
+      )}
+
+      {!fullScreen && alwaysShow && readyTokens.length === 0 && makingTokens.length === 0 && (
+        <p className="py-10 text-center text-sm text-gray-400">No counter orders right now</p>
       )}
 
       {fullScreen && readyTokens.length === 0 && makingTokens.length === 0 && (

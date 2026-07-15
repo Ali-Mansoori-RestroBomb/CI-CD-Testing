@@ -151,8 +151,7 @@ export default function FullScreenPos() {
       <CashDrawerReminderModal restaurant={restaurant} userRole={user?.role} />
       {/* Full-bleed container — no sidebar, no header, covers the entire viewport */}
       <div className="fixed inset-0 bg-white overflow-hidden">
-        {/* ── Corner control bar — top-right, unobtrusive. Above the pickup board's
-            fixed z-50 overlay so the controls stay reachable in board mode. ── */}
+        {/* ── Corner control bar — top-right, unobtrusive ── */}
         <div className="absolute top-2 right-2 z-[60] flex items-center gap-1.5">
           {/* Browser-fullscreen toggle — expand/compress icons; synced to fullscreenchange */}
           <button
@@ -198,7 +197,12 @@ export default function FullScreenPos() {
             polling must stop when it's hidden). Embedded pages scroll inside a
             padded container with room for the floating tab bar. ── */}
         {activeView === 'pos' && <SpotMapPage fullscreen />}
-        {activeView === 'board' && <TokenDisplay fullScreen />}
+        {activeView === 'board' && (
+          <div className="h-full overflow-y-auto bg-slate-50 px-4 pt-4 pb-28 sm:px-6">
+            {/* Same card as the Dashboard's pickup board — not the dark kiosk variant */}
+            <TokenDisplay alwaysShow />
+          </div>
+        )}
         {activeView === 'expenses' && (
           <div className="h-full overflow-y-auto bg-slate-50 px-4 pt-4 pb-28 sm:px-6">
             <Suspense fallback={<PageFallback />}><ExpensesPage /></Suspense>
