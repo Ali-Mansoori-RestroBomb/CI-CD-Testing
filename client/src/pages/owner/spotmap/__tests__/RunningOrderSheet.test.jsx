@@ -153,9 +153,11 @@ describe('RunningOrderSheet — merge into a running table', () => {
         freeTables={freeTables} occupiedTables={occupiedTables} onTransferred={onTransferred}
       />
     );
-    fireEvent.click(screen.getByRole('button', { name: /transfer to another table/i }));
-    expect(screen.getByText(/move to free table/i)).toBeInTheDocument();
+    // Merge is its own button, separate from Transfer.
+    expect(screen.getByRole('button', { name: /transfer to another table/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /merge tables/i }));
     expect(screen.getByText(/merge tables — one bill/i)).toBeInTheDocument();
+    expect(screen.queryByText(/move to free table/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('option', { name: /T5/i }));
     expect(await screen.findByText(/one seating — one bill/i)).toBeInTheDocument();
@@ -175,7 +177,8 @@ describe('RunningOrderSheet — merge into a running table', () => {
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /transfer to another table/i }));
-    fireEvent.click(screen.getAllByRole('option', { name: /T9/i })[0]); // first = transfer list
+    expect(screen.queryByText(/merge tables — one bill/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: /T9/i }));
     fireEvent.click(screen.getByRole('button', { name: /confirm transfer/i }));
     await waitFor(() => {
       const call = axios.post.mock.calls.find((c) => c[0].includes('/transfer-session'));
@@ -183,7 +186,7 @@ describe('RunningOrderSheet — merge into a running table', () => {
     });
   });
 
-  it('Transfer button appears even when only running tables exist (merge-only)', () => {
+  it('with only running tables: Merge button shows, Transfer does not', () => {
     render(
       <RunningOrderSheet
         table={unsettledTable} restaurantId="r1"
@@ -191,6 +194,7 @@ describe('RunningOrderSheet — merge into a running table', () => {
         freeTables={[]} occupiedTables={occupiedTables} onTransferred={() => {}}
       />
     );
-    expect(screen.getByRole('button', { name: /transfer to another table/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /transfer to another table/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /merge tables/i })).toBeInTheDocument();
   });
 });
