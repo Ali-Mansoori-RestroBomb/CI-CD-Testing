@@ -2,6 +2,8 @@ import { createClient } from 'redis';
 
 /** Per-tier daily call limits (calls per restaurant per day). */
 const DAILY_BUDGET = {
+  /** Caps the public Marketing Kit review-generation endpoint (spec: ~200/day + headroom). */
+  marketing: 250,
   growth: 50,
   pro: 200,
   enterprise: 1000,

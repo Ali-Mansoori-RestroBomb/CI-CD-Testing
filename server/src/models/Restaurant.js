@@ -35,7 +35,7 @@ const RestaurantSchema = new Schema(
     plan: {
       tier: {
         type: String,
-        enum: ['starter', 'growth', 'pro', 'enterprise', 'custom'],
+        enum: ['starter', 'growth', 'pro', 'enterprise', 'custom', 'marketing'],
         default: 'starter',
       },
       billingInterval: {

@@ -10,7 +10,7 @@ import { generateDynoToken } from '../utils/dynoToken.js';
 import { deriveServiceModel, serviceModelForMode, SERVICE_MODEL_MODES } from '../utils/serviceModel.js';
 
 const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
-const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom'];
+const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom', 'marketing'];
 const SEGMENT_ENUM = ['cafe', 'qsr', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
 
 export async function listComplaints(req, res, next) {
