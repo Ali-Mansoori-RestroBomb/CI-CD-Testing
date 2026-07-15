@@ -1755,7 +1755,7 @@ export async function transferSession(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { tableId } = req.params;
-    const { targetTableId } = req.body || {};
+    const { targetTableId, merge } = req.body || {};
 
     if (!targetTableId) {
       return res.status(400).json({ error: 'targetTableId is required' });
@@ -1778,12 +1778,37 @@ export async function transferSession(req, res, next) {
     if (!session) return res.status(400).json({ error: 'No open order on this table' });
 
     const targetSession = await TableSession.findOne({ restaurantId, tableId: targetTable._id, endedAt: null }).lean();
-    if (targetSession) return res.status(409).json({ error: 'Target table is occupied' });
+    // Occupied target: refuse a plain transfer, but offer/perform a MERGE — the
+    // source's orders join the target's open session and the source spot frees up.
+    if (targetSession && merge !== true) {
+      return res.status(409).json({ error: 'Target table is occupied', canMerge: true });
+    }
+    if (targetSession && targetSession.payment?.status === 'paid') {
+      return res.status(409).json({ error: "Target table's bill is already settled — settle this one separately or reopen it first" });
+    }
+    const merging = Boolean(targetSession);
 
-    await TableSession.updateOne(
-      { _id: session._id, endedAt: null },
-      { $set: { tableId: targetTable._id } }
-    );
+    // Capture the moving orders' ids BEFORE the move — the zone re-price below must
+    // touch only these (never the target session's existing orders).
+    const movedOrderIds = await Order.find({ restaurantId, sessionId: session._id }).distinct('_id');
+
+    if (merging) {
+      // Close the source session; its orders re-home onto the target session below.
+      await TableSession.updateOne(
+        { _id: session._id, endedAt: null },
+        { $set: { endedAt: new Date(), closedBy: 'merge' } }
+      );
+      // Carry the source's customer onto the target if the target has none.
+      const patch = {};
+      if (session.customerName && !targetSession.customerName) patch.customerName = session.customerName;
+      if (session.customerPhone && !targetSession.customerPhone) patch.customerPhone = session.customerPhone;
+      if (Object.keys(patch).length) await TableSession.updateOne({ _id: targetSession._id }, { $set: patch });
+    } else {
+      await TableSession.updateOne(
+        { _id: session._id, endedAt: null },
+        { $set: { tableId: targetTable._id } }
+      );
+    }
 
     // Move the orders to the target table. Crucially, also re-tag tableType/orderType
     // to the destination's kind — otherwise a bill moved between a counter spot and a
@@ -1797,8 +1822,9 @@ export async function transferSession(req, res, next) {
       orderType: isTargetCounter ? 'counter' : 'dine_in',
     };
     if (!isTargetCounter) moveSet.isTakeaway = false; // a dine-in/room seat is not takeaway
+    if (merging) moveSet.sessionId = targetSession._id; // orders join the target's bill
     const updateResult = await Order.updateMany(
-      { restaurantId, sessionId: session._id },
+      { restaurantId, _id: { $in: movedOrderIds } },
       { $set: moveSet }
     );
 
@@ -1806,7 +1832,7 @@ export async function transferSession(req, res, next) {
     let repriced = 0;
     if (sourceTable.isAc !== targetTable.isAc) {
       const targetZone = targetTable.isAc === true ? 'ac' : null;
-      const movedOrders = await Order.find({ restaurantId, sessionId: session._id, status: { $ne: 'cancelled' } });
+      const movedOrders = await Order.find({ restaurantId, _id: { $in: movedOrderIds }, status: { $ne: 'cancelled' } });
       const menuItemIds = [...new Set(
         movedOrders.flatMap((o) => (o.items || []).map((i) => i.menuItemId?.toString()).filter(Boolean)),
       )];
@@ -1852,7 +1878,7 @@ export async function transferSession(req, res, next) {
           sourceTableId: String(sourceTable._id),
           targetTableId: String(targetTable._id),
           targetTableNumber: targetTable.tableNumber,
-          type: 'transfer',
+          type: merging ? 'merge' : 'transfer',
         });
         io.of('/customer').to(`table:${restaurantId}:${sourceTable._id}`).emit('session:closed', {
           transferredTo: targetTable.tableNumber,
@@ -1864,7 +1890,8 @@ export async function transferSession(req, res, next) {
 
     return res.json({
       ok: true,
-      session: { ...session, tableId: targetTable._id },
+      merged: merging,
+      session: merging ? targetSession : { ...session, tableId: targetTable._id },
       movedOrders: updateResult.modifiedCount,
       repriced,
     });

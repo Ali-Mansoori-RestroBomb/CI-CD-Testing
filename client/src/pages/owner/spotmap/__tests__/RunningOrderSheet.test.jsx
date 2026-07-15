@@ -139,3 +139,58 @@ describe('RunningOrderSheet', () => {
     );
   });
 });
+
+describe('RunningOrderSheet — merge into a running table', () => {
+  const freeTables = [{ tableId: 'tf', tableNumber: 9 }];
+  const occupiedTables = [{ tableId: 'to', tableNumber: 5, runningTotal: 640 }];
+
+  it('shows both target sections and confirms a MERGE with merge:true', async () => {
+    const onTransferred = vi.fn();
+    render(
+      <RunningOrderSheet
+        table={unsettledTable} restaurantId="r1"
+        onAddItems={() => {}} onBill={() => {}} onClose={() => {}}
+        freeTables={freeTables} occupiedTables={occupiedTables} onTransferred={onTransferred}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /transfer to another table/i }));
+    expect(screen.getByText(/move to free table/i)).toBeInTheDocument();
+    expect(screen.getByText(/merge into running table/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('option', { name: /T5/i }));
+    expect(await screen.findByText(/both bills combine/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /confirm merge/i }));
+    await waitFor(() => expect(onTransferred).toHaveBeenCalled());
+    const call = axios.post.mock.calls.find((c) => c[0].includes('/transfer-session'));
+    expect(call[1]).toEqual({ targetTableId: 'to', merge: true });
+  });
+
+  it('a plain transfer to a free table sends no merge flag', async () => {
+    render(
+      <RunningOrderSheet
+        table={unsettledTable} restaurantId="r1"
+        onAddItems={() => {}} onBill={() => {}} onClose={() => {}}
+        freeTables={freeTables} occupiedTables={occupiedTables} onTransferred={() => {}}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /transfer to another table/i }));
+    fireEvent.click(screen.getByRole('option', { name: /T9/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm transfer/i }));
+    await waitFor(() => {
+      const call = axios.post.mock.calls.find((c) => c[0].includes('/transfer-session'));
+      expect(call[1]).toEqual({ targetTableId: 'tf' });
+    });
+  });
+
+  it('Transfer button appears even when only running tables exist (merge-only)', () => {
+    render(
+      <RunningOrderSheet
+        table={unsettledTable} restaurantId="r1"
+        onAddItems={() => {}} onBill={() => {}} onClose={() => {}}
+        freeTables={[]} occupiedTables={occupiedTables} onTransferred={() => {}}
+      />
+    );
+    expect(screen.getByRole('button', { name: /transfer to another table/i })).toBeInTheDocument();
+  });
+});

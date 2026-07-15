@@ -132,3 +132,63 @@ test('403 — wrong restaurant', async () => {
   assert.ok(nextErr);
   assert.equal(nextErr.status, 403);
 });
+
+// ── Merge (target occupied) ───────────────────────────────────────────────────
+
+test('409 with canMerge when target is occupied and merge not requested', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 3, qrToken: `tok_m1a_${Date.now()}` });
+  const tgt = await Table.create({ restaurantId: rid, tableNumber: 7, qrToken: `tok_m1b_${Date.now()}` });
+  const sSrc = await TableSession.create({ restaurantId: rid, tableId: src._id });
+  await TableSession.create({ restaurantId: rid, tableId: tgt._id });
+  await Order.create({ restaurantId: rid, tableId: src._id, sessionId: sSrc._id, tableNumber: 3, items: [], orderType: 'dine_in', status: 'received' });
+
+  const res = mockRes();
+  await transferSession(reqFor(rid, src._id, { targetTableId: String(tgt._id) }), res, () => {});
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.canMerge, true, 'client is told a merge is possible');
+});
+
+test('merge: orders join the target session, source session closes', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 3, qrToken: `tok_m2a_${Date.now()}` });
+  const tgt = await Table.create({ restaurantId: rid, tableNumber: 7, qrToken: `tok_m2b_${Date.now()}` });
+  const sSrc = await TableSession.create({ restaurantId: rid, tableId: src._id, customerName: 'Ravi' });
+  const sTgt = await TableSession.create({ restaurantId: rid, tableId: tgt._id });
+  await Order.create({ restaurantId: rid, tableId: src._id, sessionId: sSrc._id, tableNumber: 3, items: [], orderType: 'dine_in', status: 'received' });
+  await Order.create({ restaurantId: rid, tableId: src._id, sessionId: sSrc._id, tableNumber: 3, items: [], orderType: 'dine_in', status: 'preparing' });
+  await Order.create({ restaurantId: rid, tableId: tgt._id, sessionId: sTgt._id, tableNumber: 7, items: [], orderType: 'dine_in', status: 'received' });
+
+  const res = mockRes();
+  let nextErr = null;
+  await transferSession(reqFor(rid, src._id, { targetTableId: String(tgt._id), merge: true }), res, (e) => { nextErr = e; });
+
+  assert.equal(nextErr, null);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.merged, true);
+  assert.equal(res.body.movedOrders, 2);
+
+  const targetOrders = await Order.find({ restaurantId: rid, sessionId: sTgt._id }).lean();
+  assert.equal(targetOrders.length, 3, 'target session now owns all three orders');
+  assert.ok(targetOrders.every((o) => o.tableNumber === 7), 'moved orders re-tagged to target table');
+
+  const closedSrc = await TableSession.findById(sSrc._id).lean();
+  assert.ok(closedSrc.endedAt, 'source session closed — spot frees up');
+  const openTgt = await TableSession.findById(sTgt._id).lean();
+  assert.equal(openTgt.endedAt ?? null, null, 'target session stays open');
+});
+
+test('merge into a settled target is refused', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 3, qrToken: `tok_m3a_${Date.now()}` });
+  const tgt = await Table.create({ restaurantId: rid, tableNumber: 7, qrToken: `tok_m3b_${Date.now()}` });
+  const sSrc = await TableSession.create({ restaurantId: rid, tableId: src._id });
+  await TableSession.create({ restaurantId: rid, tableId: tgt._id, payment: { status: 'paid' } });
+  await Order.create({ restaurantId: rid, tableId: src._id, sessionId: sSrc._id, tableNumber: 3, items: [], orderType: 'dine_in', status: 'received' });
+
+  const res = mockRes();
+  await transferSession(reqFor(rid, src._id, { targetTableId: String(tgt._id), merge: true }), res, () => {});
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.error, /settled/i);
+});

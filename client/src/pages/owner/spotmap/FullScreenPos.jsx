@@ -86,6 +86,9 @@ export default function FullScreenPos() {
     setView(next);
     try { localStorage.setItem(VIEW_KEY, next); } catch { /* private mode */ }
   };
+  // Hide the tab bar while a POS flow (order screen / running sheet / settle) is
+  // open — no mid-flow tab switches, no bar floating over modals.
+  const [posFlowActive, setPosFlowActive] = useState(false);
   const pickupBoardEnabled = Boolean(restaurant?.flags?.pickupBoard);
   // A stale saved 'board' preference on a store without the flag falls back to POS.
   const activeView = view === 'board' && !pickupBoardEnabled ? 'pos' : view;
@@ -198,7 +201,7 @@ export default function FullScreenPos() {
         {/* ── Active view. Inactive views unmount (SpotMap keyboard shortcuts and
             polling must stop when it's hidden). Embedded pages scroll inside a
             padded container with room for the floating tab bar. ── */}
-        {activeView === 'pos' && <SpotMapPage fullscreen />}
+        {activeView === 'pos' && <SpotMapPage fullscreen onFlowChange={setPosFlowActive} />}
         {activeView === 'board' && (
           <div className="h-full overflow-y-auto bg-slate-50 px-4 pt-4 pb-28 sm:px-6">
             <Suspense fallback={<PageFallback />}><KitchenDisplay /></Suspense>
@@ -217,6 +220,7 @@ export default function FullScreenPos() {
 
         {/* ── Floating bottom tab bar — sticky over every view (incl. the board's
             z-50 overlay) so the cashier can always switch back. ── */}
+        {!(activeView === 'pos' && posFlowActive) && (
         <nav
           aria-label="POS views"
           className="absolute bottom-3 left-1/2 z-[60] -translate-x-1/2 flex items-center gap-1 rounded-full border border-slate-200 bg-white/90 p-1.5 shadow-lg backdrop-blur"
@@ -238,6 +242,7 @@ export default function FullScreenPos() {
             );
           })}
         </nav>
+        )}
       </div>
     </RestaurantProvider>
   );
