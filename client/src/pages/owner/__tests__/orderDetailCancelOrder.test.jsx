@@ -58,8 +58,15 @@ describe('OrderDetailDrawer — whole-order cancel', () => {
     expect(trigger()).toBeInTheDocument();
   });
 
-  it('does NOT show "Cancel order" for a terminal order (served)', () => {
+  // Served/delivered orders CAN be cancelled (post-settle refund flow, password-gated
+  // server-side) — only truly terminal states hide the button.
+  it('still shows "Cancel order" for a served order (post-settle refund flow)', () => {
     renderDrawer(SERVED_ORDER);
+    expect(trigger()).toBeInTheDocument();
+  });
+
+  it('does NOT show "Cancel order" for a cancelled order', () => {
+    renderDrawer({ ...UNPAID_ORDER, _id: 'ord4', status: 'cancelled' });
     expect(screen.queryByRole('button', { name: /cancel order/i })).not.toBeInTheDocument();
   });
 
