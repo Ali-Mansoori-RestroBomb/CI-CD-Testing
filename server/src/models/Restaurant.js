@@ -268,6 +268,22 @@ const RestaurantSchema = new Schema(
         redeemValuePerPoint: { type: Number, default: 0 },
         minRedeemPoints:     { type: Number, default: 0 },
       },
+      marketing: {
+        googleReviewUrl: { type: String, default: '' },
+        googlePlaceId: { type: String, default: '' },
+        instagramHandle: { type: String, default: '' },
+        followRewardEnabled: { type: Boolean, default: true },
+        followRewardText: { type: String, default: '' },
+        /** Soft daily cap on "Post on Google" offers — velocity smoothing (marketing-kit spec, anti-spam). */
+        dailyGoogleTarget: { type: Number, default: 8 },
+        /** Hard daily cap on AI review generations (abuse control). */
+        reviewDailyCap: { type: Number, default: 200 },
+        todaySpecial: {
+          text: { type: String, default: '' },
+          updatedAt: { type: Date },
+        },
+        finderRestaurantId: { type: Schema.Types.ObjectId, ref: 'FinderRestaurant', default: null },
+      },
       /** Sling AI assistant persona (name + gender) used by the brain's owner-facing consultant. */
       assistant: {
         name: { type: String, default: 'Sling', trim: true, maxlength: 40 },
