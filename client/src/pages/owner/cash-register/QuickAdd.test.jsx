@@ -1,0 +1,66 @@
+// Quick add (cash drawer): the "Paid by" mode chips must reach createExpense —
+// previously every entry was hardcoded paymentMode:'cash', so UPI/card expenses
+// couldn't be recorded from the drawer at all.
+
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../../../api/axiosInstance.js', () => ({
+  default: { get: vi.fn(() => Promise.resolve({ data: [] })) },
+}));
+
+const createExpenseMock = vi.fn(() => Promise.resolve({ data: {} }));
+vi.mock('../../../api/expenses.js', () => ({
+  createExpense: (...args) => createExpenseMock(...args),
+  listExpenseCategories: vi.fn(() => Promise.resolve({
+    data: { categories: [
+      { _id: 'c1', name: 'Utilities', kind: 'expense', pnlGroup: 'opex' },
+      { _id: 'w1', name: 'Owner withdrawal', kind: 'withdrawal' },
+    ] },
+  })),
+}));
+vi.mock('../expenses/VendorPicker.jsx', () => ({ default: () => null }));
+
+import QuickAdd from './QuickAdd.jsx';
+
+beforeEach(() => createExpenseMock.mockClear());
+
+async function openExpenseModal() {
+  render(<QuickAdd rid="r1" onAdded={() => {}} />);
+  fireEvent.click(screen.getByRole('button', { name: '+ Expense' }));
+  await waitFor(() => expect(screen.getByText('Paid by')).toBeInTheDocument());
+  fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '250' } });
+  await waitFor(() => expect(screen.getByRole('combobox')).toBeInTheDocument());
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'c1' } });
+}
+
+describe('QuickAdd payment mode', () => {
+  it('defaults to cash', async () => {
+    await openExpenseModal();
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(createExpenseMock).toHaveBeenCalled());
+    expect(createExpenseMock.mock.calls[0][1].paymentMode).toBe('cash');
+  });
+
+  it('sends the picked mode (UPI) and shows the no-drawer-impact hint', async () => {
+    await openExpenseModal();
+    fireEvent.click(screen.getByRole('radio', { name: 'UPI' }));
+    expect(screen.getByText(/won't change cash in drawer/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(createExpenseMock).toHaveBeenCalled());
+    expect(createExpenseMock.mock.calls[0][1].paymentMode).toBe('upi');
+  });
+
+  it('personal use (withdrawal) also carries the picked mode', async () => {
+    render(<QuickAdd rid="r1" onAdded={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '+ Personal use' }));
+    await waitFor(() => expect(screen.getByText('Paid by')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Bank' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(createExpenseMock).toHaveBeenCalled());
+    const body = createExpenseMock.mock.calls[0][1];
+    expect(body.type).toBe('withdrawal');
+    expect(body.paymentMode).toBe('bank');
+  });
+});

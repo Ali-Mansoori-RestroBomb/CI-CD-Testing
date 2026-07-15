@@ -6,11 +6,16 @@ import axios from '../../../api/axiosInstance.js';
 import { createExpense, listExpenseCategories } from '../../../api/expenses.js';
 import VendorPicker from '../expenses/VendorPicker.jsx';
 
+// 'credit' (udhaar) intentionally lives only on the Expenses page — the drawer
+// quick-add is for money that actually moved right now.
+const PAY_MODES = ['cash', 'upi', 'card', 'bank'];
+
 export default function QuickAdd({ rid, onAdded }) {
   const [mode, setMode] = useState(null); // 'expense' | 'withdrawal' | 'stock'
   const [cats, setCats] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [amount, setAmount] = useState('');
+  const [paymentMode, setPaymentMode] = useState('cash');
   const [categoryId, setCategoryId] = useState('');
   const [whatFor, setWhatFor] = useState('');
   const [paidTo, setPaidTo] = useState('');
@@ -56,7 +61,7 @@ export default function QuickAdd({ rid, onAdded }) {
   };
 
   const reset = () => {
-    setAmount(''); setCategoryId(''); setWhatFor(''); setPaidTo(''); setSupplierId(null); setNote('');
+    setAmount(''); setPaymentMode('cash'); setCategoryId(''); setWhatFor(''); setPaidTo(''); setSupplierId(null); setNote('');
     setIngCat(''); setIngredientId(''); setQty(''); setError('');
   };
   const close = () => { setMode(null); reset(); };
@@ -73,7 +78,7 @@ export default function QuickAdd({ rid, onAdded }) {
         if (!expCat) { setError('No expense category set up'); return; }
         setSaving(true);
         await createExpense(rid, {
-          type: 'expense', paymentMode: 'cash', category: expCat,
+          type: 'expense', paymentMode, category: expCat,
           paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
           inventoryItems: [{ ingredientId, quantity: q, amount: amt }],
         });
@@ -81,7 +86,7 @@ export default function QuickAdd({ rid, onAdded }) {
         if (!categoryId) { setError('Pick a category'); return; }
         setSaving(true);
         await createExpense(rid, {
-          type: 'expense', amount: amt, paymentMode: 'cash', category: categoryId,
+          type: 'expense', amount: amt, paymentMode, category: categoryId,
           subCategory: whatFor.trim(), paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
         });
       } else { // withdrawal
@@ -89,7 +94,7 @@ export default function QuickAdd({ rid, onAdded }) {
         if (!withdrawalCatId) { setError('No withdrawal category set up'); return; }
         setSaving(true);
         await createExpense(rid, {
-          type: 'withdrawal', amount: amt, paymentMode: 'cash', category: withdrawalCatId,
+          type: 'withdrawal', amount: amt, paymentMode, category: withdrawalCatId,
           subCategory: note.trim(), notes: note.trim(),
         });
       }
@@ -98,7 +103,7 @@ export default function QuickAdd({ rid, onAdded }) {
     finally { setSaving(false); }
   };
 
-  const title = mode === 'stock' ? 'Stock purchase' : mode === 'expense' ? 'Add expense' : 'Personal use (cash out)';
+  const title = mode === 'stock' ? 'Stock purchase' : mode === 'expense' ? 'Add expense' : 'Personal use (money out)';
 
   return (
     <Card title="Quick add">
@@ -117,6 +122,25 @@ export default function QuickAdd({ rid, onAdded }) {
             <label className="text-sm font-medium text-gray-700">Amount paid (₹)
               <Input type="number" min={0} inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} />
             </label>
+
+            <div className="mt-3">
+              <p className="text-sm font-medium text-gray-700">Paid by</p>
+              <div className="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="Payment mode">
+                {PAY_MODES.map((m) => {
+                  const active = paymentMode === m;
+                  return (
+                    <button key={m} type="button" role="radio" aria-checked={active}
+                      onClick={() => setPaymentMode(m)}
+                      className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition ${active ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
+                      {m === 'upi' ? 'UPI' : m.charAt(0).toUpperCase() + m.slice(1)}
+                    </button>
+                  );
+                })}
+              </div>
+              {paymentMode !== 'cash' && (
+                <p className="mt-1.5 text-xs text-gray-400">Paid by {paymentMode === 'upi' ? 'UPI' : paymentMode} — won't change cash in drawer; shows under Digital out.</p>
+              )}
+            </div>
 
             {mode === 'expense' && (
               <>
@@ -167,7 +191,7 @@ export default function QuickAdd({ rid, onAdded }) {
                   <VendorPicker restaurantId={rid} label="Bought from" value={paidTo} supplierId={supplierId}
                     onChange={({ name, supplierId: sid }) => { setPaidTo(name); setSupplierId(sid || null); }} />
                 </div>
-                <p className="mt-2 text-xs text-gray-400">Logs a cash expense and adds {qty && selectedIng ? `${qty} ${selectedIng.unit} of ${selectedIng.name}` : 'the item'} to inventory.</p>
+                <p className="mt-2 text-xs text-gray-400">Logs a {paymentMode === 'upi' ? 'UPI' : paymentMode} expense and adds {qty && selectedIng ? `${qty} ${selectedIng.unit} of ${selectedIng.name}` : 'the item'} to inventory.</p>
               </>
             )}
 
