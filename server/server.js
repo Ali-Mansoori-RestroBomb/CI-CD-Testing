@@ -18,7 +18,7 @@ import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
+import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startAutoDayCloseCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
 import { startNotificationCron } from './src/services/notificationCron.service.js';
 
 const PORT = process.env.PORT || 5000;
@@ -72,7 +72,10 @@ setPrinterIo(io);
 connectDB().then(() => {
   // Dev opt-out: a local server sharing prod Mongo must NOT run crons (they would
   // double-fire against prod — duplicate WhatsApp/AI/push jobs). Set DISABLE_CRONS=true.
-  const runCrons = (!cluster.isWorker || cluster.worker.id === 1) && process.env.DISABLE_CRONS !== 'true';
+  // Accept both DISABLE_CRONS=true and =1 — the npm dev script sets 1, and the old
+  // 'true'-only check silently ran every cron in dev for months.
+  const cronsDisabled = ['true', '1'].includes(String(process.env.DISABLE_CRONS || '').toLowerCase());
+  const runCrons = (!cluster.isWorker || cluster.worker.id === 1) && !cronsDisabled;
   if (runCrons) {
     startComplaintEscalationCron();
     startWhatsAppReviewNudgeCron();
@@ -97,6 +100,7 @@ connectDB().then(() => {
     startMrrSnapshotCron();
     startDailyStockReminderCron();
     startCashRegisterReminderCron(io);
+    startAutoDayCloseCron();
     startInventoryAlertScanCron();
     startSessionCleanupCron();
     startAggregatorPollingCron();
