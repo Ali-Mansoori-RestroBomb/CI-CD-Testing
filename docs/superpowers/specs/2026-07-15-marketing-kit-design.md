@@ -98,8 +98,8 @@ Same philosophy on WhatsApp: broadcasts opt-in only, monthly cap per restaurant,
 
 ## Google data strategy (three layers)
 
-1. **RestroFinder corpus (free base)** — real-review style anchors, competitor radar (nearby ratings/counts already scraped for covered cities), historical review-count tracking for filter detection.
-2. **Places API (on-demand fresh)** — current rating, review count, 5 most recent reviews, refreshed whenever the dashboard or weekly report needs current data. Cached (24h default) to control spend; fallback where RestroFinder has no coverage.
+1. **RestroFinder corpus (canonical store)** — the single source Marketing Kit reads from: real-review style anchors, competitor radar (nearby ratings/counts), historical review-count tracking for filter detection.
+2. **Places API (freshness writer)** — when the dashboard/weekly report needs current data (or coverage is missing), fetch rating, review count, and 5 most recent reviews from Places and **upsert them into the restaurant's RestroFinder record** (field-level, no-clobber — same surgical pattern as the finder backfills). Marketing Kit then reads from RestroFinder as usual; no separate Google cache. Freshness guard: skip the fetch if the finder record was updated within 24h. Side benefit: every Marketing Kit customer keeps their RestroFinder data fresh.
 3. **GBP API (v2, post-approval)** — per-owner Google OAuth; full own-review feed, true one-click reply posting, and later Google Posts (e.g., auto-publishing Today's Special). Requires one-time Google API access application (days–weeks) — never a launch dependency.
 
 ## Owner dashboard detail
@@ -122,7 +122,7 @@ Same philosophy on WhatsApp: broadcasts opt-in only, monthly cap per restaurant,
 - **`Customer`** (extend): whatsappOptIn + optInAt, marketing counters (scanCount, lastScanAt, referralCode, referredBy).
 - **`Restaurant.settings.marketing`** (new subdoc): googleReviewUrl, googlePlaceId, instagramHandle, followRewardText, pointsPerVisit, voucherThreshold, voucherRewardText, dailyGoogleTarget, winback {enabled, days, offerText}, broadcastMonthlyCap, todaySpecial {text, updatedAt}.
 - Points ride **`LoyaltyTransaction`** unchanged (manual-earn shape, note tagging source).
-- Google data cache: `GoogleSnapshot` (new, or subdoc): placeId, rating, reviewCount, recentReviews[], fetchedAt.
+- Google data lives in the **`FinderRestaurant`** record (rating, reviewCount, recent reviews, fetchedAt) — Places API refreshes upsert there; no separate snapshot/cache model. `Restaurant.settings.marketing.finderRestaurantId` links the two.
 
 ## API surface
 
@@ -140,7 +140,7 @@ Owner (`/api/v1/restaurants/:rid/marketing/…`, `requirePlanFeature('marketingK
 - `POST /broadcasts` · `GET /broadcasts` · `GET /nudge`
 - `POST /vouchers/:code/redeem` · `GET /vouchers`
 - `PATCH /settings` (marketing subdoc) · `PUT /special`
-- `POST /google/refresh` (on-demand Places refresh)
+- `POST /google/refresh` (on-demand Places fetch → upsert into the linked FinderRestaurant record)
 
 Superadmin: QR PDF generation endpoint; marketing-tier onboarding uses existing flows.
 
@@ -163,7 +163,7 @@ points thresholds + referral rewards · broadcasts + auto win-back + AI campaign
 
 - **GBP API approval** is on Google's timeline — v1 never depends on it.
 - **Instagram follow is honor-based** — no API to verify; acceptable at this price point (one voucher per phone caps abuse).
-- **RestroFinder coverage** is Mumbai-belt today — Places API is the fallback everywhere else.
+- **RestroFinder coverage** is Mumbai-belt today — outside it, the Places refresh creates/fills the FinderRestaurant record on first fetch (growing finder coverage as a side effect).
 - **WhatsApp number bans** (Baileys, unofficial) — throttling + caps mitigate; the weekly report and broadcasts share this risk with the already-shipped e-bill/Pulse features.
 - **Google filter behavior shifts** — filter-detection loop exists precisely to catch this early.
 - **Exact price (₹1200 vs ₹1500)** — business decision, does not affect design.
