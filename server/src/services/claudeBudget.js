@@ -71,6 +71,14 @@ export async function checkAndIncrementBudget(restaurantId, planTier) {
   return { allowed: true, used: cur, limit };
 }
 
+/** Test-only: close the Redis connection so node --test processes can exit. */
+export async function _closeRedisForTests() {
+  if (redisClient) {
+    try { await redisClient.quit(); } catch (_) { /* already closed */ }
+    redisClient = null;
+  }
+}
+
 /**
  * Legacy: returns true if allowed and increments. Use checkAndIncrementBudget(restaurantId, planTier) for per-restaurant limits.
  * When CLAUDE_DAILY_MAX_CALLS is set, uses global cap; otherwise always allows (no per-restaurant check).

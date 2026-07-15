@@ -24,4 +24,20 @@ router.post(
 );
 router.get('/restaurants/:restaurantId/marketing/vouchers', marketingController.listVouchers);
 
+/** 5 generations per hour per IP — abuse control on the public AI endpoint (spec, cost envelope). */
+const reviewGenerateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please try later' },
+});
+
+router.post(
+  '/restaurants/:restaurantId/marketing/review/generate',
+  reviewGenerateLimiter,
+  marketingController.generateReview
+);
+router.post('/restaurants/:restaurantId/marketing/review/:reviewId/submit', marketingController.submitReview);
+
 export default router;

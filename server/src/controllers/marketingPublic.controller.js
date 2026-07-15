@@ -3,9 +3,24 @@ import Restaurant from '../models/Restaurant.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import WhatsappOptIn from '../models/WhatsappOptIn.js';
 import MarketingScan from '../models/MarketingScan.js';
+import MarketingReview from '../models/MarketingReview.js';
+import MenuItem from '../models/MenuItem.js';
 import Voucher from '../models/Voucher.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { issueVoucher } from '../services/voucher.service.js';
+import { generateReviewVariants } from '../services/marketingReview.service.js';
+import { checkAndIncrementBudget } from '../services/claudeBudget.js';
+
+/** IST calendar-day key 'YYYY-MM-DD' (same convention as cron.service getTodayYmdIST). */
+export function ymdIST(date = new Date()) {
+  return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+/** Test seam — route tests swap the generator so they never call Claude. */
+let _generate = generateReviewVariants;
+export function _setGenerateForTests(fn) {
+  _generate = fn || generateReviewVariants;
+}
 
 /** Load restaurant + gate on marketingKit. Returns doc or sends the error response (then returns null). */
 async function loadKitRestaurant(req, res) {
@@ -110,6 +125,119 @@ export async function claimFollowReward(req, res, next) {
     return res.status(201).json({ code: voucher.code, rewardText: voucher.rewardText, expiresAt: voucher.expiresAt });
   } catch (err) {
     if (err.status === 409) return res.status(409).json({ error: 'Already claimed' });
+    next(err);
+  }
+}
+
+const VALID_ASPECTS = ['ambience', 'food', 'service'];
+
+export async function generateReview(req, res, next) {
+  try {
+    const restaurant = await loadKitRestaurant(req, res);
+    if (!restaurant) return;
+    const m = restaurant.settings?.marketing || {};
+    const { aspects, dishIds, freeText, phone, name, whatsappOptIn } = req.body || {};
+
+    const cleanAspects = Array.isArray(aspects) ? aspects.filter((a) => VALID_ASPECTS.includes(a)) : [];
+    if (!cleanAspects.length) {
+      return res.status(400).json({ error: 'Pick at least one of ambience, food, service' });
+    }
+
+    const today = ymdIST();
+    const generatedToday = await MarketingReview.countDocuments({ restaurantId: restaurant._id, ymdIST: today });
+    const reviewDailyCap = m.reviewDailyCap ?? 200;
+    if (generatedToday >= reviewDailyCap) {
+      return res.status(429).json({ error: 'Daily review limit reached, please try tomorrow' });
+    }
+    const budget = await checkAndIncrementBudget(restaurant._id.toString(), restaurant.plan?.tier || 'marketing');
+    if (!budget.allowed) {
+      return res.status(429).json({ error: 'Daily AI limit reached, please try tomorrow' });
+    }
+
+    let dishes = [];
+    if (Array.isArray(dishIds) && dishIds.length) {
+      const validIds = dishIds.filter((id) => mongoose.Types.ObjectId.isValid(id)).slice(0, 5);
+      const items = await MenuItem.find({ _id: { $in: validIds }, restaurantId: restaurant._id })
+        .select('name')
+        .lean();
+      dishes = items.map((it) => ({ menuItemId: it._id, name: it.name }));
+    }
+
+    const recentDocs = await MarketingReview.find({ restaurantId: restaurant._id })
+      .sort({ createdAt: -1 })
+      .limit(30)
+      .select('variants selectedText')
+      .lean();
+    const recentTexts = recentDocs.flatMap((d) => (d.selectedText ? [d.selectedText] : d.variants?.slice(0, 1) || []));
+
+    let variants;
+    try {
+      variants = await _generate({
+        restaurantName: restaurant.name,
+        area: restaurant.address?.area || restaurant.address?.city || '',
+        aspects: cleanAspects,
+        dishNames: dishes.map((d) => d.name),
+        freeText: freeText ? String(freeText).trim().slice(0, 300) : '',
+        recentTexts,
+      });
+    } catch (aiErr) {
+      console.error('[marketing] review generation failed:', aiErr.message);
+      return res.status(503).json({ error: 'Review writer is busy, please try again' });
+    }
+
+    const googleUrl = m.googleReviewUrl || '';
+    const offeredToday = await MarketingReview.countDocuments({
+      restaurantId: restaurant._id,
+      ymdIST: today,
+      googleOffered: true,
+    });
+    const dailyGoogleTarget = m.dailyGoogleTarget ?? 8;
+    const offerGoogle = !!googleUrl && offeredToday < dailyGoogleTarget;
+
+    const customer = await upsertMarketingCustomer(restaurant._id, { phone, name, whatsappOptIn });
+    const doc = await MarketingReview.create({
+      restaurantId: restaurant._id,
+      customerId: customer?._id,
+      name: customer?.name || (name ? String(name).trim().slice(0, 80) : ''),
+      phone: customer?.phone || '',
+      aspects: cleanAspects,
+      dishes,
+      freeText: freeText ? String(freeText).trim().slice(0, 300) : '',
+      variants,
+      googleOffered: offerGoogle,
+      ymdIST: today,
+    });
+
+    return res.json({
+      reviewId: doc._id,
+      customerId: customer?._id || null,
+      variants,
+      offerGoogle,
+      googleReviewUrl: offerGoogle ? googleUrl : null,
+      instagramHandle: m.instagramHandle || '',
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function submitReview(req, res, next) {
+  try {
+    const restaurant = await loadKitRestaurant(req, res);
+    if (!restaurant) return;
+    const { selectedText, googleClicked } = req.body || {};
+    const update = {};
+    if (selectedText != null) update.selectedText = String(selectedText).trim().slice(0, 1200);
+    if (googleClicked === true) update.googleClicked = true;
+    if (!Object.keys(update).length) return res.status(400).json({ error: 'Nothing to update' });
+    const doc = await MarketingReview.findOneAndUpdate(
+      { _id: req.params.reviewId, restaurantId: restaurant._id },
+      { $set: update },
+      { new: true }
+    );
+    if (!doc) return res.status(404).json({ error: 'Review not found' });
+    return res.json({ ok: true });
+  } catch (err) {
     next(err);
   }
 }
