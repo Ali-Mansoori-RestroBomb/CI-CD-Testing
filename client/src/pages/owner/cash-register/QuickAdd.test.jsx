@@ -90,3 +90,18 @@ describe('QuickAdd petty cash', () => {
     expect(createExpenseMock).not.toHaveBeenCalled();
   });
 });
+
+
+describe('QuickAdd direct petty-cash button', () => {
+  it('+ Petty cash opens the expense modal pre-ticked and books to the petty category', async () => {
+    render(<QuickAdd rid="r1" onAdded={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '+ Petty cash' }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Petty cash' })).toBeInTheDocument());
+    expect(screen.getByLabelText(/this is petty cash/i)).toBeChecked();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '60' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(createExpenseMock).toHaveBeenCalled());
+    expect(createExpenseMock.mock.calls[0][1].category).toBe('cp');
+  });
+});

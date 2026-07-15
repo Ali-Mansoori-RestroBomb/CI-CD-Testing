@@ -106,12 +106,19 @@ export default function QuickAdd({ rid, onAdded }) {
     finally { setSaving(false); }
   };
 
-  const title = mode === 'stock' ? 'Stock purchase' : mode === 'expense' ? 'Add expense' : 'Personal use (money out)';
+  const title = mode === 'stock' ? 'Stock purchase' : mode === 'expense' ? (isPetty ? 'Petty cash' : 'Add expense') : 'Personal use (money out)';
 
   return (
     <Card title="Quick add">
       <div className="grid grid-cols-1 gap-2">
         <Button onClick={() => setMode('expense')}>+ Expense</Button>
+        <button
+          type="button"
+          onClick={() => { setIsPetty(true); setMode('expense'); }}
+          className="min-h-[44px] w-full rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 transition hover:bg-amber-100"
+        >
+          + Petty cash
+        </button>
         <Button variant="secondary" onClick={() => setMode('withdrawal')}>+ Personal use</Button>
         <Button variant="secondary" onClick={() => setMode('stock')}>+ Stock purchase</Button>
       </div>
