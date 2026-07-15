@@ -98,6 +98,7 @@ function seedFromItem(item, mode) {
             label: o.label || '',
             priceAdjust: Number(o.priceAdjust) || 0,
             preparationId: o.preparationId ? String(o.preparationId) : '',
+            zonePriceAc: o.zonePrices?.find((z) => z.zone === 'ac')?.price ?? '',
           })),
         }))
       : [],
@@ -319,6 +320,8 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                 priceAdjust: Number(o.priceAdjust) || 0,
               };
               if (o.preparationId) row.preparationId = o.preparationId;
+              const zAc = o.zonePriceAc;
+              if (zAc !== '' && zAc != null && !isNaN(Number(zAc))) row.zonePrices = [{ zone: 'ac', price: Number(zAc) }];
               return row;
             }),
           }))

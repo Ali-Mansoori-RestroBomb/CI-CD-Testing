@@ -244,6 +244,10 @@ function normalizeModifierGroups(arr) {
           label: String(o?.label ?? '').trim(),
           priceAdjust: Number(o?.priceAdjust) || 0,
         };
+        const zp = (Array.isArray(o?.zonePrices) ? o.zonePrices : [])
+          .filter((z) => z && z.zone === 'ac' && Number.isFinite(Number(z.price)) && Number(z.price) >= 0)
+          .map((z) => ({ zone: 'ac', price: Number(z.price) }));
+        if (zp.length) opt.zonePrices = zp;
         const pid = o?.preparationId;
         if (pid && mongoose.Types.ObjectId.isValid(String(pid))) {
           opt.preparationId = pid;

@@ -12,7 +12,7 @@
 //   • Add button disabled (grey/opacity) until required groups satisfied
 
 import { useState, useMemo } from 'react';
-import { resolveZonePrice } from '../../../utils/zonePrice.js';
+import { resolveZonePrice , resolveModifierPriceAdjust } from '../../../utils/zonePrice.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────────── */
 function XIcon({ className = 'w-5 h-5' }) {
@@ -134,7 +134,8 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
             modifierGroupId: grp.id,
             optionId: opt.id,
             label: opt.label || '',
-            priceAdjust: Number(opt.priceAdjust) || 0,
+            // Zone-aware add-on price (AC vs non-AC) — mirrors the server's resolution.
+            priceAdjust: resolveModifierPriceAdjust(opt, item, spotZone, globalZoneCfg),
           });
         }
       }
@@ -143,7 +144,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
       selectedModifiers: mods,
       modifierTotal: mods.reduce((s, m) => s + m.priceAdjust, 0),
     };
-  }, [modifierGroups, selectedModsByGroup]);
+  }, [modifierGroups, selectedModsByGroup, item, spotZone, globalZoneCfg]);
 
   const unitTotal = linePrice + modifierTotal;
   const grandTotal = unitTotal * qty;
@@ -310,7 +311,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
                     if (!opt) return null;
                     const optId = opt?.id ?? `o${oidx}`;
                     const isSelected = chosenIds.includes(optId);
-                    const adjPrice = Number(opt?.priceAdjust) || 0;
+                    const adjPrice = resolveModifierPriceAdjust(opt, item, spotZone, globalZoneCfg);
                     return (
                       <button
                         key={optId}

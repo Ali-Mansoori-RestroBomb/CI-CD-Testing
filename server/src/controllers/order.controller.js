@@ -58,7 +58,7 @@ import {
   commitRedeem,
 } from '../services/loyalty.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
-import { resolveZonePrice } from '../utils/zonePrice.js';
+import { resolveZonePrice, resolveModifierPriceAdjust } from '../utils/zonePrice.js';
 import { createNotification, orderNotificationType } from '../services/notification.service.js';
 
 const VALID_STATUSES = [
@@ -420,7 +420,7 @@ export async function createOrder(req, res, next) {
               modifierGroupId: grp.id,
               optionId: opt.id,
               label: opt.label || ch.label,
-              priceAdjust: Number(opt.priceAdjust) || 0,
+              priceAdjust: resolveModifierPriceAdjust(opt, menuItem, orderZone, globalZoneCfg),
             });
           }
         }
@@ -952,7 +952,7 @@ export async function createManualOrder(req, res, next) {
               modifierGroupId: grp.id,
               optionId: opt.id,
               label: opt.label || ch.label,
-              priceAdjust: Number(opt.priceAdjust) || 0,
+              priceAdjust: resolveModifierPriceAdjust(opt, menuItem, manualOrderZone, manualGlobalZoneCfg),
             });
           }
         }

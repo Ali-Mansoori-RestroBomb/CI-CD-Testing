@@ -27,6 +27,10 @@ const ModifierOptionSchema = new Schema(
     id: { type: String, required: true },
     label: { type: String, required: true },
     priceAdjust: { type: Number, default: 0 },
+    // Zone-priced add-on: explicit per-zone price (e.g. AC). Resolution follows
+    // the ITEM's zonePricingMode — inherit applies the global markup to
+    // priceAdjust, explicit uses these entries, none/absent stays flat.
+    zonePrices: { type: [ZonePriceEntrySchema], default: undefined },
     preparationId: { type: Schema.Types.ObjectId, ref: 'Preparation' },
     // Direct stock draw for a single-ingredient add-on (Extra Cheese -> Cheese 30g).
     // Deducts independent of the dish recipe; coexists with preparationId (both apply).
