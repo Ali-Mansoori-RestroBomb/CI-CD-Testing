@@ -102,7 +102,7 @@ export default function EntriesList({ entries = [], creditPOs = [], rid, canOper
                   <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${isStock ? 'bg-blue-50 text-blue-700' : e.channel === 'online' ? 'bg-blue-50 text-blue-700' : 'bg-gray-100 text-gray-500'}`}>
                     {isStock ? 'Stock' : e.kind === 'sale' ? (e.channel === 'online' ? 'Online' : 'Cash') : k.tag}
                   </span>
-                  {e.kind === 'expense' && /petty/i.test(e.category || '') && (
+                  {(e.kind === 'expense' || e.kind === 'deposit') && /petty/i.test(e.category || '') && (
                     <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">
                       Petty cash
                     </span>

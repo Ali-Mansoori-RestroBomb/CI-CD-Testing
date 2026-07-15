@@ -3,6 +3,7 @@ import Order from '../models/Order.js';
 import mongoose from 'mongoose';
 import Expense from '../models/Expense.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
+import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
@@ -342,6 +343,25 @@ export async function getCurrentShift(req, res, next) {
       amount: p.totalAmount || 0, receivedAt: p.receivedAt,
     }));
 
+    // ---- Petty cash FUND (all-time, not window-bound — the float carries across days) ----
+    // Deposited into petty − spent from petty = balance available in the box.
+    const pettyCash = { deposited: 0, spent: 0, balance: 0 };
+    const pettyCatIds = (await ExpenseCategory.find({ $or: [{ restaurantId: rid }, { restaurantId: null }], name: /petty/i }).select('_id').lean()).map((c) => c._id);
+    if (pettyCatIds.length) {
+      const pettyAgg = await Expense.aggregate([
+        { $match: {
+          restaurantId: rid, category: { $in: pettyCatIds },
+          'approval.status': 'approved', 'voided.isVoided': { $ne: true },
+        } },
+        { $group: { _id: '$type', total: { $sum: '$amount' } } },
+      ]);
+      for (const row of pettyAgg) {
+        if (row._id === 'deposit') pettyCash.deposited = row.total || 0;
+        else if (row._id === 'expense') pettyCash.spent = row.total || 0;
+      }
+      pettyCash.balance = Math.round((pettyCash.deposited - pettyCash.spent) * 100) / 100;
+    }
+
     res.json({
       open: true,
       shiftId: String(shift._id),
@@ -360,6 +380,7 @@ export async function getCurrentShift(req, res, next) {
       },
       inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
       entries: allEntries, creditPOs,
+      pettyCash,
       orders: { count, revenue },
       // Per-payment-method breakdown: count / amount / discount / top items sold on each.
       byMethod: buildPaymentBreakdown(orders),

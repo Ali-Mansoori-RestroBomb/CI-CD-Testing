@@ -105,3 +105,32 @@ describe('QuickAdd direct petty-cash button', () => {
     expect(createExpenseMock.mock.calls[0][1].category).toBe('cp');
   });
 });
+
+
+describe('QuickAdd petty fund top-up', () => {
+  it('Add money to fund posts a cash DEPOSIT under the petty category', async () => {
+    render(<QuickAdd rid="r1" onAdded={() => {}} pettyBalance={120} />);
+    fireEvent.click(screen.getByRole('button', { name: '+ Petty cash' }));
+    await waitFor(() => expect(screen.getByLabelText(/this is petty cash/i)).toBeChecked());
+    expect(screen.getByText(/fund: ₹120/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: /add money to fund/i }));
+    expect(screen.queryByText('Paid by')).not.toBeInTheDocument(); // top-up is cash by definition
+    fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '2000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    await waitFor(() => expect(createExpenseMock).toHaveBeenCalled());
+    const body = createExpenseMock.mock.calls[0][1];
+    expect(body.type).toBe('deposit');
+    expect(body.paymentMode).toBe('cash');
+    expect(body.category).toBe('cp');
+  });
+
+  it('spending more than the fund shows a warning', async () => {
+    render(<QuickAdd rid="r1" onAdded={() => {}} pettyBalance={100} />);
+    fireEvent.click(screen.getByRole('button', { name: '+ Petty cash' }));
+    await waitFor(() => expect(screen.getByLabelText(/this is petty cash/i)).toBeChecked());
+    fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '250' } });
+    expect(screen.getByText(/more than the petty fund/i)).toBeInTheDocument();
+  });
+});

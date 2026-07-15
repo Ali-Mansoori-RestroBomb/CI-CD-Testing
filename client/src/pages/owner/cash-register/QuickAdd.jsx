@@ -10,7 +10,7 @@ import VendorPicker from '../expenses/VendorPicker.jsx';
 // quick-add is for money that actually moved right now.
 const PAY_MODES = ['cash', 'upi', 'card', 'bank'];
 
-export default function QuickAdd({ rid, onAdded }) {
+export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
   const [mode, setMode] = useState(null); // 'expense' | 'withdrawal' | 'stock'
   const [cats, setCats] = useState([]);
   const [ingredients, setIngredients] = useState([]);
@@ -18,6 +18,7 @@ export default function QuickAdd({ rid, onAdded }) {
   const [paymentMode, setPaymentMode] = useState('cash');
   const [categoryId, setCategoryId] = useState('');
   const [isPetty, setIsPetty] = useState(false);
+  const [pettyAction, setPettyAction] = useState('spend'); // 'spend' | 'topup'
   const [whatFor, setWhatFor] = useState('');
   const [paidTo, setPaidTo] = useState('');
   const [supplierId, setSupplierId] = useState(null);
@@ -63,7 +64,7 @@ export default function QuickAdd({ rid, onAdded }) {
   };
 
   const reset = () => {
-    setAmount(''); setPaymentMode('cash'); setCategoryId(''); setIsPetty(false); setWhatFor(''); setPaidTo(''); setSupplierId(null); setNote('');
+    setAmount(''); setPaymentMode('cash'); setCategoryId(''); setIsPetty(false); setPettyAction('spend'); setWhatFor(''); setPaidTo(''); setSupplierId(null); setNote('');
     setIngCat(''); setIngredientId(''); setQty(''); setError('');
   };
   const close = () => { setMode(null); reset(); };
@@ -83,6 +84,13 @@ export default function QuickAdd({ rid, onAdded }) {
           type: 'expense', paymentMode, category: expCat,
           paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
           inventoryItems: [{ ingredientId, quantity: q, amount: amt }],
+        });
+      } else if (mode === 'expense' && isPetty && pettyAction === 'topup') {
+        if (!pettyCat) { setError('No petty-cash category set up'); return; }
+        setSaving(true);
+        await createExpense(rid, {
+          type: 'deposit', amount: amt, paymentMode: 'cash', category: pettyCat._id,
+          subCategory: 'Petty cash top-up', notes: whatFor.trim(),
         });
       } else if (mode === 'expense') {
         const catForSave = isPetty && pettyCat ? pettyCat._id : categoryId;
@@ -133,6 +141,7 @@ export default function QuickAdd({ rid, onAdded }) {
               <Input type="number" min={0} inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} />
             </label>
 
+            {!(mode === 'expense' && isPetty && pettyAction === 'topup') && (
             <div className="mt-3">
               <p className="text-sm font-medium text-gray-700">Paid by</p>
               <div className="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="Payment mode">
@@ -151,6 +160,7 @@ export default function QuickAdd({ rid, onAdded }) {
                 <p className="mt-1.5 text-xs text-gray-400">Paid by {paymentMode === 'upi' ? 'UPI' : paymentMode} — won't change cash in drawer; shows under Digital out.</p>
               )}
             </div>
+            )}
 
             {mode === 'expense' && (
               <>
@@ -158,17 +168,38 @@ export default function QuickAdd({ rid, onAdded }) {
                   <Input value={whatFor} onChange={(e) => setWhatFor(e.target.value)} placeholder="e.g. Gas cylinder, Maggi, cleaning" />
                 </label>
                 {pettyCat && (
-                  <label className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
-                    <input
-                      type="checkbox"
-                      checked={isPetty}
-                      onChange={(e) => setIsPetty(e.target.checked)}
-                      className="h-4 w-4 rounded border-amber-300 text-amber-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-                      aria-label="This is petty cash"
-                    />
-                    <span className="text-sm font-semibold text-amber-800">Petty cash</span>
-                    <span className="text-xs text-amber-700/80">small day-to-day spend — books under {pettyCat.name}</span>
-                  </label>
+                  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isPetty}
+                        onChange={(e) => setIsPetty(e.target.checked)}
+                        className="h-4 w-4 rounded border-amber-300 text-amber-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                        aria-label="This is petty cash"
+                      />
+                      <span className="text-sm font-semibold text-amber-800">Petty cash</span>
+                      {pettyBalance != null && (
+                        <span className="ml-auto text-xs font-bold text-amber-800">Fund: ₹{Number(pettyBalance).toLocaleString('en-IN')}</span>
+                      )}
+                    </label>
+                    {isPetty && (
+                      <div className="mt-2 flex gap-2" role="radiogroup" aria-label="Petty cash action">
+                        {[['spend', 'Spend from fund'], ['topup', 'Add money to fund']].map(([k, label]) => (
+                          <button key={k} type="button" role="radio" aria-checked={pettyAction === k}
+                            onClick={() => setPettyAction(k)}
+                            className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${pettyAction === k ? 'bg-amber-600 text-white' : 'bg-white border border-amber-300 text-amber-800 hover:bg-amber-100'}`}>
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {isPetty && pettyAction === 'spend' && pettyBalance != null && Number(amount) > Number(pettyBalance) && (
+                      <p className="mt-1.5 text-xs font-semibold text-red-600">More than the petty fund (₹{Number(pettyBalance).toLocaleString('en-IN')}) — top it up first or record as a normal expense.</p>
+                    )}
+                    {isPetty && pettyAction === 'topup' && (
+                      <p className="mt-1.5 text-xs text-amber-700/90">Cash set aside into the petty box — adds to the drawer's deposits.</p>
+                    )}
+                  </div>
                 )}
                 {!isPetty && (
                   <label className="mt-3 block text-sm font-medium text-gray-700">Category
