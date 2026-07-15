@@ -49,13 +49,20 @@ Explicitly rejected during brainstorm: standalone micro-product, single hub page
 - New plan-feature key `marketingKit` in `config/plans.js`: `true` for `marketing` and every higher tier. The `marketing` tier gets ONLY this key — no POS, tables, KDS, orders, inventory, aggregators, brain, delivery.
 - Client: nav + route guards keyed off the feature matrix (`getPlanFeatures`) so a marketing owner never sees POS surfaces. `featureOverrides` continues to work for exceptions.
 
-## Onboarding (superadmin)
+## Onboarding — superadmin "Create Marketing Kit" wizard
 
-1. Create restaurant on `marketing` tier (follows existing onboarding-script/superadmin pattern).
-2. Seed menu (existing photo-onboarding flow).
-3. Enter Google review link / Place ID + Instagram handle (stored in `settings.marketing`).
-4. Pair owner's WhatsApp (existing Baileys QR pairing).
-5. Generate two print-ready QR PDFs (review QR, menu QR) from superadmin → send to print vendor.
+A dedicated flow in the superadmin dashboard (`pages/superadmin/`), so a kit can be provisioned end-to-end from the UI with no scripts:
+
+1. **Create** — restaurant name, segment, area/address, owner name + email + phone → creates the restaurant on `marketing` tier with `plan.isActive` + `currentPeriodEndsAt` (+1 year), generates owner credentials, sends the existing credentials email.
+2. **Google link** — search/paste the Place ID or Google Maps URL → resolves + stores `googleReviewUrl`/`googlePlaceId` in `settings.marketing`, links/creates the `FinderRestaurant` record (first Places upsert happens here).
+3. **Instagram** — handle stored in `settings.marketing`.
+4. **Menu seeding** — existing menu editor / photo-onboarding flow (can be completed later; review flow's dish picker and menu page need it before the physical kit ships).
+5. **WhatsApp pairing** — existing Baileys QR pairing for the owner's number (skippable, needed before weekly report/alerts).
+6. **Print assets** — one click downloads the two print-ready QR PDFs (review QR → T-stand, menu QR → triangle tent) → sent to the print vendor.
+
+The wizard shows a per-restaurant **readiness checklist** (menu seeded · Google linked · Instagram set · WhatsApp paired · QRs generated) so ops can see what's blocking a kit from shipping. Superadmin restaurant list gets a `marketing` tier filter. Renewal = existing plan-extension flow.
+
+Superadmin endpoints: `POST /superadmin/marketing-kits` (create), `GET /superadmin/marketing-kits/:rid/readiness`, `GET /superadmin/marketing-kits/:rid/qr-pdfs`, plus reuse of existing restaurant/plan/menu endpoints.
 
 ## Customer flow detail
 
@@ -142,7 +149,7 @@ Owner (`/api/v1/restaurants/:rid/marketing/…`, `requirePlanFeature('marketingK
 - `PATCH /settings` (marketing subdoc) · `PUT /special`
 - `POST /google/refresh` (on-demand Places fetch → upsert into the linked FinderRestaurant record)
 
-Superadmin: QR PDF generation endpoint; marketing-tier onboarding uses existing flows.
+Superadmin: see the "Create Marketing Kit" wizard section (create / readiness / qr-pdfs endpoints).
 
 ## Cost & abuse envelope
 
@@ -154,7 +161,7 @@ Superadmin: QR PDF generation endpoint; marketing-tier onboarding uses existing 
 ## Phasing
 
 **Phase 1 — sellable kit at launch:**
-tier + gating + onboarding + print QR PDFs · review engine with full anti-spam layer · menu page + Today's Special · Instagram follow instant reward · customer capture + Customers page · assisted AI replies (copy & open) · weekly WhatsApp report + low-star alerts · voucher model + Redeem screen · Places refresh + RestroFinder style anchors.
+tier + gating + superadmin Create-Marketing-Kit wizard (incl. print QR PDFs + readiness checklist) · review engine with full anti-spam layer · menu page + Today's Special · Instagram follow instant reward · customer capture + Customers page · assisted AI replies (copy & open) · weekly WhatsApp report + low-star alerts · voucher model + Redeem screen · Places refresh + RestroFinder style anchors.
 
 **Phase 2 — fast follow:**
 points thresholds + referral rewards · broadcasts + auto win-back + AI campaign nudges (needs an accumulated opt-in DB anyway) · competitor radar card · GBP API application → owner Google OAuth → one-click replies · filter-detection loop automation · (later) Google Posts auto-sync of Today's Special.
