@@ -118,7 +118,7 @@ export default function TokenDisplay({ fullScreen = false }) {
   if (readyTokens.length === 0 && makingTokens.length === 0 && !fullScreen) return null;
 
   const containerClass = fullScreen
-    ? 'fixed inset-0 z-50 flex flex-col bg-gray-900 p-6'
+    ? 'fixed inset-0 z-50 flex flex-col bg-gray-900 p-6 pb-20' // pb-20: /pos floating tab bar sits over the bottom edge
     : 'rounded-xl border border-gray-200 bg-white p-4 shadow-card';
 
   return (
