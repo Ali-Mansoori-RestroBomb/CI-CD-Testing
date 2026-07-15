@@ -14,7 +14,6 @@ import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
 import SpotMapPage from './SpotMapPage.jsx';
-import TokenDisplay from '../../../components/TokenDisplay.jsx';
 import CashDrawerReminderModal from '../../../components/CashDrawerReminderModal.jsx';
 import { useWakeLock } from '../../../hooks/useWakeLock.js';
 import {
@@ -27,6 +26,9 @@ import {
 // Heavy sibling pages load on first tab switch, not with the POS bundle.
 const ExpensesPage = lazy(() => import('../expenses/ExpensesPage.jsx'));
 const Dashboard = lazy(() => import('../Dashboard.jsx'));
+// The Pickup-board tab IS the KDS page (Make Next / Queue Board) — same
+// component as /kitchen, so counter staff see exactly what the kitchen sees.
+const KitchenDisplay = lazy(() => import('../../kitchen/KitchenDisplay.jsx'));
 
 const VIEW_KEY = 'rb_pos_view';
 const VIEWS = ['expenses', 'dashboard', 'pos', 'board'];
@@ -199,8 +201,7 @@ export default function FullScreenPos() {
         {activeView === 'pos' && <SpotMapPage fullscreen />}
         {activeView === 'board' && (
           <div className="h-full overflow-y-auto bg-slate-50 px-4 pt-4 pb-28 sm:px-6">
-            {/* Same card as the Dashboard's pickup board — not the dark kiosk variant */}
-            <TokenDisplay alwaysShow />
+            <Suspense fallback={<PageFallback />}><KitchenDisplay /></Suspense>
           </div>
         )}
         {activeView === 'expenses' && (

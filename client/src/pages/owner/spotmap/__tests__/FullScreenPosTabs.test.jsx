@@ -14,7 +14,7 @@ vi.mock('../../../../store/authStore.js', () => ({
   useAuthStore: (sel) => sel({ user: { restaurantId: 'r1', role: 'owner' } }),
 }));
 vi.mock('../SpotMapPage.jsx', () => ({ default: () => <div data-testid="spot-map" /> }));
-vi.mock('../../../../components/TokenDisplay.jsx', () => ({ default: () => <div data-testid="pickup-board" /> }));
+vi.mock('../../../kitchen/KitchenDisplay.jsx', () => ({ default: () => <div data-testid="pickup-board" /> }));
 vi.mock('../../expenses/ExpensesPage.jsx', () => ({ default: () => <div data-testid="expenses-page" /> }));
 vi.mock('../../Dashboard.jsx', () => ({ default: () => <div data-testid="dashboard-page" /> }));
 vi.mock('../../../../components/CashDrawerReminderModal.jsx', () => ({ default: () => null }));
@@ -53,7 +53,7 @@ describe('FullScreenPos bottom tab bar', () => {
     await waitFor(() => expect(screen.getByTestId('spot-map')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: 'Pickup board' }));
-    expect(screen.getByTestId('pickup-board')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('pickup-board')).toBeInTheDocument());
     expect(screen.queryByTestId('spot-map')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Expenses' }));

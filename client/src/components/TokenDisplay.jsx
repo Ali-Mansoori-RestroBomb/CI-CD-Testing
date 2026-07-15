@@ -27,7 +27,7 @@ function playPickupChime() {
 
 const MAX_TOKENS = 20;
 
-export default function TokenDisplay({ fullScreen = false, alwaysShow = false }) {
+export default function TokenDisplay({ fullScreen = false }) {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
   const socket = useSocket();
@@ -115,7 +115,7 @@ export default function TokenDisplay({ fullScreen = false, alwaysShow = false })
     setReadyTokens((prev) => prev.filter((t) => t.token !== token));
   };
 
-  if (readyTokens.length === 0 && makingTokens.length === 0 && !fullScreen && !alwaysShow) return null;
+  if (readyTokens.length === 0 && makingTokens.length === 0 && !fullScreen) return null;
 
   const containerClass = fullScreen
     ? 'fixed inset-0 z-50 flex flex-col bg-gray-900 p-6'
@@ -189,10 +189,6 @@ export default function TokenDisplay({ fullScreen = false, alwaysShow = false })
         <div className="mt-auto border-t border-gray-700 pt-4 text-center text-xl text-gray-300">
           Now serving token {readyTokens.map((t) => `#${t.token}`).join(' and ')}
         </div>
-      )}
-
-      {!fullScreen && alwaysShow && readyTokens.length === 0 && makingTokens.length === 0 && (
-        <p className="py-10 text-center text-sm text-gray-400">No counter orders right now</p>
       )}
 
       {fullScreen && readyTokens.length === 0 && makingTokens.length === 0 && (
