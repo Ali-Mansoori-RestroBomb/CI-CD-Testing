@@ -29,8 +29,14 @@ export default function DrawerSummary({ current }) {
         <Row label="Deposits" value={c.deposits} sign="+" tone="add" />
         <Row label="Expenses" value={c.expenses} sign="−" />
         <Row label="Personal use" value={c.withdrawals} sign="−" />
-        {c.discounts > 0 && <Row label="Free bills / discounts" value={c.discounts} sign="−" />}
       </div>
+      {/* Info only — sales above are already NET of discounts (settle writes net
+          totals onto orders), so this is never subtracted from expected cash. */}
+      {c.discounts > 0 && (
+        <p className="mt-2 text-xs font-medium text-emerald-700">
+          Discounts / free bills given today: {money(c.discounts)} (already reflected in sales — not deducted again)
+        </p>
+      )}
       <div className="mt-3 flex items-center justify-between rounded-xl bg-gray-900 px-4 py-3">
         <span className="text-sm font-semibold text-gray-300">Expected in drawer</span>
         <span className="tabular-nums text-xl font-black text-white">{money(c.expected)}</span>

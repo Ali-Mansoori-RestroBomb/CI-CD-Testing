@@ -16,7 +16,6 @@ import ShiftReport from '../models/ShiftReport.js';
 import Order from '../models/Order.js';
 import Expense from '../models/Expense.js';
 import Restaurant from '../models/Restaurant.js';
-import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
 /** Most recent business-day start at or before `now` (server-local, like openShift). */
@@ -96,14 +95,10 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     else if (row._id === 'withdrawal') cashWithdrawalsTotal = row.total || 0;
     else if (row._id === 'deposit') cashDepositsTotal = row.total || 0;
   }
-  // Net out give-away discounts (incl. lucky free bills) on cash bills — cashSales counts
-  // orders at full total, so without this a free bill causes a false drawer shortage.
-  const discSessionsClose = await TableSession.find({
-    restaurantId, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
-    'payment.paidAt': { $gte: shiftStart, $lte: shiftEnd }, discountAmount: { $gt: 0 },
-  }).select('discountAmount').lean();
-  const cashDiscountsTotal = Math.round(discSessionsClose.reduce((s, x) => s + (x.discountAmount || 0), 0) * 100) / 100;
-  const expectedCash = openingFloat + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal - cashDiscountsTotal;
+  // Discounts are NOT netted out here: settle writes the NET total onto each
+  // order (distributeSessionTotals), so cashSales is already post-discount —
+  // subtracting the session discountAmount again read as a false shortage.
+  const expectedCash = openingFloat + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal;
 
   return {
     restaurantId,

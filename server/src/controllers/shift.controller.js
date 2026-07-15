@@ -335,7 +335,10 @@ export async function getCurrentShift(req, res, next) {
     const discounts = Math.round(discSessions.reduce((s, x) => s + (x.discountAmount || 0), 0) * 100) / 100;
 
     const openingFloat = shift.openingFloat || 0;
-    const expected = openingFloat + cashSales - discounts + depositTotal - expenseTotal - withdrawalTotal;
+    // Discounts are NOT subtracted: settle writes the NET total onto each order
+    // (distributeSessionTotals), so cashSales is already post-discount money.
+    // `discounts` stays in the payload purely as give-away information.
+    const expected = openingFloat + cashSales + depositTotal - expenseTotal - withdrawalTotal;
 
     // Credit POs received (unpaid) in window (fetched above) → non-cash notes.
     const creditPOs = creditPOsRaw.map((p) => ({
@@ -480,7 +483,8 @@ export async function getDailyReport(req, res, next) {
     const cashSales = dining.cash;
     // Only CASH movements affect the physical drawer — UPI/card/bank expenses are shown in
     // the report but never reduce cash-in-hand.
-    const cashInHand = Math.round((openingFloat + cashSales - discounts + cashDepositTotal - cashExpenseTotal - cashPersonalTotal) * 100) / 100;
+    // No `- discounts`: order totals are already net of the bill's discount.
+    const cashInHand = Math.round((openingFloat + cashSales + cashDepositTotal - cashExpenseTotal - cashPersonalTotal) * 100) / 100;
     const counted = shift.status === 'closed' ? (shift.paymentSummary?.cash?.actual ?? null) : null;
 
     // Internal / given-away (bogus punches) in the window — by reason and by staff.
