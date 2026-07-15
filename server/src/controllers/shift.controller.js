@@ -305,6 +305,7 @@ export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
     b.amount += o.total || 0;
     b.discount += o.discountAmount || 0;
     for (const it of o.items || []) {
+      if (it.billAdjustment?.voided) continue; // post-settle voided line — not sold
       const name = it.name || 'Item';
       const cur = b._items.get(name) || { name, qty: 0, revenue: 0 };
       const qty = Number(it.quantity) || 0;

@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
+import { useSocket } from '../../../hooks/useSocket.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
@@ -49,6 +50,26 @@ export default function CashRegisterPage() {
   }, [rid]);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  // Live refresh: cancels/voids/settles made elsewhere (Orders page, POS) must
+  // reflect on the drawer immediately. Trailing-debounced so a burst of socket
+  // events (e.g. settle + KOT + status) costs one refetch.
+  const socket = useSocket();
+  const debounceRef = useRef(null);
+  useEffect(() => {
+    if (!socket) return;
+    const onOrderEvent = () => {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(() => refresh(), 400);
+    };
+    socket.on('order:updated', onOrderEvent);
+    socket.on('order:new', onOrderEvent);
+    return () => {
+      clearTimeout(debounceRef.current);
+      socket.off('order:updated', onOrderEvent);
+      socket.off('order:new', onOrderEvent);
+    };
+  }, [socket, refresh]);
 
   if (restaurant && !hasPlanFeature(restaurant, 'shiftReports')) {
     return (<div><PageHeader title="Cash Register" /><Alert variant="info">Available on Growth plans and above.</Alert></div>);

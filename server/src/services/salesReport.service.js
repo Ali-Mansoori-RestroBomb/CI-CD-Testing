@@ -130,6 +130,10 @@ export async function salesHourly(rid, start, end, timezone) {
   return { hourly, byTimeSlot };
 }
 
+// A post-settle void keeps the line (and its quantity) — only billAdjustment.voided
+// flags it. Every per-item pipeline must drop those lines right after $unwind.
+const LIVE_ITEM = { 'items.billAdjustment.voided': { $ne: true } };
+
 const QTY = { $sum: { $ifNull: ['$items.quantity', 0] } };
 const ITEM_REVENUE = { $sum: { $multiply: [{ $ifNull: ['$items.quantity', 0] }, { $ifNull: ['$items.price', 0] }] } };
 const MOD_REVENUE = { $sum: { $multiply: [{ $ifNull: ['$items.quantity', 0] }, { $ifNull: ['$items.selectedModifiers.priceAdjust', 0] }] } };
@@ -169,10 +173,12 @@ export async function salesItems(rid, start, end) {
     { $facet: {
       byVariant: [
         { $unwind: '$items' },
+        { $match: LIVE_ITEM },
         { $group: { _id: { name: '$items.name', variant: { $ifNull: ['$items.variantLabel', null] } }, qty: QTY, revenue: ITEM_REVENUE } },
       ],
       modifiers: [
         { $unwind: '$items' },
+        { $match: LIVE_ITEM },
         { $unwind: { path: '$items.selectedModifiers', preserveNullAndEmptyArrays: false } },
         { $group: { _id: { name: '$items.name', label: '$items.selectedModifiers.label' }, qty: QTY, revenue: MOD_REVENUE } },
       ],
@@ -193,11 +199,13 @@ export async function salesByCategory(rid, start, end) {
     { $facet: {
       byVariant: [
         { $unwind: '$items' },
+        { $match: LIVE_ITEM },
         { $lookup: { from: 'menuitems', localField: 'items.menuItemId', foreignField: '_id', as: 'mi' } },
         { $group: { _id: { category: CAT, name: '$items.name', variant: { $ifNull: ['$items.variantLabel', null] } }, qty: QTY, revenue: ITEM_REVENUE } },
       ],
       modifiers: [
         { $unwind: '$items' },
+        { $match: LIVE_ITEM },
         { $lookup: { from: 'menuitems', localField: 'items.menuItemId', foreignField: '_id', as: 'mi' } },
         { $unwind: { path: '$items.selectedModifiers', preserveNullAndEmptyArrays: false } },
         { $group: { _id: { category: CAT, name: '$items.name', label: '$items.selectedModifiers.label' }, qty: QTY, revenue: MOD_REVENUE } },
