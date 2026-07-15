@@ -17,6 +17,7 @@ export default function QuickAdd({ rid, onAdded }) {
   const [amount, setAmount] = useState('');
   const [paymentMode, setPaymentMode] = useState('cash');
   const [categoryId, setCategoryId] = useState('');
+  const [isPetty, setIsPetty] = useState(false);
   const [whatFor, setWhatFor] = useState('');
   const [paidTo, setPaidTo] = useState('');
   const [supplierId, setSupplierId] = useState(null);
@@ -44,6 +45,7 @@ export default function QuickAdd({ rid, onAdded }) {
   // Food / raw-material (COGS) categories belong to "+ Stock purchase" (they hit inventory),
   // so the plain expense picker only shows non-COGS operating expenses (gas, rent, repairs…).
   const generalCats = expenseCats.filter((c) => c.pnlGroup !== 'cogs');
+  const pettyCat = expenseCats.find((c) => /petty/i.test(c.name));
   const withdrawalCats = cats.filter((c) => c.kind === 'withdrawal' && !c.archived);
   const defaultWithdrawalCat = withdrawalCats.find((c) => /owner.*withdraw|drawing/i.test(c.name)) || withdrawalCats[0];
 
@@ -61,7 +63,7 @@ export default function QuickAdd({ rid, onAdded }) {
   };
 
   const reset = () => {
-    setAmount(''); setPaymentMode('cash'); setCategoryId(''); setWhatFor(''); setPaidTo(''); setSupplierId(null); setNote('');
+    setAmount(''); setPaymentMode('cash'); setCategoryId(''); setIsPetty(false); setWhatFor(''); setPaidTo(''); setSupplierId(null); setNote('');
     setIngCat(''); setIngredientId(''); setQty(''); setError('');
   };
   const close = () => { setMode(null); reset(); };
@@ -83,10 +85,11 @@ export default function QuickAdd({ rid, onAdded }) {
           inventoryItems: [{ ingredientId, quantity: q, amount: amt }],
         });
       } else if (mode === 'expense') {
-        if (!categoryId) { setError('Pick a category'); return; }
+        const catForSave = isPetty && pettyCat ? pettyCat._id : categoryId;
+        if (!catForSave) { setError('Pick a category'); return; }
         setSaving(true);
         await createExpense(rid, {
-          type: 'expense', amount: amt, paymentMode, category: categoryId,
+          type: 'expense', amount: amt, paymentMode, category: catForSave,
           subCategory: whatFor.trim(), paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
         });
       } else { // withdrawal
@@ -147,12 +150,27 @@ export default function QuickAdd({ rid, onAdded }) {
                 <label className="mt-3 block text-sm font-medium text-gray-700">What for?
                   <Input value={whatFor} onChange={(e) => setWhatFor(e.target.value)} placeholder="e.g. Gas cylinder, Maggi, cleaning" />
                 </label>
-                <label className="mt-3 block text-sm font-medium text-gray-700">Category
-                  <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
-                    <option value="">Select…</option>
-                    {generalCats.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
-                  </select>
-                </label>
+                {pettyCat && (
+                  <label className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      checked={isPetty}
+                      onChange={(e) => setIsPetty(e.target.checked)}
+                      className="h-4 w-4 rounded border-amber-300 text-amber-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                      aria-label="This is petty cash"
+                    />
+                    <span className="text-sm font-semibold text-amber-800">Petty cash</span>
+                    <span className="text-xs text-amber-700/80">small day-to-day spend — books under {pettyCat.name}</span>
+                  </label>
+                )}
+                {!isPetty && (
+                  <label className="mt-3 block text-sm font-medium text-gray-700">Category
+                    <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
+                      <option value="">Select…</option>
+                      {generalCats.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
+                    </select>
+                  </label>
+                )}
                 <div className="mt-3">
                   <VendorPicker restaurantId={rid} label="Paid to" value={paidTo} supplierId={supplierId}
                     onChange={({ name, supplierId: sid }) => { setPaidTo(name); setSupplierId(sid || null); }} />

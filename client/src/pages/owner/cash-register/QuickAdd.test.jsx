@@ -15,6 +15,7 @@ vi.mock('../../../api/expenses.js', () => ({
   listExpenseCategories: vi.fn(() => Promise.resolve({
     data: { categories: [
       { _id: 'c1', name: 'Utilities', kind: 'expense', pnlGroup: 'opex' },
+      { _id: 'cp', name: 'Petty Cash / Miscellaneous', kind: 'expense', pnlGroup: 'operating' },
       { _id: 'w1', name: 'Owner withdrawal', kind: 'withdrawal' },
     ] },
   })),
@@ -62,5 +63,30 @@ describe('QuickAdd payment mode', () => {
     const body = createExpenseMock.mock.calls[0][1];
     expect(body.type).toBe('withdrawal');
     expect(body.paymentMode).toBe('bank');
+  });
+});
+
+
+describe('QuickAdd petty cash', () => {
+  it('ticking Petty cash books the expense under the petty category (no category pick needed)', async () => {
+    render(<QuickAdd rid="r1" onAdded={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '+ Expense' }));
+    await waitFor(() => expect(screen.getByLabelText(/this is petty cash/i)).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '80' } });
+    fireEvent.click(screen.getByLabelText(/this is petty cash/i));
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument(); // category select hidden
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(createExpenseMock).toHaveBeenCalled());
+    expect(createExpenseMock.mock.calls[0][1].category).toBe('cp');
+  });
+
+  it('unticked: category is still required as before', async () => {
+    render(<QuickAdd rid="r1" onAdded={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: '+ Expense' }));
+    await waitFor(() => expect(screen.getByRole('combobox')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '80' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText(/pick a category/i)).toBeInTheDocument();
+    expect(createExpenseMock).not.toHaveBeenCalled();
   });
 });
