@@ -1,9 +1,14 @@
 // client/src/pages/owner/spotmap/FullScreenPos.jsx
 // Chrome-free /pos route — auth guard + restaurant fetch + RestaurantProvider,
 // exactly mirroring OwnerLayout's data layer, minus the dashboard chrome.
-// Task 2 (browser-fullscreen toggle) adds its button into the control bar.
+//
+// A floating bottom tab bar switches between the counter's working views —
+// Expenses, Dashboard, Fast POS, Pickup board — each rendering the same
+// component as its full dashboard page. Fast POS is the default; the pickup
+// board tab is flag-gated per store (flags.pickupBoard). The chosen tab is
+// sticky per device (localStorage) so a counter tablet survives reloads.
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
@@ -19,6 +24,49 @@ import {
   onFullscreenChange,
 } from '../../../utils/fullscreen.js';
 
+// Heavy sibling pages load on first tab switch, not with the POS bundle.
+const ExpensesPage = lazy(() => import('../expenses/ExpensesPage.jsx'));
+const Dashboard = lazy(() => import('../Dashboard.jsx'));
+
+const VIEW_KEY = 'rb_pos_view';
+const VIEWS = ['expenses', 'dashboard', 'pos', 'board'];
+
+/* Inline SVG tab icons (no emoji) */
+const WalletIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4" />
+    <path d="M3 5v14a2 2 0 0 0 2 2h16v-5" />
+    <path d="M18 12a2 2 0 0 0 0 4h4v-4Z" />
+  </svg>
+);
+const ChartIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+    <path d="M7 13v4" /><path d="M12 9v8" /><path d="M17 5v12" />
+  </svg>
+);
+const GridIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="3" width="7" height="7" rx="1" />
+    <rect x="14" y="3" width="7" height="7" rx="1" />
+    <rect x="3" y="14" width="7" height="7" rx="1" />
+    <rect x="14" y="14" width="7" height="7" rx="1" />
+  </svg>
+);
+const MonitorIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2" y="3" width="20" height="14" rx="2" />
+    <path d="M8 21h8" />
+    <path d="M12 17v4" />
+  </svg>
+);
+
+const PageFallback = () => (
+  <div className="flex h-full items-center justify-center">
+    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
+  </div>
+);
+
 export default function FullScreenPos() {
   useWakeLock(); // full-screen POS must never let the screen sleep
   const user = useAuthStore((s) => s.user);
@@ -26,19 +74,19 @@ export default function FullScreenPos() {
   const [restaurant, setRestaurant] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [isFs, setIsFs] = useState(() => isFullscreen());
-  // POS ⇄ Pickup-board switch (flag-gated per store). Sticky across reloads so a
-  // counter tab left on the board stays on the board.
-  const [showBoard, setShowBoard] = useState(() => {
-    try { return localStorage.getItem('rb_pos_view') === 'board'; } catch { return false; }
+  const [view, setView] = useState(() => {
+    try {
+      const stored = localStorage.getItem(VIEW_KEY);
+      return VIEWS.includes(stored) ? stored : 'pos';
+    } catch { return 'pos'; }
   });
-  const toggleBoard = () => {
-    setShowBoard((prev) => {
-      const next = !prev;
-      try { localStorage.setItem('rb_pos_view', next ? 'board' : 'pos'); } catch { /* private mode */ }
-      return next;
-    });
+  const switchView = (next) => {
+    setView(next);
+    try { localStorage.setItem(VIEW_KEY, next); } catch { /* private mode */ }
   };
   const pickupBoardEnabled = Boolean(restaurant?.flags?.pickupBoard);
+  // A stale saved 'board' preference on a store without the flag falls back to POS.
+  const activeView = view === 'board' && !pickupBoardEnabled ? 'pos' : view;
 
   const refetchRestaurant = useCallback(() => {
     setLoadError(false);
@@ -90,6 +138,13 @@ export default function FullScreenPos() {
     );
   }
 
+  const tabs = [
+    { key: 'expenses', label: 'Expenses', icon: <WalletIcon /> },
+    { key: 'dashboard', label: 'Dashboard', icon: <ChartIcon /> },
+    { key: 'pos', label: 'Fast POS', icon: <GridIcon /> },
+    ...(pickupBoardEnabled ? [{ key: 'board', label: 'Pickup board', icon: <MonitorIcon /> }] : []),
+  ];
+
   return (
     <RestaurantProvider restaurant={restaurant} refetchRestaurant={refetchRestaurant}>
       {/* Cash-drawer open/close popup also on the chrome-free full-screen POS */}
@@ -97,34 +152,8 @@ export default function FullScreenPos() {
       {/* Full-bleed container — no sidebar, no header, covers the entire viewport */}
       <div className="fixed inset-0 bg-white overflow-hidden">
         {/* ── Corner control bar — top-right, unobtrusive. Above the pickup board's
-            fixed z-50 overlay so the switch stays reachable in board mode. ── */}
+            fixed z-50 overlay so the controls stay reachable in board mode. ── */}
         <div className="absolute top-2 right-2 z-[60] flex items-center gap-1.5">
-          {/* POS ⇄ Pickup-board switch — flag-gated per store (flags.pickupBoard) */}
-          {pickupBoardEnabled && (
-            <button
-              onClick={toggleBoard}
-              aria-label={showBoard ? 'Switch to POS' : 'Switch to pickup board'}
-              className="flex items-center gap-1.5 min-h-[40px] rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
-            >
-              {showBoard ? (
-                /* grid icon — back to the POS spot map */
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="7" height="7" rx="1" />
-                  <rect x="14" y="3" width="7" height="7" rx="1" />
-                  <rect x="3" y="14" width="7" height="7" rx="1" />
-                  <rect x="14" y="14" width="7" height="7" rx="1" />
-                </svg>
-              ) : (
-                /* monitor icon — customer-facing pickup board */
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="2" y="3" width="20" height="14" rx="2" />
-                  <path d="M8 21h8" />
-                  <path d="M12 17v4" />
-                </svg>
-              )}
-              {showBoard ? 'POS' : 'Pickup board'}
-            </button>
-          )}
           {/* Browser-fullscreen toggle — expand/compress icons; synced to fullscreenchange */}
           <button
             onClick={() => (isFs ? exitFullscreen() : enterFullscreen())}
@@ -133,18 +162,7 @@ export default function FullScreenPos() {
           >
             {isFs ? (
               /* Compress — exit browser fullscreen */
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M8 3v3a2 2 0 0 1-2 2H3" />
                 <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
                 <path d="M3 16h3a2 2 0 0 1 2 2v3" />
@@ -152,18 +170,7 @@ export default function FullScreenPos() {
               </svg>
             ) : (
               /* Expand — enter browser fullscreen */
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M8 3H5a2 2 0 0 0-2 2v3" />
                 <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
                 <path d="M3 16v3a2 2 0 0 0 2 2h3" />
@@ -179,18 +186,7 @@ export default function FullScreenPos() {
             className="flex items-center gap-1.5 min-h-[40px] rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 shadow-sm hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
           >
             {/* ← left-arrow icon (inline SVG, no emoji) */}
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M19 12H5" />
               <path d="M12 19l-7-7 7-7" />
             </svg>
@@ -198,10 +194,45 @@ export default function FullScreenPos() {
           </button>
         </div>
 
-        {/* SpotMapPage fills the full-bleed container; the pickup board replaces it
-            when switched (its own fixed inset-0 overlay). SpotMapPage unmounts in
-            board mode so its keyboard shortcuts and polling stop. */}
-        {pickupBoardEnabled && showBoard ? <TokenDisplay fullScreen /> : <SpotMapPage fullscreen />}
+        {/* ── Active view. Inactive views unmount (SpotMap keyboard shortcuts and
+            polling must stop when it's hidden). Embedded pages scroll inside a
+            padded container with room for the floating tab bar. ── */}
+        {activeView === 'pos' && <SpotMapPage fullscreen />}
+        {activeView === 'board' && <TokenDisplay fullScreen />}
+        {activeView === 'expenses' && (
+          <div className="h-full overflow-y-auto bg-slate-50 px-4 pt-4 pb-28 sm:px-6">
+            <Suspense fallback={<PageFallback />}><ExpensesPage /></Suspense>
+          </div>
+        )}
+        {activeView === 'dashboard' && (
+          <div className="h-full overflow-y-auto bg-slate-50 px-4 pt-4 pb-28 sm:px-6">
+            <Suspense fallback={<PageFallback />}><Dashboard /></Suspense>
+          </div>
+        )}
+
+        {/* ── Floating bottom tab bar — sticky over every view (incl. the board's
+            z-50 overlay) so the cashier can always switch back. ── */}
+        <nav
+          aria-label="POS views"
+          className="absolute bottom-3 left-1/2 z-[60] -translate-x-1/2 flex items-center gap-1 rounded-full border border-slate-200 bg-white/90 p-1.5 shadow-lg backdrop-blur"
+        >
+          {tabs.map((t) => {
+            const active = activeView === t.key;
+            return (
+              <button
+                key={t.key}
+                onClick={() => switchView(t.key)}
+                aria-current={active ? 'page' : undefined}
+                className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors cursor-pointer min-h-[40px] ${
+                  active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {t.icon}
+                <span className="hidden sm:inline">{t.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
     </RestaurantProvider>
   );
