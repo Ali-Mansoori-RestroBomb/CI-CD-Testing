@@ -214,6 +214,9 @@ const RestaurantSchema = new Schema(
       fastPos: {
         captureCustomer: { type: Boolean, default: true },
         showImages: { type: Boolean, default: false },
+        // Offers + promo-code block on the settle sheet — some counters don't
+        // want cashiers seeing/choosing offers at settle time.
+        showOffersOnSettle: { type: Boolean, default: true },
         // Spot-map timer: a table/takeaway older than this (minutes) shows red + blinks.
         // When the order's items have a prep-time estimate, allowed = prepMinutes + buffer;
         // otherwise allowed = tableTimeLimitMinutes.
