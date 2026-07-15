@@ -39,6 +39,7 @@ const BLANK = {
   isLimitedTime: false,
   limitedUntil: '',
   modifierGroups: [],
+  upsellItemIds: [],
   availableInSlots: [],
   stockTrackingEnabled: false,
   dailyStock: '',
@@ -100,6 +101,7 @@ function seedFromItem(item, mode) {
           })),
         }))
       : [],
+    upsellItemIds: Array.isArray(item.upsellItemIds) ? item.upsellItemIds.map((id) => String(id?._id ?? id)) : [],
     availableInSlots: Array.isArray(item.availableInSlots) ? [...item.availableInSlots] : [],
     stockTrackingEnabled: item.stockTrackingEnabled === true,
     dailyStock: item.dailyStock || '',
@@ -321,6 +323,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
             }),
           }))
         : undefined,
+      upsellItemIds: Array.isArray(form.upsellItemIds) ? form.upsellItemIds : [],
       availableInSlots: Array.isArray(form.availableInSlots) && form.availableInSlots.length > 0 ? form.availableInSlots : undefined,
       stockTrackingEnabled: !!form.stockTrackingEnabled,
       dailyStock: form.stockTrackingEnabled ? (Number(form.dailyStock) || 0) : 0,
@@ -817,6 +820,47 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                   onChange={(g) => patchForm((p) => ({ ...p, modifierGroups: g }))}
                   preparations={preparations}
                 />
+
+                {/* Upsell items — pitched as "Goes well with" in the POS add-on
+                    sheet; each tap adds a SEPARATE line (own count, own sales,
+                    own inventory). Drinks belong here, not in add-ons. */}
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">Upsell items <span className="text-xs font-normal text-gray-400">— shown as “Goes well with” (max 6)</span></label>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {(form.upsellItemIds || []).map((id) => {
+                      const linked = (items || []).find((it) => String(it._id) === String(id));
+                      return (
+                        <span key={id} className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                          {linked?.name || 'Item'}
+                          <button
+                            type="button"
+                            aria-label={`Remove ${linked?.name || 'item'} from upsell`}
+                            onClick={() => patchForm((p) => ({ ...p, upsellItemIds: p.upsellItemIds.filter((x) => String(x) !== String(id)) }))}
+                            className="text-emerald-600 hover:text-emerald-900 font-bold"
+                          >×</button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <select
+                    value=""
+                    aria-label="Add upsell item"
+                    disabled={(form.upsellItemIds || []).length >= 6}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      if (!id) return;
+                      patchForm((p) => ({ ...p, upsellItemIds: [...(p.upsellItemIds || []), id] }));
+                    }}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2"
+                  >
+                    <option value="">Add an item to suggest…</option>
+                    {(items || [])
+                      .filter((it) => String(it._id) !== String(item?._id) && !(form.upsellItemIds || []).some((x) => String(x) === String(it._id)))
+                      .map((it) => (
+                        <option key={it._id} value={it._id}>{it.name} — ₹{it.price}</option>
+                      ))}
+                  </select>
+                </div>
                 {/* Spice level */}
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700">Spice level</label>

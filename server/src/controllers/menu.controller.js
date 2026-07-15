@@ -214,6 +214,21 @@ function normalizePriceVariants(arr) {
   return out.length ? out : undefined;
 }
 
+
+/** Sanitize owner-curated upsell links: valid ids, deduped, self excluded, max 6. */
+export function normalizeUpsellItemIds(raw, selfId = null) {
+  if (!Array.isArray(raw)) return undefined;
+  const out = [];
+  for (const v of raw) {
+    const id = String(v ?? '').trim();
+    if (!/^[0-9a-fA-F]{24}$/.test(id)) continue;
+    if (selfId && String(selfId) === id) continue;
+    if (!out.includes(id)) out.push(id);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
 function normalizeModifierGroups(arr) {
   if (!Array.isArray(arr) || arr.length === 0) return undefined;
   const out = [];
@@ -279,6 +294,7 @@ export async function createItem(req, res, next) {
       price: Number(price),
       priceVariants: priceVariants || undefined,
       modifierGroups: modifierGroups || undefined,
+      upsellItemIds: (() => { const u = normalizeUpsellItemIds(req.body.upsellItemIds); return u && u.length ? u : undefined; })(),
       variantType: ['portion', 'zone', 'serving', 'piece', 'custom'].includes(variantType) ? variantType : undefined,
       isVeg: isVeg !== false,
       isJain: req.body.isJain === true,
@@ -349,6 +365,7 @@ export async function updateItem(req, res, next) {
       'sortOrder',
       'priceVariants',
       'modifierGroups',
+      'upsellItemIds',
       'variantType',
       'ingredients',
       'allergens',
@@ -378,6 +395,9 @@ export async function updateItem(req, res, next) {
     }
     if (filtered.zonePricingMode !== undefined && !['inherit', 'explicit', 'none'].includes(filtered.zonePricingMode)) {
       filtered.zonePricingMode = 'inherit';
+    }
+    if (filtered.upsellItemIds !== undefined) {
+      filtered.upsellItemIds = normalizeUpsellItemIds(filtered.upsellItemIds, itemId) ?? [];
     }
     if (filtered.zonePrices !== undefined) {
       filtered.zonePrices = normalizeZonePrices(filtered.zonePrices) ?? [];

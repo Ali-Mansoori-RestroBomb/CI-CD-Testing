@@ -63,6 +63,11 @@ const MenuItemSchema = new Schema(
     price: { type: Number, required: true },
     aggregatorPrice: { type: Number, default: undefined },
     priceVariants: { type: [PriceVariantSchema], default: undefined },
+    // Owner-curated upsell links: other menu items pitched with this one
+    // ("goes well with" in the Fast POS add-on sheet). Tapping one adds a
+    // SEPARATE order line — unlike add-ons, they never multiply with this
+    // item's quantity and report/deduct as their own product.
+    upsellItemIds: { type: [Schema.Types.ObjectId], ref: 'MenuItem', default: undefined },
     modifierGroups: { type: [ModifierGroupSchema], default: undefined },
     variantType: {
       type: String,
