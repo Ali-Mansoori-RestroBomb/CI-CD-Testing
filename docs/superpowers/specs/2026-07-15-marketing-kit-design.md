@@ -119,6 +119,8 @@ Same philosophy on WhatsApp: broadcasts opt-in only, monthly cap per restaurant,
 - **Redeem**: voucher code entry/scan → mark used. Phone-first UI.
 - **Settings**: Google review link/Place ID, Instagram handle, reward configs, WhatsApp connection, daily Google target, broadcast caps.
 
+**Upsell surface (gradual upgrade path):** the marketing owner uses the SAME dashboard app as full customers — locked capabilities aren't invisible, they're teased. A compact "More from RestroBomb" section (and/or a few locked nav entries with a lock icon — inline SVG, no emoji) shows QR ordering, POS + billing, KDS, inventory, AI insights, each with a one-line benefit and a "Request upgrade" action that creates a lead for the sales/superadmin side (reuses the `Lead` model). Contextual nudges where they're natural (e.g., Customers page: "These 340 customers could be ordering from your QR menu — see Growth"). No hard-sell modals; the panel itself is the demo.
+
 **Weekly WhatsApp report** (Mon morning cron, rides digest pattern): scans, reviews generated vs posted, rating trend, competitor radar line, new customers, vouchers redeemed, one nudge. **Instant alert** on new low-star Google review (detected on refresh polls).
 
 ## Data model
