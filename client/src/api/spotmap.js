@@ -8,10 +8,10 @@ import axiosInstance from './axiosInstance.js';
  * @param {string} targetTableId  — the free destination table
  * @returns {Promise<{ ok: boolean, session: object, movedOrders: number }>}
  */
-export async function transferTableSession(restaurantId, sourceTableId, targetTableId) {
+export async function transferTableSession(restaurantId, sourceTableId, targetTableId, { merge = false } = {}) {
   const res = await axiosInstance.post(
     `/restaurants/${restaurantId}/tables/${sourceTableId}/transfer-session`,
-    { targetTableId }
+    merge ? { targetTableId, merge: true } : { targetTableId }
   );
   return res.data;
 }

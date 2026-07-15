@@ -96,4 +96,39 @@ describe('salesReport.service', () => {
     const { hourly } = await svc.salesHourly(rid, start, end, 'Asia/Kolkata');
     assert.equal(hourly.reduce((a, b) => a + b.netSales, 0), 340);
   });
+
+  describe('voided items stay out of item/category reports', () => {
+    beforeEach(async () => {
+      // A settled order where the Latte line was later voided (post-settle void keeps
+      // quantity, only billAdjustment.voided flags it) — the Samosa line stays live.
+      await Order.create({
+        restaurantId: rid, orderNumber: 'ORD-0005', orderType: 'counter', source: 'direct',
+        status: 'served', paymentMethod: 'cash', subtotal: 40, total: 40,
+        createdAt: new Date('2026-07-06T06:00:00.000Z'),
+        items: [
+          { menuItemId: latte._id, name: 'Latte', quantity: 5, price: 100, variantLabel: 'Hot',
+            billAdjustment: { voided: true, reason: 'cancelled', originalQty: 5, originalPrice: 100 } },
+          { menuItemId: samosa._id, name: 'Samosa', quantity: 2, price: 20 },
+        ],
+      });
+    });
+
+    test('items report does not count the voided line', async () => {
+      const { items } = await svc.salesItems(rid, start, end);
+      const l = items.find((i) => i.name === 'Latte');
+      assert.equal(l.qty, 3, 'still the 3 from the live orders — not +5 voided');
+      assert.equal(l.revenue, 300);
+      const s = items.find((i) => i.name === 'Samosa');
+      assert.equal(s.qty, 4, 'live Samosa lines still count (2 + 2)');
+    });
+
+    test('category report does not count the voided line', async () => {
+      const { categories } = await svc.salesByCategory(rid, start, end);
+      const drinks = categories.find((c) => c.category === 'Drinks');
+      assert.equal(drinks.qty, 3);
+      assert.equal(drinks.revenue, 300);
+      const snacks = categories.find((c) => c.category === 'Snacks');
+      assert.equal(snacks.revenue, 80);
+    });
+  });
 });

@@ -58,6 +58,18 @@ describe('buildPaymentBreakdown', () => {
     assert.equal(bm.cash.items[1].revenue, 140);
   });
 
+  test('post-settle voided item lines are skipped', () => {
+    const bm = buildPaymentBreakdown([{
+      status: 'served', paymentMethod: 'cash', total: 50,
+      items: [
+        { name: 'Voided Pizza', quantity: 1, price: 200, billAdjustment: { voided: true, originalQty: 1 } },
+        { name: 'Chai', quantity: 1, price: 50 },
+      ],
+    }]);
+    assert.ok(!bm.cash.items.some((i) => i.name === 'Voided Pizza'), 'voided line stays out');
+    assert.equal(bm.cash.items[0].name, 'Chai');
+  });
+
   test('topN caps the item list per method', () => {
     const many = [{
       status: 'served', paymentMethod: 'cash', total: 0,

@@ -238,6 +238,10 @@ export default function SettleSheet({
 }) {
   const isSession = mode === 'session';
   const restaurant = useRestaurant();
+  // Per-store setting: some counters don't want the offers/promo block at settle.
+  // A pre-selected offer (picked on the order screen) still applies — only the
+  // in-sheet picker is hidden.
+  const showOffersBlock = restaurant?.settings?.fastPos?.showOffersOnSettle ?? true;
 
   // Live bill — refreshed after discount/charge apply (session only)
   const [bill, setBill] = useState(isSession ? initialBill : null);
@@ -729,8 +733,8 @@ export default function SettleSheet({
         {/* ── Scrollable body ─────────────────────────────────────────── */}
         <div className="flex-1 overflow-y-auto">
 
-          {/* ── OFFERS block — above discount presets ───────────────── */}
-          {evaluatedOffers.length > 0 && (
+          {/* ── OFFERS block — above discount presets (hidable per store) ── */}
+          {showOffersBlock && evaluatedOffers.length > 0 && (
             <div className="px-4 pt-3 pb-1">
               <div className="border border-amber-200 bg-amber-50 rounded-xl p-3">
                 {/* Header */}

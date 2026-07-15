@@ -12,4 +12,5 @@ export function ParkIcon(p) { return <Svg {...p}><rect x="6" y="4" width="4" hei
 export function CashIcon(p) { return <Svg {...p}><rect x="2" y="6" width="20" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /></Svg>; }
 export function StarIcon(p) { return <Svg {...p}><polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26" fill="currentColor" stroke="none" /></Svg>; }
 export function XIcon(p) { return <Svg {...p}><path d="M18 6 6 18M6 6l12 12" /></Svg>; }
+export function MergeIcon(p) { return <Svg {...p}><path d="m8 6 4-4 4 4" /><path d="M12 2v10.3a4 4 0 0 1-1.172 2.872L4 22" /><path d="m20 22-5-5" /></Svg>; }
 export function ArrowRightIcon(p) { return <Svg {...p}><path d="M5 12h14M12 5l7 7-7 7" /></Svg>; }

@@ -74,7 +74,7 @@ function TakeawayHome({ onNew }) {
   );
 }
 
-export default function SpotMapPage({ fullscreen = false }) {
+export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
   const restaurant = useRestaurant();
@@ -124,6 +124,12 @@ export default function SpotMapPage({ fullscreen = false }) {
   const prepBufferMin = restaurant?.settings?.fastPos?.prepBufferMinutes ?? 5;
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
+
+  // Tell the /pos shell whether a flow (order screen / running sheet / settle) is
+  // open — it hides the floating tab bar so tabs can't be switched mid-flow and
+  // the bar never floats over a modal.
+  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen);
+  useEffect(() => { onFlowChange?.(flowActive); }, [flowActive, onFlowChange]);
   const [resumedCart, setResumedCart] = useState(null); // cart to resume in OrderScreen
 
   // Highlight a spot from a notification deep-link (?highlight=<tableNumber>).
@@ -527,7 +533,7 @@ export default function SpotMapPage({ fullscreen = false }) {
       ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
       : takeawayTarget;
     return (
-      <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
+      <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className={`flex flex-col ${fullscreen ? 'pb-14' : ''}`}>
         <OrderScreen
           fullscreen={fullscreen}
           restaurantId={restaurantId}
@@ -551,7 +557,9 @@ export default function SpotMapPage({ fullscreen = false }) {
 
   // ── Home: spot grid ──────────────────────────────────────────────────────
   return (
-    <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col p-3">
+    <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className={`flex flex-col p-3 ${fullscreen ? 'pb-16' : ''}`}>
+      {/* pb-16 in fullscreen: the /pos floating tab bar sits over the bottom edge —
+          without the padding it covers the Add spot row. */}
       {/* Pending-approval notification bar — renders nothing when empty */}
       <PendingApprovalBar restaurantId={restaurantId} onChange={refresh} />
 
@@ -628,6 +636,7 @@ export default function SpotMapPage({ fullscreen = false }) {
           onClose={() => { setSheet(null); setSheetItems(null); refresh(); }}
           onItemsChanged={() => setBillRefetchKey((k) => k + 1)}
           freeTables={tables.filter((t) => (!t.status || t.status === 'free') && String(t.tableId) !== String(sheet.tableId))}
+          occupiedTables={tables.filter((t) => t.status && t.status !== 'free' && !t.offlinePending && String(t.tableId) !== String(sheet.tableId))}
           onTransferred={() => refresh()}
         />
       )}

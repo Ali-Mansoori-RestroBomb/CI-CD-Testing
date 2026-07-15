@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
+import { useSocket } from '../../../hooks/useSocket.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
@@ -49,6 +50,26 @@ export default function CashRegisterPage() {
   }, [rid]);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  // Live refresh: cancels/voids/settles made elsewhere (Orders page, POS) must
+  // reflect on the drawer immediately. Trailing-debounced so a burst of socket
+  // events (e.g. settle + KOT + status) costs one refetch.
+  const socket = useSocket();
+  const debounceRef = useRef(null);
+  useEffect(() => {
+    if (!socket) return;
+    const onOrderEvent = () => {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(() => refresh(), 400);
+    };
+    socket.on('order:updated', onOrderEvent);
+    socket.on('order:new', onOrderEvent);
+    return () => {
+      clearTimeout(debounceRef.current);
+      socket.off('order:updated', onOrderEvent);
+      socket.off('order:new', onOrderEvent);
+    };
+  }, [socket, refresh]);
 
   if (restaurant && !hasPlanFeature(restaurant, 'shiftReports')) {
     return (<div><PageHeader title="Cash Register" /><Alert variant="info">Available on Growth plans and above.</Alert></div>);
@@ -103,6 +124,11 @@ export default function CashRegisterPage() {
               Yesterday: sales {money(current.lastClose.totalRevenue)} · variance {money(current.lastClose.paymentSummary?.cash?.variance)}
             </p>
           )}
+          {current?.lastClose?.autoClosed && (
+            <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-left">
+              <p className="text-xs font-medium text-amber-800">Last drawer was auto-closed at day end — nobody counted the cash, so its variance shows 0.</p>
+            </div>
+          )}
         </Card>
       ) : (
         <div className="space-y-4">
@@ -142,7 +168,7 @@ export default function CashRegisterPage() {
           <div className="grid gap-4 lg:grid-cols-3">
             <DrawerSummary current={current} />
             <OnlineDrawer digital={current.digital} digitalOut={current.digitalOut} byMethod={current.byMethod} />
-            <QuickAdd rid={rid} onAdded={refresh} />
+            <QuickAdd rid={rid} onAdded={refresh} pettyBalance={current?.pettyCash?.balance ?? null} />
           </div>
 
           {/* Cash + Online = in-all total */}

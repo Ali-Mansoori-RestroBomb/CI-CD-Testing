@@ -86,7 +86,7 @@ function reportHtml(r) {
             ${row('+ Deposits', money(c.deposits))}
             ${row('− Expenses', money(c.expenses))}
             ${row('− Personal use', money(c.personalUse))}
-            ${c.discounts ? row('− Free bills / discounts', money(c.discounts)) : ''}
+            ${c.discounts ? row('<span class="q">Discounts given (in sales, not deducted)</span>', `<span class="q">${money(c.discounts)}</span>`) : ''}
             ${row('<b>Cash in hand</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
             ${row('Cash in drawer (counted)', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
             ${row('Variance', c.variance != null ? money(c.variance) : '—')}

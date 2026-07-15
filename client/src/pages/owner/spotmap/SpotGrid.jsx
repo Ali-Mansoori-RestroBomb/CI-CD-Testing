@@ -11,6 +11,7 @@
 //   - AC/Non-AC section dividers: only when BOTH groups are non-empty
 
 import { useRef, useEffect } from 'react';
+import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import { statusColor, elapsedLabel, isOverdue } from './useSpotMapData.js';
 import { PlusIcon } from './spotIcons.jsx';
 
@@ -193,6 +194,8 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
             </span>
           );
         })}
+        {/* Lucky-bill cycle position — renders nothing when the feature is off */}
+        <LuckyBillCounter className="ml-auto" />
       </div>
 
       {/* Spot tiles — E9: 3 cols on narrow, 4 on sm, 6 on md+ (ui-ux-pro-max §5)

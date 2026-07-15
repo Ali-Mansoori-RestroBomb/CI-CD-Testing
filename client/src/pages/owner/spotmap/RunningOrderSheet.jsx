@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react';
 import { statusColor } from './useSpotMapData.js';
-import { PlusIcon, MinusIcon, ReceiptIcon, XIcon, ArrowRightIcon } from './spotIcons.jsx';
+import { PlusIcon, MinusIcon, ReceiptIcon, XIcon, ArrowRightIcon, MergeIcon } from './spotIcons.jsx';
 import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem, decrementOrderItem } from '../../../api/orders.js';
 import { transferTableSession, previewTableTransfer } from '../../../api/spotmap.js';
 import { removeOp } from '../../../services/offlineOutbox.js';
@@ -301,7 +301,7 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
  *   - Settled orders require password.
  *   - On success: calls onClose.
  */
-export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose, onItemsChanged, freeTables = [], onTransferred }) {
+export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose, onItemsChanged, freeTables = [], occupiedTables = [], onTransferred }) {
   const c = statusColor(table.status);
   const [showCancel,  setShowCancel]  = useState(false);
   const [cancelBusy,  setCancelBusy]  = useState(false);
@@ -313,7 +313,9 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const [removingItemId, setRemovingItemId] = useState(null);
   const [addError, setAddError] = useState('');
   const [showTransfer, setShowTransfer] = useState(false);
+  const [showMerge, setShowMerge] = useState(false);
   const [transferTarget, setTransferTarget] = useState('');
+  const [transferIsMerge, setTransferIsMerge] = useState(false); // target is a running table → merge bills
   const [transferBusy, setTransferBusy] = useState(false);
   const [transferError, setTransferError] = useState('');
   const [transferPreview, setTransferPreview] = useState(null); // { zoneChanged, targetZone, oldTotal, newTotal }
@@ -420,14 +422,17 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
     setTransferBusy(true);
     setTransferError('');
     try {
-      await transferTableSession(restaurantId, table.tableId, transferTarget);
+      await transferTableSession(restaurantId, table.tableId, transferTarget, { merge: transferIsMerge });
       setShowTransfer(false);
+      setShowMerge(false);
       onTransferred?.();
       onClose();
     } catch (err) {
       const status = err?.response?.status;
       const msg = err?.response?.data?.error || 'Transfer failed. Try again.';
-      if (status === 409) {
+      if (status === 409 && err?.response?.data?.canMerge) {
+        setTransferError('That table just got occupied — pick it under "Merge into running table" to combine the bills.');
+      } else if (status === 409 && !transferIsMerge) {
         setTransferError('That table just got occupied. Choose another.');
       } else {
         setTransferError(msg);
@@ -436,6 +441,18 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
       setTransferBusy(false);
     }
   }
+
+  // Shared row renderer for both target lists (free → transfer, running → merge).
+  const pickTarget = async (t, isMerge) => {
+    setTransferTarget(t.tableId);
+    setTransferIsMerge(isMerge);
+    setTransferPreview(null);
+    latestPreviewTargetRef.current = t.tableId;
+    try {
+      const p = await previewTableTransfer(restaurantId, table.tableId, t.tableId);
+      if (latestPreviewTargetRef.current === t.tableId) setTransferPreview(p);
+    } catch { /* preview is best-effort; confirm still works */ }
+  };
 
   // Determine whether each item has orderId + itemId so Cancel is available.
   const hasIds = (item) => Boolean(item.orderId && item.itemId);
@@ -460,6 +477,11 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                 Spot {table.tableNumber}
                 {table.customerName ? ` · ${table.customerName}` : ''}
               </div>
+              {Array.isArray(table.mergedWith) && table.mergedWith.length > 0 && (
+                <div className="mt-0.5 text-xs font-bold text-purple-700">
+                  Merged with {table.mergedWith.map((n) => `T${n}`).join(', ')} — one bill
+                </div>
+              )}
             </div>
             <span
               className="text-white font-extrabold text-xs px-3 py-1.5 rounded-full"
@@ -605,7 +627,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
             </button>
             {freeTables.length > 0 && (
               <button
-                onClick={() => { setShowTransfer((v) => !v); setTransferError(''); setTransferTarget(''); setTransferPreview(null); }}
+                onClick={() => { setShowTransfer((v) => !v); setShowMerge(false); setTransferError(''); setTransferTarget(''); setTransferIsMerge(false); setTransferPreview(null); }}
                 aria-label="Transfer to another table"
                 aria-expanded={showTransfer}
                 className="flex-1 flex flex-col items-center gap-1 bg-orange-50 text-orange-600 rounded-xl py-3 text-sm font-extrabold border border-orange-200 hover:bg-orange-100 transition-colors"
@@ -615,9 +637,21 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                 Transfer
               </button>
             )}
+            {(freeTables.length > 0 || occupiedTables.length > 0) && (
+              <button
+                onClick={() => { setShowMerge((v) => !v); setShowTransfer(false); setTransferError(''); setTransferTarget(''); setTransferIsMerge(true); setTransferPreview(null); }}
+                aria-label="Merge tables"
+                aria-expanded={showMerge}
+                className="flex-1 flex flex-col items-center gap-1 bg-purple-50 text-purple-700 rounded-xl py-3 text-sm font-extrabold border border-purple-200 hover:bg-purple-100 transition-colors"
+                style={{ minHeight: 52 }}
+              >
+                <MergeIcon className="w-5 h-5" />
+                Merge
+              </button>
+            )}
           </div>
 
-          {/* Transfer picker — inline below action bar */}
+          {/* Transfer picker — move the whole seating to a FREE table */}
           {showTransfer && (
             <div className="mx-3 mb-3 rounded-xl border border-orange-200 bg-orange-50 p-3">
               <div className="mb-2 text-xs font-bold text-orange-700 uppercase tracking-wide">
@@ -633,16 +667,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                     key={t.tableId}
                     role="option"
                     aria-selected={transferTarget === t.tableId}
-                    onClick={async () => {
-                      setTransferTarget(t.tableId);
-                      setTransferPreview(null);
-                      latestPreviewTargetRef.current = t.tableId;
-                      try {
-                        const p = await previewTableTransfer(restaurantId, table.tableId, t.tableId);
-                        // Ignore a stale response if a different target was picked meanwhile.
-                        if (latestPreviewTargetRef.current === t.tableId) setTransferPreview(p);
-                      } catch { /* preview is best-effort; confirm still works */ }
-                    }}
+                    onClick={() => pickTarget(t, false)}
                     className={`w-full text-left rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
                       transferTarget === t.tableId
                         ? 'bg-orange-500 text-white'
@@ -675,6 +700,69 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                 </button>
                 <button
                   onClick={() => { setShowTransfer(false); setTransferError(''); setTransferTarget(''); }}
+                  disabled={transferBusy}
+                  className="rounded-xl bg-white border border-gray-200 text-gray-700 text-sm font-semibold px-4 py-2.5 hover:bg-gray-50 transition-colors disabled:opacity-40"
+                  style={{ minHeight: 40 }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Merge picker — join tables into ONE seating with ONE bill. Free spots
+              link on; running spots combine their bill into this seating. Every
+              joined table stays occupied until settle. */}
+          {showMerge && (
+            <div className="mx-3 mb-3 rounded-xl border border-purple-200 bg-purple-50 p-3">
+              <div className="mb-2 text-xs font-bold text-purple-700 uppercase tracking-wide">
+                Merge tables — one bill
+              </div>
+              <div
+                className="max-h-48 overflow-y-auto space-y-1"
+                role="listbox"
+                aria-label="Tables to merge with"
+              >
+                {[...freeTables.map((t) => ({ ...t, _running: false })), ...occupiedTables.map((t) => ({ ...t, _running: true }))].map((t) => (
+                  <button
+                    key={`m-${t.tableId}`}
+                    role="option"
+                    aria-selected={transferTarget === t.tableId}
+                    onClick={() => pickTarget(t, true)}
+                    className={`w-full text-left rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${
+                      transferTarget === t.tableId
+                        ? 'bg-purple-600 text-white'
+                        : 'bg-white text-gray-800 hover:bg-purple-100 border border-purple-100'
+                    }`}
+                    style={{ minHeight: 40 }}
+                  >
+                    <span className="font-black">T{t.tableNumber}</span>
+                    {t.label ? ` · ${t.label}` : ''}
+                    <span className="ml-2 text-xs font-normal opacity-70">
+                      {t._running ? `₹${t.runningTotal ?? 0} running` : 'free'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {transferTarget && (
+                <p className="mt-2 text-xs font-semibold text-purple-700" role="status">
+                  Tables join as one seating — one bill, both spots stay occupied until settle.
+                </p>
+              )}
+              {transferError && (
+                <p className="mt-2 text-xs text-red-600 font-semibold" role="alert">{transferError}</p>
+              )}
+              <div className="mt-3 flex gap-2">
+                <button
+                  onClick={handleTransfer}
+                  disabled={!transferTarget || transferBusy}
+                  className="flex-1 rounded-xl bg-purple-600 text-white text-sm font-extrabold py-2.5 hover:bg-purple-700 transition-colors disabled:opacity-40"
+                  style={{ minHeight: 40 }}
+                >
+                  {transferBusy ? 'Merging…' : 'Confirm merge'}
+                </button>
+                <button
+                  onClick={() => { setShowMerge(false); setTransferError(''); setTransferTarget(''); setTransferIsMerge(false); }}
                   disabled={transferBusy}
                   className="rounded-xl bg-white border border-gray-200 text-gray-700 text-sm font-semibold px-4 py-2.5 hover:bg-gray-50 transition-colors disabled:opacity-40"
                   style={{ minHeight: 40 }}
