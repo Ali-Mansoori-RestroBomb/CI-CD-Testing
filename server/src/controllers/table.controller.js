@@ -589,8 +589,8 @@ export async function getTableBill(req, res, next) {
 
     const openSession = await TableSession.findOne({
       restaurantId,
-      tableId: table._id,
       endedAt: null,
+      $or: [{ tableId: table._id }, { mergedTableIds: table._id }],
     })
       .select('manualDiscount payment billRequestedAt customerName customerPhone')
       .lean();
@@ -608,7 +608,6 @@ export async function getTableBill(req, res, next) {
 
     const latestForGuest = await Order.findOne({
       restaurantId,
-      tableId: table._id,
       sessionId: openSession._id,
       status: { $ne: 'cancelled' },
     })
@@ -618,7 +617,6 @@ export async function getTableBill(req, res, next) {
 
     const orders = await Order.find({
       restaurantId,
-      tableId: table._id,
       sessionId: openSession._id,
       orderType: { $in: SESSION_ORDER_TYPES },
       status: { $ne: 'cancelled' },
@@ -842,7 +840,7 @@ export async function closeSession(req, res, next) {
       return res.status(404).json({ error: 'Table not found' });
     }
     const session = await TableSession.findOneAndUpdate(
-      { restaurantId, tableId: table._id, endedAt: null },
+      { restaurantId, endedAt: null, $or: [{ tableId: table._id }, { mergedTableIds: table._id }] },
       { $set: { endedAt: new Date(), closedBy: req.user?.id?.toString() || req.user?._id?.toString() || 'owner' } },
       { new: true }
     );
@@ -908,8 +906,8 @@ export async function markBillDone(req, res, next) {
 
     const sessionDoc = await TableSession.findOne({
       restaurantId,
-      tableId: table._id,
       endedAt: null,
+      $or: [{ tableId: table._id }, { mergedTableIds: table._id }],
     });
     if (!sessionDoc) {
       return res.status(404).json({ error: 'No open session for this table' });
@@ -917,7 +915,6 @@ export async function markBillDone(req, res, next) {
 
     const orders = await Order.find({
       restaurantId,
-      tableId: table._id,
       sessionId: sessionDoc._id,
       orderType: { $in: SESSION_ORDER_TYPES },
       status: { $ne: 'cancelled' },
@@ -1126,7 +1123,7 @@ export async function markBillDone(req, res, next) {
     const rstFlags = restaurantRow; // reuse the settle's restaurant read
     if (rstFlags?.flags?.spotMapOrdering) {
       const liveOrders = await Order.find({
-        restaurantId, tableId: table._id, sessionId: sessionDoc._id,
+        restaurantId, sessionId: sessionDoc._id,
         orderType: { $in: SESSION_ORDER_TYPES }, status: { $nin: ['served', 'delivered', 'cancelled'] },
       });
       for (const lo of liveOrders) {
@@ -1200,7 +1197,6 @@ export async function markBillDone(req, res, next) {
       await Order.updateMany(
         {
           restaurantId,
-          tableId: table._id,
           sessionId: sessionDoc._id,
           orderType: { $in: SESSION_ORDER_TYPES },
           status: { $ne: 'cancelled' },
@@ -1215,7 +1211,6 @@ export async function markBillDone(req, res, next) {
       await Order.updateMany(
         {
           restaurantId,
-          tableId: table._id,
           sessionId: sessionDoc._id,
           orderType: { $in: SESSION_ORDER_TYPES },
           status: { $ne: 'cancelled' },
@@ -1304,8 +1299,8 @@ export async function remove(req, res, next) {
     // Guard: never delete a spot with an active (open) session — settle/close it first.
     const openSession = await TableSession.findOne({
       restaurantId,
-      tableId: table._id,
       endedAt: null,
+      $or: [{ tableId: table._id }, { mergedTableIds: table._id }],
     }).lean();
     if (openSession) {
       return res.status(409).json({
@@ -1346,7 +1341,7 @@ export async function patchSessionGuest(req, res, next) {
     }
 
     const session = await TableSession.findOneAndUpdate(
-      { restaurantId, tableId: table._id, endedAt: null },
+      { restaurantId, endedAt: null, $or: [{ tableId: table._id }, { mergedTableIds: table._id }] },
       { $set },
       { new: true }
     )
@@ -1499,7 +1494,7 @@ export async function applyDiscountPreset(req, res, next) {
     const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
     if (!table) return res.status(404).json({ error: 'Table not found' });
 
-    const session = await TableSession.findOne({ restaurantId, tableId: table._id, endedAt: null });
+    const session = await TableSession.findOne({ restaurantId, endedAt: null, $or: [{ tableId: table._id }, { mergedTableIds: table._id }] });
     if (!session) return res.status(404).json({ error: 'No open session for this table' });
 
     let storedDiscountType = discountType;
@@ -1559,7 +1554,7 @@ export async function deleteManualDiscount(req, res, next) {
     if (!table) return res.status(404).json({ error: 'Table not found' });
 
     const session = await TableSession.findOneAndUpdate(
-      { restaurantId, tableId: table._id, endedAt: null },
+      { restaurantId, endedAt: null, $or: [{ tableId: table._id }, { mergedTableIds: table._id }] },
       { $unset: { manualDiscount: 1 } },
       { new: true }
     );
@@ -1774,39 +1769,70 @@ export async function transferSession(req, res, next) {
     if (!sourceTable) return res.status(404).json({ error: 'Source table not found' });
     if (!targetTable) return res.status(404).json({ error: 'Target table not found' });
 
-    const session = await TableSession.findOne({ restaurantId, tableId: sourceTable._id, endedAt: null }).lean();
+    const session = await TableSession.findOne({ restaurantId, endedAt: null, $or: [{ tableId: sourceTable._id }, { mergedTableIds: sourceTable._id }] }).lean();
     if (!session) return res.status(400).json({ error: 'No open order on this table' });
 
-    const targetSession = await TableSession.findOne({ restaurantId, tableId: targetTable._id, endedAt: null }).lean();
-    // Occupied target: refuse a plain transfer, but offer/perform a MERGE — the
-    // source's orders join the target's open session and the source spot frees up.
+    const targetSession = await TableSession.findOne({ restaurantId, endedAt: null, $or: [{ tableId: targetTable._id }, { mergedTableIds: targetTable._id }] }).lean();
+    // MERGE = join tables for one seating, ONE bill. Both spots stay occupied
+    // (the extra table is linked via session.mergedTableIds) and settle frees all.
     if (targetSession && merge !== true) {
       return res.status(409).json({ error: 'Target table is occupied', canMerge: true });
     }
-    if (targetSession && targetSession.payment?.status === 'paid') {
+    if (merge === true && targetSession && targetSession.payment?.status === 'paid') {
       return res.status(409).json({ error: "Target table's bill is already settled — settle this one separately or reopen it first" });
     }
-    const merging = Boolean(targetSession);
+    if (merge === true && targetSession && String(targetSession._id) === String(session._id)) {
+      return res.status(400).json({ error: 'Those tables are already merged' });
+    }
+
+    // Merge with a FREE table: pure link — no orders move, no session closes.
+    if (merge === true && !targetSession) {
+      await TableSession.updateOne(
+        { _id: session._id, endedAt: null },
+        { $addToSet: { mergedTableIds: targetTable._id } }
+      );
+      const io = req.app?.get?.('io');
+      if (io) {
+        try {
+          io.to(`restaurant:${restaurantId}`).emit('order:updated', {
+            sessionId: String(session._id),
+            sourceTableId: String(sourceTable._id),
+            targetTableId: String(targetTable._id),
+            type: 'merge',
+          });
+        } catch (_e) { /* non-fatal */ }
+      }
+      return res.json({ ok: true, merged: true, linked: true, movedOrders: 0, repriced: 0, session });
+    }
+
+    const merging = merge === true; // occupied target from here on
 
     // Capture the moving orders' ids BEFORE the move — the zone re-price below must
     // touch only these (never the target session's existing orders).
     const movedOrderIds = await Order.find({ restaurantId, sessionId: session._id }).distinct('_id');
 
     if (merging) {
-      // Close the source session; its orders re-home onto the target session below.
+      // Two running seatings become one: the source's orders re-home onto the
+      // target session below; the source session closes but its TABLE (and any
+      // tables already linked to it) stays occupied via the target's merge links.
       await TableSession.updateOne(
         { _id: session._id, endedAt: null },
         { $set: { endedAt: new Date(), closedBy: 'merge' } }
       );
-      // Carry the source's customer onto the target if the target has none.
+      const linkIds = [sourceTable._id, ...(session.mergedTableIds || [])];
       const patch = {};
       if (session.customerName && !targetSession.customerName) patch.customerName = session.customerName;
       if (session.customerPhone && !targetSession.customerPhone) patch.customerPhone = session.customerPhone;
-      if (Object.keys(patch).length) await TableSession.updateOne({ _id: targetSession._id }, { $set: patch });
+      await TableSession.updateOne(
+        { _id: targetSession._id },
+        { $addToSet: { mergedTableIds: { $each: linkIds } }, ...(Object.keys(patch).length ? { $set: patch } : {}) }
+      );
     } else {
+      // Plain transfer: the whole seating moves — clear any merge links so the
+      // old joined tables free up.
       await TableSession.updateOne(
         { _id: session._id, endedAt: null },
-        { $set: { tableId: targetTable._id } }
+        { $set: { tableId: targetTable._id }, $unset: { mergedTableIds: 1 } }
       );
     }
 
@@ -1822,15 +1848,16 @@ export async function transferSession(req, res, next) {
       orderType: isTargetCounter ? 'counter' : 'dine_in',
     };
     if (!isTargetCounter) moveSet.isTakeaway = false; // a dine-in/room seat is not takeaway
-    if (merging) moveSet.sessionId = targetSession._id; // orders join the target's bill
     const updateResult = await Order.updateMany(
       { restaurantId, _id: { $in: movedOrderIds } },
-      { $set: moveSet }
+      // Merge: orders only re-home onto the target's bill — they keep their own
+      // table tags (the group still sits at both tables). Transfer: full re-tag.
+      { $set: merging ? { sessionId: targetSession._id } : moveSet }
     );
 
     // Zone re-pricing: only when destination zone differs from source.
     let repriced = 0;
-    if (sourceTable.isAc !== targetTable.isAc) {
+    if (!merging && sourceTable.isAc !== targetTable.isAc) {
       const targetZone = targetTable.isAc === true ? 'ac' : null;
       const movedOrders = await Order.find({ restaurantId, _id: { $in: movedOrderIds }, status: { $ne: 'cancelled' } });
       const menuItemIds = [...new Set(

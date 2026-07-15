@@ -155,10 +155,10 @@ describe('RunningOrderSheet — merge into a running table', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /transfer to another table/i }));
     expect(screen.getByText(/move to free table/i)).toBeInTheDocument();
-    expect(screen.getByText(/merge into running table/i)).toBeInTheDocument();
+    expect(screen.getByText(/merge tables — one bill/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('option', { name: /T5/i }));
-    expect(await screen.findByText(/both bills combine/i)).toBeInTheDocument();
+    expect(await screen.findByText(/one seating — one bill/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /confirm merge/i }));
     await waitFor(() => expect(onTransferred).toHaveBeenCalled());
@@ -175,7 +175,7 @@ describe('RunningOrderSheet — merge into a running table', () => {
       />
     );
     fireEvent.click(screen.getByRole('button', { name: /transfer to another table/i }));
-    fireEvent.click(screen.getByRole('option', { name: /T9/i }));
+    fireEvent.click(screen.getAllByRole('option', { name: /T9/i })[0]); // first = transfer list
     fireEvent.click(screen.getByRole('button', { name: /confirm transfer/i }));
     await waitFor(() => {
       const call = axios.post.mock.calls.find((c) => c[0].includes('/transfer-session'));

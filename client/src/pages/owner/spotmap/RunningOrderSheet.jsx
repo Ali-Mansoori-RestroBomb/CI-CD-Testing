@@ -475,6 +475,11 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                 Spot {table.tableNumber}
                 {table.customerName ? ` · ${table.customerName}` : ''}
               </div>
+              {Array.isArray(table.mergedWith) && table.mergedWith.length > 0 && (
+                <div className="mt-0.5 text-xs font-bold text-purple-700">
+                  Merged with {table.mergedWith.map((n) => `T${n}`).join(', ')} — one bill
+                </div>
+              )}
             </div>
             <span
               className="text-white font-extrabold text-xs px-3 py-1.5 rounded-full"
@@ -667,20 +672,22 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                 </>
               )}
 
-              {/* Merge — combine this bill into another RUNNING table's bill */}
-              {occupiedTables.length > 0 && (
+              {/* Merge tables — join spots for one big group sitting together: ONE
+                  bill, both spots stay occupied until settle. Free spots link on;
+                  running spots combine their bill into this one seating. */}
+              {(freeTables.length > 0 || occupiedTables.length > 0) && (
                 <>
                   <div className={`mb-2 text-xs font-bold text-purple-700 uppercase tracking-wide ${freeTables.length > 0 ? 'mt-3' : ''}`}>
-                    Merge into running table
+                    Merge tables — one bill
                   </div>
                   <div
                     className="max-h-40 overflow-y-auto space-y-1"
                     role="listbox"
-                    aria-label="Running tables to merge into"
+                    aria-label="Tables to merge with"
                   >
-                    {occupiedTables.map((t) => (
+                    {[...freeTables.map((t) => ({ ...t, _running: false })), ...occupiedTables.map((t) => ({ ...t, _running: true }))].map((t) => (
                       <button
-                        key={t.tableId}
+                        key={`m-${t.tableId}`}
                         role="option"
                         aria-selected={transferTarget === t.tableId && transferIsMerge}
                         onClick={() => pickTarget(t, true)}
@@ -693,13 +700,15 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                       >
                         <span className="font-black">T{t.tableNumber}</span>
                         {t.label ? ` · ${t.label}` : ''}
-                        {t.runningTotal != null && <span className="ml-2 text-xs font-normal opacity-70">₹{t.runningTotal} running</span>}
+                        <span className="ml-2 text-xs font-normal opacity-70">
+                          {t._running ? `₹${t.runningTotal ?? 0} running` : 'free'}
+                        </span>
                       </button>
                     ))}
                   </div>
                   {transferIsMerge && transferTarget && (
                     <p className="mt-2 text-xs font-semibold text-purple-700" role="status">
-                      Both bills combine on the target table; this spot frees up.
+                      Tables join as one seating — one bill, both spots stay occupied until settle.
                     </p>
                   )}
                 </>

@@ -104,6 +104,15 @@ const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'De
  * @returns {Promise<mongoose.Document>}
  */
 export async function upsertOpenSession({ restaurantId, tableId, now = new Date(), ownerTokenHash, customerName, customerPhone } = {}) {
+  // Merged seating: if this table is linked into another table's open session
+  // (big group, one bill), every punch here belongs to THAT session — never a
+  // fresh one of its own.
+  const linked = await TableSession.findOneAndUpdate(
+    { restaurantId, mergedTableIds: tableId, endedAt: null },
+    { $set: { lastActivityAt: now } },
+    { new: true }
+  );
+  if (linked) return linked;
   const setOnInsert = { restaurantId, tableId, startedAt: now };
   if (ownerTokenHash) setOnInsert.ownerTokenHash = ownerTokenHash;
   // Stamp the customer onto the session at CREATION (first-punch-wins, no extra write) so the
@@ -2101,7 +2110,7 @@ export async function getActiveOrdersByTable(req, res, next) {
     const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining, menuPrep] = await Promise.all([
       Restaurant.findById(restaurantId).select('settings').lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing isAc').lean(),
-      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount').lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount mergedTableIds').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
       getSmartAvgDining(restaurantId),
@@ -2138,7 +2147,15 @@ export async function getActiveOrdersByTable(req, res, next) {
       const key = s.tableId.toString();
       if (!sessionsByTableId.has(key)) sessionsByTableId.set(key, []);
       sessionsByTableId.get(key).push(s);
+      // Merged seating: linked tables show the SAME session (status, bill, timer).
+      for (const mid of s.mergedTableIds || []) {
+        const mkey = mid.toString();
+        if (!sessionsByTableId.has(mkey)) sessionsByTableId.set(mkey, []);
+        sessionsByTableId.get(mkey).push(s);
+      }
     }
+    // tableNumber lookup for the "merged with T#" hint on each linked tile.
+    const numberByTableId = new Map(tables.map((t) => [t._id.toString(), t.tableNumber]));
 
     // Item prep-time map for the spot-map timer's "prep + buffer" allowance.
     const prepMap = new Map(menuPrep.map((m) => [String(m._id), Number(m.prepTime) || 10]));
@@ -2237,6 +2254,14 @@ export async function getActiveOrdersByTable(req, res, next) {
         hasManualDiscount: !!primarySession.manualDiscount,
         manualDiscountAmount: primarySession.manualDiscount?.amount ?? null,
       };
+      // Merged seating: list the OTHER tables in this group so tiles can show
+      // "with T4" and the running sheet can explain the combined bill.
+      const groupIds = [primarySession.tableId, ...(primarySession.mergedTableIds || [])]
+        .map(String)
+        .filter((id) => id !== table._id.toString());
+      if ((primarySession.mergedTableIds || []).length > 0) {
+        base.mergedWith = groupIds.map((id) => numberByTableId.get(id)).filter((n) => n != null);
+      }
       if (!isRoom) {
         const startedAt = primarySession.startedAt;
         const expectedFreeAtMs = primarySession.expectedFreeAt;

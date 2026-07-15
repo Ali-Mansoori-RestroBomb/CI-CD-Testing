@@ -149,7 +149,7 @@ test('409 with canMerge when target is occupied and merge not requested', async 
   assert.equal(res.body.canMerge, true, 'client is told a merge is possible');
 });
 
-test('merge: orders join the target session, source session closes', async () => {
+test('merge (occupied target): one bill, BOTH tables stay occupied', async () => {
   const rid = new mongoose.Types.ObjectId();
   const src = await Table.create({ restaurantId: rid, tableNumber: 3, qrToken: `tok_m2a_${Date.now()}` });
   const tgt = await Table.create({ restaurantId: rid, tableNumber: 7, qrToken: `tok_m2b_${Date.now()}` });
@@ -165,18 +165,60 @@ test('merge: orders join the target session, source session closes', async () =>
 
   assert.equal(nextErr, null);
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.ok, true);
   assert.equal(res.body.merged, true);
   assert.equal(res.body.movedOrders, 2);
 
   const targetOrders = await Order.find({ restaurantId: rid, sessionId: sTgt._id }).lean();
-  assert.equal(targetOrders.length, 3, 'target session now owns all three orders');
-  assert.ok(targetOrders.every((o) => o.tableNumber === 7), 'moved orders re-tagged to target table');
+  assert.equal(targetOrders.length, 3, 'one combined bill — target session owns all three orders');
+  const srcOrder = targetOrders.find((o) => o.tableNumber === 3);
+  assert.ok(srcOrder, 'moved orders keep their own table tag — the group sits at both tables');
 
-  const closedSrc = await TableSession.findById(sSrc._id).lean();
-  assert.ok(closedSrc.endedAt, 'source session closed — spot frees up');
   const openTgt = await TableSession.findById(sTgt._id).lean();
-  assert.equal(openTgt.endedAt ?? null, null, 'target session stays open');
+  assert.equal(openTgt.endedAt ?? null, null, 'combined session stays open');
+  assert.ok(openTgt.mergedTableIds.map(String).includes(String(src._id)),
+    'source TABLE stays part of the seating (occupied) via the merge link');
+  const closedSrc = await TableSession.findById(sSrc._id).lean();
+  assert.ok(closedSrc.endedAt, 'the duplicate source session itself is closed');
+});
+
+test('merge (free target): links the table onto this seating — no orders move', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 3, qrToken: `tok_m4a_${Date.now()}` });
+  const tgt = await Table.create({ restaurantId: rid, tableNumber: 4, qrToken: `tok_m4b_${Date.now()}` });
+  const sSrc = await TableSession.create({ restaurantId: rid, tableId: src._id });
+  await Order.create({ restaurantId: rid, tableId: src._id, sessionId: sSrc._id, tableNumber: 3, items: [], orderType: 'dine_in', status: 'received' });
+
+  const res = mockRes();
+  await transferSession(reqFor(rid, src._id, { targetTableId: String(tgt._id), merge: true }), res, () => {});
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.merged, true);
+  assert.equal(res.body.linked, true);
+  assert.equal(res.body.movedOrders, 0);
+
+  const sess = await TableSession.findById(sSrc._id).lean();
+  assert.equal(sess.endedAt ?? null, null, 'seating stays open');
+  assert.ok(sess.mergedTableIds.map(String).includes(String(tgt._id)), 'free table joined the seating');
+
+  // A punch on the linked table lands on the SAME session (one bill).
+  const { upsertOpenSession } = await import('./order.controller.js');
+  const joined = await upsertOpenSession({ restaurantId: rid, tableId: tgt._id });
+  assert.equal(String(joined._id), String(sSrc._id), 'linked table resolves to the group session');
+});
+
+test('plain transfer of a merged seating clears the links (old joined tables free up)', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const src = await Table.create({ restaurantId: rid, tableNumber: 3, qrToken: `tok_m5a_${Date.now()}` });
+  const joinedTbl = await Table.create({ restaurantId: rid, tableNumber: 4, qrToken: `tok_m5b_${Date.now()}` });
+  const tgt = await Table.create({ restaurantId: rid, tableNumber: 9, qrToken: `tok_m5c_${Date.now()}` });
+  const sSrc = await TableSession.create({ restaurantId: rid, tableId: src._id, mergedTableIds: [joinedTbl._id] });
+  await Order.create({ restaurantId: rid, tableId: src._id, sessionId: sSrc._id, tableNumber: 3, items: [], orderType: 'dine_in', status: 'received' });
+
+  const res = mockRes();
+  await transferSession(reqFor(rid, src._id, { targetTableId: String(tgt._id) }), res, () => {});
+  assert.equal(res.statusCode, 200);
+  const sess = await TableSession.findById(sSrc._id).lean();
+  assert.equal(String(sess.tableId), String(tgt._id));
+  assert.ok(!sess.mergedTableIds || sess.mergedTableIds.length === 0, 'links cleared — the group moved wholly');
 });
 
 test('merge into a settled target is refused', async () => {

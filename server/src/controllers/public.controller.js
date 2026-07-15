@@ -574,7 +574,7 @@ export async function startTableSession(req, res, next) {
     );
     if (!existingSession) {
       // We just created a new session — fetch it to get its _id
-      const session = await TableSession.findOne({ restaurantId, tableId, endedAt: null });
+      const session = await TableSession.findOne({ restaurantId, endedAt: null, $or: [{ tableId }, { mergedTableIds: tableId }] });
       return res.status(201).json({
         sessionId: session._id,
         tableId,
