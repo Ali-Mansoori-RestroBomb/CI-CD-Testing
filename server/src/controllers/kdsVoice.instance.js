@@ -14,7 +14,8 @@ const loadVoiceSettings = (rid) =>
 
 let controller;
 try {
-  const stt = createSarvamProvider({ model: process.env.SARVAM_STT_MODEL || 'saaras:v3', mode: 'codemix' });
+  // translit (NOT codemix) — codemix returns native script the romanized grammar can't match (Phase A, 2026-07-16).
+  const stt = createSarvamProvider({ model: process.env.SARVAM_STT_MODEL || 'saaras:v3', mode: 'translit' });
   const tts = createSarvamTtsProvider();
   controller = makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings });
 } catch (err) {
