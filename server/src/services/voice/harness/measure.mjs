@@ -36,7 +36,19 @@ async function main() {
   const provider = createSarvamProvider();
   const index = buildMenuIndex(DEMO_MENU);
   const rec = createLatencyRecorder({ sttRatePerHour: 30 });
-  const resolution = { hit: 0, miss: 0, wrong: 0 };
+  // Floor item-resolution accuracy, bucketed by noise condition.
+  const resolution = {}; // condition -> { hit, miss, wrong }
+  const bump = (cond, key) => {
+    resolution[cond] = resolution[cond] || { hit: 0, miss: 0, wrong: 0 };
+    resolution[cond][key]++;
+  };
+  // Condition comes from the filename's noise label (4th+ `__` segment).
+  const conditionOf = (fileBase) => {
+    if (fileBase.includes('synth-heavy')) return 'synth-heavy';
+    if (fileBase.includes('synth-light')) return 'synth-light';
+    if (fileBase.includes('noisy')) return 'noisy';
+    return 'clean';
+  };
 
   const files = readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.wav'));
   for (const file of files) {
@@ -62,21 +74,26 @@ async function main() {
     rec.record({ transport: 'stream', surface, endOfSpeechMs: 0, feedbackMs: streamMs, sttMs: streamMs, audioSeconds });
 
     // Route + resolve (use the batch transcript for intent accuracy)
+    const cond = conditionOf(file.replace(/\.wav$/i, ''));
     const routed = routeUtterance(batch.transcript || '', { surface });
     if (surface === 'floor' && expectedIntent === 'add_item') {
       const resolved = routed.itemPhrase ? index.resolve(routed.itemPhrase) : { miss: true };
       const action = intentToAction('add_item', { qty: routed.qty, resolved, itemPhrase: routed.itemPhrase });
-      if (action.action === 'clarify') resolution.miss++;
-      else if (expectedItem && resolved.name && resolved.name.toLowerCase().includes(expectedItem.toLowerCase())) resolution.hit++;
-      else resolution.wrong++;
+      if (action.action === 'clarify') bump(cond, 'miss');
+      else if (expectedItem && resolved.name && resolved.name.toLowerCase().includes(expectedItem.toLowerCase())) bump(cond, 'hit');
+      else bump(cond, 'wrong');
     }
-    console.log(`${file}: batch="${batch.transcript || batch.error || ''}" (${batchMs.toFixed(0)}ms) stream="${finalText}" (${streamMs.toFixed(0)}ms) intent=${routed.intent}`);
+    console.log(`[${cond}] ${file}: batch="${batch.transcript || batch.error || ''}" (${batchMs.toFixed(0)}ms) stream="${finalText}" (${streamMs.toFixed(0)}ms) intent=${routed.intent}`);
   }
 
   console.log('\n=== TRANSPORT SUMMARY ===');
   console.log(JSON.stringify(rec.summarize(), null, 2));
-  console.log('\n=== FLOOR ITEM RESOLUTION ===');
-  console.log(JSON.stringify(resolution, null, 2));
+  console.log('\n=== FLOOR ITEM RESOLUTION (by noise condition) ===');
+  for (const [cond, r] of Object.entries(resolution)) {
+    const n = r.hit + r.miss + r.wrong;
+    const acc = n ? ((r.hit / n) * 100).toFixed(0) : '—';
+    console.log(`  ${cond.padEnd(12)} hit=${r.hit} miss=${r.miss} wrong=${r.wrong}  accuracy=${acc}%`);
+  }
 }
 
 main();

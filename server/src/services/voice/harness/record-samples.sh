@@ -37,25 +37,55 @@ UTTERANCES=(
   "floor__punch__x|punch karo"
 )
 
+# --- Noisy pass: same key phrases, recorded with REAL background noise on. ---
+# Before this pass, turn on floor-like noise: a fan, exhaust, or play café/
+# restaurant ambience on your phone near the mic; speak a little faster/further.
+# These `__noisy` files measure accuracy under real conditions, not a quiet room.
+NOISY_UTTERANCES=(
+  "kitchen__done__x__noisy|ho gaya"
+  "floor__add_item__cappuccino__noisy|do cappuccino"
+  "floor__add_item__masala chai__noisy|teen masala chai"
+  "floor__add_item__cold coffee__noisy|ek cold coffee"
+  "floor__punch__x__noisy|punch karo"
+)
+
 echo "Recording ${#UTTERANCES[@]} clips to: $OUT"
 echo "Audio device index: $DEV   |   duration: ${DUR}s each"
 echo "Tip: speak clearly right after you press Enter. Ctrl-C to stop anytime."
 echo
 
-i=1
-for entry in "${UTTERANCES[@]}"; do
-  name="${entry%%|*}"
-  say="${entry#*|}"
-  printf '[%2d/%d] SAY: "%s"\n' "$i" "${#UTTERANCES[@]}" "$say"
-  read -r -p "        Press Enter to record ${DUR}s... " _
-  ffmpeg -hide_banner -loglevel error -y \
-    -f avfoundation -i ":${DEV}" -t "$DUR" -ar 16000 -ac 1 \
-    "$OUT/${name}.wav"
-  echo "        saved ${name}.wav"
-  echo
-  i=$((i+1))
-done
+record_set() {
+  local -n set=$1
+  local total=${#set[@]}
+  local i=1
+  for entry in "${set[@]}"; do
+    local name="${entry%%|*}"
+    local say="${entry#*|}"
+    printf '[%2d/%d] SAY: "%s"\n' "$i" "$total" "$say"
+    read -r -p "        Press Enter to record ${DUR}s... " _
+    ffmpeg -hide_banner -loglevel error -y \
+      -f avfoundation -i ":${DEV}" -t "$DUR" -ar 16000 -ac 1 \
+      "$OUT/${name}.wav"
+    echo "        saved ${name}.wav"
+    echo
+    i=$((i+1))
+  done
+}
 
-echo "Done. ${#UTTERANCES[@]} clips in $OUT"
-echo "Now run the measurement:"
+echo "### CLEAN PASS (quiet room) ###"
+record_set UTTERANCES
+
+echo "### NOISY PASS ###"
+echo "Turn on background noise now (fan / exhaust / café ambience on your phone),"
+echo "then continue. These measure accuracy under real floor conditions."
+read -r -p "Press Enter when the noise is on... " _
+record_set NOISY_UTTERANCES
+
+TOTAL=$((${#UTTERANCES[@]} + ${#NOISY_UTTERANCES[@]}))
+echo "Done. ${TOTAL} clips in $OUT"
+echo
+echo "Optional — add controlled synthetic-noise variants (no noisy room needed):"
+echo "  bash src/services/voice/harness/make-noisy.sh \"$OUT\""
+echo
+echo "Then run the measurement:"
 echo "  node --env-file=.env src/services/voice/harness/measure.mjs \"$OUT\""
