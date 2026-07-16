@@ -24,23 +24,38 @@ proven pattern onto the POS surface rather than inventing a mic loop. This de-ri
 
 ## 2. Scope — B.1 (build now) vs B.2 (next)
 
-| Capability | Intent | Surface | Phase | Notes |
-|---|---|---|---|---|
-| Add item + quantity | `add_item` | POS cart | **B.1** | leading/trailing qty; ambiguous → clarify |
-| Read total aloud | `query_total` | POS cart | **B.1** | TTS read-back |
-| Read current order | `query_order` | POS cart | **B.1** | TTS read-back |
-| Punch (send to kitchen) | `punch` | POS cart | **B.1** | spoken read-back + confirm |
-| Settle (record payment) | `settle` | settle screen | **B.2** | money → read-back + confirm; Sip & Kush pilot only |
-| Print bill / receipt | `print` | settle screen | **B.2** | |
-| Apply offer / discount | `offer` | POS cart | **B.2** | resolve offer by name (mirrors menu resolution) |
-| Cancel one item | `cancel_item` | POS cart | **B.2** | resolves against the CART, not the full menu |
-| Cancel whole order | `cancel_order` | POS cart | **B.2** | pre-punch = clear cart; confirm-gated |
-| Add note / special instruction | `add_note` | POS cart | **B.2** | free-text capture ("note: bina cheeni") |
+**Everything is on the Fast POS page (`QsrPosPage.jsx`) — one surface, no screen switching.** The
+staff never leaves the POS: voice builds the cart, punches, and (in B.2) settles/prints/discounts
+the order that Fast POS just created, all from the same page.
 
-**B.1** ships the clean build-and-punch loop entirely inside the Fast POS page, where the
-`addToCart` / `updateQty` / `placeOrder` handlers already live. It never moves money or edits an
-existing order by voice. **B.2** adds the operations that touch money (settle), cross to another
-screen (settle/print live on `OrdersPage`/`TablesPage`), or mutate the cart (cancel/offer/notes).
+| Capability | Intent | Phase | Notes |
+|---|---|---|---|
+| Add item + quantity | `add_item` | **B.1** | leading/trailing qty; ambiguous → clarify |
+| Read total aloud | `query_total` | **B.1** | TTS read-back |
+| Read current order | `query_order` | **B.1** | TTS read-back |
+| Punch (send to kitchen) | `punch` | **B.1** | spoken read-back + confirm; returns `orderId` |
+| Settle (record payment) | `settle` | **B.2** | money → read-back + confirm; on the just-punched order; Sip & Kush pilot only |
+| Print bill / receipt | `print` | **B.2** | on the just-punched order |
+| Apply offer / discount | `offer` | **B.2** | resolve offer by name (mirrors menu resolution) |
+| Cancel one item | `cancel_item` | **B.2** | resolves against the CART, not the full menu |
+| Cancel whole order | `cancel_order` | **B.2** | pre-punch = clear cart; confirm-gated |
+| Add note / special instruction | `add_note` | **B.2** | free-text capture ("note: bina cheeni") |
+
+**B.1** ships the clean build-and-punch loop using the `addToCart` / `updateQty` / `placeOrder`
+handlers that already live in the page. It never moves money by voice.
+
+**B.2** adds settle, print, offer/discount, cancel, and notes — all on Fast POS, which already
+includes the **spot map + `SettleSheet`** (`client/src/pages/owner/spotmap/SettleSheet.jsx`). That
+sheet already implements every B.2 money/offer action as handlers, so B.2 voice **drives the
+existing handlers** rather than adding endpoints:
+- offer → `selectOffer(offerId)` / `applyPromoCode()` (matches by offer name/code, mirrors menu resolution)
+- discount → `applyDiscount(preset)` / `applyCustomDiscount()` (₹ or %)
+- settle → `setPayMode('cash'|'upi'|'card'|'split')` + `handleSettle(print)` → `POST /tables/:id/bill-done` (session) or the parent `onConfirm` (cart)
+- print → `handlePrintBill()` (bill, no payment) or `handleSettle(true)` (settle + print)
+
+Cancel-item / cancel-order / notes act on the cart on the POS/spot order screen (`updateQty` /
+`setCart([])` / a line-instructions field). The money and destructive actions read back + confirm,
+and B.2 is piloted on Sip & Kush only.
 
 This spec covers both; the **implementation plan targets B.1 only**. B.2 gets its own plan.
 
@@ -173,7 +188,8 @@ Fix KDS in the same pass (low risk, high value) unless deferred.
   The `VoiceMiss` data tells us early; disambiguation UX (chips) keeps a wrong item off the bill.
 - **VAD false triggers on a noisy floor.** Always-on picks up ambient speech; the "Sling" wake
   filter is the guard, but every trigger costs an STT call until on-device wake word lands.
-- **Settle spans screens (B.2).** Voice on `OrdersPage`/`TablesPage` is a separate integration
-  from the POS page; B.2's plan handles that surface explicitly.
+- **Settle is the `SettleSheet` on the spot map (B.2), inside Fast POS.** Voice drives its existing
+  handlers (offer/discount/pay/settle/print); the integration is mode-aware (`session` vs `cart`),
+  which B.2's plan handles explicitly. No separate screen.
 - **Menu freshness.** The route builds the menu index per request from live data; large menus may
   warrant a short cache (mirror the brain 10-min pattern) if latency shows.
