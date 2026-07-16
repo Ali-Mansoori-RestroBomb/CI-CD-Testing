@@ -90,6 +90,57 @@ Server: POST /restaurants/:rid/pos/voice/utterance   NEW  (mirrors /kds/voice/ut
   (`GET /menu/order-items` shape — `_id`, `name`, `priceVariants[]`, `aliases`), cached per request.
 - Surface is `'floor'` (the grammar already defines floor intents); no new surface value needed.
 
+## 3a. Sling floor-bubble unification (voice is the bubble's ears)
+
+Voice is **not a second assistant** — it is the missing input channel of the existing Sling floor
+coach (`client/src/components/sling/SlingBubble.jsx` + `store/slingCoachStore.js`). The bubble
+already: (a) **speaks** via `speakLine(restaurantId, text)` → `POST /floor/voice/speak`; (b) generates
+proactive **upsell/combo/size-up suggestions** ("samose ke saath chai bhi bol de na"); (c) **drops
+items into the Fast POS cart** through registered `addHandler` / `sizeUpHandler` on `slingCoachStore`
+(`coach = { seedName, suggestions: [{ menuItemId, name, price }] }`); (d) reacts live to
+`order:new` / `order:ready` / `bill:requested`. B.1 gives that same hat **ears**.
+
+Consequences for this build (folded into the plan):
+- **One voice out.** TTS read-back/confirmations reuse `speakLine`, not a new endpoint. Sling has a
+  single voice for both proactive suggestions and command confirmations. (Drops the earlier
+  `/pos/voice/callout` idea.)
+- **One cart.** Voice `add_item` and the bubble's `addHandler` write to the same Fast POS cart, so
+  Sling has one consistent view of the order.
+- **One brain.** "Sling, …" wake-word utterances already route to `kind:'question'`; the POS
+  controller forwards these to the brain `ask` flow that powers the bubble's answers.
+
+### The upsell loop (the highest-value flow)
+
+Sling coaches the **staff**, never the customer:
+
+```
+Sling (spoken)  "samose ke saath chai bhi pooch lo"    ← bubble suggestion (exists) + speakLine
+Staff → customer "chai bhi lenge?"                     ← human upsell
+Customer         "haan"
+Staff (voice)    "haan"  /  "haan chai add kar do"      ← B.1 ears
+Sling            → accept the PENDING coach suggestion via addHandler → item in cart
+```
+
+"haan" with a pending `coach` suggestion **accepts that suggestion** (via `slingCoachStore.addHandler`)
+— the staff need not re-name the item. Naming a different item ("nahi, cold coffee") falls through to
+normal `add_item` resolution. Every accept/ignore is a `VoiceMiss`-style signal, so Sling learns which
+upsells land at THIS restaurant.
+
+## 3b. Multi-role, one app, permissions inherited
+
+Every floor role — manager, supervisor, captain, waiter, cashier — uses the **same app with their own
+login**, so voice mounts **once** on the shared Fast POS surface and inherits each login's context:
+
+- **Permissions ride the real action routes, not the mic.** Voice only *returns* an action; the client
+  then calls the existing gated route (`/orders/manual` to punch, `/…/settle` to settle), which enforces
+  role exactly as it does for taps. A login that cannot tap-settle cannot voice-settle — structurally,
+  not by a voice-side check. B.2 settle stays manager/cashier-only for this reason.
+- **Context = the login's current table.** Fast POS spot mode tracks `selectedTableId`; voice writes to
+  whatever cart/table that device is on (counter cart, or the captain's selected table). Device = login
+  = scope.
+- **Each person hears only their own Sling.** Per-device single-listener (`arbitration.js`, Phase A)
+  keeps five simultaneous users on five separate carts with no cross-talk.
+
 ## 4. Data flow (one add-item utterance)
 
 ```

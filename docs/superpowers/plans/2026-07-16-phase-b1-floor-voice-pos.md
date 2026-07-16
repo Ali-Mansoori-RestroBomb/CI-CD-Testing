@@ -4,7 +4,7 @@
 
 **Goal:** Add a hands-free voice loop to the Fast POS page that builds the cart and punches — add items, change quantity, read the total, punch (with spoken read-back + confirm) — reusing the Phase A pure engine, gated Pro+, logging misses from day one.
 
-**Architecture:** Browser mic → `@ricky0123/vad-web` VAD → WAV → `POST /pos/voice/utterance`. The server runs the pure engine (`routeUtterance(surface:'floor')` → `menuIndex.resolve` → `intentToAction`) in **translit** STT mode and returns a resolved **action descriptor** (not just an intent). A new client hook `useSlingPosVoice` forwards each action to `QsrPosPage`, which calls the page's existing `addToCart` / `updateQty` / `placeOrder` handlers. Misses/ambiguities are logged to a `VoiceMiss` collection (the learning-loop seed).
+**Architecture:** Browser mic → `@ricky0123/vad-web` VAD → WAV → `POST /pos/voice/utterance`. The server runs the pure engine (`routeUtterance(surface:'floor')` → `menuIndex.resolve` → `intentToAction`) in **translit** STT mode and returns a resolved **action descriptor** (not just an intent). A new client hook `useSlingPosVoice` forwards each action to `QsrPosPage`, which calls the page's existing `addToCart` / `updateQty` / `placeOrder` handlers. Misses/ambiguities are logged to a `VoiceMiss` collection (the learning-loop seed). Voice is the **ears of the existing Sling floor bubble**: TTS-out reuses the bubble's `speakLine`, the cart is shared, and a spoken **"haan"** accepts the bubble's pending upsell suggestion via `slingCoachStore.addHandler` (the "samose ke saath chai" loop). Same app + different login means same voice, powers inherited from the login's role.
 
 **Tech Stack:** Node/Express ESM (server, `node --test`), React/Vite (client, **vitest+jsdom** — run under nvm node 22 per repo toolchain note). Mongoose. `@ricky0123/vad-web` (already a client dep, used by KDS). Sarvam STT/TTS via the existing providers.
 
@@ -26,11 +26,11 @@
 
 **Server (new):**
 - `server/src/models/VoiceMiss.js` — the miss/correction log collection.
-- `server/src/controllers/posVoice.controller.js` — `makePosVoiceController({ stt, tts, loadMenu, loadVoiceSettings, logMiss })` factory (pure of I/O; deps injected).
+- `server/src/controllers/posVoice.controller.js` — `makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss })` factory (pure of I/O; deps injected).
 - `server/src/controllers/posVoice.instance.js` — wires Sarvam (translit) + real Mongo loaders + `VoiceMiss` logger; degrades to 503 without a key.
 
 **Server (modified):**
-- `server/src/routes/order.routes.js` — mount `POST /:rid/pos/voice/utterance`, `/callout`, `/correction`.
+- `server/src/routes/order.routes.js` — mount `POST /:rid/pos/voice/utterance`, `/correction` (TTS-out reuses the bubble's `/floor/voice/speak`).
 - `server/src/config/plans.js` + `client/src/config/plans.js` — add `posVoice`.
 - `server/src/controllers/kdsVoice.instance.js` — the one-line `codemix → translit` fix (Phase A lesson).
 
@@ -177,7 +177,7 @@ git commit -m "feat(voice): VoiceMiss model — miss/correction log"
 
 **Interfaces:**
 - Consumes: `routeUtterance` (`services/voice/voiceRouter.js`), `buildMenuIndex` (`services/voice/menuIndex.js`), `intentToAction` (`services/voice/intentToAction.js`).
-- Produces: `makePosVoiceController({ stt, tts, loadMenu, loadVoiceSettings, logMiss })` → `{ postUtterance, postCorrection, postCallout }`.
+- Produces: `makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss })` → `{ postUtterance, postCorrection }`. TTS-out reuses the bubble's `speakLine` (`/floor/voice/speak`), so there is no callout endpoint here.
   - `postUtterance` response JSON: `{ transcript, action }` where `action` is the `intentToAction` descriptor (e.g. `{ action:'add_line', itemId, qty }`, `{ action:'clarify', reason, candidates }`, `{ action:'punch' }`, `{ action:'speak_total' }`).
   - Calls `logMiss(rid, { transcript, itemPhrase, outcome, candidates })` when `action.action === 'clarify'`.
 
@@ -259,7 +259,7 @@ import { intentToAction } from '../services/voice/intentToAction.js';
  * action descriptor. The CLIENT applies the action via the existing cart/punch handlers.
  * Misses/ambiguities are logged for the per-restaurant learning loop.
  */
-export function makePosVoiceController({ stt, tts, loadMenu, loadVoiceSettings, logMiss }) {
+export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss }) {
   function assertTenant(req, res) {
     if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
       res.status(403).json({ error: 'Forbidden' });
@@ -299,7 +299,9 @@ export function makePosVoiceController({ stt, tts, loadMenu, loadVoiceSettings, 
         }).catch(() => {});
       }
 
-      res.json({ transcript, kind: route.kind, action });
+      // "Sling, <question>" already routes to kind:'question' — forward the text so the
+      // client hands it to the SAME brain ask flow that powers the floor bubble.
+      res.json({ transcript, kind: route.kind, action, question: route.kind === 'question' ? route.question : undefined });
     } catch (err) { next(err); }
   }
 
@@ -312,17 +314,7 @@ export function makePosVoiceController({ stt, tts, loadMenu, loadVoiceSettings, 
     } catch (err) { next(err); }
   }
 
-  async function postCallout(req, res, next) {
-    try {
-      if (!assertTenant(req, res)) return;
-      const { text } = req.body || {};
-      if (!text) return res.status(400).json({ error: 'text required' });
-      const { audio } = await tts.synthesize(text);
-      res.json({ text, audioBase64: Buffer.from(audio).toString('base64') });
-    } catch (err) { next(err); }
-  }
-
-  return { postUtterance, postCorrection, postCallout };
+  return { postUtterance, postCorrection };
 }
 ```
 
@@ -348,8 +340,10 @@ git commit -m "feat(voice): makePosVoiceController — STT to resolved cart acti
 - Test: `server/src/controllers/__tests__/posVoice.instance.test.js`
 
 **Interfaces:**
-- Consumes: `makePosVoiceController` (Task 3), `createSarvamProvider`, `createSarvamTtsProvider`, `MenuItem`, `Restaurant`, `VoiceMiss` (Task 2).
-- Produces: default-export controller with `{ postUtterance, postCorrection, postCallout }`; routes gated `requireOrdersTableMap` + `requireActivePlan` + `requirePlanFeature('posVoice')`.
+- Consumes: `makePosVoiceController` (Task 3), `createSarvamProvider`, `MenuItem`, `Restaurant`, `VoiceMiss` (Task 2). (No TTS provider — TTS-out reuses the bubble's `speakLine`.)
+- Produces: default-export controller with `{ postUtterance, postCorrection }`; routes gated `requireOrdersTableMap` + `requireActivePlan` + `requirePlanFeature('posVoice')`.
+
+**Multi-role note:** the utterance route only needs "can reach Fast POS" + the plan feature. It is NOT the security boundary for money/kitchen — voice returns an *action* the client executes via the existing `/orders/manual` (punch) and settle routes, which enforce role. So a waiter login cannot voice-punch/settle beyond what its role allows, structurally. Same app, different login → same voice, different powers.
 
 - [ ] **Step 1: Write the failing test** (instance degrades to 503 without a key — assert the shape)
 
@@ -363,7 +357,6 @@ test('posVoice instance exposes the controller surface', async () => {
   const ctrl = mod.default;
   assert.equal(typeof ctrl.postUtterance, 'function');
   assert.equal(typeof ctrl.postCorrection, 'function');
-  assert.equal(typeof ctrl.postCallout, 'function');
 });
 ```
 
@@ -379,7 +372,6 @@ import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import VoiceMiss from '../models/VoiceMiss.js';
 import { createSarvamProvider } from '../services/voice/providers/sarvam.js';
-import { createSarvamTtsProvider } from '../services/voice/providers/sarvamTts.js';
 import { makePosVoiceController } from './posVoice.controller.js';
 
 const loadMenu = (rid) =>
@@ -395,12 +387,11 @@ let controller;
 try {
   // translit (NOT codemix) — Phase A: codemix returns native script the grammar can't match.
   const stt = createSarvamProvider({ model: process.env.SARVAM_STT_MODEL || 'saaras:v3', mode: 'translit' });
-  const tts = createSarvamTtsProvider();
-  controller = makePosVoiceController({ stt, tts, loadMenu, loadVoiceSettings, logMiss });
+  controller = makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss });
 } catch (err) {
   console.warn('[pos-voice] disabled:', err.message);
   const unavailable = (req, res) => res.status(503).json({ error: 'Voice not configured (SARVAM_API_KEY missing)' });
-  controller = { postUtterance: unavailable, postCorrection: unavailable, postCallout: unavailable };
+  controller = { postUtterance: unavailable, postCorrection: unavailable };
 }
 export default controller;
 ```
@@ -429,16 +420,9 @@ router.post(
   express.json({ limit: '64kb' }),
   posVoice.postCorrection
 );
-router.post(
-  '/:restaurantId/pos/voice/callout',
-  requireOrdersTableMap,
-  requireActivePlan,
-  requirePlanFeature('posVoice'),
-  express.json({ limit: '64kb' }),
-  posVoice.postCallout
-);
 ```
-(If `requirePlanFeature` is not yet imported in `order.routes.js`, add it from `../middleware/planFeatures.js`.)
+(TTS-out is NOT a POS route — it reuses the bubble's existing `POST /floor/voice/speak` via
+`speakLine`. If `requirePlanFeature` is not yet imported in `order.routes.js`, add it from `../middleware/planFeatures.js`.)
 
 - [ ] **Step 5: Run the instance test + boot check**
 
@@ -587,7 +571,7 @@ git commit -m "feat(voice): POS voice client logic — confirm words + add resol
 
 **Interfaces:**
 - Consumes: `pcmToWav` (`../../kitchen/voice/pcmToWav.js`), `posVoiceLogic` is used by the PAGE not the hook.
-- Produces: `useSlingPosVoice({ restaurantId, enabled, onAction, createVad?, postUtterance?, playAudio?, autoStart? })` → `{ voiceOn, muted, lastHeard, toggleMute, start }`. Calls `onAction({ action, transcript })` per utterance; plays TTS audio when the server returns `audioBase64`.
+- Produces: `useSlingPosVoice({ restaurantId, enabled, onAction, createVad?, postUtterance?, autoStart? })` → `{ voiceOn, muted, lastHeard, toggleMute, start }`. Calls `onAction({ action, transcript, kind, question })` per utterance. TTS-out is the PAGE's job (via `speakLine`), not the hook.
 
 - [ ] **Step 1: Write the failing test** (injected deps; no real mic/network)
 
@@ -687,8 +671,7 @@ export default function useSlingPosVoice({
       const wav = pcmToWav(float32, 16000);
       const res = await postUtterance(restaurantId, wav);
       if (res?.transcript) setLastHeard(res.transcript);
-      if (res?.action) onAction({ action: res.action, transcript: res.transcript });
-      if (res?.audioBase64) playAudio(res.audioBase64);
+      if (res) onAction({ action: res.action, transcript: res.transcript, kind: res.kind, question: res.question });
     } catch (_) { /* drop this utterance, keep listening */ }
   }, [restaurantId, postUtterance, onAction, playAudio]);
 
@@ -736,6 +719,8 @@ git commit -m "feat(voice): useSlingPosVoice hook + earcon"
 import useSlingPosVoice from './voice/useSlingPosVoice.js';
 import { resolveAddAction, isAffirmative, isNegative } from './voice/posVoiceLogic.js';
 import { playEarcon } from './voice/earcon.js';
+import { useSlingCoachStore } from '../../store/slingCoachStore.js';
+import { speakLine } from '../../api/brain.js';
 ```
 
 - [ ] **Step 2: Add voice state + the action dispatcher** (inside the component, after `updateQty`)
@@ -745,8 +730,9 @@ const voiceEnabled = hasPlanFeature(restaurant, 'posVoice');
 const awaitingPunchRef = useRef(false);
 
 const speak = useCallback((text) => {
-  axios.post(`/restaurants/${restaurantId}/pos/voice/callout`, { text })
-    .then(({ data }) => { if (data?.audioBase64) new Audio(`data:audio/wav;base64,${data.audioBase64}`).play().catch(() => {}); })
+  // One Sling voice — reuse the floor bubble's speak path (POST /floor/voice/speak).
+  speakLine(restaurantId, text)
+    .then((data) => { if (data?.audioBase64) new Audio(`data:audio/wav;base64,${data.audioBase64}`).play().catch(() => {}); })
     .catch(() => {});
 }, [restaurantId]);
 
@@ -760,6 +746,17 @@ const handleVoiceAction = useCallback(({ action, transcript }) => {
     if (isAffirmative(transcript)) { awaitingPunchRef.current = false; placeOrder(); return; }
     if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
     return; // ignore ambiguous speech while armed
+  }
+  // The upsell loop: Sling suggested "chai bhi", the staff asked the customer, the customer
+  // said haan. A "haan" with a PENDING bubble suggestion accepts THAT suggestion — no need to
+  // re-name the item. (Naming a different item falls through to normal add_item below.)
+  const coach = useSlingCoachStore.getState().coach;
+  const addSuggestion = useSlingCoachStore.getState().addHandler;
+  if (coach?.suggestions?.length && addSuggestion && isAffirmative(transcript)) {
+    addSuggestion(coach.suggestions[0]);
+    playEarcon();
+    logCorrection(transcript, '', coach.suggestions[0].menuItemId);
+    return;
   }
   if (!action) return;
   switch (action.action) {
@@ -847,4 +844,5 @@ Not a code task. On Sip & Kush (the only non-live store), with `SARVAM_API_KEY` 
 
 - **Spec coverage:** add/qty/total/punch (§2 B.1) → Tasks 6–8; Pro+ gating (§6) → Task 1; miss-logging seam (§7) → Tasks 2–4, 8; translit + KDS fix (§11) → Tasks 4–5. Covered.
 - **Type consistency:** the server action descriptor (`{ action, itemId, qty, candidates, reason }`) is produced by `intentToAction` (unchanged from Phase A) and consumed by `resolveAddAction` (Task 6) with matching field names. The hook forwards `{ action, transcript }`; the page reads both.
-- **Out of B.1 (correctly deferred to B.2):** settle/print/offer/cancel/notes, on-device wake word, alias promotion, LLM fallback.
+- **Out of B.1 (correctly deferred):** settle/print/offer/cancel/notes (B.2); on-device wake word, alias promotion, LLM fallback (later).
+- **Voice Q&A ("Sling, aaj kitni sale?") is a fast-follow, not B.1.** The controller already returns `kind:'question'` + `question` (the seam), and the hook forwards it — but wiring the reply into the floor bubble's brain-ask/SSE flow is its own slice. B.1's client ignores `kind:'question'` for now (no half-built ask path). The upsell **accept-suggestion** loop IS in B.1 (Task 8).
