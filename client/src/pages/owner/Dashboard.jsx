@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import axios from '../../api/axiosInstance.js';
 import { useSocket } from '../../hooks/useSocket.js';
@@ -128,6 +128,11 @@ export default function Dashboard() {
   const canAnalytics = restaurant && hasPlanFeature(restaurant, 'analytics');
   const canDigest = restaurant && hasPlanFeature(restaurant, 'digest');
   const canRepeatCustomer = restaurant && hasPlanFeature(restaurant, 'repeatCustomer');
+
+  // Marketing-tier owners get the Marketing Kit home instead of the POS dashboard.
+  if (restaurant?.plan?.tier === 'marketing') {
+    return <Navigate to="/marketing-kit" replace />;
+  }
 
   return (
     <div className="mx-auto max-w-4xl">

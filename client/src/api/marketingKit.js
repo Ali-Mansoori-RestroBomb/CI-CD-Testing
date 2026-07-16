@@ -1,0 +1,37 @@
+import axios from './axiosInstance.js';
+
+export function getMarketingStats(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/stats`).then((r) => r.data);
+}
+
+export function getMarketingReviews(restaurantId, page = 1) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/reviews`, { params: { page } }).then((r) => r.data);
+}
+
+export function draftReviewReply(restaurantId, payload) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/reviews/reply-draft`, payload).then((r) => r.data);
+}
+
+export function lookupVoucher(restaurantId, code) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/vouchers/${encodeURIComponent(code)}`).then((r) => r.data);
+}
+
+export function redeemVoucher(restaurantId, code) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/vouchers/${encodeURIComponent(code)}/redeem`).then((r) => r.data);
+}
+
+export function patchMarketingSettings(restaurantId, payload) {
+  return axios.patch(`/restaurants/${restaurantId}/marketing/settings`, payload).then((r) => r.data);
+}
+
+export function saveTodaySpecial(restaurantId, text) {
+  return axios.put(`/restaurants/${restaurantId}/marketing/special`, { text }).then((r) => r.data);
+}
+
+export function refreshGoogleData(restaurantId) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/google/refresh`).then((r) => r.data);
+}
+
+export function requestUpgrade(restaurantId, payload) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/upgrade-request`, payload).then((r) => r.data);
+}

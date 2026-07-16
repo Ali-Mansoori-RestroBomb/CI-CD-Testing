@@ -25,6 +25,20 @@ import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
 import { getLabels } from '../utils/labels.js';
 
 
+/** Marketing-tier owners see ONLY the Marketing Kit surface (spec: tier-slimmed panel, upsell inside). */
+const MARKETING_NAV_GROUPS = [
+  { section: 'Marketing', links: [
+    { to: '/marketing-kit', label: 'Home', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/reviews', label: 'Reviews', roles: ['owner', 'manager'] },
+    { to: '/customers', label: 'Customers', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/redeem', label: 'Redeem', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
+  ]},
+  { section: 'Setup', links: [
+    { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/settings', label: 'Settings', roles: ['owner', 'manager'] },
+  ]},
+];
+
 const NAV_GROUPS = [
   { section: 'Live', links: [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
@@ -80,6 +94,12 @@ const NAV_GROUPS = [
 ];
 
 export function buildSidebarGroups(restaurant, role) {
+  if (restaurant?.plan?.tier === 'marketing') {
+    return MARKETING_NAV_GROUPS.map((group) => ({
+      section: group.section,
+      links: group.links.filter((l) => l.roles.includes(role)),
+    })).filter((g) => g.links.length > 0);
+  }
   const isCafe = restaurant?.segment === 'cafe';
   const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
   const isQsr = restaurant?.segment === 'qsr';
