@@ -4,7 +4,7 @@
  * tries the deterministic command grammar first.
  *
  * Returns one of:
- *   { kind: 'command', intent }     -> dispatch via voiceSession.intentToAction
+ *   { kind: 'command', intent }     -> dispatch via intentToAction
  *   { kind: 'question', question }  -> forward to the brain `ask` endpoint (existing
  *                                      "Ask your restaurant" flow) via brainClient
  *   { kind: 'wake' }                -> heard the wake word alone; await the rest

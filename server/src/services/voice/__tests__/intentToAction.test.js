@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { intentToAction } from '../voiceSession.js';
+import { intentToAction } from '../intentToAction.js';
 
 describe('intentToAction', () => {
   it('done marks the current order ready', () => {

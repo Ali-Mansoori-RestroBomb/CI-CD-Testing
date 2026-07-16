@@ -24,7 +24,7 @@ spike from the spec (`docs/superpowers/specs/2026-06-28-sling-smart-kds-design.m
   (e.g. `"Next — 1 Americano aur 2 Cappuccino banao, table 4"`).  *(F3)*
 - **`commandGrammar.js`** — `matchCommand(transcript)` → `done|next|repeat|hold|skip`
   from noisy Hinglish (`ho gaya`, `ban gaya`, `agla`, `ruko`, `chhod do`, …).  *(F4)*
-- **`voiceSession.js`** — `intentToAction(intent, ctx)` → pure board-action descriptor.  *(F4)*
+- **`intentToAction.js`** — `intentToAction(intent, ctx)` → pure board-action descriptor.  *(F4)*
 - **`voiceRouter.js`** — `routeUtterance(transcript)` → command vs wake-word
   (`"Sling, …"`) Ask-Sling question.  *(F5)*
 
