@@ -63,7 +63,22 @@ const FinderRestaurantSchema = new Schema(
 
     sources: {
       osm: { id: String, fetchedAt: Date },
-      google: { placeId: String, fetchedAt: Date, rating: Number, reviewCount: Number },
+      google: {
+        placeId: String,
+        fetchedAt: Date,
+        rating: Number,
+        reviewCount: Number,
+        name: String,
+        /** 5 most recent Google reviews (Places API refresh, Marketing Kit) — style anchors + owner Reviews page. */
+        recentReviews: [
+          {
+            author: String,
+            rating: Number,
+            text: String,
+            publishedAt: Date,
+          },
+        ],
+      },
       zomato: {
         url: String,
         fetchedAt: Date,
