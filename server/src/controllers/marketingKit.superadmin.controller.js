@@ -1,11 +1,9 @@
-import QRCode from 'qrcode';
-import PDFDocument from 'pdfkit';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import { hashPassword, generateSecurePassword } from '../services/auth.service.js';
 import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/email.service.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
-import { getPwaBaseUrl } from '../services/qr.service.js';
+import { generateMarketingQrPdf, marketingLinks } from '../services/marketingQr.service.js';
 
 /**
  * Superadmin "Create Marketing Kit" wizard endpoints
@@ -70,14 +68,15 @@ export async function createMarketingKit(req, res, next) {
 
     const out = restaurant.toObject();
     delete out.owner.passwordHash;
+    const links = marketingLinks(restaurant);
     const payload = {
       restaurant: out,
       emailSent,
       message: emailSent
         ? 'Marketing Kit created — credentials emailed to the owner.'
         : 'Marketing Kit created — share the temporary password with the owner.',
-      reviewUrl: `${getPwaBaseUrl(slug)}/rev/${restaurant._id}`,
-      menuUrl: `${getPwaBaseUrl(slug)}/menu/${restaurant._id}`,
+      reviewUrl: links.reviewUrl,
+      menuUrl: links.menuUrl,
     };
     if (!emailSent) payload.temporaryPassword = plainPassword;
     return res.status(201).json(payload);
@@ -110,51 +109,11 @@ export async function getMarketingKitReadiness(req, res, next) {
   }
 }
 
-async function qrPage(doc, { title, tagline, url, first }) {
-  if (!first) doc.addPage();
-  const qrSize = 300;
-  const buf = await QRCode.toBuffer(url, { width: qrSize, margin: 1, type: 'png' });
-  doc.moveDown(2);
-  doc.fontSize(26).text(title, { align: 'center' });
-  doc.moveDown(1.5);
-  const imgX = (doc.page.width - doc.page.margins.left - doc.page.margins.right) / 2 - qrSize / 2 + doc.page.margins.left;
-  doc.image(buf, imgX, doc.y, { width: qrSize, height: qrSize });
-  doc.moveDown(16);
-  doc.fontSize(16).text(tagline, { align: 'center' });
-  doc.moveDown(0.5);
-  doc.fontSize(9).fillColor('#888888').text(url, { align: 'center' });
-  doc.fillColor('#000000');
-}
-
 export async function getMarketingKitQrPdf(req, res, next) {
   try {
     const restaurant = await Restaurant.findById(req.params.restaurantId).select('name slug').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
-
-    const base = getPwaBaseUrl(restaurant.slug).replace(/\/$/, '');
-    const doc = new PDFDocument({ size: 'A4', margin: 40 });
-    const chunks = [];
-    doc.on('data', (chunk) => chunks.push(chunk));
-    const bufferPromise = new Promise((resolve, reject) => {
-      doc.on('end', () => resolve(Buffer.concat(chunks)));
-      doc.on('error', reject);
-    });
-
-    await qrPage(doc, {
-      title: restaurant.name,
-      tagline: 'Loved it? Scan, rate us & get a treat',
-      url: `${base}/rev/${restaurant._id}`,
-      first: true,
-    });
-    await qrPage(doc, {
-      title: restaurant.name,
-      tagline: 'Scan for the menu',
-      url: `${base}/menu/${restaurant._id}`,
-      first: false,
-    });
-    doc.end();
-
-    const buffer = await bufferPromise;
+    const buffer = await generateMarketingQrPdf(restaurant);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename=marketing-kit-qrs-${restaurant.slug || restaurant._id}.pdf`);
     return res.send(buffer);

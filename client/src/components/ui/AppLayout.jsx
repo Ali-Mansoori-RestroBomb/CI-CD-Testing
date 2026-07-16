@@ -40,6 +40,9 @@ import {
   IconCustomers,
   IconAggregator,
   IconConnect,
+  IconHome,
+  IconGift,
+  IconQr,
 } from '../icons/index.jsx';
 
 export const ICON_MAP = {
@@ -81,6 +84,11 @@ export const ICON_MAP = {
   '/reports': IconReports,
   '/expenses': IconExpenses,
   '/customers': IconCustomers,
+  '/marketing-kit': IconHome,
+  '/marketing-kit/reviews': IconReviews,
+  '/marketing-kit/redeem': IconGift,
+  '/marketing-kit/settings': IconSetup,
+  '/superadmin/marketing-kits/new': IconQr,
   '/aggregator': IconAggregator,
   '/connect/import': IconConnect,
   // Superadmin

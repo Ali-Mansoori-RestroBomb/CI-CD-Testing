@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
-import PageHeader from '../../../components/ui/PageHeader.jsx';
-import Card from '../../../components/ui/Card.jsx';
-import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import { getMarketingStats, saveTodaySpecial, requestUpgrade } from '../../../api/marketingKit.js';
 
+/* Inline icons (match app icon language: 24px viewBox, stroke 2) */
 function StarIcon({ className }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor">
@@ -14,12 +13,95 @@ function StarIcon({ className }) {
     </svg>
   );
 }
+function QrIcon({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <rect x="4" y="4" width="6" height="6" rx="1" />
+      <rect x="14" y="4" width="6" height="6" rx="1" />
+      <rect x="4" y="14" width="6" height="6" rx="1" />
+      <path strokeLinecap="round" d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17.5 20H20v-2.5" />
+    </svg>
+  );
+}
+function DownloadIcon({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+    </svg>
+  );
+}
+function CopyIcon({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path strokeLinecap="round" d="M5 15V6a2 2 0 012-2h9" />
+    </svg>
+  );
+}
+function CheckIcon({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4 10-10" />
+    </svg>
+  );
+}
 function LockIcon({ className }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <rect x="5" y="11" width="14" height="9" rx="2" />
-      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+      <path d="M8 11V7a4 4 0 018 0v4" />
     </svg>
+  );
+}
+function ScanIcon({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2M4 12h16" />
+    </svg>
+  );
+}
+function PenIcon({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 4.5l3 3L8 19l-4 1 1-4L16.5 4.5z" />
+    </svg>
+  );
+}
+function PeopleIcon({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <circle cx="9" cy="8" r="3.25" />
+      <path strokeLinecap="round" d="M3.5 19c.7-3 3-4.5 5.5-4.5s4.8 1.5 5.5 4.5M15.5 5.4a3.25 3.25 0 010 5.2M17.5 14.8c1.6.7 2.7 2 3 4.2" />
+    </svg>
+  );
+}
+function GiftIcon({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M4 11h16v9a1 1 0 01-1 1H5a1 1 0 01-1-1v-9zM3 7h18v4H3V7zM12 7v14M12 7c-1.5 0-4-.5-4-2.5S10.5 2 12 4c1.5-2 4-1.5 4 .5S13.5 7 12 7z" />
+    </svg>
+  );
+}
+
+const PRESS = 'transition duration-150 active:scale-[0.98] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2';
+
+function StatTile({ icon, label, value, sub, tone = 'gray' }) {
+  const tones = {
+    amber: 'bg-amber-50 text-amber-600',
+    green: 'bg-green-50 text-green-600',
+    blue: 'bg-sky-50 text-sky-600',
+    pink: 'bg-pink-50 text-pink-500',
+    gray: 'bg-gray-100 text-gray-500',
+  };
+  return (
+    <div className="flex items-center gap-3 rounded-2xl border border-gray-100 bg-white p-4 shadow-card transition duration-200 hover:shadow-card-hover">
+      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tones[tone]}`}>{icon}</span>
+      <div className="min-w-0">
+        <p className="text-xl font-bold leading-tight text-gray-900">{value}</p>
+        <p className="truncate text-xs text-gray-500">{label}</p>
+        {sub ? <p className="truncate text-[11px] text-gray-400">{sub}</p> : null}
+      </div>
+    </div>
   );
 }
 
@@ -31,16 +113,6 @@ const UPSELL_ITEMS = [
   { key: 'ai', title: 'AI insights', line: 'Your restaurant answers questions: what sells, when, to whom.' },
 ];
 
-function Stat({ label, value, sub }) {
-  return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-card">
-      <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</p>
-      <p className="mt-1 text-2xl font-bold text-gray-900">{value}</p>
-      {sub ? <p className="text-xs text-gray-400">{sub}</p> : null}
-    </div>
-  );
-}
-
 export default function MarketingHomePage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
@@ -49,7 +121,10 @@ export default function MarketingHomePage() {
   const [message, setMessage] = useState({ type: '', text: '' });
   const [special, setSpecial] = useState('');
   const [savingSpecial, setSavingSpecial] = useState(false);
-  const [upgradeState, setUpgradeState] = useState('idle'); // idle | sending | sent
+  const [specialSaved, setSpecialSaved] = useState(false);
+  const [upgradeState, setUpgradeState] = useState('idle');
+  const [copied, setCopied] = useState('');
+  const [downloading, setDownloading] = useState(false);
 
   const fetchStats = useCallback(() => {
     if (!restaurantId) return;
@@ -67,7 +142,8 @@ export default function MarketingHomePage() {
     setSavingSpecial(true);
     try {
       await saveTodaySpecial(restaurantId, special.trim());
-      setMessage({ type: 'success', text: special.trim() ? "Today's special is live on your menu page." : 'Special cleared.' });
+      setSpecialSaved(true);
+      setTimeout(() => setSpecialSaved(false), 2500);
     } catch {
       setMessage({ type: 'error', text: 'Could not save the special.' });
     } finally {
@@ -75,10 +151,36 @@ export default function MarketingHomePage() {
     }
   }
 
-  async function handleUpgrade(interest) {
+  async function handleCopy(which, url) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(which);
+      setTimeout(() => setCopied(''), 2000);
+    } catch {
+      setMessage({ type: 'error', text: 'Could not copy — long-press the link to copy it.' });
+    }
+  }
+
+  function handleDownloadQrs() {
+    setDownloading(true);
+    axios
+      .get(`/restaurants/${restaurantId}/marketing/qr-pdf`, { responseType: 'blob' })
+      .then(({ data }) => {
+        const url = URL.createObjectURL(data);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'my-qr-codes.pdf';
+        a.click();
+        URL.revokeObjectURL(url);
+      })
+      .catch(() => setMessage({ type: 'error', text: 'Could not download the QR PDF.' }))
+      .finally(() => setDownloading(false));
+  }
+
+  async function handleUpgrade() {
     setUpgradeState('sending');
     try {
-      await requestUpgrade(restaurantId, { interest });
+      await requestUpgrade(restaurantId, {});
       setUpgradeState('sent');
     } catch {
       setUpgradeState('idle');
@@ -86,74 +188,134 @@ export default function MarketingHomePage() {
     }
   }
 
+  const firstName = (user?.name || '').split(' ')[0];
+
   return (
-    <div className="mx-auto max-w-5xl">
-      <PageHeader
-        title="Marketing Kit"
-        description="Your reviews, followers and customers — growing every day."
-      />
+    <div className="mx-auto max-w-5xl pb-10">
+      <header className="mb-6">
+        <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">
+          {firstName ? `Namaste, ${firstName}` : 'Your Marketing Kit'}
+        </h1>
+        <p className="mt-1 text-sm text-gray-500">Reviews, followers and customers — growing every day.</p>
+      </header>
+
       {message.text ? (
         <Alert variant={message.type === 'error' ? 'error' : 'success'} className="mb-4">{message.text}</Alert>
       ) : null}
 
+      {/* Stats */}
       {stats ? (
-        <>
-          <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <Stat label="Scans today" value={stats.today.scans} sub={`${stats.week.scans} this week`} />
-            <Stat label="Reviews today" value={stats.today.reviews} sub={`${stats.week.reviews} this week`} />
-            <Stat label="Posted to Google" value={stats.today.googleClicks} sub={`${stats.week.googleClicks} this week`} />
-            <Stat label="Customers" value={stats.totals.customers} sub={`${stats.totals.optIns} on WhatsApp`} />
-            <Stat label="Follows claimed" value={stats.totals.followsClaimed} />
-            <Stat label="Vouchers used" value={stats.totals.vouchersRedeemed} sub={`${stats.totals.vouchersIssued} issued`} />
-          </div>
-
-          {stats.google ? (
-            <Card className="mb-6">
-              <div className="flex items-center gap-3">
-                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-amber-500">
-                  <StarIcon className="h-5 w-5" />
-                </span>
-                <div>
-                  <p className="text-xl font-bold text-gray-900">
-                    {stats.google.rating ?? '—'}
-                    <span className="ml-1 text-sm font-normal text-gray-500">
-                      Google rating · {stats.google.reviewCount ?? '—'} reviews
-                    </span>
-                  </p>
-                  <p className="text-xs text-gray-400">
-                    Updated {stats.google.fetchedAt ? new Date(stats.google.fetchedAt).toLocaleString('en-IN') : 'never'} ·{' '}
-                    <Link to="/marketing-kit/reviews" className="text-primary-600 underline">see reviews</Link>
-                  </p>
-                </div>
-              </div>
-            </Card>
-          ) : null}
-        </>
+        <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
+          <StatTile tone="blue" icon={<ScanIcon className="h-5 w-5" />} label="Scans today" value={stats.today.scans} sub={`${stats.week.scans} this week`} />
+          <StatTile tone="amber" icon={<PenIcon className="h-5 w-5" />} label="Reviews today" value={stats.today.reviews} sub={`${stats.week.reviews} this week`} />
+          <StatTile tone="green" icon={<StarIcon className="h-5 w-5" />} label="Posted to Google" value={stats.today.googleClicks} sub={`${stats.week.googleClicks} this week`} />
+          <StatTile tone="blue" icon={<PeopleIcon className="h-5 w-5" />} label="Customers" value={stats.totals.customers} sub={`${stats.totals.optIns} on WhatsApp`} />
+          <StatTile tone="pink" icon={<GiftIcon className="h-5 w-5" />} label="Follows claimed" value={stats.totals.followsClaimed} />
+          <StatTile tone="green" icon={<CheckIcon className="h-5 w-5" />} label="Rewards used" value={stats.totals.vouchersRedeemed} sub={`${stats.totals.vouchersIssued} given`} />
+        </div>
       ) : (
-        <p className="mb-6 text-sm text-gray-400">Loading stats…</p>
+        <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
+          {[...Array(6)].map((_, i) => (
+            <div key={i} className="h-[74px] animate-pulse rounded-2xl bg-gray-100" />
+          ))}
+        </div>
       )}
 
-      <Card title="Today's special" className="mb-6">
-        <p className="mb-3 text-sm text-gray-500">Shows on top of your QR menu page. Change it every day.</p>
+      {/* Your QR codes */}
+      <section className="mb-6 overflow-hidden rounded-2xl border border-primary-100 bg-gradient-to-br from-primary-50 to-amber-50 p-5 shadow-card">
+        <div className="mb-4 flex items-center gap-3">
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-primary-600 shadow-sm">
+            <QrIcon className="h-6 w-6" />
+          </span>
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900">Your QR codes</h2>
+            <p className="text-xs text-gray-500">Print them, or share the links anywhere — WhatsApp, Instagram bio, anywhere.</p>
+          </div>
+        </div>
+
+        <div className="mb-4 grid gap-2 sm:grid-cols-2">
+          {[
+            { key: 'review', label: 'Rate-us QR (table stand)', url: stats?.links?.reviewUrl },
+            { key: 'menu', label: 'Menu QR (table tent)', url: stats?.links?.menuUrl },
+          ].map((l) => (
+            <div key={l.key} className="flex items-center gap-2 rounded-xl bg-white/80 p-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-gray-800">{l.label}</p>
+                <p className="truncate text-[11px] text-gray-400">{l.url || '…'}</p>
+              </div>
+              <button
+                onClick={() => l.url && handleCopy(l.key, l.url)}
+                aria-label={`Copy ${l.label} link`}
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${copied === l.key ? 'border-green-200 bg-green-50 text-green-600' : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'} ${PRESS}`}
+              >
+                {copied === l.key ? <CheckIcon className="h-5 w-5" /> : <CopyIcon className="h-5 w-5" />}
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <button
+          onClick={handleDownloadQrs}
+          disabled={downloading}
+          className={`flex w-full items-center justify-center gap-2 rounded-xl bg-primary-600 px-5 py-3 text-sm font-semibold text-white hover:bg-primary-700 disabled:opacity-60 sm:w-auto ${PRESS}`}
+        >
+          <DownloadIcon className="h-4 w-4" />
+          {downloading ? 'Preparing PDF…' : 'Download print-ready QRs (PDF)'}
+        </button>
+      </section>
+
+      {/* Google rating */}
+      {stats?.google ? (
+        <section className="mb-6 rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-500">
+              <StarIcon className="h-6 w-6" />
+            </span>
+            <div className="flex-1">
+              <p className="text-xl font-bold text-gray-900">
+                {stats.google.rating ?? '—'}
+                <span className="ml-1.5 text-sm font-normal text-gray-500">on Google · {stats.google.reviewCount ?? '—'} reviews</span>
+              </p>
+              <p className="text-xs text-gray-400">
+                Updated {stats.google.fetchedAt ? new Date(stats.google.fetchedAt).toLocaleDateString('en-IN') : 'never'}
+              </p>
+            </div>
+            <Link to="/marketing-kit/reviews" className={`rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 ${PRESS}`}>
+              See reviews
+            </Link>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Today's special */}
+      <section className="mb-6 rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
+        <h2 className="text-lg font-semibold text-gray-900">Today's special</h2>
+        <p className="mb-3 text-sm text-gray-500">Shows on top of your QR menu. Change it every morning — it keeps the menu alive.</p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
             value={special}
             onChange={(e) => setSpecial(e.target.value)}
             maxLength={200}
             placeholder="e.g. Adrak chai + bun maska @ 99"
-            className="flex-1 rounded-lg border border-gray-300 px-4 py-2 text-sm"
+            className="min-h-[44px] flex-1 rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
           />
-          <Button onClick={handleSaveSpecial} loading={savingSpecial}>Save</Button>
+          <button
+            onClick={handleSaveSpecial}
+            disabled={savingSpecial}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-60 ${specialSaved ? 'bg-green-600' : 'bg-gray-900 hover:bg-gray-800'} ${PRESS}`}
+          >
+            {specialSaved ? (<><CheckIcon className="h-4 w-4" /> Live on menu</>) : savingSpecial ? 'Saving…' : 'Save'}
+          </button>
         </div>
-      </Card>
+      </section>
 
-      <Card title="More from RestroBomb">
-        <p className="mb-4 text-sm text-gray-500">
-          Everything below runs on the same account — your menu and customers carry over instantly.
-        </p>
+      {/* Upsell */}
+      <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
+        <h2 className="text-lg font-semibold text-gray-900">More from RestroBomb</h2>
+        <p className="mb-4 text-sm text-gray-500">Everything below runs on this same account — your menu and customers carry over instantly.</p>
         <ul className="mb-4 grid gap-3 sm:grid-cols-2">
           {UPSELL_ITEMS.map((item) => (
-            <li key={item.key} className="flex items-start gap-3 rounded-lg border border-gray-100 bg-gray-50 p-3">
+            <li key={item.key} className="flex items-start gap-3 rounded-xl border border-gray-100 bg-gray-50 p-3 transition duration-200 hover:bg-gray-100">
               <span className="mt-0.5 text-gray-400"><LockIcon className="h-4 w-4" /></span>
               <div>
                 <p className="text-sm font-semibold text-gray-900">{item.title}</p>
@@ -165,11 +327,15 @@ export default function MarketingHomePage() {
         {upgradeState === 'sent' ? (
           <Alert variant="success">Got it — our team will call you shortly.</Alert>
         ) : (
-          <Button onClick={() => handleUpgrade('')} loading={upgradeState === 'sending'}>
-            Request upgrade
-          </Button>
+          <button
+            onClick={handleUpgrade}
+            disabled={upgradeState === 'sending'}
+            className={`min-h-[44px] rounded-xl bg-primary-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-primary-700 disabled:opacity-60 ${PRESS}`}
+          >
+            {upgradeState === 'sending' ? 'Sending…' : 'Request upgrade'}
+          </button>
         )}
-      </Card>
+      </section>
     </div>
   );
 }

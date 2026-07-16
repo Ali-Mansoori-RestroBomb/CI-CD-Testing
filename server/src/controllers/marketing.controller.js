@@ -10,6 +10,7 @@ import { normalizeShortCode } from '../utils/shortCode.js';
 import { generateReplyDrafts } from '../services/marketingReview.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import { refreshGoogleData, getGoogleSnapshot } from '../services/places.service.js';
+import { generateMarketingQrPdf, marketingLinks } from '../services/marketingQr.service.js';
 
 /** IST calendar-day key + its UTC start instant. */
 function ymdIST(date = new Date()) {
@@ -27,7 +28,7 @@ export function _setReplyGenForTests(fn) {
 
 async function loadRestaurant(req, res) {
   const restaurant = await Restaurant.findById(req.params.restaurantId)
-    .select('name plan settings.marketing owner.phone owner.email owner.name city')
+    .select('name slug plan settings.marketing owner.phone owner.email owner.name city')
     .lean();
   if (!restaurant) {
     res.status(404).json({ error: 'Restaurant not found' });
@@ -69,6 +70,7 @@ export async function getStats(req, res, next) {
       totals: { customers, optIns, vouchersIssued, vouchersRedeemed, followsClaimed },
       google: google ? { rating: google.rating, reviewCount: google.reviewCount, fetchedAt: google.fetchedAt } : null,
       todaySpecial: m.todaySpecial?.text ? m.todaySpecial : null,
+      links: marketingLinks(restaurant),
       setup: {
         googleLinked: !!m.googleReviewUrl,
         placeIdSet: !!m.googlePlaceId,
@@ -244,6 +246,19 @@ export async function googleRefresh(req, res, next) {
       if (e.status) return res.status(e.status).json({ error: e.message });
       throw e;
     }
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getQrPdf(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const buffer = await generateMarketingQrPdf(restaurant);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename=my-qr-codes.pdf`);
+    return res.send(buffer);
   } catch (err) {
     next(err);
   }

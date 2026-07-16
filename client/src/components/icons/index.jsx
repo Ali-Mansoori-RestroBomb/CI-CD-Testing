@@ -303,3 +303,30 @@ export function IconCashRegister() {
     </svg>
   );
 }
+
+export function IconHome() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3 10.5L12 3l9 7.5M5 9.5V20a1 1 0 001 1h4v-6h4v6h4a1 1 0 001-1V9.5" />
+    </svg>
+  );
+}
+
+export function IconGift() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M4 11h16v9a1 1 0 01-1 1H5a1 1 0 01-1-1v-9zM3 7h18v4H3V7zM12 7v14M12 7c-1.5 0-4-.5-4-2.5S10.5 2 12 4c1.5-2 4-1.5 4 .5S13.5 7 12 7z" />
+    </svg>
+  );
+}
+
+export function IconQr() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <rect x="4" y="4" width="6" height="6" rx="1" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="14" y="4" width="6" height="6" rx="1" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="4" y="14" width="6" height="6" rx="1" strokeLinecap="round" strokeLinejoin="round" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17.5 20H20v-2.5" />
+    </svg>
+  );
+}
