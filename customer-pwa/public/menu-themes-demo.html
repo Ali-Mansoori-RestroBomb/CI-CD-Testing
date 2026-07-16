@@ -23,7 +23,9 @@
   <div class="row" id="row"></div>
   <script>
     // Works for any kit: /menu-themes-demo.html?rid=<restaurantId>
-    const rid = new URLSearchParams(location.search).get('rid') || '6a57dde112cca5c7cdb5fe80';
+    // rid is interpolated into markup — accept ONLY a valid Mongo ObjectId (24 hex chars).
+    const param = new URLSearchParams(location.search).get('rid') || '';
+    const rid = /^[a-f0-9]{24}$/i.test(param) ? param : '6a57dde112cca5c7cdb5fe80';
     const themes = [
       ['Lively', 'cafes · QSR · street food', 'lively'],
       ['Royal', 'fine dining · lounges · bars', 'royal'],
