@@ -8,6 +8,11 @@ import { getLabels } from '../../utils/labels.js';
 import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
+import useSlingPosVoice from './voice/useSlingPosVoice.js';
+import { resolveAddAction, isAffirmative, isNegative } from './voice/posVoiceLogic.js';
+import { playEarcon } from './voice/earcon.js';
+import { useSlingCoachStore } from '../../store/slingCoachStore.js';
+import { speakLine } from '../../api/brain.js';
 
 export default function QsrPosPage() {
   const user = useAuthStore((s) => s.user);
@@ -236,6 +241,75 @@ export default function QsrPosPage() {
       setPlacing(false);
     }
   }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables, billing, delivery, deliveryFee]);
+
+  // ── Sling voice (Fast POS ears) ─────────────────────────────────────────────
+  const voiceEnabled = hasPlanFeature(restaurant, 'posVoice');
+  const awaitingPunchRef = useRef(false);
+  const voiceItemPhraseRef = useRef('');
+
+  const speak = useCallback((text) => {
+    // One Sling voice — reuse the floor bubble's speak path (POST /floor/voice/speak).
+    speakLine(restaurantId, text)
+      .then((data) => { if (data?.audioBase64) new Audio(`data:audio/wav;base64,${data.audioBase64}`).play().catch(() => {}); })
+      .catch(() => {});
+  }, [restaurantId]);
+
+  const logCorrection = useCallback((transcript, itemPhrase, chosenItemId) => {
+    axios.post(`/restaurants/${restaurantId}/pos/voice/correction`, { transcript, itemPhrase, chosenItemId }).catch(() => {});
+  }, [restaurantId]);
+
+  const handleVoiceAction = useCallback(({ action, transcript }) => {
+    // While armed for punch confirmation, the next utterance is a yes/no, not a command.
+    if (awaitingPunchRef.current) {
+      if (isAffirmative(transcript)) { awaitingPunchRef.current = false; placeOrder(); return; }
+      if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
+      return; // ignore ambiguous speech while armed
+    }
+    // The upsell loop: Sling suggested "chai bhi", staff asked the customer, customer said
+    // haan. A "haan" with a PENDING bubble suggestion accepts THAT suggestion (no re-naming).
+    const coach = useSlingCoachStore.getState().coach;
+    const addSuggestion = useSlingCoachStore.getState().addHandler;
+    if (coach?.suggestions?.length && addSuggestion && isAffirmative(transcript)) {
+      addSuggestion(coach.suggestions[0]);
+      playEarcon();
+      logCorrection(transcript, '', coach.suggestions[0].menuItemId);
+      return;
+    }
+    if (!action) return;
+    switch (action.action) {
+      case 'add_line': {
+        const r = resolveAddAction(menuItems, action);
+        if (r.kind === 'add') { for (let i = 0; i < r.qty; i++) addToCart(r.item); playEarcon(); }
+        else if (r.kind === 'variant') { voiceItemPhraseRef.current = transcript; setVariantModal(r.item); speak(`${r.item.name} — kaunsa size?`); }
+        else if (r.kind === 'clarify') { speak(r.candidates.map((c) => c.name).join(' ya ') + '?'); }
+        else { speak('Samajh nahi aaya, dubara bolein'); }
+        break;
+      }
+      case 'clarify':
+        speak((action.candidates || []).map((c) => c.name).join(' ya ') + '?');
+        break;
+      case 'speak_total':
+        speak(`Total ${Math.round(cartTotal)} rupees`);
+        break;
+      case 'speak_order':
+        speak(cart.length ? cart.map((c) => `${c.quantity} ${c.name}`).join(', ') : 'Order khaali hai');
+        break;
+      case 'punch':
+        if (!cart.length) { speak('Cart khaali hai'); break; }
+        awaitingPunchRef.current = true;
+        speak(`${cartCount} items, punch karun? Haan ya nahi bolein`);
+        break;
+      default:
+        break;
+    }
+  }, [menuItems, cart, cartCount, cartTotal, addToCart, placeOrder, speak, logCorrection]);
+
+  const { voiceOn, muted, lastHeard, toggleMute, start: startVoice } = useSlingPosVoice({
+    restaurantId,
+    enabled: !!voiceEnabled,
+    onAction: handleVoiceAction,
+    autoStart: false,
+  });
 
   const catIdxRef = useRef(0);
   useEffect(() => {
@@ -484,6 +558,23 @@ export default function QsrPosPage() {
               Configure Layout
             </button>
           )}
+          {voiceEnabled && (
+            <button
+              type="button"
+              onClick={() => { if (!voiceOn) startVoice(); else toggleMute(); }}
+              aria-label={muted ? 'Voice muted' : (voiceOn ? 'Voice listening' : 'Start voice')}
+              aria-pressed={voiceOn && !muted}
+              className={`ml-auto flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold transition ${
+                voiceOn && !muted ? 'border-green-300 bg-green-50 text-green-700' : 'border-gray-300 bg-white text-gray-600'
+              }`}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+                <path d="M19 10v1a7 7 0 0 1-14 0v-1M12 19v3" />
+              </svg>
+              <span className="max-w-[10rem] truncate">{voiceOn && !muted ? (lastHeard || 'Sunn raha…') : 'Voice'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -719,7 +810,12 @@ export default function QsrPosPage() {
                   {variantModal.priceVariants?.map((v) => (
                     <button
                       key={v.key}
-                      onClick={() => { addToCart(variantModal, v.key, v.label, v.price); setVariantModal(null); }}
+                      onClick={() => {
+                        addToCart(variantModal, v.key, v.label, v.price);
+                        // Voice opened this modal → log the pick as a correction + confirm with a blip.
+                        if (voiceItemPhraseRef.current) { logCorrection(voiceItemPhraseRef.current, '', variantModal._id); playEarcon(); voiceItemPhraseRef.current = ''; }
+                        setVariantModal(null);
+                      }}
                       className="w-full rounded-lg border px-4 py-2 text-left text-sm hover:bg-gray-50"
                     >
                       <span className="font-medium">{v.label}</span>
