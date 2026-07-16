@@ -40,6 +40,19 @@ import { fetchCartUpsell, speakLine } from '../../../api/brain.js';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
 import { isAffirmative, isNegative } from '../voice/posVoiceLogic.js';
 import { playEarcon } from '../voice/earcon.js';
+
+// Hindi portion words → variant-label words, for voice variant answers ("aadha kar do").
+const VOICE_VARIANT_WORDS = { aadha: 'half', adha: 'half', pura: 'full', poora: 'full', chota: 'small', chhota: 'small', bada: 'large', badi: 'large' };
+const normVoice = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+/** Match a spoken answer against an item's priceVariants; returns the variant or null. */
+function variantFromSpeech(item, transcript) {
+  const toks = normVoice(transcript).split(' ').map((t) => VOICE_VARIANT_WORDS[t] || t);
+  const variants = (item?.priceVariants || []).filter((v) => v && v.label);
+  return variants.find((v) => {
+    const l = normVoice(v.label);
+    return toks.some((t) => (t.length >= 3 || /^\d+$/.test(t)) && (l.includes(t) || t.includes(l)));
+  }) || null;
+}
 import { useSlingCoachStore } from '../../../store/slingCoachStore.js';
 import { flattenBillOrders } from './useSpotMapData.js';
 
@@ -648,6 +661,8 @@ export default function OrderScreen({
   const posVoiceEnabled = hasPlanFeature(restaurant, 'posVoice');
   const awaitingPunchRef = useRef(false);
   const voiceItemPhraseRef = useRef('');
+  const pendingVariantRef = useRef(null); // { item, qty, armedAt } — voice asked "kaunsa variant?"
+  const pendingAddonRef = useRef(null);   // { lineId, item, armedAt } — voice asked "add-on?"
 
   const speak = useCallback((text) => {
     // One Sling voice — reuse the floor bubble's speak path (POST /floor/voice/speak).
@@ -669,6 +684,63 @@ export default function OrderScreen({
       if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
       return;
     }
+    // Voice-opened picker: the next utterance answers "kaunsa variant?".
+    const pv = pendingVariantRef.current;
+    if (pv && Date.now() - pv.armedAt < 25000) {
+      if (isNegative(transcript)) { pendingVariantRef.current = null; h.setPickerItem?.(null); speak('Theek hai, cancel'); return; }
+      const match = variantFromSpeech(pv.item, transcript);
+      if (!match) { speak((pv.item.priceVariants || []).map((v) => v.label).filter(Boolean).join(' ya ') + ' — kaunsa?'); return; }
+      const qty = pv.qty || 1;
+      const line = {
+        lineId: `voice-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+        menuItemId: pv.item._id, name: pv.item.name, price: match.price, quantity: qty,
+        variantKey: match.key, variantLabel: match.label,
+      };
+      h.addPickedLine?.(line);
+      h.setPickerItem?.(null);
+      pendingVariantRef.current = null;
+      const optNames = (pv.item.modifierGroups || []).flatMap((g) => (g.options || []).map((o) => o.label).filter(Boolean));
+      if (optNames.length) {
+        pendingAddonRef.current = { lineId: line.lineId, item: pv.item, armedAt: Date.now() };
+        speak(`${pv.item.name} ${match.label} add kiya. Add-on chahiye? ${optNames.slice(0, 4).join(', ')}?`);
+      } else {
+        speak(`${qty > 1 ? qty + ' ' : ''}${pv.item.name} ${match.label} add kiya`);
+      }
+      return;
+    }
+    if (pv) pendingVariantRef.current = null; // expired — fall through to normal handling
+
+    // Add-on answer for the just-added line.
+    const pa = pendingAddonRef.current;
+    if (pa && Date.now() - pa.armedAt < 25000) {
+      pendingAddonRef.current = null;
+      if (!isNegative(transcript) && !/\b(bas|nahi|nothing|skip)\b/i.test(transcript)) {
+        const said = normVoice(transcript);
+        let found = null;
+        for (const g of (pa.item.modifierGroups || [])) {
+          for (const o of (g.options || [])) {
+            const l = normVoice(o.label || '');
+            if (l && (said.includes(l) || l.split(' ').some((t) => t.length >= 3 && said.includes(t)))) { found = { g, o }; break; }
+          }
+          if (found) break;
+        }
+        if (found) {
+          h.addModifierToLine?.(pa.lineId, {
+            modifierGroupId: found.g.id, optionId: found.o.id,
+            label: found.o.label || '', priceAdjust: Number(found.o.priceAdjust) || 0,
+          });
+          playEarcon();
+          speak(`${found.o.label} add kiya`);
+          return;
+        }
+        speak('Add-on samajh nahi aaya — screen pe select karo');
+        return;
+      }
+      speak('Theek hai');
+      return;
+    }
+    if (pa) pendingAddonRef.current = null;
+
     // Upsell loop: "haan" with a pending bubble suggestion accepts THAT suggestion —
     // sizeup goes through sizeUpHandler, adds through addHandler; combo needs taps.
     const store = useSlingCoachStore.getState();
@@ -678,6 +750,7 @@ export default function OrderScreen({
         if (sug.kind === 'sizeup') store.sizeUpHandler?.(sug);
         else store.addHandler?.(sug);
         playEarcon();
+        speak(sug.kind === 'sizeup' ? 'Size badha diya' : `${sug.name} add kiya`);
         if (sug.menuItemId) logVoiceCorrection(transcript, '', sug.menuItemId);
         return;
       }
@@ -687,14 +760,35 @@ export default function OrderScreen({
       case 'add_line': {
         const m = h.menuById?.get(String(action.itemId));
         if (!m) { speak('Samajh nahi aaya, dubara boliye'); break; }
+        const qty = action.qty || 1;
+        // "omelette HALF kar do" — variant named up front → add directly, no question.
+        if (action.variantHint) {
+          const direct = variantFromSpeech(m, action.variantHint);
+          if (direct) {
+            h.addPickedLine?.({
+              lineId: `voice-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+              menuItemId: m._id, name: m.name, price: direct.price, quantity: qty,
+              variantKey: direct.key, variantLabel: direct.label,
+            });
+            playEarcon();
+            speak(`${qty > 1 ? qty + ' ' : ''}${m.name} ${direct.label} add kiya`);
+            break;
+          }
+        }
         if (h.needsPicker?.(m)) {
           voiceItemPhraseRef.current = transcript;
-          h.add?.(m); // handleItemTap → opens the variant/modifier picker
-          speak(`${m.name} — variant select karo`);
+          h.add?.(m); // opens the picker on screen (visual confirm)
+          const labels = (m.priceVariants || []).map((v) => v.label).filter(Boolean);
+          if (labels.length > 1) {
+            pendingVariantRef.current = { item: m, qty, armedAt: Date.now() };
+            speak(`${m.name}: ${labels.join(' ya ')} — kaunsa?`);
+          } else {
+            speak(`${m.name} — screen pe select karo`);
+          }
         } else {
-          const qty = action.qty || 1;
           for (let i = 0; i < qty; i++) h.rawAdd?.(m);
           playEarcon();
+          speak(`${qty > 1 ? qty + ' ' : ''}${m.name} add kiya`);
         }
         break;
       }
@@ -824,6 +918,14 @@ export default function OrderScreen({
     const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
     return mg.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
   };
+
+  /** Voice add-on: append a modifier to an existing cart line (mirrors ItemPickerSheet). */
+  const addModifierToLine = (lineId, mod) =>
+    setCart((c) => c.map((x) => x.lineId === lineId
+      ? { ...x,
+          selectedModifiers: [...(x.selectedModifiers || []), mod],
+          modifierTotal: (Number(x.modifierTotal) || 0) + mod.priceAdjust }
+      : x));
 
   /** Remove every cart line for a menu item (voice: "<item> nikaal do"). */
   const removeLine = (menuItemId) =>
@@ -1083,7 +1185,7 @@ export default function OrderScreen({
   // every render; by writing them here (after definition) the effect registered
   // once with [] deps will pick them up without a stale-closure bug.
   // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
-  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker, removeLine };
+  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker, removeLine, addPickedLine, setPickerItem, addModifierToLine };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both' || deliveryAvailable;
