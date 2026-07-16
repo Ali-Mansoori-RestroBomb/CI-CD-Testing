@@ -4,19 +4,31 @@ import { getPublicMenu } from '../../api.js';
 import { getMarketingConfig, recordScan } from '../../marketingApi.js';
 
 /**
- * Glamour QR menu v2 — evening-menu dark theme with the patterns that repeat
- * across Dribbble/Behance/Pinterest digital menus: sticky glass search,
- * category chip rail, chef's-picks carousel, floating CTA.
+ * Lively QR menu v3 — the appetizing-playful school (Zomato/Foodpanda/Tubik
+ * case studies): warm cream base, floating gradient blobs, marquee ribbon,
+ * tilted sticker tiles, steam over the title, bouncy motion. All motion
+ * respects prefers-reduced-motion.
  */
 
-const SERIF = { fontFamily: "'Playfair Display', Georgia, serif" };
+const DISPLAY = { fontFamily: "'Bricolage Grotesque', 'Inter', system-ui, sans-serif" };
 
-const TILE_TONES = [
-  'from-amber-500/35 to-orange-600/20 text-amber-200',
-  'from-rose-500/30 to-red-600/15 text-rose-200',
-  'from-emerald-500/30 to-teal-600/15 text-emerald-200',
-  'from-sky-500/30 to-indigo-600/15 text-sky-200',
-  'from-fuchsia-500/30 to-purple-600/15 text-fuchsia-200',
+/** Sticker palette — rotates per item. bg / text / soft shadow. */
+const STICKERS = [
+  { bg: 'bg-orange-100', text: 'text-orange-600', shadow: 'shadow-orange-200' },
+  { bg: 'bg-pink-100', text: 'text-pink-600', shadow: 'shadow-pink-200' },
+  { bg: 'bg-teal-100', text: 'text-teal-600', shadow: 'shadow-teal-200' },
+  { bg: 'bg-violet-100', text: 'text-violet-600', shadow: 'shadow-violet-200' },
+  { bg: 'bg-amber-100', text: 'text-amber-600', shadow: 'shadow-amber-200' },
+  { bg: 'bg-sky-100', text: 'text-sky-600', shadow: 'shadow-sky-200' },
+];
+
+const CHIP_COLORS = [
+  'data-[on=true]:bg-orange-500',
+  'data-[on=true]:bg-pink-500',
+  'data-[on=true]:bg-teal-500',
+  'data-[on=true]:bg-violet-500',
+  'data-[on=true]:bg-amber-500',
+  'data-[on=true]:bg-sky-500',
 ];
 
 function StarIcon({ className }) {
@@ -26,16 +38,9 @@ function StarIcon({ className }) {
     </svg>
   );
 }
-function SparkIcon({ className }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z" />
-    </svg>
-  );
-}
 function SearchIcon({ className }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
       <circle cx="11" cy="11" r="7" />
       <path strokeLinecap="round" d="M20 20l-3.5-3.5" />
     </svg>
@@ -43,8 +48,32 @@ function SearchIcon({ className }) {
 }
 function XIcon({ className }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
       <path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}
+function FlameIcon({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+      <path d="M12 22c-4.4 0-7.5-3-7.5-7.2 0-3.1 2-5.6 3.6-7.6.5-.6 1.4-.3 1.5.5.1 1 .5 2 1.2 2.6.2-2.4 1.2-5.6 3.7-7.9.6-.5 1.5 0 1.4.8-.2 1.7.2 3.4 1.4 4.9 1.3 1.7 2.2 3.9 2.2 6.7 0 4.2-3.1 7.2-7.5 7.2z" />
+    </svg>
+  );
+}
+function Squiggle({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 80 12" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+      <path d="M2 8c6-8 10 8 16 0s10 8 16 0 10 8 16 0 10 8 16 0" />
+    </svg>
+  );
+}
+/** Rising steam lines for the hero. */
+function Steam({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 60 40" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+      <path className="steam steam-1" d="M15 36c-4-6 4-10 0-16s4-10 0-16" />
+      <path className="steam steam-2" d="M30 36c-4-6 4-10 0-16s4-10 0-16" />
+      <path className="steam steam-3" d="M45 36c-4-6 4-10 0-16s4-10 0-16" />
     </svg>
   );
 }
@@ -57,14 +86,20 @@ function itemPriceLabel(item) {
   return item.price != null ? `₹${item.price}` : '—';
 }
 
-function Monogram({ item, index, className, textClass = 'text-2xl' }) {
-  const tone = TILE_TONES[index % TILE_TONES.length];
+function StickerTile({ item, index, size = 'h-16 w-16', textSize = 'text-2xl', tilt = true }) {
+  const s = STICKERS[index % STICKERS.length];
+  const rotation = tilt ? (index % 2 === 0 ? '-rotate-3' : 'rotate-3') : '';
   const initial = (item.name || '?').trim().charAt(0).toUpperCase();
   return item.imageUrl ? (
-    <img src={item.imageUrl} alt="" loading="lazy" className={`${className} object-cover ring-1 ring-white/10`} />
+    <img
+      src={item.imageUrl}
+      alt=""
+      loading="lazy"
+      className={`${size} shrink-0 ${rotation} rounded-2xl object-cover shadow-lg ${s.shadow}`}
+    />
   ) : (
-    <div className={`${className} flex items-center justify-center bg-gradient-to-br ${tone} ring-1 ring-white/10`}>
-      <span className={textClass} style={SERIF}>{initial}</span>
+    <div className={`${size} shrink-0 ${rotation} flex items-center justify-center rounded-2xl ${s.bg} ${s.text} shadow-lg ${s.shadow}`}>
+      <span className={`${textSize} font-extrabold`} style={DISPLAY}>{initial}</span>
     </div>
   );
 }
@@ -72,18 +107,16 @@ function Monogram({ item, index, className, textClass = 'text-2xl' }) {
 function FeaturedCard({ item, index }) {
   return (
     <div
-      className="menu-row w-40 shrink-0 snap-start overflow-hidden rounded-3xl bg-white/[0.04] ring-1 ring-white/10"
-      style={{ animationDelay: `${index * 60}ms` }}
+      className="menu-pop bob w-40 shrink-0 snap-start rounded-3xl border-2 border-stone-900/90 bg-white p-3 shadow-[4px_4px_0_rgba(28,25,23,0.9)]"
+      style={{ animationDelay: `${index * 70}ms`, '--bob-delay': `${index * 0.35}s` }}
     >
-      <Monogram item={item} index={index} className="h-28 w-full rounded-none" textClass="text-4xl" />
-      <div className="p-3">
-        <p className="line-clamp-1 text-sm font-semibold text-[#F5EFE7]">{item.name}</p>
-        <div className="mt-1 flex items-center justify-between">
-          <span className="text-sm font-semibold tabular-nums text-amber-300">{itemPriceLabel(item)}</span>
-          <span className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-amber-200/70">
-            <SparkIcon className="h-3 w-3" /> Pick
-          </span>
-        </div>
+      <StickerTile item={item} index={index} size="h-24 w-full" textSize="text-5xl" tilt={false} />
+      <p className="mt-2 line-clamp-1 text-sm font-bold text-stone-900" style={DISPLAY}>{item.name}</p>
+      <div className="mt-1 flex items-center justify-between">
+        <span className="text-sm font-extrabold tabular-nums text-orange-600">{itemPriceLabel(item)}</span>
+        <span className="flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold uppercase text-orange-600">
+          <FlameIcon className="h-3 w-3" /> Hot
+        </span>
       </div>
     </div>
   );
@@ -92,20 +125,24 @@ function FeaturedCard({ item, index }) {
 function MenuRow({ item, index }) {
   return (
     <li
-      className="menu-row flex items-center gap-4 border-b border-white/5 py-4 last:border-b-0"
+      className="menu-pop mb-3 flex items-center gap-4 rounded-3xl border-2 border-stone-900/10 bg-white p-3 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.99]"
       style={{ animationDelay: `${Math.min(index, 12) * 40}ms` }}
     >
-      <Monogram item={item} index={index} className="h-16 w-16 shrink-0 rounded-2xl" />
+      <StickerTile item={item} index={index} />
       <div className="min-w-0 flex-1">
-        <p className="text-[15px] font-semibold leading-snug text-[#F5EFE7]">{item.name}</p>
+        <p className="text-[15px] font-bold leading-snug text-stone-900" style={DISPLAY}>{item.name}</p>
         {item.description ? (
-          <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-[#A89D8D]">{item.description}</p>
+          <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-stone-500">{item.description}</p>
         ) : null}
       </div>
-      <span className="shrink-0 text-[15px] font-semibold tabular-nums text-amber-300">{itemPriceLabel(item)}</span>
+      <span className="shrink-0 rounded-xl bg-stone-900 px-2.5 py-1.5 text-sm font-extrabold tabular-nums text-amber-300">
+        {itemPriceLabel(item)}
+      </span>
     </li>
   );
 }
+
+const MARQUEE_WORDS = ['Fresh', 'Garma garam', 'Made with love', 'Full taste', 'Ekdum mast'];
 
 export default function MarketingMenuPage() {
   const { restaurantId } = useParams();
@@ -129,14 +166,8 @@ export default function MarketingMenuPage() {
     return () => { alive = false; };
   }, [restaurantId]);
 
-  const allItems = useMemo(
-    () => (menu?.items || []).filter((it) => it.isAvailable !== false),
-    [menu]
-  );
-  const categories = useMemo(
-    () => ['All', ...new Set(allItems.map((it) => it.category || 'Menu'))],
-    [allItems]
-  );
+  const allItems = useMemo(() => (menu?.items || []).filter((it) => it.isAvailable !== false), [menu]);
+  const categories = useMemo(() => ['All', ...new Set(allItems.map((it) => it.category || 'Menu'))], [allItems]);
   const featured = useMemo(() => {
     const seen = new Set();
     const picks = [];
@@ -176,57 +207,84 @@ export default function MarketingMenuPage() {
 
   if (error) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#171310] p-6 text-center text-sm text-[#A89D8D]">
+      <div className="flex min-h-dvh items-center justify-center bg-[#FFF7EC] p-6 text-center text-sm text-stone-500">
         {error}
       </div>
     );
   }
 
   return (
-    <div className="min-h-dvh bg-[#171310] text-[#F5EFE7]">
+    <div className="relative min-h-dvh overflow-x-hidden bg-[#FFF7EC] text-stone-900">
       <style>{`
-        .menu-row { opacity: 0; animation: menuRise 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-        @keyframes menuRise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-        @media (prefers-reduced-motion: reduce) { .menu-row { animation: none; opacity: 1; } }
+        .menu-pop { opacity: 0; animation: popRise 460ms cubic-bezier(0.34, 1.4, 0.64, 1) forwards; }
+        @keyframes popRise { from { opacity: 0; transform: translateY(14px) scale(0.97); } to { opacity: 1; transform: none; } }
+        .blob { position: absolute; border-radius: 9999px; filter: blur(60px); opacity: 0.55; animation: drift 14s ease-in-out infinite alternate; }
+        @keyframes drift { from { transform: translate(0,0) scale(1); } to { transform: translate(30px,-24px) scale(1.15); } }
+        .steam path { stroke-dasharray: 60; animation: steamUp 2.6s ease-in-out infinite; opacity: 0; }
+        .steam-2 { animation-delay: .5s !important; } .steam-3 { animation-delay: 1s !important; }
+        @keyframes steamUp { 0% { stroke-dashoffset: 60; opacity: 0; transform: translateY(4px);} 35% {opacity:.8;} 100% { stroke-dashoffset: 0; opacity: 0; transform: translateY(-4px);} }
+        .marquee-track { display: flex; gap: 2.5rem; width: max-content; animation: marquee 18s linear infinite; }
+        @keyframes marquee { to { transform: translateX(-50%); } }
+        .bob { animation-name: popRise, bobble; animation-duration: 460ms, 3.4s; animation-timing-function: cubic-bezier(0.34,1.4,0.64,1), ease-in-out; animation-iteration-count: 1, infinite; animation-fill-mode: forwards, none; animation-delay: var(--bob-delay, 0s); }
+        @keyframes bobble { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
         .chip-rail::-webkit-scrollbar { display: none; }
+        @media (prefers-reduced-motion: reduce) {
+          .menu-pop, .bob { animation: none; opacity: 1; }
+          .blob, .steam path, .marquee-track { animation: none; }
+          .steam path { opacity: .5; }
+        }
       `}</style>
 
+      {/* Floating color blobs */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+        <div className="blob left-[-60px] top-[-40px] h-56 w-56 bg-orange-300" />
+        <div className="blob right-[-70px] top-24 h-64 w-64 bg-pink-300" style={{ animationDelay: '2s' }} />
+        <div className="blob left-1/3 top-[420px] h-52 w-52 bg-teal-200" style={{ animationDelay: '4s' }} />
+      </div>
+
       {/* Hero */}
-      <header className="relative overflow-hidden px-6 pb-6 pt-10 text-center">
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(120% 90% at 50% -20%, rgba(232,180,76,0.28) 0%, rgba(232,180,76,0.08) 40%, transparent 70%)',
-          }}
-        />
-        <p className="relative mb-2 text-[11px] font-semibold uppercase tracking-[0.35em] text-amber-300/80">Menu</p>
-        <h1 className="relative text-4xl leading-tight" style={SERIF}>{config ? config.name : ' '}</h1>
-        <div className="relative mx-auto mt-3 flex items-center justify-center gap-3 text-amber-300/60">
-          <span className="h-px w-12 bg-gradient-to-r from-transparent to-amber-300/50" />
-          <StarIcon className="h-3 w-3" />
-          <span className="h-px w-12 bg-gradient-to-l from-transparent to-amber-300/50" />
+      <header className="relative px-6 pb-4 pt-10 text-center">
+        <div className="mx-auto mb-1 w-fit text-orange-400">
+          <Steam className="steam h-9 w-14" />
         </div>
+        <h1 className="text-[2.6rem] font-extrabold leading-[1.05] tracking-tight" style={DISPLAY}>
+          {config ? config.name : ' '}
+        </h1>
+        <div className="mx-auto mt-2 w-fit -rotate-1 rounded-full bg-stone-900 px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.25em] text-amber-300">
+          The Menu
+        </div>
+        <Squiggle className="mx-auto mt-3 h-3 w-24 text-orange-400" />
       </header>
 
-      {/* Sticky glass search + category rail */}
-      <div className="sticky top-0 z-20 border-b border-white/5 bg-[#171310]/85 px-5 pb-3 pt-3 backdrop-blur-xl">
+      {/* Marquee ribbon */}
+      <div className="relative mb-4 -rotate-1 overflow-hidden border-y-2 border-stone-900 bg-amber-300 py-2" aria-hidden>
+        <div className="marquee-track">
+          {[...MARQUEE_WORDS, ...MARQUEE_WORDS, ...MARQUEE_WORDS, ...MARQUEE_WORDS].map((w, i) => (
+            <span key={i} className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-stone-900" style={DISPLAY}>
+              <StarIcon className="h-3 w-3" /> {w}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* Sticky search + chips */}
+      <div className="sticky top-0 z-20 bg-[#FFF7EC]/85 px-5 pb-3 pt-3 backdrop-blur-xl">
         <div className="mx-auto max-w-lg">
           <div className="relative">
-            <SearchIcon className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#A89D8D]" />
+            <SearchIcon className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
             <input
               ref={searchRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search chai, momos, sandwich…"
+              placeholder="Craving something? Search…"
               inputMode="search"
-              className="min-h-[46px] w-full rounded-full border border-white/10 bg-white/[0.06] pl-11 pr-11 text-sm text-[#F5EFE7] placeholder-[#8A7F70] outline-none transition duration-200 focus:border-amber-300/50 focus:bg-white/[0.09]"
+              className="min-h-[48px] w-full rounded-full border-2 border-stone-900 bg-white pl-11 pr-11 text-sm font-medium text-stone-900 placeholder-stone-400 shadow-[3px_3px_0_rgba(28,25,23,0.9)] outline-none transition duration-200 focus:shadow-[1px_1px_0_rgba(28,25,23,0.9)] focus:translate-x-[2px] focus:translate-y-[2px]"
             />
             {searching ? (
               <button
                 onClick={() => { setQuery(''); searchRef.current?.focus(); }}
                 aria-label="Clear search"
-                className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-[#A89D8D] transition hover:bg-white/10 active:scale-95"
+                className="absolute right-2.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-stone-100 text-stone-500 transition hover:bg-stone-200 active:scale-90"
               >
                 <XIcon className="h-4 w-4" />
               </button>
@@ -235,15 +293,13 @@ export default function MarketingMenuPage() {
 
           {categories.length > 2 ? (
             <div className="chip-rail -mx-5 mt-3 flex snap-x gap-2 overflow-x-auto px-5" style={{ scrollbarWidth: 'none' }}>
-              {categories.map((cat) => (
+              {categories.map((cat, i) => (
                 <button
                   key={cat}
+                  data-on={activeCat === cat}
                   onClick={() => setActiveCat(cat)}
-                  className={`shrink-0 snap-start rounded-full px-4 py-2 text-xs font-semibold transition duration-200 active:scale-95 ${
-                    activeCat === cat
-                      ? 'bg-gradient-to-br from-amber-300 to-amber-500 text-[#221B14] shadow-lg shadow-amber-900/30'
-                      : 'border border-white/10 bg-white/[0.04] text-[#CDC3B4] hover:bg-white/[0.08]'
-                  }`}
+                  className={`shrink-0 snap-start rounded-full border-2 border-stone-900 px-4 py-2 text-xs font-extrabold transition duration-150 active:scale-90 ${CHIP_COLORS[i % CHIP_COLORS.length]} data-[on=true]:text-white data-[on=true]:shadow-[2px_2px_0_rgba(28,25,23,0.9)] data-[on=false]:bg-white data-[on=false]:text-stone-700`}
+                  style={DISPLAY}
                 >
                   {cat}
                 </button>
@@ -253,37 +309,30 @@ export default function MarketingMenuPage() {
         </div>
       </div>
 
-      <main className="mx-auto max-w-lg px-5 pb-32 pt-6">
-        {/* Today's special — glowing ticket */}
+      <main className="relative mx-auto max-w-lg px-5 pb-32 pt-5">
+        {/* Today's special — tilted coupon */}
         {config?.todaySpecial?.text && !searching ? (
-          <div
-            className="relative mb-7 overflow-hidden rounded-2xl p-[1px]"
-            style={{ background: 'linear-gradient(135deg, rgba(232,180,76,0.9), rgba(232,180,76,0.15) 60%, rgba(232,180,76,0.5))' }}
-          >
-            <div className="relative rounded-2xl bg-[#221B14] px-5 py-4">
-              <div
-                className="pointer-events-none absolute inset-0 rounded-2xl"
-                style={{ background: 'radial-gradient(80% 120% at 10% 0%, rgba(232,180,76,0.15), transparent 60%)' }}
-              />
-              <div className="relative flex items-start gap-3">
-                <span className="mt-0.5 text-amber-300"><SparkIcon className="h-5 w-5" /></span>
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-amber-300/90">Today's special</p>
-                  <p className="mt-1 text-lg leading-snug text-[#F5EFE7]" style={SERIF}>{config.todaySpecial.text}</p>
-                </div>
+          <div className="menu-pop mb-7 -rotate-1 rounded-3xl border-2 border-dashed border-stone-900 bg-gradient-to-br from-amber-200 via-orange-200 to-pink-200 p-5 shadow-[5px_5px_0_rgba(28,25,23,0.9)]">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 rotate-6 rounded-xl bg-stone-900 p-2 text-amber-300"><FlameIcon className="h-5 w-5" /></span>
+              <div>
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.3em] text-stone-700">Today's special</p>
+                <p className="mt-1 text-xl font-extrabold leading-snug text-stone-900" style={DISPLAY}>
+                  {config.todaySpecial.text}
+                </p>
               </div>
             </div>
           </div>
         ) : null}
 
-        {/* Chef's picks carousel */}
+        {/* Chef's picks */}
         {!searching && activeCat === 'All' && featured.length >= 3 ? (
           <section className="mb-8">
-            <div className="mb-3 flex items-baseline gap-3">
-              <h2 className="text-xl text-amber-100" style={SERIF}>Chef's picks</h2>
-              <span className="h-px flex-1 bg-gradient-to-r from-white/15 to-transparent" />
+            <div className="mb-3 flex items-center gap-2">
+              <h2 className="text-2xl font-extrabold" style={DISPLAY}>Chef's picks</h2>
+              <FlameIcon className="h-5 w-5 text-orange-500" />
             </div>
-            <div className="chip-rail -mx-5 flex snap-x gap-3 overflow-x-auto px-5 pb-1" style={{ scrollbarWidth: 'none' }}>
+            <div className="chip-rail -mx-5 flex snap-x gap-4 overflow-x-auto px-5 pb-2" style={{ scrollbarWidth: 'none' }}>
               {featured.map((item, i) => (
                 <FeaturedCard key={item._id} item={item} index={i} />
               ))}
@@ -292,29 +341,32 @@ export default function MarketingMenuPage() {
         ) : null}
 
         {!menu || !config ? (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {[...Array(5)].map((_, i) => (
-              <div key={i} className="h-20 animate-pulse rounded-2xl bg-white/5" />
+              <div key={i} className="h-[88px] animate-pulse rounded-3xl bg-orange-100/70" />
             ))}
           </div>
         ) : visible.length === 0 ? (
-          <div className="py-16 text-center">
-            <p className="text-lg text-amber-100" style={SERIF}>Nothing matches "{query}"</p>
-            <p className="mt-1 text-sm text-[#A89D8D]">Try another dish, or browse the full menu.</p>
+          <div className="menu-pop py-14 text-center">
+            <p className="text-2xl font-extrabold" style={DISPLAY}>No "{query}" here…</p>
+            <p className="mt-1 text-sm text-stone-500">But there's plenty more that's tasty.</p>
             <button
               onClick={() => { setQuery(''); setActiveCat('All'); }}
-              className="mt-4 rounded-full border border-white/15 px-5 py-2.5 text-sm font-medium text-[#F5EFE7] transition hover:bg-white/10 active:scale-95"
+              className="mt-4 rounded-full border-2 border-stone-900 bg-white px-6 py-2.5 text-sm font-extrabold shadow-[3px_3px_0_rgba(28,25,23,0.9)] transition active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_rgba(28,25,23,0.9)]"
+              style={DISPLAY}
             >
               Show everything
             </button>
           </div>
         ) : (
           grouped.map(([category, items]) => (
-            <section key={category} className="mb-8">
-              <div className="mb-2 flex items-baseline gap-3">
-                <h2 className="text-xl text-amber-100" style={SERIF}>{category}</h2>
-                <span className="h-px flex-1 bg-gradient-to-r from-white/15 to-transparent" />
-                <span className="text-[11px] tabular-nums text-[#A89D8D]">{items.length}</span>
+            <section key={category} className="mb-7">
+              <div className="mb-3 flex items-center gap-3">
+                <h2 className="text-2xl font-extrabold" style={DISPLAY}>{category}</h2>
+                <span className="rounded-full bg-stone-900 px-2 py-0.5 text-[11px] font-bold tabular-nums text-amber-300">
+                  {items.length}
+                </span>
+                <Squiggle className="h-2.5 w-16 text-orange-300" />
               </div>
               <ul>
                 {items.map((item, i) => (
@@ -328,16 +380,16 @@ export default function MarketingMenuPage() {
 
       {/* Floating rate-us CTA */}
       <div
-        className="fixed inset-x-0 bottom-0 z-10 flex justify-center px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-8"
-        style={{ background: 'linear-gradient(to top, rgba(23,19,16,0.95) 30%, transparent)' }}
+        className="fixed inset-x-0 bottom-0 z-10 flex justify-center px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-10"
+        style={{ background: 'linear-gradient(to top, rgba(255,247,236,0.96) 35%, transparent)' }}
       >
         <Link
           to={`/rev/${restaurantId}`}
-          className="flex min-h-[48px] w-full max-w-lg items-center justify-center gap-2 rounded-full px-6 text-[15px] font-semibold text-[#221B14] shadow-lg shadow-amber-900/40 transition duration-150 active:scale-[0.98]"
-          style={{ background: 'linear-gradient(135deg, #F2C464, #E8A93C)' }}
+          className="flex min-h-[52px] w-full max-w-lg items-center justify-center gap-2 rounded-full border-2 border-stone-900 bg-gradient-to-r from-orange-500 to-pink-500 px-6 text-[15px] font-extrabold text-white shadow-[4px_4px_0_rgba(28,25,23,0.9)] transition duration-150 active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_rgba(28,25,23,0.9)]"
+          style={DISPLAY}
         >
           <StarIcon className="h-4 w-4" />
-          Loved it? Rate us — takes 30 seconds
+          Loved it? Rate us — 30 seconds
         </Link>
       </div>
     </div>
