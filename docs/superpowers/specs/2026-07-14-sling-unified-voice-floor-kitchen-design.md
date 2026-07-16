@@ -32,6 +32,8 @@ Sling is **one agentic brain** that is aware of everything a restaurant is doing
 | **Inventory / back-office** | owner / manager / kitchen | store-keeper · auditor | write-tools built (stock-in/waste/PO); **voice = new (this spec)** |
 | **Brain page** | owner | memory ("what Sling learned") | roadmap |
 
+**The hats are not decoration — they are the product.** Each is a distinct capability set gated by `(hat, role, surface)`, and the full enumeration (consultant persona, configurable identity, memory, Advisor, proactive WhatsApp + reply-to-approve, Advice Ledger, awareness engine, external-context/festival service, floor signals, sales-coach, upsell relearning, and the roadmap **marketing/growth hat** + Marketing Kit) lives in **`docs/superpowers/feature-inventory.md` Part 2** — the single list of what exists vs. what's roadmap. Voice is a *new mouth and ear* for hats that already exist; it does not replace them.
+
 **The gap this spec closes:** today Sling can *speak* on every surface, but you can only *talk back* on none of them (floor) or with two fixed words (kitchen: `done`/`next`). This spec makes the voice loop **bidirectional and hands-free** across **three operational surfaces — floor (Fast POS), kitchen (KDS), and inventory (back-office)** — run an entire order, an entire cook cycle, or the whole inventory book by voice — and **connects floor to kitchen** (a captain's spoken punch reaches the cook; the cook's "ready" reaches the captain's earpiece) **and inventory to the floor** (stock logged in the back instantly gates upsell/availability on the floor).
 
 **One principle throughout (from the floor-signals + awareness specs): live is meaningless without the baseline.** Every voice action and every proactive nudge is interpreted through the per-restaurant **operating profile** (seat vs order-slot, this place's rhythm). That intelligence already exists; voice rides on top of it.
@@ -214,13 +216,55 @@ The "AI in the waiter's ear" capability (customer asks "isme kya hai" → Sling 
 
 ---
 
+## 9a. Latency architecture — the perceived-instant target
+
+**Set the expectation honestly first: microsecond round-trips are not physically available, and no architecture buys them.** A microsecond (µs) is the timescale of a CPU cache hit. A single network round-trip across a city is ~5–20 **milliseconds** (5,000–20,000 µs); a cloud STT inference is ~300–800 ms (300,000–800,000 µs). Anything that crosses a network is 4–5 orders of magnitude away from µs. So we do **not** target microseconds — we target **perceived-instant**, which is a different and achievable goal.
+
+**What humans actually perceive:** <100 ms = instant · <300 ms = responsive · ~1 s = "it's working" · >2 s = broken. The design goal is that the captain *never waits on Sling* — which we buy with architecture, not raw speed.
+
+### The budget (measured from **end of speech**, not start)
+
+| Stage | Cost | Reducible? |
+|---|---|---|
+| VAD endpointing (trailing silence) | 200–400 ms | Tunable ↓150 ms; below that we truncate speech |
+| Audio encode + upload | 20–50 ms wifi · 100–250 ms 4G | Warm keep-alive connection; small WAV |
+| **Sarvam STT (`saaras:v3`, batch)** | **300–800 ms** | **The dominant cost.** Only on-device or streaming beats it |
+| Grammar match (local) | <1 ms | Free |
+| Action (cart mutation) | ~0 ms local · 20–60 ms server | **Make it local — see Lever 1** |
+| Feedback | earcon ~0 ms · cached TTS synth ~0 ms + **playback 1–1.5 s** | **See Lever 2** |
+
+**Realistic targets — commit to these, not to µs:**
+
+| Path | p50 | p95 | Degrade rule |
+|---|---|---|---|
+| Fixed command → earcon | **~700 ms** | 1.5 s | STT timeout 2.5 s → earcon + "didn't catch that" |
+| Fixed command → spoken read-back | 700 ms + playback | — | Reserve speech for information |
+| `ask` (LLM escalation) | 2–3 s | 5 s | Fall back to "dekh ke batata hoon" |
+| Phase E on-device STT | **~250 ms** | 500 ms | — |
+
+### The levers (ordered by impact)
+
+1. **Client-side grammar + local cart mutation — the biggest architectural win.** The KDS v1 flow is `audio → server → STT → grammar → action`. For the floor's high-frequency intents (`add_item`, `set_qty`, `correct`) we invert it: STT returns → **grammar matches on the client** against a cached menu index → **the cart mutates locally and instantly**; the server only sees the `punch`. This deletes a whole server round-trip from the hot path and makes the item appear the moment STT lands. *(Money intents — `punch`/`settle` — stay server-authoritative. Speed is for the additive path; correctness is for the money path.)*
+2. **Earcons, not speech, for high-frequency confirms.** "cappuccino add ho gaya" is ~1.2 s of audio the captain must sit through — **longer than the entire compute pipeline**. A 60 ms tick says "it worked" just as well. Reserve speech for read-backs that carry information (total, settle confirm, errors, disambiguation). This single choice is most of the difference between a snappy system and a chatty one.
+3. **Barge-in / full-duplex.** The captain must be able to start the next command while TTS is still playing, so the effective cycle time is the pipeline, not pipeline + playback. This lets them chain *"do cappuccino… ek samosa… punch"* continuously — **throughput feels instant even though each hop is ~800 ms.** (§5's arbitration already requires barge-in to stop current TTS before capture.)
+4. **Streaming / partial STT (provider-dependent).** Batch STT waits for the whole utterance; streaming yields partials *while the captain talks*, so matching starts before speech ends — hiding STT latency inside the speech duration. **Action: confirm whether Sarvam exposes a streaming endpoint; if yes it collapses VAD + STT and is the cheapest large win available.**
+5. **Speculative resolution.** On a partial ("do cappu…"), pre-resolve the likely item so resolution is done before the utterance ends.
+6. **Warm connections + co-location.** HTTP keep-alive to Sarvam (a cold TLS handshake alone is 100–300 ms) and our server in the same region (ap-south-1). Cheap, do it in Phase A.
+7. **On-device STT (Phase E, native) — the endgame.** Kills the network hop → ~250 ms, and it is *the same capability wake-word needs*. Caveat: on-device Hinglish/codemix accuracy is materially worse than `saaras:v3` today, so the likely shape is **hybrid** — on-device for the fixed grammar (small vocabulary → high accuracy), cloud for `ask`.
+
+### Instrument from day one
+
+**Phase A ships per-stage latency histograms** (VAD → upload → STT → grammar → action → feedback), because we cannot tune what we don't measure, and because the dominant cost will shift as we apply the levers. Every stage gets a budget and a **degrade rule — never a spinning wait.** If voice is slow or down, the buttons are right there (§6a's invariant), so the worst case is always "voice didn't help", never "the POS is stuck".
+
+---
+
 ## 10. Phased roadmap (execution order)
 
 Each phase ships working software and is independently testable.
 
 - **Phase 0 — Integration** ✅ *done.* Branch `sling-kds-voice` = main + Sling + KDS, conflicts resolved (3, trivial), one unified `sarvamTts.js`.
 
-- **Phase A — Shared voice engine (the spine).** Generalize `commandGrammar`/`voiceRouter` to surface-tagged intents; implement the **per-device single-listener arbitration** (§5); keep kitchen intents working unchanged (regression-gated). Add the floor intent set (§4.2) as grammar + `intentToAction` descriptors. *No UI yet.* Tests: grammar match per surface, arbitration, kitchen regression.
+- **Phase A — Shared voice engine (the spine).** Generalize `commandGrammar`/`voiceRouter` to surface-tagged intents; implement the **per-device single-listener arbitration** (§5); keep kitchen intents working unchanged (regression-gated). Add the floor intent set (§4.2) as grammar + `intentToAction` descriptors. **Ships the latency spine too (§9a):** per-stage timing histograms + degrade rules, warm keep-alive to Sarvam, and the grammar exported so the client can match locally (Lever 1). *No UI yet.* Tests: grammar match per surface, arbitration, kitchen regression, latency instrumentation present.
 
 - **Phase B — Sling Phase 2: floor voice ordering.** `useSlingVoice` (mirrors `useKdsVoice`) on Fast POS; `/floor/voice/utterance` + `/floor/voice/callout` endpoints (gated like KDS: plan + role + `settings.floor.voice.enabled`); wire intents to cart actions with the **confirm-before-money** gates (§4.3); Sling speaks confirms/read-backs. **B1 = Spot + Takeaway** (the common case); **B2 = Delivery capture** (address/pincode/phone read-back + advisory fee, §4.2) once item/qty STT is proven. Testing limited to **Sip & Kush** for real punch/settle (all other prod stores read-only).
 
@@ -253,6 +297,8 @@ Each phase ships working software and is independently testable.
 2. **Item disambiguation UX** — when STT is ambiguous ("pizza" → veg/paneer), confirm by voice ("veg ya paneer?") vs show a chip on screen. *Recommendation: voice-confirm, since the captain is hands-free.*
 3. **How much of Phase D (KDS Stage 2/3) rides in this push** vs a follow-up — Stage 2 needs a station data-model change. *Recommendation: land A–C first (the bidirectional floor loop is the headline), then D.*
 4. **Landing strategy** — keep building on `sling-kds-voice` and merge to `main` once A–C are green, or split KDS-land and Sling-Phase-2 into separate PRs. *Recommendation: prove A–C on this branch, then one reviewed merge to main.*
+5. **Streaming STT** — does Sarvam expose a streaming endpoint? If yes, §9a Lever 4 collapses VAD + STT and is the cheapest large latency win we have. *Action: confirm with Sarvam before Phase B locks the client loop.*
+6. **Confirm style per intent** — earcon vs speech for high-frequency additive intents (§9a Lever 2). *Recommendation: earcon for `add_item`/`set_qty`, speech only where it carries information (total, settle, error, disambiguation).*
 
 ---
 
@@ -264,4 +310,5 @@ Each phase ships working software and is independently testable.
 - When the cook marks it ready (by voice), the captain **hears** "table 4 ready" in the earpiece.
 - Kitchen `done`/`next` continues to work exactly as before (zero regression).
 - Fixed commands cost **zero LLM**; only open questions hit the brain, on-budget.
+- **Latency (§9a):** a fixed command lands feedback at **p50 ≤ 700 ms / p95 ≤ 1.5 s** measured from end-of-speech, with per-stage histograms in place and a degrade rule on every stage (never a spinning wait). The captain can **chain commands without waiting** for TTS (barge-in).
 - **Inventory (F):** a store-keeper logs a full delivery, records waste, counts stock, and fires a reorder **entirely by voice** — every write read-back-confirmed with correct qty+unit — and asks "kya reorder karna hai" to hear the list. Logging "pyaaz khatam" in the back immediately stops onion dishes being upsold on the floor.
