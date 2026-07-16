@@ -27,7 +27,7 @@ export function _setReplyGenForTests(fn) {
 
 async function loadRestaurant(req, res) {
   const restaurant = await Restaurant.findById(req.params.restaurantId)
-    .select('name plan settings.marketing owner.phone owner.email address')
+    .select('name plan settings.marketing owner.phone owner.email owner.name city')
     .lean();
   if (!restaurant) {
     res.status(404).json({ error: 'Restaurant not found' });
@@ -258,7 +258,7 @@ export async function upgradeRequest(req, res, next) {
     const lead = await Lead.create({
       name: restaurant.owner?.name,
       restaurantName: restaurant.name,
-      city: restaurant.address?.city,
+      city: restaurant.city,
       phone: restaurant.owner?.phone,
       email: restaurant.owner?.email,
       source: 'upgrade_request',

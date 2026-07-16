@@ -85,8 +85,8 @@ export async function refreshGoogleData(restaurant, deps = {}) {
     finder = await FinderRestaurant.create({
       finderSlug: `mk-${restaurant._id}`,
       name: details.name || restaurant.name,
-      area: restaurant.address?.area || restaurant.address?.city || 'unknown',
-      city: (restaurant.address?.city || 'mumbai').toLowerCase(),
+      area: restaurant.city || 'unknown',
+      city: (restaurant.city || 'mumbai').toLowerCase(),
       geo: {
         type: 'Point',
         coordinates:

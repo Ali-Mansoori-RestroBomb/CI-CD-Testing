@@ -26,7 +26,7 @@ export function _setGenerateForTests(fn) {
 /** Load restaurant + gate on marketingKit. Returns doc or sends the error response (then returns null). */
 async function loadKitRestaurant(req, res) {
   const restaurant = await Restaurant.findById(req.params.restaurantId)
-    .select('name isSuspended plan settings.marketing address.area address.city')
+    .select('name isSuspended plan settings.marketing city')
     .lean();
   if (!restaurant) {
     res.status(404).json({ error: 'Restaurant not found' });
@@ -182,7 +182,7 @@ export async function generateReview(req, res, next) {
     try {
       variants = await _generate({
         restaurantName: restaurant.name,
-        area: restaurant.address?.area || restaurant.address?.city || '',
+        area: restaurant.city || '',
         aspects: cleanAspects,
         dishNames: dishes.map((d) => d.name),
         freeText: freeText ? String(freeText).trim().slice(0, 300) : '',
