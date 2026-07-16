@@ -1,6 +1,6 @@
-import { describe, it } from 'node:test';
+import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchCommand } from '../commandGrammar.js';
+import { matchCommand, parseAddItem } from '../commandGrammar.js';
 
 describe('matchCommand (Hinglish kitchen commands)', () => {
   const cases = [
@@ -43,4 +43,48 @@ describe('matchCommand (Hinglish kitchen commands)', () => {
     assert.equal(matchCommand('').intent, null);
     assert.equal(matchCommand(null).intent, null);
   });
+});
+
+test('kitchen intent matches under kitchen surface', () => {
+  assert.equal(matchCommand('ho gaya', { surface: 'kitchen' }).intent, 'done');
+});
+
+test('kitchen intent does NOT match under floor surface', () => {
+  assert.equal(matchCommand('ho gaya', { surface: 'floor' }).intent, 'add_item');
+});
+
+test('floor fixed command matches under floor surface only', () => {
+  assert.equal(matchCommand('total kitna hua', { surface: 'floor' }).intent, 'query_total');
+  assert.equal(matchCommand('total kitna hua', { surface: 'kitchen' }).intent, null);
+});
+
+test('default surface is kitchen (back-compat with existing callers)', () => {
+  assert.equal(matchCommand('ho gaya').intent, 'done');
+});
+
+test('parseAddItem extracts leading Hindi number word + item phrase', () => {
+  assert.deepEqual(parseAddItem(['do', 'cappuccino']), { qty: 2, itemPhrase: 'cappuccino' });
+});
+
+test('parseAddItem defaults qty to 1 when no number word', () => {
+  assert.deepEqual(parseAddItem(['veg', 'pizza']), { qty: 1, itemPhrase: 'veg pizza' });
+});
+
+test('parseAddItem handles digit quantities', () => {
+  assert.deepEqual(parseAddItem(['3', 'samosa']), { qty: 3, itemPhrase: 'samosa' });
+});
+
+test('parseAddItem returns null on empty tokens', () => {
+  assert.equal(parseAddItem([]), null);
+});
+
+test('add_item is the floor fallback when no fixed command matches', () => {
+  const r = matchCommand('do cappuccino', { surface: 'floor' });
+  assert.equal(r.intent, 'add_item');
+  assert.equal(r.qty, 2);
+  assert.equal(r.itemPhrase, 'cappuccino');
+});
+
+test('add_item does NOT fire on kitchen surface', () => {
+  assert.equal(matchCommand('do cappuccino', { surface: 'kitchen' }).intent, null);
 });
