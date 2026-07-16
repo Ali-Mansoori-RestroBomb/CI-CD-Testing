@@ -45,27 +45,38 @@ function XIcon({ className }) {
 
 function MenuRow({ item, index }) {
   return (
-    <li className="fresh-rise py-3.5" style={{ animationDelay: `${Math.min(index, 12) * 40}ms` }}>
-      <div className="flex items-baseline gap-2">
-        {item.imageUrl ? (
-          <img src={item.imageUrl} alt="" loading="lazy" className="h-12 w-12 shrink-0 self-center rounded-full object-cover ring-1 ring-[#DCE7DD]" />
-        ) : null}
-        <div className="min-w-0">
-          <p className="text-[16px] font-semibold" style={{ ...SERIF, color: INK }}>{item.name}</p>
-        </div>
-        <span
-          className="mx-1 flex-1 self-center border-b border-dotted"
-          style={{ borderColor: '#C3D2C5', transform: 'translateY(-3px)' }}
+    <li className="fresh-rise flex items-center gap-4 py-4" style={{ animationDelay: `${Math.min(index, 12) * 40}ms` }}>
+      {item.imageUrl ? (
+        <img
+          src={item.imageUrl}
+          alt=""
+          loading="lazy"
+          className="h-[76px] w-[76px] shrink-0 rounded-2xl object-cover shadow-sm ring-1 ring-[#DCE7DD]"
         />
-        <span className="shrink-0 text-[15px] font-semibold tabular-nums" style={{ color: INK }}>
-          {itemPriceLabel(item)}
-        </span>
+      ) : (
+        <div className="flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-2xl bg-[#E9F1EA] ring-1 ring-[#DCE7DD]">
+          <span className="text-2xl italic" style={{ ...SERIF, color: SAGE }}>
+            {(item.name || '?').trim().charAt(0).toUpperCase()}
+          </span>
+        </div>
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <p className="text-[16px] font-semibold" style={{ ...SERIF, color: INK }}>{item.name}</p>
+          <span
+            className="mx-1 flex-1 border-b border-dotted"
+            style={{ borderColor: '#C3D2C5', transform: 'translateY(-3px)' }}
+          />
+          <span className="shrink-0 text-[15px] font-semibold tabular-nums" style={{ color: INK }}>
+            {itemPriceLabel(item)}
+          </span>
+        </div>
+        {item.description ? (
+          <p className="mt-1 text-[13px] italic leading-relaxed" style={{ ...SERIF, color: SAGE }}>
+            {item.description}
+          </p>
+        ) : null}
       </div>
-      {item.description ? (
-        <p className="mt-1 max-w-[85%] text-[13px] italic leading-relaxed" style={{ ...SERIF, color: SAGE }}>
-          {item.description}
-        </p>
-      ) : null}
     </li>
   );
 }
