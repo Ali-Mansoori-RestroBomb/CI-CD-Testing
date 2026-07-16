@@ -533,7 +533,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
       ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
       : takeawayTarget;
     return (
-      <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className={`flex flex-col ${fullscreen ? 'pb-14' : ''}`}>
+      <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
         <OrderScreen
           fullscreen={fullscreen}
           restaurantId={restaurantId}
@@ -557,9 +557,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
 
   // ── Home: spot grid ──────────────────────────────────────────────────────
   return (
-    <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className={`flex flex-col p-3 ${fullscreen ? 'pb-16' : ''}`}>
-      {/* pb-16 in fullscreen: the /pos floating tab bar sits over the bottom edge —
-          without the padding it covers the Add spot row. */}
+    <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col p-3">
       {/* Pending-approval notification bar — renders nothing when empty */}
       <PendingApprovalBar restaurantId={restaurantId} onChange={refresh} />
 
