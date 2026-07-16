@@ -22,3 +22,23 @@ describe('routeUtterance (command vs Ask-Sling question)', () => {
     assert.deepEqual(routeUtterance(''), { kind: 'none' });
   });
 });
+
+import { test } from 'node:test';
+
+test('router passes surface through to grammar (floor add_item)', () => {
+  const r = routeUtterance('do cappuccino', { surface: 'floor' });
+  assert.equal(r.kind, 'command');
+  assert.equal(r.intent, 'add_item');
+  assert.equal(r.qty, 2);
+  assert.equal(r.itemPhrase, 'cappuccino');
+});
+
+test('router default surface is kitchen (back-compat)', () => {
+  const r = routeUtterance('ho gaya');
+  assert.equal(r.kind, 'command');
+  assert.equal(r.intent, 'done');
+});
+
+test('floor unmatched-but-parseable speech becomes add_item, not unknown', () => {
+  assert.equal(routeUtterance('paneer tikka', { surface: 'floor' }).intent, 'add_item');
+});

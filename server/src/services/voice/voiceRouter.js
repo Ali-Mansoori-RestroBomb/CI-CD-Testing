@@ -15,6 +15,15 @@ import { matchCommand } from './commandGrammar.js';
 
 const WAKE_WORDS = ['sling', 'shling', 'sting', 'slink']; // wake word + common ASR near-misses
 
+// Build the command result, carrying add_item's parametric fields but never the
+// internal `matched` debug field (keeps fixed-command output shape stable).
+function toCommand(cmd) {
+  if (cmd.intent === 'add_item') {
+    return { kind: 'command', intent: 'add_item', qty: cmd.qty, itemPhrase: cmd.itemPhrase };
+  }
+  return { kind: 'command', intent: cmd.intent };
+}
+
 function normalize(transcript) {
   return String(transcript || '')
     .toLowerCase()
@@ -23,7 +32,7 @@ function normalize(transcript) {
     .trim();
 }
 
-export function routeUtterance(transcript) {
+export function routeUtterance(transcript, { surface = 'kitchen' } = {}) {
   const text = normalize(transcript);
   if (!text) return { kind: 'none' };
 
@@ -31,12 +40,12 @@ export function routeUtterance(transcript) {
   if (wake) {
     const question = text.replace(wake, '').replace(/\s+/g, ' ').trim();
     if (!question) return { kind: 'wake' };
-    const inner = matchCommand(question);
-    if (inner.intent) return { kind: 'command', intent: inner.intent };
+    const inner = matchCommand(question, { surface });
+    if (inner.intent) return toCommand(inner);
     return { kind: 'question', question };
   }
 
-  const cmd = matchCommand(text);
-  if (cmd.intent) return { kind: 'command', intent: cmd.intent };
+  const cmd = matchCommand(text, { surface });
+  if (cmd.intent) return toCommand(cmd);
   return { kind: 'unknown', text };
 }
