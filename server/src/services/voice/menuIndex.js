@@ -15,8 +15,14 @@
  * Levenshtein alone can't bridge that gap; containment + acronym + per-store aliases,
  * all derived from the real menu, do — with near-zero owner setup.
  */
+import { foldToken, foldPhrase } from './phonetic.js';
+
 const FUZZY_THRESHOLD = 0.7;
+const PHONETIC_FUZZY_THRESHOLD = 0.8; // phonetic space is already normalised, so demand more
+const PHONETIC_MARGIN = 0.04; // two near-equal phonetic hits -> ambiguous, don't guess
 const CONTAINMENT_SCORE = 0.85; // confident-but-not-exact; distinct from fuzzy scores
+const PHON_EXACT_SCORE = 0.9;
+const PHON_TOKEN_SCORE = 0.8;
 
 // Connectives / size / filler / verbs that carry no item identity. Stripped before
 // acronym + containment matching so "chocolate wala de do" reduces to ["chocolate"].
@@ -73,12 +79,15 @@ export function buildMenuIndex(items = []) {
     .map((it) => {
       const normName = norm(it.name);
       const sig = significantTokens(normName);
+      const phonSig = sig.map(foldToken).filter(Boolean);
       return {
         itemId: it._id,
         name: it.name,
         norm: normName,
         tokenSet: new Set(sig),
         sigTokens: sig,
+        phonNorm: foldPhrase(normName),
+        phonTokenSet: new Set(phonSig),
         aliases: Array.isArray(it.aliases) ? it.aliases.map(norm).filter(Boolean) : [],
       };
     });
@@ -126,7 +135,39 @@ export function buildMenuIndex(items = []) {
       if (matches.length) return decide(matches, 'token');
     }
 
-    // 5. fuzzy on the full normalized string (STT mishearings)
+    // ---- phonetic space: absorbs accent/spelling variants the literal tiers missed ----
+    const phonP = foldPhrase(p);
+
+    // 5. phonetic-exact — folded phrase equals a folded name
+    if (phonP) {
+      const pe = entries.filter((e) => e.phonNorm === phonP);
+      if (pe.length) return (pe.length === 1 ? hit(pe[0], PHON_EXACT_SCORE, 'phon-exact') : ambiguous(pe));
+    }
+
+    // 6. phonetic-containment — every folded spoken token appears in the item's folded tokens
+    const phonSig = sig.map(foldToken).filter(Boolean);
+    if (phonSig.length) {
+      const matches = entries.filter((e) => phonSig.every((t) => e.phonTokenSet.has(t)));
+      if (matches.length) return (matches.length === 1 ? hit(matches[0], PHON_TOKEN_SCORE, 'phon-token') : ambiguous(matches));
+    }
+
+    // 7. phonetic-fuzzy — Levenshtein in phonetic space; ambiguous if top two are within a margin
+    let pBest = null, pBestScore = 0, pSecond = 0;
+    if (phonP) {
+      for (const e of entries) {
+        const s = similarity(phonP, e.phonNorm);
+        if (s > pBestScore) { pSecond = pBestScore; pBestScore = s; pBest = e; }
+        else if (s > pSecond) { pSecond = s; }
+      }
+      if (pBest && pBestScore >= PHONETIC_FUZZY_THRESHOLD) {
+        if (pBestScore - pSecond < PHONETIC_MARGIN) {
+          return { ambiguous: true, candidates: entries.filter((e) => pBestScore - similarity(phonP, e.phonNorm) < PHONETIC_MARGIN).map((e) => ({ itemId: e.itemId, name: e.name })) };
+        }
+        return hit(pBest, Number(pBestScore.toFixed(3)), 'phon-fuzzy');
+      }
+    }
+
+    // 8. literal fuzzy on the raw normalized string (final catch for odd STT errors)
     let best = null;
     let bestScore = 0;
     for (const e of entries) {

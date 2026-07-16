@@ -2,8 +2,11 @@
  * Deterministic Hinglish command grammar — pure, no I/O, no LLM.
  * Surface-tagged: each intent belongs to one surface ('kitchen' | 'floor').
  * matchCommand(transcript, { surface }) matches only that surface's intents.
- * add_item is parametric (qty + item phrase), handled as a floor fallback.
+ * Matching runs literal first, then a phonetic pass (so accent/spelling variants
+ * match without listing them all). add_item is the floor fallback.
  */
+import { foldTokens } from './phonetic.js';
+
 const GRAMMAR = [
   // Kitchen — "this dish is finished / move on / pause". Wide Hinglish + Hindi coverage;
   // every phrase is whole-word matched, so short words never match inside a longer one.
@@ -40,6 +43,16 @@ const GRAMMAR = [
     'bill nikaalo', 'bill nikaal', 'bill nikalo', 'print karo', 'print', 'print kar do',
     'bill do', 'bill de do', 'bill print', 'receipt do', 'receipt nikaalo', 'bill chhaap do'] },
 ];
+
+// Pre-fold every grammar phrase's tokens once, so the phonetic pass is a plain
+// token-sequence compare (no per-call folding of the whole grammar).
+const FOLDED_GRAMMAR = GRAMMAR.map((g) => ({
+  intent: g.intent,
+  surface: g.surface,
+  source: g.phrases,
+  literal: g.phrases.map((p) => p.split(' ')),
+  phonetic: g.phrases.map((p) => foldTokens(p.split(' '))),
+}));
 
 // Words that negate a "done" claim — guards against "not ready" / "ready nahi" /
 // "incomplete" being mis-heard as a completion command and silently marking an order ready.
@@ -127,16 +140,29 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
   // Whole-utterance "punch" homophone — only when it's the entire phrase (see set def).
   if (surface === 'floor' && PUNCH_HOMOPHONES.has(text)) return { intent: 'punch', matched: text };
   const negated = toks.some((t) => NEGATIONS.has(t));
-  for (const { intent, surface: s, phrases } of GRAMMAR) {
-    if (s !== surface) continue;
-    for (const p of phrases) {
-      if (phraseInTokens(p.split(' '), toks)) {
-        // Never auto-complete an order under negation ("not ready", "ready nahi").
-        if (intent === 'done' && negated) return { intent: null, suppressed: 'negation' };
-        return { intent, matched: p };
+
+  // A "done" match under negation must never auto-complete ("not ready", "ready nahi").
+  const settle = (intent, matched) =>
+    (intent === 'done' && negated) ? { intent: null, suppressed: 'negation' } : { intent, matched };
+
+  // Pass 1 — literal. Pass 2 — phonetic (folded both sides), so accent/spelling
+  // variants match without being listed. Literal wins to keep behaviour stable.
+  for (const g of FOLDED_GRAMMAR) {
+    if (g.surface !== surface) continue;
+    for (let i = 0; i < g.literal.length; i++) {
+      if (phraseInTokens(g.literal[i], toks)) return settle(g.intent, g.literal[i].join(' '));
+    }
+  }
+  const foldedToks = foldTokens(toks);
+  for (const g of FOLDED_GRAMMAR) {
+    if (g.surface !== surface) continue;
+    for (let i = 0; i < g.phonetic.length; i++) {
+      if (g.phonetic[i].length && phraseInTokens(g.phonetic[i], foldedToks)) {
+        return settle(g.intent, g.source[i]);
       }
     }
   }
+
   // Floor-only parametric fallback: treat leftover speech as an item to add.
   if (surface === 'floor') {
     const parsed = parseAddItem(toks);

@@ -140,6 +140,15 @@
     { "spoken": "roti teen karo", "qty": 3, "itemId": "m11" },
 
     { "spoken": "biryani", "qty": 1, "miss": true },
-    { "spoken": "ek dosa", "qty": 1, "miss": true }
+    { "spoken": "ek dosa", "qty": 1, "miss": true },
+
+    { "spoken": "kofi", "qty": 1, "ambiguous": true },
+    { "spoken": "masaala chai", "qty": 1, "itemId": "m3" },
+    { "spoken": "do masaala chaai", "qty": 2, "itemId": "m3" },
+    { "spoken": "panir tikka", "qty": 1, "itemId": "m10" },
+    { "spoken": "samosaa", "qty": 1, "itemId": "m7" },
+    { "spoken": "do tika", "qty": 2, "itemId": "m10" },
+    { "spoken": "kappuchino", "qty": 1, "itemId": "m1" },
+    { "spoken": "tandoori rotii", "qty": 1, "itemId": "m11" }
   ]
 }
