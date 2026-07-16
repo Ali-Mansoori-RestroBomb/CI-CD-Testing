@@ -19,6 +19,27 @@ function Field({ label, hint, children }) {
 
 const INPUT_CLS = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm';
 
+const MENU_THEMES = [
+  {
+    key: 'lively',
+    name: 'Lively',
+    line: 'Colourful, playful, full of energy — great for cafes & street food.',
+    swatch: ['#FFF7EC', '#F97316', '#EC4899', '#14B8A6'],
+  },
+  {
+    key: 'royal',
+    name: 'Royal',
+    line: 'Dark & gold, candle-lit elegance — great for fine dining & lounges.',
+    swatch: ['#171310', '#E8B44C', '#F5EFE7', '#221B14'],
+  },
+  {
+    key: 'fresh',
+    name: 'Fresh',
+    line: 'Airy botanical calm — great for health cafes, bakeries & tea rooms.',
+    swatch: ['#F6FAF4', '#1E3A2F', '#5A7A62', '#FFFFFF'],
+  },
+];
+
 export default function MarketingSettingsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
@@ -38,6 +59,7 @@ export default function MarketingSettingsPage() {
       followRewardEnabled: m.followRewardEnabled !== false,
       followRewardText: m.followRewardText || '',
       dailyGoogleTarget: m.dailyGoogleTarget ?? 8,
+      menuTheme: m.menuTheme || 'lively',
     });
   }, [restaurant]);
 
@@ -78,6 +100,33 @@ export default function MarketingSettingsPage() {
           <Field label="Daily Google target" hint="Max customers per day sent to post on Google — keeps growth natural. 5–8 is a good range.">
             <input type="number" min="0" max="50" className={INPUT_CLS} value={form.dailyGoogleTarget} onChange={(e) => set('dailyGoogleTarget', e.target.value)} />
           </Field>
+        </div>
+      </Card>
+
+      <Card title="Menu look" className="mb-4">
+        <p className="mb-3 text-sm text-gray-500">How your QR menu appears to customers. Changes apply instantly.</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {MENU_THEMES.map((t) => {
+            const on = form.menuTheme === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => set('menuTheme', t.key)}
+                className={`rounded-xl border-2 p-3 text-left transition duration-150 active:scale-[0.98] ${
+                  on ? 'border-primary-500 bg-primary-50' : 'border-gray-200 bg-white hover:border-gray-300'
+                }`}
+              >
+                <div className="mb-2 flex gap-1">
+                  {t.swatch.map((c) => (
+                    <span key={c} className="h-5 w-5 rounded-full ring-1 ring-black/10" style={{ background: c }} />
+                  ))}
+                </div>
+                <p className="text-sm font-semibold text-gray-900">{t.name}</p>
+                <p className="mt-0.5 text-xs text-gray-500">{t.line}</p>
+              </button>
+            );
+          })}
         </div>
       </Card>
 

@@ -76,6 +76,7 @@ export async function getMarketingConfig(req, res, next) {
       instagramHandle: m.instagramHandle || '',
       followRewardEnabled: m.followRewardEnabled !== false && !!m.instagramHandle,
       followRewardText: m.followRewardText || '',
+      menuTheme: m.menuTheme || 'lively',
       todaySpecial: m.todaySpecial?.text ? { text: m.todaySpecial.text, updatedAt: m.todaySpecial.updatedAt } : null,
     });
   } catch (err) {

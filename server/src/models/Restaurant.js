@@ -278,6 +278,8 @@ const RestaurantSchema = new Schema(
         dailyGoogleTarget: { type: Number, default: 8 },
         /** Hard daily cap on AI review generations (abuse control). */
         reviewDailyCap: { type: Number, default: 200 },
+        /** Customer menu page look — owner-selectable (Settings) or set at onboarding. */
+        menuTheme: { type: String, enum: ['lively', 'royal', 'fresh'], default: 'lively' },
         todaySpecial: {
           text: { type: String, default: '' },
           updatedAt: { type: Date },

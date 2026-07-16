@@ -193,7 +193,9 @@ const SETTINGS_WHITELIST = [
   'followRewardText',
   'dailyGoogleTarget',
   'reviewDailyCap',
+  'menuTheme',
 ];
+const MENU_THEMES = ['lively', 'royal', 'fresh'];
 
 export async function patchSettings(req, res, next) {
   try {
@@ -204,6 +206,9 @@ export async function patchSettings(req, res, next) {
       if (!(key in (req.body || {}))) continue;
       let value = req.body[key];
       if (key === 'followRewardEnabled') value = value === true;
+      else if (key === 'menuTheme') {
+        if (!MENU_THEMES.includes(value)) continue;
+      }
       else if (key === 'dailyGoogleTarget' || key === 'reviewDailyCap') {
         value = Math.max(0, Math.min(1000, parseInt(value, 10) || 0));
       } else {
