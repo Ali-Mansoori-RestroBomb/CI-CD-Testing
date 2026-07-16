@@ -42,6 +42,7 @@ const SupportQueuePage = lazy(() => import('./pages/superadmin/SupportQueuePage.
 const AlertsPage = lazy(() => import('./pages/superadmin/AlertsPage.jsx'));
 const LeadsPage = lazy(() => import('./pages/superadmin/LeadsPage.jsx'));
 const CreateRestaurantPage = lazy(() => import('./pages/superadmin/CreateRestaurantPage.jsx'));
+const CreateMarketingKitPage = lazy(() => import('./pages/superadmin/CreateMarketingKitPage.jsx'));
 const RestaurantsPage = lazy(() => import('./pages/superadmin/RestaurantsPage.jsx'));
 const AnalyticsPage = lazy(() => import('./pages/owner/AnalyticsPage.jsx'));
 const MenuDoctor = lazy(() => import('./pages/owner/MenuDoctor.jsx'));
@@ -222,6 +223,7 @@ function App() {
         <Route path="/superadmin" element={<SuperadminLayout />}>
           <Route index element={<SuperadminDashboard />} />
           <Route path="restaurants/new" element={<CreateRestaurantPage />} />
+          <Route path="marketing-kits/new" element={<CreateMarketingKitPage />} />
           <Route path="restaurants" element={<RestaurantsPage />} />
           <Route path="restaurants/:id" element={<RestaurantDetailPage />} />
           <Route path="complaints" element={<ComplaintsQueue />} />
