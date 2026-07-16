@@ -6,13 +6,15 @@
  *   header: api-subscription-key
  *   fields: file (binary), model (saarika:v2.5 | saaras:v3), language_code, mode (saaras only)
  *   For Hinglish/code-mixed, saaras:v3 + mode=codemix is the sweet spot.
- * Batch endpoint (no public WS streaming yet) — the gateway feeds it VAD-segmented utterances.
+ * Batch multipart + WebSocket streaming (saaras:v3 codemix) — the gateway feeds
+ * batch VAD-segmented utterances, or streams frames for lower end-to-end latency.
  *
  * Key lives in server/.env as SARVAM_API_KEY (you add it; never committed).
  */
 import { Blob } from 'node:buffer';
 
 const SARVAM_STT_URL = 'https://api.sarvam.ai/speech-to-text';
+const SARVAM_STT_WS_URL = 'wss://api.sarvam.ai/speech-to-text/ws';
 
 export function createSarvamProvider({
   apiKey = process.env.SARVAM_API_KEY,
@@ -20,6 +22,7 @@ export function createSarvamProvider({
   mode = process.env.SARVAM_STT_MODE || 'codemix',
   languageCode = process.env.SARVAM_STT_LANG || 'unknown',
   fetchImpl = globalThis.fetch,
+  WebSocketImpl = null,
 } = {}) {
   if (!apiKey) throw new Error('SARVAM_API_KEY is not set (add it to server/.env)');
 
@@ -43,5 +46,38 @@ export function createSarvamProvider({
     return { transcript: data.transcript || '', languageCode: data.language_code, raw: data };
   }
 
-  return { name: 'sarvam', model, transcribe };
+  async function* transcribeStream(audioChunks, { model: m = model, mode: md = mode } = {}) {
+    const WsImpl = WebSocketImpl || (await import('ws')).WebSocket;
+    const url = `${SARVAM_STT_WS_URL}?model=${encodeURIComponent(m)}${md ? `&mode=${encodeURIComponent(md)}` : ''}`;
+    const ws = new WsImpl(url, { headers: { 'api-subscription-key': apiKey } });
+
+    const queue = [];
+    let resolveNext = null;
+    let done = false;
+    const push = (v) => { if (resolveNext) { resolveNext(v); resolveNext = null; } else queue.push(v); };
+
+    ws.on('open', async () => {
+      try {
+        for await (const chunk of audioChunks) ws.send(chunk);
+      } finally {
+        try { ws.close(); } catch { /* already closing */ }
+      }
+    });
+    ws.on('message', (data) => {
+      let msg; try { msg = JSON.parse(String(data)); } catch { return; }
+      if (msg && typeof msg.transcript === 'string') {
+        push({ transcript: msg.transcript, isFinal: msg.type === 'final' });
+      }
+    });
+    ws.on('close', () => { done = true; push(null); });
+    ws.on('error', () => { done = true; push(null); });
+
+    while (true) {
+      const v = queue.length ? queue.shift() : await new Promise((r) => { resolveNext = r; });
+      if (v === null) { if (done && queue.length === 0) break; else continue; }
+      yield v;
+    }
+  }
+
+  return { name: 'sarvam', model, transcribe, transcribeStream };
 }
