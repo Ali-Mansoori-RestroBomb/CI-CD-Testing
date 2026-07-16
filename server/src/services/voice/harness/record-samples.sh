@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+#
+# Phase A voice-sample recorder (macOS). Records a curated set of Hinglish
+# utterances as 16kHz mono WAVs, named the way measure.mjs expects:
+#   <surface>__<intent>__<expectedItem>[__<freeLabel>].wav
+# Anything after the 3rd `__` segment is ignored by the harness (lets you take
+# multiple variants of the same item without name collisions).
+#
+# Usage:  bash record-samples.sh [output-dir] [audio-device-index]
+#   output-dir     default ./voice-samples
+#   audio-device   default 0  (MacBook Pro Microphone; run the ffmpeg -list_devices
+#                              command in the README to find yours)
+#
+# First run will trigger a macOS microphone-permission prompt for your terminal —
+# allow it, then re-run. Each clip records for 4 seconds after you press Enter.
+
+set -euo pipefail
+
+OUT="${1:-./voice-samples}"
+DEV="${2:-0}"
+DUR="${REC_SECONDS:-4}"
+mkdir -p "$OUT"
+
+# filename (without .wav)                     | what to say
+UTTERANCES=(
+  "kitchen__done__x__hogaya|ho gaya"
+  "kitchen__done__x__bangaya|ban gaya"
+  "kitchen__next__x__agla|agla"
+  "kitchen__hold__x__ruko|ruko"
+  "floor__add_item__cappuccino|do cappuccino"
+  "floor__add_item__cappuccino__slow|ek cappuccino"
+  "floor__add_item__veg pizza|do veg pizza"
+  "floor__add_item__masala chai|teen masala chai"
+  "floor__add_item__cold coffee|ek cold coffee"
+  "floor__add_item__samosa|do samosa"
+  "floor__query_total__x|total kitna hua"
+  "floor__punch__x|punch karo"
+)
+
+echo "Recording ${#UTTERANCES[@]} clips to: $OUT"
+echo "Audio device index: $DEV   |   duration: ${DUR}s each"
+echo "Tip: speak clearly right after you press Enter. Ctrl-C to stop anytime."
+echo
+
+i=1
+for entry in "${UTTERANCES[@]}"; do
+  name="${entry%%|*}"
+  say="${entry#*|}"
+  printf '[%2d/%d] SAY: "%s"\n' "$i" "${#UTTERANCES[@]}" "$say"
+  read -r -p "        Press Enter to record ${DUR}s... " _
+  ffmpeg -hide_banner -loglevel error -y \
+    -f avfoundation -i ":${DEV}" -t "$DUR" -ar 16000 -ac 1 \
+    "$OUT/${name}.wav"
+  echo "        saved ${name}.wav"
+  echo
+  i=$((i+1))
+done
+
+echo "Done. ${#UTTERANCES[@]} clips in $OUT"
+echo "Now run the measurement:"
+echo "  node --env-file=.env src/services/voice/harness/measure.mjs \"$OUT\""
