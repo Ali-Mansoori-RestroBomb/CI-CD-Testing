@@ -79,7 +79,7 @@ const ASPECT_TEXT = {
   service: 'the service/staff',
 };
 
-export function buildReviewPrompt({ restaurantName, area, aspects, dishNames, freeText, seed, recentOpenings }) {
+export function buildReviewPrompt({ restaurantName, area, aspects, dishNames, freeText, seed, recentOpenings, styleAnchors }) {
   const aspectsText = (aspects || []).map((a) => ASPECT_TEXT[a] || a).join(' and ');
   const lines = [
     'You write short Google reviews in the voice of a real Indian restaurant customer who just visited.',
@@ -87,6 +87,13 @@ export function buildReviewPrompt({ restaurantName, area, aspects, dishNames, fr
     `Restaurant: ${restaurantName}${area ? ` (${area})` : ''}`,
     `The customer loved: ${aspectsText || 'the overall experience'}`,
   ];
+  if (styleAnchors?.length) {
+    lines.push(
+      '',
+      'Real reviews people wrote for this place — match their natural style variety, do NOT copy their phrases:',
+      ...styleAnchors.slice(0, 6).map((t) => `- "${String(t).slice(0, 200)}"`)
+    );
+  }
   if (dishNames?.length) lines.push(`Dishes they picked out: ${dishNames.join(', ')}`);
   if (freeText) lines.push(`In their own words: "${freeText}"`);
   lines.push(
@@ -122,13 +129,13 @@ function openingOf(text, words = 5) {
   return String(text || '').split(/\s+/).slice(0, words).join(' ');
 }
 
-async function generateOne({ restaurantName, area, aspects, dishNames, freeText, recentTexts, language }, { claude, rng }) {
+async function generateOne({ restaurantName, area, aspects, dishNames, freeText, recentTexts, styleAnchors, language }, { claude, rng }) {
   const recentOpenings = (recentTexts || []).slice(0, 30).map((t) => openingOf(t)).filter(Boolean).slice(0, 12);
   let attempt = 0;
   let text = '';
   while (attempt < 2) {
     const seed = pickSeed(rng, language);
-    const prompt = buildReviewPrompt({ restaurantName, area, aspects, dishNames, freeText, seed, recentOpenings });
+    const prompt = buildReviewPrompt({ restaurantName, area, aspects, dishNames, freeText, seed, recentOpenings, styleAnchors });
     const message = await claude.messages.create({
       max_tokens: 200,
       model: AI_MODELS.fast,

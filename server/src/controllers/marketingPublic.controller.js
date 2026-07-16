@@ -9,6 +9,7 @@ import Voucher from '../models/Voucher.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { issueVoucher } from '../services/voucher.service.js';
 import { generateReviewVariants } from '../services/marketingReview.service.js';
+import { getGoogleSnapshot } from '../services/places.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 
 /** IST calendar-day key 'YYYY-MM-DD' (same convention as cron.service getTodayYmdIST). */
@@ -170,6 +171,13 @@ export async function generateReview(req, res, next) {
       .lean();
     const recentTexts = recentDocs.flatMap((d) => (d.selectedText ? [d.selectedText] : d.variants?.slice(0, 1) || []));
 
+    /** Real-review style anchors (spec anti-spam §2) — from the linked FinderRestaurant's Google snapshot. */
+    let styleAnchors = [];
+    try {
+      const snapshot = await getGoogleSnapshot(restaurant);
+      styleAnchors = (snapshot?.recentReviews || []).map((r) => r.text).filter(Boolean).slice(0, 6);
+    } catch (_) { /* anchors are best-effort */ }
+
     let variants;
     try {
       variants = await _generate({
@@ -179,6 +187,7 @@ export async function generateReview(req, res, next) {
         dishNames: dishes.map((d) => d.name),
         freeText: freeText ? String(freeText).trim().slice(0, 300) : '',
         recentTexts,
+        styleAnchors,
       });
     } catch (aiErr) {
       console.error('[marketing] review generation failed:', aiErr.message);

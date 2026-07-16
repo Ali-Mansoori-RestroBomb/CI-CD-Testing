@@ -47,6 +47,21 @@ describe('marketingReview.service', () => {
     assert.doesNotMatch(prompt, /best .* in Malad/i);
   });
 
+  test('prompt includes real-review style anchors when provided', () => {
+    const prompt = buildReviewPrompt({
+      restaurantName: 'K-Town Cafe',
+      area: '',
+      aspects: ['food'],
+      dishNames: [],
+      freeText: '',
+      seed: pickSeed(() => 0.5, 'english'),
+      recentOpenings: [],
+      styleAnchors: ['Chai yahan ki best hai, must try bun maska.'],
+    });
+    assert.match(prompt, /Chai yahan ki best hai/);
+    assert.match(prompt, /do NOT copy their phrases/);
+  });
+
   test('generateReviewVariants returns 2 variants from the fake client', async () => {
     const claude = fakeClaude(['Momos ekdum mast the, service bhi fast!', 'Really enjoyed the momos, quick friendly service.']);
     const variants = await generateReviewVariants(
