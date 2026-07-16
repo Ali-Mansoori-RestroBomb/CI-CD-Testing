@@ -11,7 +11,8 @@
     { "_id": "m7", "name": "Samosa" },
     { "_id": "m8", "name": "Filter Coffee" },
     { "_id": "m9", "name": "Butter Chicken", "aliases": ["bc"] },
-    { "_id": "m10", "name": "Paneer Tikka" }
+    { "_id": "m10", "name": "Paneer Tikka" },
+    { "_id": "m11", "name": "Tandoori Roti" }
   ],
 
   "commands": [
@@ -130,6 +131,13 @@
     { "spoken": "paneer tikka", "qty": 1, "itemId": "m10" },
     { "spoken": "paneer", "qty": 1, "itemId": "m10" },
     { "spoken": "tikka", "qty": 1, "itemId": "m10" },
+
+    { "spoken": "roti", "qty": 1, "itemId": "m11" },
+    { "spoken": "paanch roti", "qty": 5, "itemId": "m11" },
+    { "spoken": "roti paanch", "qty": 5, "itemId": "m11" },
+    { "spoken": "roti paanch karo", "qty": 5, "itemId": "m11" },
+    { "spoken": "teen roti", "qty": 3, "itemId": "m11" },
+    { "spoken": "roti teen karo", "qty": 3, "itemId": "m11" },
 
     { "spoken": "biryani", "qty": 1, "miss": true },
     { "spoken": "ek dosa", "qty": 1, "miss": true }

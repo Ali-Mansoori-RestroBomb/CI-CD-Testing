@@ -78,6 +78,39 @@ test('parseAddItem returns null on empty tokens', () => {
   assert.equal(parseAddItem([]), null);
 });
 
+test('parseAddItem reads a TRAILING quantity ("roti paanch" = 5 roti)', () => {
+  assert.deepEqual(parseAddItem(['roti', 'paanch']), { qty: 5, itemPhrase: 'roti' });
+});
+
+test('parseAddItem strips a trailing imperative verb before the quantity', () => {
+  assert.deepEqual(parseAddItem(['roti', 'paanch', 'karo']), { qty: 5, itemPhrase: 'roti' });
+  assert.deepEqual(parseAddItem(['roti', 'teen', 'karo']), { qty: 3, itemPhrase: 'roti' });
+});
+
+test('parseAddItem treats trailing "do" as the verb "give", not the number 2', () => {
+  // "chai do" = give chai (qty stays 1); menuIndex strips the filler "do" later.
+  assert.deepEqual(parseAddItem(['chai', 'do']), { qty: 1, itemPhrase: 'chai do' });
+});
+
+test('parseAddItem keeps leading quantity working ("do chai" = 2 chai)', () => {
+  assert.deepEqual(parseAddItem(['do', 'chai']), { qty: 2, itemPhrase: 'chai' });
+});
+
+test('parseAddItem: a lone number with no item is not a quantity', () => {
+  // "paanch" alone has no dish — don't strip it to an empty phrase.
+  assert.deepEqual(parseAddItem(['paanch']), { qty: 1, itemPhrase: 'paanch' });
+});
+
+test('punch homophone fires only as a WHOLE utterance, never buried', () => {
+  // Bare "paanch karo" (misheard "punch karo") -> punch.
+  assert.equal(matchCommand('paanch karo', { surface: 'floor' }).intent, 'punch');
+  // But "roti paanch karo" is a real quantity, NOT a punch.
+  const r = matchCommand('roti paanch karo', { surface: 'floor' });
+  assert.equal(r.intent, 'add_item');
+  assert.equal(r.qty, 5);
+  assert.equal(r.itemPhrase, 'roti');
+});
+
 test('add_item is the floor fallback when no fixed command matches', () => {
   const r = matchCommand('do cappuccino', { surface: 'floor' });
   assert.equal(r.intent, 'add_item');

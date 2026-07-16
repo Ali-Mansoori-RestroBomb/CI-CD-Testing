@@ -32,11 +32,7 @@ const GRAMMAR = [
     'order dikhao', 'order padho', 'kya add kiya', 'list bolo'] },
   { intent: 'punch', surface: 'floor', phrases: [
     'punch karo', 'punch kar do', 'punch', 'kitchen bhejo', 'kitchen bhej do', 'kitchen ko bhejo',
-    'order laga do', 'laga do', 'lagao', 'send karo', 'send', 'kot bhejo', 'order daal do', 'daal do', 'confirm karo',
-    // "punch" is frequently misheard as "paanch"/"panch" (=5). "<number> karo" is never
-    // a real quantity utterance, so mapping these whole phrases to punch is safe and
-    // fixes the homophone measured 2026-07-16 (don't add bare "paanch" — that IS 5).
-    'paanch karo', 'panch karo', 'paunch karo', 'paanch karo'] },
+    'order laga do', 'laga do', 'lagao', 'send karo', 'send', 'kot bhejo', 'order daal do', 'daal do', 'confirm karo'] },
   { intent: 'settle', surface: 'floor', phrases: [
     'settle karo', 'settle', 'bill settle', 'bill settle karo', 'payment le lo', 'payment ho gaya',
     'paisa le lo', 'paid', 'paid ho gaya', 'close karo', 'table close', 'settle kar do'] },
@@ -53,6 +49,17 @@ export const NUMBER_WORDS = {
   ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, panch: 5,
   che: 6, chah: 6, chhe: 6, saat: 7, aath: 8, nau: 9, das: 10,
 };
+
+// "punch" is frequently misheard as "paanch"/"panch" (=5). Mapping these to punch is
+// only safe as a WHOLE utterance — buried inside a longer phrase ("roti paanch karo" =
+// "make it 5 rotis") they are a real quantity, not a punch. Matched by exact equality,
+// never as a subsequence. (Measured 2026-07-16.)
+const PUNCH_HOMOPHONES = new Set(['paanch karo', 'panch karo', 'paunch karo']);
+
+// Trailing imperative verbs stripped before quantity parsing, so "roti paanch karo"
+// reduces to "roti paanch". NOT including bare 'do'/'de' — 'do' is also the number 2,
+// and trailing "…do" almost always means "give" (menuIndex strips it as filler).
+const TRAILING_VERBS = new Set(['karo', 'kardo', 'kar', 'dedo', 'dijiye', 'lao', 'lana', 'chahiye', 'chaiye']);
 
 function normalize(transcript) {
   return String(transcript || '')
@@ -74,24 +81,41 @@ function phraseInTokens(phraseTokens, toks) {
   return false;
 }
 
+function asQty(tok) {
+  if (tok == null) return null;
+  if (NUMBER_WORDS[tok] != null) return NUMBER_WORDS[tok];
+  if (/^\d+$/.test(tok)) return parseInt(tok, 10);
+  return null;
+}
+
 /**
- * Parse an add-item utterance: an optional leading quantity (Hindi number word
- * or digit), then the remaining tokens as the item phrase.
- * Returns { qty, itemPhrase } or null if there is nothing to add.
+ * Parse an add-item utterance into { qty, itemPhrase }, or null if nothing to add.
+ * Quantity may come FIRST ("do cappuccino" = 2 cappuccino) or LAST ("roti paanch" =
+ * 5 roti) — trailing is the natural phrasing when adjusting a count. Trailing
+ * imperative verbs ("roti paanch karo") are stripped first. Bare trailing 'do' is
+ * treated as the verb "give", never as the number 2 (menuIndex strips it as filler).
  */
 export function parseAddItem(tokens) {
   if (!tokens || tokens.length === 0) return null;
+  let toks = tokens.slice();
+  while (toks.length && TRAILING_VERBS.has(toks[toks.length - 1])) toks.pop();
+  if (toks.length === 0) return null;
+
   let qty = 1;
-  let rest = tokens;
-  const first = tokens[0];
-  if (NUMBER_WORDS[first] != null) {
-    qty = NUMBER_WORDS[first];
-    rest = tokens.slice(1);
-  } else if (/^\d+$/.test(first)) {
-    qty = parseInt(first, 10);
-    rest = tokens.slice(1);
+  const leadQty = asQty(toks[0]);
+  if (leadQty != null && toks.length > 1) {
+    // Leading number is a quantity only if something follows it to be the item.
+    qty = leadQty;
+    toks = toks.slice(1);
+  } else {
+    const lastTok = toks[toks.length - 1];
+    const tailQty = lastTok === 'do' ? null : asQty(lastTok); // trailing 'do' = "give", not 2
+    if (tailQty != null && toks.length > 1) {
+      qty = tailQty;
+      toks = toks.slice(0, -1);
+    }
   }
-  const itemPhrase = rest.join(' ').trim();
+  const itemPhrase = toks.join(' ').trim();
   if (!itemPhrase) return null;
   return { qty, itemPhrase };
 }
@@ -100,6 +124,8 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
   const text = normalize(transcript);
   if (!text) return { intent: null };
   const toks = text.split(' ');
+  // Whole-utterance "punch" homophone — only when it's the entire phrase (see set def).
+  if (surface === 'floor' && PUNCH_HOMOPHONES.has(text)) return { intent: 'punch', matched: text };
   const negated = toks.some((t) => NEGATIONS.has(t));
   for (const { intent, surface: s, phrases } of GRAMMAR) {
     if (s !== surface) continue;
