@@ -141,6 +141,42 @@ async function generateOne({ restaurantName, area, aspects, dishNames, freeText,
   return text; // keep the last attempt even if similar — never block the customer
 }
 
+function buildReplyPrompt({ restaurantName, reviewText, rating, authorName, language }) {
+  const lang = LANGUAGES[language] || LANGUAGES.english;
+  return [
+    `You are the owner of ${restaurantName}, replying to a Google review. Write ONE short reply (1-3 sentences).`,
+    '',
+    `Review${rating ? ` (${rating} stars)` : ''}${authorName ? ` by ${authorName}` : ''}: "${reviewText}"`,
+    '',
+    'Rules:',
+    `- Language: ${lang.hint}`,
+    '- Thank them genuinely and address something specific they mentioned.',
+    '- For a critical review: apologize sincerely, no excuses, invite them back.',
+    '- Never promise discounts, offers, or compensation.',
+    '- Sound like a real owner, warm and human — not a corporate template.',
+    '- Output only the reply text, nothing else.',
+  ].join('\n');
+}
+
+/**
+ * Owner-side assisted replies: 2 drafts (Hinglish-leaning, English-leaning).
+ * @param {{restaurantName, reviewText, rating?, authorName?}} input
+ * @param {{claude?}} deps — injectable for tests
+ */
+export async function generateReplyDrafts(input, deps = {}) {
+  const claude = deps.claude || realClient;
+  const out = [];
+  for (const language of ['hinglish', 'english']) {
+    const message = await claude.messages.create({
+      max_tokens: 150,
+      model: AI_MODELS.fast,
+      messages: [{ role: 'user', content: buildReplyPrompt({ ...input, language }) }],
+    });
+    out.push(message.content?.[0]?.type === 'text' ? message.content[0].text.trim() : '');
+  }
+  return out;
+}
+
 /**
  * Generate the 2 review variants (index 0 Hinglish-leaning, index 1 English-leaning).
  * @param {{restaurantName, area, aspects, dishNames, freeText, recentTexts}} input

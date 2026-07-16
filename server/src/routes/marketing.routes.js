@@ -1,0 +1,24 @@
+import express from 'express';
+import { requireOwnerOrManager, requireBilling } from '../middleware/auth.middleware.js';
+import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
+import { validateObjectId } from '../middleware/validateObjectId.js';
+import * as marketingController from '../controllers/marketing.controller.js';
+
+const router = express.Router();
+router.use(validateObjectId('restaurantId'));
+
+const gate = [requireOwnerOrManager, requireActivePlan, requirePlanFeature('marketingKit')];
+/** Redeem screen is used by counter staff too (cashier/supervisor). */
+const redeemGate = [requireBilling, requireActivePlan, requirePlanFeature('marketingKit')];
+
+router.get('/:restaurantId/marketing/stats', ...gate, marketingController.getStats);
+router.get('/:restaurantId/marketing/reviews', ...gate, marketingController.listReviews);
+router.post('/:restaurantId/marketing/reviews/reply-draft', ...gate, marketingController.replyDraft);
+router.get('/:restaurantId/marketing/vouchers/:code', ...redeemGate, marketingController.lookupVoucher);
+router.post('/:restaurantId/marketing/vouchers/:code/redeem', ...redeemGate, marketingController.redeemVoucher);
+router.patch('/:restaurantId/marketing/settings', ...gate, marketingController.patchSettings);
+router.put('/:restaurantId/marketing/special', ...gate, marketingController.putSpecial);
+router.post('/:restaurantId/marketing/google/refresh', ...gate, marketingController.googleRefresh);
+router.post('/:restaurantId/marketing/upgrade-request', ...gate, marketingController.upgradeRequest);
+
+export default router;

@@ -1,0 +1,272 @@
+import mongoose from 'mongoose';
+import Restaurant from '../models/Restaurant.js';
+import Customer from '../models/Customer.js';
+import WhatsappOptIn from '../models/WhatsappOptIn.js';
+import MarketingScan from '../models/MarketingScan.js';
+import MarketingReview from '../models/MarketingReview.js';
+import Voucher from '../models/Voucher.js';
+import Lead from '../models/Lead.js';
+import { normalizeShortCode } from '../utils/shortCode.js';
+import { generateReplyDrafts } from '../services/marketingReview.service.js';
+import { checkAndIncrementBudget } from '../services/claudeBudget.js';
+import { refreshGoogleData, getGoogleSnapshot } from '../services/places.service.js';
+
+/** IST calendar-day key + its UTC start instant. */
+function ymdIST(date = new Date()) {
+  return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+function istDayStart(ymd = ymdIST()) {
+  return new Date(`${ymd}T00:00:00+05:30`);
+}
+
+/** Test seam — swap the reply generator so tests never call Claude. */
+let _generateReplies = generateReplyDrafts;
+export function _setReplyGenForTests(fn) {
+  _generateReplies = fn || generateReplyDrafts;
+}
+
+async function loadRestaurant(req, res) {
+  const restaurant = await Restaurant.findById(req.params.restaurantId)
+    .select('name plan settings.marketing owner.phone owner.email address')
+    .lean();
+  if (!restaurant) {
+    res.status(404).json({ error: 'Restaurant not found' });
+    return null;
+  }
+  return restaurant;
+}
+
+export async function getStats(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const rid = restaurant._id;
+    const todayStart = istDayStart();
+    const weekStart = new Date(todayStart.getTime() - 6 * 24 * 60 * 60 * 1000);
+    const today = ymdIST();
+
+    const [scansToday, scansWeek, reviewsToday, reviewsWeek, clicksToday, clicksWeek,
+      customers, optIns, vouchersIssued, vouchersRedeemed, followsClaimed] = await Promise.all([
+      MarketingScan.countDocuments({ restaurantId: rid, createdAt: { $gte: todayStart } }),
+      MarketingScan.countDocuments({ restaurantId: rid, createdAt: { $gte: weekStart } }),
+      MarketingReview.countDocuments({ restaurantId: rid, ymdIST: today }),
+      MarketingReview.countDocuments({ restaurantId: rid, createdAt: { $gte: weekStart } }),
+      MarketingReview.countDocuments({ restaurantId: rid, ymdIST: today, googleClicked: true }),
+      MarketingReview.countDocuments({ restaurantId: rid, createdAt: { $gte: weekStart }, googleClicked: true }),
+      Customer.countDocuments({ restaurantId: rid }),
+      WhatsappOptIn.countDocuments({ restaurantId: rid, status: 'in' }),
+      Voucher.countDocuments({ restaurantId: rid }),
+      Voucher.countDocuments({ restaurantId: rid, status: 'used' }),
+      Voucher.countDocuments({ restaurantId: rid, source: 'follow' }),
+    ]);
+
+    const google = await getGoogleSnapshot(restaurant);
+    const m = restaurant.settings?.marketing || {};
+
+    return res.json({
+      today: { scans: scansToday, reviews: reviewsToday, googleClicks: clicksToday },
+      week: { scans: scansWeek, reviews: reviewsWeek, googleClicks: clicksWeek },
+      totals: { customers, optIns, vouchersIssued, vouchersRedeemed, followsClaimed },
+      google: google ? { rating: google.rating, reviewCount: google.reviewCount, fetchedAt: google.fetchedAt } : null,
+      todaySpecial: m.todaySpecial?.text ? m.todaySpecial : null,
+      setup: {
+        googleLinked: !!m.googleReviewUrl,
+        placeIdSet: !!m.googlePlaceId,
+        instagramSet: !!m.instagramHandle,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listReviews(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = 20;
+    const [reviews, total, google] = await Promise.all([
+      MarketingReview.find({ restaurantId: restaurant._id })
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      MarketingReview.countDocuments({ restaurantId: restaurant._id }),
+      getGoogleSnapshot(restaurant),
+    ]);
+    return res.json({
+      reviews,
+      total,
+      page,
+      googleReviews: google?.recentReviews || [],
+      googleFetchedAt: google?.fetchedAt || null,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function replyDraft(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const { reviewText, rating, authorName } = req.body || {};
+    if (!reviewText || !String(reviewText).trim()) {
+      return res.status(400).json({ error: 'reviewText required' });
+    }
+    const budget = await checkAndIncrementBudget(restaurant._id.toString(), restaurant.plan?.tier || 'marketing');
+    if (!budget.allowed) {
+      return res.status(429).json({ error: 'Daily AI limit reached, please try tomorrow' });
+    }
+    let replies;
+    try {
+      replies = await _generateReplies({
+        restaurantName: restaurant.name,
+        reviewText: String(reviewText).trim().slice(0, 1200),
+        rating: rating != null ? Number(rating) : undefined,
+        authorName: authorName ? String(authorName).trim().slice(0, 80) : undefined,
+      });
+    } catch (aiErr) {
+      console.error('[marketing] reply draft failed:', aiErr.message);
+      return res.status(503).json({ error: 'Reply writer is busy, please try again' });
+    }
+    return res.json({ replies });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function lookupVoucher(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const code = normalizeShortCode(req.params.code);
+    const voucher = await Voucher.findOne({ restaurantId: restaurant._id, code }).lean();
+    if (!voucher) return res.status(404).json({ error: 'Voucher not found' });
+    return res.json({ voucher });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function redeemVoucher(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const code = normalizeShortCode(req.params.code);
+    const voucher = await Voucher.findOneAndUpdate(
+      { restaurantId: restaurant._id, code, status: 'active', expiresAt: { $gt: new Date() } },
+      {
+        $set: {
+          status: 'used',
+          redeemedAt: new Date(),
+          redeemedBy: {
+            userId: mongoose.Types.ObjectId.isValid(req.user?.id) ? req.user.id : undefined,
+            name: req.user?.name || '',
+          },
+        },
+      },
+      { new: true }
+    ).lean();
+    if (!voucher) {
+      const exists = await Voucher.findOne({ restaurantId: restaurant._id, code }).lean();
+      if (!exists) return res.status(404).json({ error: 'Voucher not found' });
+      return res.status(409).json({
+        error: exists.status === 'used' ? 'Voucher already used' : 'Voucher expired',
+        voucher: exists,
+      });
+    }
+    return res.json({ voucher });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const SETTINGS_WHITELIST = [
+  'googleReviewUrl',
+  'googlePlaceId',
+  'instagramHandle',
+  'followRewardEnabled',
+  'followRewardText',
+  'dailyGoogleTarget',
+  'reviewDailyCap',
+];
+
+export async function patchSettings(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const updates = {};
+    for (const key of SETTINGS_WHITELIST) {
+      if (!(key in (req.body || {}))) continue;
+      let value = req.body[key];
+      if (key === 'followRewardEnabled') value = value === true;
+      else if (key === 'dailyGoogleTarget' || key === 'reviewDailyCap') {
+        value = Math.max(0, Math.min(1000, parseInt(value, 10) || 0));
+      } else {
+        value = String(value ?? '').trim().slice(0, 500);
+        if (key === 'instagramHandle') value = value.replace(/^@/, '');
+      }
+      updates[`settings.marketing.${key}`] = value;
+    }
+    if (!Object.keys(updates).length) return res.status(400).json({ error: 'Nothing to update' });
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: updates });
+    return res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function putSpecial(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const text = String(req.body?.text ?? '').trim().slice(0, 200);
+    await Restaurant.updateOne(
+      { _id: restaurant._id },
+      { $set: { 'settings.marketing.todaySpecial': { text, updatedAt: new Date() } } }
+    );
+    return res.json({ ok: true, todaySpecial: { text } });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function googleRefresh(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    try {
+      const out = await refreshGoogleData(restaurant);
+      return res.json(out);
+    } catch (e) {
+      if (e.status) return res.status(e.status).json({ error: e.message });
+      throw e;
+    }
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function upgradeRequest(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const interest = req.body?.interest ? String(req.body.interest).trim().slice(0, 120) : '';
+    const note = req.body?.note ? String(req.body.note).trim().slice(0, 500) : '';
+    const lead = await Lead.create({
+      name: restaurant.owner?.name,
+      restaurantName: restaurant.name,
+      city: restaurant.address?.city,
+      phone: restaurant.owner?.phone,
+      email: restaurant.owner?.email,
+      source: 'upgrade_request',
+      referredBy: restaurant._id,
+      notes: [interest && `Interested in: ${interest}`, note].filter(Boolean).join(' — ') || 'Upgrade requested from Marketing Kit panel',
+    });
+    return res.status(201).json({ ok: true, leadId: lead._id });
+  } catch (err) {
+    next(err);
+  }
+}
