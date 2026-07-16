@@ -89,9 +89,17 @@ const LEADING_FILLERS = new Set(['haa', 'haan', 'ha', 'haanji', 'yes', 'ok', 'ok
 // Trailing remove-phrases: "<item> nikaal do / hata do / cancel karo" → remove_item.
 // Without this, a REMOVE request falls into the add_item fallback and ADDS the item.
 const REMOVE_TRAILERS = [
-  ['nikaal', 'do'], ['nikal', 'do'], ['nikaalo'], ['nikalo'], ['nikaal', 'de'],
-  ['hata', 'do'], ['hatado'], ['hatao'], ['hata', 'de'], ['kaat', 'do'], ['kat', 'do'],
+  ['nikaal', 'do'], ['nikal', 'do'], ['nikaalo'], ['nikalo'], ['nikaal', 'de'], ['nikaal'], ['nikal'],
+  ['hata', 'do'], ['hatado'], ['hatao'], ['hata', 'de'], ['hata'], ['kaat', 'do'], ['kat', 'do'],
   ['cancel', 'karo'], ['cancel', 'kar', 'do'], ['cancel'], ['remove', 'karo'], ['remove'],
+];
+
+// "<item> mein kya variant hai?" → query_variants (speak the item's Half/Full/... labels).
+const VARIANT_QUESTION_TAILS = [
+  ['mein', 'kya', 'variant', 'hai'], ['me', 'kya', 'variant', 'hai'],
+  ['mein', 'kya', 'variants', 'hai'], ['me', 'kya', 'variants', 'hai'],
+  ['ka', 'kya', 'variant', 'hai'], ['ka', 'variant', 'kya', 'hai'],
+  ['ke', 'variant', 'kya', 'hai'], ['mein', 'kaunsa', 'variant', 'hai'],
 ];
 
 // "<category> mein kya kya hai?" question tails → query_category with the leading phrase.
@@ -227,6 +235,11 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
   // "<X> mein kya kya hai?" — a category question. Checked BEFORE the fixed commands,
   // because bare "kya kya hai" (no prefix) must still match query_order below.
   if (surface === 'floor') {
+    for (const tail of VARIANT_QUESTION_TAILS) {
+      if (endsWithSeq(toks, tail) && toks.length > tail.length) {
+        return { intent: 'query_variants', itemPhrase: toks.slice(0, toks.length - tail.length).join(' ') };
+      }
+    }
     for (const tail of CATEGORY_QUESTION_TAILS) {
       if (endsWithSeq(toks, tail) && toks.length > tail.length) {
         const phrase = toks.slice(0, toks.length - tail.length).join(' ');

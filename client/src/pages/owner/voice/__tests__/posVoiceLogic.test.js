@@ -1,7 +1,7 @@
 // client/src/pages/owner/voice/__tests__/posVoiceLogic.test.js
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
-import { isAffirmative, isNegative, resolveAddAction } from '../posVoiceLogic.js';
+import { isAffirmative, isNegative, resolveAddAction, variantFromSpeech } from '../posVoiceLogic.js';
 
 const MENU = [
   { _id: 'm3', name: 'Masala Chai' },
@@ -29,5 +29,24 @@ describe('resolveAddAction', () => {
   });
   it('unknown itemId → miss', () => {
     assert.equal(resolveAddAction(MENU, { action: 'add_line', itemId: 'zzz', qty: 1 }).kind, 'miss');
+  });
+});
+
+describe('variantFromSpeech (phonetic)', () => {
+  const OMELETTE = { priceVariants: [{ key: 'h', label: 'Half', price: 60 }, { key: 'f', label: 'Full', price: 120 }] };
+  it('literal + verby answers', () => {
+    assert.equal(variantFromSpeech(OMELETTE, 'full kar do').key, 'f');
+    assert.equal(variantFromSpeech(OMELETTE, 'half').key, 'h');
+  });
+  it('STT drift: "Fool kar do." / "Phul" still mean Full', () => {
+    assert.equal(variantFromSpeech(OMELETTE, 'Fool kar do.').key, 'f');
+    assert.equal(variantFromSpeech(OMELETTE, 'phul').key, 'f');
+  });
+  it('Hindi portion words: aadha -> Half, pura -> Full', () => {
+    assert.equal(variantFromSpeech(OMELETTE, 'aadha kar do').key, 'h');
+    assert.equal(variantFromSpeech(OMELETTE, 'pura').key, 'f');
+  });
+  it('no match -> null (re-prompt, never guess)', () => {
+    assert.equal(variantFromSpeech(OMELETTE, 'kya bola'), null);
   });
 });

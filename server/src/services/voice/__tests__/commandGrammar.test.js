@@ -160,3 +160,10 @@ test('"aur" separates segments: "do samosa aur ek chai"', () => {
   assert.equal(r.intent, 'add_multi');
   assert.deepEqual(r.items, [{ qty: 2, itemPhrase: 'samosa' }, { qty: 1, itemPhrase: 'chai' }]);
 });
+
+test('variant question: "<item> mein kya variant hai" = query_variants; bare "nikaal" removes', () => {
+  const r = matchCommand('eggs benedict mein kya variant hai', { surface: 'floor' });
+  assert.equal(r.intent, 'query_variants'); assert.equal(r.itemPhrase, 'eggs benedict');
+  const r2 = matchCommand('pancakes nikaal', { surface: 'floor' });
+  assert.equal(r2.intent, 'remove_item'); assert.equal(r2.itemPhrase, 'pancakes');
+});

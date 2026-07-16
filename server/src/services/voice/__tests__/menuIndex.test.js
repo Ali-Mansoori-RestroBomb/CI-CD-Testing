@@ -50,3 +50,10 @@ test('portion words retry with variantHint ("cold coffee half")', () => {
   assert.equal(r.itemId, 'a4');
   assert.equal(r.variantHint, 'half');
 });
+
+test('whole-name preference: "cappuccino" prefers Cappuccino over Iced Cappuccino', () => {
+  const idx = buildMenuIndex([...ITEMS, { _id: 'a9', name: 'Iced Cappuccino' }]);
+  const r = idx.resolve('cappuccino');
+  assert.equal(r.itemId, 'a1');
+  assert.equal(idx.resolve('iced cappuccino').itemId, 'a9');
+});

@@ -135,10 +135,16 @@ export function buildMenuIndex(items = []) {
     // 3. acronym
     if (byAcronym.has(p)) return decide(byAcronym.get(p), 'acronym');
 
-    // 4. token-containment — every significant spoken token appears in the item's tokens
+    // 4. token-containment — every significant spoken token appears in the item's tokens.
+    // When several items contain the phrase, the one the phrase names COMPLETELY wins
+    // ("cappuccino" prefers "Cappuccino" over "Iced Cappuccino").
     const sig = significantTokens(p);
     if (sig.length) {
       const matches = entries.filter((e) => sig.every((t) => e.tokenSet.has(t)));
+      if (matches.length > 1) {
+        const whole = matches.filter((e) => e.sigTokens.length === sig.length);
+        if (whole.length === 1) return hit(whole[0], CONTAINMENT_SCORE, 'token');
+      }
       if (matches.length) return decide(matches, 'token');
     }
 
@@ -155,6 +161,10 @@ export function buildMenuIndex(items = []) {
     const phonSig = sig.map(foldToken).filter(Boolean);
     if (phonSig.length) {
       const matches = entries.filter((e) => phonSig.every((t) => e.phonTokenSet.has(t)));
+      if (matches.length > 1) {
+        const whole = matches.filter((e) => e.phonTokenSet.size === phonSig.length);
+        if (whole.length === 1) return hit(whole[0], PHON_TOKEN_SCORE, 'phon-token');
+      }
       if (matches.length) return (matches.length === 1 ? hit(matches[0], PHON_TOKEN_SCORE, 'phon-token') : ambiguous(matches));
     }
 

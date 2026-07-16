@@ -7,6 +7,7 @@ const MENU = [
   { _id: 'm1', name: 'Cold Coffee', category: 'Cold Drinks' },
   { _id: 'm8', name: 'Filter Coffee', category: 'Hot Coffee' },
   { _id: 'm3', name: 'Masala Chai', aliases: ['cutting'], category: 'Chai' },
+  { _id: 'm9', name: 'Omelette', category: 'Breakfast', priceVariants: [{ key: 'h', label: 'Half', price: 60 }, { key: 'f', label: 'Full', price: 120 }] },
 ];
 function mk(transcript, missSink = []) {
   return makePosVoiceController({
@@ -109,4 +110,20 @@ test('LLM fallback rescues a deterministic miss (validated lines)', async () => 
   assert.equal(a.action, 'add_multi');
   assert.equal(a.via, 'llm');
   assert.equal(a.lines[0].itemId, 'm3');
+});
+
+test('variant question speaks the labels', async () => {
+  const ctrl = mk('omelette mein kya variant hai');
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.action, 'speak_variants');
+  assert.deepEqual(get().payload.action.labels, ['Half', 'Full']);
+});
+
+test('bare "Haan." is not logged as a vocabulary miss', async () => {
+  const sink = [];
+  const ctrl = mk('Haan.', sink);
+  const { req, res } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  assert.equal(sink.length, 0);
 });

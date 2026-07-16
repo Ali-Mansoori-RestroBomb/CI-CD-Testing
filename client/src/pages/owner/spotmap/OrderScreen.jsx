@@ -38,21 +38,8 @@ import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
 import { fetchCartUpsell, speakLine } from '../../../api/brain.js';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
-import { isAffirmative, isNegative } from '../voice/posVoiceLogic.js';
+import { isAffirmative, isNegative, variantFromSpeech, normSpeech } from '../voice/posVoiceLogic.js';
 import { playEarcon } from '../voice/earcon.js';
-
-// Hindi portion words → variant-label words, for voice variant answers ("aadha kar do").
-const VOICE_VARIANT_WORDS = { aadha: 'half', adha: 'half', pura: 'full', poora: 'full', chota: 'small', chhota: 'small', bada: 'large', badi: 'large' };
-const normVoice = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-/** Match a spoken answer against an item's priceVariants; returns the variant or null. */
-function variantFromSpeech(item, transcript) {
-  const toks = normVoice(transcript).split(' ').map((t) => VOICE_VARIANT_WORDS[t] || t);
-  const variants = (item?.priceVariants || []).filter((v) => v && v.label);
-  return variants.find((v) => {
-    const l = normVoice(v.label);
-    return toks.some((t) => (t.length >= 3 || /^\d+$/.test(t)) && (l.includes(t) || t.includes(l)));
-  }) || null;
-}
 import { useSlingCoachStore } from '../../../store/slingCoachStore.js';
 import { flattenBillOrders } from './useSpotMapData.js';
 
@@ -689,7 +676,12 @@ export default function OrderScreen({
     if (pv && Date.now() - pv.armedAt < 25000) {
       if (isNegative(transcript)) { pendingVariantRef.current = null; h.setPickerItem?.(null); speak('Theek hai, cancel'); return; }
       const match = variantFromSpeech(pv.item, transcript);
-      if (!match) { speak((pv.item.priceVariants || []).map((v) => v.label).filter(Boolean).join(' ya ') + ' — kaunsa?'); return; }
+      if (!match) {
+        pv.tries = (pv.tries || 0) + 1;
+        const labels = (pv.item.priceVariants || []).map((v) => v.label).filter(Boolean).join(' ya ');
+        speak(pv.tries >= 2 ? `Screen pe tap karo — ya boliye: ${labels}` : `${labels} — kaunsa?`);
+        return;
+      }
       const qty = pv.qty || 1;
       const line = {
         lineId: `voice-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
@@ -715,11 +707,11 @@ export default function OrderScreen({
     if (pa && Date.now() - pa.armedAt < 25000) {
       pendingAddonRef.current = null;
       if (!isNegative(transcript) && !/\b(bas|nahi|nothing|skip)\b/i.test(transcript)) {
-        const said = normVoice(transcript);
+        const said = normSpeech(transcript);
         let found = null;
         for (const g of (pa.item.modifierGroups || [])) {
           for (const o of (g.options || [])) {
-            const l = normVoice(o.label || '');
+            const l = normSpeech(o.label || '');
             if (l && (said.includes(l) || l.split(' ').some((t) => t.length >= 3 && said.includes(t)))) { found = { g, o }; break; }
           }
           if (found) break;
@@ -832,6 +824,11 @@ export default function OrderScreen({
         speak(`${line.name} hata diya`);
         break;
       }
+      case 'speak_variants':
+        speak((action.labels || []).length
+          ? `${action.name} mein ${action.labels.join(' ya ')} hai`
+          : `${action.name} mein koi variant nahi hai`);
+        break;
       case 'speak_category':
         speak(`${action.category} mein hai: ${(action.items || []).join(', ')}`);
         break;

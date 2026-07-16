@@ -47,6 +47,17 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
           action = cat.itemId
             ? speakCategory(cat.name)
             : { action: 'clarify', reason: 'unresolved_category', phrase: route.itemPhrase || '' };
+        } else if (route.intent === 'query_variants') {
+          const r = index.resolve(route.itemPhrase || '');
+          if (r.itemId) {
+            const item = menu.find((m) => String(m._id) === String(r.itemId));
+            const labels = (item?.priceVariants || []).map((v) => v.label).filter(Boolean);
+            action = { action: 'speak_variants', name: r.name, labels };
+          } else if (r.ambiguous) {
+            action = { action: 'clarify', reason: 'ambiguous_item', candidates: r.candidates || [], phrase: route.itemPhrase || '' };
+          } else {
+            action = { action: 'clarify', reason: 'unresolved_item', phrase: route.itemPhrase || '' };
+          }
         } else if (route.intent === 'add_multi') {
           // Compound order — resolve each segment independently.
           const lines = (route.items || []).map((it) => {
@@ -73,7 +84,9 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
         }
       }
 
-      if (action.action === 'clarify') {
+      // Bare acknowledgements ("Haan.") are conversation noise, not vocabulary misses.
+      const FILLER_ONLY = /^\s*(haan|ha|haanji|ok|okay|yes|hmm+|theek(\s+hai)?)\s*[.!]?\s*$/i;
+      if (action.action === 'clarify' && !FILLER_ONLY.test(transcript)) {
         await logMiss(req.params.restaurantId, {
           transcript,
           itemPhrase: action.phrase || route.itemPhrase || '',
@@ -91,7 +104,8 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       // always validated against real itemIds (misses stay logged above regardless).
       const detMissed =
         route.kind === 'unknown' ||
-        (action.action === 'clarify' && action.reason !== 'ambiguous_item') ||
+        (action.action === 'clarify' && action.reason !== 'ambiguous_item' &&
+          (route.intent === 'add_item' || route.intent === 'remove_item')) ||
         (action.action === 'add_multi' && action.lines.every((l) => l.clarify));
       if (detMissed && llm) {
         const menu = await loadMenu(req.params.restaurantId);

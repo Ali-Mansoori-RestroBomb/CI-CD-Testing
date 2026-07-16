@@ -369,6 +369,16 @@
       "surface": "floor",
       "spoken": "2 samosa 1 roti add kar do",
       "intent": "add_multi"
+    },
+    {
+      "surface": "floor",
+      "spoken": "samosa mein kya variant hai",
+      "intent": "query_variants"
+    },
+    {
+      "surface": "floor",
+      "spoken": "samosa nikaal",
+      "intent": "remove_item"
     }
   ],
   "items": [
