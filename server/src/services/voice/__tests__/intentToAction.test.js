@@ -23,3 +23,28 @@ describe('intentToAction', () => {
     assert.deepEqual(intentToAction(null, {}), { action: 'none', reason: 'unrecognized' });
   });
 });
+
+import { test } from 'node:test';
+
+test('add_item with a resolved item → add_line', () => {
+  const r = intentToAction('add_item', { qty: 2, resolved: { itemId: 'a1', name: 'Cappuccino', score: 1 } });
+  assert.deepEqual(r, { action: 'add_line', itemId: 'a1', qty: 2 });
+});
+
+test('add_item with a miss → clarify (never a silent wrong item)', () => {
+  const r = intentToAction('add_item', { qty: 1, resolved: { miss: true }, itemPhrase: 'biryani' });
+  assert.equal(r.action, 'clarify');
+  assert.equal(r.reason, 'unresolved_item');
+});
+
+test('settle is a money action → confirm_settle, not settle', () => {
+  assert.equal(intentToAction('settle', {}).action, 'confirm_settle');
+});
+
+test('query_total → speak_total', () => {
+  assert.equal(intentToAction('query_total', {}).action, 'speak_total');
+});
+
+test('kitchen done still maps to mark_ready (regression)', () => {
+  assert.deepEqual(intentToAction('done', { currentOrderId: 'o1' }), { action: 'mark_ready', orderId: 'o1' });
+});

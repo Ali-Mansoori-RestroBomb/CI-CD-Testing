@@ -6,8 +6,9 @@
  * ctx: { currentOrderId } — the order the cook is currently being called out to make.
  */
 export function intentToAction(intent, ctx = {}) {
-  const { currentOrderId } = ctx;
+  const { currentOrderId, qty, resolved, itemPhrase } = ctx;
   switch (intent) {
+    // Kitchen (unchanged)
     case 'done':
       return currentOrderId ? { action: 'mark_ready', orderId: currentOrderId } : { action: 'none', reason: 'no_current_order' };
     case 'next':
@@ -18,6 +19,22 @@ export function intentToAction(intent, ctx = {}) {
       return currentOrderId ? { action: 'hold', orderId: currentOrderId } : { action: 'none', reason: 'no_current_order' };
     case 'skip':
       return { action: 'skip' };
+    // Floor
+    case 'add_item':
+      if (resolved && !resolved.miss && resolved.itemId) {
+        return { action: 'add_line', itemId: resolved.itemId, qty: qty || 1 };
+      }
+      return { action: 'clarify', reason: 'unresolved_item', phrase: itemPhrase || '' };
+    case 'query_total':
+      return { action: 'speak_total' };
+    case 'query_order':
+      return { action: 'speak_order' };
+    case 'punch':
+      return { action: 'punch' };
+    case 'settle':
+      return { action: 'confirm_settle' }; // money → read-back + confirm (parent §4.3)
+    case 'print':
+      return { action: 'print' };
     default:
       return { action: 'none', reason: 'unrecognized' };
   }
