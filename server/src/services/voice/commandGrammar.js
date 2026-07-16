@@ -67,7 +67,7 @@ export const NUMBER_WORDS = {
 // only safe as a WHOLE utterance — buried inside a longer phrase ("roti paanch karo" =
 // "make it 5 rotis") they are a real quantity, not a punch. Matched by exact equality,
 // never as a subsequence. (Measured 2026-07-16.)
-const PUNCH_HOMOPHONES = new Set(['paanch karo', 'panch karo', 'paunch karo']);
+const PUNCH_HOMOPHONES = new Set(['paanch karo', 'panch karo', 'paunch karo', 'bunch karo', 'bunch kar do', 'order bunch kar do', 'order bunch karo']);
 
 // Trailing imperative verbs stripped before quantity parsing, so "roti paanch karo"
 // reduces to "roti paanch". NOT including bare 'do'/'de' — 'do' is also the number 2,
@@ -84,7 +84,7 @@ const TRAILING_VERB_BIGRAMS = [
 // Leading acknowledgement/filler words ("HAA 1 barbeque chicken add kar do") — stripped
 // from the FRONT of floor utterances before parsing. Bare "haan" still works for the
 // armed confirm flows (those read the raw transcript client-side, not this parse).
-const LEADING_FILLERS = new Set(['haa', 'haan', 'ha', 'haanji', 'yes', 'ok', 'okay', 'to', 'toh', 'acha', 'accha', 'achha', 'bhai', 'boss', 'phir', 'aur']);
+const LEADING_FILLERS = new Set(['haa', 'haan', 'ha', 'han', 'haanji', 'yes', 'ok', 'okay', 'to', 'toh', 'acha', 'accha', 'achha', 'bhai', 'boss', 'phir', 'aur', 'theek', 'hai', 'jaldi', 'pakka', 'chalo', 'chhotu', 'chotu', 'sling']);
 
 // Trailing remove-phrases: "<item> nikaal do / hata do / cancel karo" → remove_item.
 // Without this, a REMOVE request falls into the add_item fallback and ADDS the item.
@@ -107,6 +107,8 @@ const CATEGORY_QUESTION_TAILS = [
   ['mein', 'kya', 'kya', 'hai'], ['me', 'kya', 'kya', 'hai'],
   ['mein', 'kya', 'hai'], ['me', 'kya', 'hai'],
   ['mein', 'kya', 'milega'], ['me', 'kya', 'milega'],
+  ['mein', 'kya', 'kha', 'sakta', 'hun'], ['me', 'kya', 'kha', 'sakta', 'hun'],
+  ['mein', 'kya', 'kha', 'sakte', 'hain'], ['mein', 'kya', 'options', 'hai'],
 ];
 
 function endsWithSeq(toks, seq) {
@@ -157,8 +159,7 @@ function asQty(tok) {
  * Returns [{ qty, itemPhrase }, ...] when there are >= 2 segments, else null (the
  * single-item path handles trailing-qty and other shapes better).
  */
-export function parseMultiAdd(tokens) {
-  if (!tokens || tokens.length < 3) return null;
+function stripTrailingVerbs(tokens) {
   let toks = tokens.slice();
   let stripped = true;
   while (stripped && toks.length) {
@@ -168,6 +169,12 @@ export function parseMultiAdd(tokens) {
     }
     if (!stripped && TRAILING_VERBS.has(toks[toks.length - 1])) { toks.pop(); stripped = true; }
   }
+  return toks;
+}
+
+export function parseMultiAdd(tokens) {
+  if (!tokens || tokens.length < 3) return null;
+  let toks = stripTrailingVerbs(tokens);
   const SEPARATORS = new Set(['aur', 'and', 'plus']);
   // Connectives carry no item identity and must not form their own segment
   // ("SAATH MEIN ek samosa" is one item, not two).
@@ -191,20 +198,15 @@ export function parseMultiAdd(tokens) {
   }
   if (cur?.words.length) segments.push(cur);
   if (segments.length < 2) return null;
-  return segments.map((seg) => ({ qty: seg.qty, itemPhrase: seg.words.join(' ') }));
+  // Each segment carries its own trailing verbs ("cappuccino ADD KARO, ek americano…").
+  return segments
+    .map((seg) => ({ qty: seg.qty, itemPhrase: stripTrailingVerbs(seg.words).join(' ') }))
+    .filter((seg) => seg.itemPhrase);
 }
 
 export function parseAddItem(tokens) {
   if (!tokens || tokens.length === 0) return null;
-  let toks = tokens.slice();
-  let stripped = true;
-  while (stripped && toks.length) {
-    stripped = false;
-    for (const bg of TRAILING_VERB_BIGRAMS) {
-      if (endsWithSeq(toks, bg)) { toks = toks.slice(0, -bg.length); stripped = true; break; }
-    }
-    if (!stripped && TRAILING_VERBS.has(toks[toks.length - 1])) { toks.pop(); stripped = true; }
-  }
+  let toks = stripTrailingVerbs(tokens);
   if (toks.length === 0) return null;
 
   let qty = 1;
@@ -230,19 +232,27 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
   const text = normalize(transcript);
   if (!text) return { intent: null };
   const toks = text.split(' ');
+  // Leading "haan/chhotu/jaldi…" fillers carry no meaning on the floor — strip them
+  // up front so homophones/questions/fallbacks all see the real utterance.
+  let ftoks = toks;
+  if (surface === 'floor') {
+    ftoks = toks.slice();
+    while (ftoks.length > 1 && LEADING_FILLERS.has(ftoks[0])) ftoks = ftoks.slice(1);
+  }
+  const ftext = ftoks.join(' ');
   // Whole-utterance "punch" homophone — only when it's the entire phrase (see set def).
-  if (surface === 'floor' && PUNCH_HOMOPHONES.has(text)) return { intent: 'punch', matched: text };
+  if (surface === 'floor' && PUNCH_HOMOPHONES.has(ftext)) return { intent: 'punch', matched: ftext };
   // "<X> mein kya kya hai?" — a category question. Checked BEFORE the fixed commands,
   // because bare "kya kya hai" (no prefix) must still match query_order below.
   if (surface === 'floor') {
     for (const tail of VARIANT_QUESTION_TAILS) {
-      if (endsWithSeq(toks, tail) && toks.length > tail.length) {
-        return { intent: 'query_variants', itemPhrase: toks.slice(0, toks.length - tail.length).join(' ') };
+      if (endsWithSeq(ftoks, tail) && ftoks.length > tail.length) {
+        return { intent: 'query_variants', itemPhrase: ftoks.slice(0, ftoks.length - tail.length).join(' ') };
       }
     }
     for (const tail of CATEGORY_QUESTION_TAILS) {
-      if (endsWithSeq(toks, tail) && toks.length > tail.length) {
-        const phrase = toks.slice(0, toks.length - tail.length).join(' ');
+      if (endsWithSeq(ftoks, tail) && ftoks.length > tail.length) {
+        const phrase = ftoks.slice(0, ftoks.length - tail.length).join(' ');
         return { intent: 'query_category', itemPhrase: phrase };
       }
     }
@@ -273,9 +283,6 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
 
   // Floor-only parametric fallbacks.
   if (surface === 'floor') {
-    // Leading "haan/ok/toh…" acknowledgements carry no meaning — parse what follows.
-    let ftoks = toks.slice();
-    while (ftoks.length > 1 && LEADING_FILLERS.has(ftoks[0])) ftoks = ftoks.slice(1);
     // "<item> nikaal do / hata do / cancel" → remove, NOT add.
     for (const trailer of REMOVE_TRAILERS) {
       if (endsWithSeq(ftoks, trailer) && ftoks.length > trailer.length) {

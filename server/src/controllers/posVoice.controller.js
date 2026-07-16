@@ -28,64 +28,85 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       const { transcript } = await stt.transcribe(audio, { filename: 'utt.wav', contentType: 'audio/wav' });
       const route = routeUtterance(transcript, { surface: 'floor' });
 
-      let action = { action: 'none', reason: 'unrecognized' };
-      if (route.kind === 'command') {
-        const menu = await loadMenu(req.params.restaurantId);
-        const index = buildMenuIndex(menu);
+      let menu = null; let index = null; let catIndex = null;
+      const ensureMenu = async () => {
+        if (menu) return;
+        menu = await loadMenu(req.params.restaurantId);
+        index = buildMenuIndex(menu);
         // Category index reuses the same resolver over category names ("Sizzlers",
         // "Cold Drinks") — exact/containment/phonetic/fuzzy for free.
         const catNames = [...new Set(menu.map((m) => m.category).filter(Boolean))];
-        const catIndex = buildMenuIndex(catNames.map((c) => ({ _id: c, name: c })));
-        const speakCategory = (catName) => ({
-          action: 'speak_category',
-          category: catName,
-          items: menu.filter((m) => m.category === catName).map((m) => m.name).slice(0, 10),
-        });
+        catIndex = buildMenuIndex(catNames.map((c) => ({ _id: c, name: c })));
+      };
+      const speakCategory = (catName) => ({
+        action: 'speak_category',
+        category: catName,
+        items: menu.filter((m) => m.category === catName).map((m) => m.name).slice(0, 10),
+      });
 
-        if (route.intent === 'query_category') {
-          const cat = catIndex.resolve(route.itemPhrase || '');
-          action = cat.itemId
+      // Map ONE routed utterance to an action (also used for the last-sentence retry).
+      const resolveRoute = async (r) => {
+        if (r.kind !== 'command') return { action: 'none', reason: 'unrecognized' };
+        await ensureMenu();
+        if (r.intent === 'query_category') {
+          const cat = catIndex.resolve(r.itemPhrase || '');
+          return cat.itemId
             ? speakCategory(cat.name)
-            : { action: 'clarify', reason: 'unresolved_category', phrase: route.itemPhrase || '' };
-        } else if (route.intent === 'query_variants') {
-          const r = index.resolve(route.itemPhrase || '');
-          if (r.itemId) {
-            const item = menu.find((m) => String(m._id) === String(r.itemId));
+            : { action: 'clarify', reason: 'unresolved_category', phrase: r.itemPhrase || '' };
+        }
+        if (r.intent === 'query_variants') {
+          const res = index.resolve(r.itemPhrase || '');
+          if (res.itemId) {
+            const item = menu.find((m) => String(m._id) === String(res.itemId));
             const labels = (item?.priceVariants || []).map((v) => v.label).filter(Boolean);
-            action = { action: 'speak_variants', name: r.name, labels };
-          } else if (r.ambiguous) {
-            action = { action: 'clarify', reason: 'ambiguous_item', candidates: r.candidates || [], phrase: route.itemPhrase || '' };
-          } else {
-            action = { action: 'clarify', reason: 'unresolved_item', phrase: route.itemPhrase || '' };
+            return { action: 'speak_variants', name: res.name, labels };
           }
-        } else if (route.intent === 'add_multi') {
+          if (res.ambiguous) return { action: 'clarify', reason: 'ambiguous_item', candidates: res.candidates || [], phrase: r.itemPhrase || '' };
+          return { action: 'clarify', reason: 'unresolved_item', phrase: r.itemPhrase || '' };
+        }
+        if (r.intent === 'add_multi') {
           // Compound order — resolve each segment independently.
-          const lines = (route.items || []).map((it) => {
-            const r = index.resolve(it.itemPhrase);
-            if (r.itemId) return { itemId: r.itemId, qty: it.qty || 1, name: r.name, ...(r.variantHint ? { variantHint: r.variantHint } : {}) };
-            return { clarify: true, phrase: it.itemPhrase, candidates: r.candidates || [] };
+          const lines = (r.items || []).map((it) => {
+            const res = index.resolve(it.itemPhrase);
+            if (res.itemId) return { itemId: res.itemId, qty: it.qty || 1, name: res.name, ...(res.variantHint ? { variantHint: res.variantHint } : {}) };
+            return { clarify: true, phrase: it.itemPhrase, candidates: res.candidates || [] };
           });
-          action = { action: 'add_multi', lines };
-        } else {
-          const needsItem = (route.intent === 'add_item' || route.intent === 'remove_item') && route.itemPhrase;
-          const resolved = needsItem ? index.resolve(route.itemPhrase) : undefined;
-          action = intentToAction(route.intent, { qty: route.qty, resolved, itemPhrase: route.itemPhrase });
-          if (resolved) {
-            action.resolvedName = resolved.name; // for TTS read-back / cart label
-            if (resolved.variantHint) action.variantHint = resolved.variantHint; // "omelette half"
-          }
-          // A bare category name spoken as an add ("cold drinks") → answer the category.
-          // Only rescues a TRUE miss — an ambiguous item already has the right candidates
-          // ("coffee" must clarify Cold vs Filter, not answer the Hot Coffee category).
-          if (action.action === 'clarify' && action.reason === 'unresolved_item' && route.intent === 'add_item') {
-            const cat = catIndex.resolve(route.itemPhrase || '');
-            if (cat.itemId) action = speakCategory(cat.name);
-          }
+          return { action: 'add_multi', lines };
+        }
+        const needsItem = (r.intent === 'add_item' || r.intent === 'remove_item') && r.itemPhrase;
+        const resolved = needsItem ? index.resolve(r.itemPhrase) : undefined;
+        const act = intentToAction(r.intent, { qty: r.qty, resolved, itemPhrase: r.itemPhrase });
+        if (resolved) {
+          act.resolvedName = resolved.name; // for TTS read-back / cart label
+          if (resolved.variantHint) act.variantHint = resolved.variantHint; // "omelette half"
+        }
+        // A bare category name spoken as an add ("cold drinks") → answer the category.
+        // Only rescues a TRUE miss — an ambiguous item already has the right candidates.
+        if (act.action === 'clarify' && act.reason === 'unresolved_item' && r.intent === 'add_item') {
+          const cat = catIndex.resolve(r.itemPhrase || '');
+          if (cat.itemId) return speakCategory(cat.name);
+        }
+        return act;
+      };
+
+      let action = await resolveRoute(route);
+
+      // People chat, then command ("…gujarati chatter. Do Americano add karo.") — when
+      // the WHOLE utterance misses, retry just the last sentence.
+      const missed = (a) =>
+        a.action === 'none' ||
+        (a.action === 'clarify' && a.reason === 'unresolved_item') ||
+        (a.action === 'add_multi' && a.lines.every((l) => l.clarify));
+      if (missed(action)) {
+        const sentences = String(transcript).split(/[.!?]/).map((x) => x.trim()).filter(Boolean);
+        if (sentences.length > 1) {
+          const retry = await resolveRoute(routeUtterance(sentences[sentences.length - 1], { surface: 'floor' }));
+          if (!missed(retry)) action = retry;
         }
       }
 
       // Bare acknowledgements ("Haan.") are conversation noise, not vocabulary misses.
-      const FILLER_ONLY = /^\s*(haan|ha|haanji|ok|okay|yes|hmm+|theek(\s+hai)?)\s*[.!]?\s*$/i;
+      const FILLER_ONLY = /^\s*(haan|haa|ha|han|haanji|ok|okay|yes|hmm+|pakka|theek(\s+hai)?)\s*[.!]?\s*$/i;
       if (action.action === 'clarify' && !FILLER_ONLY.test(transcript)) {
         await logMiss(req.params.restaurantId, {
           transcript,
@@ -108,7 +129,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
           (route.intent === 'add_item' || route.intent === 'remove_item')) ||
         (action.action === 'add_multi' && action.lines.every((l) => l.clarify));
       if (detMissed && llm) {
-        const menu = await loadMenu(req.params.restaurantId);
+        await ensureMenu();
         const parsed = await llm.parse(transcript, menu);
         if (parsed) {
           action = parsed.intent === 'remove'

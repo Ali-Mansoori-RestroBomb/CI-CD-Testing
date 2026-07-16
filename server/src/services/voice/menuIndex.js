@@ -32,9 +32,20 @@ const NOISE_WORDS = new Set([
   'wala', 'wali', 'waala', 'waali', 'plate', 'ek', 'wala', 'one',
   'de', 'do', 'dena', 'dedo', 'dede', 'lao', 'lana', 'laga', 'lagao',
   'chahiye', 'chaiye', 'chahie', 'dijiye', 'milega', 'karo', 'kar',
-  // connective/filler heard in real utterances ("SAATH MEIN ek pancake", "chai BHI")
+  // connective/filler heard in real utterances ("SAATH MEIN ek pancake", "chai BHI",
+  // "THEEK HAI ek cappuccino", "pancake ADD kar RAHA HUN")
   'saath', 'sath', 'mein', 'me', 'bhi', 'aur', 'please', 'pls', 'thoda', 'zara',
+  'add', 'theek', 'hai', 'jaldi', 'raha', 'rahi', 'hun', 'hoon', 'han', 'abhi',
 ]);
+
+// Generic word canonicalisation (English spelling ↔ menu shorthand) — NOT store-specific.
+const WORD_CANON = { barbecue: 'bbq', barbeque: 'bbq', barbique: 'bbq' };
+const canonToken = (t) => WORD_CANON[t] || t;
+
+// Plural-tolerant token membership ("pancake" matches "Pancakes").
+function tokenInSet(set, t) {
+  return set.has(t) || set.has(t + 's') || (t.endsWith('s') && set.has(t.slice(0, -1)));
+}
 
 // Portion words: "omelette HALF" / "AADHA chicken". Not stripped in the primary pass
 // (an item may literally be named "Full English Breakfast") — only in a retry pass,
@@ -46,7 +57,7 @@ function norm(s) {
 }
 
 function significantTokens(normStr) {
-  return normStr.split(' ').filter((t) => t && !NOISE_WORDS.has(t));
+  return normStr.split(' ').filter((t) => t && !NOISE_WORDS.has(t)).map(canonToken);
 }
 
 // Acronym from the significant tokens' first letters. Only meaningful for multi-word
@@ -140,7 +151,7 @@ export function buildMenuIndex(items = []) {
     // ("cappuccino" prefers "Cappuccino" over "Iced Cappuccino").
     const sig = significantTokens(p);
     if (sig.length) {
-      const matches = entries.filter((e) => sig.every((t) => e.tokenSet.has(t)));
+      const matches = entries.filter((e) => sig.every((t) => tokenInSet(e.tokenSet, t)));
       if (matches.length > 1) {
         const whole = matches.filter((e) => e.sigTokens.length === sig.length);
         if (whole.length === 1) return hit(whole[0], CONTAINMENT_SCORE, 'token');
@@ -148,8 +159,11 @@ export function buildMenuIndex(items = []) {
       if (matches.length) return decide(matches, 'token');
     }
 
-    // ---- phonetic space: absorbs accent/spelling variants the literal tiers missed ----
-    const phonP = foldPhrase(p);
+    // ---- phonetic space: absorbs accent/spelling variants the literal tiers missed.
+    // Run on the noise-stripped phrase so filler never poisons the sound match
+    // ("theek hai ek cappuccino bhi" → "cappuccino"). ----
+    const pClean = sig.join(' ') || p;
+    const phonP = foldPhrase(pClean);
 
     // 5. phonetic-exact — folded phrase equals a folded name
     if (phonP) {
@@ -160,7 +174,7 @@ export function buildMenuIndex(items = []) {
     // 6. phonetic-containment — every folded spoken token appears in the item's folded tokens
     const phonSig = sig.map(foldToken).filter(Boolean);
     if (phonSig.length) {
-      const matches = entries.filter((e) => phonSig.every((t) => e.phonTokenSet.has(t)));
+      const matches = entries.filter((e) => phonSig.every((t) => tokenInSet(e.phonTokenSet, t)));
       if (matches.length > 1) {
         const whole = matches.filter((e) => e.phonTokenSet.size === phonSig.length);
         if (whole.length === 1) return hit(whole[0], PHON_TOKEN_SCORE, 'phon-token');
@@ -184,15 +198,27 @@ export function buildMenuIndex(items = []) {
       }
     }
 
-    // 8. literal fuzzy on the raw normalized string (final catch for odd STT errors)
+    // 8. literal fuzzy on the noise-stripped string (final catch for odd STT errors)
     let best = null;
     let bestScore = 0;
     for (const e of entries) {
-      const s = similarity(p, e.norm);
+      const s = similarity(pClean, e.norm);
       if (s > bestScore) { bestScore = s; best = e; }
     }
     if (best && bestScore >= FUZZY_THRESHOLD) {
       return hit(best, Number(bestScore.toFixed(3)), 'fuzzy');
+    }
+
+    // Near-miss: all-but-one spoken token matches exactly ONE item ("bbq chicken pizza"
+    // when only "BBQ Chicken" exists) → ask about it instead of a blank miss.
+    if (sig.length >= 2) {
+      const nearly = entries.filter((e) => {
+        const hits = sig.filter((t) => tokenInSet(e.tokenSet, t)).length;
+        return hits >= sig.length - 1 && hits >= 2;
+      });
+      if (nearly.length === 1) {
+        return { ambiguous: true, nearMiss: true, candidates: [{ itemId: nearly[0].itemId, name: nearly[0].name }] };
+      }
     }
     return { miss: true, candidates: best ? [{ name: best.name, score: Number(bestScore.toFixed(3)) }] : [] };
   }
@@ -201,7 +227,9 @@ export function buildMenuIndex(items = []) {
   // carries variantHint ("omelette half" → Omelette + hint 'half').
   function resolveWithVariant(phrase) {
     const first = resolveOnce(phrase);
-    if (!first.miss) return first;
+    // A near-miss ask ("cold coffee half" ≈ Cold Coffee) still deserves the portion-word
+    // retry — the exact hit with variantHint beats asking.
+    if (!first.miss && !first.nearMiss) return first;
     const toks = norm(phrase).split(' ').filter(Boolean);
     const hints = toks.filter((t) => VARIANT_HINTS.has(t));
     if (!hints.length) return first;

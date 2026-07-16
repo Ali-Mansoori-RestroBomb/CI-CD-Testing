@@ -3,7 +3,7 @@
 // server action descriptor into a concrete cart operation. No I/O, no React.
 import { foldToken, editDistanceLe } from './phoneticLite.js';
 
-const AFFIRM = new Set(['haan', 'haan ji', 'ha', 'haanji', 'yes', 'ok', 'okay', 'confirm', 'confirm karo', 'theek', 'theek hai', 'sahi', 'kar do', 'karo', 'done']);
+const AFFIRM = new Set(['haan', 'haan ji', 'ha', 'haa', 'han', 'haanji', 'pakka', 'yes', 'ok', 'okay', 'confirm', 'confirm karo', 'theek', 'theek hai', 'sahi', 'kar do', 'karo', 'done']);
 const NEGATE = new Set(['nahi', 'nahin', 'nai', 'no', 'cancel', 'cancel karo', 'ruko', 'ruk', 'mat', 'mat karo', 'rehne do', 'rahne do', 'galat']);
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
