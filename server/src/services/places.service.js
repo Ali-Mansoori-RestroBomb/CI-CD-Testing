@@ -77,6 +77,9 @@ export async function refreshGoogleData(restaurant, deps = {}) {
   }
 
   const details = await fetchPlaceDetails(placeId, deps);
+  const prevReviews = finder?.sources?.google?.recentReviews
+    ? finder.sources.google.recentReviews.map((r) => ({ author: r.author, text: r.text, rating: r.rating }))
+    : [];
 
   if (!finder) {
     finder = await FinderRestaurant.create({
@@ -108,6 +111,17 @@ export async function refreshGoogleData(restaurant, deps = {}) {
   await finder.save();
 
   if (String(m.finderRestaurantId || '') !== String(finder._id)) await linkFinder(restaurant._id, finder._id);
+
+  // Low-star alert loop (spec: instant alert on new low-star Google review). Best-effort, never blocks.
+  try {
+    const { detectNewLowStarReviews, sendLowStarAlert } = await import('./marketingReport.service.js');
+    const fresh = detectNewLowStarReviews(prevReviews, details.reviews);
+    for (const review of fresh) {
+      await sendLowStarAlert(restaurant, review, deps.alertDeps || {});
+    }
+  } catch (alertErr) {
+    console.warn('[places] low-star alert failed:', alertErr.message);
+  }
 
   return {
     finderRestaurantId: finder._id,
