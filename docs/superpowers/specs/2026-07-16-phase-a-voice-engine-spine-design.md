@@ -111,6 +111,24 @@ summarize() → table: transport × p50/p95 latency-from-end-of-speech × est �
 - Delivery capture, inventory intents, wake-word, native app.
 - LLM item-resolution (Phase A resolution is exact+fuzzy only).
 
+## 7a. Measurement results (2026-07-16, 17 real Hinglish clips)
+
+First real run against Sarvam. Findings, most important first:
+
+1. **STT mode `codemix` was wrong; `translit` is correct.** codemix returns **native script** ("हो गया", "मसाला चाय", and worse — short Hindi phrases misdetected as Gujarati/Bengali: "પંચ કરો", "মাস আলা চায়"). Our romanized grammar + menu index cannot match native script → **kitchen intents 0% (all `undefined`), floor resolution 50%.** Switching to `mode=translit` romanizes everything ("Ho gaya", "Masala chai") → **kitchen intents 100%, floor resolution 83% clean / 100% noisy.** Fixed: `sarvam.js` default is now `translit`. **This is the headline result — the whole measurement paid for itself here.**
+
+2. **Batch STT is fast and accurate.** From end of the call: **p50 ~300–480 ms, p95 ~840 ms** (well under the 700/1500 target). Transcription quality is high even on the noisy pass ("Punch karo", "Ek cold coffee" recovered under noise). Batch is the working, shippable transport.
+
+3. **Streaming does not work yet.** `transcribeStream` returned **empty for every clip** — the WebSocket frame/handshake protocol I inferred from docs does not match Sarvam's actual wire format (likely needs a JSON config/start frame + a different response envelope). The "faster" stream latency (138 ms p50) is meaningless — it is just how fast the socket opens and closes with no result. **Deferred:** batch at ~300 ms p50 is already perceived-instant with earcons, so streaming is a later optimization needing the real WS reference, not a blocker.
+
+4. **Cost compute confirmed (not billing).** Harness estimate ≈ **₹0.03 per ~4 s utterance** at ₹30/hr — consistent with the ₹30/hr line, not ₹90. This validates the *compute* model; the ₹30-vs-₹90 billing question still needs a real invoice.
+
+5. **Two small real bugs surfaced (Phase B polish, not blockers):**
+   - **`punch` ↔ "paanch" homophone.** "Punch karo" was sometimes heard as "Paanch karo"; because `paanch`=5 is a number word, `parseAddItem` took it as qty 5 + item "karo" → wrong add_item. Mitigation for B: don't treat a leading number word as qty when the remainder is a single non-resolving token; check fixed floor commands even under a leading numeral.
+   - **Fuzzy resolution earns its keep.** "Cold coffee" misheard as "gold coffee" still resolved correctly (1-char Levenshtein) — evidence the conservative fuzzy threshold is pulling real weight.
+
+**Net:** the engine spine works end-to-end on real voice with one config fix (translit). Transport decision: **ship batch; defer streaming pending the real WS protocol.** Update parent spec §3 accordingly (batch, not "no-WebSocket-batch-only-forever" — streaming stays a live option once the protocol is nailed).
+
 ## 8. Risks
 
 - **Item-resolution accuracy is the real unknown** — command words are short/distinct; menu names are longer and collidable. If accuracy is poor, Phase B needs a disambiguation UX (parent §12 decision #2). The harness surfaces this early — that is a feature of this phase.
