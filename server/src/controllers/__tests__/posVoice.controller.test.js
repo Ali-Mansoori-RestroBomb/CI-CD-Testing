@@ -127,3 +127,23 @@ test('bare "Haan." is not logged as a vocabulary miss', async () => {
   await ctrl.postUtterance(req, res, () => {});
   assert.equal(sink.length, 0);
 });
+
+test('a repeated correction promotes a store alias', async () => {
+  const promotions = [];
+  const promoter = {
+    norm: (x) => String(x).toLowerCase().trim(),
+    maybePromote: async (rid, itemId, phrase) => { promotions.push([itemId, phrase]); return phrase; },
+  };
+  const ctrl = makePosVoiceController({
+    stt: { transcribe: async () => ({ transcript: '' }) },
+    loadMenu: async () => MENU,
+    loadVoiceSettings: async () => ({ enabled: true }),
+    logMiss: async () => {},
+    promoter,
+  });
+  const req = { params: { restaurantId: 'r1' }, user: { restaurantId: 'r1' }, body: { transcript: 'Ek barbeque wala.', itemPhrase: 'barbeque wala', chosenItemId: 'm3' } };
+  let payload; const res = { status() { return this; }, json(p) { payload = p; } };
+  await ctrl.postCorrection(req, res, () => {});
+  assert.deepEqual(promotions, [['m3', 'barbeque wala']]);
+  assert.equal(payload.promoted, 'barbeque wala');
+});

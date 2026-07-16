@@ -8,7 +8,7 @@ import { intentToAction } from '../services/voice/intentToAction.js';
  * Misses/ambiguities are logged for the per-restaurant learning loop. TTS-out is NOT
  * here — it reuses the Sling floor bubble's speakLine (POST /floor/voice/speak).
  */
-export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null }) {
+export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null }) {
   function assertTenant(req, res) {
     if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
       res.status(403).json({ error: 'Forbidden' });
@@ -135,6 +135,16 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
           action = parsed.intent === 'remove'
             ? { action: 'remove_line', itemId: parsed.lines[0].itemId, qty: parsed.lines[0].qty, resolvedName: parsed.lines[0].name, via: 'llm' }
             : { action: 'add_multi', lines: parsed.lines, via: 'llm' };
+          // Feed the learning loop: a single-line rescue pairs the spoken phrase with
+          // the item — after `threshold` repeats it becomes a permanent store alias
+          // and the free tier owns it (no more LLM calls for this phrase).
+          if (parsed.lines.length === 1 && route.itemPhrase) {
+            const phrase = promoter ? promoter.norm(route.itemPhrase) : route.itemPhrase;
+            await logMiss(req.params.restaurantId, {
+              transcript, itemPhrase: phrase, outcome: 'corrected', chosenItemId: parsed.lines[0].itemId,
+            }).catch(() => {});
+            if (promoter) await promoter.maybePromote(req.params.restaurantId, parsed.lines[0].itemId, phrase).catch(() => {});
+          }
         }
       }
 
@@ -148,8 +158,20 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
     try {
       if (!assertTenant(req, res)) return;
       const { transcript = '', itemPhrase = '', chosenItemId } = req.body || {};
-      await logMiss(req.params.restaurantId, { transcript, itemPhrase, outcome: 'corrected', chosenItemId }).catch(() => {});
-      res.json({ ok: true });
+      // Derive a clean phrase when the client didn't send one (variant-picker/suggestion
+      // corrections pass the raw transcript) — the parsed itemPhrase is the alias seed.
+      let phrase = itemPhrase;
+      if (!phrase && transcript) {
+        const r = routeUtterance(transcript, { surface: 'floor' });
+        phrase = r.itemPhrase || '';
+      }
+      if (promoter && phrase) phrase = promoter.norm(phrase);
+      await logMiss(req.params.restaurantId, { transcript, itemPhrase: phrase, outcome: 'corrected', chosenItemId }).catch(() => {});
+      let promoted = null;
+      if (promoter && phrase && chosenItemId) {
+        promoted = await promoter.maybePromote(req.params.restaurantId, chosenItemId, phrase).catch(() => null);
+      }
+      res.json({ ok: true, promoted });
     } catch (err) { next(err); }
   }
 
