@@ -154,6 +154,7 @@ export default function OrderScreen({
   fastKeys = {},
   initialCart = [],
   fullscreen = false,
+  voiceAutoStart = false,
 }) {
   /* ── state ─────────────────────────────────────────────── */
   const [q, setQ] = useState('');
@@ -832,6 +833,29 @@ export default function OrderScreen({
       case 'speak_category':
         speak(`${action.category} mein hai: ${(action.items || []).join(', ')}`);
         break;
+      case 'set_mode':
+        if (action.mode === 'takeaway') { h.setIsDelivery?.(false); h.setIsTakeaway?.(true); playEarcon(); speak('Takeaway kar diya'); }
+        else if (action.mode === 'delivery') { h.setIsTakeaway?.(false); h.setIsDelivery?.(true); h.setShowDeliveryModal?.(true); speak('Delivery — address screen pe bharo'); }
+        else { h.setIsTakeaway?.(false); h.setIsDelivery?.(false); playEarcon(); speak('Dine in kar diya'); }
+        break;
+      case 'hold_order':
+        if (!h.cart?.length) { speak('Cart khaali hai'); break; }
+        h.hold?.();
+        playEarcon();
+        speak('Order hold pe rakh diya');
+        break;
+      case 'set_customer': {
+        const bits = [];
+        if (action.name) { h.setCustomerName?.(action.name); bits.push(`naam ${action.name}`); }
+        if (action.phone) { h.setCustomerPhone?.(action.phone); bits.push('number'); }
+        if (bits.length) { playEarcon(); speak(`Customer ${bits.join(' aur ')} save kiya`); }
+        else speak('Customer detail samajh nahi aaya');
+        break;
+      }
+      case 'open_table':
+      case 'open_counter':
+        speak('Pehle ye order poora karo ya hold karo');
+        break;
       case 'clarify':
         speak((action.candidates || []).length
           ? (action.candidates || []).slice(0, 3).map((c) => c.name).join(' ya ') + '?'
@@ -862,7 +886,7 @@ export default function OrderScreen({
     restaurantId,
     enabled: !!posVoiceEnabled,
     onAction: handleVoiceAction,
-    autoStart: false,
+    autoStart: !!voiceAutoStart, // grid mic hands the session over ("table 4 ka order le")
   });
 
   /* ── cart helpers ──────────────────────────────────────── */
@@ -1214,7 +1238,7 @@ export default function OrderScreen({
   // every render; by writing them here (after definition) the effect registered
   // once with [] deps will pick them up without a stale-closure bug.
   // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
-  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker, removeLine, addPickedLine, setPickerItem, addModifierToLine };
+  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker, removeLine, addPickedLine, setPickerItem, addModifierToLine, hold, setIsTakeaway, setIsDelivery, setShowDeliveryModal, setCustomerName, setCustomerPhone };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both' || deliveryAvailable;

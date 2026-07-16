@@ -20,6 +20,10 @@ import { useSocket } from '../../../hooks/useSocket.js';
 import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
 import OrderScreen from './OrderScreen.jsx';
+import useSlingPosVoice from '../voice/useSlingPosVoice.js';
+import { playEarcon } from '../voice/earcon.js';
+import { speakLine } from '../../../api/brain.js';
+import { hasPlanFeature } from '../../../config/plans.js';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import AddSpotModal from './AddSpotModal.jsx';
@@ -260,6 +264,46 @@ export default function SpotMapPage({ fullscreen = false }) {
     }
   }
 
+  /* ── Sling voice on the GRID: "chotu table 4 ka order le" ─────────────── */
+  const posVoiceEnabled = hasPlanFeature(restaurant, 'posVoice');
+  // Sticky voice session: once turned on, it survives grid ⇄ OrderScreen handoffs.
+  const [voiceSticky, setVoiceSticky] = useState(false);
+  const gridVoiceRef = useRef({});
+  gridVoiceRef.current = { tables, tapSpot };
+
+  const gridSpeak = useCallback((text) => {
+    speakLine(restaurantId, text)
+      .then((d) => { if (d?.audioBase64) new Audio(`data:audio/wav;base64,${d.audioBase64}`).play().catch(() => {}); })
+      .catch(() => {});
+  }, [restaurantId]);
+
+  const handleGridVoice = useCallback(({ action }) => {
+    const g = gridVoiceRef.current;
+    if (!action) return;
+    if (action.action === 'open_table') {
+      const t = (g.tables || []).find((x) => String(x.tableNumber) === String(action.table));
+      if (!t) { gridSpeak(`Table ${action.table} nahi mila`); return; }
+      playEarcon();
+      g.tapSpot(t);
+      gridSpeak(!t.status || t.status === 'free' ? `Table ${action.table} — order boliye` : `Table ${action.table} ka bill khola`);
+      return;
+    }
+    if (action.action === 'open_counter') { gridSpeak('Counter ke liye tile tap karo'); return; }
+    if (['add_line', 'add_multi', 'punch', 'remove_line', 'hold_order', 'set_mode', 'set_customer'].includes(action.action)) {
+      gridSpeak('Pehle table kholo — boliye: table number');
+    }
+  }, [gridSpeak]);
+
+  const {
+    voiceOn: gridVoiceOn, muted: gridVoiceMuted, lastHeard: gridLastHeard,
+    toggleMute: toggleGridVoice, start: startGridVoice,
+  } = useSlingPosVoice({
+    restaurantId,
+    enabled: !!posVoiceEnabled && !ordering,
+    onAction: handleGridVoice,
+    autoStart: voiceSticky, // auto-resume when coming back from an OrderScreen handoff
+  });
+
   function afterPunch() {
     setOrdering(null);
     setResumedCart(null);
@@ -485,6 +529,7 @@ export default function SpotMapPage({ fullscreen = false }) {
             onPunched={afterPunch}
             onBack={() => { setOrdering(null); setResumedCart(null); }}
             onHold={handleHold}
+            voiceAutoStart={voiceSticky}
           />
         </div>
       );
@@ -543,6 +588,7 @@ export default function SpotMapPage({ fullscreen = false }) {
           initialCart={resumedCart ?? []}
           onPunched={afterPunch}
           onBack={() => { setOrdering(null); setResumedCart(null); }}
+          voiceAutoStart={voiceSticky}
           onHold={handleHold}
         />
       </div>
@@ -602,6 +648,23 @@ export default function SpotMapPage({ fullscreen = false }) {
         {loading ? (
           <div className="text-sm text-gray-500">Loading...</div>
         ) : (
+          <>
+          {posVoiceEnabled && (
+            <button
+              type="button"
+              onClick={() => { if (!gridVoiceOn) { setVoiceSticky(true); startGridVoice(); } else toggleGridVoice(); }}
+              aria-label={gridVoiceMuted ? 'Voice muted' : (gridVoiceOn ? 'Voice listening' : 'Start voice')}
+              aria-pressed={gridVoiceOn && !gridVoiceMuted}
+              title={gridLastHeard || 'Sling voice — boliye: table number'}
+              className={`fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full border px-4 py-3 shadow-lg transition-colors ${gridVoiceOn && !gridVoiceMuted ? 'bg-green-50 border-green-300 text-green-700' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+                <path d="M19 10v1a7 7 0 0 1-14 0v-1M12 19v3" />
+              </svg>
+              <span className="text-sm font-semibold max-w-[10rem] truncate">{gridVoiceOn && !gridVoiceMuted ? (gridLastHeard || 'Sunn raha…') : 'Voice'}</span>
+            </button>
+          )}
           <SpotGrid
             fullscreen={fullscreen}
             tables={tables}
@@ -615,6 +678,7 @@ export default function SpotMapPage({ fullscreen = false }) {
             limitMin={tableLimitMin}
             bufferMin={prepBufferMin}
           />
+          </>
         )}
       </div>
 

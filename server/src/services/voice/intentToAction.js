@@ -37,6 +37,20 @@ export function intentToAction(intent, ctx = {}) {
         return { action: 'clarify', reason: 'ambiguous_item', candidates: resolved.candidates || [], phrase: itemPhrase || '' };
       }
       return { action: 'clarify', reason: 'unresolved_item', phrase: itemPhrase || '' };
+    case 'open_table':
+      return { action: 'open_table', table: ctx.table };
+    case 'open_counter':
+      return { action: 'open_counter' };
+    case 'hold_order':
+      return { action: 'hold_order' };
+    case 'mode_dinein':
+      return { action: 'set_mode', mode: 'dinein' };
+    case 'mode_takeaway':
+      return { action: 'set_mode', mode: 'takeaway' };
+    case 'mode_delivery':
+      return { action: 'set_mode', mode: 'delivery' };
+    case 'set_customer':
+      return { action: 'set_customer', name: ctx.name, phone: ctx.phone };
     case 'query_total':
       return { action: 'speak_total' };
     case 'query_order':

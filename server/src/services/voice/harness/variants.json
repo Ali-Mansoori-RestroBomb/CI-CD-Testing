@@ -379,6 +379,26 @@
       "surface": "floor",
       "spoken": "samosa nikaal",
       "intent": "remove_item"
+    },
+    {
+      "surface": "floor",
+      "spoken": "chotu table 4 ka order le",
+      "intent": "open_table"
+    },
+    {
+      "surface": "floor",
+      "spoken": "takeaway kar do",
+      "intent": "mode_takeaway"
+    },
+    {
+      "surface": "floor",
+      "spoken": "hold pe rakho",
+      "intent": "hold_order"
+    },
+    {
+      "surface": "floor",
+      "spoken": "naam priya",
+      "intent": "set_customer"
     }
   ],
   "items": [

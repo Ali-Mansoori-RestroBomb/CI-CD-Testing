@@ -42,6 +42,16 @@ const GRAMMAR = [
   { intent: 'print', surface: 'floor', phrases: [
     'bill nikaalo', 'bill nikaal', 'bill nikalo', 'print karo', 'print', 'print kar do',
     'bill do', 'bill de do', 'bill print', 'receipt do', 'receipt nikaalo', 'bill chhaap do'] },
+  { intent: 'hold_order', surface: 'floor', phrases: [
+    'hold karo', 'hold kar do', 'hold pe rakho', 'hold pe daalo', 'order hold karo',
+    'park karo', 'park kar do', 'hold'] },
+  { intent: 'mode_dinein', surface: 'floor', phrases: [
+    'dine in', 'dine in karo', 'dine in kar do', 'dinein', 'yahin khayenge', 'table pe hi'] },
+  { intent: 'mode_takeaway', surface: 'floor', phrases: [
+    'takeaway', 'takeaway karo', 'takeaway kar do', 'takeaway banao', 'parcel', 'parcel karo',
+    'parcel kar do', 'pack karo', 'pack kar do', 'pack kar dena'] },
+  { intent: 'mode_delivery', surface: 'floor', phrases: [
+    'delivery', 'delivery karo', 'delivery kar do', 'delivery banao', 'home delivery'] },
 ];
 
 // Pre-fold every grammar phrase's tokens once, so the phonetic pass is a plain
@@ -283,6 +293,28 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
 
   // Floor-only parametric fallbacks.
   if (surface === 'floor') {
+    // "table 4 (ka order lo / kholo)" / "spot chaar" — open that spot's order screen.
+    const otIdx = ftoks.findIndex((t, i) => (t === 'table' || t === 'spot') && asQty(ftoks[i + 1]) != null);
+    if (otIdx >= 0) return { intent: 'open_table', table: asQty(ftoks[otIdx + 1]) };
+    if (ftoks[0] === 'counter' && ftoks.length <= 3) return { intent: 'open_counter' };
+    // "customer ka naam Rahul number 98765…" / "naam Rahul" / "number 9876543210"
+    if (['customer', 'naam', 'name', 'number', 'phone', 'mobile'].includes(ftoks[0])) {
+      const nameIdx = ftoks.findIndex((t) => t === 'naam' || t === 'name');
+      const numIdx = ftoks.findIndex((t) => t === 'number' || t === 'phone' || t === 'mobile');
+      let name = '';
+      if (nameIdx >= 0) {
+        const end = numIdx > nameIdx ? numIdx : ftoks.length;
+        name = ftoks.slice(nameIdx + 1, end).filter((t) => t !== 'ka' && t !== 'hai').slice(0, 4).join(' ');
+      } else if (ftoks[0] === 'customer' && numIdx < 0) {
+        name = ftoks.slice(1).filter((t) => t !== 'ka' && t !== 'hai').slice(0, 4).join(' ');
+      }
+      let phone = '';
+      if (numIdx >= 0) {
+        phone = ftoks.slice(numIdx + 1).join('').replace(/\D/g, '');
+        if (phone.length < 7) phone = '';
+      }
+      if (name || phone) return { intent: 'set_customer', name: name || undefined, phone: phone || undefined };
+    }
     // "<item> nikaal do / hata do / cancel" → remove, NOT add.
     for (const trailer of REMOVE_TRAILERS) {
       if (endsWithSeq(ftoks, trailer) && ftoks.length > trailer.length) {

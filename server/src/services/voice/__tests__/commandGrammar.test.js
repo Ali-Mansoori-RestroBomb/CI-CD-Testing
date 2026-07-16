@@ -167,3 +167,17 @@ test('variant question: "<item> mein kya variant hai" = query_variants; bare "ni
   const r2 = matchCommand('pancakes nikaal', { surface: 'floor' });
   assert.equal(r2.intent, 'remove_item'); assert.equal(r2.itemPhrase, 'pancakes');
 });
+
+test('grid + order-control intents (open_table / modes / hold / customer)', () => {
+  assert.deepEqual(matchCommand('chotu table 4 ka order le', { surface: 'floor' }), { intent: 'open_table', table: 4 });
+  assert.deepEqual(matchCommand('table chaar kholo', { surface: 'floor' }), { intent: 'open_table', table: 4 });
+  assert.equal(matchCommand('takeaway kar do', { surface: 'floor' }).intent, 'mode_takeaway');
+  assert.equal(matchCommand('dine in karo', { surface: 'floor' }).intent, 'mode_dinein');
+  assert.equal(matchCommand('delivery kar do', { surface: 'floor' }).intent, 'mode_delivery');
+  assert.equal(matchCommand('hold pe rakho', { surface: 'floor' }).intent, 'hold_order');
+  const c = matchCommand('customer ka naam rahul number 98765 43210', { surface: 'floor' });
+  assert.equal(c.intent, 'set_customer'); assert.equal(c.name, 'rahul'); assert.equal(c.phone, '9876543210');
+  // guard: settle's "table close" must NOT become open_table; plain adds unaffected
+  assert.equal(matchCommand('table close', { surface: 'floor' }).intent, 'settle');
+  assert.equal(matchCommand('2 chai', { surface: 'floor' }).intent, 'add_item');
+});

@@ -23,6 +23,9 @@ function toCommand(cmd) {
   if (cmd.qty != null) out.qty = cmd.qty;
   if (cmd.itemPhrase != null) out.itemPhrase = cmd.itemPhrase;
   if (cmd.items != null) out.items = cmd.items;
+  if (cmd.table != null) out.table = cmd.table;
+  if (cmd.name != null) out.name = cmd.name;
+  if (cmd.phone != null) out.phone = cmd.phone;
   return out;
 }
 
