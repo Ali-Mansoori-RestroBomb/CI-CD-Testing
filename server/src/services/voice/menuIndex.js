@@ -1,12 +1,46 @@
 /**
- * Pure menu-item resolver for voice add_item. Exact match first, then fuzzy
- * (normalized Levenshtein). No LLM, no I/O. Fuzzy threshold is deliberately
- * conservative — a wrong item on a bill is worse than a miss (which re-prompts).
+ * Pure menu-item resolver for voice add_item. Resolution ladder, cheapest &
+ * most-confident first — no LLM, no I/O:
+ *   1. exact normalized name         ("cold coffee" -> Cold Coffee)
+ *   2. explicit alias (item.aliases) ("frostbite"   -> Cold Coffee)   owner escape-hatch
+ *   3. acronym of the real name      ("dbc"         -> Death by Chocolate)
+ *   4. token-containment             ("chocolate"   -> Death by Chocolate; ambiguous if >1)
+ *   5. fuzzy (normalized Levenshtein)("capuchino"   -> Cappuccino)     STT mishearings
+ * Anything else is a miss. A phrase that matches several items on step 3/4 returns
+ * { ambiguous:true, candidates:[...] } so the caller can ask which one — a wrong item
+ * on a bill is worse than a one-tap clarify.
+ *
+ * Why this shape: restaurants brand items with flashy names ("Death by Chocolate",
+ * "Frostbite") that staff/customers shorthand ("chocolate", "DBC", "the brownie").
+ * Levenshtein alone can't bridge that gap; containment + acronym + per-store aliases,
+ * all derived from the real menu, do — with near-zero owner setup.
  */
 const FUZZY_THRESHOLD = 0.7;
+const CONTAINMENT_SCORE = 0.85; // confident-but-not-exact; distinct from fuzzy scores
+
+// Connectives / size / filler / verbs that carry no item identity. Stripped before
+// acronym + containment matching so "chocolate wala de do" reduces to ["chocolate"].
+// Deliberately does NOT include flavour words (cold, hot, veg, masala) — those identify.
+const NOISE_WORDS = new Set([
+  'by', 'the', 'with', 'of', 'and', 'a', 'an', 'in', 'se', 'ka', 'ki', 'ke', 'n', 'x',
+  'wala', 'wali', 'waala', 'waali', 'plate', 'ek', 'wala', 'one',
+  'de', 'do', 'dena', 'dedo', 'dede', 'lao', 'lana', 'laga', 'lagao',
+  'chahiye', 'chaiye', 'chahie', 'dijiye', 'milega', 'karo', 'kar',
+]);
 
 function norm(s) {
   return String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function significantTokens(normStr) {
+  return normStr.split(' ').filter((t) => t && !NOISE_WORDS.has(t));
+}
+
+// Acronym from the significant tokens' first letters. Only meaningful for multi-word
+// names (>=2 significant tokens) so "Cold Coffee" -> "cc", "Death by Chocolate" -> "dc".
+function acronymOf(sigTokens) {
+  if (sigTokens.length < 2) return null;
+  return sigTokens.map((t) => t[0]).join('');
 }
 
 function levenshtein(a, b) {
@@ -36,14 +70,63 @@ function similarity(a, b) {
 export function buildMenuIndex(items = []) {
   const entries = items
     .filter((it) => it && it.name)
-    .map((it) => ({ itemId: it._id, name: it.name, norm: norm(it.name) }));
+    .map((it) => {
+      const normName = norm(it.name);
+      const sig = significantTokens(normName);
+      return {
+        itemId: it._id,
+        name: it.name,
+        norm: normName,
+        tokenSet: new Set(sig),
+        sigTokens: sig,
+        aliases: Array.isArray(it.aliases) ? it.aliases.map(norm).filter(Boolean) : [],
+      };
+    });
+
   const byNorm = new Map(entries.map((e) => [e.norm, e]));
+
+  // alias -> [entries]; acronym -> [entries]  (arrays: collisions become "ambiguous")
+  const byAlias = new Map();
+  const byAcronym = new Map();
+  const pushMulti = (map, key, entry) => {
+    if (!key) return;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(entry);
+  };
+  for (const e of entries) {
+    for (const al of e.aliases) pushMulti(byAlias, al, e);
+    pushMulti(byAcronym, acronymOf(e.sigTokens), e);
+  }
+
+  const hit = (e, score, via) => ({ itemId: e.itemId, name: e.name, score, via });
+  const ambiguous = (list) => ({
+    ambiguous: true,
+    candidates: list.map((e) => ({ itemId: e.itemId, name: e.name })),
+  });
+  const decide = (list, via) => (list.length === 1 ? hit(list[0], CONTAINMENT_SCORE, via) : ambiguous(list));
 
   function resolve(phrase) {
     const p = norm(phrase);
     if (!p) return { miss: true, candidates: [] };
+
+    // 1. exact
     const exact = byNorm.get(p);
-    if (exact) return { itemId: exact.itemId, name: exact.name, score: 1 };
+    if (exact) return hit(exact, 1, 'exact');
+
+    // 2. explicit owner alias
+    if (byAlias.has(p)) return decide(byAlias.get(p), 'alias');
+
+    // 3. acronym
+    if (byAcronym.has(p)) return decide(byAcronym.get(p), 'acronym');
+
+    // 4. token-containment — every significant spoken token appears in the item's tokens
+    const sig = significantTokens(p);
+    if (sig.length) {
+      const matches = entries.filter((e) => sig.every((t) => e.tokenSet.has(t)));
+      if (matches.length) return decide(matches, 'token');
+    }
+
+    // 5. fuzzy on the full normalized string (STT mishearings)
     let best = null;
     let bestScore = 0;
     for (const e of entries) {
@@ -51,7 +134,7 @@ export function buildMenuIndex(items = []) {
       if (s > bestScore) { bestScore = s; best = e; }
     }
     if (best && bestScore >= FUZZY_THRESHOLD) {
-      return { itemId: best.itemId, name: best.name, score: Number(bestScore.toFixed(3)) };
+      return hit(best, Number(bestScore.toFixed(3)), 'fuzzy');
     }
     return { miss: true, candidates: best ? [{ name: best.name, score: Number(bestScore.toFixed(3)) }] : [] };
   }

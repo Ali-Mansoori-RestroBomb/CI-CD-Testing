@@ -5,18 +5,44 @@
  * add_item is parametric (qty + item phrase), handled as a floor fallback.
  */
 const GRAMMAR = [
-  // Kitchen (existing — unchanged phrases)
-  { intent: 'done', surface: 'kitchen', phrases: ['ho gaya', 'hogaya', 'ho gya', 'ban gaya', 'bangaya', 'bn gaya', 'tayyar', 'khatam', 'done', 'ready', 'complete'] },
-  { intent: 'next', surface: 'kitchen', phrases: ['next karo', 'next', 'agla', 'aage', 'aagey'] },
-  { intent: 'repeat', surface: 'kitchen', phrases: ['repeat karo', 'repeat', 'phir se', 'phirse', 'dobara', 'dubara', 'wapas bolo'] },
-  { intent: 'hold', surface: 'kitchen', phrases: ['rok do', 'rokdo', 'ruk jao', 'ruko', 'hold', 'wait', 'thodi der'] },
-  { intent: 'skip', surface: 'kitchen', phrases: ['skip karo', 'skip', 'chhod do', 'chod do', 'chhodo', 'rehne do'] },
-  // Floor fixed commands (new — parametric add_item is handled separately below)
-  { intent: 'query_total', surface: 'floor', phrases: ['total kitna hua', 'total kitna', 'kitne ka hua', 'kitna hua', 'total'] },
-  { intent: 'query_order', surface: 'floor', phrases: ['kya hai order', 'order mein kya hai', 'kya kya hai'] },
-  { intent: 'punch', surface: 'floor', phrases: ['punch karo', 'punch kar do', 'punch', 'kitchen bhejo', 'kitchen bhej do'] },
-  { intent: 'settle', surface: 'floor', phrases: ['settle karo', 'settle', 'bill settle', 'payment le lo'] },
-  { intent: 'print', surface: 'floor', phrases: ['bill nikaalo', 'bill nikaal', 'print karo', 'print', 'bill do'] },
+  // Kitchen — "this dish is finished / move on / pause". Wide Hinglish + Hindi coverage;
+  // every phrase is whole-word matched, so short words never match inside a longer one.
+  { intent: 'done', surface: 'kitchen', phrases: [
+    'ho gaya', 'hogaya', 'ho gya', 'hogya', 'ho gayi', 'ban gaya', 'bangaya', 'bn gaya', 'ban gayi',
+    'bana diya', 'ban gaya hai', 'tayyar', 'taiyar', 'tayaar', 'ready hai', 'ready',
+    'nikaal diya', 'nikal diya', 'nikaal do', 'de diya', 'bhej diya', 'ho gaya hai',
+    'khatam', 'khatm', 'complete', 'completed', 'done', 'finish', 'finished', 'pura ho gaya', 'pak gaya'] },
+  { intent: 'next', surface: 'kitchen', phrases: [
+    'next karo', 'next', 'agla', 'aglaa', 'agla order', 'aage', 'aagey', 'aage badho', 'aage chalo', 'chalo aage', 'next dikhao'] },
+  { intent: 'repeat', surface: 'kitchen', phrases: [
+    'repeat karo', 'repeat', 'phir se', 'phirse', 'phir se bolo', 'dobara', 'dubara', 'dobara bolo',
+    'wapas bolo', 'firse', 'ek baar phir', 'kya bola', 'kya kaha'] },
+  { intent: 'hold', surface: 'kitchen', phrases: [
+    'rok do', 'rokdo', 'roko', 'ruk jao', 'ruko', 'ruk', 'hold', 'hold karo', 'wait', 'wait karo',
+    'thodi der', 'thodi der ruko', 'zara ruko', 'abhi ruko', 'pause'] },
+  { intent: 'skip', surface: 'kitchen', phrases: [
+    'skip karo', 'skip', 'chhod do', 'chod do', 'chhodo', 'chhod', 'rehne do', 'rahne do', 'chhod de', 'ignore karo', 'baad mein'] },
+  // Floor — fixed commands. Parametric add_item is the fallback (handled below), so any
+  // non-command speech on the floor surface becomes an item to add.
+  { intent: 'query_total', surface: 'floor', phrases: [
+    'total kitna hua', 'total kitna', 'kitne ka hua', 'kitna hua', 'kitne ka hai', 'total kya hai',
+    'bill kitna', 'kitna paisa', 'total', 'grand total', 'amount kitna'] },
+  { intent: 'query_order', surface: 'floor', phrases: [
+    'kya hai order', 'order mein kya hai', 'order me kya hai', 'kya kya hai', 'kya kya liya',
+    'order dikhao', 'order padho', 'kya add kiya', 'list bolo'] },
+  { intent: 'punch', surface: 'floor', phrases: [
+    'punch karo', 'punch kar do', 'punch', 'kitchen bhejo', 'kitchen bhej do', 'kitchen ko bhejo',
+    'order laga do', 'laga do', 'lagao', 'send karo', 'send', 'kot bhejo', 'order daal do', 'daal do', 'confirm karo',
+    // "punch" is frequently misheard as "paanch"/"panch" (=5). "<number> karo" is never
+    // a real quantity utterance, so mapping these whole phrases to punch is safe and
+    // fixes the homophone measured 2026-07-16 (don't add bare "paanch" — that IS 5).
+    'paanch karo', 'panch karo', 'paunch karo', 'paanch karo'] },
+  { intent: 'settle', surface: 'floor', phrases: [
+    'settle karo', 'settle', 'bill settle', 'bill settle karo', 'payment le lo', 'payment ho gaya',
+    'paisa le lo', 'paid', 'paid ho gaya', 'close karo', 'table close', 'settle kar do'] },
+  { intent: 'print', surface: 'floor', phrases: [
+    'bill nikaalo', 'bill nikaal', 'bill nikalo', 'print karo', 'print', 'print kar do',
+    'bill do', 'bill de do', 'bill print', 'receipt do', 'receipt nikaalo', 'bill chhaap do'] },
 ];
 
 // Words that negate a "done" claim — guards against "not ready" / "ready nahi" /

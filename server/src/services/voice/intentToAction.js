@@ -21,8 +21,12 @@ export function intentToAction(intent, ctx = {}) {
       return { action: 'skip' };
     // Floor
     case 'add_item':
-      if (resolved && !resolved.miss && resolved.itemId) {
+      if (resolved && resolved.itemId) {
         return { action: 'add_line', itemId: resolved.itemId, qty: qty || 1 };
+      }
+      // Heard a real item word but it maps to several dishes — ask which, don't guess.
+      if (resolved && resolved.ambiguous) {
+        return { action: 'clarify', reason: 'ambiguous_item', qty: qty || 1, candidates: resolved.candidates || [], phrase: itemPhrase || '' };
       }
       return { action: 'clarify', reason: 'unresolved_item', phrase: itemPhrase || '' };
     case 'query_total':

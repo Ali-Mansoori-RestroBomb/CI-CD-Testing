@@ -1,0 +1,137 @@
+{
+  "_comment": "Transcript-level vocabulary corpus for the pure voice engine (grammar + menu resolution). This is the CHEAP layer — every row runs through matchCommand / menuIndex in-memory, no mic, no Sarvam, no network. Add every way you hear staff/customers phrase a command or name a dish here; the acccompanying variants.corpus.test.js asserts they all resolve. Accent variation that changes what STT *hears* is a separate (audio) concern — see harness/README.md. `menu` uses flashy branded names on purpose (Death by Chocolate, etc.) to prove shorthand/acronym/containment resolution.",
+
+  "menu": [
+    { "_id": "m1", "name": "Cappuccino", "aliases": ["cappu", "capp"] },
+    { "_id": "m2", "name": "Cold Coffee" },
+    { "_id": "m3", "name": "Masala Chai", "aliases": ["cutting"] },
+    { "_id": "m4", "name": "Veg Pizza" },
+    { "_id": "m5", "name": "Death by Chocolate", "aliases": ["dbc"] },
+    { "_id": "m6", "name": "Choco Lava Cake" },
+    { "_id": "m7", "name": "Samosa" },
+    { "_id": "m8", "name": "Filter Coffee" },
+    { "_id": "m9", "name": "Butter Chicken", "aliases": ["bc"] },
+    { "_id": "m10", "name": "Paneer Tikka" }
+  ],
+
+  "commands": [
+    { "surface": "kitchen", "spoken": "ho gaya", "intent": "done" },
+    { "surface": "kitchen", "spoken": "hogaya", "intent": "done" },
+    { "surface": "kitchen", "spoken": "ban gaya", "intent": "done" },
+    { "surface": "kitchen", "spoken": "bana diya", "intent": "done" },
+    { "surface": "kitchen", "spoken": "tayyar", "intent": "done" },
+    { "surface": "kitchen", "spoken": "taiyar hai", "intent": "done" },
+    { "surface": "kitchen", "spoken": "ready hai", "intent": "done" },
+    { "surface": "kitchen", "spoken": "nikaal diya", "intent": "done" },
+    { "surface": "kitchen", "spoken": "de diya", "intent": "done" },
+    { "surface": "kitchen", "spoken": "pak gaya", "intent": "done" },
+    { "surface": "kitchen", "spoken": "khatam", "intent": "done" },
+    { "surface": "kitchen", "spoken": "done", "intent": "done" },
+    { "surface": "kitchen", "spoken": "complete", "intent": "done" },
+    { "surface": "kitchen", "spoken": "pura ho gaya", "intent": "done" },
+
+    { "surface": "kitchen", "spoken": "ready nahi", "intent": null },
+    { "surface": "kitchen", "spoken": "abhi nahi hua", "intent": null },
+    { "surface": "kitchen", "spoken": "order incomplete hai", "intent": null },
+
+    { "surface": "kitchen", "spoken": "next", "intent": "next" },
+    { "surface": "kitchen", "spoken": "agla", "intent": "next" },
+    { "surface": "kitchen", "spoken": "aage badho", "intent": "next" },
+    { "surface": "kitchen", "spoken": "chalo aage", "intent": "next" },
+    { "surface": "kitchen", "spoken": "next dikhao", "intent": "next" },
+
+    { "surface": "kitchen", "spoken": "repeat karo", "intent": "repeat" },
+    { "surface": "kitchen", "spoken": "phir se bolo", "intent": "repeat" },
+    { "surface": "kitchen", "spoken": "dobara bolo", "intent": "repeat" },
+    { "surface": "kitchen", "spoken": "kya bola", "intent": "repeat" },
+
+    { "surface": "kitchen", "spoken": "ruko", "intent": "hold" },
+    { "surface": "kitchen", "spoken": "rok do", "intent": "hold" },
+    { "surface": "kitchen", "spoken": "thodi der ruko", "intent": "hold" },
+    { "surface": "kitchen", "spoken": "hold karo", "intent": "hold" },
+    { "surface": "kitchen", "spoken": "zara ruko", "intent": "hold" },
+
+    { "surface": "kitchen", "spoken": "skip karo", "intent": "skip" },
+    { "surface": "kitchen", "spoken": "chhod do", "intent": "skip" },
+    { "surface": "kitchen", "spoken": "rehne do", "intent": "skip" },
+    { "surface": "kitchen", "spoken": "baad mein", "intent": "skip" },
+
+    { "surface": "floor", "spoken": "total kitna hua", "intent": "query_total" },
+    { "surface": "floor", "spoken": "kitna hua", "intent": "query_total" },
+    { "surface": "floor", "spoken": "bill kitna", "intent": "query_total" },
+    { "surface": "floor", "spoken": "kitna paisa", "intent": "query_total" },
+    { "surface": "floor", "spoken": "amount kitna", "intent": "query_total" },
+
+    { "surface": "floor", "spoken": "order dikhao", "intent": "query_order" },
+    { "surface": "floor", "spoken": "kya kya liya", "intent": "query_order" },
+    { "surface": "floor", "spoken": "order padho", "intent": "query_order" },
+
+    { "surface": "floor", "spoken": "punch karo", "intent": "punch" },
+    { "surface": "floor", "spoken": "kitchen bhejo", "intent": "punch" },
+    { "surface": "floor", "spoken": "laga do", "intent": "punch" },
+    { "surface": "floor", "spoken": "daal do", "intent": "punch" },
+    { "surface": "floor", "spoken": "kot bhejo", "intent": "punch" },
+    { "surface": "floor", "spoken": "paanch karo", "intent": "punch" },
+    { "surface": "floor", "spoken": "panch karo", "intent": "punch" },
+
+    { "surface": "floor", "spoken": "settle karo", "intent": "settle" },
+    { "surface": "floor", "spoken": "payment le lo", "intent": "settle" },
+    { "surface": "floor", "spoken": "paid ho gaya", "intent": "settle" },
+    { "surface": "floor", "spoken": "table close", "intent": "settle" },
+
+    { "surface": "floor", "spoken": "bill nikaalo", "intent": "print" },
+    { "surface": "floor", "spoken": "print karo", "intent": "print" },
+    { "surface": "floor", "spoken": "bill de do", "intent": "print" },
+    { "surface": "floor", "spoken": "receipt nikaalo", "intent": "print" }
+  ],
+
+  "items": [
+    { "spoken": "do cappuccino", "qty": 2, "itemId": "m1" },
+    { "spoken": "ek cappu", "qty": 1, "itemId": "m1" },
+    { "spoken": "teen capp", "qty": 3, "itemId": "m1" },
+    { "spoken": "capuchino", "qty": 1, "itemId": "m1" },
+
+    { "spoken": "ek cold coffee", "qty": 1, "itemId": "m2" },
+    { "spoken": "cold", "qty": 1, "itemId": "m2" },
+
+    { "spoken": "filter coffee", "qty": 1, "itemId": "m8" },
+    { "spoken": "filter", "qty": 1, "itemId": "m8" },
+    { "spoken": "coffee", "qty": 1, "ambiguous": true },
+    { "spoken": "do coffee", "qty": 2, "ambiguous": true },
+
+    { "spoken": "teen masala chai", "qty": 3, "itemId": "m3" },
+    { "spoken": "chai", "qty": 1, "itemId": "m3" },
+    { "spoken": "cutting", "qty": 1, "itemId": "m3" },
+    { "spoken": "masala chai de do", "qty": 1, "itemId": "m3" },
+    { "spoken": "do cutting", "qty": 2, "itemId": "m3" },
+
+    { "spoken": "do veg pizza", "qty": 2, "itemId": "m4" },
+    { "spoken": "pizza", "qty": 1, "itemId": "m4" },
+    { "spoken": "veg", "qty": 1, "itemId": "m4" },
+
+    { "spoken": "death by chocolate", "qty": 1, "itemId": "m5" },
+    { "spoken": "chocolate", "qty": 1, "itemId": "m5" },
+    { "spoken": "chocolate wala", "qty": 1, "itemId": "m5" },
+    { "spoken": "dbc", "qty": 1, "itemId": "m5" },
+    { "spoken": "ek dbc", "qty": 1, "itemId": "m5" },
+
+    { "spoken": "choco lava cake", "qty": 1, "itemId": "m6" },
+    { "spoken": "choco", "qty": 1, "itemId": "m6" },
+    { "spoken": "lava", "qty": 1, "itemId": "m6" },
+    { "spoken": "cake", "qty": 1, "itemId": "m6" },
+
+    { "spoken": "samosa", "qty": 1, "itemId": "m7" },
+    { "spoken": "do samosa", "qty": 2, "itemId": "m7" },
+
+    { "spoken": "butter chicken", "qty": 1, "itemId": "m9" },
+    { "spoken": "bc", "qty": 1, "itemId": "m9" },
+    { "spoken": "chicken", "qty": 1, "itemId": "m9" },
+
+    { "spoken": "paneer tikka", "qty": 1, "itemId": "m10" },
+    { "spoken": "paneer", "qty": 1, "itemId": "m10" },
+    { "spoken": "tikka", "qty": 1, "itemId": "m10" },
+
+    { "spoken": "biryani", "qty": 1, "miss": true },
+    { "spoken": "ek dosa", "qty": 1, "miss": true }
+  ]
+}
