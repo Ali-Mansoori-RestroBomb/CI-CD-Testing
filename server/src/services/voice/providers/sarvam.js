@@ -19,7 +19,11 @@ const SARVAM_STT_WS_URL = 'wss://api.sarvam.ai/speech-to-text/ws';
 export function createSarvamProvider({
   apiKey = process.env.SARVAM_API_KEY,
   model = process.env.SARVAM_STT_MODEL || 'saaras:v3',
-  mode = process.env.SARVAM_STT_MODE || 'codemix',
+  // 'translit' (romanize to Latin) — NOT 'codemix'. Measured 2026-07-16: codemix
+  // returns native script ("हो गया", "मसाला चाय"), which our romanized grammar +
+  // menu index cannot match (kitchen intents 0%, floor resolution 50%). translit
+  // romanizes everything ("Ho gaya", "Masala chai") → kitchen 100%, floor 83–100%.
+  mode = process.env.SARVAM_STT_MODE || 'translit',
   languageCode = process.env.SARVAM_STT_LANG || 'unknown',
   fetchImpl = globalThis.fetch,
   WebSocketImpl = null,
