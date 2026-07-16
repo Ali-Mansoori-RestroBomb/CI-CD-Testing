@@ -15,13 +15,14 @@ import { matchCommand } from './commandGrammar.js';
 
 const WAKE_WORDS = ['sling', 'shling', 'sting', 'slink']; // wake word + common ASR near-misses
 
-// Build the command result, carrying add_item's parametric fields but never the
-// internal `matched` debug field (keeps fixed-command output shape stable).
+// Build the command result, carrying any parametric fields (add_item / remove_item /
+// query_category) but never the internal `matched` debug field (keeps fixed-command
+// output shape stable).
 function toCommand(cmd) {
-  if (cmd.intent === 'add_item') {
-    return { kind: 'command', intent: 'add_item', qty: cmd.qty, itemPhrase: cmd.itemPhrase };
-  }
-  return { kind: 'command', intent: cmd.intent };
+  const out = { kind: 'command', intent: cmd.intent };
+  if (cmd.qty != null) out.qty = cmd.qty;
+  if (cmd.itemPhrase != null) out.itemPhrase = cmd.itemPhrase;
+  return out;
 }
 
 function normalize(transcript) {

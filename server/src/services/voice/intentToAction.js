@@ -29,6 +29,14 @@ export function intentToAction(intent, ctx = {}) {
         return { action: 'clarify', reason: 'ambiguous_item', qty: qty || 1, candidates: resolved.candidates || [], phrase: itemPhrase || '' };
       }
       return { action: 'clarify', reason: 'unresolved_item', phrase: itemPhrase || '' };
+    case 'remove_item':
+      if (resolved && resolved.itemId) {
+        return { action: 'remove_line', itemId: resolved.itemId, qty: qty || 1 };
+      }
+      if (resolved && resolved.ambiguous) {
+        return { action: 'clarify', reason: 'ambiguous_item', candidates: resolved.candidates || [], phrase: itemPhrase || '' };
+      }
+      return { action: 'clarify', reason: 'unresolved_item', phrase: itemPhrase || '' };
     case 'query_total':
       return { action: 'speak_total' };
     case 'query_order':

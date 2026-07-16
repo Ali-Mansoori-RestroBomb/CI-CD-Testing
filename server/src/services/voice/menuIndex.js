@@ -32,7 +32,14 @@ const NOISE_WORDS = new Set([
   'wala', 'wali', 'waala', 'waali', 'plate', 'ek', 'wala', 'one',
   'de', 'do', 'dena', 'dedo', 'dede', 'lao', 'lana', 'laga', 'lagao',
   'chahiye', 'chaiye', 'chahie', 'dijiye', 'milega', 'karo', 'kar',
+  // connective/filler heard in real utterances ("SAATH MEIN ek pancake", "chai BHI")
+  'saath', 'sath', 'mein', 'me', 'bhi', 'aur', 'please', 'pls', 'thoda', 'zara',
 ]);
+
+// Portion words: "omelette HALF" / "AADHA chicken". Not stripped in the primary pass
+// (an item may literally be named "Full English Breakfast") — only in a retry pass,
+// whose hit carries variantHint so the caller can open/route the variant picker.
+const VARIANT_HINTS = new Set(['half', 'aadha', 'adha', 'full', 'pura', 'poora']);
 
 function norm(s) {
   return String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
@@ -114,7 +121,7 @@ export function buildMenuIndex(items = []) {
   });
   const decide = (list, via) => (list.length === 1 ? hit(list[0], CONTAINMENT_SCORE, via) : ambiguous(list));
 
-  function resolve(phrase) {
+  function resolveOnce(phrase) {
     const p = norm(phrase);
     if (!p) return { miss: true, candidates: [] };
 
@@ -180,5 +187,20 @@ export function buildMenuIndex(items = []) {
     return { miss: true, candidates: best ? [{ name: best.name, score: Number(bestScore.toFixed(3)) }] : [] };
   }
 
-  return { resolve };
+  // Primary resolve; on a miss, retry once with portion words removed — the hit then
+  // carries variantHint ("omelette half" → Omelette + hint 'half').
+  function resolveWithVariant(phrase) {
+    const first = resolveOnce(phrase);
+    if (!first.miss) return first;
+    const toks = norm(phrase).split(' ').filter(Boolean);
+    const hints = toks.filter((t) => VARIANT_HINTS.has(t));
+    if (!hints.length) return first;
+    const rest = toks.filter((t) => !VARIANT_HINTS.has(t)).join(' ');
+    if (!rest) return first;
+    const second = resolveOnce(rest);
+    if (second.miss) return first;
+    return { ...second, variantHint: hints[0] };
+  }
+
+  return { resolve: resolveWithVariant };
 }

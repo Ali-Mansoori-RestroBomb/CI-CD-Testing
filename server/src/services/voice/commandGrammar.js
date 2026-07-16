@@ -74,6 +74,33 @@ const PUNCH_HOMOPHONES = new Set(['paanch karo', 'panch karo', 'paunch karo']);
 // and trailing "…do" almost always means "give" (menuIndex strips it as filler).
 const TRAILING_VERBS = new Set(['karo', 'kardo', 'kar', 'dedo', 'dijiye', 'lao', 'lana', 'chahiye', 'chaiye']);
 
+// Two-token imperatives stripped as a UNIT ("paneer sizzler chaar KAR DO") — bare 'do'
+// is protected as the number 2, but inside these bigrams it is unambiguously the verb.
+const TRAILING_VERB_BIGRAMS = [['kar', 'do'], ['kar', 'de'], ['kar', 'dena'], ['de', 'do'], ['kar', 'dijiye'], ['bana', 'do']];
+
+// Trailing remove-phrases: "<item> nikaal do / hata do / cancel karo" → remove_item.
+// Without this, a REMOVE request falls into the add_item fallback and ADDS the item.
+const REMOVE_TRAILERS = [
+  ['nikaal', 'do'], ['nikal', 'do'], ['nikaalo'], ['nikalo'], ['nikaal', 'de'],
+  ['hata', 'do'], ['hatado'], ['hatao'], ['hata', 'de'], ['kaat', 'do'], ['kat', 'do'],
+  ['cancel', 'karo'], ['cancel', 'kar', 'do'], ['cancel'], ['remove', 'karo'], ['remove'],
+];
+
+// "<category> mein kya kya hai?" question tails → query_category with the leading phrase.
+const CATEGORY_QUESTION_TAILS = [
+  ['mein', 'kya', 'kya', 'hai'], ['me', 'kya', 'kya', 'hai'],
+  ['mein', 'kya', 'hai'], ['me', 'kya', 'hai'],
+  ['mein', 'kya', 'milega'], ['me', 'kya', 'milega'],
+];
+
+function endsWithSeq(toks, seq) {
+  if (toks.length < seq.length) return false;
+  for (let i = 0; i < seq.length; i++) {
+    if (toks[toks.length - seq.length + i] !== seq[i]) return false;
+  }
+  return true;
+}
+
 function normalize(transcript) {
   return String(transcript || '')
     .toLowerCase()
@@ -111,7 +138,14 @@ function asQty(tok) {
 export function parseAddItem(tokens) {
   if (!tokens || tokens.length === 0) return null;
   let toks = tokens.slice();
-  while (toks.length && TRAILING_VERBS.has(toks[toks.length - 1])) toks.pop();
+  let stripped = true;
+  while (stripped && toks.length) {
+    stripped = false;
+    for (const bg of TRAILING_VERB_BIGRAMS) {
+      if (endsWithSeq(toks, bg)) { toks = toks.slice(0, -bg.length); stripped = true; break; }
+    }
+    if (!stripped && TRAILING_VERBS.has(toks[toks.length - 1])) { toks.pop(); stripped = true; }
+  }
   if (toks.length === 0) return null;
 
   let qty = 1;
@@ -139,6 +173,16 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
   const toks = text.split(' ');
   // Whole-utterance "punch" homophone — only when it's the entire phrase (see set def).
   if (surface === 'floor' && PUNCH_HOMOPHONES.has(text)) return { intent: 'punch', matched: text };
+  // "<X> mein kya kya hai?" — a category question. Checked BEFORE the fixed commands,
+  // because bare "kya kya hai" (no prefix) must still match query_order below.
+  if (surface === 'floor') {
+    for (const tail of CATEGORY_QUESTION_TAILS) {
+      if (endsWithSeq(toks, tail) && toks.length > tail.length) {
+        const phrase = toks.slice(0, toks.length - tail.length).join(' ');
+        return { intent: 'query_category', itemPhrase: phrase };
+      }
+    }
+  }
   const negated = toks.some((t) => NEGATIONS.has(t));
 
   // A "done" match under negation must never auto-complete ("not ready", "ready nahi").
@@ -163,8 +207,16 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
     }
   }
 
-  // Floor-only parametric fallback: treat leftover speech as an item to add.
+  // Floor-only parametric fallbacks.
   if (surface === 'floor') {
+    // "<item> nikaal do / hata do / cancel" → remove, NOT add.
+    for (const trailer of REMOVE_TRAILERS) {
+      if (endsWithSeq(toks, trailer) && toks.length > trailer.length) {
+        const parsed = parseAddItem(toks.slice(0, toks.length - trailer.length));
+        if (parsed) return { intent: 'remove_item', qty: parsed.qty, itemPhrase: parsed.itemPhrase };
+      }
+    }
+    // Anything else is an item to add.
     const parsed = parseAddItem(toks);
     if (parsed) return { intent: 'add_item', qty: parsed.qty, itemPhrase: parsed.itemPhrase };
   }

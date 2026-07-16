@@ -38,3 +38,15 @@ test('empty phrase returns a miss', () => {
   const idx = buildMenuIndex(ITEMS);
   assert.equal(idx.resolve('').miss, true);
 });
+
+test('connective filler is ignored ("saath mein ek …")', () => {
+  const idx = buildMenuIndex(ITEMS);
+  assert.equal(idx.resolve('saath mein masala chai').itemId, 'a3');
+});
+
+test('portion words retry with variantHint ("cold coffee half")', () => {
+  const idx = buildMenuIndex(ITEMS);
+  const r = idx.resolve('cold coffee half');
+  assert.equal(r.itemId, 'a4');
+  assert.equal(r.variantHint, 'half');
+});

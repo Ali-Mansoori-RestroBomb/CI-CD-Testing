@@ -686,7 +686,7 @@ export default function OrderScreen({
     switch (action.action) {
       case 'add_line': {
         const m = h.menuById?.get(String(action.itemId));
-        if (!m) { speak('Samajh nahi aaya, dubara bolein'); break; }
+        if (!m) { speak('Samajh nahi aaya, dubara boliye'); break; }
         if (h.needsPicker?.(m)) {
           voiceItemPhraseRef.current = transcript;
           h.add?.(m); // handleItemTap → opens the variant/modifier picker
@@ -698,10 +698,21 @@ export default function OrderScreen({
         }
         break;
       }
+      case 'remove_line': {
+        const line = h.cart?.find((c) => String(c.menuItemId) === String(action.itemId));
+        if (!line) { speak(`${action.resolvedName || 'Ye item'} cart mein nahi hai`); break; }
+        h.removeLine?.(action.itemId);
+        playEarcon(660);
+        speak(`${line.name} hata diya`);
+        break;
+      }
+      case 'speak_category':
+        speak(`${action.category} mein hai: ${(action.items || []).join(', ')}`);
+        break;
       case 'clarify':
         speak((action.candidates || []).length
-          ? (action.candidates || []).map((c) => c.name).join(' ya ') + '?'
-          : 'Samajh nahi aaya, dubara bolein');
+          ? (action.candidates || []).slice(0, 3).map((c) => c.name).join(' ya ') + '?'
+          : 'Samajh nahi aaya, dubara boliye');
         break;
       case 'speak_total':
         speak(`Total ${Math.round(h.total || 0)} rupees`);
@@ -713,7 +724,7 @@ export default function OrderScreen({
         if (!h.cart?.length) { speak('Cart khaali hai'); break; }
         awaitingPunchRef.current = true;
         const n = h.cart.reduce((sum, c) => sum + c.quantity, 0);
-        speak(`${n} items, punch karun? Haan ya nahi bolein`);
+        speak(`${n} item hain. Punch kar doon? Haan ya na boliye`);
         break;
       }
       default:
@@ -813,6 +824,10 @@ export default function OrderScreen({
     const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
     return mg.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
   };
+
+  /** Remove every cart line for a menu item (voice: "<item> nikaal do"). */
+  const removeLine = (menuItemId) =>
+    setCart((c) => c.filter((x) => String(x.menuItemId) !== String(menuItemId)));
 
   /** Push a picker line (no merge — each Add from picker is its own line). */
   const addPickedLine = (line) => {
@@ -1068,7 +1083,7 @@ export default function OrderScreen({
   // every render; by writing them here (after definition) the effect registered
   // once with [] deps will pick them up without a stale-closure bug.
   // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
-  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker };
+  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker, removeLine };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both' || deliveryAvailable;

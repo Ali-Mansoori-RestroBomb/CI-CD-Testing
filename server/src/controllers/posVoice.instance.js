@@ -5,7 +5,7 @@ import { createSarvamProvider } from '../services/voice/providers/sarvam.js';
 import { makePosVoiceController } from './posVoice.controller.js';
 
 const loadMenu = (rid) =>
-  MenuItem.find({ restaurantId: rid }).select('_id name priceVariants aliases').lean();
+  MenuItem.find({ restaurantId: rid }).select('_id name category priceVariants aliases').lean();
 
 const loadVoiceSettings = (rid) =>
   Restaurant.findById(rid).select('settings.fastPos').lean()

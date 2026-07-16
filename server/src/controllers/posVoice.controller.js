@@ -32,9 +32,37 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       if (route.kind === 'command') {
         const menu = await loadMenu(req.params.restaurantId);
         const index = buildMenuIndex(menu);
-        const resolved = route.intent === 'add_item' && route.itemPhrase ? index.resolve(route.itemPhrase) : undefined;
-        action = intentToAction(route.intent, { qty: route.qty, resolved, itemPhrase: route.itemPhrase });
-        if (resolved) action.resolvedName = resolved.name; // for TTS read-back / cart label
+        // Category index reuses the same resolver over category names ("Sizzlers",
+        // "Cold Drinks") — exact/containment/phonetic/fuzzy for free.
+        const catNames = [...new Set(menu.map((m) => m.category).filter(Boolean))];
+        const catIndex = buildMenuIndex(catNames.map((c) => ({ _id: c, name: c })));
+        const speakCategory = (catName) => ({
+          action: 'speak_category',
+          category: catName,
+          items: menu.filter((m) => m.category === catName).map((m) => m.name).slice(0, 10),
+        });
+
+        if (route.intent === 'query_category') {
+          const cat = catIndex.resolve(route.itemPhrase || '');
+          action = cat.itemId
+            ? speakCategory(cat.name)
+            : { action: 'clarify', reason: 'unresolved_category', phrase: route.itemPhrase || '' };
+        } else {
+          const needsItem = (route.intent === 'add_item' || route.intent === 'remove_item') && route.itemPhrase;
+          const resolved = needsItem ? index.resolve(route.itemPhrase) : undefined;
+          action = intentToAction(route.intent, { qty: route.qty, resolved, itemPhrase: route.itemPhrase });
+          if (resolved) {
+            action.resolvedName = resolved.name; // for TTS read-back / cart label
+            if (resolved.variantHint) action.variantHint = resolved.variantHint; // "omelette half"
+          }
+          // A bare category name spoken as an add ("cold drinks") → answer the category.
+          // Only rescues a TRUE miss — an ambiguous item already has the right candidates
+          // ("coffee" must clarify Cold vs Filter, not answer the Hot Coffee category).
+          if (action.action === 'clarify' && action.reason === 'unresolved_item' && route.intent === 'add_item') {
+            const cat = catIndex.resolve(route.itemPhrase || '');
+            if (cat.itemId) action = speakCategory(cat.name);
+          }
+        }
       }
 
       if (action.action === 'clarify') {

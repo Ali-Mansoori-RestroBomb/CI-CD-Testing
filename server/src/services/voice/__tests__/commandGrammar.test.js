@@ -121,3 +121,21 @@ test('add_item is the floor fallback when no fixed command matches', () => {
 test('add_item does NOT fire on kitchen surface', () => {
   assert.equal(matchCommand('do cappuccino', { surface: 'kitchen' }).intent, null);
 });
+
+test('bigram verb strip: "samosa chaar kar do" = 4 samosa', () => {
+  const r = matchCommand('samosa chaar kar do', { surface: 'floor' });
+  assert.equal(r.intent, 'add_item'); assert.equal(r.qty, 4); assert.equal(r.itemPhrase, 'samosa');
+});
+
+test('remove trailer: "<item> nikaal do / cancel karo" = remove_item, never add', () => {
+  const r1 = matchCommand('paneer sizzler nikaal do', { surface: 'floor' });
+  assert.equal(r1.intent, 'remove_item'); assert.equal(r1.itemPhrase, 'paneer sizzler');
+  const r2 = matchCommand('cutting cancel karo', { surface: 'floor' });
+  assert.equal(r2.intent, 'remove_item'); assert.equal(r2.itemPhrase, 'cutting');
+});
+
+test('category question: "<X> mein kya kya hai" = query_category; bare "kya kya hai" stays query_order', () => {
+  const r = matchCommand('sizzler mein kya kya hai', { surface: 'floor' });
+  assert.equal(r.intent, 'query_category'); assert.equal(r.itemPhrase, 'sizzler');
+  assert.equal(matchCommand('kya kya hai', { surface: 'floor' }).intent, 'query_order');
+});
