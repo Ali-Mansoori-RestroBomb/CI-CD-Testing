@@ -36,7 +36,10 @@ import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
-import { fetchCartUpsell } from '../../../api/brain.js';
+import { fetchCartUpsell, speakLine } from '../../../api/brain.js';
+import useSlingPosVoice from '../voice/useSlingPosVoice.js';
+import { isAffirmative, isNegative } from '../voice/posVoiceLogic.js';
+import { playEarcon } from '../voice/earcon.js';
 import { useSlingCoachStore } from '../../../store/slingCoachStore.js';
 import { flattenBillOrders } from './useSpotMapData.js';
 
@@ -641,6 +644,93 @@ export default function OrderScreen({
   // Clear when the operator leaves the take-order screen.
   useEffect(() => () => clearCoach(), [clearCoach]);
 
+  /* ── Sling voice (floor ears) — the same hat as the bubble ─────────── */
+  const posVoiceEnabled = hasPlanFeature(restaurant, 'posVoice');
+  const awaitingPunchRef = useRef(false);
+  const voiceItemPhraseRef = useRef('');
+
+  const speak = useCallback((text) => {
+    // One Sling voice — reuse the floor bubble's speak path (POST /floor/voice/speak).
+    speakLine(restaurantId, text)
+      .then((d) => { if (d?.audioBase64) new Audio(`data:audio/wav;base64,${d.audioBase64}`).play().catch(() => {}); })
+      .catch(() => {});
+  }, [restaurantId]);
+
+  const logVoiceCorrection = useCallback((transcript, itemPhrase, chosenItemId) => {
+    axios.post(`/restaurants/${restaurantId}/pos/voice/correction`, { transcript, itemPhrase, chosenItemId }).catch(() => {});
+  }, [restaurantId]);
+
+  // Stable dispatcher — reads FRESH closures via handlersRef (same pattern as fast keys).
+  const handleVoiceAction = useCallback(({ action, transcript }) => {
+    const h = handlersRef.current;
+    // Armed punch confirm: the next utterance is a yes/no, not a command.
+    if (awaitingPunchRef.current) {
+      if (isAffirmative(transcript)) { awaitingPunchRef.current = false; h.punch?.(); return; }
+      if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
+      return;
+    }
+    // Upsell loop: "haan" with a pending bubble suggestion accepts THAT suggestion —
+    // sizeup goes through sizeUpHandler, adds through addHandler; combo needs taps.
+    const store = useSlingCoachStore.getState();
+    if (store.coach?.suggestions?.length && isAffirmative(transcript)) {
+      const sug = store.coach.suggestions.find((x) => x.kind === 'sizeup' || x.menuItemId);
+      if (sug) {
+        if (sug.kind === 'sizeup') store.sizeUpHandler?.(sug);
+        else store.addHandler?.(sug);
+        playEarcon();
+        if (sug.menuItemId) logVoiceCorrection(transcript, '', sug.menuItemId);
+        return;
+      }
+    }
+    if (!action) return;
+    switch (action.action) {
+      case 'add_line': {
+        const m = h.menuById?.get(String(action.itemId));
+        if (!m) { speak('Samajh nahi aaya, dubara bolein'); break; }
+        if (h.needsPicker?.(m)) {
+          voiceItemPhraseRef.current = transcript;
+          h.add?.(m); // handleItemTap → opens the variant/modifier picker
+          speak(`${m.name} — variant select karo`);
+        } else {
+          const qty = action.qty || 1;
+          for (let i = 0; i < qty; i++) h.rawAdd?.(m);
+          playEarcon();
+        }
+        break;
+      }
+      case 'clarify':
+        speak((action.candidates || []).length
+          ? (action.candidates || []).map((c) => c.name).join(' ya ') + '?'
+          : 'Samajh nahi aaya, dubara bolein');
+        break;
+      case 'speak_total':
+        speak(`Total ${Math.round(h.total || 0)} rupees`);
+        break;
+      case 'speak_order':
+        speak(h.cart?.length ? h.cart.map((c) => `${c.quantity} ${c.name}`).join(', ') : 'Order khaali hai');
+        break;
+      case 'punch': {
+        if (!h.cart?.length) { speak('Cart khaali hai'); break; }
+        awaitingPunchRef.current = true;
+        const n = h.cart.reduce((sum, c) => sum + c.quantity, 0);
+        speak(`${n} items, punch karun? Haan ya nahi bolein`);
+        break;
+      }
+      default:
+        break;
+    }
+  }, [speak, logVoiceCorrection]);
+
+  const {
+    voiceOn: slingVoiceOn, muted: slingVoiceMuted, lastHeard: slingLastHeard,
+    toggleMute: toggleSlingVoice, start: startSlingVoice,
+  } = useSlingPosVoice({
+    restaurantId,
+    enabled: !!posVoiceEnabled,
+    onAction: handleVoiceAction,
+    autoStart: false,
+  });
+
   /* ── cart helpers ──────────────────────────────────────── */
   // Aggregate quantity across all cart lines (simple + picker) for the same item
   const qtyOf = (id) => cart.filter((c) => c.menuItemId === id).reduce((s, c) => s + c.quantity, 0);
@@ -725,7 +815,15 @@ export default function OrderScreen({
   };
 
   /** Push a picker line (no merge — each Add from picker is its own line). */
-  const addPickedLine = (line) => setCart((c) => [...c, line]);
+  const addPickedLine = (line) => {
+    setCart((c) => [...c, line]);
+    // Voice opened this picker → log the pick as a correction + confirm with a blip.
+    if (voiceItemPhraseRef.current) {
+      logVoiceCorrection(voiceItemPhraseRef.current, '', line.menuItemId);
+      playEarcon();
+      voiceItemPhraseRef.current = '';
+    }
+  };
 
   /**
    * Route item tap: open picker when needed, otherwise direct-add (merge by menuItemId).
@@ -970,7 +1068,7 @@ export default function OrderScreen({
   // every render; by writing them here (after definition) the effect registered
   // once with [] deps will pick them up without a stale-closure bug.
   // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
-  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId };
+  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both' || deliveryAvailable;
@@ -1113,6 +1211,21 @@ export default function OrderScreen({
             aria-label="Search items"
           />
         </div>
+        {posVoiceEnabled && (
+          <button
+            type="button"
+            onClick={() => { if (!slingVoiceOn) startSlingVoice(); else toggleSlingVoice(); }}
+            aria-label={slingVoiceMuted ? 'Voice muted' : (slingVoiceOn ? 'Voice listening' : 'Start voice')}
+            aria-pressed={slingVoiceOn && !slingVoiceMuted}
+            title={slingLastHeard || 'Sling voice'}
+            className={`shrink-0 p-2 rounded-lg border transition-colors ${slingVoiceOn && !slingVoiceMuted ? 'bg-green-50 border-green-300 text-green-700' : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100'}`}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+              <path d="M19 10v1a7 7 0 0 1-14 0v-1M12 19v3" />
+            </svg>
+          </button>
+        )}
         {/* Compact customer inputs — md+ only, same state as mobile row below */}
         {captureCustomer && (
           <div data-testid="header-customer-inputs" className="hidden md:block shrink-0">
