@@ -11,10 +11,11 @@
 #   audio-device   default 0  (MacBook Pro Microphone; run the ffmpeg -list_devices
 #                              command in the README to find yours)
 #
-# First run will trigger a macOS microphone-permission prompt for your terminal —
-# allow it, then re-run. Each clip records for 4 seconds after you press Enter.
+# Compatible with macOS's stock bash 3.2 (no namerefs). First run triggers a
+# macOS microphone-permission prompt for your terminal — allow it, then re-run.
+# Each clip records for 4 seconds after you press Enter.
 
-set -euo pipefail
+set -uo pipefail
 
 OUT="${1:-./voice-samples}"
 DEV="${2:-0}"
@@ -49,37 +50,41 @@ NOISY_UTTERANCES=(
   "floor__punch__x__noisy|punch karo"
 )
 
-echo "Recording ${#UTTERANCES[@]} clips to: $OUT"
-echo "Audio device index: $DEV   |   duration: ${DUR}s each"
-echo "Tip: speak clearly right after you press Enter. Ctrl-C to stop anytime."
-echo
-
+# record_set <entry> [<entry> ...]  — entries passed as positional args (bash 3.2 safe)
 record_set() {
-  local -n set=$1
-  local total=${#set[@]}
-  local i=1
-  for entry in "${set[@]}"; do
-    local name="${entry%%|*}"
-    local say="${entry#*|}"
+  total=$#
+  i=1
+  for entry in "$@"; do
+    name="${entry%%|*}"
+    say="${entry#*|}"
     printf '[%2d/%d] SAY: "%s"\n' "$i" "$total" "$say"
-    read -r -p "        Press Enter to record ${DUR}s... " _
-    ffmpeg -hide_banner -loglevel error -y \
+    read -r -p "        Press Enter to record ${DUR}s... " _ </dev/tty
+    # -nostdin so ffmpeg does NOT consume the terminal (otherwise it eats the
+    # next Enter and the loop skips ahead).
+    ffmpeg -nostdin -hide_banner -loglevel error -y \
       -f avfoundation -i ":${DEV}" -t "$DUR" -ar 16000 -ac 1 \
       "$OUT/${name}.wav"
-    echo "        saved ${name}.wav"
+    if [ -f "$OUT/${name}.wav" ]; then
+      echo "        saved ${name}.wav"
+    else
+      echo "        !! nothing saved — check mic permission / device index"
+    fi
     echo
     i=$((i+1))
   done
 }
 
+echo "Recording to: $OUT   |   device index: $DEV   |   ${DUR}s per clip"
+echo "Tip: speak clearly right after you press Enter. Ctrl-C to stop anytime."
+echo
 echo "### CLEAN PASS (quiet room) ###"
-record_set UTTERANCES
+record_set "${UTTERANCES[@]}"
 
 echo "### NOISY PASS ###"
 echo "Turn on background noise now (fan / exhaust / café ambience on your phone),"
 echo "then continue. These measure accuracy under real floor conditions."
-read -r -p "Press Enter when the noise is on... " _
-record_set NOISY_UTTERANCES
+read -r -p "Press Enter when the noise is on... " _ </dev/tty
+record_set "${NOISY_UTTERANCES[@]}"
 
 TOTAL=$((${#UTTERANCES[@]} + ${#NOISY_UTTERANCES[@]}))
 echo "Done. ${TOTAL} clips in $OUT"
