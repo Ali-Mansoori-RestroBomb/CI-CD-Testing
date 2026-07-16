@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { itemPriceLabel } from './useMenuData.js';
+import { buildAccent } from './accent.js';
 
 /**
  * Lively QR menu v3 — the appetizing-playful school (Zomato/Foodpanda/Tubik
@@ -51,16 +52,16 @@ function XIcon({ className }) {
     </svg>
   );
 }
-function FlameIcon({ className }) {
+function FlameIcon({ className, style }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+    <svg className={className} style={style} viewBox="0 0 24 24" fill="currentColor">
       <path d="M12 22c-4.4 0-7.5-3-7.5-7.2 0-3.1 2-5.6 3.6-7.6.5-.6 1.4-.3 1.5.5.1 1 .5 2 1.2 2.6.2-2.4 1.2-5.6 3.7-7.9.6-.5 1.5 0 1.4.8-.2 1.7.2 3.4 1.4 4.9 1.3 1.7 2.2 3.9 2.2 6.7 0 4.2-3.1 7.2-7.5 7.2z" />
     </svg>
   );
 }
-function Squiggle({ className }) {
+function Squiggle({ className, style }) {
   return (
-    <svg className={className} viewBox="0 0 80 12" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+    <svg className={className} style={style} viewBox="0 0 80 12" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
       <path d="M2 8c6-8 10 8 16 0s10 8 16 0 10 8 16 0 10 8 16 0" />
     </svg>
   );
@@ -95,7 +96,7 @@ function StickerTile({ item, index, size = 'h-16 w-16', textSize = 'text-2xl', t
   );
 }
 
-function FeaturedCard({ item, index }) {
+function FeaturedCard({ item, index, A }) {
   return (
     <div
       className="menu-pop bob w-40 shrink-0 snap-start rounded-3xl border-2 border-stone-900/90 bg-white p-3 shadow-[4px_4px_0_rgba(28,25,23,0.9)]"
@@ -104,8 +105,8 @@ function FeaturedCard({ item, index }) {
       <StickerTile item={item} index={index} size="h-24 w-full" textSize="text-5xl" tilt={false} />
       <p className="mt-2 line-clamp-1 text-sm font-bold text-stone-900" style={DISPLAY}>{item.name}</p>
       <div className="mt-1 flex items-center justify-between">
-        <span className="text-sm font-extrabold tabular-nums text-orange-600">{itemPriceLabel(item)}</span>
-        <span className="flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold uppercase text-orange-600">
+        <span className="text-sm font-extrabold tabular-nums" style={{ color: A ? A.accent : "#EA580C" }}>{itemPriceLabel(item)}</span>
+        <span className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase" style={{ background: A ? A.soft : "#FFEDD5", color: A ? A.deep : "#EA580C" }}>
           <FlameIcon className="h-3 w-3" /> Hot
         </span>
       </div>
@@ -113,7 +114,7 @@ function FeaturedCard({ item, index }) {
   );
 }
 
-function MenuRow({ item, index }) {
+function MenuRow({ item, index, A }) {
   return (
     <li
       className="menu-pop mb-3 flex items-center gap-4 rounded-3xl border-2 border-stone-900/10 bg-white p-3 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.99]"
@@ -126,7 +127,7 @@ function MenuRow({ item, index }) {
           <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-stone-500">{item.description}</p>
         ) : null}
       </div>
-      <span className="shrink-0 rounded-xl bg-stone-900 px-2.5 py-1.5 text-sm font-extrabold tabular-nums text-amber-300">
+      <span className="shrink-0 rounded-xl bg-stone-900 px-2.5 py-1.5 text-sm font-extrabold tabular-nums" style={{ color: A ? A.bright : "#FCD34D" }}>
         {itemPriceLabel(item)}
       </span>
     </li>
@@ -142,6 +143,8 @@ export default function LivelyMenu({ restaurantId, data }) {
     activeCat, setActiveCat, categories,
     featured, grouped, visible,
   } = data;
+
+  const A = buildAccent(config?.menuAccent);
 
   if (error) {
     return (
@@ -182,20 +185,20 @@ export default function LivelyMenu({ restaurantId, data }) {
 
       {/* Hero */}
       <header className="relative px-6 pb-4 pt-10 text-center">
-        <div className="mx-auto mb-1 w-fit text-orange-400">
+        <div className="mx-auto mb-1 w-fit" style={{ color: A ? A.accent : "#FB923C" }}>
           <Steam className="steam h-9 w-14" />
         </div>
         <h1 className="text-[2.6rem] font-extrabold leading-[1.05] tracking-tight" style={DISPLAY}>
           {config ? config.name : ' '}
         </h1>
-        <div className="mx-auto mt-2 w-fit -rotate-1 rounded-full bg-stone-900 px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.25em] text-amber-300">
+        <div className="mx-auto mt-2 w-fit -rotate-1 rounded-full bg-stone-900 px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.25em]" style={{ color: A ? A.bright : "#FCD34D" }}>
           The Menu
         </div>
-        <Squiggle className="mx-auto mt-3 h-3 w-24 text-orange-400" />
+        <Squiggle className="mx-auto mt-3 h-3 w-24" style={{ color: A ? A.accent : "#FB923C" }} />
       </header>
 
       {/* Marquee ribbon */}
-      <div className="relative mb-4 -rotate-1 overflow-hidden border-y-2 border-stone-900 bg-amber-300 py-2" aria-hidden>
+      <div className="relative mb-4 -rotate-1 overflow-hidden border-y-2 border-stone-900 py-2" style={{ background: A ? A.bright : "#FCD34D" }} aria-hidden>
         <div className="marquee-track">
           {[...MARQUEE_WORDS, ...MARQUEE_WORDS, ...MARQUEE_WORDS, ...MARQUEE_WORDS].map((w, i) => (
             <span key={i} className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-stone-900" style={DISPLAY}>
@@ -237,7 +240,7 @@ export default function LivelyMenu({ restaurantId, data }) {
                   data-on={activeCat === cat}
                   onClick={() => setActiveCat(cat)}
                   className={`shrink-0 snap-start rounded-full border-2 border-stone-900 px-4 py-2 text-xs font-extrabold transition duration-150 active:scale-90 ${CHIP_COLORS[i % CHIP_COLORS.length]} data-[on=true]:text-white data-[on=true]:shadow-[2px_2px_0_rgba(28,25,23,0.9)] data-[on=false]:bg-white data-[on=false]:text-stone-700`}
-                  style={DISPLAY}
+                  style={activeCat === cat && A ? { ...DISPLAY, background: A.accent, color: A.onAccent } : DISPLAY}
                 >
                   {cat}
                 </button>
@@ -250,9 +253,9 @@ export default function LivelyMenu({ restaurantId, data }) {
       <main className="relative mx-auto max-w-lg px-5 pb-32 pt-5">
         {/* Today's special — tilted coupon */}
         {config?.todaySpecial?.text && !searching ? (
-          <div className="menu-pop mb-7 -rotate-1 rounded-3xl border-2 border-dashed border-stone-900 bg-gradient-to-br from-amber-200 via-orange-200 to-pink-200 p-5 shadow-[5px_5px_0_rgba(28,25,23,0.9)]">
+          <div className="menu-pop mb-7 -rotate-1 rounded-3xl border-2 border-dashed border-stone-900 p-5 shadow-[5px_5px_0_rgba(28,25,23,0.9)]" style={{ background: A ? `linear-gradient(135deg, ${A.soft}, ${A.softer})` : "linear-gradient(135deg, #FDE68A, #FED7AA, #FBCFE8)" }}>
             <div className="flex items-start gap-3">
-              <span className="mt-0.5 rotate-6 rounded-xl bg-stone-900 p-2 text-amber-300"><FlameIcon className="h-5 w-5" /></span>
+              <span className="mt-0.5 rotate-6 rounded-xl bg-stone-900 p-2" style={{ color: A ? A.bright : "#FCD34D" }}><FlameIcon className="h-5 w-5" /></span>
               <div>
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.3em] text-stone-700">Today's special</p>
                 <p className="mt-1 text-xl font-extrabold leading-snug text-stone-900" style={DISPLAY}>
@@ -268,11 +271,11 @@ export default function LivelyMenu({ restaurantId, data }) {
           <section className="mb-8">
             <div className="mb-3 flex items-center gap-2">
               <h2 className="text-2xl font-extrabold" style={DISPLAY}>Chef's picks</h2>
-              <FlameIcon className="h-5 w-5 text-orange-500" />
+              <FlameIcon className="h-5 w-5" style={{ color: A ? A.accent : "#F97316" }} />
             </div>
             <div className="chip-rail -mx-5 flex snap-x gap-4 overflow-x-auto px-5 pb-2" style={{ scrollbarWidth: 'none' }}>
               {featured.map((item, i) => (
-                <FeaturedCard key={item._id} item={item} index={i} />
+                <FeaturedCard key={item._id} item={item} index={i} A={A} />
               ))}
             </div>
           </section>
@@ -308,7 +311,7 @@ export default function LivelyMenu({ restaurantId, data }) {
               </div>
               <ul>
                 {items.map((item, i) => (
-                  <MenuRow key={item._id} item={item} index={i} />
+                  <MenuRow key={item._id} item={item} index={i} A={A} />
                 ))}
               </ul>
             </section>
@@ -323,8 +326,8 @@ export default function LivelyMenu({ restaurantId, data }) {
       >
         <Link
           to={`/rev/${restaurantId}`}
-          className="flex min-h-[52px] w-full max-w-lg items-center justify-center gap-2 rounded-full border-2 border-stone-900 bg-gradient-to-r from-orange-500 to-pink-500 px-6 text-[15px] font-extrabold text-white shadow-[4px_4px_0_rgba(28,25,23,0.9)] transition duration-150 active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_rgba(28,25,23,0.9)]"
-          style={DISPLAY}
+          className="flex min-h-[52px] w-full max-w-lg items-center justify-center gap-2 rounded-full border-2 border-stone-900 px-6 text-[15px] font-extrabold shadow-[4px_4px_0_rgba(28,25,23,0.9)] transition duration-150 active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_rgba(28,25,23,0.9)]"
+          style={{ ...DISPLAY, background: A ? `linear-gradient(135deg, ${A.accent}, ${A.deep})` : "linear-gradient(to right, #F97316, #EC4899)", color: A ? A.onAccent : "#FFFFFF" }}
         >
           <StarIcon className="h-4 w-4" />
           Loved it? Rate us — 30 seconds

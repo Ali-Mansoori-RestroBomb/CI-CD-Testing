@@ -60,6 +60,7 @@ export default function MarketingSettingsPage() {
       followRewardText: m.followRewardText || '',
       dailyGoogleTarget: m.dailyGoogleTarget ?? 8,
       menuTheme: m.menuTheme || 'lively',
+      menuAccent: m.menuAccent || '',
     });
   }, [restaurant]);
 
@@ -128,6 +129,47 @@ export default function MarketingSettingsPage() {
             );
           })}
         </div>
+      </Card>
+
+      <Card title="Brand colour" className="mb-4">
+        <p className="mb-3 text-sm text-gray-500">
+          Your menu takes your colour — buttons, highlights and headings follow it. Leave on default for the theme's own look.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => set('menuAccent', '')}
+            className={`rounded-full border-2 px-4 py-2 text-xs font-semibold transition ${
+              !form.menuAccent ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-gray-200 text-gray-600 hover:border-gray-300'
+            }`}
+          >
+            Theme default
+          </button>
+          {['#E23744', '#1E88E5', '#6A1B9A', '#00897B', '#F4511E', '#C2185B', '#2E7D32', '#5D4037'].map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-label={`Use colour ${c}`}
+              onClick={() => set('menuAccent', c)}
+              className={`h-9 w-9 rounded-full ring-2 ring-offset-2 transition active:scale-90 ${
+                form.menuAccent === c ? 'ring-gray-900' : 'ring-transparent hover:ring-gray-300'
+              }`}
+              style={{ background: c }}
+            />
+          ))}
+          <label className="flex cursor-pointer items-center gap-2 rounded-full border-2 border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 hover:border-gray-300">
+            <input
+              type="color"
+              value={form.menuAccent || '#F97316'}
+              onChange={(e) => set('menuAccent', e.target.value.toUpperCase())}
+              className="h-6 w-6 cursor-pointer appearance-none border-0 bg-transparent p-0"
+            />
+            Pick any
+          </label>
+        </div>
+        {form.menuAccent ? (
+          <p className="mt-2 text-xs text-gray-400">Using <span className="font-mono">{form.menuAccent}</span></p>
+        ) : null}
       </Card>
 
       <Card title="Instagram & reward" className="mb-4">

@@ -194,8 +194,10 @@ const SETTINGS_WHITELIST = [
   'dailyGoogleTarget',
   'reviewDailyCap',
   'menuTheme',
+  'menuAccent',
 ];
 const MENU_THEMES = ['lively', 'royal', 'fresh'];
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 export async function patchSettings(req, res, next) {
   try {
@@ -208,6 +210,10 @@ export async function patchSettings(req, res, next) {
       if (key === 'followRewardEnabled') value = value === true;
       else if (key === 'menuTheme') {
         if (!MENU_THEMES.includes(value)) continue;
+      }
+      else if (key === 'menuAccent') {
+        value = String(value ?? '').trim();
+        if (value !== '' && !HEX_COLOR.test(value)) continue;
       }
       else if (key === 'dailyGoogleTarget' || key === 'reviewDailyCap') {
         value = Math.max(0, Math.min(1000, parseInt(value, 10) || 0));

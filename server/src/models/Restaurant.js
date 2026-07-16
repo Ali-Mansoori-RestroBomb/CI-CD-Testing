@@ -280,6 +280,8 @@ const RestaurantSchema = new Schema(
         reviewDailyCap: { type: Number, default: 200 },
         /** Customer menu page look — owner-selectable (Settings) or set at onboarding. */
         menuTheme: { type: String, enum: ['lively', 'royal', 'fresh'], default: 'lively' },
+        /** Brand accent hex (e.g. #E23744) tinting the chosen theme; empty = theme default. */
+        menuAccent: { type: String, default: '' },
         todaySpecial: {
           text: { type: String, default: '' },
           updatedAt: { type: Date },

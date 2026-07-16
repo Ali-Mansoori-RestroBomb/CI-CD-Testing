@@ -1,21 +1,64 @@
 import { Link } from 'react-router-dom';
 import { itemPriceLabel } from './useMenuData.js';
+import { buildAccent } from './accent.js';
 
 /**
- * Royal menu theme v2 — art-deco gold-foil drama: near-black canvas, ornate
- * double-rule frames with corner accents, shimmering gold-gradient title,
- * photo cards in gilt frames, diamond dividers, shine-sweep CTA.
+ * Royal menu theme — art-deco foil drama: near-black canvas, ornate frames
+ * with corner accents, shimmering metallic-gradient title, photo cards in
+ * gilt frames, diamond dividers, shine-sweep CTA. The owner's brand accent
+ * replaces the metal (default: gold).
  */
 
 const SERIF = { fontFamily: "'Playfair Display', Georgia, serif" };
-const GOLD_TEXT = {
-  ...SERIF,
-  background: 'linear-gradient(100deg, #B98A2F 15%, #F6E27A 38%, #FFF3B0 50%, #F6E27A 62%, #B98A2F 85%)',
-  backgroundSize: '200% 100%',
-  WebkitBackgroundClip: 'text',
-  backgroundClip: 'text',
-  color: 'transparent',
+
+const GOLD = {
+  metal: '#C9A24B',
+  bright: '#F6E27A',
+  brightest: '#FFF3B0',
+  deep: '#B98A2F',
+  text: '#F1E8D8',
+  mutedText: '#8F8574',
+  chipText: '#CBB78C',
+  onMetal: '#241C0F',
+  bg: '#12100D',
+  card: '#1B1610',
+  cardAlt: '#191510',
+  input: '#1B1610',
+  alpha: (a) => `rgba(201, 162, 75, ${a})`,
 };
+
+function metalFor(accentHex) {
+  const A = buildAccent(accentHex);
+  if (!A) return GOLD;
+  return {
+    metal: A.accent,
+    bright: A.bright,
+    brightest: A.bright,
+    deep: A.deep,
+    text: '#F1EDE8',
+    mutedText: '#8F8A84',
+    chipText: A.bright,
+    onMetal: A.onAccent,
+    bg: '#100F0E',
+    card: '#1A1816',
+    cardAlt: '#181614',
+    input: '#1A1816',
+    alpha: A.alpha,
+  };
+}
+
+function foilText(G) {
+  return {
+    ...SERIF,
+    // backgroundImage LONGHAND — the `background` shorthand resets background-clip.
+    backgroundImage: `linear-gradient(100deg, ${G.deep} 15%, ${G.bright} 38%, ${G.brightest} 50%, ${G.bright} 62%, ${G.deep} 85%)`,
+    backgroundSize: '200% 100%',
+    WebkitBackgroundClip: 'text',
+    backgroundClip: 'text',
+    WebkitTextFillColor: 'transparent',
+    color: 'transparent',
+  };
+}
 
 function StarIcon({ className }) {
   return (
@@ -55,69 +98,70 @@ function XIcon({ className }) {
 }
 
 /** Ornate frame corners. */
-function Corners() {
-  const base = 'pointer-events-none absolute h-5 w-5 border-[#C9A24B]/70';
+function Corners({ G }) {
+  const base = 'pointer-events-none absolute h-5 w-5';
+  const c = { borderColor: G.alpha(0.7) };
   return (
     <>
-      <span className={`${base} left-2 top-2 border-l border-t`} />
-      <span className={`${base} right-2 top-2 border-r border-t`} />
-      <span className={`${base} bottom-2 left-2 border-b border-l`} />
-      <span className={`${base} bottom-2 right-2 border-b border-r`} />
+      <span className={`${base} left-2 top-2 border-l border-t`} style={c} />
+      <span className={`${base} right-2 top-2 border-r border-t`} style={c} />
+      <span className={`${base} bottom-2 left-2 border-b border-l`} style={c} />
+      <span className={`${base} bottom-2 right-2 border-b border-r`} style={c} />
     </>
   );
 }
 
-function Divider() {
+function Divider({ G }) {
   return (
-    <div className="my-1 flex items-center justify-center gap-2 text-[#C9A24B]/60" aria-hidden>
-      <span className="h-px w-16 bg-gradient-to-r from-transparent to-[#C9A24B]/50" />
+    <div className="my-1 flex items-center justify-center gap-2" style={{ color: G.alpha(0.6) }} aria-hidden>
+      <span className="h-px w-16" style={{ background: `linear-gradient(to right, transparent, ${G.alpha(0.5)})` }} />
       <DiamondIcon className="h-2 w-2" />
-      <span className="h-px w-16 bg-gradient-to-l from-transparent to-[#C9A24B]/50" />
+      <span className="h-px w-16" style={{ background: `linear-gradient(to left, transparent, ${G.alpha(0.5)})` }} />
     </div>
   );
 }
 
-function Monogram({ item, className, textClass = 'text-2xl' }) {
+function Monogram({ item, G, className, textClass = 'text-2xl' }) {
   const initial = (item.name || '?').trim().charAt(0).toUpperCase();
   return item.imageUrl ? (
     <img src={item.imageUrl} alt="" loading="lazy" className={`${className} object-cover`} />
   ) : (
-    <div className={`${className} flex items-center justify-center bg-gradient-to-br from-[#2E2415] to-[#1A140C] text-[#E8CE7F]`}>
+    <div className={`${className} flex items-center justify-center`} style={{ background: `linear-gradient(135deg, ${G.alpha(0.25)}, ${G.alpha(0.08)})`, color: G.bright }}>
       <span className={textClass} style={SERIF}>{initial}</span>
     </div>
   );
 }
 
-function FeaturedCard({ item, index }) {
+function FeaturedCard({ item, index, G }) {
   return (
     <div
-      className="royal-rise w-44 shrink-0 snap-start overflow-hidden rounded-xl border border-[#C9A24B]/50 bg-[#191510] p-1.5 shadow-[0_10px_30px_rgba(0,0,0,0.5)]"
-      style={{ animationDelay: `${index * 70}ms` }}
+      className="royal-rise w-44 shrink-0 snap-start overflow-hidden rounded-xl border p-1.5 shadow-[0_10px_30px_rgba(0,0,0,0.5)]"
+      style={{ animationDelay: `${index * 70}ms`, borderColor: G.alpha(0.5), background: G.cardAlt }}
     >
       <div className="overflow-hidden rounded-lg">
-        <Monogram item={item} className="h-32 w-full" textClass="text-5xl" />
+        <Monogram item={item} G={G} className="h-32 w-full" textClass="text-5xl" />
       </div>
       <div className="px-2 pb-2 pt-2.5 text-center">
-        <p className="line-clamp-1 text-sm text-[#F1E8D8]" style={SERIF}>{item.name}</p>
-        <p className="mt-0.5 text-sm font-semibold tabular-nums text-[#E8CE7F]">{itemPriceLabel(item)}</p>
+        <p className="line-clamp-1 text-sm" style={{ ...SERIF, color: G.text }}>{item.name}</p>
+        <p className="mt-0.5 text-sm font-semibold tabular-nums" style={{ color: G.bright }}>{itemPriceLabel(item)}</p>
       </div>
     </div>
   );
 }
 
-function MenuRow({ item, index }) {
+function MenuRow({ item, index, G }) {
   return (
     <li className="royal-rise flex items-center gap-4 py-4" style={{ animationDelay: `${Math.min(index, 12) * 40}ms` }}>
-      <div className="relative shrink-0 rounded-lg border border-[#C9A24B]/40 p-1">
-        <Monogram item={item} className="h-16 w-16 rounded-md" />
+      <div className="relative shrink-0 rounded-lg border p-1" style={{ borderColor: G.alpha(0.4) }}>
+        <Monogram item={item} G={G} className="h-16 w-16 rounded-md" />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-[16px] leading-snug text-[#F1E8D8]" style={SERIF}>{item.name}</p>
+        <p className="text-[16px] leading-snug" style={{ ...SERIF, color: G.text }}>{item.name}</p>
         {item.description ? (
-          <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-[#8F8574]">{item.description}</p>
+          <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed" style={{ color: G.mutedText }}>{item.description}</p>
         ) : null}
       </div>
-      <span className="shrink-0 text-[16px] font-semibold tabular-nums" style={GOLD_TEXT}>
+      <span className="shrink-0 text-[16px] font-semibold tabular-nums" style={foilText(G)}>
         {itemPriceLabel(item)}
       </span>
     </li>
@@ -132,16 +176,18 @@ export default function RoyalMenu({ restaurantId, data }) {
     featured, grouped, visible,
   } = data;
 
+  const G = metalFor(config?.menuAccent);
+
   if (error) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#12100D] p-6 text-center text-sm text-[#8F8574]">
+      <div className="flex min-h-dvh items-center justify-center p-6 text-center text-sm" style={{ background: G.bg, color: G.mutedText }}>
         {error}
       </div>
     );
   }
 
   return (
-    <div className="min-h-dvh bg-[#12100D] text-[#F1E8D8]">
+    <div className="min-h-dvh" style={{ background: G.bg, color: G.text }}>
       <style>{`
         .royal-rise { opacity: 0; animation: royalRise 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
         @keyframes royalRise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -163,39 +209,43 @@ export default function RoyalMenu({ restaurantId, data }) {
       {/* Hero — gilt frame */}
       <header className="px-5 pb-5 pt-8">
         <div
-          className="relative mx-auto max-w-lg rounded-xl border border-[#C9A24B]/50 px-6 pb-7 pt-8 text-center"
-          style={{ background: 'radial-gradient(120% 100% at 50% 0%, rgba(201,162,75,0.14), transparent 65%)' }}
+          className="relative mx-auto max-w-lg rounded-xl border px-6 pb-7 pt-8 text-center"
+          style={{
+            borderColor: G.alpha(0.5),
+            background: `radial-gradient(120% 100% at 50% 0%, ${G.alpha(0.14)}, transparent 65%)`,
+          }}
         >
-          <span className="pointer-events-none absolute inset-[6px] rounded-lg border border-[#C9A24B]/25" />
-          <Corners />
-          <div className="mx-auto mb-2 w-fit text-[#C9A24B]"><CrownIcon className="h-6 w-6" /></div>
-          <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.45em] text-[#C9A24B]">Fine Menu</p>
-          <h1 className="foil text-4xl leading-tight" style={GOLD_TEXT}>
+          <span className="pointer-events-none absolute inset-[6px] rounded-lg border" style={{ borderColor: G.alpha(0.25) }} />
+          <Corners G={G} />
+          <div className="mx-auto mb-2 w-fit" style={{ color: G.metal }}><CrownIcon className="h-6 w-6" /></div>
+          <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.45em]" style={{ color: G.metal }}>Fine Menu</p>
+          <h1 className="foil text-4xl leading-tight" style={foilText(G)}>
             {config ? config.name : ' '}
           </h1>
-          <div className="mt-3"><Divider /></div>
+          <div className="mt-3"><Divider G={G} /></div>
         </div>
       </header>
 
       {/* Sticky search + chips */}
-      <div className="sticky top-0 z-20 border-b border-[#C9A24B]/15 bg-[#12100D]/90 px-5 pb-3 pt-3 backdrop-blur-xl">
+      <div className="sticky top-0 z-20 border-b px-5 pb-3 pt-3 backdrop-blur-xl" style={{ borderColor: G.alpha(0.15), background: `color-mix(in srgb, ${G.bg} 90%, transparent)` }}>
         <div className="mx-auto max-w-lg">
           <div className="relative">
-            <SearchIcon className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8F8574]" />
+            <SearchIcon className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: G.mutedText }} />
             <input
               ref={searchRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search the menu…"
               inputMode="search"
-              className="min-h-[46px] w-full rounded-full border border-[#C9A24B]/35 bg-[#1B1610] pl-11 pr-11 text-sm text-[#F1E8D8] placeholder-[#6E6555] outline-none transition duration-200 focus:border-[#E8CE7F]/70 focus:bg-[#211B13]"
-              style={SERIF}
+              className="min-h-[46px] w-full rounded-full border pl-11 pr-11 text-sm outline-none transition duration-200"
+              style={{ ...SERIF, borderColor: G.alpha(query ? 0.7 : 0.35), background: G.input, color: G.text }}
             />
             {searching ? (
               <button
                 onClick={() => { setQuery(''); searchRef.current?.focus(); }}
                 aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-[#8F8574] transition hover:bg-white/5 active:scale-90"
+                className="absolute right-2.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full transition hover:bg-white/5 active:scale-90"
+                style={{ color: G.mutedText }}
               >
                 <XIcon className="h-4 w-4" />
               </button>
@@ -210,11 +260,10 @@ export default function RoyalMenu({ restaurantId, data }) {
                   <button
                     key={cat}
                     onClick={() => setActiveCat(cat)}
-                    className={`shrink-0 snap-start rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-wider transition duration-200 active:scale-95 ${
-                      on
-                        ? 'border-transparent bg-gradient-to-br from-[#F6E27A] to-[#C9A24B] text-[#241C0F] shadow-[0_4px_16px_rgba(201,162,75,0.35)]'
-                        : 'border-[#C9A24B]/35 bg-transparent text-[#CBB78C] hover:bg-[#C9A24B]/10'
-                    }`}
+                    className="shrink-0 snap-start rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-wider transition duration-200 active:scale-95"
+                    style={on
+                      ? { borderColor: 'transparent', background: `linear-gradient(135deg, ${G.bright}, ${G.metal})`, color: G.onMetal, boxShadow: `0 4px 16px ${G.alpha(0.35)}` }
+                      : { borderColor: G.alpha(0.35), background: 'transparent', color: G.chipText }}
                   >
                     {cat}
                   </button>
@@ -228,11 +277,11 @@ export default function RoyalMenu({ restaurantId, data }) {
       <main className="mx-auto max-w-lg px-5 pb-32 pt-6">
         {/* Today's special — gilt plaque */}
         {config?.todaySpecial?.text && !searching ? (
-          <div className="royal-rise relative mb-8 rounded-xl border border-[#C9A24B]/60 bg-[#1B1610] px-6 py-5 text-center shadow-[0_12px_40px_rgba(0,0,0,0.45)]">
-            <span className="pointer-events-none absolute inset-[5px] rounded-lg border border-[#C9A24B]/25" />
-            <Corners />
-            <p className="text-[10px] font-bold uppercase tracking-[0.4em] text-[#C9A24B]">Today's Special</p>
-            <p className="mt-2 text-xl italic leading-snug text-[#F1E8D8]" style={SERIF}>
+          <div className="royal-rise relative mb-8 rounded-xl border px-6 py-5 text-center shadow-[0_12px_40px_rgba(0,0,0,0.45)]" style={{ borderColor: G.alpha(0.6), background: G.card }}>
+            <span className="pointer-events-none absolute inset-[5px] rounded-lg border" style={{ borderColor: G.alpha(0.25) }} />
+            <Corners G={G} />
+            <p className="text-[10px] font-bold uppercase tracking-[0.4em]" style={{ color: G.metal }}>Today's Special</p>
+            <p className="mt-2 text-xl italic leading-snug" style={{ ...SERIF, color: G.text }}>
               {config.todaySpecial.text}
             </p>
           </div>
@@ -242,12 +291,12 @@ export default function RoyalMenu({ restaurantId, data }) {
         {!searching && activeCat === 'All' && featured.length >= 3 ? (
           <section className="mb-9">
             <div className="mb-1 text-center">
-              <h2 className="text-[13px] font-semibold uppercase tracking-[0.4em] text-[#C9A24B]">Signature</h2>
+              <h2 className="text-[13px] font-semibold uppercase tracking-[0.4em]" style={{ color: G.metal }}>Signature</h2>
             </div>
-            <Divider />
+            <Divider G={G} />
             <div className="chip-rail -mx-5 mt-3 flex snap-x gap-4 overflow-x-auto px-5 pb-2" style={{ scrollbarWidth: 'none' }}>
               {featured.map((item, i) => (
-                <FeaturedCard key={item._id} item={item} index={i} />
+                <FeaturedCard key={item._id} item={item} index={i} G={G} />
               ))}
             </div>
           </section>
@@ -256,16 +305,17 @@ export default function RoyalMenu({ restaurantId, data }) {
         {loading ? (
           <div className="space-y-4">
             {[...Array(5)].map((_, i) => (
-              <div key={i} className="h-20 animate-pulse rounded-xl bg-[#C9A24B]/10" />
+              <div key={i} className="h-20 animate-pulse rounded-xl" style={{ background: G.alpha(0.1) }} />
             ))}
           </div>
         ) : visible.length === 0 ? (
           <div className="royal-rise py-16 text-center">
-            <p className="text-xl italic" style={{ ...SERIF, color: '#F1E8D8' }}>Nothing named "{query}" tonight</p>
-            <p className="mt-1 text-sm text-[#8F8574]">The rest of the menu awaits.</p>
+            <p className="text-xl italic" style={{ ...SERIF, color: G.text }}>Nothing named "{query}" tonight</p>
+            <p className="mt-1 text-sm" style={{ color: G.mutedText }}>The rest of the menu awaits.</p>
             <button
               onClick={() => { setQuery(''); setActiveCat('All'); }}
-              className="mt-5 rounded-full border border-[#C9A24B]/50 px-6 py-2.5 text-xs font-semibold uppercase tracking-widest text-[#E8CE7F] transition hover:bg-[#C9A24B]/10 active:scale-95"
+              className="mt-5 rounded-full border px-6 py-2.5 text-xs font-semibold uppercase tracking-widest transition active:scale-95"
+              style={{ borderColor: G.alpha(0.5), color: G.bright }}
             >
               View full menu
             </button>
@@ -274,12 +324,12 @@ export default function RoyalMenu({ restaurantId, data }) {
           grouped.map(([category, items]) => (
             <section key={category} className="mb-9">
               <div className="mb-1 text-center">
-                <h2 className="text-[13px] font-semibold uppercase tracking-[0.4em] text-[#C9A24B]">{category}</h2>
+                <h2 className="text-[13px] font-semibold uppercase tracking-[0.4em]" style={{ color: G.metal }}>{category}</h2>
               </div>
-              <Divider />
-              <ul className="mt-2 divide-y divide-[#C9A24B]/10">
+              <Divider G={G} />
+              <ul className="mt-2 divide-y" style={{ borderColor: G.alpha(0.1) }}>
                 {items.map((item, i) => (
-                  <MenuRow key={item._id} item={item} index={i} />
+                  <MenuRow key={item._id} item={item} index={i} G={G} />
                 ))}
               </ul>
             </section>
@@ -287,15 +337,15 @@ export default function RoyalMenu({ restaurantId, data }) {
         )}
       </main>
 
-      {/* Floating rate-us CTA — gold with shine sweep */}
+      {/* Floating rate-us CTA — foil with shine sweep */}
       <div
         className="fixed inset-x-0 bottom-0 z-10 flex justify-center px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-10"
-        style={{ background: 'linear-gradient(to top, rgba(18,16,13,0.96) 35%, transparent)' }}
+        style={{ background: `linear-gradient(to top, color-mix(in srgb, ${G.bg} 96%, transparent) 35%, transparent)` }}
       >
         <Link
           to={`/rev/${restaurantId}`}
-          className="shine flex min-h-[50px] w-full max-w-lg items-center justify-center gap-2 rounded-full text-[14px] font-bold uppercase tracking-wider text-[#241C0F] shadow-[0_10px_30px_rgba(201,162,75,0.35)] transition duration-150 active:scale-[0.98]"
-          style={{ background: 'linear-gradient(135deg, #F6E27A, #C9A24B)' }}
+          className="shine flex min-h-[50px] w-full max-w-lg items-center justify-center gap-2 rounded-full text-[14px] font-bold uppercase tracking-wider transition duration-150 active:scale-[0.98]"
+          style={{ background: `linear-gradient(135deg, ${G.bright}, ${G.metal})`, color: G.onMetal, boxShadow: `0 10px 30px ${G.alpha(0.35)}` }}
         >
           <StarIcon className="h-4 w-4" />
           Loved it? Rate us

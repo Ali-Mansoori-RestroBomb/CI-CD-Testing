@@ -1,17 +1,40 @@
 import { Link } from 'react-router-dom';
 import { itemPriceLabel } from './useMenuData.js';
+import { buildAccent } from './accent.js';
 
 /**
- * Fresh menu theme — botanical editorial: airy white-sage canvas, deep
- * garden-green ink, Playfair italic accents, classic dotted price leaders,
- * hand-drawn leaf flourishes. Calm, organic, premium-cafe voice.
+ * Fresh menu theme — botanical editorial: airy tinted canvas, deep ink,
+ * Playfair italic accents, classic dotted price leaders, leaf flourishes.
+ * The owner's brand accent recolors the whole garden (default: sage green).
  */
 
 const SERIF = { fontFamily: "'Playfair Display', Georgia, serif" };
 
-const INK = '#1E3A2F';
-const SAGE = '#5A7A62';
-const FAINT = '#93A897';
+const DEFAULTS = {
+  ink: '#1E3A2F',
+  sage: '#5A7A62',
+  faint: '#93A897',
+  bg: '#F6FAF4',
+  wash: '#E9F1EA',
+  line: '#C3D2C5',
+  ring: '#DCE7DD',
+  divider: '#EAF2EB',
+};
+
+function colorsFor(accentHex) {
+  const A = buildAccent(accentHex);
+  if (!A) return DEFAULTS;
+  return {
+    ink: A.deeper,
+    sage: A.deep,
+    faint: A.muted,
+    bg: A.softer,
+    wash: A.soft,
+    line: A.alpha(0.35),
+    ring: A.alpha(0.25),
+    divider: A.alpha(0.15),
+  };
+}
 
 function LeafIcon({ className }) {
   return (
@@ -43,7 +66,7 @@ function XIcon({ className }) {
   );
 }
 
-function MenuRow({ item, index }) {
+function MenuRow({ item, index, C }) {
   return (
     <li className="fresh-rise flex items-center gap-4 py-4" style={{ animationDelay: `${Math.min(index, 12) * 40}ms` }}>
       {item.imageUrl ? (
@@ -51,28 +74,29 @@ function MenuRow({ item, index }) {
           src={item.imageUrl}
           alt=""
           loading="lazy"
-          className="h-[76px] w-[76px] shrink-0 rounded-2xl object-cover shadow-sm ring-1 ring-[#DCE7DD]"
+          className="h-[76px] w-[76px] shrink-0 rounded-2xl object-cover shadow-sm ring-1"
+          style={{ '--tw-ring-color': C.ring }}
         />
       ) : (
-        <div className="flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-2xl bg-[#E9F1EA] ring-1 ring-[#DCE7DD]">
-          <span className="text-2xl italic" style={{ ...SERIF, color: SAGE }}>
+        <div className="flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-2xl ring-1" style={{ background: C.wash, '--tw-ring-color': C.ring }}>
+          <span className="text-2xl italic" style={{ ...SERIF, color: C.sage }}>
             {(item.name || '?').trim().charAt(0).toUpperCase()}
           </span>
         </div>
       )}
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
-          <p className="text-[16px] font-semibold" style={{ ...SERIF, color: INK }}>{item.name}</p>
+          <p className="text-[16px] font-semibold" style={{ ...SERIF, color: C.ink }}>{item.name}</p>
           <span
             className="mx-1 flex-1 border-b border-dotted"
-            style={{ borderColor: '#C3D2C5', transform: 'translateY(-3px)' }}
+            style={{ borderColor: C.line, transform: 'translateY(-3px)' }}
           />
-          <span className="shrink-0 text-[15px] font-semibold tabular-nums" style={{ color: INK }}>
+          <span className="shrink-0 text-[15px] font-semibold tabular-nums" style={{ color: C.ink }}>
             {itemPriceLabel(item)}
           </span>
         </div>
         {item.description ? (
-          <p className="mt-1 text-[13px] italic leading-relaxed" style={{ ...SERIF, color: SAGE }}>
+          <p className="mt-1 text-[13px] italic leading-relaxed" style={{ ...SERIF, color: C.sage }}>
             {item.description}
           </p>
         ) : null}
@@ -89,16 +113,18 @@ export default function FreshMenu({ restaurantId, data }) {
     grouped, visible,
   } = data;
 
+  const C = colorsFor(config?.menuAccent);
+
   if (error) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#F6FAF4] p-6 text-center text-sm" style={{ color: SAGE }}>
+      <div className="flex min-h-dvh items-center justify-center p-6 text-center text-sm" style={{ background: C.bg, color: C.sage }}>
         {error}
       </div>
     );
   }
 
   return (
-    <div className="min-h-dvh bg-[#F6FAF4]" style={{ color: INK }}>
+    <div className="min-h-dvh" style={{ background: C.bg, color: C.ink }}>
       <style>{`
         .fresh-rise { opacity: 0; animation: freshRise 480ms ease-out forwards; }
         @keyframes freshRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -110,27 +136,27 @@ export default function FreshMenu({ restaurantId, data }) {
 
       {/* Hero */}
       <header className="relative px-6 pb-5 pt-12 text-center">
-        <div className="mx-auto mb-3 w-fit leaf-sway" style={{ color: SAGE }}>
+        <div className="mx-auto mb-3 w-fit leaf-sway" style={{ color: C.sage }}>
           <LeafIcon className="h-7 w-7" />
         </div>
-        <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.4em]" style={{ color: SAGE }}>
+        <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.4em]" style={{ color: C.sage }}>
           Seasonal · Fresh · Daily
         </p>
-        <h1 className="text-4xl italic leading-tight" style={{ ...SERIF, color: INK }}>
+        <h1 className="text-4xl italic leading-tight" style={{ ...SERIF, color: C.ink }}>
           {config ? config.name : ' '}
         </h1>
-        <div className="mx-auto mt-4 flex items-center justify-center gap-3" style={{ color: FAINT }}>
-          <span className="h-px w-14" style={{ background: 'linear-gradient(to right, transparent, #C3D2C5)' }} />
+        <div className="mx-auto mt-4 flex items-center justify-center gap-3" style={{ color: C.faint }}>
+          <span className="h-px w-14" style={{ background: `linear-gradient(to right, transparent, ${C.line})` }} />
           <LeafIcon className="h-3.5 w-3.5" />
-          <span className="h-px w-14" style={{ background: 'linear-gradient(to left, transparent, #C3D2C5)' }} />
+          <span className="h-px w-14" style={{ background: `linear-gradient(to left, transparent, ${C.line})` }} />
         </div>
       </header>
 
       {/* Sticky search + chips */}
-      <div className="sticky top-0 z-20 border-b bg-[#F6FAF4]/90 px-5 pb-3 pt-3 backdrop-blur-lg" style={{ borderColor: '#E2ECE3' }}>
+      <div className="sticky top-0 z-20 border-b px-5 pb-3 pt-3 backdrop-blur-lg" style={{ borderColor: C.divider, background: `color-mix(in srgb, ${C.bg} 88%, transparent)` }}>
         <div className="mx-auto max-w-lg">
           <div className="relative">
-            <SearchIcon className="pointer-events-none absolute left-1 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: FAINT }} />
+            <SearchIcon className="pointer-events-none absolute left-1 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: C.faint }} />
             <input
               ref={searchRef}
               value={query}
@@ -138,14 +164,14 @@ export default function FreshMenu({ restaurantId, data }) {
               placeholder="Search the menu…"
               inputMode="search"
               className="min-h-[44px] w-full border-b-2 bg-transparent pl-8 pr-10 text-[15px] italic outline-none transition-colors duration-200"
-              style={{ ...SERIF, borderColor: query ? SAGE : '#C9D8CB', color: INK }}
+              style={{ ...SERIF, borderColor: query ? C.sage : C.line, color: C.ink }}
             />
             {searching ? (
               <button
                 onClick={() => { setQuery(''); searchRef.current?.focus(); }}
                 aria-label="Clear search"
-                className="absolute right-0 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full transition hover:bg-[#E9F1EA] active:scale-90"
-                style={{ color: SAGE }}
+                className="absolute right-0 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full transition active:scale-90"
+                style={{ color: C.sage }}
               >
                 <XIcon className="h-4 w-4" />
               </button>
@@ -162,8 +188,8 @@ export default function FreshMenu({ restaurantId, data }) {
                     onClick={() => setActiveCat(cat)}
                     className="shrink-0 snap-start rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-wider transition duration-200 active:scale-95"
                     style={on
-                      ? { background: INK, color: '#F6FAF4' }
-                      : { border: '1px solid #C9D8CB', color: SAGE, background: 'white' }}
+                      ? { background: C.ink, color: C.bg }
+                      : { border: `1px solid ${C.line}`, color: C.sage, background: 'white' }}
                   >
                     {cat}
                   </button>
@@ -177,14 +203,14 @@ export default function FreshMenu({ restaurantId, data }) {
       <main className="mx-auto max-w-lg px-6 pb-32 pt-6">
         {/* Today's special — pressed-flower note */}
         {config?.todaySpecial?.text && !searching ? (
-          <div className="fresh-rise mb-8 rounded-lg border bg-white p-5 text-center shadow-sm" style={{ borderColor: '#DCE7DD' }}>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.35em]" style={{ color: SAGE }}>
+          <div className="fresh-rise mb-8 rounded-lg border bg-white p-5 text-center shadow-sm" style={{ borderColor: C.ring }}>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.35em]" style={{ color: C.sage }}>
               Today's special
             </p>
-            <p className="mt-2 text-xl italic leading-snug" style={{ ...SERIF, color: INK }}>
+            <p className="mt-2 text-xl italic leading-snug" style={{ ...SERIF, color: C.ink }}>
               "{config.todaySpecial.text}"
             </p>
-            <div className="mx-auto mt-3 w-fit" style={{ color: FAINT }}>
+            <div className="mx-auto mt-3 w-fit" style={{ color: C.faint }}>
               <LeafIcon className="h-4 w-4" />
             </div>
           </div>
@@ -193,17 +219,17 @@ export default function FreshMenu({ restaurantId, data }) {
         {loading ? (
           <div className="space-y-5">
             {[...Array(6)].map((_, i) => (
-              <div key={i} className="h-10 animate-pulse rounded bg-[#E9F1EA]" />
+              <div key={i} className="h-10 animate-pulse rounded" style={{ background: C.wash }} />
             ))}
           </div>
         ) : visible.length === 0 ? (
           <div className="fresh-rise py-16 text-center">
-            <p className="text-xl italic" style={{ ...SERIF, color: INK }}>Nothing called "{query}" today</p>
-            <p className="mt-1 text-sm" style={{ color: SAGE }}>The garden has plenty else.</p>
+            <p className="text-xl italic" style={{ ...SERIF, color: C.ink }}>Nothing called "{query}" today</p>
+            <p className="mt-1 text-sm" style={{ color: C.sage }}>The garden has plenty else.</p>
             <button
               onClick={() => { setQuery(''); setActiveCat('All'); }}
-              className="mt-5 rounded-full px-6 py-2.5 text-xs font-semibold uppercase tracking-wider text-white transition active:scale-95"
-              style={{ background: INK }}
+              className="mt-5 rounded-full px-6 py-2.5 text-xs font-semibold uppercase tracking-wider transition active:scale-95"
+              style={{ background: C.ink, color: C.bg }}
             >
               See the full menu
             </button>
@@ -212,14 +238,14 @@ export default function FreshMenu({ restaurantId, data }) {
           grouped.map(([category, items]) => (
             <section key={category} className="mb-9">
               <div className="mb-1 text-center">
-                <h2 className="text-[13px] font-semibold uppercase tracking-[0.35em]" style={{ color: SAGE }}>
+                <h2 className="text-[13px] font-semibold uppercase tracking-[0.35em]" style={{ color: C.sage }}>
                   {category}
                 </h2>
-                <div className="mx-auto mt-2 h-px w-10" style={{ background: '#C3D2C5' }} />
+                <div className="mx-auto mt-2 h-px w-10" style={{ background: C.line }} />
               </div>
-              <ul className="divide-y divide-[#EAF2EB]">
+              <ul className="divide-y" style={{ '--tw-divide-opacity': 1, borderColor: C.divider }}>
                 {items.map((item, i) => (
-                  <MenuRow key={item._id} item={item} index={i} />
+                  <MenuRow key={item._id} item={item} index={i} C={C} />
                 ))}
               </ul>
             </section>
@@ -230,12 +256,12 @@ export default function FreshMenu({ restaurantId, data }) {
       {/* Floating rate-us CTA */}
       <div
         className="fixed inset-x-0 bottom-0 z-10 flex justify-center px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-10"
-        style={{ background: 'linear-gradient(to top, rgba(246,250,244,0.96) 35%, transparent)' }}
+        style={{ background: `linear-gradient(to top, color-mix(in srgb, ${C.bg} 96%, transparent) 35%, transparent)` }}
       >
         <Link
           to={`/rev/${restaurantId}`}
-          className="flex min-h-[50px] w-full max-w-lg items-center justify-center gap-2 rounded-full text-[14px] font-semibold uppercase tracking-wider text-[#F6FAF4] shadow-lg transition duration-150 active:scale-[0.98]"
-          style={{ background: INK, boxShadow: '0 10px 25px rgba(30,58,47,0.35)' }}
+          className="flex min-h-[50px] w-full max-w-lg items-center justify-center gap-2 rounded-full text-[14px] font-semibold uppercase tracking-wider shadow-lg transition duration-150 active:scale-[0.98]"
+          style={{ background: C.ink, color: C.bg, boxShadow: `0 10px 25px color-mix(in srgb, ${C.ink} 35%, transparent)` }}
         >
           <StarIcon className="h-4 w-4" />
           Loved it? Rate us
