@@ -72,11 +72,19 @@ const PUNCH_HOMOPHONES = new Set(['paanch karo', 'panch karo', 'paunch karo']);
 // Trailing imperative verbs stripped before quantity parsing, so "roti paanch karo"
 // reduces to "roti paanch". NOT including bare 'do'/'de' — 'do' is also the number 2,
 // and trailing "…do" almost always means "give" (menuIndex strips it as filler).
-const TRAILING_VERBS = new Set(['karo', 'kardo', 'kar', 'dedo', 'dijiye', 'lao', 'lana', 'chahiye', 'chaiye']);
+const TRAILING_VERBS = new Set(['karo', 'kardo', 'kar', 'dedo', 'dijiye', 'lao', 'lana', 'chahiye', 'chaiye', 'add', 'kara', 'karde', 'krdo', 'dena', 'lagao']);
 
 // Two-token imperatives stripped as a UNIT ("paneer sizzler chaar KAR DO") — bare 'do'
 // is protected as the number 2, but inside these bigrams it is unambiguously the verb.
-const TRAILING_VERB_BIGRAMS = [['kar', 'do'], ['kar', 'de'], ['kar', 'dena'], ['de', 'do'], ['kar', 'dijiye'], ['bana', 'do']];
+const TRAILING_VERB_BIGRAMS = [
+  ['kar', 'do'], ['kar', 'de'], ['kar', 'dena'], ['de', 'do'], ['kar', 'dijiye'], ['bana', 'do'],
+  ['add', 'karo'], ['add', 'kar'], ['kara', 'de'], ['kara', 'do'], ['daal', 'de'], ['add', 'kardo'],
+];
+
+// Leading acknowledgement/filler words ("HAA 1 barbeque chicken add kar do") — stripped
+// from the FRONT of floor utterances before parsing. Bare "haan" still works for the
+// armed confirm flows (those read the raw transcript client-side, not this parse).
+const LEADING_FILLERS = new Set(['haa', 'haan', 'ha', 'haanji', 'yes', 'ok', 'okay', 'to', 'toh', 'acha', 'accha', 'achha', 'bhai', 'boss', 'phir', 'aur']);
 
 // Trailing remove-phrases: "<item> nikaal do / hata do / cancel karo" → remove_item.
 // Without this, a REMOVE request falls into the add_item fallback and ADDS the item.
@@ -135,6 +143,49 @@ function asQty(tok) {
  * imperative verbs ("roti paanch karo") are stripped first. Bare trailing 'do' is
  * treated as the verb "give", never as the number 2 (menuIndex strips it as filler).
  */
+/**
+ * Split a compound order into per-item segments: "2 cappuccino 1 americano 1 eggs
+ * benedict" — a new quantity token starts a new segment; 'aur'/'and'/'plus' separate.
+ * Returns [{ qty, itemPhrase }, ...] when there are >= 2 segments, else null (the
+ * single-item path handles trailing-qty and other shapes better).
+ */
+export function parseMultiAdd(tokens) {
+  if (!tokens || tokens.length < 3) return null;
+  let toks = tokens.slice();
+  let stripped = true;
+  while (stripped && toks.length) {
+    stripped = false;
+    for (const bg of TRAILING_VERB_BIGRAMS) {
+      if (endsWithSeq(toks, bg)) { toks = toks.slice(0, -bg.length); stripped = true; break; }
+    }
+    if (!stripped && TRAILING_VERBS.has(toks[toks.length - 1])) { toks.pop(); stripped = true; }
+  }
+  const SEPARATORS = new Set(['aur', 'and', 'plus']);
+  // Connectives carry no item identity and must not form their own segment
+  // ("SAATH MEIN ek samosa" is one item, not two).
+  const CONNECTIVES = new Set(['saath', 'sath', 'mein', 'me', 'bhi', 'please', 'pls']);
+  toks = toks.filter((t) => !CONNECTIVES.has(t));
+  // A compound order needs >= 2 explicit quantity markers ("2 X 1 Y") — a single
+  // mid-phrase 'ek' is just part of one item's phrasing.
+  if (toks.filter((t) => asQty(t) != null).length < 2) return null;
+  const segments = [];
+  let cur = null;
+  for (const t of toks) {
+    if (SEPARATORS.has(t)) { if (cur?.words.length) { segments.push(cur); cur = null; } continue; }
+    const q = asQty(t);
+    if (q != null && (!cur || cur.words.length > 0)) {
+      if (cur?.words.length) segments.push(cur);
+      cur = { qty: q, words: [] };
+      continue;
+    }
+    if (!cur) cur = { qty: 1, words: [] };
+    cur.words.push(t);
+  }
+  if (cur?.words.length) segments.push(cur);
+  if (segments.length < 2) return null;
+  return segments.map((seg) => ({ qty: seg.qty, itemPhrase: seg.words.join(' ') }));
+}
+
 export function parseAddItem(tokens) {
   if (!tokens || tokens.length === 0) return null;
   let toks = tokens.slice();
@@ -209,15 +260,21 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
 
   // Floor-only parametric fallbacks.
   if (surface === 'floor') {
+    // Leading "haan/ok/toh…" acknowledgements carry no meaning — parse what follows.
+    let ftoks = toks.slice();
+    while (ftoks.length > 1 && LEADING_FILLERS.has(ftoks[0])) ftoks = ftoks.slice(1);
     // "<item> nikaal do / hata do / cancel" → remove, NOT add.
     for (const trailer of REMOVE_TRAILERS) {
-      if (endsWithSeq(toks, trailer) && toks.length > trailer.length) {
-        const parsed = parseAddItem(toks.slice(0, toks.length - trailer.length));
+      if (endsWithSeq(ftoks, trailer) && ftoks.length > trailer.length) {
+        const parsed = parseAddItem(ftoks.slice(0, ftoks.length - trailer.length));
         if (parsed) return { intent: 'remove_item', qty: parsed.qty, itemPhrase: parsed.itemPhrase };
       }
     }
-    // Anything else is an item to add.
-    const parsed = parseAddItem(toks);
+    // Compound order: "2 cappuccino 1 americano …" → one add per segment.
+    const multi = parseMultiAdd(ftoks);
+    if (multi) return { intent: 'add_multi', items: multi };
+    // Anything else is a single item to add.
+    const parsed = parseAddItem(ftoks);
     if (parsed) return { intent: 'add_item', qty: parsed.qty, itemPhrase: parsed.itemPhrase };
   }
   return { intent: null };

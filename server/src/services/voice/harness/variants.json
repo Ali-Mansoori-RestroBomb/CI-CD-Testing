@@ -364,6 +364,11 @@
       "surface": "floor",
       "spoken": "pizza mein kya kya hai",
       "intent": "query_category"
+    },
+    {
+      "surface": "floor",
+      "spoken": "2 samosa 1 roti add kar do",
+      "intent": "add_multi"
     }
   ],
   "items": [

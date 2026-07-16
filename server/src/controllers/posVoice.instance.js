@@ -2,6 +2,7 @@ import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import VoiceMiss from '../models/VoiceMiss.js';
 import { createSarvamProvider } from '../services/voice/providers/sarvam.js';
+import { createLlmFallback } from '../services/voice/llmFallback.js';
 import { makePosVoiceController } from './posVoice.controller.js';
 
 const loadMenu = (rid) =>
@@ -17,7 +18,9 @@ let controller;
 try {
   // translit (NOT codemix) — Phase A: codemix returns native script the grammar can't match.
   const stt = createSarvamProvider({ model: process.env.SARVAM_STT_MODEL || 'saaras:v3', mode: 'translit' });
-  controller = makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss });
+  const llm = createLlmFallback(); // null without an OPENAI/ANTHROPIC/CLAUDE key → tier off
+  if (llm) console.log(`[pos-voice] LLM fallback active (${llm.provider})`);
+  controller = makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm });
 } catch (err) {
   console.warn('[pos-voice] disabled:', err.message);
   const unavailable = (req, res) => res.status(503).json({ error: 'Voice not configured (SARVAM_API_KEY missing)' });

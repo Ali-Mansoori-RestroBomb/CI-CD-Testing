@@ -8,7 +8,7 @@ import { intentToAction } from '../services/voice/intentToAction.js';
  * Misses/ambiguities are logged for the per-restaurant learning loop. TTS-out is NOT
  * here — it reuses the Sling floor bubble's speakLine (POST /floor/voice/speak).
  */
-export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss }) {
+export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null }) {
   function assertTenant(req, res) {
     if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
       res.status(403).json({ error: 'Forbidden' });
@@ -47,6 +47,14 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
           action = cat.itemId
             ? speakCategory(cat.name)
             : { action: 'clarify', reason: 'unresolved_category', phrase: route.itemPhrase || '' };
+        } else if (route.intent === 'add_multi') {
+          // Compound order — resolve each segment independently.
+          const lines = (route.items || []).map((it) => {
+            const r = index.resolve(it.itemPhrase);
+            if (r.itemId) return { itemId: r.itemId, qty: it.qty || 1, name: r.name, ...(r.variantHint ? { variantHint: r.variantHint } : {}) };
+            return { clarify: true, phrase: it.itemPhrase, candidates: r.candidates || [] };
+          });
+          action = { action: 'add_multi', lines };
         } else {
           const needsItem = (route.intent === 'add_item' || route.intent === 'remove_item') && route.itemPhrase;
           const resolved = needsItem ? index.resolve(route.itemPhrase) : undefined;
@@ -72,6 +80,27 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
           outcome: action.reason === 'ambiguous_item' ? 'ambiguous' : 'miss',
           candidates: action.candidates || [],
         }).catch(() => {});
+      }
+      if (action.action === 'add_multi') {
+        for (const ln of action.lines.filter((l) => l.clarify)) {
+          await logMiss(req.params.restaurantId, { transcript, itemPhrase: ln.phrase || '', outcome: 'miss', candidates: ln.candidates || [] }).catch(() => {});
+        }
+      }
+
+      // LLM long-tail fallback — only when the free deterministic tier missed, and
+      // always validated against real itemIds (misses stay logged above regardless).
+      const detMissed =
+        route.kind === 'unknown' ||
+        (action.action === 'clarify' && action.reason !== 'ambiguous_item') ||
+        (action.action === 'add_multi' && action.lines.every((l) => l.clarify));
+      if (detMissed && llm) {
+        const menu = await loadMenu(req.params.restaurantId);
+        const parsed = await llm.parse(transcript, menu);
+        if (parsed) {
+          action = parsed.intent === 'remove'
+            ? { action: 'remove_line', itemId: parsed.lines[0].itemId, qty: parsed.lines[0].qty, resolvedName: parsed.lines[0].name, via: 'llm' }
+            : { action: 'add_multi', lines: parsed.lines, via: 'llm' };
+        }
       }
 
       // "Sling, <question>" already routes to kind:'question' — forward the text so the

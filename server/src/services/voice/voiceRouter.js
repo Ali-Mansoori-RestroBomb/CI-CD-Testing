@@ -22,6 +22,7 @@ function toCommand(cmd) {
   const out = { kind: 'command', intent: cmd.intent };
   if (cmd.qty != null) out.qty = cmd.qty;
   if (cmd.itemPhrase != null) out.itemPhrase = cmd.itemPhrase;
+  if (cmd.items != null) out.items = cmd.items;
   return out;
 }
 

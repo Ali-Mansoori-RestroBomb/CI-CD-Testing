@@ -792,6 +792,38 @@ export default function OrderScreen({
         }
         break;
       }
+      case 'add_multi': {
+        const added = []; const ask = []; const missed = [];
+        for (const ln of (action.lines || [])) {
+          if (ln.clarify || !ln.itemId) { if (ln.phrase) missed.push(ln.phrase); continue; }
+          const m = h.menuById?.get(String(ln.itemId));
+          if (!m) { missed.push(ln.name || ''); continue; }
+          const q = ln.qty || 1;
+          if (ln.variantHint) {
+            const direct = variantFromSpeech(m, ln.variantHint);
+            if (direct) {
+              h.addPickedLine?.({
+                lineId: `voice-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+                menuItemId: m._id, name: m.name, price: direct.price, quantity: q,
+                variantKey: direct.key, variantLabel: direct.label,
+              });
+              added.push(`${q > 1 ? q + ' ' : ''}${m.name} ${direct.label}`);
+              continue;
+            }
+          }
+          if (h.needsPicker?.(m)) { ask.push(m.name); continue; }
+          for (let i = 0; i < q; i++) h.rawAdd?.(m);
+          added.push(`${q > 1 ? q + ' ' : ''}${m.name}`);
+        }
+        if (added.length) playEarcon();
+        const parts = [];
+        if (added.length) parts.push(`${added.join(', ')} add kiya`);
+        if (ask.length) parts.push(`${ask.join(', ')} ke liye variant alag se bolo`);
+        const realMissed = missed.filter(Boolean);
+        if (realMissed.length) parts.push(`${realMissed.join(', ')} samajh nahi aaya`);
+        speak(parts.join('. ') || 'Samajh nahi aaya, dubara boliye');
+        break;
+      }
       case 'remove_line': {
         const line = h.cart?.find((c) => String(c.menuItemId) === String(action.itemId));
         if (!line) { speak(`${action.resolvedName || 'Ye item'} cart mein nahi hai`); break; }

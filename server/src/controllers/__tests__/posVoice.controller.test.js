@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { makePosVoiceController } from '../posVoice.controller.js';
 
 const MENU = [
-  { _id: 'm1', name: 'Cold Coffee' },
-  { _id: 'm8', name: 'Filter Coffee' },
-  { _id: 'm3', name: 'Masala Chai', aliases: ['cutting'] },
+  { _id: 'm1', name: 'Cold Coffee', category: 'Cold Drinks' },
+  { _id: 'm8', name: 'Filter Coffee', category: 'Hot Coffee' },
+  { _id: 'm3', name: 'Masala Chai', aliases: ['cutting'], category: 'Chai' },
 ];
 function mk(transcript, missSink = []) {
   return makePosVoiceController({
@@ -56,4 +56,57 @@ test('cross-tenant request is forbidden', async () => {
   let code = 200; const res = { status(c) { code = c; return this; }, json() { return this; } };
   await ctrl.postUtterance(req, res, () => {});
   assert.equal(code, 403);
+});
+
+test('remove_item resolves to remove_line', async () => {
+  const ctrl = mk('cutting nikaal do');
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.action, 'remove_line');
+  assert.equal(get().payload.action.itemId, 'm3');
+});
+
+test('category question speaks the category items', async () => {
+  const ctrl = mk('cold drinks mein kya kya hai');
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.action, 'speak_category');
+  assert.deepEqual(get().payload.action.items, ['Cold Coffee']);
+});
+
+test('a bare category name answers the category instead of a miss', async () => {
+  const ctrl = mk('chai');
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  // 'chai' hits the item first (containment) — bare 'cold drinks' hits the category
+  const ctrl2 = mk('cold drinks');
+  const { req: q2, res: r2, get: g2 } = reqres();
+  await ctrl2.postUtterance(q2, r2, () => {});
+  assert.equal(g2().payload.action.action, 'speak_category');
+});
+
+test('compound order resolves each segment (add_multi)', async () => {
+  const ctrl = mk('2 cold coffee 1 masala chai add kar do');
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  const a = get().payload.action;
+  assert.equal(a.action, 'add_multi');
+  assert.deepEqual(a.lines.map((l) => [l.itemId, l.qty]), [['m1', 2], ['m3', 1]]);
+});
+
+test('LLM fallback rescues a deterministic miss (validated lines)', async () => {
+  const llm = { provider: 'openai', parse: async () => ({ intent: 'add', lines: [{ itemId: 'm3', qty: 2, name: 'Masala Chai' }] }) };
+  const ctrl = makePosVoiceController({
+    stt: { transcribe: async () => ({ transcript: 'wo adrak wali chai jaisa kuch' }) },
+    loadMenu: async () => MENU,
+    loadVoiceSettings: async () => ({ enabled: true }),
+    logMiss: async () => {},
+    llm,
+  });
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  const a = get().payload.action;
+  assert.equal(a.action, 'add_multi');
+  assert.equal(a.via, 'llm');
+  assert.equal(a.lines[0].itemId, 'm3');
 });

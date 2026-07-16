@@ -139,3 +139,24 @@ test('category question: "<X> mein kya kya hai" = query_category; bare "kya kya 
   assert.equal(r.intent, 'query_category'); assert.equal(r.itemPhrase, 'sizzler');
   assert.equal(matchCommand('kya kya hai', { surface: 'floor' }).intent, 'query_order');
 });
+
+test('leading fillers stripped: "haa 1 barbeque chicken add kar do"', () => {
+  const r = matchCommand('haa 1 barbeque chicken add kar do', { surface: 'floor' });
+  assert.equal(r.intent, 'add_item'); assert.equal(r.qty, 1); assert.equal(r.itemPhrase, 'barbeque chicken');
+});
+
+test('compound order segments: "2 cappuccino 1 americano 1 eggs benedict add kar do"', () => {
+  const r = matchCommand('2 cappuccino 1 americano 1 eggs benedict add kar do', { surface: 'floor' });
+  assert.equal(r.intent, 'add_multi');
+  assert.deepEqual(r.items, [
+    { qty: 2, itemPhrase: 'cappuccino' },
+    { qty: 1, itemPhrase: 'americano' },
+    { qty: 1, itemPhrase: 'eggs benedict' },
+  ]);
+});
+
+test('"aur" separates segments: "do samosa aur ek chai"', () => {
+  const r = matchCommand('do samosa aur ek chai', { surface: 'floor' });
+  assert.equal(r.intent, 'add_multi');
+  assert.deepEqual(r.items, [{ qty: 2, itemPhrase: 'samosa' }, { qty: 1, itemPhrase: 'chai' }]);
+});
