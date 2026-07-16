@@ -8,7 +8,14 @@ import { pcmToWav } from '../../kitchen/voice/pcmToWav.js';
 
 async function defaultCreateVad({ onSpeechEnd }) {
   const { MicVAD } = await import('@ricky0123/vad-web');
-  const vad = await MicVAD.new({ onSpeechEnd });
+  const vad = await MicVAD.new({
+    onSpeechEnd,
+    // Vite doesn't serve the VAD model/worklet or the onnxruntime WASM from
+    // node_modules — point at the CDN pinned to the EXACT installed versions
+    // (model/runtime compatibility breaks across versions).
+    baseAssetPath: 'https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.30/dist/',
+    onnxWASMBasePath: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.27.0/dist/',
+  });
   vad.start();
   return { start: () => vad.start(), pause: () => vad.pause(), destroy: () => vad.destroy() };
 }
