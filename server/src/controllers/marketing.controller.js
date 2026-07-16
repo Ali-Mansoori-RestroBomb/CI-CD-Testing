@@ -191,6 +191,7 @@ const SETTINGS_WHITELIST = [
   'instagramHandle',
   'followRewardEnabled',
   'followRewardText',
+  'followRewardExpiryDays',
   'dailyGoogleTarget',
   'reviewDailyCap',
   'menuTheme',
@@ -217,6 +218,9 @@ export async function patchSettings(req, res, next) {
       }
       else if (key === 'dailyGoogleTarget' || key === 'reviewDailyCap') {
         value = Math.max(0, Math.min(1000, parseInt(value, 10) || 0));
+      }
+      else if (key === 'followRewardExpiryDays') {
+        value = Math.max(1, Math.min(365, parseInt(value, 10) || 30));
       } else {
         value = String(value ?? '').trim().slice(0, 500);
         if (key === 'instagramHandle') value = value.replace(/^@/, '');

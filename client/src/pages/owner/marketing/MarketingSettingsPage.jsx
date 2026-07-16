@@ -58,6 +58,7 @@ export default function MarketingSettingsPage() {
       instagramHandle: m.instagramHandle || '',
       followRewardEnabled: m.followRewardEnabled !== false,
       followRewardText: m.followRewardText || '',
+      followRewardExpiryDays: m.followRewardExpiryDays ?? 30,
       dailyGoogleTarget: m.dailyGoogleTarget ?? 8,
       menuTheme: m.menuTheme || 'lively',
       menuAccent: m.menuAccent || '',
@@ -172,7 +173,10 @@ export default function MarketingSettingsPage() {
         ) : null}
       </Card>
 
-      <Card title="Instagram & reward" className="mb-4">
+      <Card title="Instagram follow reward" className="mb-4">
+        <p className="mb-3 text-sm text-gray-500">
+          Customers who follow you on Instagram get a one-time voucher — one per phone number. They redeem it at the counter via your Redeem screen.
+        </p>
         <div className="space-y-4">
           <Field label="Instagram handle" hint="Without the @">
             <input className={INPUT_CLS} value={form.instagramHandle} onChange={(e) => set('instagramHandle', e.target.value)} placeholder="yourcafe" />
@@ -181,9 +185,19 @@ export default function MarketingSettingsPage() {
             <input type="checkbox" checked={form.followRewardEnabled} onChange={(e) => set('followRewardEnabled', e.target.checked)} />
             Give a reward for following
           </label>
-          <Field label="Follow reward" hint="What the customer gets — keep it small and real.">
-            <input className={INPUT_CLS} value={form.followRewardText} onChange={(e) => set('followRewardText', e.target.value)} placeholder="Free cookie with your next chai" />
-          </Field>
+          {form.followRewardEnabled ? (
+            <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
+              <Field label="The reward" hint="What the customer gets — keep it small and real.">
+                <input className={INPUT_CLS} value={form.followRewardText} onChange={(e) => set('followRewardText', e.target.value)} placeholder="Free cookie with your next chai" />
+              </Field>
+              <Field label="Valid for" hint="Days until it expires.">
+                <div className="flex items-center gap-2">
+                  <input type="number" min="1" max="365" className={INPUT_CLS} value={form.followRewardExpiryDays} onChange={(e) => set('followRewardExpiryDays', e.target.value)} />
+                  <span className="text-sm text-gray-500">days</span>
+                </div>
+              </Field>
+            </div>
+          ) : null}
         </div>
       </Card>
 

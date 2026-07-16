@@ -274,6 +274,8 @@ const RestaurantSchema = new Schema(
         instagramHandle: { type: String, default: '' },
         followRewardEnabled: { type: Boolean, default: true },
         followRewardText: { type: String, default: '' },
+        /** Days a follow-reward voucher stays valid. */
+        followRewardExpiryDays: { type: Number, default: 30 },
         /** Soft daily cap on "Post on Google" offers — velocity smoothing (marketing-kit spec, anti-spam). */
         dailyGoogleTarget: { type: Number, default: 8 },
         /** Hard daily cap on AI review generations (abuse control). */

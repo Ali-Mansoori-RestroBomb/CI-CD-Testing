@@ -124,6 +124,7 @@ export async function claimFollowReward(req, res, next) {
       customerId: customer._id,
       source: 'follow',
       rewardText: m.followRewardText || 'Follower reward — show at the counter',
+      expiresInDays: m.followRewardExpiryDays || 30,
     });
     return res.status(201).json({ code: voucher.code, rewardText: voucher.rewardText, expiresAt: voucher.expiresAt });
   } catch (err) {

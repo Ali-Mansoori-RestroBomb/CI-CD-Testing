@@ -77,6 +77,12 @@ const NAV_GROUPS = [
     { to: '/support', label: 'Help & Support', roles: ['owner', 'manager'] },
     { to: '/marketing', label: 'Marketing', feature: 'push', roles: ['owner', 'manager'] },
   ]},
+  { section: 'Marketing Kit', links: [
+    { to: '/marketing-kit', label: 'Kit home', feature: 'marketingKit', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/reviews', label: 'Google reviews', feature: 'marketingKit', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/redeem', label: 'Redeem rewards', feature: 'marketingKit', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
+    { to: '/marketing-kit/settings', label: 'Kit settings', feature: 'marketingKit', roles: ['owner', 'manager'] },
+  ]},
   { section: 'QSR', segment: 'qsr', links: [
     { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', roles: ['owner', 'manager', 'supervisor'] },
     { to: '/ordering-flow', label: 'Ordering flow', feature: 'decisionTree', roles: ['owner', 'manager'] },

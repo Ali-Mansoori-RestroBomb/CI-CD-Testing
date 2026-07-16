@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
+import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import { getMarketingStats, saveTodaySpecial, requestUpgrade } from '../../../api/marketingKit.js';
 
@@ -115,7 +116,10 @@ const UPSELL_ITEMS = [
 
 export default function MarketingHomePage() {
   const user = useAuthStore((s) => s.user);
+  const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
+  /** Upgrade cards only make sense on the entry tier. */
+  const isMarketingTier = restaurant?.plan?.tier === 'marketing';
 
   const [stats, setStats] = useState(null);
   const [message, setMessage] = useState({ type: '', text: '' });
@@ -177,10 +181,10 @@ export default function MarketingHomePage() {
       .finally(() => setDownloading(false));
   }
 
-  async function handleUpgrade() {
+  async function handleUpgrade(planName) {
     setUpgradeState('sending');
     try {
-      await requestUpgrade(restaurantId, {});
+      await requestUpgrade(restaurantId, { interest: planName });
       setUpgradeState('sent');
     } catch {
       setUpgradeState('idle');
@@ -309,7 +313,8 @@ export default function MarketingHomePage() {
         </div>
       </section>
 
-      {/* Upsell */}
+      {/* Upsell — entry tier only */}
+      {isMarketingTier ? (
       <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
         <h2 className="text-lg font-semibold text-gray-900">More from RestroBomb</h2>
         <p className="mb-4 text-sm text-gray-500">Everything below runs on this same account — your menu and customers carry over instantly.</p>
@@ -325,17 +330,47 @@ export default function MarketingHomePage() {
           ))}
         </ul>
         {upgradeState === 'sent' ? (
-          <Alert variant="success">Got it — our team will call you shortly.</Alert>
+          <Alert variant="success">
+            Got it — our team will call you shortly to switch you over. Your Marketing Kit, menu, customers and QR codes all carry over exactly as they are.
+          </Alert>
         ) : (
-          <button
-            onClick={handleUpgrade}
-            disabled={upgradeState === 'sending'}
-            className={`min-h-[44px] rounded-xl bg-primary-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-primary-700 disabled:opacity-60 ${PRESS}`}
-          >
-            {upgradeState === 'sending' ? 'Sending…' : 'Request upgrade'}
-          </button>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[
+              {
+                name: 'Starter',
+                price: '₹6,500 / year',
+                line: 'QR ordering + POS billing + your full Marketing Kit.',
+              },
+              {
+                name: 'Growth',
+                price: '₹20,000 / year',
+                line: 'Everything: KDS, inventory, delivery, AI insights + your full Marketing Kit.',
+                highlight: true,
+              },
+            ].map((p) => (
+              <div
+                key={p.name}
+                className={`rounded-xl border-2 p-4 ${p.highlight ? 'border-primary-300 bg-primary-50/50' : 'border-gray-200 bg-white'}`}
+              >
+                <div className="flex items-baseline justify-between">
+                  <p className="text-base font-bold text-gray-900">{p.name}</p>
+                  <p className="text-sm font-semibold text-gray-700">{p.price}</p>
+                </div>
+                <p className="mt-1 text-xs text-gray-500">{p.line}</p>
+                <p className="mt-1 text-[11px] font-medium text-green-700">Marketing Kit included — nothing is lost in the switch.</p>
+                <button
+                  onClick={() => handleUpgrade(`${p.name} (${p.price})`)}
+                  disabled={upgradeState === 'sending'}
+                  className={`mt-3 min-h-[44px] w-full rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-60 ${p.highlight ? 'bg-primary-600 text-white hover:bg-primary-700' : 'border border-gray-300 bg-white text-gray-800 hover:bg-gray-50'} ${PRESS}`}
+                >
+                  {upgradeState === 'sending' ? 'Sending…' : `Switch to ${p.name}`}
+                </button>
+              </div>
+            ))}
+          </div>
         )}
       </section>
+      ) : null}
     </div>
   );
 }
