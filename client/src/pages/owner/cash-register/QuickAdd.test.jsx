@@ -16,6 +16,7 @@ vi.mock('../../../api/expenses.js', () => ({
     data: { categories: [
       { _id: 'c1', name: 'Utilities', kind: 'expense', pnlGroup: 'opex' },
       { _id: 'cp', name: 'Petty Cash / Miscellaneous', kind: 'expense', pnlGroup: 'operating' },
+      { _id: 'cs', name: 'Salary / Wages', kind: 'expense', pnlGroup: 'labour' },
       { _id: 'w1', name: 'Owner withdrawal', kind: 'withdrawal' },
     ] },
   })),
@@ -23,6 +24,11 @@ vi.mock('../../../api/expenses.js', () => ({
 vi.mock('../expenses/VendorPicker.jsx', () => ({ default: () => null }));
 
 import QuickAdd from './QuickAdd.jsx';
+import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
+
+const withQuickAddCfg = (quickAdd, ui) => (
+  <RestaurantProvider restaurant={{ settings: { cashRegister: { quickAdd } } }}>{ui}</RestaurantProvider>
+);
 
 beforeEach(() => createExpenseMock.mockClear());
 
@@ -132,5 +138,41 @@ describe('QuickAdd petty fund top-up', () => {
     await waitFor(() => expect(screen.getByLabelText(/this is petty cash/i)).toBeChecked());
     fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '250' } });
     expect(screen.getByText(/more than the petty fund/i)).toBeInTheDocument();
+  });
+});
+
+
+describe('QuickAdd per-restaurant button config (settings.cashRegister.quickAdd)', () => {
+  it('defaults (no restaurant context): petty shown, salary hidden', () => {
+    render(<QuickAdd rid="r1" onAdded={() => {}} />);
+    expect(screen.getByRole('button', { name: '+ Petty cash' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+ Salary / Wages' })).not.toBeInTheDocument();
+  });
+
+  it('pettyCash:false hides the button AND the in-modal petty toggle', async () => {
+    render(withQuickAddCfg({ pettyCash: false, salary: true }, <QuickAdd rid="r1" onAdded={() => {}} />));
+    expect(screen.queryByRole('button', { name: '+ Petty cash' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '+ Expense' }));
+    await waitFor(() => expect(screen.getByRole('combobox')).toBeInTheDocument());
+    expect(screen.queryByLabelText(/this is petty cash/i)).not.toBeInTheDocument();
+  });
+
+  it('salary:true adds + Salary / Wages which books straight to the salary category', async () => {
+    render(withQuickAddCfg({ pettyCash: false, salary: true }, <QuickAdd rid="r1" onAdded={() => {}} />));
+    fireEvent.click(screen.getByRole('button', { name: '+ Salary / Wages' }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Salary / Wages' })).toBeInTheDocument());
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument(); // category locked, no picker
+    fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '5000' } });
+    fireEvent.change(screen.getByLabelText(/what for/i), { target: { value: 'July salary' } });
+    fireEvent.change(screen.getByLabelText(/paid to \(staff\)/i), { target: { value: 'Ramesh' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'UPI' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(createExpenseMock).toHaveBeenCalled());
+    const body = createExpenseMock.mock.calls[0][1];
+    expect(body.type).toBe('expense');
+    expect(body.category).toBe('cs');
+    expect(body.subCategory).toBe('July salary');
+    expect(body.paidTo).toBe('Ramesh');
+    expect(body.paymentMode).toBe('upi');
   });
 });

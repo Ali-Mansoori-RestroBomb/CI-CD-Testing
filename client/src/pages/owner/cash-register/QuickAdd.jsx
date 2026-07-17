@@ -5,13 +5,18 @@ import Input from '../../../components/ui/Input.jsx';
 import axios from '../../../api/axiosInstance.js';
 import { createExpense, listExpenseCategories } from '../../../api/expenses.js';
 import VendorPicker from '../expenses/VendorPicker.jsx';
+import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 
 // 'credit' (udhaar) intentionally lives only on the Expenses page — the drawer
 // quick-add is for money that actually moved right now.
 const PAY_MODES = ['cash', 'upi', 'card', 'bank'];
 
 export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
-  const [mode, setMode] = useState(null); // 'expense' | 'withdrawal' | 'stock'
+  const restaurant = useRestaurant();
+  const quickAddCfg = restaurant?.settings?.cashRegister?.quickAdd;
+  const showPetty = quickAddCfg?.pettyCash !== false;
+  const showSalary = quickAddCfg?.salary === true;
+  const [mode, setMode] = useState(null); // 'expense' | 'salary' | 'withdrawal' | 'stock'
   const [cats, setCats] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [amount, setAmount] = useState('');
@@ -47,6 +52,7 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
   // so the plain expense picker only shows non-COGS operating expenses (gas, rent, repairs…).
   const generalCats = expenseCats.filter((c) => c.pnlGroup !== 'cogs');
   const pettyCat = expenseCats.find((c) => /petty/i.test(c.name));
+  const salaryCat = expenseCats.find((c) => /salar|wage/i.test(c.name));
   const withdrawalCats = cats.filter((c) => c.kind === 'withdrawal' && !c.archived);
   const defaultWithdrawalCat = withdrawalCats.find((c) => /owner.*withdraw|drawing/i.test(c.name)) || withdrawalCats[0];
 
@@ -92,9 +98,9 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
           type: 'deposit', amount: amt, paymentMode: 'cash', category: pettyCat._id,
           subCategory: 'Petty cash top-up', notes: whatFor.trim(),
         });
-      } else if (mode === 'expense') {
-        const catForSave = isPetty && pettyCat ? pettyCat._id : categoryId;
-        if (!catForSave) { setError('Pick a category'); return; }
+      } else if (mode === 'expense' || mode === 'salary') {
+        const catForSave = mode === 'salary' ? salaryCat?._id : (isPetty && pettyCat ? pettyCat._id : categoryId);
+        if (!catForSave) { setError(mode === 'salary' ? 'No salary category set up' : 'Pick a category'); return; }
         setSaving(true);
         await createExpense(rid, {
           type: 'expense', amount: amt, paymentMode, category: catForSave,
@@ -114,19 +120,30 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
     finally { setSaving(false); }
   };
 
-  const title = mode === 'stock' ? 'Stock purchase' : mode === 'expense' ? (isPetty ? 'Petty cash' : 'Add expense') : 'Personal use (money out)';
+  const title = mode === 'stock' ? 'Stock purchase' : mode === 'salary' ? 'Salary / Wages' : mode === 'expense' ? (isPetty ? 'Petty cash' : 'Add expense') : 'Personal use (money out)';
 
   return (
     <Card title="Quick add">
       <div className="grid grid-cols-1 gap-2">
         <Button onClick={() => setMode('expense')}>+ Expense</Button>
-        <button
-          type="button"
-          onClick={() => { setIsPetty(true); setMode('expense'); }}
-          className="min-h-[44px] w-full rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 transition hover:bg-amber-100"
-        >
-          + Petty cash
-        </button>
+        {showPetty && (
+          <button
+            type="button"
+            onClick={() => { setIsPetty(true); setMode('expense'); }}
+            className="min-h-[44px] w-full rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 transition hover:bg-amber-100"
+          >
+            + Petty cash
+          </button>
+        )}
+        {showSalary && (
+          <button
+            type="button"
+            onClick={() => setMode('salary')}
+            className="min-h-[44px] w-full rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100"
+          >
+            + Salary / Wages
+          </button>
+        )}
         <Button variant="secondary" onClick={() => setMode('withdrawal')}>+ Personal use</Button>
         <Button variant="secondary" onClick={() => setMode('stock')}>+ Stock purchase</Button>
       </div>
@@ -167,7 +184,7 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
                 <label className="mt-3 block text-sm font-medium text-gray-700">What for?
                   <Input value={whatFor} onChange={(e) => setWhatFor(e.target.value)} placeholder="e.g. Gas cylinder, Maggi, cleaning" />
                 </label>
-                {pettyCat && (
+                {pettyCat && showPetty && (
                   <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
                     <label className="flex cursor-pointer items-center gap-2">
                       <input
@@ -214,6 +231,18 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
                     onChange={({ name, supplierId: sid }) => { setPaidTo(name); setSupplierId(sid || null); }} />
                 </div>
                 <p className="mt-2 text-xs text-gray-400">Buying vegetables / ingredients? Use <b>+ Stock purchase</b> so it also updates inventory.</p>
+              </>
+            )}
+
+            {mode === 'salary' && (
+              <>
+                <label className="mt-3 block text-sm font-medium text-gray-700">What for?
+                  <Input value={whatFor} onChange={(e) => setWhatFor(e.target.value)} placeholder="e.g. July salary, advance, overtime" />
+                </label>
+                <label className="mt-3 block text-sm font-medium text-gray-700">Paid to (staff)
+                  <Input value={paidTo} onChange={(e) => setPaidTo(e.target.value)} placeholder="e.g. Ramesh" />
+                </label>
+                <p className="mt-2 text-xs text-gray-400">Recorded under the {salaryCat?.name || 'Salary / Wages'} expense category.</p>
               </>
             )}
 

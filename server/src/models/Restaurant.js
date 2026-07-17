@@ -249,6 +249,12 @@ const RestaurantSchema = new Schema(
       // using the register (shiftReports feature). Owner-toggleable.
       cashRegister: {
         remindersEnabled: { type: Boolean, default: true },
+        // Which Quick-add buttons the drawer shows. pettyCash also hides the
+        // in-modal petty toggle; salary adds a Salary / Wages shortcut.
+        quickAdd: {
+          pettyCash: { type: Boolean, default: true },
+          salary: { type: Boolean, default: false },
+        },
       },
       // Whether the Customer PWA asks for name + mobile while ordering.
       //   optional  — asks, customer may skip (current behaviour)
