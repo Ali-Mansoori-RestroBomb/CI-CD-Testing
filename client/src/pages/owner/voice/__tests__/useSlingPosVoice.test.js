@@ -70,6 +70,20 @@ test('bare "chotu" → wake_only action (page speaks "haan boliye")', async () =
   assert.equal(isAwake(), true);
 });
 
+test('stop() destroys the mic and flips voiceOn off (real OFF, not mute)', async () => {
+  let destroyed = 0;
+  const createVad = async () => ({ start() {}, pause() {}, destroy() { destroyed += 1; } });
+  const { result } = renderHook(() => useSlingPosVoice({
+    restaurantId: 'r1', enabled: true, onAction: () => {},
+    createVad, postUtterance: async () => null, autoStart: true,
+  }));
+  await act(async () => { await Promise.resolve(); });
+  assert.equal(result.current.voiceOn, true);
+  await act(async () => { result.current.stop(); });
+  assert.equal(result.current.voiceOn, false);
+  assert.equal(destroyed, 1);
+});
+
 test('already-awake window accepts answers without re-waking (armed flows)', async () => {
   wakeAttention(); // e.g. Sling just asked "kaunsa variant?"
   const { actions, utter } = setup({

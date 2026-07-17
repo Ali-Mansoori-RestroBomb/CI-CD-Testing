@@ -267,8 +267,15 @@ export default function SpotMapPage({ fullscreen = false }) {
 
   /* ── Sling voice on the GRID: "chotu table 4 ka order le" ─────────────── */
   const posVoiceEnabled = hasPlanFeature(restaurant, 'posVoice');
-  // Sticky voice session: once turned on, it survives grid ⇄ OrderScreen handoffs.
-  const [voiceSticky, setVoiceSticky] = useState(false);
+  // Sticky voice session: once ON it stays on — across grid ⇄ OrderScreen handoffs
+  // AND page reloads (persisted per store) — until the operator turns it OFF.
+  const [voiceSticky, setVoiceSticky] = useState(() => {
+    try { return localStorage.getItem(`sling_voice_on:${restaurantId}`) === '1'; } catch { return false; }
+  });
+  const setVoicePersist = (on) => {
+    setVoiceSticky(on);
+    try { localStorage.setItem(`sling_voice_on:${restaurantId}`, on ? '1' : '0'); } catch { /* ignore */ }
+  };
   // Compound "table 4 pe do cappuccino" — the order half rides into the OrderScreen.
   const [voiceThen, setVoiceThen] = useState(null);
   const gridVoiceRef = useRef({});
@@ -316,7 +323,7 @@ export default function SpotMapPage({ fullscreen = false }) {
 
   const {
     voiceOn: gridVoiceOn, muted: gridVoiceMuted, awake: gridAwake, lastHeard: gridLastHeard,
-    toggleMute: toggleGridVoice, start: startGridVoice,
+    toggleMute: toggleGridVoice, start: startGridVoice, stop: stopGridVoice,
   } = useSlingPosVoice({
     restaurantId,
     enabled: !!posVoiceEnabled && !ordering,
@@ -676,8 +683,11 @@ export default function SpotMapPage({ fullscreen = false }) {
           {posVoiceEnabled && (
             <button
               type="button"
-              onClick={() => { if (!gridVoiceOn) { setVoiceSticky(true); startGridVoice(); } else toggleGridVoice(); }}
-              aria-label={gridVoiceMuted ? 'Voice muted' : (gridVoiceOn ? 'Voice listening' : 'Start voice')}
+              onClick={() => {
+                if (!gridVoiceOn) { setVoicePersist(true); startGridVoice(); }
+                else { setVoicePersist(false); stopGridVoice(); } // real OFF — mic destroyed
+              }}
+              aria-label={gridVoiceOn ? 'Turn voice off' : 'Turn voice on'}
               aria-pressed={gridVoiceOn && !gridVoiceMuted}
               title={gridLastHeard || 'Sling voice — boliye: table number'}
               className={`fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full border px-4 py-3 shadow-lg transition-colors ${gridVoiceOn && !gridVoiceMuted

@@ -15,12 +15,17 @@ import axios from '../../../api/axiosInstance.js';
 import { pcmToWav } from '../../kitchen/voice/pcmToWav.js';
 import { isSpeaking, isAwake, wakeAttention, refreshAttention } from '../../../services/slingSpeaker.js';
 import { detectWake } from './posVoiceLogic.js';
+import { playEarcon } from './earcon.js';
 
 async function defaultCreateVad({ onSpeechEnd, onSpeechStart }) {
   const { MicVAD } = await import('@ricky0123/vad-web');
   const vad = await MicVAD.new({
     onSpeechEnd,
     onSpeechStart: () => { console.debug('[sling-voice] speech detected…'); onSpeechStart?.(); },
+    // Default 8 redemption frames ≈ 770ms of silence before speech "ends" — the
+    // single biggest chunk of felt latency. 5 (~480ms) still survives natural
+    // mid-sentence pauses in order-speak while shaving ~300ms off every turn.
+    redemptionFrames: 5,
     // Vite doesn't serve the VAD model/worklet or the onnxruntime WASM from
     // node_modules — point at the CDN pinned to the EXACT installed versions
     // (model/runtime compatibility breaks across versions).
@@ -72,6 +77,9 @@ export default function useSlingPosVoice({
       return;
     }
     try {
+      // Instant "heard you" tick while STT is in flight — only inside an active
+      // conversation, so ambient chatter never clicks.
+      if (isAwake()) playEarcon(520, 45);
       const wav = pcmToWav(float32, 16000);
       console.debug(`[sling-voice] utterance captured (${(float32.length / 16000).toFixed(1)}s) — posting`);
       const res = await postUtterance(restaurantId, wav);
@@ -125,6 +133,15 @@ export default function useSlingPosVoice({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoStart, enabled]);
 
+  // Hard OFF — destroys the mic (vs mute, which keeps it open but drops audio).
+  const stop = useCallback(() => {
+    genRef.current += 1; // discard any in-flight VAD creation
+    vadRef.current?.destroy?.();
+    vadRef.current = null;
+    setVoiceOn(false);
+    setMuted(false);
+  }, []);
+
   const toggleMute = useCallback(() => setMuted((m) => !m), []);
-  return { voiceOn, muted, awake, lastHeard, toggleMute, start };
+  return { voiceOn, muted, awake, lastHeard, toggleMute, start, stop };
 }

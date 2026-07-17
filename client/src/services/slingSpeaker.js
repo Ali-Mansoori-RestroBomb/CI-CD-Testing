@@ -20,6 +20,15 @@ let lastText = '';
 let lastTextAt = 0;
 let attentionUntil = 0;  // epoch ms — mic only obeys commands before this
 
+// text → audioBase64. The server also caches synthesis; this kills the network
+// round trip too, so repeated lines ("Haan boliye", acks) start INSTANTLY.
+const ttsCache = new Map();
+const TTS_CACHE_MAX = 60;
+function cachePut(text, b64) {
+  ttsCache.set(text, b64);
+  if (ttsCache.size > TTS_CACHE_MAX) ttsCache.delete(ttsCache.keys().next().value);
+}
+
 // Sling engaging (speaking) keeps the conversation open — a question deserves an
 // answer without the staff having to say "chotu" again.
 function noteTtsEngagement() {
@@ -58,8 +67,10 @@ export function speakText(restaurantId, text) {
   if (text === lastText && now - lastTextAt < DUP_MS) return Promise.resolve(null);
   lastText = text; lastTextAt = now;
   noteTtsEngagement(); // immediate — don't depend on Audio events firing
+  const hit = ttsCache.get(text);
+  if (hit) { playB64(hit); return Promise.resolve({ audioBase64: hit, cached: true }); }
   return speakLine(restaurantId, text)
-    .then((d) => { if (d?.audioBase64) playB64(d.audioBase64); return d; })
+    .then((d) => { if (d?.audioBase64) { cachePut(text, d.audioBase64); playB64(d.audioBase64); } return d; })
     .catch(() => null);
 }
 
@@ -77,5 +88,5 @@ export function isAwake() { return Date.now() < attentionUntil; }
 
 export function _resetForTest() {
   audioEl = null; speakingUntil = 0; pendingB64 = null;
-  lastText = ''; lastTextAt = 0; attentionUntil = 0;
+  lastText = ''; lastTextAt = 0; attentionUntil = 0; ttsCache.clear();
 }
