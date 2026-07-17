@@ -869,9 +869,40 @@ export default function OrderScreen({
           ? h.cart?.[h.cart.length - 1]
           : h.cart?.find((c) => String(c.menuItemId) === String(action.itemId));
         if (!line) { speak(action.target === 'last' ? 'Cart khaali hai' : `${action.resolvedName || 'Ye item'} cart mein nahi hai`); break; }
-        h.removeLine?.(line.menuItemId);
-        playEarcon(660);
-        speak(`${line.name} hata diya`);
+        // Remove-N: "do cappuccino nikaal do" decrements; without a smaller qty, drop the line.
+        const rq = Number(action.qty) || 0;
+        if (rq > 0 && rq < line.quantity) {
+          h.setLineQty?.(line, line.quantity - rq);
+          playEarcon(660);
+          speak(`${rq} ${line.name} hata diya`);
+        } else {
+          h.removeLine?.(line.menuItemId);
+          playEarcon(660);
+          speak(`${line.name} hata diya`);
+        }
+        break;
+      }
+      case 'set_qty': {
+        if (!h.cart?.length) { speak('Cart khaali hai'); break; }
+        const qty = action.qty || 1;
+        const line = action.target === 'last'
+          ? h.cart[h.cart.length - 1]
+          : h.cart.find((c) => String(c.menuItemId) === String(action.itemId));
+        if (line) {
+          h.setLineQty?.(line, qty);
+          playEarcon();
+          speak(`${line.name} ${qty} kar diya`);
+          break;
+        }
+        // Not in cart → "set to N" means add N (only for a no-picker item).
+        const m = action.itemId && h.menuById?.get(String(action.itemId));
+        if (m && !h.needsPicker?.(m)) {
+          for (let i = 0; i < qty; i++) h.rawAdd?.(m);
+          playEarcon();
+          speak(`${qty} ${m.name} add kiya`);
+        } else {
+          speak(`${action.resolvedName || 'Woh item'} cart mein nahi hai`);
+        }
         break;
       }
       case 'speak_variants':
@@ -1046,6 +1077,10 @@ export default function OrderScreen({
   /** Set/clear the per-item kitchen note (instructions) on a cart line. */
   const setLineNote = (c, text) =>
     setCart((cart) => cart.map((x) => (lineKey(x) === lineKey(c) ? { ...x, instructions: text } : x)));
+
+  /** Set a cart line's quantity absolutely (voice: "quantity 3 kar do" / remove-N). qty<=0 drops it. */
+  const setLineQty = (c, qty) =>
+    setCart((cart) => cart.flatMap((x) => (lineKey(x) === lineKey(c) ? (qty >= 1 ? [{ ...x, quantity: qty }] : []) : [x])));
 
   /**
    * isZoneMenuItem — true when the item's variants are AC/non-AC zone-based.
@@ -1342,7 +1377,7 @@ export default function OrderScreen({
   // once with [] deps will pick them up without a stale-closure bug.
   // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
   handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker, removeLine, addPickedLine, setPickerItem, addModifierToLine, hold, setIsTakeaway, setIsDelivery, setShowDeliveryModal, setCustomerName, setCustomerPhone,
-    isCounter: !target.tableId, payAndPunch, openSettle: () => setShowSettleSheet(true), setSelectedOfferId, offers, setLineNote, setCart, setCharges };
+    isCounter: !target.tableId, payAndPunch, openSettle: () => setShowSettleSheet(true), setSelectedOfferId, offers, setLineNote, setLineQty, setCart, setCharges };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both' || deliveryAvailable;
