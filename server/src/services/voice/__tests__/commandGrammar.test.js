@@ -211,3 +211,24 @@ describe('settle with payment method (B.2)', () => {
     assert.notEqual(matchCommand('cash counter khol do', { surface: 'floor' }).intent, 'settle');
   });
 });
+
+describe('cancel disambiguation (B.2)', () => {
+  const floor = (t) => matchCommand(t, { surface: 'floor' });
+  it('full-order cue → cancel_order', () => {
+    assert.equal(floor('poora order cancel karo').intent, 'cancel_order');
+    assert.equal(floor('saara order hata do').intent, 'cancel_order');
+    assert.equal(floor('sab hata do').intent, 'cancel_order');
+    assert.equal(floor('cart clear karo').intent, 'cancel_order');
+  });
+  it('item-named cancel → remove_item for that item (existing behaviour kept)', () => {
+    const r = floor('cappuccino cancel karo');
+    assert.equal(r.intent, 'remove_item');
+    assert.equal(r.itemPhrase, 'cappuccino');
+    assert.equal(r.target, undefined);
+  });
+  it('bare / this-item cancel → remove last-added line', () => {
+    for (const t of ['cancel karo', 'hata do', 'ye cancel karo', 'last item hata do', 'aakhri item nikaal do']) {
+      assert.deepEqual(floor(t), { intent: 'remove_item', target: 'last' }, t);
+    }
+  });
+});

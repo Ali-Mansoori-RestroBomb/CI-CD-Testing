@@ -152,6 +152,17 @@ function parseSpokenMethod(toks) {
 // A settle keyword marks that a method-bearing utterance is a settle (not e.g. "cash counter").
 const SETTLE_KEYWORDS = new Set(['settle', 'bill', 'print', 'payment', 'paid', 'pay']);
 
+// Whole-order cancel cue words — with an order/cart noun (or "cart clear/khaali") they
+// mean "wipe the cart", not "remove one line".
+const FULL_ORDER_WORDS = new Set(['poora', 'pura', 'puura', 'pooora', 'saara', 'sara', 'saari', 'sab', 'sabkuch', 'complete', 'entire', 'whole']);
+const CANCEL_VERBS = new Set(['cancel', 'hata', 'hatao', 'nikaal', 'nikal', 'clear', 'khaali', 'delete', 'remove']);
+// Bare "remove the last thing" phrasings (no item named) → remove the last-added line.
+const BARE_REMOVE = new Set([
+  'cancel', 'cancel karo', 'cancel kar do', 'hata do', 'hatao', 'hata de',
+  'nikaal do', 'nikaalo', 'nikal do', 'nikalo', 'remove', 'remove karo', 'delete karo',
+]);
+const LAST_REF = /\b(ye|yeh|is|isko|last|aakhri|aakhiri|akhri|pichla|pichhla|abhi)\b/;
+
 function normalize(transcript) {
   return String(transcript || '')
     .toLowerCase()
@@ -295,6 +306,11 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
     if (spokenMethod && ftoks.some((t) => SETTLE_KEYWORDS.has(t))) {
       return { intent: 'settle', method: spokenMethod };
     }
+    // Full-order cancel: a whole-order cue + a cancel verb, or an explicit "cart clear".
+    const hasCancelVerb = ftoks.some((t) => CANCEL_VERBS.has(t)) || endsWithSeq(ftoks, ['hata', 'do']);
+    const hasFullCue = ftoks.some((t) => FULL_ORDER_WORDS.has(t));
+    const cartClear = indexOfSeq(ftoks, ['cart', 'clear']) >= 0 || indexOfSeq(ftoks, ['cart', 'khaali']) >= 0;
+    if ((hasFullCue && hasCancelVerb) || cartClear) return { intent: 'cancel_order' };
   }
   const negated = toks.some((t) => NEGATIONS.has(t));
 
@@ -359,6 +375,12 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
         if (phone.length < 7) phone = '';
       }
       if (name || phone) return { intent: 'set_customer', name: name || undefined, phone: phone || undefined };
+    }
+    // Bare / "this item" cancel with no item named → remove the last-added line. Checked
+    // before the item-named remove-trailer so "ye cancel karo" / "last item hata do" don't
+    // parse "ye" / "last item" as a (missing) dish.
+    if (BARE_REMOVE.has(ftext) || (LAST_REF.test(ftext) && ftoks.some((t) => CANCEL_VERBS.has(t)) && ftoks.length <= 5)) {
+      return { intent: 'remove_item', target: 'last' };
     }
     // "<item> nikaal do / hata do / cancel" → remove, NOT add.
     for (const trailer of REMOVE_TRAILERS) {

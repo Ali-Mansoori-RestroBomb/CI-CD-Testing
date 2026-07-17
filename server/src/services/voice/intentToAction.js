@@ -30,6 +30,7 @@ export function intentToAction(intent, ctx = {}) {
       }
       return { action: 'clarify', reason: 'unresolved_item', phrase: itemPhrase || '' };
     case 'remove_item':
+      if (ctx.target === 'last') return { action: 'remove_line', target: 'last' };
       if (resolved && resolved.itemId) {
         return { action: 'remove_line', itemId: resolved.itemId, qty: qty || 1 };
       }
@@ -37,6 +38,8 @@ export function intentToAction(intent, ctx = {}) {
         return { action: 'clarify', reason: 'ambiguous_item', candidates: resolved.candidates || [], phrase: itemPhrase || '' };
       }
       return { action: 'clarify', reason: 'unresolved_item', phrase: itemPhrase || '' };
+    case 'cancel_order':
+      return { action: 'cancel_order' };
     case 'open_table':
       return { action: 'open_table', table: ctx.table };
     case 'open_counter':

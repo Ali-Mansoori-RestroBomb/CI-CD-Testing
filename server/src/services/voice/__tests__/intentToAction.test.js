@@ -55,3 +55,13 @@ test('settle carries an explicit method through confirm_settle', () => {
 test('bare settle is confirm_settle with no method (client asks)', () => {
   assert.deepEqual(intentToAction('settle', {}), { action: 'confirm_settle' });
 });
+
+test('cancel_order → cancel_order action', () => {
+  assert.deepEqual(intentToAction('cancel_order', {}), { action: 'cancel_order' });
+});
+test('remove_item with target:last → remove_line target last (no itemId needed)', () => {
+  assert.deepEqual(intentToAction('remove_item', { target: 'last' }), { action: 'remove_line', target: 'last' });
+});
+test('remove_item with a resolved item is unchanged (regression)', () => {
+  assert.deepEqual(intentToAction('remove_item', { qty: 1, resolved: { itemId: 'a1', name: 'Chai' } }), { action: 'remove_line', itemId: 'a1', qty: 1 });
+});
