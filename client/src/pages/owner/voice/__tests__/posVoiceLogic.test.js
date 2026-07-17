@@ -80,6 +80,34 @@ describe('detectWake ("chotu" gate)', () => {
   });
 });
 
+describe('detectWake — "suno chotu" phrase (B.wake)', () => {
+  it('strips the whole leading wake run, leaving only the command', () => {
+    const r = detectWake('Suno Chotu, table 4 ka order le');
+    assert.equal(r.wake, true);
+    assert.equal(r.rest, 'table 4 ka order le');
+  });
+  it('bare "Suno Chotu" wakes with empty rest', () => {
+    const r = detectWake('Suno Chotu.');
+    assert.equal(r.wake, true);
+    assert.equal(r.rest, '');
+  });
+  it('still supports bare "chotu" (back-compat)', () => {
+    assert.equal(detectWake('chotu do chai').wake, true);
+    assert.equal(detectWake('chotu do chai').rest, 'do chai');
+  });
+  it('plain speech does NOT wake', () => {
+    assert.equal(detectWake('do cutting aur ek samosa').wake, false);
+  });
+  it('"suno" alone is a wake token (STT dropped "chotu")', () => {
+    const r = detectWake('suno table 4 ka order le');
+    assert.equal(r.wake, true);
+    assert.equal(r.rest, 'table 4 ka order le');
+  });
+  it('strips a swapped/repeated wake run ("chotu suno table 4")', () => {
+    assert.equal(detectWake('chotu suno table 4').rest, 'table 4');
+  });
+});
+
 describe('isVariantQuestion (asking back while the picker is armed)', () => {
   it('questions about variants are recognized', () => {
     for (const t of ['Kaun se kaun se variant hai?', 'kya variant hai', 'kya options hai', 'which one', 'variants batao']) {

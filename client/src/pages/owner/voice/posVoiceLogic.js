@@ -26,8 +26,8 @@ export const normSpeech = norm;
 // Fold-matched so STT spellings (chhotu/chotoo/chottu) all land. Scans the FIRST
 // 3 tokens only: a mid-sentence "chotu" in ambient counter chatter must not wake
 // the mic — that was the "disturbance takes multiple orders" pilot bug.
-const WAKE_WORDS = new Set(['chotu', 'chhotu', 'chotoo', 'chottu', 'choto', 'sling']);
-const WAKE_FOLDS = new Set(['chotu', 'sling'].map(foldToken));
+const WAKE_WORDS = new Set(['chotu', 'chhotu', 'chotoo', 'chottu', 'choto', 'sling', 'suno', 'sunno']);
+const WAKE_FOLDS = new Set(['chotu', 'sling', 'suno'].map(foldToken));
 
 // Bare table numbers on the grid ("Chaar." after a failed open) — whole-utterance
 // number words ONLY, never fished out of longer speech (ambient-safety).
@@ -49,12 +49,17 @@ export function numberFromSpeech(transcript) {
 }
 
 /** → { wake, rest } — rest is the transcript after the wake word (for wake-only detection). */
+const isWakeTok = (t) => WAKE_WORDS.has(t) || WAKE_FOLDS.has(foldToken(t));
+
 export function detectWake(transcript) {
   const toks = norm(transcript).split(' ').filter(Boolean);
   const scan = Math.min(3, toks.length);
   for (let i = 0; i < scan; i++) {
-    if (WAKE_WORDS.has(toks[i]) || WAKE_FOLDS.has(foldToken(toks[i]))) {
-      return { wake: true, rest: toks.slice(i + 1).join(' ') };
+    if (isWakeTok(toks[i])) {
+      // Consume the whole leading wake run ("suno chotu" → strip both).
+      let j = i + 1;
+      while (j < toks.length && isWakeTok(toks[j])) j += 1;
+      return { wake: true, rest: toks.slice(j).join(' ') };
     }
   }
   return { wake: false, rest: toks.join(' ') };
