@@ -219,15 +219,36 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
     return () => clearInterval(id);
   }, [fetchTakeaway, fetchDelivery, fetchRiders]);
 
-  // Live counter/delivery order updates — refresh the takeaway + delivery trays on
-  // new/updated orders instead of waiting for the 8s poll.
+  // Live order updates — refresh the takeaway + delivery trays AND the dine-in
+  // spot grid on new/updated orders. Without the dine-in refresh, a punch from
+  // ANOTHER device (manager's phone) never appeared on this screen until some
+  // local action refetched — the two-device Kebabji bug. Throttled so an order
+  // burst doesn't stampede the 4 refresh endpoints.
+  const lastGridRefreshRef = useRef(0);
+  const refreshGridThrottled = useCallback(() => {
+    const now = Date.now();
+    if (now - lastGridRefreshRef.current < 2000) return;
+    lastGridRefreshRef.current = now;
+    refresh();
+  }, [refresh]);
   useEffect(() => {
     if (!socket) return;
-    const onOrder = () => { fetchTakeaway(); fetchDelivery(); };
+    const onOrder = () => { fetchTakeaway(); fetchDelivery(); refreshGridThrottled(); };
     socket.on('order:new', onOrder);
     socket.on('order:updated', onOrder);
     return () => { socket.off('order:new', onOrder); socket.off('order:updated', onOrder); };
-  }, [socket, fetchTakeaway, fetchDelivery]);
+  }, [socket, fetchTakeaway, fetchDelivery, refreshGridThrottled]);
+
+  // Polling fallback for the dine-in grid: if the socket silently dies (laptop
+  // tab open for days), the map must not freeze looking "all free". Visible
+  // tabs revalidate every 15s; the cache-first paint inside refresh() makes
+  // this flicker-free.
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshGridThrottled();
+    }, 15000);
+    return () => clearInterval(id);
+  }, [refreshGridThrottled]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30000);
