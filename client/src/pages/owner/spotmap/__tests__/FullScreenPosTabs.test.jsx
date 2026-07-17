@@ -17,6 +17,7 @@ vi.mock('../SpotMapPage.jsx', () => ({ default: () => <div data-testid="spot-map
 vi.mock('../../../kitchen/KitchenDisplay.jsx', () => ({ default: () => <div data-testid="pickup-board" /> }));
 vi.mock('../../expenses/ExpensesPage.jsx', () => ({ default: () => <div data-testid="expenses-page" /> }));
 vi.mock('../../Dashboard.jsx', () => ({ default: () => <div data-testid="dashboard-page" /> }));
+vi.mock('../../OrdersPage.jsx', () => ({ default: () => <div data-testid="orders-page" /> }));
 vi.mock('../../../../components/CashDrawerReminderModal.jsx', () => ({ default: () => null }));
 vi.mock('../../../../hooks/useWakeLock.js', () => ({ useWakeLock: () => {} }));
 
@@ -34,9 +35,18 @@ describe('FullScreenPos bottom tab bar', () => {
     renderPos();
     await waitFor(() => expect(screen.getByTestId('spot-map')).toBeInTheDocument());
     expect(screen.getByRole('navigation', { name: /pos views/i })).toBeInTheDocument();
-    for (const label of ['Expenses', 'Dashboard', 'Fast POS', 'Pickup board']) {
+    for (const label of ['Expenses', 'Dashboard', 'Orders', 'Fast POS', 'Pickup board']) {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
     }
+  });
+
+  it('Orders tab renders the real Orders page', async () => {
+    renderPos();
+    await waitFor(() => expect(screen.getByTestId('spot-map')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Orders' }));
+    await waitFor(() => expect(screen.getByTestId('orders-page')).toBeInTheDocument());
+    expect(screen.queryByTestId('spot-map')).not.toBeInTheDocument();
+    expect(localStorage.getItem('rb_pos_view')).toBe('orders');
   });
 
   it('hides the Pickup board tab when the flag is off (stale board preference falls back to POS)', async () => {

@@ -29,9 +29,10 @@ const Dashboard = lazy(() => import('../Dashboard.jsx'));
 // The Pickup-board tab IS the KDS page (Make Next / Queue Board) — same
 // component as /kitchen, so counter staff see exactly what the kitchen sees.
 const KitchenDisplay = lazy(() => import('../../kitchen/KitchenDisplay.jsx'));
+const OrdersPage = lazy(() => import('../OrdersPage.jsx'));
 
 const VIEW_KEY = 'rb_pos_view';
-const VIEWS = ['expenses', 'dashboard', 'pos', 'board'];
+const VIEWS = ['expenses', 'dashboard', 'orders', 'pos', 'board'];
 
 /* Inline SVG tab icons (no emoji) */
 const WalletIcon = () => (
@@ -53,6 +54,12 @@ const GridIcon = () => (
     <rect x="14" y="3" width="7" height="7" rx="1" />
     <rect x="3" y="14" width="7" height="7" rx="1" />
     <rect x="14" y="14" width="7" height="7" rx="1" />
+  </svg>
+);
+const ReceiptIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+    <path d="M8 7h8" /><path d="M8 11h8" /><path d="M8 15h5" />
   </svg>
 );
 const MonitorIcon = () => (
@@ -146,6 +153,7 @@ export default function FullScreenPos() {
   const tabs = [
     { key: 'expenses', label: 'Expenses', icon: <WalletIcon /> },
     { key: 'dashboard', label: 'Dashboard', icon: <ChartIcon /> },
+    { key: 'orders', label: 'Orders', icon: <ReceiptIcon /> },
     { key: 'pos', label: 'Fast POS', icon: <GridIcon /> },
     ...(pickupBoardEnabled ? [{ key: 'board', label: 'Pickup board', icon: <MonitorIcon /> }] : []),
   ];
@@ -205,6 +213,11 @@ export default function FullScreenPos() {
         {activeView === 'board' && (
           <div className="h-full overflow-y-auto bg-slate-50 px-4 pt-4 pb-28 sm:px-6">
             <Suspense fallback={<PageFallback />}><KitchenDisplay /></Suspense>
+          </div>
+        )}
+        {activeView === 'orders' && (
+          <div className="h-full overflow-y-auto bg-slate-50 px-4 pt-4 pb-28 sm:px-6">
+            <Suspense fallback={<PageFallback />}><OrdersPage /></Suspense>
           </div>
         )}
         {activeView === 'expenses' && (
