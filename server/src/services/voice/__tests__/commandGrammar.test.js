@@ -232,3 +232,19 @@ describe('cancel disambiguation (B.2)', () => {
     }
   });
 });
+
+describe('apply offer (B.2)', () => {
+  const floor = (t) => matchCommand(t, { surface: 'floor' });
+  it('offer keyword → apply_offer with the name phrase (offer/discount noun stripped)', () => {
+    assert.deepEqual(floor('flat 10 offer laga do'), { intent: 'apply_offer', itemPhrase: 'flat 10' });
+    assert.deepEqual(floor('weekend offer lagao'), { intent: 'apply_offer', itemPhrase: 'weekend' });
+    assert.deepEqual(floor('discount laga do'), { intent: 'apply_offer', itemPhrase: '' });
+  });
+  it('bare "apply karo" is an offer apply even without the word offer', () => {
+    assert.deepEqual(floor('flat 10 apply karo'), { intent: 'apply_offer', itemPhrase: 'flat 10' });
+  });
+  it('does NOT hijack a plain punch ("order laga do" stays punch)', () => {
+    assert.equal(floor('order laga do').intent, 'punch');
+    assert.equal(floor('laga do').intent, 'punch');
+  });
+});

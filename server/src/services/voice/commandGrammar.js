@@ -163,6 +163,16 @@ const BARE_REMOVE = new Set([
 ]);
 const LAST_REF = /\b(ye|yeh|is|isko|last|aakhri|aakhiri|akhri|pichla|pichhla|abhi)\b/;
 
+// Offer-apply verbs stripped from the tail to leave the offer NAME phrase. "laga do" /
+// "lagao" alone are PUNCH (see grammar) — apply_offer only fires with an offer/discount
+// keyword OR an unambiguous "apply" verb, so a plain punch is never hijacked.
+const OFFER_APPLY_TAILS = [
+  ['apply', 'kar', 'do'], ['apply', 'karo'], ['apply'],
+  ['laga', 'do'], ['laga', 'dena'], ['lagao'], ['lagana'], ['lga', 'do'],
+];
+const OFFER_NOUNS = new Set(['offer', 'offers', 'discount', 'deal', 'scheme']);
+const OFFER_STOPWORDS = new Set(['offer', 'offers', 'discount', 'deal', 'scheme', 'wala', 'wale', 'wali', 'ka', 'ke', 'ki', 'ye', 'yeh', 'is']);
+
 function normalize(transcript) {
   return String(transcript || '')
     .toLowerCase()
@@ -311,6 +321,16 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
     const hasFullCue = ftoks.some((t) => FULL_ORDER_WORDS.has(t));
     const cartClear = indexOfSeq(ftoks, ['cart', 'clear']) >= 0 || indexOfSeq(ftoks, ['cart', 'khaali']) >= 0;
     if ((hasFullCue && hasCancelVerb) || cartClear) return { intent: 'cancel_order' };
+    // Apply an offer by name. Requires an offer/discount noun, or an unambiguous "apply"
+    // tail — otherwise "laga do" is a punch, not an offer.
+    const endsApply = endsWithSeq(ftoks, ['apply', 'kar', 'do']) || endsWithSeq(ftoks, ['apply', 'karo']) || ftoks[ftoks.length - 1] === 'apply';
+    const hasOfferNoun = ftoks.some((t) => OFFER_NOUNS.has(t));
+    if (hasOfferNoun || endsApply) {
+      let toks2 = ftoks.slice();
+      for (const v of OFFER_APPLY_TAILS) { if (endsWithSeq(toks2, v)) { toks2 = toks2.slice(0, -v.length); break; } }
+      const phrase = toks2.filter((t) => !OFFER_STOPWORDS.has(t)).join(' ').trim();
+      return { intent: 'apply_offer', itemPhrase: phrase };
+    }
   }
   const negated = toks.some((t) => NEGATIONS.has(t));
 

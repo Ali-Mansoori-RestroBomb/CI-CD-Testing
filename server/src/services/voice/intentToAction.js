@@ -40,6 +40,8 @@ export function intentToAction(intent, ctx = {}) {
       return { action: 'clarify', reason: 'unresolved_item', phrase: itemPhrase || '' };
     case 'cancel_order':
       return { action: 'cancel_order' };
+    case 'apply_offer':
+      return { action: 'apply_offer', phrase: ctx.itemPhrase || '' };
     case 'open_table':
       return { action: 'open_table', table: ctx.table };
     case 'open_counter':

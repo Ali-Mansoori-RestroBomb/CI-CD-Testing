@@ -65,3 +65,8 @@ test('remove_item with target:last → remove_line target last (no itemId needed
 test('remove_item with a resolved item is unchanged (regression)', () => {
   assert.deepEqual(intentToAction('remove_item', { qty: 1, resolved: { itemId: 'a1', name: 'Chai' } }), { action: 'remove_line', itemId: 'a1', qty: 1 });
 });
+
+test('apply_offer → apply_offer action carrying the spoken phrase', () => {
+  assert.deepEqual(intentToAction('apply_offer', { itemPhrase: 'flat 10' }), { action: 'apply_offer', phrase: 'flat 10' });
+  assert.deepEqual(intentToAction('apply_offer', {}), { action: 'apply_offer', phrase: '' });
+});
