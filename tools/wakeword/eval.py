@@ -14,7 +14,7 @@ import numpy as np
 import torch
 import yaml
 from torch.utils.data import DataLoader
-from dataset import WakeDataset, load_manifest, split_rows
+from dataset import WakeDataset, load_manifest, split_by_source
 from model import WakeCNN
 from train import pick_device
 
@@ -38,7 +38,8 @@ def main():
     run = Path(args.run)
 
     rows = load_manifest("data/manifest.csv")
-    _, val_rows = split_rows(rows, cfg["split"]["val_frac"], cfg["split"]["seed"])
+    holdout = cfg.get("real", {}).get("holdout_sources", [])
+    _, val_rows = split_by_source(rows, cfg["split"]["val_frac"], cfg["split"]["seed"], holdout)
     va = WakeDataset(val_rows, cfg)
     vl = DataLoader(va, batch_size=64, shuffle=False, num_workers=0)
 

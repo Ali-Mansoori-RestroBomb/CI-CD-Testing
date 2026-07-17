@@ -12,15 +12,20 @@ def load_manifest(path):
     rows = []
     with open(path) as f:
         for r in csv.DictReader(f):
-            rows.append((r["path"], int(r["label"])))
+            rows.append((r["path"], int(r["label"]), r.get("source", "synthetic")))
     return rows
 
 
-def split_rows(rows, val_frac, seed):
+def split_by_source(rows, val_frac, seed, holdout_sources):
+    """Hold out entire sources into val (so generalization to unseen real conditions is measured,
+    not memorized), then split the remaining rows randomly by val_frac."""
+    holdout = set(holdout_sources or [])
+    forced_val = [r for r in rows if r[2] in holdout]
+    rest = [r for r in rows if r[2] not in holdout]
     rnd = random.Random(seed)
-    rnd.shuffle(rows)
-    n_val = int(len(rows) * val_frac)
-    return rows[n_val:], rows[:n_val]
+    rnd.shuffle(rest)
+    n_val = int(len(rest) * val_frac)
+    return rest[n_val:], forced_val + rest[:n_val]
 
 
 class WakeDataset(Dataset):
@@ -33,7 +38,7 @@ class WakeDataset(Dataset):
         return len(self.rows)
 
     def __getitem__(self, i):
-        path, label = self.rows[i]
+        path, label, _source = self.rows[i]
         wav, _ = sf.read(path, dtype="float32")
         if wav.ndim > 1:
             wav = wav.mean(axis=1)

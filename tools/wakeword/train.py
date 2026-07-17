@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 import yaml
 from torch.utils.data import DataLoader
-from dataset import WakeDataset, load_manifest, split_rows
+from dataset import WakeDataset, load_manifest, split_by_source
 from model import WakeCNN
 
 
@@ -38,7 +38,8 @@ def main():
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
 
     rows = load_manifest("data/manifest.csv")
-    train_rows, val_rows = split_rows(rows, cfg["split"]["val_frac"], cfg["split"]["seed"])
+    holdout = cfg.get("real", {}).get("holdout_sources", [])
+    train_rows, val_rows = split_by_source(rows, cfg["split"]["val_frac"], cfg["split"]["seed"], holdout)
     tr = WakeDataset(train_rows, cfg)
     va = WakeDataset(val_rows, cfg)
     bs = 16 if args.smoke else cfg["train"]["batch_size"]
