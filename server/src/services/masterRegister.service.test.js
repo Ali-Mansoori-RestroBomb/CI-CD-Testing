@@ -8,19 +8,28 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 const at = (day, h = 6) => new Date(`2026-07-${String(day).padStart(2, '0')}T${String(h).padStart(2, '0')}:00:00.000Z`);
 
 describe('masterRegister.service — core ledger', () => {
-  let mongod, Restaurant, ShiftReport, Order, svc, rid, restaurant;
+  let mongod, Restaurant, ShiftReport, Order, Expense, ExpenseCategory, TableSession, PurchaseOrder, Supplier, svc, rid, restaurant;
   before(async () => {
     mongod = await MongoMemoryServer.create();
     await mongoose.connect(mongod.getUri());
     Restaurant = (await import('../models/Restaurant.js')).default;
     ShiftReport = (await import('../models/ShiftReport.js')).default;
     Order = (await import('../models/Order.js')).default;
+    Expense = (await import('../models/Expense.js')).default;
+    ExpenseCategory = (await import('../models/ExpenseCategory.js')).default;
+    TableSession = (await import('../models/TableSession.js')).default;
+    PurchaseOrder = (await import('../models/PurchaseOrder.js')).default;
+    Supplier = (await import('../models/Supplier.js')).default;
     svc = await import('./masterRegister.service.js');
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
   beforeEach(async () => {
-    await Promise.all([Restaurant.deleteMany({}), ShiftReport.deleteMany({}), Order.deleteMany({})]);
+    await Promise.all([
+      Restaurant.deleteMany({}), ShiftReport.deleteMany({}), Order.deleteMany({}),
+      Expense.deleteMany({}), ExpenseCategory.deleteMany({}), TableSession.deleteMany({}),
+      PurchaseOrder.deleteMany({}), Supplier.deleteMany({}),
+    ]);
     const r = await Restaurant.create({ name: 'Cafe', owner: { name: 'O', email: 'o@x.c', phone: '1', passwordHash: 'h' }, segment: 'cafe' });
     rid = r._id;
     restaurant = r.toObject();
@@ -103,5 +112,74 @@ describe('masterRegister.service — core ledger', () => {
     assert.equal(rows[1].closedByName, 'B');
     assert.equal(rows[0].sales, 100);
     assert.equal(rows[1].sales, null);           // no double counting
+  });
+
+  test('money out, give-aways, statement and leak panels', async () => {
+    const catUtil = await ExpenseCategory.create({ restaurantId: rid, name: 'Utilities', kind: 'expense' });
+    const catBank = await ExpenseCategory.create({ restaurantId: rid, name: 'Bank Deposit', kind: 'withdrawal' });
+    const catOwner = await ExpenseCategory.create({ restaurantId: rid, name: 'Owner Withdrawal / Drawings', kind: 'withdrawal' });
+
+    await ShiftReport.create({ restaurantId: rid, shiftDate: at(6), openedAt: at(6, 3), closedAt: at(6, 16), closedByName: 'Ramesh', openingFloat: 1000, status: 'closed', paymentSummary: { cash: { expected: 5000, actual: 5000, variance: 0 } } });
+
+    // Money out on day 6: cash expense 400, UPI (digital) expense 250,
+    // personal use 300 (owner drawing), deposit-in 500, bank-out 2000.
+    await Expense.create([
+      { restaurantId: rid, type: 'expense', amount: 400, paymentMode: 'cash', category: catUtil._id, occurredAt: at(6, 7), approval: { status: 'approved' } },
+      { restaurantId: rid, type: 'expense', amount: 250, paymentMode: 'upi', category: catUtil._id, occurredAt: at(6, 8), approval: { status: 'approved' } },
+      { restaurantId: rid, type: 'withdrawal', amount: 300, paymentMode: 'cash', category: catOwner._id, occurredAt: at(6, 9), approval: { status: 'approved' } },
+      { restaurantId: rid, type: 'deposit', amount: 500, paymentMode: 'cash', category: null, occurredAt: at(6, 10), approval: { status: 'approved' } },
+      { restaurantId: rid, type: 'withdrawal', amount: 2000, paymentMode: 'cash', category: catBank._id, occurredAt: at(6, 17), approval: { status: 'approved' } },
+      // voided + pending must be excluded
+      { restaurantId: rid, type: 'expense', amount: 9999, paymentMode: 'cash', category: catUtil._id, occurredAt: at(6, 7), approval: { status: 'approved' }, voided: { isVoided: true } },
+      { restaurantId: rid, type: 'expense', amount: 8888, paymentMode: 'cash', category: catUtil._id, occurredAt: at(6, 7), approval: { status: 'pending' } },
+    ]);
+
+    // Discounted cash bill settled by Suresh on day 6.
+    // TableSession requires tableId, and its payment subdoc requires method+amount.
+    await TableSession.create({ restaurantId: rid, tableId: new mongoose.Types.ObjectId(), status: 'closed', closedBy: 'Suresh', discountAmount: 120, payment: { status: 'paid', method: 'cash', amount: 1000, paidAt: at(6, 12) } });
+
+    // Internal punch + cancelled order on day 6
+    await Order.create({ restaurantId: rid, orderNumber: 'ORD-0100', orderType: 'counter', status: 'served', paymentMethod: null, subtotal: 0, total: 0, internal: { isInternal: true, reason: 'staff_meal', staffName: 'Amit', menuValue: 150, costValue: 60 }, createdAt: at(6, 13), items: [{ name: 'Tea', quantity: 1, price: 0 }] });
+    await Order.create({ restaurantId: rid, orderNumber: 'ORD-0101', orderType: 'counter', status: 'cancelled', paymentMethod: null, subtotal: 500, total: 500, createdAt: at(6, 14), items: [{ name: 'Tea', quantity: 1, price: 500 }] });
+
+    // Credit PO received in the month
+    const sup = await Supplier.create({ restaurantId: rid, name: 'VeggieCo' });
+    await PurchaseOrder.create({ restaurantId: rid, supplierId: sup._id, paymentStatus: 'unpaid', receivedAt: at(6, 11), totalAmount: 3200 });
+
+    const out = await svc.buildMasterRegister(rid, restaurant, '2026-07');
+    const d6 = out.days.find((d) => d.date === '2026-07-06');
+    assert.equal(d6.expCash, 400);
+    assert.equal(d6.expDigital, 250);
+    assert.equal(d6.personalUse, 300);
+    assert.equal(d6.depositsIn, 500);
+    assert.equal(d6.bankOut, 2000);
+    assert.equal(d6.discounts, 120);
+    assert.equal(d6.internalMenu, 150);
+    assert.equal(d6.internalCount, 1);
+    assert.equal(d6.cancelledAmount, 500);
+    assert.equal(d6.cancelledCount, 1);
+
+    // Statement totals
+    assert.equal(out.statement.out.expCash, 400);
+    assert.equal(out.statement.out.expDigital, 250);
+    assert.equal(out.statement.out.personalUse, 300);
+    assert.equal(out.statement.out.bankOut, 2000);
+    assert.equal(out.statement.in.depositsIn, 500);
+    assert.equal(out.statement.giveaways.discounts, 120);
+    assert.equal(out.statement.giveaways.internalMenu, 150);
+    assert.equal(out.statement.giveaways.cancelledAmount, 500);
+    assert.equal(out.statement.cashAudit.expected, 5000);
+    assert.equal(out.statement.cashAudit.counted, 5000);
+    assert.equal(out.statement.cashAudit.variance, 0);
+    assert.equal(out.statement.cashAudit.daysNotCounted, 0);
+    assert.equal(out.statement.cashAudit.daysNeverOpened, 0);
+
+    // Leak panels
+    assert.deepEqual(out.leaks.discountsByStaff, [{ name: 'Suresh', amount: 120, bills: 1 }]);
+    assert.equal(out.leaks.internalByStaff[0].staffName, 'Amit');
+    assert.equal(out.leaks.internalByStaff[0].menu, 150);
+    assert.equal(out.leaks.internalByReason[0].reason, 'staff_meal');
+    assert.equal(out.leaks.creditPOs.total, 3200);
+    assert.equal(out.leaks.creditPOs.items[0].supplierName, 'VeggieCo');
   });
 });
