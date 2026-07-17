@@ -6,3 +6,4 @@ runs/
 *.wav
 *.pt
 __pycache__/
+voices/

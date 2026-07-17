@@ -17,8 +17,8 @@ features:
 # length/noise variation + augmentation). Point these at your local .onnx voices.
 positives:
   tts_voices:
-    - ../../.worktrees/KDS-Reemerged/server/voices/hi_IN-pratham-medium.onnx
-    - ../../.worktrees/KDS-Reemerged/server/voices/en_US-lessac-medium.onnx
+    - voices/hi_IN-pratham-medium.onnx
+    - voices/en_US-lessac-medium.onnx
   per_voice: 120          # base clips per voice BEFORE augmentation
   augment_per_clip: 6     # augmented variants per base clip
   length_scales: [0.85, 1.0, 1.15]   # Piper prosody spread (speed of speech)

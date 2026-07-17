@@ -42,6 +42,24 @@ def piper_say(voice, text, length_scale, noise_scale, out_path):
     return True
 
 
+def trim_and_norm(wav, sr, top_db=30, target_peak=0.9):
+    """Trim leading/trailing near-silence and peak-normalize, so the phrase is present and
+    audible in the 1 s window (Piper adds sentence silence; without this some positives end up
+    near-silent after trimming)."""
+    x = np.asarray(wav, dtype=np.float32)
+    if x.size == 0:
+        return x
+    # frame energy in dB relative to peak; keep the voiced span
+    win = max(1, int(0.02 * sr))
+    env = np.sqrt(np.convolve(x ** 2, np.ones(win) / win, mode="same") + 1e-12)
+    thresh = env.max() * (10 ** (-top_db / 20))
+    voiced = np.where(env > thresh)[0]
+    if voiced.size:
+        x = x[voiced[0]: voiced[-1] + 1]
+    peak = float(np.abs(x).max()) + 1e-9
+    return (x * (target_peak / peak)).astype(np.float32)
+
+
 def rand_ir(decay=0.3):
     """A short exponential-decay impulse response for cheap reverb."""
     n = int(SR * random.uniform(0.05, decay))
@@ -142,8 +160,14 @@ def main():
                 if not piper_say(voice, phrase, random.choice(ls_opts), random.choice(ns_opts), tmp):
                     continue
                 base, _ = sf.read(tmp)
+                base = trim_and_norm(base, SR)   # phrase present + audible before augmentation
                 for a in range(aug_each):
                     aug = augment(base, cfg, noise_pool)
+                    # keep positives audible (gain augmentation must not bury the phrase)
+                    if label == 1:
+                        pk = float(np.abs(aug).max())
+                        if pk < 0.2:
+                            aug = (aug * (0.5 / (pk + 1e-9))).astype(np.float32)
                     sub = "positives" if label == 1 else "negatives"
                     out = data / sub / f"{tag}_{vi}_{k}_{a}.wav"
                     write_clip(out, aug, win)
