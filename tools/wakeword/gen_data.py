@@ -19,6 +19,30 @@ from scipy.signal import resample_poly, fftconvolve
 
 SR = 16000
 
+# Non-phrase sentences for SPEECH negatives — connected real speech is the hardest negative.
+# Mix of Hindi (restaurant/counter chatter) + English so both voices contribute. None contain
+# "suno chotu".
+SPEECH_NEG_SENTENCES = [
+    "do chai aur ek samosa dena", "table number chaar pe order lagao", "bill kitna hua bhaiya",
+    "paneer sizzler ready hai kya", "customer ka naam likh lo", "kitchen mein bhej do jaldi",
+    "aaj kitne order aaye", "cappuccino aur ek americano", "thoda kam teekha banana",
+    "paisa le lo counter pe", "yeh order cancel kar do", "photo bhej do menu ka",
+    "chai thodi zyada meethi", "plate saaf kar do jaldi", "grahak ko bulao andar",
+    "kitna time lagega abhi", "do plate biryani pack karo", "extra cheese daal dena",
+    "how many orders are pending", "please clean table five", "the bill comes to four hundred",
+    "one coffee and two teas", "make it a little less spicy", "send this to the kitchen now",
+    "the customer is waiting outside", "add extra sauce on the side", "cancel the last item please",
+    "we are out of paneer today", "ready in about ten minutes", "pack it as a takeaway",
+]
+
+
+def norm_sr(wav, sr):
+    if wav.ndim > 1:
+        wav = wav.mean(axis=1)
+    if sr != SR:
+        wav = resample_poly(wav, SR, sr)
+    return wav.astype(np.float32)
+
 
 def piper_say(voice, text, length_scale, noise_scale, out_path):
     """Synthesize one clip with Piper → 16 kHz mono wav at out_path. Returns True on success."""
@@ -184,6 +208,27 @@ def main():
     for ph in hn["phrases"]:
         nhard += synth_set(ph, 0, "hardneg_" + ph.replace(" ", "_"), max(1, hn_pv // len(voices) + 1), hn_aug)
     print(f"[gen] hard negatives: {nhard}")
+
+    # Speech negatives: Piper non-phrase sentences → chopped into windows (hard negatives).
+    nspeech = 0
+    sn = cfg.get("speech_negatives", {})
+    sn_pv = 3 if args.smoke else sn.get("per_voice", 0)
+    if sn_pv:
+        sents = SPEECH_NEG_SENTENCES if not args.smoke else SPEECH_NEG_SENTENCES[:3]
+        for vi, voice in enumerate(voices):
+            for si in range(sn_pv):
+                sent = sents[(si + vi) % len(sents)]
+                tmp = data / "_tmp" / f"speechneg_{vi}_{si}.wav"
+                if not piper_say(voice, sent, random.choice(ls_opts), random.choice(ns_opts), tmp):
+                    continue
+                wav_data, wav_sr = sf.read(tmp)
+                w = norm_sr(wav_data, wav_sr)
+                for s in range(0, max(1, len(w) - win), win):
+                    aug = augment(w[s:s + win], cfg, noise_pool)
+                    out = data / "negatives" / f"speechneg_{vi}_{si}_{s}.wav"
+                    write_clip(out, aug, win)
+                    rows.append((str(out), 0)); nspeech += 1
+        print(f"[gen] speech negatives: {nspeech}")
 
     # General negatives: chop raw noise/speech + synthetic noise → windows.
     ngen = 0

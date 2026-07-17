@@ -31,6 +31,12 @@ hard_negatives:
   per_voice: 40
   augment_per_clip: 4
 
+# Speech negatives: Piper-synthesized NON-phrase sentences (the hardest, most realistic
+# negatives — real connected speech, not just noise). Uses the same voices, no download needed.
+speech_negatives:
+  per_voice: 60          # sentences per voice; each is chopped into windows
+  augment_per_window: 1
+
 # General negatives: any speech/noise wavs you drop into data/negatives_raw/ (Common Voice
 # clips, ambient restaurant recordings, music). Chopped into window_ms windows. Keep it modest
 # on 8 GB — a couple hours is plenty for a first gate. Empty dir → only synthetic negatives.
