@@ -152,6 +152,42 @@ def write_clip(path, wav, win):
     sf.write(path, wav, SR)
 
 
+def ingest_real(cfg, rows, win, noise_pool):
+    """Ingest real recorded clips from data/real/{positives,hardneg,ambient}. Positives + hard
+    negatives get light augmentation; ambient windows are already 1 s and pass through. Every
+    row is tagged with a source so eval can hold out entire real sources."""
+    r = cfg.get("real")
+    if not r:
+        return 0
+    data = Path("data")
+    aug_each = r.get("augment_per_clip", 4)
+    added = 0
+    specs = [
+        (Path(r["positives_dir"]), 1, "real_pos", "positives", aug_each),
+        (Path(r["hardneg_dir"]),   0, "real_hardneg", "negatives", aug_each),
+        (Path(r["ambient_dir"]),   0, "real_amb", "negatives", 1),   # already windowed; no aug growth
+    ]
+    for src_dir, label, source, sub, aug in specs:
+        if not src_dir.exists():
+            continue
+        (data / sub).mkdir(parents=True, exist_ok=True)
+        for wav_path in sorted(src_dir.glob("*.wav")):
+            w, sr = sf.read(wav_path)
+            w = norm_sr(w, sr)
+            base = trim_and_norm(w, SR) if label == 1 else w
+            for a in range(aug):
+                clip = augment(base, cfg, noise_pool) if (aug > 1 or label == 1) else base
+                if label == 1:
+                    pk = float(np.abs(clip).max())
+                    if pk < 0.2:
+                        clip = (clip * (0.5 / (pk + 1e-9))).astype(np.float32)
+                out = data / sub / f"{source}_{wav_path.stem}_{a}.wav"
+                write_clip(out, clip, win)
+                rows.append((str(out), label, source))
+                added += 1
+    return added
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="config.yaml")
@@ -176,7 +212,7 @@ def main():
     aug_pos = 1 if args.smoke else cfg["positives"]["augment_per_clip"]
     ls_opts = cfg["positives"]["length_scales"]; ns_opts = cfg["positives"]["noise_scales"]
 
-    def synth_set(phrase, label, tag, base_per_voice, aug_each):
+    def synth_set(phrase, label, tag, base_per_voice, aug_each, source):
         n = 0
         for vi, voice in enumerate(voices):
             for k in range(base_per_voice):
@@ -195,10 +231,10 @@ def main():
                     sub = "positives" if label == 1 else "negatives"
                     out = data / sub / f"{tag}_{vi}_{k}_{a}.wav"
                     write_clip(out, aug, win)
-                    rows.append((str(out), label)); n += 1
+                    rows.append((str(out), label, source)); n += 1
         return n
 
-    npos = synth_set(cfg["phrase"], 1, "pos", per_voice, aug_pos)
+    npos = synth_set(cfg["phrase"], 1, "pos", per_voice, aug_pos, "synthetic_pos")
     print(f"[gen] positives: {npos}")
 
     hn = cfg["hard_negatives"]
@@ -206,7 +242,7 @@ def main():
     hn_aug = 1 if args.smoke else hn["augment_per_clip"]
     nhard = 0
     for ph in hn["phrases"]:
-        nhard += synth_set(ph, 0, "hardneg_" + ph.replace(" ", "_"), max(1, hn_pv // len(voices) + 1), hn_aug)
+        nhard += synth_set(ph, 0, "hardneg_" + ph.replace(" ", "_"), max(1, hn_pv // len(voices) + 1), hn_aug, "synthetic_hardneg")
     print(f"[gen] hard negatives: {nhard}")
 
     # Speech negatives: Piper non-phrase sentences → chopped into windows (hard negatives).
@@ -227,7 +263,7 @@ def main():
                     aug = augment(w[s:s + win], cfg, noise_pool)
                     out = data / "negatives" / f"speechneg_{vi}_{si}_{s}.wav"
                     write_clip(out, aug, win)
-                    rows.append((str(out), 0)); nspeech += 1
+                    rows.append((str(out), 0, "synthetic")); nspeech += 1
         print(f"[gen] speech negatives: {nspeech}")
 
     # General negatives: chop raw noise/speech + synthetic noise → windows.
@@ -240,7 +276,7 @@ def main():
                 break
             out = data / "negatives" / f"neg_raw_{i}_{s}.wav"
             write_clip(out, w[s:s + win], win)
-            rows.append((str(out), 0)); ngen += 1
+            rows.append((str(out), 0, "synthetic")); ngen += 1
     syn = 20 if args.smoke else cfg["negatives"]["synthetic_noise_clips"]
     for i in range(syn):
         kind = random.random()
@@ -251,13 +287,16 @@ def main():
             w = fftconvolve(w, rand_ir(0.5))[:win].astype(np.float32)                  # room tone
         out = data / "negatives" / f"neg_syn_{i}.wav"
         write_clip(out, w, win)
-        rows.append((str(out), 0)); ngen += 1
+        rows.append((str(out), 0, "synthetic")); ngen += 1
     print(f"[gen] general negatives: {ngen}")
+
+    nreal = ingest_real(cfg, rows, win, noise_pool)
+    print(f"[gen] real clips ingested: {nreal}")
 
     random.shuffle(rows)
     with open(data / "manifest.csv", "w", newline="") as f:
-        wr = csv.writer(f); wr.writerow(["path", "label"]); wr.writerows(rows)
-    pos = sum(1 for _, l in rows if l == 1)
+        wr = csv.writer(f); wr.writerow(["path", "label", "source"]); wr.writerows(rows)
+    pos = sum(1 for _, l, _ in rows if l == 1)
     print(f"[gen] manifest.csv: {len(rows)} rows ({pos} pos / {len(rows) - pos} neg)")
 
 

@@ -66,3 +66,12 @@ train:
 gate:
   max_false_accepts_per_hour: 2.0
   max_false_reject_rate: 0.10
+
+# Real recordings captured via the recorder (record-server.mjs). These are the clips that make
+# the model generalize — real voices, Bluetooth path, real TV. Held out per-source in eval.
+real:
+  positives_dir: data/real/positives   # label 1
+  hardneg_dir:   data/real/hardneg      # label 0
+  ambient_dir:   data/real/ambient      # label 0 (already 1 s windows)
+  augment_per_clip: 4                   # augmented variants per real positive/hardneg
+  holdout_sources: ["real_amb"]         # entire sources kept in VAL for honest metrics
