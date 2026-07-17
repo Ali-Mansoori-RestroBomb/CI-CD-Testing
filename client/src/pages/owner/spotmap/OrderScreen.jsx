@@ -39,7 +39,7 @@ import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
 import { fetchCartUpsell } from '../../../api/brain.js';
 import { speakText } from '../../../services/slingSpeaker.js';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
-import { isAffirmative, isNegative, variantFromSpeech, normSpeech, isVariantQuestion } from '../voice/posVoiceLogic.js';
+import { isAffirmative, isNegative, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
 import { playEarcon } from '../voice/earcon.js';
 import { useSlingCoachStore } from '../../../store/slingCoachStore.js';
 import { flattenBillOrders } from './useSpotMapData.js';
@@ -651,6 +651,8 @@ export default function OrderScreen({
   /* ── Sling voice (floor ears) — the same hat as the bubble ─────────── */
   const posVoiceEnabled = hasPlanFeature(restaurant, 'posVoice');
   const awaitingPunchRef = useRef(false);
+  const awaitingSettleRef = useRef(null);   // null | { step, method?, tries }
+  const awaitingCancelRef = useRef(false);  // armed full-order cancel confirm
   const voiceItemPhraseRef = useRef('');
   const pendingVariantRef = useRef(null); // { item, qty, armedAt } — voice asked "kaunsa variant?"
   const pendingAddonRef = useRef(null);   // { lineId, item, armedAt } — voice asked "add-on?"
@@ -672,6 +674,27 @@ export default function OrderScreen({
     if (awaitingPunchRef.current) {
       if (isAffirmative(transcript)) { awaitingPunchRef.current = false; h.punch?.(); return; }
       if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
+      return;
+    }
+    // Armed settle: the next utterances drive method → confirm → payAndPunch.
+    if (awaitingSettleRef.current) {
+      const r = settleTurn(awaitingSettleRef.current, transcript, { total: h.total });
+      awaitingSettleRef.current = r.state;
+      if (r.settle) h.payAndPunch?.(r.settle, null, {});
+      if (r.openSheet) h.openSettle?.();
+      speak(r.say);
+      return;
+    }
+    // Armed full-order cancel confirm.
+    if (awaitingCancelRef.current) {
+      if (isAffirmative(transcript)) {
+        awaitingCancelRef.current = false;
+        h.setCart?.([]); h.setCharges?.([]); h.setSelectedOfferId?.(null);
+        playEarcon(660);
+        speak('Order cancel kar diya');
+        return;
+      }
+      if (isNegative(transcript)) { awaitingCancelRef.current = false; speak('Theek hai'); return; }
       return;
     }
     // Voice-opened picker: the next utterance answers "kaunsa variant?".
@@ -842,9 +865,11 @@ export default function OrderScreen({
         break;
       }
       case 'remove_line': {
-        const line = h.cart?.find((c) => String(c.menuItemId) === String(action.itemId));
-        if (!line) { speak(`${action.resolvedName || 'Ye item'} cart mein nahi hai`); break; }
-        h.removeLine?.(action.itemId);
+        const line = action.target === 'last'
+          ? h.cart?.[h.cart.length - 1]
+          : h.cart?.find((c) => String(c.menuItemId) === String(action.itemId));
+        if (!line) { speak(action.target === 'last' ? 'Cart khaali hai' : `${action.resolvedName || 'Ye item'} cart mein nahi hai`); break; }
+        h.removeLine?.(line.menuItemId);
         playEarcon(660);
         speak(`${line.name} hata diya`);
         break;
@@ -896,6 +921,44 @@ export default function OrderScreen({
         awaitingPunchRef.current = true;
         const n = h.cart.reduce((sum, c) => sum + c.quantity, 0);
         speak(`${n} item hain. Punch kar doon? Haan ya na boliye`);
+        break;
+      }
+      case 'print':
+      case 'confirm_settle': {
+        if (!h.isCounter) { speak('Table pe screen se settle karo'); break; }
+        if (!h.cart?.length) { speak('Cart khaali hai'); break; }
+        const r = settleTurn(null, transcript, { total: h.total, methodFromAction: action.method });
+        awaitingSettleRef.current = r.state;
+        speak(r.say);
+        break;
+      }
+      case 'cancel_order': {
+        if (!h.cart?.length) { speak('Cart pehle se khaali hai'); break; }
+        awaitingCancelRef.current = true;
+        speak('Poora order cancel kar doon? Haan ya na');
+        break;
+      }
+      case 'apply_offer': {
+        const res = resolveOfferFromSpeech(h.offers, action.phrase);
+        if (res.offer) {
+          h.setSelectedOfferId?.(res.offer._id);
+          playEarcon();
+          speak(`${res.offer.name || res.offer.label || 'Offer'} laga diya`);
+        } else if (res.ambiguous) {
+          speak(`${res.candidates.map((o) => o.name || o.label).slice(0, 3).join(' ya ')} — kaunsa?`);
+        } else {
+          const names = (res.offers || []).map((o) => o.name || o.label).filter(Boolean).slice(0, 4);
+          speak(names.length ? `Offers: ${names.join(', ')}` : 'Koi offer nahi hai');
+        }
+        break;
+      }
+      case 'add_note': {
+        if (!h.cart?.length) { speak('Cart khaali hai'); break; }
+        const line = (action.itemPhrase && resolveCartLineByPhrase(h.cart, action.itemPhrase)) || h.cart[h.cart.length - 1];
+        if (!line) { speak('Woh item cart mein nahi hai'); break; }
+        h.setLineNote?.(line, action.note || '');
+        playEarcon();
+        speak(`${line.name} pe note: ${action.note || ''}`);
         break;
       }
       case 'wake_only':
@@ -1278,7 +1341,8 @@ export default function OrderScreen({
   // every render; by writing them here (after definition) the effect registered
   // once with [] deps will pick them up without a stale-closure bug.
   // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
-  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker, removeLine, addPickedLine, setPickerItem, addModifierToLine, hold, setIsTakeaway, setIsDelivery, setShowDeliveryModal, setCustomerName, setCustomerPhone };
+  handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker, removeLine, addPickedLine, setPickerItem, addModifierToLine, hold, setIsTakeaway, setIsDelivery, setShowDeliveryModal, setCustomerName, setCustomerPhone,
+    isCounter: !target.tableId, payAndPunch, openSettle: () => setShowSettleSheet(true), setSelectedOfferId, offers, setLineNote, setCart, setCharges };
 
   /* ── render ────────────────────────────────────────────── */
   const showToggle = fastOrderMode === 'both' || deliveryAvailable;
