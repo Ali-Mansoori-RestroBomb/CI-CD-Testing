@@ -84,6 +84,42 @@ test('stop() destroys the mic and flips voiceOn off (real OFF, not mute)', async
   assert.equal(destroyed, 1);
 });
 
+test('wake-gated: asleep utterance is NOT posted; after onWake it IS', async () => {
+  let posts = 0;
+  let onWake;
+  let speechEnd;
+  const createVad = async ({ onSpeechEnd }) => { speechEnd = onSpeechEnd; return { start() {}, pause() {}, destroy() {} }; };
+  const createWakeEngine = async (opts) => { onWake = opts.onWake; return { start() {}, stop() {}, ready: true }; };
+  const postUtterance = async () => { posts += 1; return { transcript: 'table 4', kind: 'command', action: { action: 'none' } }; };
+  renderHook(() => useSlingPosVoice({
+    restaurantId: 'r1', enabled: true, onAction: () => {},
+    createVad, createWakeEngine, postUtterance, autoStart: true, requireWake: true,
+  }));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  // asleep + wake engine ready → dropped, never posted (the cost/privacy win)
+  await act(async () => { await speechEnd(new Float32Array(1600)); });
+  assert.equal(posts, 0);
+  // local wake fires → awake → next utterance posts
+  await act(async () => { onWake(); });
+  await act(async () => { await speechEnd(new Float32Array(1600)); });
+  assert.equal(posts, 1);
+});
+
+test('fallback: wake engine not ready → posts regardless (today\'s behavior)', async () => {
+  let posts = 0;
+  let speechEnd;
+  const createVad = async ({ onSpeechEnd }) => { speechEnd = onSpeechEnd; return { start() {}, pause() {}, destroy() {} }; };
+  const createWakeEngine = async () => ({ start() {}, stop() {}, ready: false });
+  const postUtterance = async () => { posts += 1; return { transcript: 'x', kind: 'command', action: { action: 'none' } }; };
+  renderHook(() => useSlingPosVoice({
+    restaurantId: 'r1', enabled: true, onAction: () => {},
+    createVad, createWakeEngine, postUtterance, autoStart: true, requireWake: true,
+  }));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  await act(async () => { await speechEnd(new Float32Array(1600)); });
+  assert.equal(posts, 1);
+});
+
 test('already-awake window accepts answers without re-waking (armed flows)', async () => {
   wakeAttention(); // e.g. Sling just asked "kaunsa variant?"
   const { actions, utter } = setup({

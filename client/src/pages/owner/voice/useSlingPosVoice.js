@@ -15,6 +15,7 @@ import axios from '../../../api/axiosInstance.js';
 import { pcmToWav } from '../../kitchen/voice/pcmToWav.js';
 import { isSpeaking, isAwake, wakeAttention, refreshAttention } from '../../../services/slingSpeaker.js';
 import { detectWake } from './posVoiceLogic.js';
+import { shouldSend } from './wakeGate.js';
 import { playEarcon } from './earcon.js';
 
 async function defaultCreateVad({ onSpeechEnd, onSpeechStart }) {
@@ -43,10 +44,17 @@ async function defaultPostUtterance(restaurantId, wavBlob) {
   return data;
 }
 
+// Default = "no engine": ready:false → the hook keeps today's send-everything + server
+// detectWake behavior. Consumers that provision a model inject the real factory (wakeWord.js).
+async function defaultCreateWakeEngine() {
+  return { start: () => {}, stop: () => {}, ready: false };
+}
+
 export default function useSlingPosVoice({
   restaurantId, enabled, onAction,
   createVad = defaultCreateVad,
   postUtterance = defaultPostUtterance,
+  createWakeEngine = defaultCreateWakeEngine,
   autoStart = false,
   requireWake = true,
 }) {
@@ -55,6 +63,8 @@ export default function useSlingPosVoice({
   const [awake, setAwake] = useState(false);
   const [lastHeard, setLastHeard] = useState('');
   const vadRef = useRef(null);
+  const wakeRef = useRef(null);
+  const wakeReadyRef = useRef(false); // is the on-device wake engine live? (else fallback)
   const mutedRef = useRef(false);
   const ttsAtStartRef = useRef(false); // was Sling talking when this utterance began?
   useEffect(() => { mutedRef.current = muted; }, [muted]);
@@ -70,10 +80,12 @@ export default function useSlingPosVoice({
 
   const onSpeechEnd = useCallback(async (float32) => {
     if (mutedRef.current) return;
-    // Half-duplex echo guard — drop utterances that overlap our own voice.
-    if (ttsAtStartRef.current || isSpeaking()) {
-      ttsAtStartRef.current = false;
-      console.debug('[sling-voice] dropped: Sling was speaking (own-echo guard)');
+    // Send gate: echo guard (never talk over ourselves) + on-device wake gate. When the
+    // wake engine is live, asleep utterances are dropped BEFORE any STT POST — ambient
+    // audio never leaves the device (cost + privacy). When it's not live, we send as today.
+    const ttsPlaying = ttsAtStartRef.current || isSpeaking();
+    ttsAtStartRef.current = false;
+    if (!shouldSend({ wakeReady: wakeReadyRef.current, awake: isAwake(), ttsPlaying })) {
       return;
     }
     try {
@@ -122,14 +134,34 @@ export default function useSlingPosVoice({
       if (gen !== genRef.current || vadRef.current) { vad.destroy?.(); return; }
       vadRef.current = vad;
       setVoiceOn(true);
+      // Local wake engine — started after the mic is live so a slow/failed wake init never
+      // blocks voice. onWake flips the shared attention window BEFORE onSpeechEnd fires, so
+      // the compound "suno chotu <command>" is awake by send time. Any failure → fallback.
+      try {
+        const engine = await createWakeEngine({
+          onWake: () => { wakeAttention(); setAwake(true); playEarcon(880, 90); },
+        });
+        if (gen !== genRef.current) { engine?.stop?.(); return; }
+        wakeRef.current = engine;
+        wakeReadyRef.current = !!engine?.ready;
+        engine?.start?.();
+      } catch (e) {
+        wakeReadyRef.current = false;
+        console.debug('[sling-voice] wake engine unavailable — fallback to detectWake', e?.message);
+      }
     } catch (err) {
       console.error('[sling-voice] mic/VAD start failed:', err?.message || err);
     }
-  }, [enabled, createVad, onSpeechEnd, onSpeechStart]);
+  }, [enabled, createVad, createWakeEngine, onSpeechEnd, onSpeechStart]);
 
   useEffect(() => {
     if (autoStart && enabled) start();
-    return () => { genRef.current += 1; vadRef.current?.destroy?.(); vadRef.current = null; setVoiceOn(false); };
+    return () => {
+      genRef.current += 1;
+      vadRef.current?.destroy?.(); vadRef.current = null;
+      wakeRef.current?.stop?.(); wakeRef.current = null; wakeReadyRef.current = false;
+      setVoiceOn(false);
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoStart, enabled]);
 
@@ -138,6 +170,9 @@ export default function useSlingPosVoice({
     genRef.current += 1; // discard any in-flight VAD creation
     vadRef.current?.destroy?.();
     vadRef.current = null;
+    wakeRef.current?.stop?.();
+    wakeRef.current = null;
+    wakeReadyRef.current = false;
     setVoiceOn(false);
     setMuted(false);
   }, []);
