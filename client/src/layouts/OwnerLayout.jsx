@@ -13,6 +13,7 @@ import { useWakeLock } from '../hooks/useWakeLock.js';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import GroupBanner from '../components/group/GroupBanner.jsx';
 import AskSpotlight from '../components/owner/AskSpotlight.jsx';
+import GlobalVoiceMic from '../components/sling/GlobalVoiceMic.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
@@ -213,6 +214,15 @@ export default function OwnerLayout() {
     />
   ) : null;
 
+  // Sling voice ear, reachable from any owner page (rides beside the bell). Route-gated
+  // off Fast POS, where the POS surface owns the mic — one shared on/off flag.
+  const voiceMicEl = restaurant ? (
+    <GlobalVoiceMic restaurant={restaurant} onQuestion={handleAskFromSpotlight} />
+  ) : null;
+  const headerRightEl = (voiceMicEl || bellEl) ? (
+    <div className="flex items-center gap-2">{voiceMicEl}{bellEl}</div>
+  ) : null;
+
   return (
     <ProtectedOwner>
       <BillRequestAlert
@@ -262,9 +272,9 @@ export default function OwnerLayout() {
             userEmail={userEmail}
             planLabel={planLabel}
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
-            headerRight={askBarShown ? null : bellEl}
+            headerRight={askBarShown ? null : headerRightEl}
             groupBar={<GroupBanner />}
-            topBar={askBarShown ? <AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /> : null}
+            topBar={askBarShown ? <AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={headerRightEl} /> : null}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
                 <NotificationTicker

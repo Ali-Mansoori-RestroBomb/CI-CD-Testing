@@ -23,6 +23,7 @@ import OrderScreen from './OrderScreen.jsx';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
 import { playEarcon } from '../voice/earcon.js';
 import { numberFromSpeech } from '../voice/posVoiceLogic.js';
+import { pendingOpenKey } from '../../../components/sling/GlobalVoiceMic.jsx';
 import { speakText } from '../../../services/slingSpeaker.js';
 import { hasPlanFeature } from '../../../config/plans.js';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
@@ -320,6 +321,23 @@ export default function SpotMapPage({ fullscreen = false }) {
     const n = numberFromSpeech(transcript);
     if (n != null) openTableByVoice(n, null);
   }, [gridSpeak, openTableByVoice]);
+
+  // Handoff from the global header mic: "table 4 ka order le" said on another page
+  // stashed a target + navigated here. Drain it once the grid's tables are loaded.
+  const pendingDrainedRef = useRef(false);
+  useEffect(() => {
+    if (pendingDrainedRef.current || ordering || !(tables || []).length) return;
+    let stash;
+    try { stash = localStorage.getItem(pendingOpenKey(restaurantId)); } catch { stash = null; }
+    if (!stash) return;
+    pendingDrainedRef.current = true;
+    try { localStorage.removeItem(pendingOpenKey(restaurantId)); } catch { /* ignore */ }
+    try {
+      const { table, then, ts } = JSON.parse(stash);
+      if (Date.now() - (ts || 0) > 30000) return; // stale — ignore
+      openTableByVoice(table, then || null);
+    } catch { /* ignore */ }
+  }, [tables, ordering, restaurantId, openTableByVoice]);
 
   const {
     voiceOn: gridVoiceOn, muted: gridVoiceMuted, awake: gridAwake, lastHeard: gridLastHeard,
