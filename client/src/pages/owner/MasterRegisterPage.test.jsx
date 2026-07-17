@@ -6,6 +6,8 @@ const fetchMock = vi.fn();
 vi.mock('../../api/reports.js', () => ({ fetchMasterRegister: (...a) => fetchMock(...a) }));
 vi.mock('../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ user: { restaurantId: 'r1', role: 'owner' } }) }));
 vi.mock('./cash-register/DailyReport.jsx', () => ({ default: ({ shiftId }) => <div data-testid="daily-report">DR:{shiftId}</div> }));
+const downloadCsvMock = vi.fn();
+vi.mock('../../utils/downloadCsv.js', () => ({ downloadCsv: (...a) => downloadCsvMock(...a) }));
 
 import MasterRegisterPage from './MasterRegisterPage.jsx';
 
@@ -62,5 +64,18 @@ describe('MasterRegisterPage', () => {
     );
     expect(screen.getByText(/Growth plans and above/i)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('renders leak panels and exports CSV', async () => {
+    renderPage();
+    expect(await screen.findByText('Suresh')).toBeInTheDocument();       // discounts by staff
+    expect(screen.getByText('Amit')).toBeInTheDocument();                // internal by staff
+    expect(screen.getByText('VeggieCo')).toBeInTheDocument();            // credit POs
+    fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
+    expect(downloadCsvMock).toHaveBeenCalledOnce();
+    const [filename, csv] = downloadCsvMock.mock.calls[0];
+    expect(filename).toBe('master-register-2026-07.csv');
+    expect(csv).toContain('2026-07-01');
+    expect(csv).toContain('NOT COUNTED');
   });
 });

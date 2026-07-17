@@ -6,6 +6,7 @@ import { fetchMasterRegister } from '../../api/reports.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import DailyReport from './cash-register/DailyReport.jsx';
+import { downloadCsv } from '../../utils/downloadCsv.js';
 
 const money = (n) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
 const signed = (n) => (n == null ? '—' : (n < 0 ? `−${Math.abs(n).toLocaleString('en-IN')}` : n.toLocaleString('en-IN')));
@@ -58,6 +59,23 @@ export default function MasterRegisterPage() {
     );
   }
 
+  const exportCsv = () => {
+    if (!data) return;
+    const st = (d) => (STATUS[d.status] || STATUS.off).label + (d.flags.floatBreak ? ` FLOAT ${d.flags.floatGap}` : '');
+    const lines = [
+      ['Date', 'Status', 'Sales', 'Cash', 'UPI', 'Card/Online', 'Expected', 'Counted', 'Variance', 'Exp cash', 'Exp digital', 'Personal', 'Deposits in', 'Banked', 'Discounts', 'Internal', 'Cancelled', 'Closed by'].join(','),
+      ...data.days.map((d) => [
+        d.date, st(d), d.sales ?? '', d.byMethod?.cash ?? '', d.byMethod?.upi ?? '',
+        d.byMethod ? d.byMethod.card + d.byMethod.online : '', d.cashExpected ?? '', d.cashCounted ?? '', d.variance ?? '',
+        d.expCash ?? '', d.expDigital ?? '', d.personalUse ?? '', d.depositsIn ?? '', d.bankOut ?? '',
+        d.discounts ?? '', d.internalMenu ?? '', d.cancelledAmount ?? '', `"${d.closedByName || ''}"`,
+      ].join(',')),
+      '',
+      `Month totals,,${data.statement.in.sales},${data.statement.in.byMethod.cash},${data.statement.in.byMethod.upi},${data.statement.in.byMethod.card + data.statement.in.byMethod.online},${data.statement.cashAudit.expected},${data.statement.cashAudit.counted},${data.statement.cashAudit.variance},${data.statement.out.expCash},${data.statement.out.expDigital},${data.statement.out.personalUse},${data.statement.in.depositsIn},${data.statement.out.bankOut},${data.statement.giveaways.discounts},${data.statement.giveaways.internalMenu},${data.statement.giveaways.cancelledAmount},`,
+    ];
+    downloadCsv(`master-register-${month}.csv`, lines.join('\n'));
+  };
+
   const s = data?.statement;
   return (
     <div>
@@ -72,6 +90,10 @@ export default function MasterRegisterPage() {
         <button type="button" aria-label="Next month" disabled={!canGoNext} onClick={() => setMonth((m) => stepMonth(m, 1))}
           className="rounded-lg border border-gray-200 p-2 hover:bg-gray-50 disabled:opacity-30">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 6l6 6-6 6" /></svg>
+        </button>
+        <button type="button" onClick={exportCsv} disabled={!data}
+          className="ml-auto rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-40">
+          Export CSV
         </button>
       </div>
 
@@ -150,10 +172,42 @@ export default function MasterRegisterPage() {
             Expected cash is bookkeeping — it is only as real as what was recorded. The physical count at day close is the
             ground truth. Digital totals are what staff marked, not bank-settled money.
           </p>
+
+          {data.leaks && (
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+              <LeakPanel title="Discounts by staff" empty="No discounts this month"
+                rows={data.leaks.discountsByStaff.map((d) => ({ key: d.name, left: d.name, mid: `${d.bills} bills`, right: money(d.amount) }))} />
+              <LeakPanel title="Internal punches" empty="No internal punches"
+                rows={[
+                  ...data.leaks.internalByStaff.map((r) => ({ key: `s-${r.staffName}`, left: r.staffName, mid: `${r.count}×`, right: money(r.menu) })),
+                  ...data.leaks.internalByReason.map((r) => ({ key: `r-${r.reason}`, left: r.reason.replace(/_/g, ' '), mid: `${r.count}×`, right: money(r.menu), muted: true })),
+                ]} />
+              <LeakPanel title={`Credit purchases (owed ${money(data.leaks.creditPOs.total)})`} empty="No unpaid credit purchases"
+                rows={data.leaks.creditPOs.items.map((p) => ({ key: p.poId, left: p.supplierName, mid: new Date(p.receivedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), right: money(p.amount) }))} />
+            </div>
+          )}
         </>
       )}
 
       {openShiftId && <DailyReport rid={rid} shiftId={openShiftId} onClose={() => setOpenShiftId(null)} />}
+    </div>
+  );
+}
+
+function LeakPanel({ title, rows, empty }) {
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-3">
+      <p className="mb-2 text-xs font-semibold uppercase text-gray-500">{title}</p>
+      {rows.length === 0 && <p className="text-sm text-gray-400">{empty}</p>}
+      <ul className="space-y-1">
+        {rows.map((r) => (
+          <li key={r.key} className={`flex items-center justify-between text-sm ${r.muted ? 'text-gray-400' : ''}`}>
+            <span className="truncate">{r.left}</span>
+            <span className="ml-2 shrink-0 text-xs text-gray-400">{r.mid}</span>
+            <span className="ml-3 shrink-0 font-semibold tabular-nums">{r.right}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
