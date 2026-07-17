@@ -55,6 +55,10 @@ test('settle carries an explicit method through confirm_settle', () => {
 test('bare settle is confirm_settle with no method (client asks)', () => {
   assert.deepEqual(intentToAction('settle', {}), { action: 'confirm_settle' });
 });
+test('settle carries a table reference (spot-map settle)', () => {
+  assert.deepEqual(intentToAction('settle', { table: 4 }), { action: 'confirm_settle', table: 4 });
+  assert.deepEqual(intentToAction('settle', { method: 'cash', table: 4 }), { action: 'confirm_settle', method: 'cash', table: 4 });
+});
 
 test('cancel_order → cancel_order action', () => {
   assert.deepEqual(intentToAction('cancel_order', {}), { action: 'cancel_order' });

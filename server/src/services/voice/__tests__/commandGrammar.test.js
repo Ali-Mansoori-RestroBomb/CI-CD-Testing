@@ -212,6 +212,23 @@ describe('settle with payment method (B.2)', () => {
   });
 });
 
+describe('settle a specific table (B.2.2 — spot map)', () => {
+  const floor = (t) => matchCommand(t, { surface: 'floor' });
+  it('"settle table N" / "table N ka bill" / "table N settle karo" carry the table', () => {
+    assert.deepEqual(floor('settle table no 4'), { intent: 'settle', table: 4 });
+    assert.deepEqual(floor('table 4 ka bill de do'), { intent: 'settle', table: 4 });
+    assert.deepEqual(floor('table number chaar settle karo'), { intent: 'settle', table: 4 });
+  });
+  it('method + table together', () => {
+    assert.deepEqual(floor('cash se settle table 4'), { intent: 'settle', method: 'cash', table: 4 });
+  });
+  it('bare settle / "table N kholo" are unaffected', () => {
+    assert.equal(floor('settle karo').intent, 'settle');
+    assert.equal(floor('settle karo').table, undefined);
+    assert.equal(floor('table number chaar kholo').intent, 'open_table');
+  });
+});
+
 describe('cancel disambiguation (B.2)', () => {
   const floor = (t) => matchCommand(t, { surface: 'floor' });
   it('full-order cue → cancel_order', () => {

@@ -152,6 +152,20 @@ function parseSpokenMethod(toks) {
 // A settle keyword marks that a method-bearing utterance is a settle (not e.g. "cash counter").
 const SETTLE_KEYWORDS = new Set(['settle', 'bill', 'print', 'payment', 'paid', 'pay']);
 
+// Pull a table number out of "table 4" / "table no 4" / "spot chaar" — used to settle a
+// specific table from the spot map ("settle table 4", "table 4 ka bill").
+const SPOT_NO_FILLERS_M = new Set(['no', 'number', 'num', 'nambar', 'nambr']);
+function findTableNumber(toks) {
+  for (let i = 0; i < toks.length - 1; i++) {
+    if (toks[i] !== 'table' && toks[i] !== 'spot') continue;
+    let j = i + 1;
+    if (SPOT_NO_FILLERS_M.has(toks[j]) && j + 1 < toks.length) j += 1;
+    const n = asQty(toks[j]);
+    if (n != null) return n;
+  }
+  return null;
+}
+
 // Whole-order cancel cue words — with an order/cart noun (or "cart clear/khaali") they
 // mean "wipe the cart", not "remove one line".
 const FULL_ORDER_WORDS = new Set(['poora', 'pura', 'puura', 'pooora', 'saara', 'sara', 'saari', 'sab', 'sabkuch', 'complete', 'entire', 'whole']);
@@ -341,11 +355,15 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
         return { intent: 'query_category', itemPhrase: phrase };
       }
     }
-    // Settle WITH an explicit payment method ("cash se settle karo", "UPI pe bill de do").
-    // Bare settle/print (no method) is left to the fixed-command grammar below.
-    const spokenMethod = parseSpokenMethod(ftoks);
-    if (spokenMethod && ftoks.some((t) => SETTLE_KEYWORDS.has(t))) {
-      return { intent: 'settle', method: spokenMethod };
+    // Settle WITH an explicit payment method ("cash se settle karo") and/or a table
+    // reference ("settle table 4", "table 4 ka bill"). Bare settle/print (neither) is left
+    // to the fixed-command grammar below so "table 4 kholo" still opens the table.
+    if (ftoks.some((t) => SETTLE_KEYWORDS.has(t))) {
+      const spokenMethod = parseSpokenMethod(ftoks);
+      const settleTable = findTableNumber(ftoks);
+      if (spokenMethod || settleTable != null) {
+        return { intent: 'settle', ...(spokenMethod ? { method: spokenMethod } : {}), ...(settleTable != null ? { table: settleTable } : {}) };
+      }
     }
     // Full-order cancel: a whole-order cue + a cancel verb, or an explicit "cart clear".
     const hasCancelVerb = ftoks.some((t) => CANCEL_VERBS.has(t)) || endsWithSeq(ftoks, ['hata', 'do']);

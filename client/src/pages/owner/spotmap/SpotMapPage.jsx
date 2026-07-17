@@ -280,7 +280,7 @@ export default function SpotMapPage({ fullscreen = false }) {
   // Compound "table 4 pe do cappuccino" — the order half rides into the OrderScreen.
   const [voiceThen, setVoiceThen] = useState(null);
   const gridVoiceRef = useRef({});
-  gridVoiceRef.current = { tables, tapSpot };
+  gridVoiceRef.current = { tables, tapSpot, handleBill };
 
   const gridSpeak = useCallback((text) => {
     speakText(restaurantId, text); // shared mouth — queues behind other Sling lines
@@ -301,6 +301,18 @@ export default function SpotMapPage({ fullscreen = false }) {
     }
   }, [gridSpeak]);
 
+  // "settle table 4" on the grid → jump straight to that table's SettleSheet.
+  const settleTableByVoice = useCallback((tableNo) => {
+    const g = gridVoiceRef.current;
+    if (tableNo == null) { gridSpeak('Kaunsa table? Table number boliye'); return; }
+    const t = (g.tables || []).find((x) => String(x.tableNumber) === String(tableNo));
+    if (!t) { gridSpeak(`Table ${tableNo} nahi mila`); return; }
+    if (!t.status || t.status === 'free') { gridSpeak(`Table ${tableNo} khaali hai`); return; }
+    playEarcon();
+    g.handleBill(t); // opens the SettleSheet (session mode) for this table
+    gridSpeak(`Table ${tableNo} ka bill — settle karo`);
+  }, [gridSpeak]);
+
   const handleGridVoice = useCallback(({ action, transcript }) => {
     if (!action) return;
     if (action.action === 'wake_only') {
@@ -312,15 +324,20 @@ export default function SpotMapPage({ fullscreen = false }) {
       openTableByVoice(action.table, action.then || null);
       return;
     }
+    // "settle table N" / "table N ka bill" → open that table's settle sheet.
+    if (action.action === 'confirm_settle') {
+      settleTableByVoice(action.table);
+      return;
+    }
     if (action.action === 'open_counter') { gridSpeak('Counter ke liye tile tap karo'); return; }
-    if (['add_line', 'add_multi', 'punch', 'remove_line', 'hold_order', 'set_mode', 'set_customer'].includes(action.action)) {
+    if (['add_line', 'add_multi', 'punch', 'remove_line', 'hold_order', 'set_mode', 'set_customer', 'apply_offer', 'cancel_order', 'add_note', 'set_qty'].includes(action.action)) {
       gridSpeak('Pehle table kholo — boliye: table number');
       return;
     }
     // A bare "Chaar." on the grid (usually a retry after a miss) = table number.
     const n = numberFromSpeech(transcript);
     if (n != null) openTableByVoice(n, null);
-  }, [gridSpeak, openTableByVoice]);
+  }, [gridSpeak, openTableByVoice, settleTableByVoice]);
 
   // Handoff from the global header mic: "table 4 ka order le" said on another page
   // stashed a target + navigated here. Drain it once the grid's tables are loaded.

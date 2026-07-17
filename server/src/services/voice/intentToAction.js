@@ -69,10 +69,14 @@ export function intentToAction(intent, ctx = {}) {
       return { action: 'speak_order' };
     case 'punch':
       return { action: 'punch' };
-    case 'settle':
-      return ctx.method
-        ? { action: 'confirm_settle', method: ctx.method } // money → read-back + confirm (parent §4.3)
-        : { action: 'confirm_settle' };
+    case 'settle': {
+      // money → read-back + confirm (parent §4.3). `table` set when settling a specific
+      // spot-map table ("settle table 4"); method optional.
+      const a = { action: 'confirm_settle' };
+      if (ctx.method) a.method = ctx.method;
+      if (ctx.table != null) a.table = ctx.table;
+      return a;
+    }
     case 'print':
       return { action: 'print' };
     default:
