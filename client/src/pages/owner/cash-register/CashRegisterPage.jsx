@@ -126,7 +126,7 @@ export default function CashRegisterPage() {
           )}
           {current?.lastClose?.autoClosed && (
             <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-left">
-              <p className="text-xs font-medium text-amber-800">Last drawer was auto-closed at day end — nobody counted the cash, so its variance shows 0.</p>
+              <p className="text-xs font-medium text-amber-800">Last drawer was auto-closed at day end — nobody counted the cash, so no short cash is recorded.</p>
             </div>
           )}
         </Card>

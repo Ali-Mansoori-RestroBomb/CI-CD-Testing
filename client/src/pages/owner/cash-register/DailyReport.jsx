@@ -89,7 +89,7 @@ function reportHtml(r) {
             ${c.discounts ? row('<span class="q">Discounts given (in sales, not deducted)</span>', `<span class="q">${money(c.discounts)}</span>`) : ''}
             ${row('<b>Cash in hand</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
             ${row('Cash in drawer (counted)', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
-            ${row('Variance', c.variance != null ? money(c.variance) : '—')}
+            ${row('Short cash', c.variance != null ? money(c.variance) : '—')}
           </tbody>
         </table>
       </div>

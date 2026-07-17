@@ -37,7 +37,7 @@ export default function ShiftReportsPage() {
   if (restaurant && !hasPlanFeature(restaurant, 'shiftReports')) {
     return (
       <div>
-        <PageHeader title="Shift Reports (Z-Report)" subtitle="Daily Z-report history and cash variance" />
+        <PageHeader title="Shift Reports (Z-Report)" subtitle="Daily Z-report history and short cash" />
         <Alert variant="info">Shift Reports are available on Growth plans and above. Please upgrade to access this feature.</Alert>
       </div>
     );
@@ -69,7 +69,7 @@ export default function ShiftReportsPage() {
 
   return (
     <div>
-      <PageHeader title="Shift Reports (Z-Report)" subtitle="Daily Z-report history and cash variance" />
+      <PageHeader title="Shift Reports (Z-Report)" subtitle="Daily Z-report history and short cash" />
       {error && <Alert variant="danger" className="mb-4">{error}</Alert>}
 
       {/* Period toolbar — same day/preset format as the Sales & P&L reports */}
@@ -111,7 +111,7 @@ export default function ShiftReportsPage() {
               <th className="px-4 py-3 text-left font-medium text-gray-600">Closed By</th>
               <th className="px-4 py-3 text-left font-medium text-gray-600">Orders</th>
               <th className="px-4 py-3 text-left font-medium text-gray-600">Revenue</th>
-              <th className="px-4 py-3 text-left font-medium text-gray-600">Cash Variance</th>
+              <th className="px-4 py-3 text-left font-medium text-gray-600">Short Cash</th>
               <th className="px-4 py-3 text-left font-medium text-gray-600">Actions</th>
             </tr></thead>
             <tbody>

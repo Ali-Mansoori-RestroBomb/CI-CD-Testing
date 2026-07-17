@@ -20,7 +20,7 @@ const stepMonth = (ym, delta) => {
 
 const STATUS = {
   clean: { label: 'OK', cls: 'bg-emerald-50 text-emerald-700' },
-  variance: { label: 'VARIANCE', cls: 'bg-red-50 text-red-700' },
+  variance: { label: 'SHORT CASH', cls: 'bg-red-50 text-red-700' },
   not_counted: { label: 'NOT COUNTED', cls: 'bg-amber-50 text-amber-800' },
   never_opened: { label: 'NO REGISTER', cls: 'bg-red-100 text-red-800' },
   off: { label: 'OFF', cls: 'bg-gray-50 text-gray-400' },
@@ -63,7 +63,7 @@ export default function MasterRegisterPage() {
     if (!data) return;
     const st = (d) => (STATUS[d.status] || STATUS.off).label + (d.flags.floatBreak ? ` FLOAT ${d.flags.floatGap}` : '');
     const lines = [
-      ['Date', 'Status', 'Sales', 'Cash', 'UPI', 'Card/Online', 'Expected', 'Counted', 'Variance', 'Exp cash', 'Exp digital', 'Personal', 'Deposits in', 'Banked', 'Discounts', 'Internal', 'Cancelled', 'Closed by'].join(','),
+      ['Date', 'Status', 'Sales', 'Cash', 'UPI', 'Card/Online', 'Expected', 'Counted', 'Short cash', 'Exp cash', 'Exp digital', 'Personal', 'Deposits in', 'Banked', 'Discounts', 'Internal', 'Cancelled', 'Closed by'].join(','),
       ...data.days.map((d) => [
         d.date, st(d), d.sales ?? '', d.byMethod?.cash ?? '', d.byMethod?.upi ?? '',
         d.byMethod ? d.byMethod.card + d.byMethod.online : '', d.cashExpected ?? '', d.cashCounted ?? '', d.variance ?? '',
@@ -110,7 +110,7 @@ export default function MasterRegisterPage() {
                 sub={`Cash exp ${money(s.out.expCash)} · Digital exp ${money(s.out.expDigital)} · Personal ${money(s.out.personalUse)} · Banked ${money(s.out.bankOut)}`} />
               <StatCard label="Give-aways" value={money(s.giveaways.discounts + s.giveaways.internalMenu)}
                 sub={`Discounts ${money(s.giveaways.discounts)} · Internal ${money(s.giveaways.internalMenu)} · Cancelled ${money(s.giveaways.cancelledAmount)}`} />
-              <StatCard label="Cash audit" value={<span className={s.cashAudit.variance < 0 ? 'text-red-600' : ''}>{signed(s.cashAudit.variance)}</span>}
+              <StatCard label="Short cash (month)" value={<span className={s.cashAudit.variance < 0 ? 'text-red-600' : ''}>{signed(s.cashAudit.variance)}</span>}
                 sub={`Expected ${money(s.cashAudit.expected)} · Counted ${money(s.cashAudit.counted)}`}
                 chips={[
                   s.cashAudit.daysNotCounted > 0 && `${s.cashAudit.daysNotCounted} not counted`,
@@ -127,7 +127,7 @@ export default function MasterRegisterPage() {
                   <th className="px-3 py-2">Date</th><th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2 text-right">Sales</th><th className="px-3 py-2 text-right">Cash</th>
                   <th className="px-3 py-2 text-right">UPI</th><th className="px-3 py-2 text-right">Card/Online</th>
-                  <th className="px-3 py-2 text-right">Counted</th><th className="px-3 py-2 text-right">Variance</th>
+                  <th className="px-3 py-2 text-right">Counted</th><th className="px-3 py-2 text-right">Short cash</th>
                   <th className="px-3 py-2 text-right">Exp cash</th><th className="px-3 py-2 text-right">Exp digital</th>
                   <th className="px-3 py-2 text-right">Personal</th><th className="px-3 py-2 text-right">Discounts</th>
                   <th className="px-3 py-2 text-right">Internal</th><th className="px-3 py-2 text-right">Cancelled</th>
