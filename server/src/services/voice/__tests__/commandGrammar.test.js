@@ -248,3 +248,17 @@ describe('apply offer (B.2)', () => {
     assert.equal(floor('laga do').intent, 'punch');
   });
 });
+
+describe('add note (B.2)', () => {
+  const floor = (t) => matchCommand(t, { surface: 'floor' });
+  it('"<item> mein <instruction-with-cue>" → add_note on that item', () => {
+    assert.deepEqual(floor('pizza mein pyaaz mat daalo'), { intent: 'add_note', itemPhrase: 'pizza', note: 'pyaaz mat daalo' });
+    assert.deepEqual(floor('coffee mein kam sugar'), { intent: 'add_note', itemPhrase: 'coffee', note: 'kam sugar' });
+  });
+  it('bare "note <text>" → add_note on the last line (empty itemPhrase)', () => {
+    assert.deepEqual(floor('note kam teekha'), { intent: 'add_note', itemPhrase: '', note: 'kam teekha' });
+  });
+  it('"<item> mein <thing>" with NO cue word is NOT a note (falls through to add)', () => {
+    assert.notEqual(floor('chai mein adrak').intent, 'add_note');
+  });
+});

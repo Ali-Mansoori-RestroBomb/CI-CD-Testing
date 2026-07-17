@@ -70,3 +70,8 @@ test('apply_offer → apply_offer action carrying the spoken phrase', () => {
   assert.deepEqual(intentToAction('apply_offer', { itemPhrase: 'flat 10' }), { action: 'apply_offer', phrase: 'flat 10' });
   assert.deepEqual(intentToAction('apply_offer', {}), { action: 'apply_offer', phrase: '' });
 });
+
+test('add_note → add_note action carrying itemPhrase + note', () => {
+  assert.deepEqual(intentToAction('add_note', { itemPhrase: 'pizza', note: 'pyaaz mat daalo' }), { action: 'add_note', itemPhrase: 'pizza', note: 'pyaaz mat daalo' });
+  assert.deepEqual(intentToAction('add_note', { note: 'kam teekha' }), { action: 'add_note', itemPhrase: '', note: 'kam teekha' });
+});

@@ -173,6 +173,11 @@ const OFFER_APPLY_TAILS = [
 const OFFER_NOUNS = new Set(['offer', 'offers', 'discount', 'deal', 'scheme']);
 const OFFER_STOPWORDS = new Set(['offer', 'offers', 'discount', 'deal', 'scheme', 'wala', 'wale', 'wali', 'ka', 'ke', 'ki', 'ye', 'yeh', 'is']);
 
+// Kitchen-note cue words. A "<item> mein <…cue…>" utterance is an instruction, not an add.
+const NOTE_CUES = new Set(['mat', 'bina', 'kam', 'zyada', 'zada', 'extra', 'no', 'without', 'halka', 'tez', 'less', 'more', 'naram', 'sukha', 'sookha', 'spicy', 'teekha', 'tikha']);
+const NOTE_LEAD = new Set(['note', 'instruction', 'likho', 'likh']);
+const NOTE_SEPS = [['ke', 'saath'], ['mein'], ['me'], ['pe'], ['par']];
+
 function normalize(transcript) {
   return String(transcript || '')
     .toLowerCase()
@@ -330,6 +335,20 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
       for (const v of OFFER_APPLY_TAILS) { if (endsWithSeq(toks2, v)) { toks2 = toks2.slice(0, -v.length); break; } }
       const phrase = toks2.filter((t) => !OFFER_STOPWORDS.has(t)).join(' ').trim();
       return { intent: 'apply_offer', itemPhrase: phrase };
+    }
+    // Kitchen note. Bare "note <text>", or "<item> mein <instruction>" where the tail
+    // carries a cue word (so a normal add like "chai mein adrak" is untouched).
+    if (NOTE_LEAD.has(ftoks[0]) && ftoks.length > 1) {
+      return { intent: 'add_note', itemPhrase: '', note: ftoks.slice(1).join(' ') };
+    }
+    for (const sep of NOTE_SEPS) {
+      const idx = indexOfSeq(ftoks, sep);
+      if (idx > 0 && idx + sep.length < ftoks.length) {
+        const after = ftoks.slice(idx + sep.length);
+        if (after.some((t) => NOTE_CUES.has(t))) {
+          return { intent: 'add_note', itemPhrase: ftoks.slice(0, idx).join(' '), note: after.join(' ') };
+        }
+      }
     }
   }
   const negated = toks.some((t) => NEGATIONS.has(t));

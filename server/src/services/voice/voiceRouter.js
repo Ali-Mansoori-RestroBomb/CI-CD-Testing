@@ -29,6 +29,7 @@ function toCommand(cmd) {
   if (cmd.thenText != null) out.thenText = cmd.thenText; // "table 4 pe <command>" compound
   if (cmd.method != null) out.method = cmd.method; // "cash se settle karo"
   if (cmd.target != null) out.target = cmd.target; // remove_item target:'last'
+  if (cmd.note != null) out.note = cmd.note; // "pizza mein pyaaz mat"
   return out;
 }
 

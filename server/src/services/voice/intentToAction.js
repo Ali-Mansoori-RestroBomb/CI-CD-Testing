@@ -42,6 +42,8 @@ export function intentToAction(intent, ctx = {}) {
       return { action: 'cancel_order' };
     case 'apply_offer':
       return { action: 'apply_offer', phrase: ctx.itemPhrase || '' };
+    case 'add_note':
+      return { action: 'add_note', itemPhrase: ctx.itemPhrase || '', note: ctx.note || '' };
     case 'open_table':
       return { action: 'open_table', table: ctx.table };
     case 'open_counter':
