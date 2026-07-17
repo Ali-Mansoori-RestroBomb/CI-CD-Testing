@@ -4,11 +4,11 @@ held-out positives: 214  negatives: 309  (window 1.00s)
 
 | threshold | false-reject | false-accepts/hr |
 |---|---|---|
-| 0.30 | 0.000 | 11.65 |
-| 0.35 | 0.000 | 11.65 |
-| 0.40 | 0.000 | 11.65 |
-| 0.45 | 0.000 | 11.65 |
-| 0.50 | 0.000 | 11.65 |
+| 0.30 | 0.000 | 0.00 |
+| 0.35 | 0.000 | 0.00 |
+| 0.40 | 0.000 | 0.00 |
+| 0.45 | 0.000 | 0.00 |
+| 0.50 | 0.000 | 0.00 |
 | 0.55 | 0.000 | 0.00 |
 | 0.60 | 0.000 | 0.00 |
 | 0.65 | 0.000 | 0.00 |
@@ -17,26 +17,22 @@ held-out positives: 214  negatives: 309  (window 1.00s)
 | 0.80 | 0.000 | 0.00 |
 | 0.85 | 0.000 | 0.00 |
 | 0.90 | 0.000 | 0.00 |
-| 0.95 | 0.005 | 0.00 |
+| 0.95 | 0.000 | 0.00 |
 
-**Operating threshold = 0.55** → false-reject 0.000, false-accepts 0.00/hr — **PASS**
-Set `VITE_WAKEWORD_THRESHOLD=0.55` in the client.
+**Operating threshold = 0.30** → false-reject 0.000, false-accepts 0.00/hr — **PASS**
+Set `VITE_WAKEWORD_THRESHOLD=0.30` in the client.
 
-## Caveats (read before trusting the PASS)
+## Interpretation of the full 25-epoch run (2026-07-17)
 
-This gate is measured on a **held-out split of the synthetic training distribution**, so it
-overstates real-world performance. Specifically:
+Converged to val_loss ~0.001 and passes at EVERY threshold (0.30–0.95) with 0 false-accepts/hr.
+**This near-perfection is an overfitting/leakage signal, not a success metric.** The held-out
+val is the SAME synthetic distribution as train (2 voices on both sides, synthetic negatives,
+augmentations of shared base clips), so it measures memorization, not generalization. It says
+NOTHING reliable about real-world false-wakes.
 
-- **Only 2 Piper voices** (hi_IN-pratham, en_US-lessac). The val split contains the *same 2
-  voices* (different augmentations) — this is NOT an unseen-speaker test. Real human "Suno
-  Chotu" from many staff is untested.
-- **Negatives are synthetic** (Piper look-alikes/sentences + noise), easier than real
-  restaurant chatter. `features.py` per-example log-mel normalization neutralizes loudness as a
-  cue (good), but the synthetic↔real gap remains.
-- Training was **cut short by OOM** on this 8 GB M1 (checkpoint saved mid-run); it still
-  separated the classes cleanly, but wasn't run to the configured 25 epochs.
+**Do not trust threshold 0.30 in production.** For the live test, start CONSERVATIVE
+(`VITE_WAKEWORD_THRESHOLD=0.7`) to suppress false wakes, then tune from the real false-wake rate.
 
-**Verdict:** the pipeline + model are a valid **baseline to test the on-device path live**
-(Task 7 on Sip & Kush). Before shipping broadly, add more Piper voices + real ambient negatives
-(`data/negatives_raw/`) and, ideally, hold out an entire voice to measure speaker
-generalization. The true acceptance test is the live-mic false-wake rate over a real shift.
+To get a trustworthy number: add more Piper voices + real ambient negatives (data/negatives_raw/)
+and hold out an ENTIRE voice for eval (train on A, test on B). Until then this model is a
+LIVE-TEST BASELINE only.
