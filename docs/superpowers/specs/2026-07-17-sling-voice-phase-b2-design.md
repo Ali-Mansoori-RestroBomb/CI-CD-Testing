@@ -188,3 +188,62 @@ TDD per capability:
 - Estimate/pre-bill print without settling.
 - LLM long-tail fallback for these intents (deterministic grammar only).
 - On-device wake word (tracked separately as Phase B.next).
+
+---
+
+## Addendum B.2.1 — Quantity adjust (set qty + remove-N), 2026-07-17
+
+Folded into the same branch. Driven by the live `VoiceMiss` log from the 07-17 Sip & Kush
+pilot, where staff repeatedly tried to **correct a count** and it missed:
+`"Cappuccino ki quantity ek kar do"`, `"ek rakho"`, `"ek hi rakho"`,
+`"Cappuccino ek nikal do, ek rakho"`, `"Paneer sizzler chaar kar do"` (already-in-cart).
+
+### 1. `set_quantity` — set a cart line to an absolute count
+
+New floor intent, detected in a grammar pre-check placed with the other B.2 pre-checks
+(before the fixed-command loops and the add fallback). **Explicit markers only** — this must
+NOT change the existing, tested trailing-qty add (`"samosa chaar kar do"` = add 4) and must
+not collide with `hold_order` (`"hold pe rakho"`):
+
+- **`quantity` marker:** `"<item> ki quantity N (kar do)"`, `"<item> quantity N"`,
+  `"quantity N kar do"` (no item → last line). itemPhrase = tokens before `ki`/`quantity`;
+  `N` = first number after `quantity`.
+- **number + `rakho` marker:** utterance ends in `rakho` / `hi rakho` / `rakhna` **and**
+  contains a number. `"ek rakho"` / `"ek hi rakho"` → qty 1, last line;
+  `"cappuccino do rakho"` → qty 2, item cappuccino. (`"hold pe rakho"` has no number →
+  never matches; `hold_order` still wins.)
+
+Bare `"<item> N kar do"` / `"<item> N"` with **no** `quantity`/`rakho` marker stays
+`add_item` (unchanged, tested). Staff who want to *set* say `"quantity N"` or `"N rakho"`.
+
+**Pipeline:** grammar produces `{ intent:'set_quantity', qty, itemPhrase }` → `toCommand`
+already carries `qty`/`itemPhrase` → controller resolves the item like add
+(`needsItem` extended to include `set_quantity`) → `intentToAction`:
+- resolved item → `{ action:'set_qty', itemId, qty, resolvedName }`
+- empty itemPhrase → `{ action:'set_qty', target:'last', qty }`
+- ambiguous / unresolved → the same `clarify` shapes as add.
+
+**Client `case 'set_qty'`:** target/itemId → find the cart line; set its quantity absolutely
+via a new `setLineQty(line, qty)` helper (qty ≤ 0 removes the line). If an itemId isn't in
+the cart, treat "set to N" as **add N** (graceful). Read back `"<item> N kar diya"`.
+
+### 2. Remove-N — honor quantity on remove (decrement, not delete)
+
+Purely a client fix — the grammar/action already carry `qty` on `remove_item`
+(`"do cappuccino nikaal do"` → `{ action:'remove_line', itemId, qty:2 }`), but the client
+currently deletes the **whole** line. Extend `case 'remove_line'`: when
+`0 < action.qty < line.quantity`, `setLineQty(line, line.quantity - qty)` and read back
+`"N <item> hata diya"`; otherwise remove the whole line as today. `target:'last'` and
+no-qty removes are unchanged.
+
+### New client helper
+
+`setLineQty(cartLine, qty)` in `OrderScreen.jsx` (next to `setLineNote`): sets the matched
+line's `quantity` to `qty` absolutely; `qty <= 0` drops the line. Exposed on `handlersRef`.
+
+### Out of scope (follow-on polish)
+
+- `"aur ek"` / `"ek aur"` (add one more) and Gujarati verb forms (`karto`/`karita`) — a
+  separate small pass; not part of this quantity-adjust slice.
+- Setting quantity on a specific picker/variant line when the same item has several lines
+  (targets the first matching line for now).
