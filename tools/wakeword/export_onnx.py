@@ -36,16 +36,23 @@ def main():
         # Waveform [1, win_samples] → MelConv (ONNX-exportable, matches training LogMel) →
         # classifier → prob. The browser feeds raw PCM; no JS mel to mismatch.
         from mel_conv import MelConv
+        gate_rms = float(cfg["features"].get("gate_rms", 0.0))
         class E2E(torch.nn.Module):
-            def __init__(self, cfg, net):
+            def __init__(self, cfg, net, gate_rms):
                 super().__init__(); self.mel = MelConv(cfg); self.net = net
+                self.gate_rms = gate_rms
             def forward(self, wav):
                 m = self.mel(wav)             # [1, n_mels, T]
-                return torch.sigmoid(self.net(m.unsqueeze(0)))  # [1,1]
+                prob = torch.sigmoid(self.net(m.unsqueeze(0)))  # [1,1]
+                # Deterministic energy gate: windows below gate_rms can never wake. Kills real-mic
+                # silence/room-tone (RMS ~0.001) with a wide margin under genuine wakes (RMS ≥0.042).
+                rms = torch.sqrt(torch.mean(wav * wav, dim=-1, keepdim=True) + 1e-12)  # [1,1]
+                gate = (rms >= self.gate_rms).to(prob.dtype)
+                return prob * gate
         win = LogMel(cfg).win_samples
         dummy = torch.randn(1, win)
         torch.onnx.export(
-            E2E(cfg, net), dummy, str(out),
+            E2E(cfg, net, gate_rms), dummy, str(out),
             input_names=["waveform"], output_names=["prob"],
             dynamic_axes=None, opset_version=17,
         )

@@ -12,6 +12,17 @@ features:
   window_ms: 1000   # 1 s model window
   fmin: 20
   fmax: 8000
+  # FIXED log-mel normalization (constants from the train corpus, diag_stats.py). Replaces the
+  # old per-clip mean/var norm, which divided a silent window's tiny noise floor by a tiny std
+  # and exploded real-mic silence into a confident-positive feature map (→ fired on silence).
+  # Fixed norm preserves loudness: silence stays uniformly at the floor → model sees "floor".
+  norm_mean: -5.637
+  norm_std: 6.043
+  # Deterministic energy gate: windows below this RMS can never wake (baked into the e2e ONNX).
+  # Insurance only — the fixed-norm model already rejects quiet ambient (rms 0.02-0.04 → ~0).
+  # Set below the quietest genuine wake seen (raw rms ~0.010, e.g. a softly-spoken "Suno Chotu")
+  # so soft/whispered wakes are NOT clipped, while true silence (rms ≤0.004) is still killed.
+  gate_rms: 0.008
 
 # Positives: Piper TTS voices (single-speaker each → prosody diversity comes from
 # length/noise variation + augmentation). Point these at your local .onnx voices.

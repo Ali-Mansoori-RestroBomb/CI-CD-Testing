@@ -18,6 +18,8 @@ class MelConv(nn.Module):
         f = cfg["features"]; sr = cfg["sample_rate"]
         self.n_fft = f["n_fft"]; self.hop = f["hop"]
         self.win_samples, self.T = frames_for(cfg)
+        self.norm_mean = float(f.get("norm_mean", 0.0))
+        self.norm_std = float(f.get("norm_std", 1.0))
         n_freq = self.n_fft // 2 + 1
         win = torch.hann_window(self.n_fft, periodic=True)              # matches torch.stft default
         n = torch.arange(self.n_fft).float()
@@ -39,7 +41,7 @@ class MelConv(nn.Module):
         power = re * re + im * im                                       # |stft|^2
         mel = power.transpose(1, 2) @ self.fb                           # [1, frames, n_mels]
         m = torch.log(mel.transpose(1, 2) + 1e-6)                       # [1, n_mels, frames]
-        m = (m - m.mean()) / (m.std() + 1e-5)
+        m = (m - self.norm_mean) / self.norm_std                        # FIXED norm (matches features.py)
         if m.shape[-1] < self.T:
             m = F.pad(m, (0, self.T - m.shape[-1]))
         else:

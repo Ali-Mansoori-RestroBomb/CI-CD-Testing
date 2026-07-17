@@ -18,6 +18,8 @@ class LogMel(torch.nn.Module):
         super().__init__()
         f = cfg["features"]
         self.win_samples, self.T = frames_for(cfg)
+        self.norm_mean = float(f.get("norm_mean", 0.0))
+        self.norm_std = float(f.get("norm_std", 1.0))
         self.mel = torchaudio.transforms.MelSpectrogram(
             sample_rate=cfg["sample_rate"],
             n_fft=f["n_fft"],
@@ -40,8 +42,10 @@ class LogMel(torch.nn.Module):
             wav = wav[..., -self.win_samples:]
         m = self.mel(wav)                       # [1, n_mels, frames]
         m = torch.log(m + 1e-6)
-        # normalize per-example (matches a simple client-side log + mean/var norm)
-        m = (m - m.mean()) / (m.std() + 1e-5)
+        # FIXED normalization (constants baked from the train corpus). Per-clip mean/var norm
+        # exploded silent windows (tiny std) into confident-positive maps; fixed norm keeps
+        # silence at the floor. MUST match mel_conv.py (baked into the e2e ONNX) exactly.
+        m = (m - self.norm_mean) / self.norm_std
         if m.shape[-1] < self.T:
             m = torch.nn.functional.pad(m, (0, self.T - m.shape[-1]))
         else:

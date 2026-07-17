@@ -11,12 +11,29 @@ Usage: python eval.py --config config.yaml --run runs/suno_chotu
 import argparse
 from pathlib import Path
 import numpy as np
+import soundfile as sf
 import torch
 import yaml
 from torch.utils.data import DataLoader
 from dataset import WakeDataset, load_manifest, split_by_source
 from model import WakeCNN
 from train import pick_device
+
+
+def gate_mask(rows, cfg):
+    """Per-row energy gate mirroring the e2e ONNX: windows below gate_rms can never wake."""
+    gate_rms = float(cfg["features"].get("gate_rms", 0.0))
+    mask = np.ones(len(rows), dtype=np.float32)
+    if gate_rms <= 0:
+        return mask
+    for i, (path, _l, _s) in enumerate(rows):
+        w, _sr = sf.read(path, dtype="float32")
+        if w.ndim > 1:
+            w = w.mean(axis=1)
+        rms = float(np.sqrt(np.mean(w.astype(np.float32) ** 2) + 1e-12)) if len(w) else 0.0
+        if rms < gate_rms:
+            mask[i] = 0.0
+    return mask
 
 
 def scores(net, loader, device):
@@ -48,6 +65,8 @@ def main():
     net.load_state_dict(torch.load(run / "best.pt", map_location=device, weights_only=True))
 
     p, y = scores(net, vl, device)
+    # Apply the same energy gate the shipped ONNX applies (val loader is shuffle=False → aligned).
+    p = p * gate_mask(val_rows, cfg)
     pos, neg = p[y == 1], p[y == 0]
     win_s = cfg["features"]["window_ms"] / 1000.0
     windows_per_hour = 3600.0 / win_s

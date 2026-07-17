@@ -54,7 +54,7 @@ def main():
     print(f"[train] params={nparams}")
 
     # class-balance the loss (positives are the minority)
-    n_pos = sum(1 for _, l in train_rows if l == 1)
+    n_pos = sum(1 for _, l, _s in train_rows if l == 1)
     n_neg = len(train_rows) - n_pos
     pos_weight = torch.tensor([max(1.0, n_neg / max(1, n_pos))], device=device)
     loss_fn = torch.nn.BCEWithLogitsLoss(pos_weight=pos_weight)
