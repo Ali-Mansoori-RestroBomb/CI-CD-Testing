@@ -182,4 +182,25 @@ describe('masterRegister.service — core ledger', () => {
     assert.equal(out.leaks.creditPOs.total, 3200);
     assert.equal(out.leaks.creditPOs.items[0].supplierName, 'VeggieCo');
   });
+
+  test('float continuity: flags a break, tolerates recorded bank deposits', async () => {
+    const catBank = await ExpenseCategory.create({ restaurantId: rid, name: 'Bank Deposit', kind: 'withdrawal' });
+    // (Days 8–10: must be in the past — the ledger omits future days of the current month.)
+    // Day 8 closes counted 8000
+    await ShiftReport.create({ restaurantId: rid, shiftDate: at(8), openedAt: at(8, 3), closedAt: at(8, 16), closedByName: 'R', openingFloat: 1000, status: 'closed', paymentSummary: { cash: { expected: 8000, actual: 8000, variance: 0 } } });
+    // 6000 banked that evening (recorded) → 2000 should remain as float
+    await Expense.create({ restaurantId: rid, type: 'withdrawal', amount: 6000, paymentMode: 'cash', category: catBank._id, occurredAt: at(8, 18), approval: { status: 'approved' } });
+    // Day 9 opens with 2000 → continuous, no break
+    await ShiftReport.create({ restaurantId: rid, shiftDate: at(9), openedAt: at(9, 3), closedAt: at(9, 16), closedByName: 'R', openingFloat: 2000, status: 'closed', paymentSummary: { cash: { expected: 4000, actual: 4000, variance: 0 } } });
+    // Day 10 opens with 1500 but day 9 counted 4000 and nothing was banked → break of −2500
+    await ShiftReport.create({ restaurantId: rid, shiftDate: at(10), openedAt: at(10, 3), closedAt: at(10, 16), closedByName: 'R', openingFloat: 1500, status: 'closed', paymentSummary: { cash: { expected: 3000, actual: 3000, variance: 0 } } });
+
+    const out = await svc.buildMasterRegister(rid, restaurant, '2026-07');
+    const d9 = out.days.find((d) => d.date === '2026-07-09');
+    const d10 = out.days.find((d) => d.date === '2026-07-10');
+    assert.equal(d9.flags.floatBreak, false);
+    assert.equal(d10.flags.floatBreak, true);
+    assert.equal(d10.flags.floatGap, -2500);
+    assert.equal(out.statement.cashAudit.floatBreaks, 1);
+  });
 });

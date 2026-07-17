@@ -203,6 +203,24 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     });
   }
 
+  // ---- float continuity: cash must survive the night --------------------
+  // prev = last row with a REAL count; carry its closedAt + counted forward.
+  // Recorded bank deposits between prev close and today's open explain a
+  // smaller float; anything else beyond ₹1 is a break.
+  let prev = null; // { counted, closedAt }
+  for (const d of days) {
+    if (d.shiftId && d.openingFloat != null && prev) {
+      const banked = bankOutEvents
+        .filter((ev) => ev.at > prev.closedAt && (!d.openedAtForCheck || ev.at <= d.openedAtForCheck))
+        .reduce((s, ev) => s + ev.amount, 0);
+      const expectedFloat = prev.counted - banked;
+      const gap = round2(d.openingFloat - expectedFloat);
+      if (Math.abs(gap) > 1) { d.flags.floatBreak = true; d.flags.floatGap = gap; }
+    }
+    if (d.status === 'clean' || d.status === 'variance') prev = { counted: d.cashCounted, closedAt: d.closedAtForCheck };
+    else if (d.status === 'not_counted' || d.status === 'never_opened') prev = null; // can't assert across audit gaps
+  }
+
   // ---- statement totals + leak panels -----------------------------------
   const statement = {
     in: { sales: 0, byMethod: emptyByMethod(), depositsIn: 0 },
