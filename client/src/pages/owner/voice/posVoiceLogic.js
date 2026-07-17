@@ -85,6 +85,14 @@ export function variantFromSpeech(item, transcript) {
   return null;
 }
 
+// While the variant picker is armed, the staff may ask BACK instead of answering
+// ("kaun se kaun se variant hai?", "kya options hai?"). That's a question — answer
+// with the labels, don't count it as a failed answer.
+const VARIANT_QUESTION = /\b(kya|kaun|kaunsa|kaunse|konsa|konse|which|kitne|option|options|variant|variants|batao|bata)\b/i;
+export function isVariantQuestion(transcript) {
+  return VARIANT_QUESTION.test(String(transcript || ''));
+}
+
 export function resolveAddAction(menuItems, action) {
   if (!action) return { kind: 'miss' };
   if (action.action === 'clarify') return { kind: 'clarify', candidates: action.candidates || [], reason: action.reason };

@@ -39,7 +39,7 @@ import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
 import { fetchCartUpsell } from '../../../api/brain.js';
 import { speakText } from '../../../services/slingSpeaker.js';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
-import { isAffirmative, isNegative, variantFromSpeech, normSpeech } from '../voice/posVoiceLogic.js';
+import { isAffirmative, isNegative, variantFromSpeech, normSpeech, isVariantQuestion } from '../voice/posVoiceLogic.js';
 import { playEarcon } from '../voice/earcon.js';
 import { useSlingCoachStore } from '../../../store/slingCoachStore.js';
 import { flattenBillOrders } from './useSpotMapData.js';
@@ -680,8 +680,15 @@ export default function OrderScreen({
       if (isNegative(transcript)) { pendingVariantRef.current = null; h.setPickerItem?.(null); speak('Theek hai, cancel'); return; }
       const match = variantFromSpeech(pv.item, transcript);
       if (!match) {
-        pv.tries = (pv.tries || 0) + 1;
         const labels = (pv.item.priceVariants || []).map((v) => v.label).filter(Boolean).join(' ya ');
+        // Asking BACK ("kaun se variant hai?") is a question — answer it, keep the
+        // conversation open, and don't count it as a failed answer.
+        if (isVariantQuestion(transcript)) {
+          pv.armedAt = Date.now();
+          speak(`${pv.item.name} mein ${labels} hai — kaunsa?`);
+          return;
+        }
+        pv.tries = (pv.tries || 0) + 1;
         speak(pv.tries >= 2 ? `Screen pe tap karo — ya boliye: ${labels}` : `${labels} — kaunsa?`);
         return;
       }
@@ -806,14 +813,29 @@ export default function OrderScreen({
               continue;
             }
           }
-          if (h.needsPicker?.(m)) { ask.push(m.name); continue; }
+          if (h.needsPicker?.(m)) { ask.push({ m, q }); continue; }
           for (let i = 0; i < q; i++) h.rawAdd?.(m);
           added.push(`${q > 1 ? q + ' ' : ''}${m.name}`);
         }
         if (added.length) playEarcon();
         const parts = [];
         if (added.length) parts.push(`${added.join(', ')} add kiya`);
-        if (ask.length) parts.push(`${ask.join(', ')} ke liye variant alag se bolo`);
+        if (ask.length === 1) {
+          // ONE open variant question → arm the conversational picker, same as a
+          // single add ("eggs benedict" then "kaun se variant hai?" now converses).
+          const { m, q } = ask[0];
+          const labels = (m.priceVariants || []).map((v) => v.label).filter(Boolean);
+          voiceItemPhraseRef.current = transcript;
+          h.add?.(m); // opens the picker on screen (visual confirm)
+          if (labels.length > 1) {
+            pendingVariantRef.current = { item: m, qty: q, armedAt: Date.now() };
+            parts.push(`${m.name}: ${labels.join(' ya ')} — kaunsa?`);
+          } else {
+            parts.push(`${m.name} — screen pe select karo`);
+          }
+        } else if (ask.length) {
+          parts.push(`${ask.map((x) => x.m.name).join(', ')} ke liye variant alag se bolo`);
+        }
         const realMissed = missed.filter(Boolean);
         if (realMissed.length) parts.push(`${realMissed.join(', ')} samajh nahi aaya`);
         speak(parts.join('. ') || 'Samajh nahi aaya, dubara boliye');

@@ -1,7 +1,7 @@
 // client/src/pages/owner/voice/__tests__/posVoiceLogic.test.js
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
-import { isAffirmative, isNegative, resolveAddAction, variantFromSpeech, detectWake, numberFromSpeech } from '../posVoiceLogic.js';
+import { isAffirmative, isNegative, resolveAddAction, variantFromSpeech, detectWake, numberFromSpeech, isVariantQuestion } from '../posVoiceLogic.js';
 
 const MENU = [
   { _id: 'm3', name: 'Masala Chai' },
@@ -76,6 +76,19 @@ describe('detectWake ("chotu" gate)', () => {
   });
   it('after a leading filler ("haan chotu punch karo") still wakes', () => {
     assert.equal(detectWake('haan chotu punch karo').wake, true);
+  });
+});
+
+describe('isVariantQuestion (asking back while the picker is armed)', () => {
+  it('questions about variants are recognized', () => {
+    for (const t of ['Kaun se kaun se variant hai?', 'kya variant hai', 'kya options hai', 'which one', 'variants batao']) {
+      assert.equal(isVariantQuestion(t), true, t);
+    }
+  });
+  it('plain answers are NOT questions', () => {
+    for (const t of ['full kar do', 'half', 'aadha', 'nahi rehne do']) {
+      assert.equal(isVariantQuestion(t), false, t);
+    }
   });
 });
 
