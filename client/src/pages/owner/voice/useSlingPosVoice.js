@@ -145,6 +145,9 @@ export default function useSlingPosVoice({
         wakeRef.current = engine;
         wakeReadyRef.current = !!engine?.ready;
         engine?.start?.();
+        // Positive mode signal so live testing can tell "on-device gate armed" from
+        // "silent send-everything fallback" (the only other logs here are failures).
+        console.info('[sling-voice] wake mode:', wakeReadyRef.current ? 'ON-DEVICE (gate armed)' : 'FALLBACK (send-everything + server detectWake)');
       } catch (e) {
         wakeReadyRef.current = false;
         console.debug('[sling-voice] wake engine unavailable — fallback to detectWake', e?.message);
