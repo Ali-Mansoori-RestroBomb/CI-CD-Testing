@@ -178,6 +178,32 @@ const NOTE_CUES = new Set(['mat', 'bina', 'kam', 'zyada', 'zada', 'extra', 'no',
 const NOTE_LEAD = new Set(['note', 'instruction', 'likho', 'likh']);
 const NOTE_SEPS = [['ke', 'saath'], ['mein'], ['me'], ['pe'], ['par']];
 
+// Set an absolute quantity on a cart line. EXPLICIT markers only ("quantity", or a number
+// with "rakho") so the tested trailing-qty add ("samosa chaar kar do" = add 4) and
+// hold_order ("hold pe rakho", no number) are untouched. Returns { qty, itemPhrase } or null.
+const RAKHO_TAILS = [['hi', 'rakho'], ['hi', 'rakhna'], ['rakho'], ['rakhna'], ['rakh', 'do']];
+function parseSetQuantity(toks) {
+  const qi = toks.indexOf('quantity');
+  if (qi >= 0) {
+    let qty = null;
+    for (let k = qi + 1; k < toks.length; k++) { const q = asQty(toks[k]); if (q != null) { qty = q; break; } }
+    if (qty == null) return null;
+    let head = toks.slice(0, qi);
+    while (head.length && ['ki', 'ka', 'ke'].includes(head[head.length - 1])) head = head.slice(0, -1);
+    return { qty, itemPhrase: head.join(' ') };
+  }
+  for (const tail of RAKHO_TAILS) {
+    if (endsWithSeq(toks, tail)) {
+      const head = toks.slice(0, toks.length - tail.length);
+      if (!head.length) return null;
+      const qty = asQty(head[head.length - 1]);
+      if (qty == null) return null; // "hold pe rakho" — no number → not a set
+      return { qty, itemPhrase: head.slice(0, -1).join(' ') };
+    }
+  }
+  return null;
+}
+
 function normalize(transcript) {
   return String(transcript || '')
     .toLowerCase()
@@ -350,6 +376,10 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
         }
       }
     }
+    // Set an absolute quantity ("<item> ki quantity N", "ek hi rakho"). Explicit markers
+    // only — bare "<item> N kar do" stays an add, "hold pe rakho" stays hold_order.
+    const setQ = parseSetQuantity(ftoks);
+    if (setQ) return { intent: 'set_quantity', qty: setQ.qty, itemPhrase: setQ.itemPhrase };
   }
   const negated = toks.some((t) => NEGATIONS.has(t));
 

@@ -262,3 +262,20 @@ describe('add note (B.2)', () => {
     assert.notEqual(floor('chai mein adrak').intent, 'add_note');
   });
 });
+
+describe('set quantity (B.2.1)', () => {
+  const floor = (t) => matchCommand(t, { surface: 'floor' });
+  it('"<item> ki quantity N (kar do)" → set_quantity', () => {
+    assert.deepEqual(floor('cappuccino ki quantity ek kar do'), { intent: 'set_quantity', qty: 1, itemPhrase: 'cappuccino' });
+    assert.deepEqual(floor('paneer sizzler quantity 3'), { intent: 'set_quantity', qty: 3, itemPhrase: 'paneer sizzler' });
+  });
+  it('number + "rakho" → set_quantity (item or last line)', () => {
+    assert.deepEqual(floor('ek rakho'), { intent: 'set_quantity', qty: 1, itemPhrase: '' });
+    assert.deepEqual(floor('ek hi rakho'), { intent: 'set_quantity', qty: 1, itemPhrase: '' });
+    assert.deepEqual(floor('cappuccino do rakho'), { intent: 'set_quantity', qty: 2, itemPhrase: 'cappuccino' });
+  });
+  it('does NOT hijack the tested trailing-qty add or hold_order', () => {
+    assert.equal(floor('samosa chaar kar do').intent, 'add_item'); // add 4, unchanged
+    assert.equal(floor('hold pe rakho').intent, 'hold_order');     // no number → stays hold
+  });
+});

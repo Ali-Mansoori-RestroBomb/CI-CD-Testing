@@ -75,3 +75,10 @@ test('add_note → add_note action carrying itemPhrase + note', () => {
   assert.deepEqual(intentToAction('add_note', { itemPhrase: 'pizza', note: 'pyaaz mat daalo' }), { action: 'add_note', itemPhrase: 'pizza', note: 'pyaaz mat daalo' });
   assert.deepEqual(intentToAction('add_note', { note: 'kam teekha' }), { action: 'add_note', itemPhrase: '', note: 'kam teekha' });
 });
+
+test('set_quantity with a resolved item → set_qty', () => {
+  assert.deepEqual(intentToAction('set_quantity', { qty: 3, itemPhrase: 'cappuccino', resolved: { itemId: 'a1', name: 'Cappuccino' } }), { action: 'set_qty', itemId: 'a1', qty: 3, resolvedName: 'Cappuccino' });
+});
+test('set_quantity with no item → set_qty on the last line', () => {
+  assert.deepEqual(intentToAction('set_quantity', { qty: 1, itemPhrase: '' }), { action: 'set_qty', target: 'last', qty: 1 });
+});

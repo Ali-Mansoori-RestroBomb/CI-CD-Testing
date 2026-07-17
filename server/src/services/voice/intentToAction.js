@@ -44,6 +44,11 @@ export function intentToAction(intent, ctx = {}) {
       return { action: 'apply_offer', phrase: ctx.itemPhrase || '' };
     case 'add_note':
       return { action: 'add_note', itemPhrase: ctx.itemPhrase || '', note: ctx.note || '' };
+    case 'set_quantity':
+      if (resolved && resolved.itemId) return { action: 'set_qty', itemId: resolved.itemId, qty: qty || 1, resolvedName: resolved.name };
+      if (!itemPhrase) return { action: 'set_qty', target: 'last', qty: qty || 1 };
+      if (resolved && resolved.ambiguous) return { action: 'clarify', reason: 'ambiguous_item', candidates: resolved.candidates || [], phrase: itemPhrase };
+      return { action: 'clarify', reason: 'unresolved_item', phrase: itemPhrase };
     case 'open_table':
       return { action: 'open_table', table: ctx.table };
     case 'open_counter':

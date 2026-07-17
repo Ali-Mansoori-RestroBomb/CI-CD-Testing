@@ -81,7 +81,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
           if (then.action && then.action !== 'none') act.then = then;
           return act;
         }
-        const needsItem = (r.intent === 'add_item' || r.intent === 'remove_item') && r.itemPhrase;
+        const needsItem = (r.intent === 'add_item' || r.intent === 'remove_item' || r.intent === 'set_quantity') && r.itemPhrase;
         const resolved = needsItem ? index.resolve(r.itemPhrase) : undefined;
         const act = intentToAction(r.intent, { qty: r.qty, resolved, itemPhrase: r.itemPhrase, table: r.table, name: r.name, phone: r.phone, method: r.method, target: r.target, note: r.note });
         if (resolved) {
