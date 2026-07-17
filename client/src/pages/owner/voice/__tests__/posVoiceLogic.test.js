@@ -2,6 +2,7 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { isAffirmative, isNegative, resolveAddAction, variantFromSpeech, detectWake, numberFromSpeech, isVariantQuestion } from '../posVoiceLogic.js';
+import { parsePaymentMethod, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../posVoiceLogic.js';
 
 const MENU = [
   { _id: 'm3', name: 'Masala Chai' },
@@ -103,5 +104,94 @@ describe('numberFromSpeech (bare table number on the grid)', () => {
     assert.equal(numberFromSpeech('do cutting aur ek samosa'), null);
     assert.equal(numberFromSpeech('table 4 pe order lo'), null);
     assert.equal(numberFromSpeech('kya bola'), null);
+  });
+});
+
+describe('parsePaymentMethod', () => {
+  it('maps Hinglish + wallets to canonical methods', () => {
+    assert.equal(parsePaymentMethod('cash'), 'cash');
+    assert.equal(parsePaymentMethod('nakad se'), 'cash');
+    assert.equal(parsePaymentMethod('gpay kar do'), 'upi');
+    assert.equal(parsePaymentMethod('phonepe'), 'upi');
+    assert.equal(parsePaymentMethod('card pe'), 'card');
+  });
+  it('returns null when no method is present', () => {
+    assert.equal(parsePaymentMethod('haan theek hai'), null);
+  });
+});
+
+describe('settleTurn (armed settle state machine)', () => {
+  it('entry with a method → jumps to confirm', () => {
+    const r = settleTurn(null, 'settle karo', { total: 340, methodFromAction: 'cash' });
+    assert.equal(r.state.step, 'confirm');
+    assert.equal(r.state.method, 'cash');
+    assert.match(r.say, /settle kar doon/i);
+  });
+  it('entry with no method → asks for method', () => {
+    const r = settleTurn(null, 'settle karo', { total: 340 });
+    assert.equal(r.state.step, 'method');
+    assert.match(r.say, /cash.*upi.*card/i);
+  });
+  it('method step parses the spoken method → confirm', () => {
+    const r = settleTurn({ step: 'method', tries: 0 }, 'UPI', { total: 340 });
+    assert.equal(r.state.step, 'confirm');
+    assert.equal(r.state.method, 'upi');
+  });
+  it('confirm + haan → fires settle and disarms', () => {
+    const r = settleTurn({ step: 'confirm', method: 'cash', tries: 0 }, 'haan', { total: 340 });
+    assert.deepEqual(r.settle, { paymentMethod: 'cash' });
+    assert.equal(r.state, null);
+    assert.equal(r.done, true);
+  });
+  it('any step + na → cancels and disarms', () => {
+    const r = settleTurn({ step: 'confirm', method: 'cash', tries: 0 }, 'nahi', { total: 340 });
+    assert.equal(r.state, null);
+    assert.equal(r.settle, undefined);
+    assert.match(r.say, /cancel/i);
+  });
+  it('method step: second unrecognized try → falls back to the sheet', () => {
+    const r1 = settleTurn({ step: 'method', tries: 0 }, 'kya bola', { total: 340 });
+    assert.equal(r1.state.step, 'method');
+    assert.equal(r1.state.tries, 1);
+    const r2 = settleTurn(r1.state, 'kya bola', { total: 340 });
+    assert.equal(r2.state, null);
+    assert.equal(r2.openSheet, true);
+  });
+});
+
+describe('resolveOfferFromSpeech', () => {
+  const OFFERS = [
+    { _id: 'o1', name: 'Flat 10%', code: 'FLAT10' },
+    { _id: 'o2', name: 'Weekend Special', code: 'WKND' },
+  ];
+  it('matches by name tokens', () => {
+    assert.equal(resolveOfferFromSpeech(OFFERS, 'flat 10').offer._id, 'o1');
+    assert.equal(resolveOfferFromSpeech(OFFERS, 'weekend').offer._id, 'o2');
+  });
+  it('matches by code', () => {
+    assert.equal(resolveOfferFromSpeech(OFFERS, 'flat10').offer._id, 'o1');
+  });
+  it('no match → none with the offer list for read-back', () => {
+    const r = resolveOfferFromSpeech(OFFERS, 'biryani');
+    assert.equal(r.none, true);
+    assert.equal(r.offers.length, 2);
+  });
+  it('empty phrase → none', () => {
+    assert.equal(resolveOfferFromSpeech(OFFERS, '').none, true);
+  });
+});
+
+describe('resolveCartLineByPhrase', () => {
+  const CART = [
+    { menuItemId: 'a', name: 'Margherita Pizza' },
+    { menuItemId: 'b', name: 'Cold Coffee' },
+  ];
+  it('finds a line by a name token', () => {
+    assert.equal(resolveCartLineByPhrase(CART, 'pizza').menuItemId, 'a');
+    assert.equal(resolveCartLineByPhrase(CART, 'coffee').menuItemId, 'b');
+  });
+  it('returns null when nothing matches', () => {
+    assert.equal(resolveCartLineByPhrase(CART, 'noodles'), null);
+    assert.equal(resolveCartLineByPhrase(CART, ''), null);
   });
 });
