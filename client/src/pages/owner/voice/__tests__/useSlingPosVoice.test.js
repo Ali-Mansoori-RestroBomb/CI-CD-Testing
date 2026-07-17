@@ -1,21 +1,82 @@
 // client/src/pages/owner/voice/__tests__/useSlingPosVoice.test.js
-import { test } from 'vitest';
+import { test, beforeEach } from 'vitest';
 import assert from 'node:assert/strict';
 import { renderHook, act } from '@testing-library/react';
 import useSlingPosVoice from '../useSlingPosVoice.js';
+import { _resetForTest, isAwake, wakeAttention } from '../../../../services/slingSpeaker.js';
 
-test('an utterance posts WAV and fires onAction with the action + transcript', async () => {
-  let speechEnd;
+beforeEach(() => _resetForTest());
+
+// Harness: queue of server responses; each speechEnd() consumes the next one.
+function setup({ responses, requireWake = true }) {
   const actions = [];
+  const queue = [...responses];
+  let speechEnd;
   const createVad = async ({ onSpeechEnd }) => { speechEnd = onSpeechEnd; return { start() {}, pause() {}, destroy() {} }; };
-  const postUtterance = async () => ({ transcript: 'do cutting', kind: 'command', action: { action: 'add_line', itemId: 'm3', qty: 2 } });
-  renderHook(() => useSlingPosVoice({
+  const postUtterance = async () => queue.shift();
+  const hook = renderHook(() => useSlingPosVoice({
     restaurantId: 'r1', enabled: true, onAction: (a) => actions.push(a),
-    createVad, postUtterance, autoStart: true,
+    createVad, postUtterance, autoStart: true, requireWake,
   }));
-  await act(async () => { await Promise.resolve(); });   // let autoStart create the VAD
-  await act(async () => { await speechEnd(new Float32Array(1600)); });
+  return { actions, utter: () => speechEnd(new Float32Array(1600)), hook };
+}
+
+test('requireWake:false — an utterance posts WAV and fires onAction (raw loop)', async () => {
+  const { actions, utter } = setup({
+    requireWake: false,
+    responses: [{ transcript: 'do cutting', kind: 'command', action: { action: 'add_line', itemId: 'm3', qty: 2 } }],
+  });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await utter(); });
   assert.equal(actions.length, 1);
   assert.equal(actions[0].action.action, 'add_line');
   assert.equal(actions[0].transcript, 'do cutting');
+});
+
+test('asleep + no wake word → command is DROPPED (ambient chatter guard)', async () => {
+  const { actions, utter } = setup({
+    responses: [{ transcript: 'do samosa add karo', kind: 'command', action: { action: 'add_line', itemId: 'm3', qty: 2 } }],
+  });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await utter(); });
+  assert.equal(actions.length, 0);
+  assert.equal(isAwake(), false);
+});
+
+test('"chotu <command>" wakes AND executes; follow-up command rides the open window', async () => {
+  const { actions, utter } = setup({
+    responses: [
+      { transcript: 'chotu do cutting', kind: 'command', action: { action: 'add_line', itemId: 'm3', qty: 2 } },
+      { transcript: 'ek samosa', kind: 'command', action: { action: 'add_line', itemId: 'm7', qty: 1 } },
+    ],
+  });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await utter(); }); // wake + command in one breath
+  assert.equal(actions.length, 1);
+  assert.equal(isAwake(), true);
+  await act(async () => { await utter(); }); // no wake word — window is open
+  assert.equal(actions.length, 2);
+  assert.equal(actions[1].action.itemId, 'm7');
+});
+
+test('bare "chotu" → wake_only action (page speaks "haan boliye")', async () => {
+  const { actions, utter } = setup({
+    responses: [{ transcript: 'Chotu', kind: 'command', action: { action: 'none', reason: 'unrecognized' } }],
+  });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await utter(); });
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].action.action, 'wake_only');
+  assert.equal(isAwake(), true);
+});
+
+test('already-awake window accepts answers without re-waking (armed flows)', async () => {
+  wakeAttention(); // e.g. Sling just asked "kaunsa variant?"
+  const { actions, utter } = setup({
+    responses: [{ transcript: 'full kar do', kind: 'command', action: { action: 'none', reason: 'unrecognized' } }],
+  });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await utter(); });
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].transcript, 'full kar do');
 });

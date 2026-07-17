@@ -94,7 +94,7 @@ const TRAILING_VERB_BIGRAMS = [
 // Leading acknowledgement/filler words ("HAA 1 barbeque chicken add kar do") — stripped
 // from the FRONT of floor utterances before parsing. Bare "haan" still works for the
 // armed confirm flows (those read the raw transcript client-side, not this parse).
-const LEADING_FILLERS = new Set(['haa', 'haan', 'ha', 'han', 'haanji', 'yes', 'ok', 'okay', 'to', 'toh', 'acha', 'accha', 'achha', 'bhai', 'boss', 'phir', 'aur', 'theek', 'hai', 'jaldi', 'pakka', 'chalo', 'chhotu', 'chotu', 'sling']);
+const LEADING_FILLERS = new Set(['haa', 'haan', 'ha', 'han', 'haanji', 'yes', 'ok', 'okay', 'to', 'toh', 'acha', 'accha', 'achha', 'bhai', 'boss', 'phir', 'aur', 'theek', 'hai', 'jaldi', 'pakka', 'chalo', 'chhotu', 'chotu', 'chotoo', 'chottu', 'choto', 'sling']);
 
 // Trailing remove-phrases: "<item> nikaal do / hata do / cancel karo" → remove_item.
 // Without this, a REMOVE request falls into the add_item fallback and ADDS the item.

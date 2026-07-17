@@ -12,7 +12,7 @@ import useSlingPosVoice from './voice/useSlingPosVoice.js';
 import { resolveAddAction, isAffirmative, isNegative } from './voice/posVoiceLogic.js';
 import { playEarcon } from './voice/earcon.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
-import { speakLine } from '../../api/brain.js';
+import { speakText } from '../../services/slingSpeaker.js';
 
 export default function QsrPosPage() {
   const user = useAuthStore((s) => s.user);
@@ -248,10 +248,8 @@ export default function QsrPosPage() {
   const voiceItemPhraseRef = useRef('');
 
   const speak = useCallback((text) => {
-    // One Sling voice — reuse the floor bubble's speak path (POST /floor/voice/speak).
-    speakLine(restaurantId, text)
-      .then((data) => { if (data?.audioBase64) new Audio(`data:audio/wav;base64,${data.audioBase64}`).play().catch(() => {}); })
-      .catch(() => {});
+    // One Sling mouth — shared channel (no overlapping lines, echo-guarded mic).
+    speakText(restaurantId, text);
   }, [restaurantId]);
 
   const logCorrection = useCallback((transcript, itemPhrase, chosenItemId) => {
@@ -297,7 +295,11 @@ export default function QsrPosPage() {
       case 'punch':
         if (!cart.length) { speak('Cart khaali hai'); break; }
         awaitingPunchRef.current = true;
-        speak(`${cartCount} items, punch karun? Haan ya nahi bolein`);
+        speak(`${cartCount} items, punch kar doon? Haan ya na bolein`);
+        break;
+      case 'wake_only':
+        playEarcon(880, 120);
+        speak('Haan boliye');
         break;
       default:
         break;

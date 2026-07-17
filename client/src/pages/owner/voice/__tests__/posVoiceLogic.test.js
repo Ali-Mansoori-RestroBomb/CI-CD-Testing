@@ -1,7 +1,7 @@
 // client/src/pages/owner/voice/__tests__/posVoiceLogic.test.js
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
-import { isAffirmative, isNegative, resolveAddAction, variantFromSpeech } from '../posVoiceLogic.js';
+import { isAffirmative, isNegative, resolveAddAction, variantFromSpeech, detectWake } from '../posVoiceLogic.js';
 
 const MENU = [
   { _id: 'm3', name: 'Masala Chai' },
@@ -48,5 +48,33 @@ describe('variantFromSpeech (phonetic)', () => {
   });
   it('no match -> null (re-prompt, never guess)', () => {
     assert.equal(variantFromSpeech(OMELETTE, 'kya bola'), null);
+  });
+});
+
+describe('detectWake ("chotu" gate)', () => {
+  it('wake word up front → wake + command remainder', () => {
+    const r = detectWake('Chotu, table 4 ka order le');
+    assert.equal(r.wake, true);
+    assert.equal(r.rest, 'table 4 ka order le');
+  });
+  it('STT spellings all fold to the same wake', () => {
+    for (const t of ['chhotu do chai', 'chotoo do chai', 'chottu do chai', 'choto do chai']) {
+      assert.equal(detectWake(t).wake, true, t);
+    }
+  });
+  it('bare "chotu" → wake with empty rest (page answers "haan boliye")', () => {
+    const r = detectWake('Chotu.');
+    assert.equal(r.wake, true);
+    assert.equal(r.rest, '');
+  });
+  it('plain speech does NOT wake', () => {
+    assert.equal(detectWake('do cutting aur ek samosa').wake, false);
+    assert.equal(detectWake('bhaiya bill de do').wake, false);
+  });
+  it('mid-sentence mention (past the first 3 tokens) does NOT wake — ambient chatter', () => {
+    assert.equal(detectWake('woh bola ki uska chotu bhai aayega').wake, false);
+  });
+  it('after a leading filler ("haan chotu punch karo") still wakes', () => {
+    assert.equal(detectWake('haan chotu punch karo').wake, true);
   });
 });

@@ -36,7 +36,8 @@ import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
-import { fetchCartUpsell, speakLine } from '../../../api/brain.js';
+import { fetchCartUpsell } from '../../../api/brain.js';
+import { speakText } from '../../../services/slingSpeaker.js';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
 import { isAffirmative, isNegative, variantFromSpeech, normSpeech } from '../voice/posVoiceLogic.js';
 import { playEarcon } from '../voice/earcon.js';
@@ -653,10 +654,9 @@ export default function OrderScreen({
   const pendingAddonRef = useRef(null);   // { lineId, item, armedAt } — voice asked "add-on?"
 
   const speak = useCallback((text) => {
-    // One Sling voice — reuse the floor bubble's speak path (POST /floor/voice/speak).
-    speakLine(restaurantId, text)
-      .then((d) => { if (d?.audioBase64) new Audio(`data:audio/wav;base64,${d.audioBase64}`).play().catch(() => {}); })
-      .catch(() => {});
+    // One Sling mouth — shared channel queues lines instead of talking over the
+    // bubble's coach speech, and lets the mic drop its own echo.
+    speakText(restaurantId, text);
   }, [restaurantId]);
 
   const logVoiceCorrection = useCallback((transcript, itemPhrase, chosenItemId) => {
@@ -874,13 +874,18 @@ export default function OrderScreen({
         speak(`${n} item hain. Punch kar doon? Haan ya na boliye`);
         break;
       }
+      case 'wake_only':
+        // Bare "chotu" — acknowledge, the attention window is now open.
+        playEarcon(880, 120);
+        speak('Haan boliye');
+        break;
       default:
         break;
     }
   }, [speak, logVoiceCorrection]);
 
   const {
-    voiceOn: slingVoiceOn, muted: slingVoiceMuted, lastHeard: slingLastHeard,
+    voiceOn: slingVoiceOn, muted: slingVoiceMuted, awake: slingAwake, lastHeard: slingLastHeard,
     toggleMute: toggleSlingVoice, start: startSlingVoice,
   } = useSlingPosVoice({
     restaurantId,
@@ -1387,8 +1392,10 @@ export default function OrderScreen({
             onClick={() => { if (!slingVoiceOn) startSlingVoice(); else toggleSlingVoice(); }}
             aria-label={slingVoiceMuted ? 'Voice muted' : (slingVoiceOn ? 'Voice listening' : 'Start voice')}
             aria-pressed={slingVoiceOn && !slingVoiceMuted}
-            title={slingLastHeard || 'Sling voice'}
-            className={`shrink-0 p-2 rounded-lg border transition-colors ${slingVoiceOn && !slingVoiceMuted ? 'bg-green-50 border-green-300 text-green-700' : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100'}`}
+            title={slingLastHeard || 'Sling voice — "chotu" bolke command do'}
+            className={`shrink-0 p-2 rounded-lg border transition-colors ${slingVoiceOn && !slingVoiceMuted
+              ? (slingAwake ? 'bg-green-100 border-green-400 text-green-700 animate-pulse' : 'bg-green-50 border-green-300 text-green-700')
+              : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100'}`}
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
               <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />

@@ -22,6 +22,25 @@ export function isNegative(transcript) { return isNegativeRaw(transcript); }
 /** Exported for the OrderScreen add-on matcher. */
 export const normSpeech = norm;
 
+// Wake words — Sling only obeys when addressed ("chotu, table 4 ka order le").
+// Fold-matched so STT spellings (chhotu/chotoo/chottu) all land. Scans the FIRST
+// 3 tokens only: a mid-sentence "chotu" in ambient counter chatter must not wake
+// the mic — that was the "disturbance takes multiple orders" pilot bug.
+const WAKE_WORDS = new Set(['chotu', 'chhotu', 'chotoo', 'chottu', 'choto', 'sling']);
+const WAKE_FOLDS = new Set(['chotu', 'sling'].map(foldToken));
+
+/** → { wake, rest } — rest is the transcript after the wake word (for wake-only detection). */
+export function detectWake(transcript) {
+  const toks = norm(transcript).split(' ').filter(Boolean);
+  const scan = Math.min(3, toks.length);
+  for (let i = 0; i < scan; i++) {
+    if (WAKE_WORDS.has(toks[i]) || WAKE_FOLDS.has(foldToken(toks[i]))) {
+      return { wake: true, rest: toks.slice(i + 1).join(' ') };
+    }
+  }
+  return { wake: false, rest: toks.join(' ') };
+}
+
 // Hindi portion words → variant-label words ("aadha kar do" answers a Half/Full ask).
 export const VOICE_VARIANT_WORDS = { aadha: 'half', adha: 'half', pura: 'full', poora: 'full', chota: 'small', chhota: 'small', bada: 'large', badi: 'large' };
 

@@ -170,6 +170,9 @@ test('variant question: "<item> mein kya variant hai" = query_variants; bare "ni
 
 test('grid + order-control intents (open_table / modes / hold / customer)', () => {
   assert.deepEqual(matchCommand('chotu table 4 ka order le', { surface: 'floor' }), { intent: 'open_table', table: 4 });
+  // STT wake-word drift ("chotoo/chottu") strips as a leading filler too
+  assert.deepEqual(matchCommand('chotoo table 4 ka order le', { surface: 'floor' }), { intent: 'open_table', table: 4 });
+  assert.equal(matchCommand('chottu do chai add karo', { surface: 'floor' }).intent, 'add_item');
   assert.deepEqual(matchCommand('table chaar kholo', { surface: 'floor' }), { intent: 'open_table', table: 4 });
   assert.equal(matchCommand('takeaway kar do', { surface: 'floor' }).intent, 'mode_takeaway');
   assert.equal(matchCommand('dine in karo', { surface: 'floor' }).intent, 'mode_dinein');

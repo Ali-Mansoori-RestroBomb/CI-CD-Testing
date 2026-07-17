@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { fetchFloorSignals, fetchUpsellRoi, speakLine } from '../../api/brain.js';
+import { playB64 } from '../../services/slingSpeaker.js';
 import { useSocket } from '../../hooks/useSocket.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
 
@@ -76,7 +77,6 @@ export default function SlingBubble({ restaurantId }) {
   const [roi, setRoi] = useState(null);       // "Sling made you ₹X this week" — the proof receipt
   const [speakOn, setSpeakOn] = useState(() => { try { return localStorage.getItem('sling_speak') === '1'; } catch { return false; } });
   const lastSpokeRef = useRef('');
-  const audioRef = useRef(null);      // single playing element — stop it before the next line (no clash)
   const speakTimerRef = useRef(null); // debounce so rapid changes collapse to the settled line
   const [flash, setFlash] = useState(null);  // ephemeral live-event line (reacts instantly)
   const [pos, setPos] = useState(null);      // null = default bottom-right; else {left, top} of the PILL
@@ -150,15 +150,10 @@ export default function SlingBubble({ restaurantId }) {
   const coachSeed = coach?.seedName || '';
   useEffect(() => { if (coachSeed) announce(); }, [coachSeed, announce]);
 
-  // Play a base64 WAV, stopping any previous line (single element → no clash).
-  const playAudioB64 = useCallback((b64) => {
-    try { audioRef.current?.pause(); } catch { /* ignore */ }
-    try {
-      const a = new Audio(`data:audio/wav;base64,${b64}`);
-      audioRef.current = a;
-      a.play().catch(() => {});
-    } catch { /* ignore */ }
-  }, []);
+  // Route through Sling's ONE shared mouth (slingSpeaker) — coach/upsell lines now
+  // QUEUE behind the voice-loop acks instead of talking over them, and the POS mic
+  // can echo-guard against this audio too (it caused the "repeats itself" loop).
+  const playAudioB64 = useCallback((b64) => { playB64(b64); }, []);
 
   // Sling speaks — when enabled, voice the current top line to the earphone (deduped).
   // Toggling ON speaks a greeting INSIDE the click gesture → unlocks browser audio so the

@@ -22,7 +22,7 @@ import SpotGrid from './SpotGrid.jsx';
 import OrderScreen from './OrderScreen.jsx';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
 import { playEarcon } from '../voice/earcon.js';
-import { speakLine } from '../../../api/brain.js';
+import { speakText } from '../../../services/slingSpeaker.js';
 import { hasPlanFeature } from '../../../config/plans.js';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
@@ -272,14 +272,17 @@ export default function SpotMapPage({ fullscreen = false }) {
   gridVoiceRef.current = { tables, tapSpot };
 
   const gridSpeak = useCallback((text) => {
-    speakLine(restaurantId, text)
-      .then((d) => { if (d?.audioBase64) new Audio(`data:audio/wav;base64,${d.audioBase64}`).play().catch(() => {}); })
-      .catch(() => {});
+    speakText(restaurantId, text); // shared mouth — queues behind other Sling lines
   }, [restaurantId]);
 
   const handleGridVoice = useCallback(({ action }) => {
     const g = gridVoiceRef.current;
     if (!action) return;
+    if (action.action === 'wake_only') {
+      playEarcon(880, 120);
+      gridSpeak('Haan boliye — table number ya order');
+      return;
+    }
     if (action.action === 'open_table') {
       const t = (g.tables || []).find((x) => String(x.tableNumber) === String(action.table));
       if (!t) { gridSpeak(`Table ${action.table} nahi mila`); return; }
@@ -295,7 +298,7 @@ export default function SpotMapPage({ fullscreen = false }) {
   }, [gridSpeak]);
 
   const {
-    voiceOn: gridVoiceOn, muted: gridVoiceMuted, lastHeard: gridLastHeard,
+    voiceOn: gridVoiceOn, muted: gridVoiceMuted, awake: gridAwake, lastHeard: gridLastHeard,
     toggleMute: toggleGridVoice, start: startGridVoice,
   } = useSlingPosVoice({
     restaurantId,
@@ -656,13 +659,15 @@ export default function SpotMapPage({ fullscreen = false }) {
               aria-label={gridVoiceMuted ? 'Voice muted' : (gridVoiceOn ? 'Voice listening' : 'Start voice')}
               aria-pressed={gridVoiceOn && !gridVoiceMuted}
               title={gridLastHeard || 'Sling voice — boliye: table number'}
-              className={`fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full border px-4 py-3 shadow-lg transition-colors ${gridVoiceOn && !gridVoiceMuted ? 'bg-green-50 border-green-300 text-green-700' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}
+              className={`fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full border px-4 py-3 shadow-lg transition-colors ${gridVoiceOn && !gridVoiceMuted
+                ? (gridAwake ? 'bg-green-100 border-green-400 text-green-700 animate-pulse' : 'bg-green-50 border-green-300 text-green-700')
+                : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
                 <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
                 <path d="M19 10v1a7 7 0 0 1-14 0v-1M12 19v3" />
               </svg>
-              <span className="text-sm font-semibold max-w-[10rem] truncate">{gridVoiceOn && !gridVoiceMuted ? (gridLastHeard || 'Sunn raha…') : 'Voice'}</span>
+              <span className="text-sm font-semibold max-w-[10rem] truncate">{gridVoiceOn && !gridVoiceMuted ? (gridAwake ? (gridLastHeard || 'Bolo…') : '"Chotu" bolo') : 'Voice'}</span>
             </button>
           )}
           <SpotGrid

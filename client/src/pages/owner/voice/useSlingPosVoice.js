@@ -1,16 +1,26 @@
 // client/src/pages/owner/voice/useSlingPosVoice.js
 // The mic → STT → action loop for Fast POS. Clone of the kitchen's useKdsVoice:
 // browser VAD cuts each utterance, we WAV-encode and POST it, and forward the
-// resolved action to the page. TTS-out is the PAGE's job (via speakLine), not here.
+// resolved action to the page. TTS-out is the PAGE's job (via slingSpeaker), not here.
+//
+// Two live-pilot guards live in this hook:
+//  - ECHO GUARD: an utterance that started while Sling's own TTS was playing is
+//    Sling hearing itself ("cappuccino add kiya" → re-parsed → re-added, looping).
+//  - WAKE GATE: commands only land when addressed ("chotu …") or inside the shared
+//    attention window a wake/command/question opened — ambient counter chatter
+//    must never punch items onto a bill. Attention state is module-level in
+//    slingSpeaker so it survives the grid → OrderScreen session handoff.
 import { useState, useEffect, useRef, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { pcmToWav } from '../../kitchen/voice/pcmToWav.js';
+import { isSpeaking, isAwake, wakeAttention, refreshAttention } from '../../../services/slingSpeaker.js';
+import { detectWake } from './posVoiceLogic.js';
 
-async function defaultCreateVad({ onSpeechEnd }) {
+async function defaultCreateVad({ onSpeechEnd, onSpeechStart }) {
   const { MicVAD } = await import('@ricky0123/vad-web');
   const vad = await MicVAD.new({
     onSpeechEnd,
-    onSpeechStart: () => console.debug('[sling-voice] speech detected…'),
+    onSpeechStart: () => { console.debug('[sling-voice] speech detected…'); onSpeechStart?.(); },
     // Vite doesn't serve the VAD model/worklet or the onnxruntime WASM from
     // node_modules — point at the CDN pinned to the EXACT installed versions
     // (model/runtime compatibility breaks across versions).
@@ -33,38 +43,72 @@ export default function useSlingPosVoice({
   createVad = defaultCreateVad,
   postUtterance = defaultPostUtterance,
   autoStart = false,
+  requireWake = true,
 }) {
   const [voiceOn, setVoiceOn] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [awake, setAwake] = useState(false);
   const [lastHeard, setLastHeard] = useState('');
   const vadRef = useRef(null);
   const mutedRef = useRef(false);
+  const ttsAtStartRef = useRef(false); // was Sling talking when this utterance began?
   useEffect(() => { mutedRef.current = muted; }, [muted]);
+
+  // Reflect the shared attention window on the UI (mic pulses while awake).
+  useEffect(() => {
+    if (!voiceOn) return undefined;
+    const iv = setInterval(() => setAwake(isAwake()), 1000);
+    return () => clearInterval(iv);
+  }, [voiceOn]);
+
+  const onSpeechStart = useCallback(() => { ttsAtStartRef.current = isSpeaking(); }, []);
 
   const onSpeechEnd = useCallback(async (float32) => {
     if (mutedRef.current) return;
+    // Half-duplex echo guard — drop utterances that overlap our own voice.
+    if (ttsAtStartRef.current || isSpeaking()) {
+      ttsAtStartRef.current = false;
+      console.debug('[sling-voice] dropped: Sling was speaking (own-echo guard)');
+      return;
+    }
     try {
       const wav = pcmToWav(float32, 16000);
       console.debug(`[sling-voice] utterance captured (${(float32.length / 16000).toFixed(1)}s) — posting`);
       const res = await postUtterance(restaurantId, wav);
       console.debug('[sling-voice] result:', res?.transcript, res?.action);
-      if (res?.transcript) setLastHeard(res.transcript);
-      if (res) onAction({ action: res.action, transcript: res.transcript, kind: res.kind, question: res.question });
+      if (!res) return;
+      if (res.transcript) setLastHeard(res.transcript);
+      if (requireWake) {
+        const { wake: wakeHeard, rest } = detectWake(res.transcript);
+        const wasAwake = isAwake();
+        if (wakeHeard) {
+          wakeAttention();
+          setAwake(true);
+          // Bare "chotu" → acknowledge and listen; the command comes next.
+          if (!rest) { onAction({ action: { action: 'wake_only' }, transcript: res.transcript, kind: res.kind }); return; }
+        } else if (!wasAwake) {
+          console.debug('[sling-voice] asleep — ignored (say "chotu" first):', res.transcript);
+          return;
+        }
+      }
+      // An understood command keeps the conversation open without re-waking.
+      if (res.action?.action && res.action.action !== 'none') refreshAttention();
+      onAction({ action: res.action, transcript: res.transcript, kind: res.kind, question: res.question });
     } catch (err) {
       // Keep listening, but never fail silently — the console is the diagnostic.
       console.warn('[sling-voice] utterance failed:', err?.response?.status, err?.response?.data || err?.message);
     }
-  }, [restaurantId, postUtterance, onAction]);
+  }, [restaurantId, postUtterance, onAction, requireWake]);
 
   const start = useCallback(async () => {
     if (vadRef.current || !enabled) return;
     try {
-      vadRef.current = await createVad({ onSpeechEnd });
+      vadRef.current = await createVad({ onSpeechEnd, onSpeechStart });
       setVoiceOn(true);
     } catch (err) {
       console.error('[sling-voice] mic/VAD start failed:', err?.message || err);
     }
-  }, [enabled, createVad, onSpeechEnd]);
+  }, [enabled, createVad, onSpeechEnd, onSpeechStart]);
 
   useEffect(() => {
     if (autoStart && enabled) start();
@@ -73,5 +117,5 @@ export default function useSlingPosVoice({
   }, [autoStart, enabled]);
 
   const toggleMute = useCallback(() => setMuted((m) => !m), []);
-  return { voiceOn, muted, lastHeard, toggleMute, start };
+  return { voiceOn, muted, awake, lastHeard, toggleMute, start };
 }
