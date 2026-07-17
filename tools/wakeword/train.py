@@ -27,8 +27,14 @@ def main():
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--out", default="runs/suno_chotu")
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--device", default=None, help="override cfg train.device (cpu|mps|auto)")
+    ap.add_argument("--batch", type=int, default=None, help="override cfg train.batch_size")
     args = ap.parse_args()
     cfg = yaml.safe_load(open(args.config))
+    if args.device:
+        cfg["train"]["device"] = args.device
+    if args.batch:
+        cfg["train"]["batch_size"] = args.batch
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
 
     rows = load_manifest("data/manifest.csv")
