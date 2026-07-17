@@ -1,0 +1,83 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Suno Chotu recorder</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:640px;margin:24px auto;padding:0 16px}
+  button{font-size:16px;padding:10px 16px;margin:4px 0;border-radius:8px;border:1px solid #ccc;cursor:pointer}
+  .rec{background:#b91c1c;color:#fff;border-color:#b91c1c}
+  select{font-size:15px;padding:6px;width:100%}
+  .row{margin:14px 0}.count{font-variant-numeric:tabular-nums;color:#374151}
+  #log{white-space:pre-wrap;font-family:monospace;font-size:13px;color:#374151;margin-top:12px}
+</style></head><body>
+<h3>Suno Chotu recorder</h3>
+<p>Records 1 s, 16 kHz mono clips through the selected mic, straight into <code>data/real/</code>.
+Do a pass on the laptop mic and a pass on your <b>Bluetooth earphones</b> (pick it below), some with the <b>TV on</b>, and a few <b>soft/whispered</b>.</p>
+<div class="row"><label>Microphone</label><select id="mic"></select></div>
+<div class="row">
+  <button id="pos" class="rec">Record "Suno Chotu" (positive)</button>
+  <span class="count" id="cpos">0</span>
+</div>
+<div class="row">
+  <button id="hard">Record near-miss (say "suno" / "chotu" / "sonu" alone)</button>
+  <span class="count" id="chard">0</span>
+</div>
+<div class="row">
+  <button id="amb">Record 30 s of the room (TV / talking)</button>
+  <span class="count" id="camb">0</span>
+</div>
+<div id="log"></div>
+<script type="module">
+import { encodeWav, centerWindow } from './wav.mjs';
+const SR = 16000, WIN = 16000;
+const log = (m) => { document.getElementById('log').textContent = m + '\n' + document.getElementById('log').textContent; };
+const micSel = document.getElementById('mic');
+
+async function listMics() {
+  await navigator.mediaDevices.getUserMedia({ audio: true }); // prompt once so labels appear
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+  micSel.innerHTML = devs.map(d => `<option value="${d.deviceId}">${d.label || d.deviceId}</option>`).join('');
+}
+listMics();
+
+async function record(seconds) {
+  const deviceId = micSel.value ? { exact: micSel.value } : undefined;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId, channelCount: 1 } });
+  const ctx = new AudioContext({ sampleRate: SR });
+  const src = ctx.createMediaStreamSource(stream);
+  const node = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  node.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  src.connect(node); node.connect(ctx.destination);
+  await new Promise(r => setTimeout(r, seconds * 1000));
+  node.disconnect(); src.disconnect(); stream.getTracks().forEach(t => t.stop()); await ctx.close();
+  const total = chunks.reduce((a, c) => a + c.length, 0);
+  const all = new Float32Array(total); let o = 0;
+  for (const c of chunks) { all.set(c, o); o += c.length; }
+  return all;
+}
+
+async function save(bucket, wav) {
+  const name = `${bucket}_${micSel.selectedOptions[0]?.text?.replace(/\W+/g,'') || 'mic'}_${Date.now()}`;
+  const wavB64 = btoa(String.fromCharCode(...encodeWav(wav, SR)));
+  const r = await fetch('/save', { method: 'POST', body: JSON.stringify({ bucket, name, wavB64 }) });
+  const j = await r.json();
+  if (!j.ok) { log('SAVE FAILED: ' + j.error); return null; }
+  document.getElementById('cpos').textContent = j.counts.positives;
+  document.getElementById('chard').textContent = j.counts.hardneg;
+  document.getElementById('camb').textContent = j.counts.ambient;
+  return j;
+}
+
+document.getElementById('pos').onclick = async () => {
+  log('recording positive... say "Suno Chotu"'); const raw = await record(1.6);
+  await save('positives', centerWindow(raw, WIN)); log('saved positive');
+};
+document.getElementById('hard').onclick = async () => {
+  log('recording near-miss...'); const raw = await record(1.6);
+  await save('hardneg', centerWindow(raw, WIN)); log('saved hard-neg');
+};
+document.getElementById('amb').onclick = async () => {
+  log('recording 30 s of ambient - leave the TV/talking on'); const raw = await record(30);
+  let n = 0;
+  for (let s = 0; s + WIN <= raw.length; s += WIN) { await save('ambient', raw.slice(s, s + WIN)); n++; }
+  log(`saved ${n} ambient windows`);
+};
+</script></body></html>
