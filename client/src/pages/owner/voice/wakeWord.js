@@ -3,16 +3,15 @@
 // device CPU via onnxruntime-web (WASM) — no network, no server. Any load/mic failure
 // leaves ready:false so useSlingPosVoice falls back to today's behavior.
 //
-// FRONT-END NOTE (finalized in Task 7): the feature front-end is chosen at model-export
-// time. Default here feeds raw PCM windows, which is correct when the exported model bundles
-// its mel/embedding front-end as ONNX ops (the openWakeWord path). If Task 6 instead exports
-// a classifier that expects log-mel, replace `pushFrame` with a log-mel that matches
-// tools/wakeword/config.yaml (n_fft/hop/n_mels/window_ms) exactly.
+// FRONT-END (finalized): the model is exported END-TO-END (waveform → prob) with the log-mel
+// baked into the ONNX graph as conv/matmul ops (tools/wakeword/mel_conv.py, verified to match
+// the training front-end to prob-diff 0.0). So we feed a raw 16 kHz PCM window and read the
+// probability out — no JS mel, no front-end mismatch risk.
 import * as ort from 'onnxruntime-web';
 
 const SR = 16000;
-const FRAME = 1280;      // ~80 ms hop at 16 kHz (ScriptProcessor buffer)
-const WINDOW = SR;       // 1 s model window (matches config.yaml window_ms: 1000)
+const FRAME = 2048;     // ScriptProcessor buffer — MUST be a power of 2 (~128 ms hop at 16 kHz)
+const WINDOW = SR;      // 1 s model window (matches config.yaml window_ms: 1000)
 
 // Pin the ORT wasm assets to the CDN at the installed version (same approach the VAD uses),
 // so Vite doesn't need to serve them from node_modules.
