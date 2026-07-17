@@ -26,7 +26,6 @@ import { runHealthScoreCron } from './healthScore.service.js';
 import { runAlertCron } from './alertCron.service.js';
 import { runOverdueCron, runMrrSnapshotCron } from './overdueCron.service.js';
 import { runCashRegisterReminderSweep } from './cashRegisterReminder.service.js';
-import { autoCloseOverdueDrawers } from './drawerClose.service.js';
 import Session from '../models/Session.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
@@ -890,20 +889,6 @@ export function startDailyStockReminderCron() {
     }
   });
   console.log('[cron] Daily stock reminder cron started (10:30 PM IST / 17:00 UTC daily)');
-}
-
-export function startAutoDayCloseCron() {
-  // Every 10 min: close any drawer left open past the business-day boundary.
-  // Closes AT the boundary so post-boundary orders land in the next drawer.
-  cron.schedule('*/10 * * * *', async () => {
-    try {
-      const closed = await autoCloseOverdueDrawers();
-      if (closed.length > 0) console.log(`[cron] Auto day-close: closed ${closed.length} forgotten drawer(s)`);
-    } catch (err) {
-      console.error('[cron] Auto day-close error:', err);
-    }
-  });
-  console.log('[cron] Auto day-close cron started (every 10 min)');
 }
 
 export function startCashRegisterReminderCron(io) {
