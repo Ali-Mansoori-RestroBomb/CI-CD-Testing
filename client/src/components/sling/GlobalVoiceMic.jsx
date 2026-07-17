@@ -13,6 +13,8 @@
 import { useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useSlingPosVoice from '../../pages/owner/voice/useSlingPosVoice.js';
+import { resolveWakeConfig } from '../../pages/owner/voice/wakeConfig.js';
+import { wakeEngineFor } from '../../pages/owner/voice/wakeWord.js';
 import { numberFromSpeech } from '../../pages/owner/voice/posVoiceLogic.js';
 import { playEarcon } from '../../pages/owner/voice/earcon.js';
 import { speakText } from '../../services/slingSpeaker.js';
@@ -80,12 +82,16 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
     }
   }, [jumpToTable, navigate, speak, onQuestion]);
 
+  // On-device wake gate — armed only when the store's flag + model asset are present;
+  // otherwise `undefined` → hook keeps today's send-everything + server detectWake behavior.
+  const wakeFactory = wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env));
   const { voiceOn, awake, lastHeard, start, stop } = useSlingPosVoice({
     restaurantId,
     // Route-gated: yield the mic to the POS surface on Fast POS.
     enabled: !!enabledPlan && !!restaurantId && !onFastPos,
     onAction: handleAction,
     autoStart: persistedOn && !onFastPos,
+    createWakeEngine: wakeFactory,
   });
 
   if (!enabledPlan || !restaurantId) return null;
