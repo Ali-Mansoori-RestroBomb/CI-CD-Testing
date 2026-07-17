@@ -1,0 +1,174 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAuthStore } from '../../store/authStore.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { hasPlanFeature } from '../../config/plans.js';
+import { fetchMasterRegister } from '../../api/reports.js';
+import PageHeader from '../../components/ui/PageHeader.jsx';
+import Alert from '../../components/ui/Alert.jsx';
+import DailyReport from './cash-register/DailyReport.jsx';
+
+const money = (n) => (n == null ? '—' : `₹${Number(n).toLocaleString('en-IN')}`);
+const signed = (n) => (n == null ? '—' : (n < 0 ? `−${Math.abs(n).toLocaleString('en-IN')}` : n.toLocaleString('en-IN')));
+const monthLabel = (ym) => new Date(`${ym}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+const thisMonth = () => new Date().toISOString().slice(0, 7);
+const stepMonth = (ym, delta) => {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+
+const STATUS = {
+  clean: { label: 'OK', cls: 'bg-emerald-50 text-emerald-700' },
+  variance: { label: 'VARIANCE', cls: 'bg-red-50 text-red-700' },
+  not_counted: { label: 'NOT COUNTED', cls: 'bg-amber-50 text-amber-800' },
+  never_opened: { label: 'NO REGISTER', cls: 'bg-red-100 text-red-800' },
+  off: { label: 'OFF', cls: 'bg-gray-50 text-gray-400' },
+};
+
+export default function MasterRegisterPage() {
+  const user = useAuthStore((s) => s.user);
+  const restaurant = useRestaurant();
+  const rid = user?.restaurantId;
+  const gated = restaurant && !hasPlanFeature(restaurant, 'shiftReports');
+
+  const [month, setMonth] = useState(thisMonth());
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [openShiftId, setOpenShiftId] = useState(null);
+
+  const load = useCallback(() => {
+    if (!rid || gated) return;
+    setLoading(true); setError('');
+    fetchMasterRegister(rid, month)
+      .then(setData)
+      .catch((e) => setError(e.response?.data?.error || 'Could not load the master register'))
+      .finally(() => setLoading(false));
+  }, [rid, month, gated]);
+  useEffect(load, [load]);
+
+  const canGoNext = useMemo(() => month < thisMonth(), [month]);
+
+  if (gated) {
+    return (
+      <div>
+        <PageHeader title="Master Register" subtitle="Monthly cash audit — every day, every rupee" />
+        <Alert variant="info">The Master Register is available on Growth plans and above. Please upgrade to access this feature.</Alert>
+      </div>
+    );
+  }
+
+  const s = data?.statement;
+  return (
+    <div>
+      <PageHeader title="Master Register" subtitle="Monthly cash audit — every day, every rupee" />
+
+      <div className="mb-4 flex items-center gap-3">
+        <button type="button" aria-label="Previous month" onClick={() => setMonth((m) => stepMonth(m, -1))}
+          className="rounded-lg border border-gray-200 p-2 hover:bg-gray-50">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 18l-6-6 6-6" /></svg>
+        </button>
+        <span className="min-w-[10rem] text-center text-base font-bold">{monthLabel(month)}</span>
+        <button type="button" aria-label="Next month" disabled={!canGoNext} onClick={() => setMonth((m) => stepMonth(m, 1))}
+          className="rounded-lg border border-gray-200 p-2 hover:bg-gray-50 disabled:opacity-30">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 6l6 6-6 6" /></svg>
+        </button>
+      </div>
+
+      {error && <Alert variant="error">{error}</Alert>}
+      {loading && <p className="py-8 text-center text-sm text-gray-400">Loading…</p>}
+
+      {!loading && data && (
+        <>
+          {s && (
+            <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+              <StatCard label="Money in (sales)" value={money(s.in.sales)}
+                sub={`Cash ${money(s.in.byMethod.cash)} · UPI ${money(s.in.byMethod.upi)} · Card ${money(s.in.byMethod.card)} · Online ${money(s.in.byMethod.online)}`} />
+              <StatCard label="Money out" value={money(s.out.expCash + s.out.expDigital + s.out.personalUse)}
+                sub={`Cash exp ${money(s.out.expCash)} · Digital exp ${money(s.out.expDigital)} · Personal ${money(s.out.personalUse)} · Banked ${money(s.out.bankOut)}`} />
+              <StatCard label="Give-aways" value={money(s.giveaways.discounts + s.giveaways.internalMenu)}
+                sub={`Discounts ${money(s.giveaways.discounts)} · Internal ${money(s.giveaways.internalMenu)} · Cancelled ${money(s.giveaways.cancelledAmount)}`} />
+              <StatCard label="Cash audit" value={<span className={s.cashAudit.variance < 0 ? 'text-red-600' : ''}>{signed(s.cashAudit.variance)}</span>}
+                sub={`Expected ${money(s.cashAudit.expected)} · Counted ${money(s.cashAudit.counted)}`}
+                chips={[
+                  s.cashAudit.daysNotCounted > 0 && `${s.cashAudit.daysNotCounted} not counted`,
+                  s.cashAudit.daysNeverOpened > 0 && `${s.cashAudit.daysNeverOpened} no register`,
+                  s.cashAudit.floatBreaks > 0 && `${s.cashAudit.floatBreaks} float breaks`,
+                ].filter(Boolean)} />
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b bg-gray-50 text-left text-xs uppercase text-gray-500">
+                  <th className="px-3 py-2">Date</th><th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2 text-right">Sales</th><th className="px-3 py-2 text-right">Cash</th>
+                  <th className="px-3 py-2 text-right">UPI</th><th className="px-3 py-2 text-right">Card/Online</th>
+                  <th className="px-3 py-2 text-right">Counted</th><th className="px-3 py-2 text-right">Variance</th>
+                  <th className="px-3 py-2 text-right">Exp cash</th><th className="px-3 py-2 text-right">Exp digital</th>
+                  <th className="px-3 py-2 text-right">Personal</th><th className="px-3 py-2 text-right">Discounts</th>
+                  <th className="px-3 py-2 text-right">Internal</th><th className="px-3 py-2 text-right">Cancelled</th>
+                  <th className="px-3 py-2">Closed by</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.days.map((d, i) => {
+                  const st = STATUS[d.status] || STATUS.off;
+                  return (
+                    <tr key={`${d.date}-${i}`}
+                      onClick={() => d.shiftId && setOpenShiftId(d.shiftId)}
+                      className={`border-b last:border-0 ${d.shiftId ? 'cursor-pointer hover:bg-gray-50' : ''} ${d.status === 'off' ? 'text-gray-300' : ''}`}>
+                      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{d.date.slice(8)}</td>
+                      <td className="px-3 py-2">
+                        <span className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${st.cls}`}>{st.label}</span>
+                        {d.flags.floatBreak && (
+                          <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-bold text-red-700">FLOAT {signed(d.flags.floatGap)}</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{money(d.sales)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{d.byMethod ? money(d.byMethod.cash) : '—'}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{d.byMethod ? money(d.byMethod.upi) : '—'}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{d.byMethod ? money(d.byMethod.card + d.byMethod.online) : '—'}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{d.status === 'not_counted' ? <span className="font-semibold text-amber-700">not counted</span> : money(d.cashCounted)}</td>
+                      <td className={`px-3 py-2 text-right font-semibold tabular-nums ${d.variance < 0 ? 'text-red-600' : d.variance > 0 ? 'text-amber-600' : ''}`}>{signed(d.variance)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{money(d.expCash)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{money(d.expDigital)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{money(d.personalUse)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{money(d.discounts)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{money(d.internalMenu)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{money(d.cancelledAmount)}</td>
+                      <td className="whitespace-nowrap px-3 py-2">{d.closedByName || '—'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <p className="mt-3 text-xs text-gray-400">
+            Expected cash is bookkeeping — it is only as real as what was recorded. The physical count at day close is the
+            ground truth. Digital totals are what staff marked, not bank-settled money.
+          </p>
+        </>
+      )}
+
+      {openShiftId && <DailyReport rid={rid} shiftId={openShiftId} onClose={() => setOpenShiftId(null)} />}
+    </div>
+  );
+}
+
+function StatCard({ label, value, sub, chips = [] }) {
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-3">
+      <p className="text-xs font-medium uppercase text-gray-500">{label}</p>
+      <p className="mt-1 text-lg font-bold tabular-nums">{value}</p>
+      {sub && <p className="mt-0.5 text-[11px] text-gray-400">{sub}</p>}
+      {chips.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {chips.map((c) => <span key={c} className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700">{c}</span>)}
+        </div>
+      )}
+    </div>
+  );
+}
