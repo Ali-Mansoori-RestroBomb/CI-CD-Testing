@@ -22,6 +22,7 @@ import SpotGrid from './SpotGrid.jsx';
 import OrderScreen from './OrderScreen.jsx';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
 import { playEarcon } from '../voice/earcon.js';
+import { numberFromSpeech } from '../voice/posVoiceLogic.js';
 import { speakText } from '../../../services/slingSpeaker.js';
 import { hasPlanFeature } from '../../../config/plans.js';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
@@ -268,6 +269,8 @@ export default function SpotMapPage({ fullscreen = false }) {
   const posVoiceEnabled = hasPlanFeature(restaurant, 'posVoice');
   // Sticky voice session: once turned on, it survives grid ⇄ OrderScreen handoffs.
   const [voiceSticky, setVoiceSticky] = useState(false);
+  // Compound "table 4 pe do cappuccino" — the order half rides into the OrderScreen.
+  const [voiceThen, setVoiceThen] = useState(null);
   const gridVoiceRef = useRef({});
   gridVoiceRef.current = { tables, tapSpot };
 
@@ -275,8 +278,22 @@ export default function SpotMapPage({ fullscreen = false }) {
     speakText(restaurantId, text); // shared mouth — queues behind other Sling lines
   }, [restaurantId]);
 
-  const handleGridVoice = useCallback(({ action }) => {
+  const openTableByVoice = useCallback((tableNo, then) => {
     const g = gridVoiceRef.current;
+    const t = (g.tables || []).find((x) => String(x.tableNumber) === String(tableNo));
+    if (!t) { gridSpeak(`Table ${tableNo} nahi mila`); return; }
+    playEarcon();
+    if (then) setVoiceThen(then); // "table 4 pe do cappuccino" — OrderScreen runs the order part
+    g.tapSpot(t);
+    if (!t.status || t.status === 'free') {
+      // Compound gets its own add-ack from the OrderScreen — don't ask twice.
+      gridSpeak(then ? `Table ${tableNo} khol diya` : `Table ${tableNo} khol diya — kya order hai?`);
+    } else {
+      gridSpeak(`Table ${tableNo} ka bill khola`);
+    }
+  }, [gridSpeak]);
+
+  const handleGridVoice = useCallback(({ action, transcript }) => {
     if (!action) return;
     if (action.action === 'wake_only') {
       playEarcon(880, 120);
@@ -284,18 +301,18 @@ export default function SpotMapPage({ fullscreen = false }) {
       return;
     }
     if (action.action === 'open_table') {
-      const t = (g.tables || []).find((x) => String(x.tableNumber) === String(action.table));
-      if (!t) { gridSpeak(`Table ${action.table} nahi mila`); return; }
-      playEarcon();
-      g.tapSpot(t);
-      gridSpeak(!t.status || t.status === 'free' ? `Table ${action.table} — order boliye` : `Table ${action.table} ka bill khola`);
+      openTableByVoice(action.table, action.then || null);
       return;
     }
     if (action.action === 'open_counter') { gridSpeak('Counter ke liye tile tap karo'); return; }
     if (['add_line', 'add_multi', 'punch', 'remove_line', 'hold_order', 'set_mode', 'set_customer'].includes(action.action)) {
       gridSpeak('Pehle table kholo — boliye: table number');
+      return;
     }
-  }, [gridSpeak]);
+    // A bare "Chaar." on the grid (usually a retry after a miss) = table number.
+    const n = numberFromSpeech(transcript);
+    if (n != null) openTableByVoice(n, null);
+  }, [gridSpeak, openTableByVoice]);
 
   const {
     voiceOn: gridVoiceOn, muted: gridVoiceMuted, awake: gridAwake, lastHeard: gridLastHeard,
@@ -533,6 +550,8 @@ export default function SpotMapPage({ fullscreen = false }) {
             onBack={() => { setOrdering(null); setResumedCart(null); }}
             onHold={handleHold}
             voiceAutoStart={voiceSticky}
+            voiceInitialAction={voiceThen}
+            onVoiceInitialDone={() => setVoiceThen(null)}
           />
         </div>
       );
@@ -592,6 +611,8 @@ export default function SpotMapPage({ fullscreen = false }) {
           onPunched={afterPunch}
           onBack={() => { setOrdering(null); setResumedCart(null); }}
           voiceAutoStart={voiceSticky}
+          voiceInitialAction={voiceThen}
+          onVoiceInitialDone={() => setVoiceThen(null)}
           onHold={handleHold}
         />
       </div>

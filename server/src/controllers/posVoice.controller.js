@@ -73,6 +73,14 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
           });
           return { action: 'add_multi', lines };
         }
+        // "table 4 pe do cappuccino add kar do" — open the table AND carry the order
+        // as a nested `then` action; the client dispatches it once the screen mounts.
+        if (r.intent === 'open_table' && r.thenText) {
+          const then = await resolveRoute(routeUtterance(r.thenText, { surface: 'floor' }));
+          const act = { action: 'open_table', table: r.table };
+          if (then.action && then.action !== 'none') act.then = then;
+          return act;
+        }
         const needsItem = (r.intent === 'add_item' || r.intent === 'remove_item') && r.itemPhrase;
         const resolved = needsItem ? index.resolve(r.itemPhrase) : undefined;
         const act = intentToAction(r.intent, { qty: r.qty, resolved, itemPhrase: r.itemPhrase, table: r.table, name: r.name, phone: r.phone });

@@ -156,6 +156,8 @@ export default function OrderScreen({
   initialCart = [],
   fullscreen = false,
   voiceAutoStart = false,
+  voiceInitialAction = null, // "table 4 pe do cappuccino" — the order half, dispatched on mount
+  onVoiceInitialDone = null,
 }) {
   /* ── state ─────────────────────────────────────────────── */
   const [q, setQ] = useState('');
@@ -893,6 +895,17 @@ export default function OrderScreen({
     onAction: handleVoiceAction,
     autoStart: !!voiceAutoStart, // grid mic hands the session over ("table 4 ka order le")
   });
+
+  // Compound handoff: "table 4 pe do cappuccino add kar do" opened this screen with
+  // the order half pre-resolved — dispatch it once, after handlersRef is populated.
+  const voiceInitialDoneRef = useRef(false);
+  useEffect(() => {
+    if (!voiceInitialAction || voiceInitialDoneRef.current) return;
+    voiceInitialDoneRef.current = true;
+    handleVoiceAction({ action: voiceInitialAction, transcript: '' });
+    onVoiceInitialDone?.();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceInitialAction]);
 
   /* ── cart helpers ──────────────────────────────────────── */
   // Aggregate quantity across all cart lines (simple + picker) for the same item

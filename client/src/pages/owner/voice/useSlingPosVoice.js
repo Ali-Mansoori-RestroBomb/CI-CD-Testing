@@ -100,10 +100,19 @@ export default function useSlingPosVoice({
     }
   }, [restaurantId, postUtterance, onAction, requireWake]);
 
+  // Generation guard: VAD creation is async — if the effect cleans up (unmount,
+  // StrictMode double-run, enabled flip) before MicVAD.new resolves, the freshly
+  // created instance must be destroyed, not leaked. A leaked zombie VAD kept
+  // listening alongside the new one → every utterance processed 2×+ (seen live
+  // as duplicated VoiceMiss rows and double adds).
+  const genRef = useRef(0);
   const start = useCallback(async () => {
     if (vadRef.current || !enabled) return;
+    const gen = ++genRef.current;
     try {
-      vadRef.current = await createVad({ onSpeechEnd, onSpeechStart });
+      const vad = await createVad({ onSpeechEnd, onSpeechStart });
+      if (gen !== genRef.current || vadRef.current) { vad.destroy?.(); return; }
+      vadRef.current = vad;
       setVoiceOn(true);
     } catch (err) {
       console.error('[sling-voice] mic/VAD start failed:', err?.message || err);
@@ -112,7 +121,7 @@ export default function useSlingPosVoice({
 
   useEffect(() => {
     if (autoStart && enabled) start();
-    return () => { vadRef.current?.destroy?.(); vadRef.current = null; };
+    return () => { genRef.current += 1; vadRef.current?.destroy?.(); vadRef.current = null; setVoiceOn(false); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoStart, enabled]);
 

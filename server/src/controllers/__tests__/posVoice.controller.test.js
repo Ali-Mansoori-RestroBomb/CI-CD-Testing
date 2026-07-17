@@ -44,6 +44,18 @@ test('ambiguous "coffee" clarifies AND logs a miss', async () => {
   assert.equal(sink[0].outcome, 'ambiguous');
 });
 
+test('compound "table 4 pe <order>" opens the table WITH the order as `then`', async () => {
+  const ctrl = mk('Table number chaar pe do cutting add kar do.');
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  const a = get().payload.action;
+  assert.equal(a.action, 'open_table');
+  assert.equal(a.table, 4);
+  assert.equal(a.then.action, 'add_line');
+  assert.equal(a.then.itemId, 'm3');
+  assert.equal(a.then.qty, 2);
+});
+
 test('punch returns a punch action', async () => {
   const ctrl = mk('punch karo');
   const { req, res, get } = reqres();

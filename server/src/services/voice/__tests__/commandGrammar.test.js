@@ -173,6 +173,17 @@ test('grid + order-control intents (open_table / modes / hold / customer)', () =
   // STT wake-word drift ("chotoo/chottu") strips as a leading filler too
   assert.deepEqual(matchCommand('chotoo table 4 ka order le', { surface: 'floor' }), { intent: 'open_table', table: 4 });
   assert.equal(matchCommand('chottu do chai add karo', { surface: 'floor' }).intent, 'add_item');
+  // STT says "Table Number Chaar" / "table no 4" — the no/number filler must not break it
+  assert.deepEqual(matchCommand('Chotu Table Number Chaar', { surface: 'floor' }), { intent: 'open_table', table: 4 });
+  assert.deepEqual(matchCommand('table number chaar kholo', { surface: 'floor' }), { intent: 'open_table', table: 4 });
+  assert.deepEqual(matchCommand('table no 4 kholo', { surface: 'floor' }), { intent: 'open_table', table: 4 });
+  // "table 4 pe order lo" is just the open verb — no follow-up command
+  assert.deepEqual(matchCommand('table no 4 pe order lo', { surface: 'floor' }), { intent: 'open_table', table: 4 });
+  // COMPOUND: open table AND order — the rest is carried as thenText
+  assert.deepEqual(
+    matchCommand('table number chaar pe do cappuccino add kar do', { surface: 'floor' }),
+    { intent: 'open_table', table: 4, thenText: 'do cappuccino add kar do' },
+  );
   assert.deepEqual(matchCommand('table chaar kholo', { surface: 'floor' }), { intent: 'open_table', table: 4 });
   assert.equal(matchCommand('takeaway kar do', { surface: 'floor' }).intent, 'mode_takeaway');
   assert.equal(matchCommand('dine in karo', { surface: 'floor' }).intent, 'mode_dinein');

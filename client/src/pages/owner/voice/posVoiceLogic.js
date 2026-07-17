@@ -29,6 +29,25 @@ export const normSpeech = norm;
 const WAKE_WORDS = new Set(['chotu', 'chhotu', 'chotoo', 'chottu', 'choto', 'sling']);
 const WAKE_FOLDS = new Set(['chotu', 'sling'].map(foldToken));
 
+// Bare table numbers on the grid ("Chaar." after a failed open) — whole-utterance
+// number words ONLY, never fished out of longer speech (ambient-safety).
+const NUMBER_WORDS_LITE = {
+  ek: 1, do: 2, teen: 3, tin: 3, char: 4, chaar: 4, paanch: 5, panch: 5,
+  che: 6, chhe: 6, cheh: 6, saat: 7, sat: 7, aath: 8, ath: 8, nau: 9, das: 10, dus: 10,
+};
+
+/** "Chaar" / "4" / "table chaar" → 4; anything longer/vaguer → null. */
+export function numberFromSpeech(transcript) {
+  const toks = norm(transcript).split(' ').filter(Boolean);
+  if (!toks.length || toks.length > 2) return null;
+  const t = toks.length === 2
+    ? (['table', 'spot', 'number'].includes(toks[0]) ? toks[1] : null)
+    : toks[0];
+  if (!t) return null;
+  if (/^\d{1,3}$/.test(t)) return parseInt(t, 10);
+  return NUMBER_WORDS_LITE[t] ?? null;
+}
+
 /** → { wake, rest } — rest is the transcript after the wake word (for wake-only detection). */
 export function detectWake(transcript) {
   const toks = norm(transcript).split(' ').filter(Boolean);

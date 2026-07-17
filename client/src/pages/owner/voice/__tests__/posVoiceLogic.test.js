@@ -1,7 +1,7 @@
 // client/src/pages/owner/voice/__tests__/posVoiceLogic.test.js
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
-import { isAffirmative, isNegative, resolveAddAction, variantFromSpeech, detectWake } from '../posVoiceLogic.js';
+import { isAffirmative, isNegative, resolveAddAction, variantFromSpeech, detectWake, numberFromSpeech } from '../posVoiceLogic.js';
 
 const MENU = [
   { _id: 'm3', name: 'Masala Chai' },
@@ -76,5 +76,19 @@ describe('detectWake ("chotu" gate)', () => {
   });
   it('after a leading filler ("haan chotu punch karo") still wakes', () => {
     assert.equal(detectWake('haan chotu punch karo').wake, true);
+  });
+});
+
+describe('numberFromSpeech (bare table number on the grid)', () => {
+  it('whole-utterance number words and digits', () => {
+    assert.equal(numberFromSpeech('Chaar.'), 4);
+    assert.equal(numberFromSpeech('4'), 4);
+    assert.equal(numberFromSpeech('das'), 10);
+    assert.equal(numberFromSpeech('table chaar'), 4);
+  });
+  it('never fishes numbers out of longer speech', () => {
+    assert.equal(numberFromSpeech('do cutting aur ek samosa'), null);
+    assert.equal(numberFromSpeech('table 4 pe order lo'), null);
+    assert.equal(numberFromSpeech('kya bola'), null);
   });
 });

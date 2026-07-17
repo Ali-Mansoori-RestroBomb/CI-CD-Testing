@@ -293,9 +293,25 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
 
   // Floor-only parametric fallbacks.
   if (surface === 'floor') {
-    // "table 4 (ka order lo / kholo)" / "spot chaar" — open that spot's order screen.
-    const otIdx = ftoks.findIndex((t, i) => (t === 'table' || t === 'spot') && asQty(ftoks[i + 1]) != null);
-    if (otIdx >= 0) return { intent: 'open_table', table: asQty(ftoks[otIdx + 1]) };
+    // "table 4 (ka order lo / kholo)" / "table NUMBER chaar" / "spot chaar" — open that
+    // spot's order screen. STT loves "Table Number Chaar" — skip the no/number filler.
+    // "table 4 PE do cappuccino add kar do" is a COMPOUND: open the table AND run the
+    // rest — captured as thenText for the controller to resolve as a follow-up command.
+    const SPOT_NO_FILLERS = new Set(['no', 'number', 'num', 'nambar', 'nambr']);
+    for (let i = 0; i < ftoks.length - 1; i++) {
+      if (ftoks[i] !== 'table' && ftoks[i] !== 'spot') continue;
+      let j = i + 1;
+      if (SPOT_NO_FILLERS.has(ftoks[j]) && j + 1 < ftoks.length) j += 1;
+      const table = asQty(ftoks[j]);
+      if (table == null) continue;
+      const after = ftoks.slice(j + 1);
+      if (['pe', 'par', 'per', 'mein', 'me'].includes(after[0]) && after.length >= 2) {
+        const thenText = after.slice(1).join(' ');
+        // "pe order lo" / "pe kholo" is just the open-verb, not a follow-up command
+        if (!/^(order|khol|open)/.test(thenText)) return { intent: 'open_table', table, thenText };
+      }
+      return { intent: 'open_table', table };
+    }
     if (ftoks[0] === 'counter' && ftoks.length <= 3) return { intent: 'open_counter' };
     // "customer ka naam Rahul number 98765…" / "naam Rahul" / "number 9876543210"
     if (['customer', 'naam', 'name', 'number', 'phone', 'mobile'].includes(ftoks[0])) {
