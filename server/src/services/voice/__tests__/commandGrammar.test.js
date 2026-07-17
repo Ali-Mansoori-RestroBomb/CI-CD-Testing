@@ -195,3 +195,19 @@ test('grid + order-control intents (open_table / modes / hold / customer)', () =
   assert.equal(matchCommand('table close', { surface: 'floor' }).intent, 'settle');
   assert.equal(matchCommand('2 chai', { surface: 'floor' }).intent, 'add_item');
 });
+
+describe('settle with payment method (B.2)', () => {
+  it('captures an explicit method before/around a settle keyword', () => {
+    assert.deepEqual(matchCommand('cash se settle karo', { surface: 'floor' }), { intent: 'settle', method: 'cash' });
+    assert.deepEqual(matchCommand('UPI se bill settle karo', { surface: 'floor' }), { intent: 'settle', method: 'upi' });
+    assert.deepEqual(matchCommand('card pe bill de do', { surface: 'floor' }), { intent: 'settle', method: 'card' });
+  });
+  it('bare settle carries no method (client will ask)', () => {
+    assert.equal(matchCommand('settle karo', { surface: 'floor' }).intent, 'settle');
+    assert.equal(matchCommand('settle karo', { surface: 'floor' }).method, undefined);
+    assert.equal(matchCommand('bill nikaalo', { surface: 'floor' }).intent, 'print');
+  });
+  it('a plain method word without a settle keyword is NOT a settle', () => {
+    assert.notEqual(matchCommand('cash counter khol do', { surface: 'floor' }).intent, 'settle');
+  });
+});

@@ -129,6 +129,29 @@ function endsWithSeq(toks, seq) {
   return true;
 }
 
+// Index of the first occurrence of `seq` as a contiguous run in `toks`, else -1.
+function indexOfSeq(toks, seq) {
+  for (let i = 0; i + seq.length <= toks.length; i++) {
+    let ok = true;
+    for (let j = 0; j < seq.length; j++) { if (toks[i + j] !== seq[j]) { ok = false; break; } }
+    if (ok) return i;
+  }
+  return -1;
+}
+
+// Spoken payment method → canonical token. Hinglish + wallet brand names.
+const METHOD_WORDS = {
+  cash: 'cash', nakad: 'cash', nagad: 'cash', nakat: 'cash',
+  upi: 'upi', gpay: 'upi', googlepay: 'upi', phonepe: 'upi', paytm: 'upi', bhim: 'upi', scan: 'upi', qr: 'upi',
+  card: 'card', kaard: 'card', swipe: 'card', debit: 'card', credit: 'card',
+};
+function parseSpokenMethod(toks) {
+  for (const t of toks) { if (METHOD_WORDS[t]) return METHOD_WORDS[t]; }
+  return null;
+}
+// A settle keyword marks that a method-bearing utterance is a settle (not e.g. "cash counter").
+const SETTLE_KEYWORDS = new Set(['settle', 'bill', 'print', 'payment', 'paid', 'pay']);
+
 function normalize(transcript) {
   return String(transcript || '')
     .toLowerCase()
@@ -265,6 +288,12 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
         const phrase = ftoks.slice(0, ftoks.length - tail.length).join(' ');
         return { intent: 'query_category', itemPhrase: phrase };
       }
+    }
+    // Settle WITH an explicit payment method ("cash se settle karo", "UPI pe bill de do").
+    // Bare settle/print (no method) is left to the fixed-command grammar below.
+    const spokenMethod = parseSpokenMethod(ftoks);
+    if (spokenMethod && ftoks.some((t) => SETTLE_KEYWORDS.has(t))) {
+      return { intent: 'settle', method: spokenMethod };
     }
   }
   const negated = toks.some((t) => NEGATIONS.has(t));

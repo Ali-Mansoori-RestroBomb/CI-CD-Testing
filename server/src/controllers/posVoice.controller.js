@@ -83,7 +83,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
         }
         const needsItem = (r.intent === 'add_item' || r.intent === 'remove_item') && r.itemPhrase;
         const resolved = needsItem ? index.resolve(r.itemPhrase) : undefined;
-        const act = intentToAction(r.intent, { qty: r.qty, resolved, itemPhrase: r.itemPhrase, table: r.table, name: r.name, phone: r.phone });
+        const act = intentToAction(r.intent, { qty: r.qty, resolved, itemPhrase: r.itemPhrase, table: r.table, name: r.name, phone: r.phone, method: r.method });
         if (resolved) {
           act.resolvedName = resolved.name; // for TTS read-back / cart label
           if (resolved.variantHint) act.variantHint = resolved.variantHint; // "omelette half"

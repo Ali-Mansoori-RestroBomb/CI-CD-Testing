@@ -58,7 +58,9 @@ export function intentToAction(intent, ctx = {}) {
     case 'punch':
       return { action: 'punch' };
     case 'settle':
-      return { action: 'confirm_settle' }; // money → read-back + confirm (parent §4.3)
+      return ctx.method
+        ? { action: 'confirm_settle', method: ctx.method } // money → read-back + confirm (parent §4.3)
+        : { action: 'confirm_settle' };
     case 'print':
       return { action: 'print' };
     default:

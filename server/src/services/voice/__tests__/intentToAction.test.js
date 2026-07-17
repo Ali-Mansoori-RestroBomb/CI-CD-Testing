@@ -48,3 +48,10 @@ test('query_total → speak_total', () => {
 test('kitchen done still maps to mark_ready (regression)', () => {
   assert.deepEqual(intentToAction('done', { currentOrderId: 'o1' }), { action: 'mark_ready', orderId: 'o1' });
 });
+
+test('settle carries an explicit method through confirm_settle', () => {
+  assert.deepEqual(intentToAction('settle', { method: 'cash' }), { action: 'confirm_settle', method: 'cash' });
+});
+test('bare settle is confirm_settle with no method (client asks)', () => {
+  assert.deepEqual(intentToAction('settle', {}), { action: 'confirm_settle' });
+});

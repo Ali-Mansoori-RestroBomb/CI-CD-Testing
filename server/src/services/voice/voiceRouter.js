@@ -27,6 +27,7 @@ function toCommand(cmd) {
   if (cmd.name != null) out.name = cmd.name;
   if (cmd.phone != null) out.phone = cmd.phone;
   if (cmd.thenText != null) out.thenText = cmd.thenText; // "table 4 pe <command>" compound
+  if (cmd.method != null) out.method = cmd.method; // "cash se settle karo"
   return out;
 }
 
