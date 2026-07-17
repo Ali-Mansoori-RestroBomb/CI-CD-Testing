@@ -21,6 +21,8 @@ import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
 import OrderScreen from './OrderScreen.jsx';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
+import { resolveWakeConfig } from '../voice/wakeConfig.js';
+import { wakeEngineFor } from '../voice/wakeWord.js';
 import { playEarcon } from '../voice/earcon.js';
 import { numberFromSpeech } from '../voice/posVoiceLogic.js';
 import { pendingOpenKey } from '../../../components/sling/GlobalVoiceMic.jsx';
@@ -364,6 +366,7 @@ export default function SpotMapPage({ fullscreen = false }) {
     enabled: !!posVoiceEnabled && !ordering,
     onAction: handleGridVoice,
     autoStart: voiceSticky, // auto-resume when coming back from an OrderScreen handoff
+    createWakeEngine: wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env)),
   });
 
   function afterPunch() {

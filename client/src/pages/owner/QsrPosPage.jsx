@@ -9,6 +9,8 @@ import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
 import useSlingPosVoice from './voice/useSlingPosVoice.js';
+import { resolveWakeConfig } from './voice/wakeConfig.js';
+import { wakeEngineFor } from './voice/wakeWord.js';
 import { resolveAddAction, isAffirmative, isNegative } from './voice/posVoiceLogic.js';
 import { playEarcon } from './voice/earcon.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
@@ -311,6 +313,7 @@ export default function QsrPosPage() {
     enabled: !!voiceEnabled,
     onAction: handleVoiceAction,
     autoStart: false,
+    createWakeEngine: wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env)),
   });
 
   const catIdxRef = useRef(0);

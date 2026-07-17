@@ -39,6 +39,8 @@ import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
 import { fetchCartUpsell } from '../../../api/brain.js';
 import { speakText } from '../../../services/slingSpeaker.js';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
+import { resolveWakeConfig } from '../voice/wakeConfig.js';
+import { wakeEngineFor } from '../voice/wakeWord.js';
 import { isAffirmative, isNegative, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
 import { playEarcon } from '../voice/earcon.js';
 import { useSlingCoachStore } from '../../../store/slingCoachStore.js';
@@ -1010,6 +1012,7 @@ export default function OrderScreen({
     enabled: !!posVoiceEnabled,
     onAction: handleVoiceAction,
     autoStart: !!voiceAutoStart, // grid mic hands the session over ("table 4 ka order le")
+    createWakeEngine: wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env)),
   });
 
   // Compound handoff: "table 4 pe do cappuccino add kar do" opened this screen with
