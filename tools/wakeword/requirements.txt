@@ -1,0 +1,10 @@
+# Lean-local wake-word training deps (M1 / 8 GB).
+# gen_data.py needs only the light set (numpy/soundfile/scipy/pyyaml).
+# train/eval/export add torch + torchaudio (CPU wheels work; native arm64 Python unlocks MPS).
+numpy>=1.24
+soundfile>=0.12
+scipy>=1.10
+pyyaml>=6.0
+torch>=2.1
+torchaudio>=2.1
+onnx>=1.15

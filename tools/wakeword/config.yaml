@@ -1,0 +1,62 @@
+# Lean-local "Suno Chotu" wake-word config, sized for an M1 / 8 GB Mac.
+# Keep the corpus modest; scale up only if the eval gate needs it.
+
+phrase: "suno chotu"
+sample_rate: 16000
+
+# Feature front-end — MUST be mirrored exactly by the browser (client wakeWord.js, Task 7).
+features:
+  n_fft: 512
+  hop: 160          # 10 ms
+  n_mels: 32
+  window_ms: 1000   # 1 s model window
+  fmin: 20
+  fmax: 8000
+
+# Positives: Piper TTS voices (single-speaker each → prosody diversity comes from
+# length/noise variation + augmentation). Point these at your local .onnx voices.
+positives:
+  tts_voices:
+    - ../../.worktrees/KDS-Reemerged/server/voices/hi_IN-pratham-medium.onnx
+    - ../../.worktrees/KDS-Reemerged/server/voices/en_US-lessac-medium.onnx
+  per_voice: 120          # base clips per voice BEFORE augmentation
+  augment_per_clip: 6     # augmented variants per base clip
+  length_scales: [0.85, 1.0, 1.15]   # Piper prosody spread (speed of speech)
+  noise_scales: [0.5, 0.667, 0.8]
+
+# Hard negatives: TTS-synthesized like positives, labelled 0. Teaches the model the PHRASE,
+# not either word alone or look-alikes.
+hard_negatives:
+  phrases: ["chotu", "chhota", "chhoto", "suno", "chai to", "photo", "sun to", "suno bhai", "chotu idhar"]
+  per_voice: 40
+  augment_per_clip: 4
+
+# General negatives: any speech/noise wavs you drop into data/negatives_raw/ (Common Voice
+# clips, ambient restaurant recordings, music). Chopped into window_ms windows. Keep it modest
+# on 8 GB — a couple hours is plenty for a first gate. Empty dir → only synthetic negatives.
+negatives:
+  raw_dir: data/negatives_raw
+  max_hours: 2.0
+  # Also mint synthetic silence/noise negatives so the pipeline runs even before you add data.
+  synthetic_noise_clips: 400
+
+augment:
+  speed: [0.9, 1.1]       # resample-based speed perturb (shifts pitch+tempo together)
+  gain_db: [-6, 6]
+  snr_db: [5, 20]         # additive noise SNR range
+  reverb_prob: 0.5        # convolve a short decaying IR
+
+split:
+  val_frac: 0.15
+  seed: 1337
+
+train:
+  batch_size: 64
+  epochs: 25
+  lr: 0.001
+  device: auto            # auto → mps if available (arm64 Python), else cpu
+
+# Eval acceptance gate — a model must clear BOTH to ship.
+gate:
+  max_false_accepts_per_hour: 2.0
+  max_false_reject_rate: 0.10

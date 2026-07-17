@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Generate the wake-word training corpus (lean-local).
+
+Positives  = Piper "Suno Chotu" across voices/prosody + augmentation.
+Hard negs  = Piper look-alike phrases ("chotu", "chhota", "suno", ...) + augmentation.
+Negatives  = your data/negatives_raw/*.wav chopped into windows (+ synthetic noise).
+
+Writes 16 kHz mono wavs under data/{positives,negatives} and data/manifest.csv (path,label).
+Light deps only: numpy, soundfile, scipy, pyyaml, and the `piper` CLI on PATH.
+
+Usage: python gen_data.py --config config.yaml [--smoke]
+"""
+import argparse, csv, os, random, subprocess, sys, wave
+from pathlib import Path
+import numpy as np
+import soundfile as sf
+import yaml
+from scipy.signal import resample_poly, fftconvolve
+
+SR = 16000
+
+
+def piper_say(voice, text, length_scale, noise_scale, out_path):
+    """Synthesize one clip with Piper → 16 kHz mono wav at out_path. Returns True on success."""
+    try:
+        subprocess.run(
+            ["piper", "-m", str(voice), "-f", str(out_path),
+             "--length-scale", str(length_scale), "--noise-scale", str(noise_scale)],
+            input=text.encode("utf-8"), check=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        print(f"[gen] piper failed for {voice}: {e}", file=sys.stderr)
+        return False
+    # Piper voices are usually 22.05 kHz — resample to 16 kHz mono.
+    wav, sr = sf.read(out_path)
+    if wav.ndim > 1:
+        wav = wav.mean(axis=1)
+    if sr != SR:
+        wav = resample_poly(wav, SR, sr)
+    sf.write(out_path, wav.astype(np.float32), SR)
+    return True
+
+
+def rand_ir(decay=0.3):
+    """A short exponential-decay impulse response for cheap reverb."""
+    n = int(SR * random.uniform(0.05, decay))
+    ir = np.random.randn(n) * np.exp(-np.linspace(0, 5, n))
+    ir[0] = 1.0
+    return ir / (np.abs(ir).sum() + 1e-9)
+
+
+def augment(wav, cfg, noise_pool):
+    a = cfg["augment"]
+    x = wav.astype(np.float32)
+    # speed perturb (pitch+tempo together)
+    lo, hi = a["speed"]
+    factor = random.uniform(lo, hi)
+    if abs(factor - 1.0) > 1e-3:
+        up, dn = (1000, int(1000 * factor))
+        x = resample_poly(x, up, dn).astype(np.float32)
+    # reverb
+    if random.random() < a.get("reverb_prob", 0.0):
+        x = fftconvolve(x, rand_ir())[: len(x)].astype(np.float32)
+    # additive noise
+    if noise_pool is not None and len(noise_pool):
+        snr = random.uniform(*a["snr_db"])
+        noise = random.choice(noise_pool)
+        if len(noise) < len(x):
+            noise = np.tile(noise, int(np.ceil(len(x) / len(noise))))
+        noise = noise[: len(x)]
+        sig_p = np.mean(x ** 2) + 1e-9
+        noi_p = np.mean(noise ** 2) + 1e-9
+        k = np.sqrt(sig_p / (noi_p * (10 ** (snr / 10))))
+        x = x + k * noise
+    # gain
+    g = 10 ** (random.uniform(*a["gain_db"]) / 20)
+    x = np.clip(x * g, -1.0, 1.0).astype(np.float32)
+    return x
+
+
+def load_noise_pool(cfg):
+    pool = []
+    raw = Path(cfg["negatives"]["raw_dir"])
+    if raw.exists():
+        for p in list(raw.glob("**/*.wav")):
+            try:
+                w, sr = sf.read(p)
+                if w.ndim > 1:
+                    w = w.mean(axis=1)
+                if sr != SR:
+                    w = resample_poly(w, SR, sr)
+                pool.append(w.astype(np.float32))
+            except Exception:
+                continue
+    return pool
+
+
+def window_samples(cfg):
+    return int(SR * cfg["features"]["window_ms"] / 1000)
+
+
+def write_clip(path, wav, win):
+    """Pad/trim to exactly one window, write 16 kHz mono."""
+    wav = np.asarray(wav, dtype=np.float32)
+    if len(wav) < win:
+        wav = np.pad(wav, (0, win - len(wav)))
+    else:
+        wav = wav[-win:]
+    sf.write(path, wav, SR)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default="config.yaml")
+    ap.add_argument("--smoke", action="store_true", help="tiny run to prove the pipeline")
+    args = ap.parse_args()
+    cfg = yaml.safe_load(open(args.config))
+    random.seed(cfg["split"]["seed"]); np.random.seed(cfg["split"]["seed"])
+    win = window_samples(cfg)
+
+    data = Path("data"); (data / "positives").mkdir(parents=True, exist_ok=True)
+    (data / "negatives").mkdir(parents=True, exist_ok=True)
+    (data / "_tmp").mkdir(parents=True, exist_ok=True)
+    voices = [v for v in cfg["positives"]["tts_voices"] if Path(v).exists()]
+    if not voices:
+        print("[gen] no Piper voices found — set positives.tts_voices in config.yaml", file=sys.stderr)
+        sys.exit(1)
+    print(f"[gen] voices: {[Path(v).name for v in voices]}")
+
+    noise_pool = load_noise_pool(cfg)
+    rows = []
+    per_voice = 4 if args.smoke else cfg["positives"]["per_voice"]
+    aug_pos = 1 if args.smoke else cfg["positives"]["augment_per_clip"]
+    ls_opts = cfg["positives"]["length_scales"]; ns_opts = cfg["positives"]["noise_scales"]
+
+    def synth_set(phrase, label, tag, base_per_voice, aug_each):
+        n = 0
+        for vi, voice in enumerate(voices):
+            for k in range(base_per_voice):
+                tmp = data / "_tmp" / f"{tag}_{vi}_{k}.wav"
+                if not piper_say(voice, phrase, random.choice(ls_opts), random.choice(ns_opts), tmp):
+                    continue
+                base, _ = sf.read(tmp)
+                for a in range(aug_each):
+                    aug = augment(base, cfg, noise_pool)
+                    sub = "positives" if label == 1 else "negatives"
+                    out = data / sub / f"{tag}_{vi}_{k}_{a}.wav"
+                    write_clip(out, aug, win)
+                    rows.append((str(out), label)); n += 1
+        return n
+
+    npos = synth_set(cfg["phrase"], 1, "pos", per_voice, aug_pos)
+    print(f"[gen] positives: {npos}")
+
+    hn = cfg["hard_negatives"]
+    hn_pv = 2 if args.smoke else hn["per_voice"]
+    hn_aug = 1 if args.smoke else hn["augment_per_clip"]
+    nhard = 0
+    for ph in hn["phrases"]:
+        nhard += synth_set(ph, 0, "hardneg_" + ph.replace(" ", "_"), max(1, hn_pv // len(voices) + 1), hn_aug)
+    print(f"[gen] hard negatives: {nhard}")
+
+    # General negatives: chop raw noise/speech + synthetic noise → windows.
+    ngen = 0
+    hop = win
+    for i, w in enumerate(noise_pool):
+        max_win = int(cfg["negatives"]["max_hours"] * 3600 * SR / win)
+        for s in range(0, max(0, len(w) - win), hop):
+            if ngen >= max_win:
+                break
+            out = data / "negatives" / f"neg_raw_{i}_{s}.wav"
+            write_clip(out, w[s:s + win], win)
+            rows.append((str(out), 0)); ngen += 1
+    syn = 20 if args.smoke else cfg["negatives"]["synthetic_noise_clips"]
+    for i in range(syn):
+        kind = random.random()
+        if kind < 0.5:
+            w = np.random.randn(win).astype(np.float32) * random.uniform(0.001, 0.05)  # hiss
+        else:
+            w = (np.random.randn(win).astype(np.float32) * 0.02)
+            w = fftconvolve(w, rand_ir(0.5))[:win].astype(np.float32)                  # room tone
+        out = data / "negatives" / f"neg_syn_{i}.wav"
+        write_clip(out, w, win)
+        rows.append((str(out), 0)); ngen += 1
+    print(f"[gen] general negatives: {ngen}")
+
+    random.shuffle(rows)
+    with open(data / "manifest.csv", "w", newline="") as f:
+        wr = csv.writer(f); wr.writerow(["path", "label"]); wr.writerows(rows)
+    pos = sum(1 for _, l in rows if l == 1)
+    print(f"[gen] manifest.csv: {len(rows)} rows ({pos} pos / {len(rows) - pos} neg)")
+
+
+if __name__ == "__main__":
+    main()
