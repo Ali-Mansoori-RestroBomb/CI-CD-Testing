@@ -44,8 +44,8 @@ thin or missing.
 Columns:
 `Date · Sales · Cash · UPI · Card/Online · Counted · Variance · Exp (cash) · Exp (digital) · Personal · Discounts · Internal · Cancelled · Closed by`
 
-(Desktop: full table with horizontal scroll if needed; mobile: condensed row —
-Date, Sales, Variance, flags — expanding to the full detail.)
+(All screen sizes: full table inside an `overflow-x-auto` container. A
+condensed mobile row layout is a possible later refinement, not v1.)
 
 Row status (icon + row tint):
 - **✓ clean** — closed by a person, variance 0, float continuous.
