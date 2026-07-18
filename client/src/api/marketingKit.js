@@ -47,3 +47,15 @@ export function draftBroadcast(restaurantId, payload) {
 export function sendBroadcast(restaurantId, payload) {
   return axios.post(`/restaurants/${restaurantId}/marketing/broadcasts`, payload).then((r) => r.data);
 }
+
+export function getContentPlan(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/social`).then((r) => r.data);
+}
+
+export function generateContentPlan(restaurantId) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/social/generate`).then((r) => r.data);
+}
+
+export function markPostDone(restaurantId, index, posted) {
+  return axios.patch(`/restaurants/${restaurantId}/marketing/social/posts/${index}`, { posted }).then((r) => r.data);
+}

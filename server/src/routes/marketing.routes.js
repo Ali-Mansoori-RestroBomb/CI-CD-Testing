@@ -24,5 +24,8 @@ router.post('/:restaurantId/marketing/upgrade-request', ...gate, marketingContro
 router.get('/:restaurantId/marketing/broadcasts', ...gate, marketingController.listBroadcasts);
 router.post('/:restaurantId/marketing/broadcasts/draft', ...gate, marketingController.draftBroadcast);
 router.post('/:restaurantId/marketing/broadcasts', ...gate, marketingController.createBroadcast);
+router.get('/:restaurantId/marketing/social', ...gate, marketingController.getContentPlan);
+router.post('/:restaurantId/marketing/social/generate', ...gate, marketingController.generateContentPlan);
+router.patch('/:restaurantId/marketing/social/posts/:index', ...gate, marketingController.markPostDone);
 
 export default router;

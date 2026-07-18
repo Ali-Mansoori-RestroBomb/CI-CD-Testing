@@ -20,6 +20,9 @@ import {
   resolveAudience,
 } from '../services/marketingCampaign.service.js';
 import { generateMarketingQrPdf, marketingLinks } from '../services/marketingQr.service.js';
+import MarketingContentPlan from '../models/MarketingContentPlan.js';
+import MenuItem from '../models/MenuItem.js';
+import { generateContentCalendar, currentMonthKey } from '../services/marketingSocial.service.js';
 
 /** IST calendar-day key + its UTC start instant. */
 function ymdIST(date = new Date()) {
@@ -390,6 +393,77 @@ export async function createBroadcast(req, res, next) {
     // Long-running (anti-ban gaps) — intentionally NOT awaited.
     _runBroadcast(broadcast._id);
     return res.status(202).json({ broadcastId: broadcast._id, targeted });
+  } catch (err) {
+    next(err);
+  }
+}
+
+let _generateCalendar = generateContentCalendar;
+export function _setCalendarGenForTests(fn) {
+  _generateCalendar = fn || generateContentCalendar;
+}
+
+export async function getContentPlan(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const month = currentMonthKey();
+    const plan = await MarketingContentPlan.findOne({ restaurantId: restaurant._id, month }).lean();
+    return res.json({ month, plan: plan || null, persona: restaurant.settings?.marketing?.aiPersona || 'standard' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function generateContentPlan(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const budget = await checkAndIncrementBudget(restaurant._id.toString(), restaurant.plan?.tier || 'marketing');
+    if (!budget.allowed) return res.status(429).json({ error: 'Daily AI limit reached, please try tomorrow' });
+    const items = await MenuItem.find({ restaurantId: restaurant._id, isAvailable: { $ne: false } })
+      .select('name')
+      .limit(40)
+      .lean();
+    if (!items.length) return res.status(400).json({ error: 'Add your menu first — the calendar is built from your dishes' });
+    let posts;
+    try {
+      posts = await _generateCalendar({
+        restaurantName: restaurant.name,
+        city: restaurant.city || '',
+        dishNames: items.map((i) => i.name),
+        persona: restaurant.settings?.marketing?.aiPersona || 'standard',
+      });
+    } catch (aiErr) {
+      console.error('[marketing] calendar generation failed:', aiErr.message);
+      return res.status(503).json({ error: 'Calendar writer is busy, please try again' });
+    }
+    const month = currentMonthKey();
+    const plan = await MarketingContentPlan.findOneAndUpdate(
+      { restaurantId: restaurant._id, month },
+      { $set: { posts, generatedAt: new Date() } },
+      { new: true, upsert: true }
+    ).lean();
+    return res.json({ month, plan });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function markPostDone(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const index = parseInt(req.params.index, 10);
+    if (Number.isNaN(index) || index < 0 || index > 11) return res.status(400).json({ error: 'Bad post index' });
+    const posted = req.body?.posted === true;
+    const month = currentMonthKey();
+    const result = await MarketingContentPlan.updateOne(
+      { restaurantId: restaurant._id, month },
+      { $set: { [`posts.${index}.posted`]: posted } }
+    );
+    if (!result.matchedCount) return res.status(404).json({ error: 'No plan for this month' });
+    return res.json({ ok: true });
   } catch (err) {
     next(err);
   }

@@ -7,6 +7,8 @@ import Voucher from '../models/Voucher.js';
 import { whatsappGateway } from './whatsapp/gateway.js';
 import { PLATFORM_INSTANCE_KEY } from './whatsapp/instanceKey.js';
 import { getGoogleSnapshot } from './places.service.js';
+import MarketingContentPlan from '../models/MarketingContentPlan.js';
+import { currentMonthKey, currentWeekOfMonth } from './marketingSocial.service.js';
 
 /**
  * Marketing Kit proof-of-value loop: Monday WhatsApp report + low-star Google alerts.
@@ -42,13 +44,29 @@ export function formatWeeklyReport(restaurant, data, google = null) {
   }
   lines.push(
     `New customers captured: *${data.newCustomers}* (total ${data.customers}, ${data.optIns} on WhatsApp)`,
-    `Rewards redeemed: *${data.vouchersRedeemed}*`,
+    `Rewards redeemed: *${data.vouchersRedeemed}*`
+  );
+  if (data.weekPosts?.length) {
+    lines.push('', "*This week's Instagram posts:*");
+    for (const p of data.weekPosts.slice(0, 3)) {
+      lines.push(`- ${p.dishName || 'Vibe post'} (${p.bestTime}): ${p.caption}`);
+    }
+  }
+  lines.push(
     '',
     data.scans === 0
       ? 'Tip: keep the T-stand where customers wait to pay — that spot works best.'
       : 'Keep it up — every review makes you easier to find on Google.'
   );
   return lines.join('\n');
+}
+
+/** This week's unposted calendar posts (for the Monday report). */
+export async function weekPostsFor(restaurantId) {
+  const plan = await MarketingContentPlan.findOne({ restaurantId, month: currentMonthKey() }).lean();
+  if (!plan) return [];
+  const week = currentWeekOfMonth();
+  return (plan.posts || []).filter((p) => p.week === week);
 }
 
 /** Monday-morning cron entry. deps.send injectable for tests. */
@@ -69,6 +87,7 @@ export async function sendWeeklyMarketingReports(deps = {}) {
     if (!phone) { skipped++; continue; }
     try {
       const data = await buildWeeklyReportData(r._id);
+      data.weekPosts = await weekPostsFor(r._id).catch(() => []);
       const google = await getGoogleSnapshot(r).catch(() => null);
       const res = await send({
         instanceKey: PLATFORM_INSTANCE_KEY,

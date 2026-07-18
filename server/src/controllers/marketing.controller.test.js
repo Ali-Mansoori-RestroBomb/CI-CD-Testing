@@ -193,6 +193,30 @@ describe('marketing.controller (owner)', () => {
     assert.equal(r.settings.marketing.winback.offerText, 'Chai on us!');
   });
 
+  test('content plan: generate via seam, fetch, mark posted', async () => {
+    const MenuItem = (await import('../models/MenuItem.js')).default;
+    await MenuItem.create({ restaurantId: rid, name: 'Adrak Chai', category: 'Chai', price: 49 });
+    ctrl._setCalendarGenForTests(async () => Array.from({ length: 12 }, (_, i) => ({
+      week: Math.floor(i / 3) + 1, dishName: `D${i}`, caption: `C${i}`, shotInstruction: 'S', hashtags: ['a'], bestTime: 'Tue 1 PM', posted: false,
+    })));
+
+    const gen = mockRes();
+    await ctrl.generateContentPlan(mockReq({ rid }), gen, boom);
+    assert.equal(gen.statusCode, 200);
+    assert.equal(gen.body.plan.posts.length, 12);
+
+    const get = mockRes();
+    await ctrl.getContentPlan(mockReq({ rid }), get, boom);
+    assert.equal(get.body.plan.posts.length, 12);
+
+    const mark = mockRes();
+    await ctrl.markPostDone(mockReq({ rid, params: { index: '2' }, body: { posted: true } }), mark, boom);
+    assert.equal(mark.statusCode, 200);
+    const after1 = mockRes();
+    await ctrl.getContentPlan(mockReq({ rid }), after1, boom);
+    assert.equal(after1.body.plan.posts[2].posted, true);
+  });
+
   test('upgradeRequest creates a Lead', async () => {
     const res = mockRes();
     await ctrl.upgradeRequest(mockReq({ rid, body: { interest: 'POS + billing', note: 'call after 5pm' } }), res, boom);
