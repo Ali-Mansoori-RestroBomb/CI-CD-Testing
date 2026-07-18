@@ -89,7 +89,7 @@ export const ICON_MAP = {
   '/marketing-kit/reviews': IconReviews,
   '/marketing-kit/redeem': IconGift,
   '/marketing-kit/campaigns': IconNotifications,
-  '/marketing-kit/content': IconDocument,
+  '/marketing-kit/content': function IconDocSmall() { return <IconDocument className="h-5 w-5" />; },
   '/marketing-kit/settings': IconSetup,
   '/superadmin/marketing-kits/new': IconQr,
   '/aggregator': IconAggregator,
