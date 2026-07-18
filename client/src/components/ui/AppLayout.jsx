@@ -87,6 +87,7 @@ export const ICON_MAP = {
   '/marketing-kit': IconHome,
   '/marketing-kit/reviews': IconReviews,
   '/marketing-kit/redeem': IconGift,
+  '/marketing-kit/campaigns': IconNotifications,
   '/marketing-kit/settings': IconSetup,
   '/superadmin/marketing-kits/new': IconQr,
   '/aggregator': IconAggregator,

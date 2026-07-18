@@ -30,6 +30,7 @@ const MARKETING_NAV_GROUPS = [
   { section: 'Marketing', links: [
     { to: '/marketing-kit', label: 'Home', roles: ['owner', 'manager'] },
     { to: '/marketing-kit/reviews', label: 'Reviews', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/campaigns', label: 'Campaigns', roles: ['owner', 'manager'] },
     { to: '/customers', label: 'Customers', roles: ['owner', 'manager'] },
     { to: '/marketing-kit/redeem', label: 'Redeem', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
   ]},
@@ -80,6 +81,7 @@ const NAV_GROUPS = [
   { section: 'Marketing Kit', links: [
     { to: '/marketing-kit', label: 'Kit home', feature: 'marketingKit', roles: ['owner', 'manager'] },
     { to: '/marketing-kit/reviews', label: 'Google reviews', feature: 'marketingKit', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/campaigns', label: 'Campaigns', feature: 'marketingKit', roles: ['owner', 'manager'] },
     { to: '/marketing-kit/redeem', label: 'Redeem rewards', feature: 'marketingKit', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
     { to: '/marketing-kit/settings', label: 'Kit settings', feature: 'marketingKit', roles: ['owner', 'manager'] },
   ]},

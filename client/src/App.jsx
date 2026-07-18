@@ -56,6 +56,7 @@ const MarketingPage = lazy(() => import('./pages/owner/MarketingPage.jsx'));
 const MarketingHomePage = lazy(() => import('./pages/owner/marketing/MarketingHomePage.jsx'));
 const MarketingReviewsPage = lazy(() => import('./pages/owner/marketing/MarketingReviewsPage.jsx'));
 const MarketingRedeemPage = lazy(() => import('./pages/owner/marketing/RedeemPage.jsx'));
+const MarketingCampaignsPage = lazy(() => import('./pages/owner/marketing/CampaignsPage.jsx'));
 const MarketingSettingsPage = lazy(() => import('./pages/owner/marketing/MarketingSettingsPage.jsx'));
 const InventoryPage = lazy(() => import('./pages/owner/InventoryPage.jsx'));
 const AggregatorHubPage = lazy(() => import('./pages/owner/AggregatorHubPage.jsx'));
@@ -166,6 +167,7 @@ function App() {
           <Route path="marketing-kit" element={<MarketingHomePage />} />
           <Route path="marketing-kit/reviews" element={<MarketingReviewsPage />} />
           <Route path="marketing-kit/redeem" element={<MarketingRedeemPage />} />
+          <Route path="marketing-kit/campaigns" element={<MarketingCampaignsPage />} />
           <Route path="marketing-kit/settings" element={<MarketingSettingsPage />} />
           <Route path="payments" element={<Navigate to="/settings/billing" replace />} />
           <Route path="aggregator" element={<AggregatorHubPage />} />

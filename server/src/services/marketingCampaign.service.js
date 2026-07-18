@@ -1,5 +1,6 @@
 import Restaurant from '../models/Restaurant.js';
 import MarketingScan from '../models/MarketingScan.js';
+import MarketingReview from '../models/MarketingReview.js';
 import MarketingBroadcast from '../models/MarketingBroadcast.js';
 import WhatsappOptIn from '../models/WhatsappOptIn.js';
 import WhatsappInstance from '../models/WhatsappInstance.js';
@@ -28,16 +29,33 @@ async function optedInPhones(restaurantId) {
   return new Set(rows.map((r) => r.phone));
 }
 
-/** Per-phone scan profile: { phone, scans, lastScanAt }, opted-in only. */
+/**
+ * Per-phone activity profile: { phone, scans, lastScanAt }, opted-in only.
+ * Page-load scans often carry no phone (identity comes later in the review
+ * flow), so visits merge MarketingScan AND MarketingReview activity.
+ */
 async function scanProfiles(restaurantId) {
   const optIn = await optedInPhones(restaurantId);
-  const rows = await MarketingScan.aggregate([
-    { $match: { restaurantId, phone: { $ne: '' } } },
-    { $group: { _id: '$phone', scans: { $sum: 1 }, lastScanAt: { $max: '$createdAt' } } },
+  const [scanRows, reviewRows] = await Promise.all([
+    MarketingScan.aggregate([
+      { $match: { restaurantId, phone: { $ne: '' } } },
+      { $group: { _id: '$phone', scans: { $sum: 1 }, lastScanAt: { $max: '$createdAt' } } },
+    ]),
+    MarketingReview.aggregate([
+      { $match: { restaurantId, phone: { $ne: '' } } },
+      { $group: { _id: '$phone', scans: { $sum: 1 }, lastScanAt: { $max: '$createdAt' } } },
+    ]),
   ]);
-  return rows
-    .filter((r) => optIn.has(r._id))
-    .map((r) => ({ phone: r._id, scans: r.scans, lastScanAt: r.lastScanAt }));
+  const byPhone = new Map();
+  for (const r of [...scanRows, ...reviewRows]) {
+    const prev = byPhone.get(r._id);
+    if (!prev) byPhone.set(r._id, { phone: r._id, scans: r.scans, lastScanAt: r.lastScanAt });
+    else {
+      prev.scans += r.scans;
+      if (r.lastScanAt > prev.lastScanAt) prev.lastScanAt = r.lastScanAt;
+    }
+  }
+  return [...byPhone.values()].filter((p) => optIn.has(p.phone));
 }
 
 export async function resolveAudience(restaurantId, audience) {

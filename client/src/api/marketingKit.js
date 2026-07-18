@@ -35,3 +35,15 @@ export function refreshGoogleData(restaurantId) {
 export function requestUpgrade(restaurantId, payload) {
   return axios.post(`/restaurants/${restaurantId}/marketing/upgrade-request`, payload).then((r) => r.data);
 }
+
+export function getBroadcasts(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/broadcasts`).then((r) => r.data);
+}
+
+export function draftBroadcast(restaurantId, payload) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/broadcasts/draft`, payload).then((r) => r.data);
+}
+
+export function sendBroadcast(restaurantId, payload) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/broadcasts`, payload).then((r) => r.data);
+}
