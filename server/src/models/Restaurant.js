@@ -288,6 +288,13 @@ const RestaurantSchema = new Schema(
           text: { type: String, default: '' },
           updatedAt: { type: Date },
         },
+        /** Owner WhatsApp broadcasts per calendar month. */
+        broadcastMonthlyCap: { type: Number, default: 4 },
+        winback: {
+          enabled: { type: Boolean, default: false },
+          days: { type: Number, default: 30 },
+          offerText: { type: String, default: '' },
+        },
         finderRestaurantId: { type: Schema.Types.ObjectId, ref: 'FinderRestaurant', default: null },
       },
       /** Sling AI assistant persona (name + gender) used by the brain's owner-facing consultant. */
