@@ -505,7 +505,18 @@ const RestaurantSchema = new Schema(
       spotMapOrdering: { type: Boolean, default: false },
       inventoryHome: { type: Boolean, default: false },
       posVoiceWakeWord: { type: Boolean, default: false },
+      posVoiceBiometric: { type: Boolean, default: false },
     },
+    // Per-staff/owner voice biometric enrollments (Sling voice L2 gate). `vector` is a
+    // non-reversible speaker embedding (never raw audio); delivered to the client for
+    // on-device cosine compare. Owner self-enroll first; staffId links a staff member.
+    voiceEnrollments: [{
+      label: { type: String, required: true },
+      staffId: { type: Schema.Types.ObjectId, ref: 'Staff', default: null },
+      vector: { type: [Number], required: true },
+      dim: { type: Number, required: true },
+      enrolledAt: { type: Date, default: Date.now },
+    }],
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
     cashRegisterReminderState: {
