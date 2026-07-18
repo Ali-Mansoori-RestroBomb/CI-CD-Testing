@@ -42,6 +42,9 @@ export function formatWeeklyReport(restaurant, data, google = null) {
   if (google?.rating != null) {
     lines.push(`Google rating: *${google.rating}* (${google.reviewCount ?? '—'} reviews)`);
   }
+  if (data.googleHealth) {
+    lines.push(`Google health: *${data.googleHealth.score}/100*${data.googleHealth.fixes[0] ? ` — this week: ${data.googleHealth.fixes[0]}` : ''}`);
+  }
   lines.push(
     `New customers captured: *${data.newCustomers}* (total ${data.customers}, ${data.optIns} on WhatsApp)`,
     `Rewards redeemed: *${data.vouchersRedeemed}*`
@@ -59,6 +62,43 @@ export function formatWeeklyReport(restaurant, data, google = null) {
       : 'Keep it up — every review makes you easier to find on Google.'
   );
   return lines.join('\n');
+}
+
+/**
+ * Google Health Score 0-100 — how findable/complete the restaurant's Google
+ * presence is, from the stored snapshot + our own review-push velocity.
+ * Returns null when Google data has never been fetched.
+ */
+export async function computeGoogleHealth(restaurant, deps = {}) {
+  const snapshot = deps.snapshot !== undefined ? deps.snapshot : await getGoogleSnapshot(restaurant);
+  if (!snapshot || !snapshot.fetchedAt) return null;
+
+  const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const pushed30d = deps.pushed30d !== undefined
+    ? deps.pushed30d
+    : await MarketingReview.countDocuments({ restaurantId: restaurant._id, googleClicked: true, createdAt: { $gte: monthAgo } });
+
+  const parts = [];
+  const photos = Math.min(10, snapshot.photosCount || 0) * 2; // 20
+  parts.push({ key: 'photos', label: 'Photos on Google (10+ ideal)', earned: photos, max: 20, fix: 'Add food photos to your Google listing — aim for 10+. Photos move rankings more than anything.' });
+  parts.push({ key: 'hours', label: 'Opening hours filled', earned: snapshot.hasHours ? 10 : 0, max: 10, fix: 'Fill your opening hours on Google — "hours unknown" scares customers away.' });
+  parts.push({ key: 'phone', label: 'Phone number listed', earned: snapshot.hasPhone ? 10 : 0, max: 10, fix: 'Add your phone number to the Google listing so customers can call.' });
+  parts.push({ key: 'website', label: 'Website/menu link', earned: snapshot.hasWebsite ? 10 : 0, max: 10, fix: 'Add a website link on Google — use your QR menu link, it counts.' });
+  parts.push({ key: 'summary', label: 'Business description', earned: snapshot.hasSummary ? 10 : 0, max: 10, fix: 'Google has no description for you yet — keep the profile complete and it appears over time.' });
+  const rating = snapshot.rating || 0;
+  parts.push({ key: 'rating', label: 'Rating 4.0+', earned: rating >= 4.5 ? 15 : rating >= 4 ? 12 : rating >= 3.5 ? 6 : 0, max: 15, fix: 'Push happy customers to Google daily — your rating needs the volume of good reviews.' });
+  const rc = snapshot.reviewCount || 0;
+  parts.push({ key: 'reviews', label: 'Review count', earned: rc >= 100 ? 15 : rc >= 50 ? 12 : rc >= 20 ? 8 : rc >= 5 ? 4 : 0, max: 15, fix: 'Keep the T-stand working — more total reviews = more trust and better ranking.' });
+  parts.push({ key: 'velocity', label: 'Fresh reviews (last 30 days)', earned: pushed30d >= 8 ? 10 : pushed30d >= 3 ? 6 : pushed30d >= 1 ? 3 : 0, max: 10, fix: 'No fresh reviews this month — recency matters to Google. Get the QR in front of happy tables.' });
+
+  const score = parts.reduce((s, p) => s + p.earned, 0);
+  const fixes = parts
+    .filter((p) => p.earned < p.max)
+    .sort((a, b) => (b.max - b.earned) - (a.max - a.earned))
+    .slice(0, 3)
+    .map((p) => p.fix);
+
+  return { score, parts, fixes, fetchedAt: snapshot.fetchedAt };
 }
 
 /** This week's unposted calendar posts (for the Monday report). */
@@ -88,6 +128,7 @@ export async function sendWeeklyMarketingReports(deps = {}) {
     try {
       const data = await buildWeeklyReportData(r._id);
       data.weekPosts = await weekPostsFor(r._id).catch(() => []);
+      data.googleHealth = await computeGoogleHealth(r).catch(() => null);
       const google = await getGoogleSnapshot(r).catch(() => null);
       const res = await send({
         instanceKey: PLATFORM_INSTANCE_KEY,

@@ -69,6 +69,11 @@ const FinderRestaurantSchema = new Schema(
         rating: Number,
         reviewCount: Number,
         name: String,
+        photosCount: Number,
+        hasHours: Boolean,
+        hasWebsite: Boolean,
+        hasPhone: Boolean,
+        hasSummary: Boolean,
         /** 5 most recent Google reviews (Places API refresh, Marketing Kit) — style anchors + owner Reviews page. */
         recentReviews: [
           {

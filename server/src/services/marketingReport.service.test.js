@@ -64,6 +64,26 @@ describe('marketingReport.service', () => {
     assert.equal(found[0].author, 'B');
   });
 
+  test('computeGoogleHealth scores + fixes from snapshot', async () => {
+    const health = await svc.computeGoogleHealth(restaurant, {
+      snapshot: {
+        fetchedAt: new Date(),
+        photosCount: 4, hasHours: true, hasPhone: true, hasWebsite: false, hasSummary: false,
+        rating: 4.2, reviewCount: 34,
+      },
+      pushed30d: 5,
+    });
+    // photos 8 + hours 10 + phone 10 + website 0 + summary 0 + rating 12 + reviews 8 + velocity 6 = 54
+    assert.equal(health.score, 54);
+    assert.equal(health.fixes.length, 3);
+    assert.match(health.fixes[0], /photos/i);
+  });
+
+  test('computeGoogleHealth null without snapshot', async () => {
+    const health = await svc.computeGoogleHealth(restaurant, { snapshot: null });
+    assert.equal(health, null);
+  });
+
   test('sendLowStarAlert delivers via injected sender', async () => {
     const sent = [];
     await svc.sendLowStarAlert(restaurant, { author: 'B', text: 'cold chai', rating: 1 }, { send: async (a) => { sent.push(a); return { status: 'sent' }; } });

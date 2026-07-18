@@ -114,6 +114,56 @@ const UPSELL_ITEMS = [
   { key: 'ai', title: 'AI insights', line: 'Your restaurant answers questions: what sells, when, to whom.' },
 ];
 
+function GoogleHealthCard({ restaurantId }) {
+  const [health, setHealth] = useState(null);
+  const [reason, setReason] = useState('');
+  useEffect(() => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/marketing/google-health`)
+      .then(({ data }) => { setHealth(data.health); setReason(data.reason || ''); })
+      .catch(() => {});
+  }, [restaurantId]);
+
+  if (!health && reason !== 'no_place_id' && reason !== 'not_fetched') return null;
+
+  const score = health?.score ?? null;
+  const tone = score == null ? '#9CA3AF' : score >= 75 ? '#16A34A' : score >= 45 ? '#D97706' : '#DC2626';
+
+  return (
+    <section className="mb-6 rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
+      <div className="flex items-center gap-4">
+        <div className="relative h-16 w-16 shrink-0">
+          <svg viewBox="0 0 36 36" className="h-16 w-16 -rotate-90">
+            <circle cx="18" cy="18" r="15.5" fill="none" stroke="#F3F4F6" strokeWidth="4" />
+            {score != null ? (
+              <circle
+                cx="18" cy="18" r="15.5" fill="none" stroke={tone} strokeWidth="4" strokeLinecap="round"
+                strokeDasharray={`${(score / 100) * 97.4} 97.4`}
+              />
+            ) : null}
+          </svg>
+          <span className="absolute inset-0 flex items-center justify-center text-lg font-bold text-gray-900">
+            {score != null ? score : '—'}
+          </span>
+        </div>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-semibold text-gray-900">Google health</h2>
+          {health ? (
+            <p className="text-sm text-gray-600">This week's fix: {health.fixes[0] || 'Looking great — keep the reviews flowing.'}</p>
+          ) : (
+            <p className="text-sm text-gray-500">
+              {reason === 'no_place_id'
+                ? 'Add your Google Place ID in Settings to get your score.'
+                : 'Tap "Refresh Google data" on the Reviews page to get your score.'}
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function MarketingHomePage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
@@ -267,6 +317,9 @@ export default function MarketingHomePage() {
           {downloading ? 'Preparing PDF…' : 'Download print-ready QRs (PDF)'}
         </button>
       </section>
+
+      {/* Google health */}
+      <GoogleHealthCard restaurantId={restaurantId} />
 
       {/* Google rating */}
       {stats?.google ? (

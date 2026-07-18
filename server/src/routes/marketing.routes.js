@@ -13,6 +13,7 @@ const redeemGate = [requireBilling, requireActivePlan, requirePlanFeature('marke
 
 router.get('/:restaurantId/marketing/stats', ...gate, marketingController.getStats);
 router.get('/:restaurantId/marketing/qr-pdf', ...gate, marketingController.getQrPdf);
+router.get('/:restaurantId/marketing/google-health', ...gate, marketingController.googleHealth);
 router.get('/:restaurantId/marketing/reviews', ...gate, marketingController.listReviews);
 router.post('/:restaurantId/marketing/reviews/reply-draft', ...gate, marketingController.replyDraft);
 router.get('/:restaurantId/marketing/vouchers/:code', ...redeemGate, marketingController.lookupVoucher);

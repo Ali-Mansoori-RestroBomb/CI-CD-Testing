@@ -618,6 +618,22 @@ export async function markPostDone(req, res, next) {
   }
 }
 
+export async function googleHealth(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const { computeGoogleHealth } = await import('../services/marketingReport.service.js');
+    const health = await computeGoogleHealth(restaurant);
+    if (!health) {
+      const m = restaurant.settings?.marketing || {};
+      return res.json({ health: null, reason: m.googlePlaceId ? 'not_fetched' : 'no_place_id' });
+    }
+    return res.json({ health });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getQrPdf(req, res, next) {
   try {
     const restaurant = await loadRestaurant(req, res);

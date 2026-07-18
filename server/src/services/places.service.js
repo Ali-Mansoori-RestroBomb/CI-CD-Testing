@@ -8,7 +8,7 @@ import Restaurant from '../models/Restaurant.js';
  */
 
 const FRESHNESS_MS = 24 * 60 * 60 * 1000;
-const FIELD_MASK = 'displayName,rating,userRatingCount,reviews';
+const FIELD_MASK = 'displayName,rating,userRatingCount,reviews,photos,regularOpeningHours,websiteUri,nationalPhoneNumber,editorialSummary';
 
 export async function fetchPlaceDetails(placeId, deps = {}) {
   const apiKey = process.env.GOOGLE_PLACES_API_KEY;
@@ -31,6 +31,11 @@ export async function fetchPlaceDetails(placeId, deps = {}) {
     name: data.displayName?.text || '',
     rating: data.rating ?? null,
     reviewCount: data.userRatingCount ?? null,
+    photosCount: Array.isArray(data.photos) ? data.photos.length : 0,
+    hasHours: !!data.regularOpeningHours,
+    hasWebsite: !!data.websiteUri,
+    hasPhone: !!data.nationalPhoneNumber,
+    hasSummary: !!data.editorialSummary?.text,
     reviews: (data.reviews || [])
       .map((r) => ({
         author: r.authorAttribution?.displayName || '',
@@ -107,6 +112,11 @@ export async function refreshGoogleData(restaurant, deps = {}) {
     reviewCount: details.reviewCount,
     name: details.name,
     recentReviews: details.reviews.slice(0, 5),
+    photosCount: details.photosCount,
+    hasHours: details.hasHours,
+    hasWebsite: details.hasWebsite,
+    hasPhone: details.hasPhone,
+    hasSummary: details.hasSummary,
   });
   await finder.save();
 
@@ -144,5 +154,10 @@ export async function getGoogleSnapshot(restaurant) {
     recentReviews: g.recentReviews || [],
     fetchedAt: g.fetchedAt || null,
     name: g.name || '',
+    photosCount: g.photosCount ?? null,
+    hasHours: g.hasHours ?? null,
+    hasWebsite: g.hasWebsite ?? null,
+    hasPhone: g.hasPhone ?? null,
+    hasSummary: g.hasSummary ?? null,
   };
 }
