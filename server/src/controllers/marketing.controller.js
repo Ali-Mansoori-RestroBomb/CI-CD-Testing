@@ -147,6 +147,7 @@ export async function replyDraft(req, res, next) {
         reviewText: String(reviewText).trim().slice(0, 1200),
         rating: rating != null ? Number(rating) : undefined,
         authorName: authorName ? String(authorName).trim().slice(0, 80) : undefined,
+        persona: restaurant.settings?.marketing?.aiPersona || 'standard',
       });
     } catch (aiErr) {
       console.error('[marketing] reply draft failed:', aiErr.message);
@@ -216,7 +217,10 @@ const SETTINGS_WHITELIST = [
   'menuTheme',
   'menuAccent',
   'winback',
+  'aiPersona',
+  'scratchTiers',
 ];
+const AI_PERSONAS = ['standard', 'shayar', 'filmy', 'nawabi', 'tapori'];
 const MENU_THEMES = ['lively', 'royal', 'fresh'];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
@@ -241,6 +245,16 @@ export async function patchSettings(req, res, next) {
       }
       else if (key === 'followRewardExpiryDays') {
         value = Math.max(1, Math.min(365, parseInt(value, 10) || 30));
+      }
+      else if (key === 'aiPersona') {
+        if (!AI_PERSONAS.includes(value)) continue;
+      }
+      else if (key === 'scratchTiers') {
+        const t = req.body.scratchTiers || {};
+        value = {
+          luckyText: String(t.luckyText ?? '').trim().slice(0, 120),
+          jackpotText: String(t.jackpotText ?? '').trim().slice(0, 120),
+        };
       }
       else if (key === 'winback') {
         const w = req.body.winback || {};

@@ -11,6 +11,8 @@ const VoucherSchema = new Schema(
     /** 6-char Crockford code (utils/shortCode.js alphabet), unique per restaurant. */
     code: { type: String, required: true, uppercase: true },
     source: { type: String, enum: ['follow', 'points', 'winback', 'referral'], required: true },
+    /** Scratch-card tier the customer revealed (follow rewards). */
+    tier: { type: String, enum: ['common', 'lucky', 'jackpot'], default: 'common' },
     rewardText: { type: String, default: '' },
     status: { type: String, enum: ['active', 'used', 'expired'], default: 'active' },
     expiresAt: { type: Date, required: true },

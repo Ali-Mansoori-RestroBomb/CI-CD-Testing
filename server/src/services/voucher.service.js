@@ -13,6 +13,7 @@ export async function issueVoucher({
   customerId = null,
   source,
   rewardText = '',
+  tier = 'common',
   expiresInDays = 30,
 }) {
   const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000);
@@ -24,6 +25,7 @@ export async function issueVoucher({
         customerId: customerId || undefined,
         code: generateShortCode(),
         source,
+        tier,
         rewardText,
         expiresAt,
       });

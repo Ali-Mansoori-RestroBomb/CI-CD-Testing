@@ -25,3 +25,7 @@ export function getVouchers(restaurantId, phone) {
     .get(`/public/restaurants/${restaurantId}/marketing/vouchers`, { params: { phone } })
     .then((r) => r.data);
 }
+
+export function shayariReview(restaurantId, reviewId) {
+  return api.post(`/public/restaurants/${restaurantId}/marketing/review/${reviewId}/shayari`).then((r) => r.data);
+}

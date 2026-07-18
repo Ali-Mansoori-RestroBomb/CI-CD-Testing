@@ -288,6 +288,13 @@ const RestaurantSchema = new Schema(
           text: { type: String, default: '' },
           updatedAt: { type: Date },
         },
+        /** AI voice for owner reply drafts (and flavour of the customer shayari option). */
+        aiPersona: { type: String, enum: ['standard', 'shayar', 'filmy', 'nawabi', 'tapori'], default: 'standard' },
+        /** Scratch-card reward tiers — lucky/jackpot empty ⇒ plain single reward. */
+        scratchTiers: {
+          luckyText: { type: String, default: '' },
+          jackpotText: { type: String, default: '' },
+        },
         /** Owner WhatsApp broadcasts per calendar month. */
         broadcastMonthlyCap: { type: Number, default: 4 },
         winback: {

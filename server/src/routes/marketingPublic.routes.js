@@ -39,5 +39,10 @@ router.post(
   marketingController.generateReview
 );
 router.post('/restaurants/:restaurantId/marketing/review/:reviewId/submit', marketingController.submitReview);
+router.post(
+  '/restaurants/:restaurantId/marketing/review/:reviewId/shayari',
+  reviewGenerateLimiter,
+  marketingController.shayariReview
+);
 
 export default router;

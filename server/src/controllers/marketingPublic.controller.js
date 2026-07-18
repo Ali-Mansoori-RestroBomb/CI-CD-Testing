@@ -8,7 +8,7 @@ import MenuItem from '../models/MenuItem.js';
 import Voucher from '../models/Voucher.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { issueVoucher } from '../services/voucher.service.js';
-import { generateReviewVariants } from '../services/marketingReview.service.js';
+import { generateReviewVariants, generateShayariVariant } from '../services/marketingReview.service.js';
 import { getGoogleSnapshot } from '../services/places.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 
@@ -21,6 +21,37 @@ export function ymdIST(date = new Date()) {
 let _generate = generateReviewVariants;
 export function _setGenerateForTests(fn) {
   _generate = fn || generateReviewVariants;
+}
+let _generateShayari = generateShayariVariant;
+export function _setShayariGenForTests(fn) {
+  _generateShayari = fn || generateShayariVariant;
+}
+
+/** "Likhwa do shayari mein" — rewrite an existing review capture as a couplet. */
+export async function shayariReview(req, res, next) {
+  try {
+    const restaurant = await loadKitRestaurant(req, res);
+    if (!restaurant) return;
+    const doc = await MarketingReview.findOne({ _id: req.params.reviewId, restaurantId: restaurant._id }).lean();
+    if (!doc) return res.status(404).json({ error: 'Review not found' });
+    const budget = await checkAndIncrementBudget(restaurant._id.toString(), restaurant.plan?.tier || 'marketing');
+    if (!budget.allowed) return res.status(429).json({ error: 'Daily AI limit reached, please try tomorrow' });
+    try {
+      const shayari = await _generateShayari({
+        restaurantName: restaurant.name,
+        aspects: doc.aspects,
+        dishNames: (doc.dishes || []).map((d) => d.name),
+        freeText: doc.freeText,
+      });
+      await MarketingReview.updateOne({ _id: doc._id }, { $push: { variants: shayari } });
+      return res.json({ shayari });
+    } catch (aiErr) {
+      console.error('[marketing] shayari failed:', aiErr.message);
+      return res.status(503).json({ error: 'Shayar is busy, please try again' });
+    }
+  } catch (err) {
+    next(err);
+  }
 }
 
 /** Load restaurant + gate on marketingKit. Returns doc or sends the error response (then returns null). */
@@ -118,15 +149,35 @@ export async function claimFollowReward(req, res, next) {
     const { phone, name } = req.body || {};
     const customer = await upsertMarketingCustomer(restaurant._id, { phone, name });
     if (!customer) return res.status(400).json({ error: 'Valid phone required' });
+
+    // Scratch-card tier roll: 5% jackpot, 25% lucky — only for tiers the owner configured.
+    const tiers = m.scratchTiers || {};
+    const roll = Math.random();
+    let tier = 'common';
+    let rewardText = m.followRewardText || 'Follower reward — show at the counter';
+    if (tiers.jackpotText && roll < 0.05) {
+      tier = 'jackpot';
+      rewardText = tiers.jackpotText;
+    } else if (tiers.luckyText && roll < 0.3) {
+      tier = 'lucky';
+      rewardText = tiers.luckyText;
+    }
+
     const voucher = await issueVoucher({
       restaurantId: restaurant._id,
       phone: customer.phone,
       customerId: customer._id,
       source: 'follow',
-      rewardText: m.followRewardText || 'Follower reward — show at the counter',
+      tier,
+      rewardText,
       expiresInDays: m.followRewardExpiryDays || 30,
     });
-    return res.status(201).json({ code: voucher.code, rewardText: voucher.rewardText, expiresAt: voucher.expiresAt });
+    return res.status(201).json({
+      code: voucher.code,
+      rewardText: voucher.rewardText,
+      tier,
+      expiresAt: voucher.expiresAt,
+    });
   } catch (err) {
     if (err.status === 409) return res.status(409).json({ error: 'Already claimed' });
     next(err);

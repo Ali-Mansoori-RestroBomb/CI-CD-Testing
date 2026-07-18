@@ -7,6 +7,7 @@ import {
   generateReview,
   submitReview,
   claimFollowReward,
+  shayariReview,
 } from '../../marketingApi.js';
 import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../../orderStorage.js';
 import { buildAccent } from './menuThemes/accent.js';
@@ -96,6 +97,105 @@ const NEO_INPUT =
 const NEO_PRESS =
   'transition duration-150 active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_rgba(28,25,23,0.9)]';
 
+/** Finger-scratch foil over the reward — reveals at ~45% cleared. */
+function ScratchCard({ revealed, onRevealed, children }) {
+  const canvasRef = useRef(null);
+  const doneRef = useRef(false);
+
+  useEffect(() => {
+    if (revealed) return undefined;
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    const g = ctx.createLinearGradient(0, 0, rect.width, rect.height);
+    g.addColorStop(0, '#C9CCD6');
+    g.addColorStop(0.5, '#9BA1AE');
+    g.addColorStop(1, '#C9CCD6');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, rect.width, rect.height);
+    ctx.fillStyle = '#565B66';
+    ctx.font = "800 15px 'Bricolage Grotesque', system-ui, sans-serif";
+    ctx.textAlign = 'center';
+    ctx.fillText('SCRATCH KARO', rect.width / 2, rect.height / 2 - 4);
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.fillText('rub with your finger', rect.width / 2, rect.height / 2 + 14);
+
+    let drawing = false;
+    const scratch = (x, y) => {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath();
+      ctx.arc(x, y, 22, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    const pos = (e) => {
+      const r = canvas.getBoundingClientRect();
+      const t = e.touches ? e.touches[0] : e;
+      return [t.clientX - r.left, t.clientY - r.top];
+    };
+    const check = () => {
+      if (doneRef.current) return;
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let clear = 0;
+      let total = 0;
+      for (let i = 3; i < data.length; i += 4 * 24) {
+        total++;
+        if (data[i] === 0) clear++;
+      }
+      if (clear / total > 0.45) {
+        doneRef.current = true;
+        onRevealed();
+      }
+    };
+    const down = (e) => { drawing = true; const [x, y] = pos(e); scratch(x, y); };
+    const move = (e) => { if (!drawing) return; e.preventDefault(); const [x, y] = pos(e); scratch(x, y); };
+    const up = () => { if (drawing) { drawing = false; check(); } };
+
+    canvas.addEventListener('mousedown', down);
+    canvas.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    canvas.addEventListener('touchstart', down, { passive: true });
+    canvas.addEventListener('touchmove', move, { passive: false });
+    canvas.addEventListener('touchend', up);
+    return () => {
+      canvas.removeEventListener('mousedown', down);
+      canvas.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      canvas.removeEventListener('touchstart', down);
+      canvas.removeEventListener('touchmove', move);
+      canvas.removeEventListener('touchend', up);
+    };
+  }, [revealed, onRevealed]);
+
+  return (
+    <div className="relative overflow-hidden rounded-2xl">
+      {children}
+      {!revealed ? (
+        <>
+          <canvas ref={canvasRef} className="absolute inset-0 h-full w-full rounded-2xl" style={{ touchAction: 'none', cursor: 'crosshair' }} />
+          <button
+            onClick={onRevealed}
+            className="absolute bottom-1.5 right-2.5 rounded-full bg-black/30 px-2 py-0.5 text-[10px] font-bold text-white"
+          >
+            reveal
+          </button>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+const TIER_LABEL = {
+  common: null,
+  lucky: 'LUCKY SCRATCH',
+  jackpot: 'JACKPOT! AAJ TOH MAZAA AA GAYA',
+};
+
 export default function MarketingReviewPage() {
   const { restaurantId } = useParams();
   const saved = useMemo(() => loadCustomerForRestaurant(restaurantId), [restaurantId]);
@@ -120,6 +220,8 @@ export default function MarketingReviewPage() {
   const [copied, setCopied] = useState(false);
 
   const [voucher, setVoucher] = useState(null);
+  const [scratched, setScratched] = useState(false);
+  const [shayariLoading, setShayariLoading] = useState(false);
   /** idle → waiting (follow tapped, timer runs) → ready (unlocked) → claiming → claimed | already */
   const [claimState, setClaimState] = useState('idle');
   const [waitLeft, setWaitLeft] = useState(FOLLOW_WAIT_SECONDS);
@@ -235,6 +337,21 @@ export default function MarketingReviewPage() {
   function handleSkipGoogle() {
     submitReview(restaurantId, result.reviewId, { selectedText: editedText }).catch(() => {});
     setStep('done');
+  }
+
+  async function handleShayari() {
+    setShayariLoading(true);
+    try {
+      const { shayari } = await shayariReview(restaurantId, result.reviewId);
+      const variants = [...result.variants, shayari];
+      setResult({ ...result, variants });
+      setPicked(variants.length - 1);
+      setEditedText(shayari);
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Shayar is busy, try again.');
+    } finally {
+      setShayariLoading(false);
+    }
   }
 
   async function handleClaim() {
@@ -431,16 +548,26 @@ export default function MarketingReviewPage() {
               <button
                 key={i}
                 onClick={() => { setPicked(i); setEditedText(v); }}
-                className={`w-full rounded-3xl border-2 border-stone-900 p-4 text-left text-sm leading-relaxed ${NEO_PRESS} ${i === 0 ? '-rotate-[0.6deg]' : 'rotate-[0.6deg]'} ${
+                className={`w-full rounded-3xl border-2 border-stone-900 p-4 text-left text-sm leading-relaxed ${NEO_PRESS} ${i % 2 === 0 ? '-rotate-[0.6deg]' : 'rotate-[0.6deg]'} ${
                   picked === i ? 'bg-stone-900 text-white shadow-[4px_4px_0_rgba(28,25,23,0.35)]' : 'bg-white text-stone-700 shadow-[4px_4px_0_rgba(28,25,23,0.15)]'
                 }`}
               >
                 <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${picked === i ? 'text-stone-900' : 'text-white'}`} style={{ background: picked === i ? (A?.bright || '#FCD34D') : '#1C1917' }}>
-                  {i === 0 ? 'Desi style' : 'Classic'}
+                  {i === 0 ? 'Desi style' : i === 1 ? 'Classic' : 'Shayari'}
                 </span>
-                <p>{v}</p>
+                <p className={i >= 2 ? 'italic' : ''}>{v}</p>
               </button>
             ))}
+            {result.variants.length < 3 ? (
+              <button
+                onClick={handleShayari}
+                disabled={shayariLoading}
+                className={`w-full rounded-2xl border-2 border-dashed border-stone-900 bg-violet-100 py-2.5 text-sm font-extrabold text-violet-700 disabled:opacity-50 ${NEO_PRESS} shadow-[3px_3px_0_rgba(28,25,23,0.35)]`}
+                style={DISPLAY}
+              >
+                {shayariLoading ? 'Shayar soch raha hai…' : 'Likhwa do shayari mein'}
+              </button>
+            ) : null}
             <textarea
               value={editedText}
               onChange={(e) => setEditedText(e.target.value)}
@@ -551,10 +678,30 @@ export default function MarketingReviewPage() {
                   </p>
                 )}
                 {claimState === 'claimed' && voucher && (
-                  <div className="burst -rotate-1 rounded-2xl border-2 border-dashed border-stone-900 p-4 text-center" style={{ background: `linear-gradient(135deg, ${accentSoft}, #FFF7EC)` }}>
-                    <p className="text-[10px] font-extrabold uppercase tracking-[0.3em] text-stone-500">Show this at the counter</p>
-                    <p className="my-1 text-3xl font-extrabold tracking-[0.25em] text-stone-900" style={DISPLAY}>{voucher.code}</p>
-                    <p className="text-xs font-semibold text-stone-600">{voucher.rewardText}</p>
+                  <div className="burst -rotate-1">
+                    <ScratchCard revealed={scratched} onRevealed={() => setScratched(true)}>
+                      <div
+                        className="rounded-2xl border-2 border-dashed border-stone-900 p-4 text-center"
+                        style={{
+                          background:
+                            voucher.tier === 'jackpot'
+                              ? 'linear-gradient(135deg, #FDE68A, #F59E0B)'
+                              : voucher.tier === 'lucky'
+                                ? 'linear-gradient(135deg, #FBCFE8, #FDE68A)'
+                                : `linear-gradient(135deg, ${accentSoft}, #FFF7EC)`,
+                          minHeight: 110,
+                        }}
+                      >
+                        {scratched && TIER_LABEL[voucher.tier] ? (
+                          <p className="mb-1 inline-block rounded-full bg-stone-900 px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                            {TIER_LABEL[voucher.tier]}
+                          </p>
+                        ) : null}
+                        <p className="text-[10px] font-extrabold uppercase tracking-[0.3em] text-stone-500">Show this at the counter</p>
+                        <p className="my-1 text-3xl font-extrabold tracking-[0.25em] text-stone-900" style={DISPLAY}>{voucher.code}</p>
+                        <p className="text-xs font-semibold text-stone-600">{voucher.rewardText}</p>
+                      </div>
+                    </ScratchCard>
                   </div>
                 )}
                 {claimState === 'already' && (

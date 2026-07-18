@@ -19,6 +19,14 @@ function Field({ label, hint, children }) {
 
 const INPUT_CLS = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm';
 
+const AI_PERSONAS = [
+  { key: 'standard', name: 'Standard', line: 'Warm, professional replies' },
+  { key: 'shayar', name: 'Shayar', line: 'Replies in rhyming Hindi couplets' },
+  { key: 'filmy', name: 'Filmy', line: 'Bollywood-dialogue flavour' },
+  { key: 'nawabi', name: 'Nawabi', line: 'Royal Lucknowi tehzeeb' },
+  { key: 'tapori', name: 'Tapori', line: 'Bindaas Mumbai style' },
+];
+
 const MENU_THEMES = [
   {
     key: 'lively',
@@ -62,6 +70,11 @@ export default function MarketingSettingsPage() {
       dailyGoogleTarget: m.dailyGoogleTarget ?? 8,
       menuTheme: m.menuTheme || 'lively',
       menuAccent: m.menuAccent || '',
+      aiPersona: m.aiPersona || 'standard',
+      scratchTiers: {
+        luckyText: m.scratchTiers?.luckyText || '',
+        jackpotText: m.scratchTiers?.jackpotText || '',
+      },
     });
   }, [restaurant]);
 
@@ -186,18 +199,56 @@ export default function MarketingSettingsPage() {
             Give a reward for following
           </label>
           {form.followRewardEnabled ? (
-            <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
-              <Field label="The reward" hint="What the customer gets — keep it small and real.">
-                <input className={INPUT_CLS} value={form.followRewardText} onChange={(e) => set('followRewardText', e.target.value)} placeholder="Free cookie with your next chai" />
-              </Field>
-              <Field label="Valid for" hint="Days until it expires.">
-                <div className="flex items-center gap-2">
-                  <input type="number" min="1" max="365" className={INPUT_CLS} value={form.followRewardExpiryDays} onChange={(e) => set('followRewardExpiryDays', e.target.value)} />
-                  <span className="text-sm text-gray-500">days</span>
+            <>
+              <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
+                <Field label="The reward (70% of scratches)" hint="What most customers win — keep it small and real.">
+                  <input className={INPUT_CLS} value={form.followRewardText} onChange={(e) => set('followRewardText', e.target.value)} placeholder="Free cookie with your next chai" />
+                </Field>
+                <Field label="Valid for" hint="Days until it expires.">
+                  <div className="flex items-center gap-2">
+                    <input type="number" min="1" max="365" className={INPUT_CLS} value={form.followRewardExpiryDays} onChange={(e) => set('followRewardExpiryDays', e.target.value)} />
+                    <span className="text-sm text-gray-500">days</span>
+                  </div>
+                </Field>
+              </div>
+              <div className="rounded-xl bg-gray-50 p-3">
+                <p className="mb-2 text-sm font-semibold text-gray-800">Scratch-card surprises (optional)</p>
+                <p className="mb-3 text-xs text-gray-500">Customers scratch to reveal their prize. Leave empty to always give the reward above.</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Lucky scratch — 25% chance">
+                    <input className={INPUT_CLS} value={form.scratchTiers.luckyText} onChange={(e) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: e.target.value } }))} placeholder="Free chai + cookie" />
+                  </Field>
+                  <Field label="Jackpot — 5% chance">
+                    <input className={INPUT_CLS} value={form.scratchTiers.jackpotText} onChange={(e) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: e.target.value } }))} placeholder="Full meal on us!" />
+                  </Field>
                 </div>
-              </Field>
-            </div>
+              </div>
+            </>
           ) : null}
+        </div>
+      </Card>
+
+      <Card title="AI personality" className="mb-4">
+        <p className="mb-3 text-sm text-gray-500">
+          How the AI writes your Google review replies. Shayar mode gets screenshotted — people love a cafe that answers in couplets.
+        </p>
+        <div className="grid gap-2 sm:grid-cols-5">
+          {AI_PERSONAS.map((p) => {
+            const on = form.aiPersona === p.key;
+            return (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => set('aiPersona', p.key)}
+                className={`rounded-xl border-2 p-3 text-left transition active:scale-[0.97] ${
+                  on ? 'border-primary-500 bg-primary-50' : 'border-gray-200 bg-white hover:border-gray-300'
+                }`}
+              >
+                <p className="text-sm font-semibold text-gray-900">{p.name}</p>
+                <p className="mt-0.5 text-[11px] leading-snug text-gray-500">{p.line}</p>
+              </button>
+            );
+          })}
         </div>
       </Card>
 

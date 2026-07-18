@@ -148,15 +148,25 @@ async function generateOne({ restaurantName, area, aspects, dishNames, freeText,
   return text; // keep the last attempt even if similar — never block the customer
 }
 
-function buildReplyPrompt({ restaurantName, reviewText, rating, authorName, language }) {
+/** Owner-selectable reply personas — the Shayari Mode family. */
+export const PERSONAS = {
+  standard: null,
+  shayar: 'Reply as a warm 2-line Hindi shayari (Latin script) that rhymes — reference something from their review. Even apologies become graceful couplets.',
+  filmy: 'Reply in dramatic Bollywood style — one filmy dialogue-flavoured line referencing their review, then one warm normal line. Fun, never cringe.',
+  nawabi: 'Reply in royal Lucknowi andaaz — "aap", "janaab", "nawazish", refined and gracious, 2 short lines.',
+  tapori: 'Reply in friendly Mumbai tapori style — "boss", "ekdum", "bindaas", playful but respectful, 2 short lines.',
+};
+
+function buildReplyPrompt({ restaurantName, reviewText, rating, authorName, language, persona }) {
   const lang = LANGUAGES[language] || LANGUAGES.english;
+  const personaLine = PERSONAS[persona] || null;
   return [
     `You are the owner of ${restaurantName}, replying to a Google review. Write ONE short reply (1-3 sentences).`,
     '',
     `Review${rating ? ` (${rating} stars)` : ''}${authorName ? ` by ${authorName}` : ''}: "${reviewText}"`,
     '',
     'Rules:',
-    `- Language: ${lang.hint}`,
+    personaLine ? `- Style: ${personaLine}` : `- Language: ${lang.hint}`,
     '- Thank them genuinely and address something specific they mentioned.',
     '- For a critical review: apologize sincerely, no excuses, invite them back.',
     '- Never promise discounts, offers, or compensation.',
@@ -166,8 +176,9 @@ function buildReplyPrompt({ restaurantName, reviewText, rating, authorName, lang
 }
 
 /**
- * Owner-side assisted replies: 2 drafts (Hinglish-leaning, English-leaning).
- * @param {{restaurantName, reviewText, rating?, authorName?}} input
+ * Owner-side assisted replies: 2 drafts. With a persona set (Shayari Mode etc.)
+ * both drafts speak in that voice; otherwise Hinglish + English.
+ * @param {{restaurantName, reviewText, rating?, authorName?, persona?}} input
  * @param {{claude?}} deps — injectable for tests
  */
 export async function generateReplyDrafts(input, deps = {}) {
@@ -182,6 +193,27 @@ export async function generateReplyDrafts(input, deps = {}) {
     out.push(message.content?.[0]?.type === 'text' ? message.content[0].text.trim() : '');
   }
   return out;
+}
+
+/**
+ * Customer-side "likhwa do shayari mein": one playful 2-4 line couplet review
+ * (Latin-script Hindi, rhyming, genuine — still no SEO phrases/offers).
+ */
+export async function generateShayariVariant(input, deps = {}) {
+  const claude = deps.claude || realClient;
+  const dishLine = input.dishNames?.length ? ` Mention: ${input.dishNames.join(', ')}.` : '';
+  const prompt = [
+    `Write a Google review for ${input.restaurantName} as a playful 2-4 line Hindi shayari in Latin script that rhymes.`,
+    `The customer loved: ${(input.aspects || []).join(', ') || 'the experience'}.${dishLine}`,
+    input.freeText ? `Their words: "${input.freeText}"` : '',
+    'Rules: genuine and warm, no discounts/offers mentioned, no "best in <area>" phrasing, output only the shayari.',
+  ].filter(Boolean).join('\n');
+  const message = await claude.messages.create({
+    max_tokens: 200,
+    model: AI_MODELS.fast,
+    messages: [{ role: 'user', content: prompt }],
+  });
+  return message.content?.[0]?.type === 'text' ? message.content[0].text.trim() : '';
 }
 
 /**
