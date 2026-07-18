@@ -17,6 +17,7 @@ function HomeOrLanding() {
 
 const MarketingMenuPage = lazy(() => import('./pages/marketing/MarketingMenuPage.jsx'));
 const MarketingReviewPage = lazy(() => import('./pages/marketing/MarketingReviewPage.jsx'));
+const EventRsvpPage = lazy(() => import('./pages/marketing/EventRsvpPage.jsx'));
 
 const SessionRoutesDineIn = lazy(() =>
   import('./SessionRoutes.jsx')
@@ -87,6 +88,14 @@ function AppRoutes() {
         element={
           <Suspense fallback={<SessionFallback />}>
             <MarketingMenuPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/e/:restaurantId/:eventId"
+        element={
+          <Suspense fallback={<SessionFallback />}>
+            <EventRsvpPage />
           </Suspense>
         }
       />

@@ -217,6 +217,52 @@ describe('marketing.controller (owner)', () => {
     assert.equal(after1.body.plan.posts[2].posted, true);
   });
 
+  test('event kit: create with AI invite, list with rsvp counts, poster PDF, announce via broadcast', async () => {
+    ctrl._setInviteGenForTests(async () => 'Quiz night aa raha hai! Seats limited — RSVP here: {RSVP_LINK}');
+    ctrl._setCampaignForTests({ isConnected: async () => true, run: async () => {} });
+
+    const create = mockRes();
+    await ctrl.createEvent(
+      mockReq({ rid, body: { template: 'quiz_night', title: 'Chai & Quiz Night', eventDate: new Date(Date.now() + 5 * 86400000).toISOString(), details: 'Teams of 4' } }),
+      create, boom
+    );
+    assert.equal(create.statusCode, 201);
+    assert.match(create.body.event.inviteText, /RSVP here: http/);
+    const eventId = create.body.event._id;
+
+    const MarketingEvent = (await import('../models/MarketingEvent.js')).default;
+    await MarketingEvent.updateOne(
+      { _id: eventId },
+      { $push: { rsvps: { name: 'A', phone: '9111100001', people: 3 } } }
+    );
+
+    const list = mockRes();
+    await ctrl.listEvents(mockReq({ rid }), list, boom);
+    assert.equal(list.body.events[0].going, 3);
+
+    const poster = mockRes();
+    await ctrl.eventPosterPdf(mockReq({ rid, params: { eventId: String(eventId) } }), poster, boom);
+    assert.equal(poster.headers['Content-Type'], 'application/pdf');
+    assert.equal(poster.body.subarray(0, 4).toString(), '%PDF');
+
+    const announce = mockRes();
+    await ctrl.announceEvent(mockReq({ rid, params: { eventId: String(eventId) } }), announce, boom);
+    assert.equal(announce.statusCode, 202);
+    const fresh = await MarketingEvent.findById(eventId).lean();
+    assert.equal(fresh.status, 'announced');
+  });
+
+  test('catering leads list + mark contacted', async () => {
+    const CateringLead = (await import('../models/CateringLead.js')).default;
+    const lead = await CateringLead.create({ restaurantId: rid, name: 'Corp', phone: '9222200001', people: 40, note: 'office lunch' });
+    const list = mockRes();
+    await ctrl.listCateringLeads(mockReq({ rid }), list, boom);
+    assert.ok(list.body.leads.length >= 1);
+    const upd = mockRes();
+    await ctrl.updateCateringLead(mockReq({ rid, params: { leadId: String(lead._id) }, body: { status: 'contacted' } }), upd, boom);
+    assert.equal(upd.body.lead.status, 'contacted');
+  });
+
   test('upgradeRequest creates a Lead', async () => {
     const res = mockRes();
     await ctrl.upgradeRequest(mockReq({ rid, body: { interest: 'POS + billing', note: 'call after 5pm' } }), res, boom);

@@ -4,7 +4,7 @@ import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as marketingController from '../controllers/marketingPublic.controller.js';
 
 const router = express.Router();
-router.use(validateObjectId('restaurantId', 'reviewId'));
+router.use(validateObjectId('restaurantId', 'reviewId', 'eventId'));
 
 /** Mirrors the print-agent pair-claim 5/min pattern (routes/pairing.routes.js). */
 const followClaimLimiter = rateLimit({
@@ -44,5 +44,12 @@ router.post(
   reviewGenerateLimiter,
   marketingController.shayariReview
 );
+router.get('/restaurants/:restaurantId/marketing/events/:eventId', marketingController.getEvent);
+router.post(
+  '/restaurants/:restaurantId/marketing/events/:eventId/rsvp',
+  followClaimLimiter,
+  marketingController.rsvpEvent
+);
+router.post('/restaurants/:restaurantId/marketing/catering-lead', followClaimLimiter, marketingController.cateringLead);
 
 export default router;

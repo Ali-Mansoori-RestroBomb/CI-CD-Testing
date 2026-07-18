@@ -10,6 +10,90 @@ import { hasPlanFeature } from '../config/plans.js';
 import { issueVoucher } from '../services/voucher.service.js';
 import { generateReviewVariants, generateShayariVariant } from '../services/marketingReview.service.js';
 import { getGoogleSnapshot } from '../services/places.service.js';
+import MarketingEvent from '../models/MarketingEvent.js';
+import CateringLead from '../models/CateringLead.js';
+import { whatsappGateway } from '../services/whatsapp/gateway.js';
+import { PLATFORM_INSTANCE_KEY } from '../services/whatsapp/instanceKey.js';
+
+export async function getEvent(req, res, next) {
+  try {
+    const restaurant = await loadKitRestaurant(req, res);
+    if (!restaurant) return;
+    const event = await MarketingEvent.findOne({ _id: req.params.eventId, restaurantId: restaurant._id })
+      .select('title eventDate details status rsvps')
+      .lean();
+    if (!event) return res.status(404).json({ error: 'Event not found' });
+    return res.json({
+      restaurantName: restaurant.name,
+      title: event.title,
+      eventDate: event.eventDate,
+      details: event.details,
+      going: (event.rsvps || []).reduce((s, r) => s + (r.people || 1), 0),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function rsvpEvent(req, res, next) {
+  try {
+    const restaurant = await loadKitRestaurant(req, res);
+    if (!restaurant) return;
+    const { name, phone, people } = req.body || {};
+    const customer = await upsertMarketingCustomer(restaurant._id, { phone, name, whatsappOptIn: true });
+    if (!customer) return res.status(400).json({ error: 'Valid phone required' });
+    const count = Math.max(1, Math.min(20, parseInt(people, 10) || 1));
+    const event = await MarketingEvent.findOne({ _id: req.params.eventId, restaurantId: restaurant._id });
+    if (!event) return res.status(404).json({ error: 'Event not found' });
+    const existing = event.rsvps.find((r) => r.phone === customer.phone);
+    if (existing) {
+      existing.people = count;
+      existing.name = customer.name || existing.name;
+    } else {
+      event.rsvps.push({ name: customer.name || '', phone: customer.phone, people: count });
+    }
+    await event.save();
+    return res.status(201).json({ ok: true, going: event.rsvps.reduce((s, r) => s + (r.people || 1), 0) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function cateringLead(req, res, next) {
+  try {
+    const restaurant = await loadKitRestaurant(req, res);
+    if (!restaurant) return;
+    const { name, phone, people, eventDate, note } = req.body || {};
+    const customer = await upsertMarketingCustomer(restaurant._id, { phone, name });
+    if (!customer) return res.status(400).json({ error: 'Valid phone required' });
+    const lead = await CateringLead.create({
+      restaurantId: restaurant._id,
+      name: customer.name || '',
+      phone: customer.phone,
+      people: people ? Math.max(1, Math.min(5000, parseInt(people, 10) || 0)) || undefined : undefined,
+      eventDate: eventDate ? new Date(eventDate) : undefined,
+      note: note ? String(note).trim().slice(0, 500) : '',
+    });
+    // Best-effort instant ping to the owner via the platform number.
+    const ownerRestaurant = await Restaurant.findById(restaurant._id).select('name owner.phone').lean();
+    if (ownerRestaurant?.owner?.phone) {
+      whatsappGateway
+        .whatsappSend({
+          instanceKey: PLATFORM_INSTANCE_KEY,
+          restaurantId: restaurant._id,
+          to: ownerRestaurant.owner.phone,
+          kind: 'text',
+          payload: {
+            text: `*New bulk-order enquiry at ${ownerRestaurant.name}*\n${lead.name || 'Someone'} · ${lead.phone}${lead.people ? ` · ~${lead.people} people` : ''}${lead.note ? `\n"${lead.note}"` : ''}\nCall them while it's hot!`,
+          },
+        })
+        .catch(() => {});
+    }
+    return res.status(201).json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 
 /** IST calendar-day key 'YYYY-MM-DD' (same convention as cron.service getTodayYmdIST). */

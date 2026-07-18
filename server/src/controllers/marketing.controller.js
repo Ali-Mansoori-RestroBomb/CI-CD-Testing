@@ -23,6 +23,14 @@ import { generateMarketingQrPdf, marketingLinks } from '../services/marketingQr.
 import MarketingContentPlan from '../models/MarketingContentPlan.js';
 import MenuItem from '../models/MenuItem.js';
 import { generateContentCalendar, currentMonthKey } from '../services/marketingSocial.service.js';
+import MarketingEvent from '../models/MarketingEvent.js';
+import CateringLead from '../models/CateringLead.js';
+import {
+  generateEventInvite,
+  generateEventPosterPdf,
+  eventRsvpUrl,
+  EVENT_TEMPLATES,
+} from '../services/marketingEvents.service.js';
 
 /** IST calendar-day key + its UTC start instant. */
 function ymdIST(date = new Date()) {
@@ -393,6 +401,147 @@ export async function createBroadcast(req, res, next) {
     // Long-running (anti-ban gaps) — intentionally NOT awaited.
     _runBroadcast(broadcast._id);
     return res.status(202).json({ broadcastId: broadcast._id, targeted });
+  } catch (err) {
+    next(err);
+  }
+}
+
+let _generateInvite = generateEventInvite;
+export function _setInviteGenForTests(fn) {
+  _generateInvite = fn || generateEventInvite;
+}
+
+export async function createEvent(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const { template, title, eventDate, details } = req.body || {};
+    if (!title || !String(title).trim()) return res.status(400).json({ error: 'title required' });
+    const when = new Date(eventDate);
+    if (Number.isNaN(when.getTime())) return res.status(400).json({ error: 'valid eventDate required' });
+    const tpl = Object.keys(EVENT_TEMPLATES).includes(template) ? template : 'custom';
+
+    const budget = await checkAndIncrementBudget(restaurant._id.toString(), restaurant.plan?.tier || 'marketing');
+    if (!budget.allowed) return res.status(429).json({ error: 'Daily AI limit reached, please try tomorrow' });
+
+    const event = await MarketingEvent.create({
+      restaurantId: restaurant._id,
+      template: tpl,
+      title: String(title).trim().slice(0, 120),
+      eventDate: when,
+      details: details ? String(details).trim().slice(0, 500) : '',
+    });
+    let inviteText = '';
+    try {
+      inviteText = await _generateInvite({
+        restaurant,
+        template: tpl,
+        title: event.title,
+        eventDate: when,
+        details: event.details,
+        persona: restaurant.settings?.marketing?.aiPersona || 'standard',
+      });
+    } catch (aiErr) {
+      console.error('[marketing] event invite failed:', aiErr.message);
+      inviteText = `${event.title} at ${restaurant.name}! Join us — RSVP here: {RSVP_LINK}`;
+    }
+    inviteText = inviteText.replace('{RSVP_LINK}', eventRsvpUrl(restaurant, event._id));
+    event.inviteText = inviteText.slice(0, 1200);
+    await event.save();
+    return res.status(201).json({ event: event.toObject(), rsvpUrl: eventRsvpUrl(restaurant, event._id) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listEvents(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const events = await MarketingEvent.find({ restaurantId: restaurant._id }).sort({ eventDate: -1 }).limit(20).lean();
+    return res.json({
+      events: events.map((e) => ({
+        ...e,
+        going: (e.rsvps || []).reduce((s, r) => s + (r.people || 1), 0),
+        rsvpUrl: eventRsvpUrl(restaurant, e._id),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function eventPosterPdf(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const event = await MarketingEvent.findOne({ _id: req.params.eventId, restaurantId: restaurant._id }).lean();
+    if (!event) return res.status(404).json({ error: 'Event not found' });
+    const buffer = await generateEventPosterPdf(restaurant, event);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename=event-poster.pdf`);
+    return res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function announceEvent(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const event = await MarketingEvent.findOne({ _id: req.params.eventId, restaurantId: restaurant._id });
+    if (!event) return res.status(404).json({ error: 'Event not found' });
+    if (!(await _isConnected(restaurant))) {
+      return res.status(409).json({ error: 'Connect your WhatsApp first', code: 'whatsapp_not_connected' });
+    }
+    const cap = restaurant.settings?.marketing?.broadcastMonthlyCap ?? 4;
+    const used = await broadcastsThisMonth(restaurant._id);
+    if (used >= cap) return res.status(429).json({ error: `Monthly broadcast limit reached (${cap})` });
+    const targeted = (await resolveAudience(restaurant._id, 'all')).length;
+    if (!targeted) return res.status(400).json({ error: 'No opted-in customers yet' });
+    const broadcast = await MarketingBroadcast.create({
+      restaurantId: restaurant._id,
+      audience: 'all',
+      message: event.inviteText,
+      counts: { targeted },
+      createdBy: {
+        userId: mongoose.Types.ObjectId.isValid(req.user?.id) ? req.user.id : undefined,
+        name: req.user?.name || '',
+      },
+    });
+    _runBroadcast(broadcast._id);
+    event.status = 'announced';
+    await event.save();
+    return res.status(202).json({ broadcastId: broadcast._id, targeted });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listCateringLeads(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const leads = await CateringLead.find({ restaurantId: restaurant._id }).sort({ createdAt: -1 }).limit(50).lean();
+    return res.json({ leads });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateCateringLead(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const status = req.body?.status === 'contacted' ? 'contacted' : 'new';
+    const lead = await CateringLead.findOneAndUpdate(
+      { _id: req.params.leadId, restaurantId: restaurant._id },
+      { $set: { status } },
+      { new: true }
+    ).lean();
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    return res.json({ lead });
   } catch (err) {
     next(err);
   }

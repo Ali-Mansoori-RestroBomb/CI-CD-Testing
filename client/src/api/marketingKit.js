@@ -59,3 +59,23 @@ export function generateContentPlan(restaurantId) {
 export function markPostDone(restaurantId, index, posted) {
   return axios.patch(`/restaurants/${restaurantId}/marketing/social/posts/${index}`, { posted }).then((r) => r.data);
 }
+
+export function createEvent(restaurantId, payload) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/events`, payload).then((r) => r.data);
+}
+
+export function getEvents(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/events`).then((r) => r.data);
+}
+
+export function announceEvent(restaurantId, eventId) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/events/${eventId}/announce`).then((r) => r.data);
+}
+
+export function getCateringLeads(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/catering-leads`).then((r) => r.data);
+}
+
+export function updateCateringLead(restaurantId, leadId, status) {
+  return axios.patch(`/restaurants/${restaurantId}/marketing/catering-leads/${leadId}`, { status }).then((r) => r.data);
+}
