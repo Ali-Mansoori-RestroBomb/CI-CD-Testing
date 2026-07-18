@@ -20,7 +20,8 @@
 - **No scroll-hijacking:** no Lenis, no pinned scenes. Motion = IntersectionObserver reveals + CSS animations only, all gated by `prefers-reduced-motion`.
 - **Static export:** nothing may fetch at runtime except the lead POST and Plausible. Stats are baked from `data/stats.json` at build.
 - **Legacy pages must keep building and keep their current look.** Do not delete `components/Nav.jsx`, `components/Foot.jsx`, `components/LeadForm.jsx`, `context/SegmentContext.jsx`, or any `data/*` file used by legacy pages.
-- **User inputs needed (Task 2, Step 2):** WhatsApp business number; confirmation of anchor prices (defaults below are today's published prices from `data/pricing.js`: Starter ₹999/mo, Growth ₹2,499/mo, Chain ₹4,999/mo).
+- **Anchor prices (user-confirmed 2026-07-18):** Starter **from ₹649/mo** · Growth **from ₹1,999/mo** · Enterprise **custom** ("Talk to us"). Use these everywhere; `data/pricing.js` legacy values are NOT the source of truth.
+- **User input still needed (Task 2, Step 2):** WhatsApp business number.
 - Verification commands run from `website/`: `npm run lint` and `npm run build` must pass at the end of every task.
 
 ---
@@ -180,7 +181,7 @@ test('waLink builds wa.me URL, null when number empty', () => {
 Run: `cd website && node --test lib/lead.test.js`
 Expected: FAIL — `Cannot find module './lead.js'`.
 
-Also **ask the user now** for (a) the WhatsApp business number (digits with country code, e.g. `9198…`) and (b) confirmation that the anchor prices Starter ₹999/mo · Growth ₹2,499/mo · Chain ₹4,999/mo are what the site should show. Use answers in Step 4; if unanswered, ship `whatsapp.number: ''` (buttons self-hide) and the default prices.
+Also **ask the user now** for the WhatsApp business number (digits with country code, e.g. `9198…`). If unanswered, ship `whatsapp.number: ''` (buttons self-hide). Prices are already confirmed: Starter ₹649/mo · Growth ₹1,999/mo · Enterprise custom.
 
 - [ ] **Step 3: Implement lib/lead.js**
 
@@ -323,24 +324,24 @@ export const SITE = {
     },
   },
   pricingAnchor: {
-    line: 'Plans from ₹999/month — less than a day of chai sales.',
+    line: 'Plans from ₹649/month — less than a day of chai sales.',
     note: 'Exact quote on your demo call. No games.',
   },
   plans: [
     {
-      key: 'starter', name: 'Starter', priceLine: 'from ₹999/mo',
+      key: 'starter', name: 'Starter', priceLine: 'from ₹649/mo',
       story: 'Get billing, QR menu and a Google-review booster — everything a counter needs to go digital.',
       bullets: ['Fast counter billing', 'QR menu + scan-to-order', 'WhatsApp e-bills', 'Google review nudges', 'Daily report on your phone'],
       cta: 'Book a demo', highlight: false,
     },
     {
-      key: 'growth', name: 'Growth', priceLine: 'from ₹2,499/mo', badge: 'Most popular',
+      key: 'growth', name: 'Growth', priceLine: 'from ₹1,999/mo', badge: 'Most popular',
       story: 'The full OS: QR ordering, kitchen display, live inventory and AI insights.',
       bullets: ['Everything in Starter', 'Kitchen Display (KDS)', 'Inventory that auto-86s dishes', 'AI insights — ask your restaurant anything', 'Offers, repeat-customer marketing', 'Full analytics'],
       cta: 'Book a demo', highlight: true,
     },
     {
-      key: 'chain', name: 'Chain', priceLine: 'Talk to us',
+      key: 'enterprise', name: 'Enterprise', priceLine: 'Custom',
       story: 'Multi-branch, master reports, central menu — for 2 to 50 outlets.',
       bullets: ['Everything in Growth', 'Multi-branch dashboard', 'Master cash-register reports', 'Central menu control', 'Priority support'],
       cta: 'Book a demo', highlight: false,
@@ -1124,7 +1125,7 @@ git commit -m "feat(website): voice-first home page; delete scrollytelling"
 
 - [ ] **Step 1: Write data/segments.js with the full copy**
 
-Cafes content (exact copy): hero `Bill faster than your barista can say ‘anything else?’` / sub `Fast POS built for the counter: hotkeys, WhatsApp e-bills, cash register and a daily report on your phone. From ₹999/month.`; pains→answers: (`Queue billing is slow at rush hour` → `Hotkey POS punches an order in under 5 seconds — by touch or by voice`), (`No idea what today actually made` → `Daily report on your phone: sales, expenses, cash drawer, top items`), (`Customers never come back` → `WhatsApp e-bills, Google-review nudges and repeat-customer offers built in`); walkthrough 5 steps (hotkey billing → customer capture → WhatsApp e-bill → cash register & expenses → today's report); voice commands: `‘Chotu, do chai ek vada pav’`, `‘Chotu, bill settle karo — UPI’`, `‘Chotu, aaj ka sale kitna hua?’`; proof: title `9 Teas runs 4 branches on RestroBomb`, body one factual sentence + logos `['9 Teas', 'K-Town', 'Suto', 'Hira', 'Sip & Kush']`; pricingNote about Marketing Kit inclusions; 6 FAQs (hardware? works offline-ish/internet drops? Hinglish? switching from Petpooja? printer support? staff training?) — write full 2–3 sentence answers, each ending with a factual reassurance, no banned words.
+Cafes content (exact copy): hero `Bill faster than your barista can say ‘anything else?’` / sub `Fast POS built for the counter: hotkeys, WhatsApp e-bills, cash register and a daily report on your phone. From ₹649/month.`; pains→answers: (`Queue billing is slow at rush hour` → `Hotkey POS punches an order in under 5 seconds — by touch or by voice`), (`No idea what today actually made` → `Daily report on your phone: sales, expenses, cash drawer, top items`), (`Customers never come back` → `WhatsApp e-bills, Google-review nudges and repeat-customer offers built in`); walkthrough 5 steps (hotkey billing → customer capture → WhatsApp e-bill → cash register & expenses → today's report); voice commands: `‘Chotu, do chai ek vada pav’`, `‘Chotu, bill settle karo — UPI’`, `‘Chotu, aaj ka sale kitna hua?’`; proof: title `9 Teas runs 4 branches on RestroBomb`, body one factual sentence + logos `['9 Teas', 'K-Town', 'Suto', 'Hira', 'Sip & Kush']`; pricingNote about Marketing Kit inclusions; 6 FAQs (hardware? works offline-ish/internet drops? Hinglish? switching from Petpooja? printer support? staff training?) — write full 2–3 sentence answers, each ending with a factual reassurance, no banned words.
 
 Restaurants content: hero `Every table, every order, every plate — under control.` / sub `QR ordering without app installs, kitchen display, live table map and inventory that turns off a dish the moment stock dies.`; pains→answers: (`Wrong orders reach the kitchen` → `Customers order from their own phone — the kitchen sees exactly what they typed`), (`Waiters run back and forth all night` → `Orders fire straight to the kitchen screen; waiters serve, not shuttle`), (`Dishes sell after the stock is gone` → `Live inventory auto-86s a dish the moment ingredients run out`); walkthrough 5 steps (scan table QR → order+track on phone → KDS fires ticket → inventory deducts/auto-86 → owner watches live from anywhere); voice commands: `‘Chotu, table 4 settle karo’`, `‘Chotu, paneer tikka out of stock’`, `‘Chotu, kitchen mein kya pending hai?’`; proof: logos `['Kebabji', 'K-Town', 'Zaatar', 'Vindhya']` + body line; pricingNote `QR ordering, KDS and inventory are plan-tier features — we’ll size the right plan on your demo call.`; 6 FAQs (QR ordering without app?, table QR security, KDS hardware, GST bills, multi-floor/table map, internet drops).
 
@@ -1138,7 +1139,7 @@ import { SEGMENTS } from '../../../data/segments';
 
 export const metadata = {
   title: 'Cafe & QSR Billing Software with Voice POS',
-  description: 'Fast counter POS for cafes, tea shops and QSRs: hotkey billing, voice orders, WhatsApp e-bills, cash register and daily reports. From ₹999/month. Book a demo.',
+  description: 'Fast counter POS for cafes, tea shops and QSRs: hotkey billing, voice orders, WhatsApp e-bills, cash register and daily reports. From ₹649/month. Book a demo.',
   alternates: { canonical: '/for/cafes' },
 };
 
@@ -1167,7 +1168,7 @@ git commit -m "feat(website): /for/cafes and /for/restaurants segment funnels"
 
 **Files:**
 - Modify: `website/app/pricing/page.js` (full rewrite)
-- Modify: `website/app/pricing/layout.js` (keep; update metadata title/description to `Pricing — Plans from ₹999/month` / anchor-style description)
+- Modify: `website/app/pricing/layout.js` (keep; update metadata title/description to `Pricing — Plans from ₹649/month` / anchor-style description)
 - Create: `website/data/page-faqs-pricing.js` (or extend existing `data/page-faqs.js` if it already exports per-page FAQ arrays — check first and follow its pattern)
 
 **Interfaces:**
@@ -1176,7 +1177,7 @@ git commit -m "feat(website): /for/cafes and /for/restaurants segment funnels"
 
 - [ ] **Step 1: Rewrite pricing page**
 
-Compare table: semantic `<table>` inside `overflow-x-auto` wrapper, ≤12 rows: Counter billing / QR menu / WhatsApp e-bills / Google review nudges / Voice ordering / KDS / Live inventory / AI insights / Offers & marketing / Analytics / Multi-branch / Priority support. Cells: `IconCheck` (text-accent-strong) or an em-dash in `text-ink-faint`. Starter/Growth/Chain columns. Header sticky on mobile scroll not required. FAQs: hidden charges?, hardware cost?, can I switch from Petpooja mid-year?, annual vs monthly?, what counts as a branch?, is voice extra? — full written answers. Honesty line verbatim: `Final price depends on outlets and hardware — you’ll get an exact quote on the call, no games.` The old `data/pricing.js` stays (legacy pages may import it) but `/pricing` no longer renders CAFE_PLANS/RESTRO_PLANS directly — note: the old pricing page's emoji feature strings ("📊 Full analytics…") must NOT appear anywhere on the new page.
+Compare table: semantic `<table>` inside `overflow-x-auto` wrapper, ≤12 rows: Counter billing / QR menu / WhatsApp e-bills / Google review nudges / Voice ordering / KDS / Live inventory / AI insights / Offers & marketing / Analytics / Multi-branch / Priority support. Cells: `IconCheck` (text-accent-strong) or an em-dash in `text-ink-faint`. Starter/Growth/Enterprise columns. Header sticky on mobile scroll not required. FAQs: hidden charges?, hardware cost?, can I switch from Petpooja mid-year?, annual vs monthly?, what counts as a branch?, is voice extra? — full written answers. Honesty line verbatim: `Final price depends on outlets and hardware — you’ll get an exact quote on the call, no games.` The old `data/pricing.js` stays (legacy pages may import it) but `/pricing` no longer renders CAFE_PLANS/RESTRO_PLANS directly — note: the old pricing page's emoji feature strings ("📊 Full analytics…") must NOT appear anywhere on the new page.
 
 - [ ] **Step 2: Verify + commit**
 
@@ -1207,7 +1208,7 @@ In `website/components/Nav.jsx`: change `const ctaHref = variant === "transparen
 
 - [ ] **Step 2: Rewrite root metadata in app/layout.js**
 
-Replace `metadata.title.default` with `RestroBomb — India’s First Restaurant POS You Can Talk To | Billing, QR Ordering & KDS`, `metadata.description` with `Voice-operated POS, QR scan-to-order, kitchen display, inventory and AI insights — one system for cafes, QSRs and restaurants across India. Plans from ₹999/month. Book a 15-minute demo.`, and mirror both into `openGraph` and `twitter`. Add `'voice POS India'` and `'voice ordering restaurant software'` to `keywords`. Keep fonts, SegmentProvider, and Plausible script untouched.
+Replace `metadata.title.default` with `RestroBomb — India’s First Restaurant POS You Can Talk To | Billing, QR Ordering & KDS`, `metadata.description` with `Voice-operated POS, QR scan-to-order, kitchen display, inventory and AI insights — one system for cafes, QSRs and restaurants across India. Plans from ₹649/month. Book a 15-minute demo.`, and mirror both into `openGraph` and `twitter`. Add `'voice POS India'` and `'voice ordering restaurant software'` to `keywords`. Keep fonts, SegmentProvider, and Plausible script untouched.
 
 - [ ] **Step 3: Remove dead deps + CSS**
 
@@ -1242,7 +1243,7 @@ git commit -m "chore(website): drop lenis/scrolly-video + scene CSS; legacy nav 
 
 - [ ] **Step 1: Update schema descriptions**
 
-In `lib/seo/schema.js`: `organizationSchema().description` → `India’s first restaurant POS you can talk to — voice-operated billing, QR scan-to-order, kitchen display, inventory and AI insights. Plans from ₹999/month.`; same sentence into `softwareApplicationSchema().description`. Leave prices/offers untouched.
+In `lib/seo/schema.js`: `organizationSchema().description` → `India’s first restaurant POS you can talk to — voice-operated billing, QR scan-to-order, kitchen display, inventory and AI insights. Plans from ₹649/month.`; same sentence into `softwareApplicationSchema().description`. Also update softwareApplicationSchema offers lowPrice to "649".
 
 - [ ] **Step 2: Sitemap**
 
@@ -1301,7 +1302,7 @@ export default function Image() {
 }
 ```
 
-Per-page titles: cafes `Cafe & QSR billing — with a POS that listens.`; restaurants `QR ordering, KDS and a POS you can talk to.`; pricing `Plans from ₹999/month. No games.`; book-demo `15 minutes. A voice order, live.` Adjust the relative import depth per route (`../lib/og` at app root, `../../../lib/og` under `app/for/cafes/`, `../../lib/og` under `app/pricing/` and `app/book-demo/`).
+Per-page titles: cafes `Cafe & QSR billing — with a POS that listens.`; restaurants `QR ordering, KDS and a POS you can talk to.`; pricing `Plans from ₹649/month. No games.`; book-demo `15 minutes. A voice order, live.` Adjust the relative import depth per route (`../lib/og` at app root, `../../../lib/og` under `app/for/cafes/`, `../../lib/og` under `app/pricing/` and `app/book-demo/`).
 
 - [ ] **Step 4: Verify**
 
