@@ -11,7 +11,7 @@ import { speakLine } from '../api/brain.js';
 const DUP_MS = 2500;             // same line twice within this window → speak once
 const TTS_TAIL_MS = 400;         // grace after audio ends (room echo / VAD lag)
 const TTS_ATTENTION_MS = 12000;  // Sling spoke → expect an answer (variant/punch/upsell "haan")
-const WAKE_ATTENTION_MS = 30000; // "chotu …" → the conversation stays open this long
+const WAKE_ATTENTION_MS = 22000; // "chotu …" → the conversation stays open this long
 
 let audioEl = null;
 let speakingUntil = 0;   // epoch ms; Infinity while audio is playing

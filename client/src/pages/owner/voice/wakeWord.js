@@ -18,8 +18,12 @@ const WINDOW = SR;      // 1 s model window (matches config.yaml window_ms: 1000
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.27.0/dist/';
 
 async function defaultGetMic() {
+  // RAW capture (no browser DSP) to match the training data, which was recorded raw. The default
+  // echoCancellation/noiseSuppression/AGC attenuate quiet speech — that mismatch showed up live as
+  // the built-in Mac mic "needing to be loud" while the hardware-leveled JBL was fine. The wake
+  // model runs only its own gate; STT keeps its own (separate) noise-suppressed mic for clean text.
   return navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, sampleRate: SR, echoCancellation: true, noiseSuppression: true },
+    audio: { channelCount: 1, sampleRate: SR, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   });
 }
 async function defaultCreateSession(modelUrl) {
