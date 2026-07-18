@@ -105,6 +105,34 @@ test('wake-gated: asleep utterance is NOT posted; after onWake it IS', async () 
   assert.equal(posts, 1);
 });
 
+test('biometric: enrolled voice opens session; stranger stays silent (no action)', async () => {
+  let onWake, speechEnd;
+  const actions = [];
+  const responses = [
+    { transcript: 'chotu do cutting', kind: 'command', action: { action: 'add_line', itemId: 'm3', qty: 2 } },
+    { transcript: 'chotu do cutting', kind: 'command', action: { action: 'add_line', itemId: 'm3', qty: 2 } },
+  ];
+  const createVad = async ({ onSpeechEnd }) => { speechEnd = onSpeechEnd; return { start() {}, pause() {}, destroy() {} }; };
+  const createWakeEngine = async (opts) => { onWake = opts.onWake; return { start() {}, stop() {}, ready: true }; };
+  const postUtterance = async () => responses.shift();
+  // stranger first (null), then enrolled owner
+  const verdicts = [null, { label: 'Owner', staffId: null }];
+  const verifySpeaker = async () => verdicts.shift();
+  renderHook(() => useSlingPosVoice({
+    restaurantId: 'r1', enabled: true, onAction: (a) => actions.push(a),
+    createVad, createWakeEngine, postUtterance, verifySpeaker, autoStart: true, requireWake: true,
+  }));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  // stranger: probation fires, utterance posts, but biometric rejects → no session, no action
+  await act(async () => { onWake(); await speechEnd(new Float32Array(1600)); });
+  assert.equal(actions.length, 0);
+  assert.equal(isAwake(), false);
+  // enrolled owner: verified → session opens + command fires
+  await act(async () => { onWake(); await speechEnd(new Float32Array(1600)); });
+  assert.equal(actions.length, 1);
+  assert.equal(isAwake(), true);
+});
+
 test('fallback: wake engine not ready → posts regardless (today\'s behavior)', async () => {
   let posts = 0;
   let speechEnd;

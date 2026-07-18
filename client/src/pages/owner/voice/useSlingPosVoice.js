@@ -57,6 +57,10 @@ export default function useSlingPosVoice({
   createWakeEngine = defaultCreateWakeEngine,
   autoStart = false,
   requireWake = true,
+  // L2 biometric gate: verifySpeaker(float32) → Promise<{label,staffId,...}|null>. When set,
+  // a wake only opens a session if it resolves to an enrolled voice; null → stay asleep silently.
+  // Undefined → biometric off → today's behavior, byte-for-byte.
+  verifySpeaker = undefined,
 }) {
   const [voiceOn, setVoiceOn] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -67,6 +71,13 @@ export default function useSlingPosVoice({
   const wakeReadyRef = useRef(false); // is the on-device wake engine live? (else fallback)
   const mutedRef = useRef(false);
   const ttsAtStartRef = useRef(false); // was Sling talking when this utterance began?
+  // Biometric on → the on-device fire is PROBATIONARY (permits the send, opens no session);
+  // the session opens only after verifySpeaker confirms an enrolled voice, so a stranger's
+  // "Suno Chotu" reaches STT but never wakes or earcons.
+  const verifySpeakerRef = useRef(verifySpeaker);
+  const probationUntilRef = useRef(0);
+  const lockedSubjectRef = useRef(null);
+  useEffect(() => { verifySpeakerRef.current = verifySpeaker; }, [verifySpeaker]);
   useEffect(() => { mutedRef.current = muted; }, [muted]);
 
   // Reflect the shared attention window on the UI (mic pulses while awake).
@@ -85,7 +96,8 @@ export default function useSlingPosVoice({
     // audio never leaves the device (cost + privacy). When it's not live, we send as today.
     const ttsPlaying = ttsAtStartRef.current || isSpeaking();
     ttsAtStartRef.current = false;
-    if (!shouldSend({ wakeReady: wakeReadyRef.current, awake: isAwake(), ttsPlaying })) {
+    const probation = Date.now() < probationUntilRef.current;
+    if (!shouldSend({ wakeReady: wakeReadyRef.current, awake: isAwake() || probation, ttsPlaying })) {
       return;
     }
     try {
@@ -102,11 +114,23 @@ export default function useSlingPosVoice({
         const { wake: wakeHeard, rest } = detectWake(res.transcript);
         const wasAwake = isAwake();
         if (wakeHeard) {
+          // L2 biometric: verify the wake utterance is an enrolled voice before opening a
+          // session. No match → stay asleep silently (no earcon), so a stranger/customer/TV
+          // saying "Suno Chotu" gets nothing. Only runs on the wake turn (not follow-ons).
+          if (verifySpeakerRef.current && !wasAwake) {
+            let who = null;
+            try { who = await verifySpeakerRef.current(float32); } catch { who = null; }
+            probationUntilRef.current = 0;
+            if (!who) { console.debug('[sling-voice] biometric: not an enrolled voice — ignored'); return; }
+            lockedSubjectRef.current = who;
+            playEarcon(880, 90); // verified wake ack (deferred here, not on the raw fire)
+          }
           wakeAttention();
           setAwake(true);
           // Bare "chotu" → acknowledge and listen; the command comes next.
-          if (!rest) { onAction({ action: { action: 'wake_only' }, transcript: res.transcript, kind: res.kind }); return; }
+          if (!rest) { onAction({ action: { action: 'wake_only' }, transcript: res.transcript, kind: res.kind, subject: lockedSubjectRef.current }); return; }
         } else if (!wasAwake) {
+          probationUntilRef.current = 0;
           console.debug('[sling-voice] asleep — ignored (say "chotu" first):', res.transcript);
           return;
         }
@@ -139,7 +163,12 @@ export default function useSlingPosVoice({
       // the compound "suno chotu <command>" is awake by send time. Any failure → fallback.
       try {
         const engine = await createWakeEngine({
-          onWake: () => { wakeAttention(); setAwake(true); playEarcon(880, 90); },
+          onWake: () => {
+            // Biometric on → defer: open a short probation (permit the send) and let the
+            // verified check in onSpeechEnd open the session. Off → open + earcon immediately.
+            if (verifySpeakerRef.current) { probationUntilRef.current = Date.now() + 3000; }
+            else { wakeAttention(); setAwake(true); playEarcon(880, 90); }
+          },
         });
         if (gen !== genRef.current) { engine?.stop?.(); return; }
         wakeRef.current = engine;

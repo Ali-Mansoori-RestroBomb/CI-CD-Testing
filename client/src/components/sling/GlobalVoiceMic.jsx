@@ -10,11 +10,12 @@
 //     anywhere without first navigating.
 //   • "sling, aaj kitna business hua?" (a question) → open the Ask panel.
 // Order commands with no table context off-POS get a spoken nudge to open a table.
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useSlingPosVoice from '../../pages/owner/voice/useSlingPosVoice.js';
 import { resolveWakeConfig } from '../../pages/owner/voice/wakeConfig.js';
 import { wakeEngineFor } from '../../pages/owner/voice/wakeWord.js';
+import { createEmbedder, bestMatch } from '../../pages/owner/voice/speakerEmbed.js';
 import { numberFromSpeech } from '../../pages/owner/voice/posVoiceLogic.js';
 import { playEarcon } from '../../pages/owner/voice/earcon.js';
 import { speakText } from '../../services/slingSpeaker.js';
@@ -84,7 +85,30 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
 
   // On-device wake gate — armed only when the store's flag + model asset are present;
   // otherwise `undefined` → hook keeps today's send-everything + server detectWake behavior.
-  const wakeFactory = wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env));
+  const cfg = resolveWakeConfig(restaurant, import.meta.env);
+  const wakeFactory = wakeEngineFor(cfg);
+
+  // L2 biometric — load the speaker encoder once when enabled; verifySpeaker embeds the wake
+  // clip and matches it against enrolled voiceprints. If the encoder fails to load we return a
+  // sentinel (never a hard block) so voice degrades to L1-only wake instead of going dead.
+  const bio = cfg.biometric;
+  const embedderRef = useRef(null);
+  useEffect(() => {
+    if (!bio.enabled) { embedderRef.current = null; return undefined; }
+    let alive = true;
+    createEmbedder({ modelUrl: bio.encoderUrl }).then((e) => { if (alive) embedderRef.current = e; });
+    return () => { alive = false; embedderRef.current = null; };
+  }, [bio.enabled, bio.encoderUrl]);
+  const verifySpeaker = bio.enabled
+    ? async (float32) => {
+        const e = embedderRef.current;
+        if (!e?.ready) return { label: 'unverified' }; // encoder not ready → don't block (L1)
+        const vec = await e.embed(float32);
+        if (!vec) return { label: 'unverified' };
+        return bestMatch(vec, bio.enrollments, bio.acceptThreshold);
+      }
+    : undefined;
+
   const { voiceOn, awake, lastHeard, start, stop } = useSlingPosVoice({
     restaurantId,
     // Route-gated: yield the mic to the POS surface on Fast POS.
@@ -92,6 +116,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
     onAction: handleAction,
     autoStart: persistedOn && !onFastPos,
     createWakeEngine: wakeFactory,
+    verifySpeaker,
   });
 
   if (!enabledPlan || !restaurantId) return null;
