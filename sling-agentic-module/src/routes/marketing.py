@@ -43,9 +43,10 @@ async def marketing_complete(req: MarketingCompleteRequest) -> MarketingComplete
     try:
         response = await _get_router().generate(
             req.task_type,
-            system_prompt="You write short marketing copy for Indian restaurants. Follow the user's instructions exactly.",
-            user_msg=req.prompt,
+            "You write short marketing copy for Indian restaurants. Follow the user's instructions exactly.",
+            req.prompt,
             max_tokens=req.max_tokens,
+            temperature=0.8,
         )
         return MarketingCompleteResponse(
             text=(response.text or "").strip(),
