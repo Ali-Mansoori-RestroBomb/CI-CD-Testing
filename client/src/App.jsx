@@ -43,6 +43,7 @@ const SupportQueuePage = lazy(() => import('./pages/superadmin/SupportQueuePage.
 const AlertsPage = lazy(() => import('./pages/superadmin/AlertsPage.jsx'));
 const LeadsPage = lazy(() => import('./pages/superadmin/LeadsPage.jsx'));
 const CreateRestaurantPage = lazy(() => import('./pages/superadmin/CreateRestaurantPage.jsx'));
+const CreateMarketingKitPage = lazy(() => import('./pages/superadmin/CreateMarketingKitPage.jsx'));
 const RestaurantsPage = lazy(() => import('./pages/superadmin/RestaurantsPage.jsx'));
 const AnalyticsPage = lazy(() => import('./pages/owner/AnalyticsPage.jsx'));
 const MenuDoctor = lazy(() => import('./pages/owner/MenuDoctor.jsx'));
@@ -53,6 +54,12 @@ const StaffPage = lazy(() => import('./pages/owner/StaffPage.jsx'));
 const OffersPage = lazy(() => import('./pages/owner/OffersPage.jsx'));
 const ServiceSlotsPage = lazy(() => import('./pages/owner/ServiceSlotsPage.jsx'));
 const MarketingPage = lazy(() => import('./pages/owner/MarketingPage.jsx'));
+const MarketingHomePage = lazy(() => import('./pages/owner/marketing/MarketingHomePage.jsx'));
+const MarketingReviewsPage = lazy(() => import('./pages/owner/marketing/MarketingReviewsPage.jsx'));
+const MarketingRedeemPage = lazy(() => import('./pages/owner/marketing/RedeemPage.jsx'));
+const MarketingCampaignsPage = lazy(() => import('./pages/owner/marketing/CampaignsPage.jsx'));
+const MarketingContentPage = lazy(() => import('./pages/owner/marketing/ContentPage.jsx'));
+const MarketingSettingsPage = lazy(() => import('./pages/owner/marketing/MarketingSettingsPage.jsx'));
 const InventoryPage = lazy(() => import('./pages/owner/InventoryPage.jsx'));
 const AggregatorHubPage = lazy(() => import('./pages/owner/AggregatorHubPage.jsx'));
 const UnifiedInventoryPage = lazy(() => import('./pages/owner/UnifiedInventoryPage.jsx'));
@@ -159,6 +166,12 @@ function App() {
           <Route path="support" element={<SupportPage />} />
           <Route path="support/:ticketId" element={<SupportPage />} />
           <Route path="marketing" element={<MarketingPage />} />
+          <Route path="marketing-kit" element={<MarketingHomePage />} />
+          <Route path="marketing-kit/reviews" element={<MarketingReviewsPage />} />
+          <Route path="marketing-kit/redeem" element={<MarketingRedeemPage />} />
+          <Route path="marketing-kit/campaigns" element={<MarketingCampaignsPage />} />
+          <Route path="marketing-kit/content" element={<MarketingContentPage />} />
+          <Route path="marketing-kit/settings" element={<MarketingSettingsPage />} />
           <Route path="payments" element={<Navigate to="/settings/billing" replace />} />
           <Route path="aggregator" element={<AggregatorHubPage />} />
           <Route path="settings/integrations/dyno" element={<Navigate to="/aggregator" replace />} />
@@ -216,6 +229,7 @@ function App() {
         <Route path="/superadmin" element={<SuperadminLayout />}>
           <Route index element={<SuperadminDashboard />} />
           <Route path="restaurants/new" element={<CreateRestaurantPage />} />
+          <Route path="marketing-kits/new" element={<CreateMarketingKitPage />} />
           <Route path="restaurants" element={<RestaurantsPage />} />
           <Route path="restaurants/:id" element={<RestaurantDetailPage />} />
           <Route path="complaints" element={<ComplaintsQueue />} />

@@ -14,6 +14,7 @@ import * as leadController from '../controllers/lead.controller.js';
 import { getSystemHealth } from '../controllers/systemHealth.controller.js';
 import * as finderInsights from '../controllers/finderInsights.controller.js';
 import * as groupAdmin from '../controllers/groupAdmin.controller.js';
+import * as marketingKitAdmin from '../controllers/marketingKit.superadmin.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('id'));
@@ -47,6 +48,9 @@ router.patch('/groups/:id/branches/:rid', ...requirePermission('restaurants'), g
 router.delete('/groups/:id/branches/:rid', ...requirePermission('restaurants'), groupAdmin.detachBranch);
 router.post('/groups/:id/reset-password', ...requirePermission('restaurants'), groupAdmin.resetGroupPassword);
 router.post('/restaurants', ...requirePermission('restaurants'), superadminController.createRestaurant);
+router.post('/marketing-kits', ...requirePermission('restaurants'), marketingKitAdmin.createMarketingKit);
+router.get('/marketing-kits/:restaurantId/readiness', validateObjectId('restaurantId'), ...requirePermission('restaurants'), marketingKitAdmin.getMarketingKitReadiness);
+router.get('/marketing-kits/:restaurantId/qr-pdfs', validateObjectId('restaurantId'), ...requirePermission('restaurants'), marketingKitAdmin.getMarketingKitQrPdf);
 router.patch('/restaurants/:id/test-store', ...requirePermission('admin_management'), superadminController.toggleTestStore);
 router.use('/restaurants/:id', restaurantDetailRouter);
 router.use('/support-queue', supportQueueRouter);

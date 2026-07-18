@@ -34,7 +34,7 @@ const LeadSchema = new Schema(
     estimatedMonthlyRevenue: { type: Number },
     source: {
       type: String,
-      enum: ['website', 'website_v2', 'manual', 'referral', 'event', 'social', 'other'],
+      enum: ['website', 'website_v2', 'manual', 'referral', 'event', 'social', 'upgrade_request', 'other'],
       default: 'website',
     },
     referredBy: { type: Schema.Types.ObjectId, ref: 'Restaurant' },

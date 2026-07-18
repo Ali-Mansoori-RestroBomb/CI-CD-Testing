@@ -2,6 +2,8 @@ import { createClient } from 'redis';
 
 /** Per-tier daily call limits (calls per restaurant per day). */
 const DAILY_BUDGET = {
+  /** Caps the public Marketing Kit review-generation endpoint (spec: ~200/day + headroom). */
+  marketing: 250,
   growth: 50,
   pro: 200,
   enterprise: 1000,
@@ -67,6 +69,14 @@ export async function checkAndIncrementBudget(restaurantId, planTier) {
     return { allowed: false, used: cur - 1, limit };
   }
   return { allowed: true, used: cur, limit };
+}
+
+/** Test-only: close the Redis connection so node --test processes can exit. */
+export async function _closeRedisForTests() {
+  if (redisClient) {
+    try { await redisClient.quit(); } catch (_) { /* already closed */ }
+    redisClient = null;
+  }
 }
 
 /**

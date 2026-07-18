@@ -25,6 +25,22 @@ import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
 import { getLabels } from '../utils/labels.js';
 
 
+/** Marketing-tier owners see ONLY the Marketing Kit surface (spec: tier-slimmed panel, upsell inside). */
+const MARKETING_NAV_GROUPS = [
+  { section: 'Marketing', links: [
+    { to: '/marketing-kit', label: 'Home', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/reviews', label: 'Reviews', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/campaigns', label: 'Campaigns', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/content', label: 'Content', roles: ['owner', 'manager'] },
+    { to: '/customers', label: 'Customers', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/redeem', label: 'Redeem', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
+  ]},
+  { section: 'Setup', links: [
+    { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/settings', label: 'Settings', roles: ['owner', 'manager'] },
+  ]},
+];
+
 const NAV_GROUPS = [
   { section: 'Live', links: [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
@@ -63,6 +79,14 @@ const NAV_GROUPS = [
     { to: '/support', label: 'Help & Support', roles: ['owner', 'manager'] },
     { to: '/marketing', label: 'Marketing', feature: 'push', roles: ['owner', 'manager'] },
   ]},
+  { section: 'Marketing Kit', links: [
+    { to: '/marketing-kit', label: 'Kit home', feature: 'marketingKit', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/reviews', label: 'Google reviews', feature: 'marketingKit', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/campaigns', label: 'Campaigns', feature: 'marketingKit', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/content', label: 'Content', feature: 'marketingKit', roles: ['owner', 'manager'] },
+    { to: '/marketing-kit/redeem', label: 'Redeem rewards', feature: 'marketingKit', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
+    { to: '/marketing-kit/settings', label: 'Kit settings', feature: 'marketingKit', roles: ['owner', 'manager'] },
+  ]},
   { section: 'QSR', segment: 'qsr', links: [
     { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', roles: ['owner', 'manager', 'supervisor'] },
     { to: '/ordering-flow', label: 'Ordering flow', feature: 'decisionTree', roles: ['owner', 'manager'] },
@@ -80,6 +104,12 @@ const NAV_GROUPS = [
 ];
 
 export function buildSidebarGroups(restaurant, role) {
+  if (restaurant?.plan?.tier === 'marketing') {
+    return MARKETING_NAV_GROUPS.map((group) => ({
+      section: group.section,
+      links: group.links.filter((l) => l.roles.includes(role)),
+    })).filter((g) => g.links.length > 0);
+  }
   const isCafe = restaurant?.segment === 'cafe';
   const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
   const isQsr = restaurant?.segment === 'qsr';

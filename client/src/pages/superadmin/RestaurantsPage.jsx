@@ -18,6 +18,7 @@ import PlanPriceBreakdown from '../../components/superadmin/PlanPriceBreakdown.j
 
 const ALL_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter).filter((k) => k !== 'tableLimit');
 const PLAN_OPTIONS = [
+  { value: 'marketing', label: 'Marketing Kit' },
   { value: 'starter', label: 'Starter' },
   { value: 'growth', label: 'Growth' },
   { value: 'pro', label: 'Pro' },

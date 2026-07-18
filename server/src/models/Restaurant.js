@@ -35,7 +35,7 @@ const RestaurantSchema = new Schema(
     plan: {
       tier: {
         type: String,
-        enum: ['starter', 'growth', 'pro', 'enterprise', 'custom'],
+        enum: ['starter', 'growth', 'pro', 'enterprise', 'custom', 'marketing'],
         default: 'starter',
       },
       billingInterval: {
@@ -276,6 +276,42 @@ const RestaurantSchema = new Schema(
         earnPointsPer100:    { type: Number, default: 0 },
         redeemValuePerPoint: { type: Number, default: 0 },
         minRedeemPoints:     { type: Number, default: 0 },
+      },
+      marketing: {
+        googleReviewUrl: { type: String, default: '' },
+        googlePlaceId: { type: String, default: '' },
+        instagramHandle: { type: String, default: '' },
+        followRewardEnabled: { type: Boolean, default: true },
+        followRewardText: { type: String, default: '' },
+        /** Days a follow-reward voucher stays valid. */
+        followRewardExpiryDays: { type: Number, default: 30 },
+        /** Soft daily cap on "Post on Google" offers — velocity smoothing (marketing-kit spec, anti-spam). */
+        dailyGoogleTarget: { type: Number, default: 8 },
+        /** Hard daily cap on AI review generations (abuse control). */
+        reviewDailyCap: { type: Number, default: 200 },
+        /** Customer menu page look — owner-selectable (Settings) or set at onboarding. */
+        menuTheme: { type: String, enum: ['lively', 'royal', 'fresh'], default: 'lively' },
+        /** Brand accent hex (e.g. #E23744) tinting the chosen theme; empty = theme default. */
+        menuAccent: { type: String, default: '' },
+        todaySpecial: {
+          text: { type: String, default: '' },
+          updatedAt: { type: Date },
+        },
+        /** AI voice for owner reply drafts (and flavour of the customer shayari option). */
+        aiPersona: { type: String, enum: ['standard', 'shayar', 'filmy', 'nawabi', 'tapori'], default: 'standard' },
+        /** Scratch-card reward tiers — lucky/jackpot empty ⇒ plain single reward. */
+        scratchTiers: {
+          luckyText: { type: String, default: '' },
+          jackpotText: { type: String, default: '' },
+        },
+        /** Owner WhatsApp broadcasts per calendar month. */
+        broadcastMonthlyCap: { type: Number, default: 4 },
+        winback: {
+          enabled: { type: Boolean, default: false },
+          days: { type: Number, default: 30 },
+          offerText: { type: String, default: '' },
+        },
+        finderRestaurantId: { type: Schema.Types.ObjectId, ref: 'FinderRestaurant', default: null },
       },
       /** Sling AI assistant persona (name + gender) used by the brain's owner-facing consultant. */
       assistant: {

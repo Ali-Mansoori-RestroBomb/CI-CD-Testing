@@ -15,6 +15,10 @@ function HomeOrLanding() {
   return isStandalone() ? <PWAHomePage /> : <LandingPage />;
 }
 
+const MarketingMenuPage = lazy(() => import('./pages/marketing/MarketingMenuPage.jsx'));
+const MarketingReviewPage = lazy(() => import('./pages/marketing/MarketingReviewPage.jsx'));
+const EventRsvpPage = lazy(() => import('./pages/marketing/EventRsvpPage.jsx'));
+
 const SessionRoutesDineIn = lazy(() =>
   import('./SessionRoutes.jsx')
     .then((m) => {
@@ -79,6 +83,30 @@ function AppRoutes() {
       <Route path="/order/:slug" element={<SlugResolverPage />} />
       <Route path="/w/:restaurantId" element={<WaitlistViewPage />} />
       <Route path="/r/:restaurantId/menu-preview" element={<MenuPreviewPage />} />
+      <Route
+        path="/menu/:restaurantId"
+        element={
+          <Suspense fallback={<SessionFallback />}>
+            <MarketingMenuPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/e/:restaurantId/:eventId"
+        element={
+          <Suspense fallback={<SessionFallback />}>
+            <EventRsvpPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/rev/:restaurantId"
+        element={
+          <Suspense fallback={<SessionFallback />}>
+            <MarketingReviewPage />
+          </Suspense>
+        }
+      />
       <Route path="/scan" element={<ScanPage />} />
       <Route
         path="/r/:restaurantId/t/:tableToken/*"

@@ -59,6 +59,7 @@ const ALL_FALSE = {
   loyaltyProgram: false,
   whatsapp: false,
   offlineMode: false,
+  marketingKit: false,
 };
 
 export const PLAN_FEATURES = {
@@ -68,10 +69,12 @@ export const PLAN_FEATURES = {
     orderLimit: null,
     push: true,
     splitBill: true,
+    marketingKit: true,
   },
   growth: {
     tableLimit: null,
     orderLimit: null,
+    marketingKit: true,
     mood: true,
     analytics: true,
     digest: true,
@@ -111,6 +114,7 @@ export const PLAN_FEATURES = {
   pro: {
     tableLimit: null,
     orderLimit: null,
+    marketingKit: true,
     mood: true,
     analytics: true,
     digest: true,
@@ -150,6 +154,7 @@ export const PLAN_FEATURES = {
   enterprise: {
     tableLimit: null,
     orderLimit: null,
+    marketingKit: true,
     mood: true,
     analytics: true,
     digest: true,
@@ -190,6 +195,12 @@ export const PLAN_FEATURES = {
     ...ALL_FALSE,
     tableLimit: 15,
     orderLimit: null,
+  },
+  marketing: {
+    ...ALL_FALSE,
+    tableLimit: 0,
+    orderLimit: null,
+    marketingKit: true,
   },
 };
 
@@ -258,6 +269,7 @@ export const PLAN_PRICES_INR = {
   growth: { monthly: 4799, yearly: 47990 },
   pro: { monthly: 9599, yearly: 95990 },
   enterprise: { monthly: null, yearly: null },
+  marketing: { monthly: null, yearly: 1500 },
 };
 
 /** Segment plan preset: feature overrides + tier. Used when superadmin selects a template. */

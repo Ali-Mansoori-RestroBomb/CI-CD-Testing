@@ -97,6 +97,42 @@ export function startWhatsAppReviewNudgeCron() {
   console.log('[cron] WhatsApp review nudge cron started (every 15 min)');
 }
 
+/** Marketing Kit win-back — daily 11 AM IST: lapsed customers get a voucher + WhatsApp. */
+export function startMarketingWinbackCron() {
+  cron.schedule(
+    '0 11 * * *',
+    async () => {
+      try {
+        const { runWinbackSweep } = await import('./marketingCampaign.service.js');
+        const out = await runWinbackSweep();
+        console.log(`[cron] Marketing win-back: ${out.vouchers} vouchers, ${out.sent} sent, ${out.skipped} restaurants skipped`);
+      } catch (err) {
+        console.error('[cron] Marketing win-back error:', err);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Marketing win-back cron started (11 AM Asia/Kolkata)');
+}
+
+/** Marketing Kit weekly report — Monday 8 AM IST to marketing-tier owners via platform WhatsApp. */
+export function startMarketingWeeklyReportCron() {
+  cron.schedule(
+    '0 8 * * 1',
+    async () => {
+      try {
+        const { sendWeeklyMarketingReports } = await import('./marketingReport.service.js');
+        const out = await sendWeeklyMarketingReports();
+        console.log(`[cron] Marketing weekly report: sent ${out.sent}/${out.total} (skipped ${out.skipped})`);
+      } catch (err) {
+        console.error('[cron] Marketing weekly report error:', err);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Marketing weekly report cron started (Mon 8 AM Asia/Kolkata)');
+}
+
 export function startDigestCron() {
   cron.schedule(
     '0 6 * * *',

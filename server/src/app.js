@@ -32,6 +32,8 @@ import mergedTableRoutes from './routes/mergedTable.routes.js';
 import roomServiceRoutes from './routes/roomService.routes.js';
 import superadminRoutes from './routes/superadmin.routes.js';
 import publicRoutes from './routes/public.routes.js';
+import marketingPublicRoutes from './routes/marketingPublic.routes.js';
+import marketingRoutes from './routes/marketing.routes.js';
 import upsellRoutes from './routes/upsell.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
 import shiftRoutes from './routes/shift.routes.js';
@@ -311,6 +313,7 @@ app.use('/api/v1/restaurants/:rid/brain', brainExtensionRoutes);
 app.use('/api/v1/restaurants', comboTemplateRoutes);
 app.use('/api/v1/restaurants', qsrAiRoutes);
 app.use('/api/v1/restaurants', customerRoutes);
+app.use('/api/v1/restaurants', marketingRoutes);
 app.use('/api/v1/restaurants/:rid/aggregator', aggregatorRoutes);
 app.use('/api/v1/restaurants/:restaurantId/notifications', notificationRoutes);
 app.use('/api/v1/restaurants/me/print-agent', restaurantPairingRouter);
@@ -333,6 +336,7 @@ const publicLimiter = rateLimit({
 app.use('/api/v1/public', publicLimiter, paymentRoutes);
 app.use('/api/v1/public', publicLimiter, upsellRoutes);
 app.use('/api/v1/public', publicLimiter, publicRoutes);
+app.use('/api/v1/public', publicLimiter, marketingPublicRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });
