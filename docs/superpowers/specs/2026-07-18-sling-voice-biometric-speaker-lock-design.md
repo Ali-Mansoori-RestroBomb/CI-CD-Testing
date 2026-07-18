@@ -268,3 +268,68 @@ voice-config payload (enrolled voiceprints when flag on).
 - **P2 — In-session speaker lock (Layer 3)** with hysteresis/continuity.
 - **P3 — TTS cached common-phrase set + earcon policy.**
 - **P4 — Multi-staff enrollment UI + consent/delete + privacy pass.**
+
+---
+
+## Addendum (2026-07-18) — Addressing model, Command-vs-Assist gates, Menu Q&A
+
+Field-test on Fast POS (Sip & Kush, 2-person waiter+guest) + VoiceMiss log surfaced that the
+current **22s open attention window captures guest-directed speech as commands**, and that
+biometric alone cannot fix it (the waiter talking to the guest is still the waiter's voice).
+Decisions locked here; they slot into the phases below.
+
+### A. Addressing = per-command wake (drop the open window)
+
+- **Every command must be wake-addressed.** "Chotu, do cappuccino add kar do" executes; plain
+  speech with no wake ("sir aur kuch?") is **ignored** — never executed. Replaces the 22s
+  rolling window that leaked guest-chat.
+- **One exception — reply window.** When *Sling itself* just asked (variant "Half ya Full?",
+  settle "confirm?"), the next utterance is taken as the answer within a short (~8s) window; no
+  wake needed, because the addressee is unambiguous.
+- Rationale: matches Alexa/Siri (wake every command) — the only reliable addressee signal.
+  Precision over convenience, because a mis-fired command **writes** (corrupts a bill).
+
+### B. Two gates by risk — strict Commands vs liberal opt-in Assist
+
+| | Command ("add", "settle") | Assist answer (guest question) |
+|---|---|---|
+| Effect | **Writes** — wrong = corrupt bill | **Only whispers to the captain's ear** — writes nothing |
+| Gate | **Strict:** wake + biometric + grammar | **Liberal:** any menu-question while assist-mode is on |
+
+- Because an assist answer only informs the captain (worst case: an unneeded whisper, zero
+  harm), we do **not** need to resolve "is the guest addressing me or Sling." Assist is
+  **opt-in per interaction** ("Chotu, help me here" / toggle), **time-boxed**, guest audio
+  **transcribe-and-discard, never stored, consent-gated** (§8 / DPDP).
+- In assist-mode, question-shaped menu speech ("sabse special kya hai", "spicy mein kya hai",
+  "isme kya aayega") → Sling speaks the answer **to the captain's earpiece only**. Captain can
+  also ask directly anytime: "Chotu, isme kya hai" (command-mode question).
+
+### C. Menu Q&A = deterministic-first, LLM only for the tail
+
+- **Most menu questions need NO LLM** (menu is a small structured table): item description
+  lookup ("isme kya hai"), spice/tag filter ("spicy kya hai"), featured/top-seller ("special
+  kya hai") → **₹0, instant.** Reserve the LLM for genuinely open questions ("kuch light
+  suggest karo"). Same deterministic-first principle as the command grammar.
+- **Provider is already agnostic + item-safe.** `server/src/services/voice/llmFallback.js`:
+  `OPENAI_API_KEY` → **gpt-4o-mini**, else `ANTHROPIC/CLAUDE_API_KEY` → **claude-haiku-4-5**
+  (override via `VOICE_LLM_OPENAI_MODEL` / `VOICE_LLM_ANTHROPIC_MODEL`). Returns strict JSON
+  validated against real `itemId`s — **cannot invent a menu item.** "Need OpenAI" = set the key.
+- **Reuse existing RAG** — the brain's menu-RAG / customer-PWA menu search. Do not build a
+  parallel search on a different model.
+- **Cost reality:** the LLM is fractions of a paisa and only on the tail; the real cost is
+  **STT on guest audio** (assist-mode transcribes the guest) — hence assist is opt-in +
+  time-boxed. TTS answers cached; earcons where a word suffices.
+
+### Phase slotting (extends the P0–P4 list above)
+
+- **P1 (current)** — biometric wake gate + enrollment. *In progress; Task-1 spike done
+  (browser-feasible), blocked on faithful front-end + a real second-speaker clip.*
+- **P2** — in-session speaker lock. **Now also carries the addressing change (A):** per-command
+  wake, drop the 22s window, keep the reply-window. (Speaker-lock + per-command wake are the
+  same "who is Sling obeying right now" concern.)
+- **P3** — TTS cached phrases + earcons.
+- **P4** — multi-staff enrollment UI + consent/delete + privacy.
+- **P5 (new)** — Menu Q&A: deterministic menu-index answers + `ask` → brain menu-RAG, spoken to
+  the captain. Wires the existing `question` route + `onQuestion` on Fast POS.
+- **P6 (new)** — Conversation-assist mode (B): opt-in, time-boxed, guest-question → ear-whisper,
+  consent + transcribe-and-discard. Depends on P5 (the Q&A engine) + P1/P2 (the voice/speaker gates).
