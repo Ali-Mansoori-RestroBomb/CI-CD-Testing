@@ -65,6 +65,11 @@ export default function useSlingPosVoice({
   const vadRef = useRef(null);
   const wakeRef = useRef(null);
   const wakeReadyRef = useRef(false); // is the on-device wake engine live? (else fallback)
+  // On-device wake is PROBATIONARY: an ONNX fire only permits SENDING the utterance to STT
+  // (this window), it does NOT open a command session. The session wakes only once the
+  // transcript confirms the distinctive "chotu" (detectWake). So a bare-"suno" false-fire —
+  // which the acoustic model still sometimes does — leaks no command onto the bill.
+  const probationUntilRef = useRef(0);
   const mutedRef = useRef(false);
   const ttsAtStartRef = useRef(false); // was Sling talking when this utterance began?
   useEffect(() => { mutedRef.current = muted; }, [muted]);
@@ -85,7 +90,10 @@ export default function useSlingPosVoice({
     // audio never leaves the device (cost + privacy). When it's not live, we send as today.
     const ttsPlaying = ttsAtStartRef.current || isSpeaking();
     ttsAtStartRef.current = false;
-    if (!shouldSend({ wakeReady: wakeReadyRef.current, awake: isAwake(), ttsPlaying })) {
+    // Send when: an active session is open (isAwake), OR a recent on-device fire opened the
+    // probation window (lets the wake utterance itself reach STT for chotu-confirmation).
+    const probation = Date.now() < probationUntilRef.current;
+    if (!shouldSend({ wakeReady: wakeReadyRef.current, awake: isAwake() || probation, ttsPlaying })) {
       return;
     }
     try {
@@ -102,11 +110,19 @@ export default function useSlingPosVoice({
         const { wake: wakeHeard, rest } = detectWake(res.transcript);
         const wasAwake = isAwake();
         if (wakeHeard) {
+          // Transcript confirms "chotu" → open the real session. Earcon fires HERE (on
+          // confirmation), not on the raw ONNX fire, so a bare-"suno" false-fire is silent.
           wakeAttention();
           setAwake(true);
+          probationUntilRef.current = 0;
+          playEarcon(880, 90);
           // Bare "chotu" → acknowledge and listen; the command comes next.
           if (!rest) { onAction({ action: { action: 'wake_only' }, transcript: res.transcript, kind: res.kind }); return; }
         } else if (!wasAwake) {
+          // Probation may have let this reach STT (on-device fired), but no "chotu" was heard
+          // → ambient/false-fire (e.g. a casual "suno"). Drop it and close probation so the
+          // trailing words of that same breath don't leak in.
+          probationUntilRef.current = 0;
           console.debug('[sling-voice] asleep — ignored (say "chotu" first):', res.transcript);
           return;
         }
@@ -135,11 +151,13 @@ export default function useSlingPosVoice({
       vadRef.current = vad;
       setVoiceOn(true);
       // Local wake engine — started after the mic is live so a slow/failed wake init never
-      // blocks voice. onWake flips the shared attention window BEFORE onSpeechEnd fires, so
-      // the compound "suno chotu <command>" is awake by send time. Any failure → fallback.
+      // blocks voice. onWake opens a short PROBATION window (not a session) before onSpeechEnd
+      // fires, so the compound "suno chotu <command>" reaches STT and confirms on "chotu".
+      // A bare-"suno" false-fire opens probation too, but is dropped when no "chotu" is heard.
+      // Any failure → fallback.
       try {
         const engine = await createWakeEngine({
-          onWake: () => { wakeAttention(); setAwake(true); playEarcon(880, 90); },
+          onWake: () => { probationUntilRef.current = Date.now() + 3000; },
         });
         if (gen !== genRef.current) { engine?.stop?.(); return; }
         wakeRef.current = engine;

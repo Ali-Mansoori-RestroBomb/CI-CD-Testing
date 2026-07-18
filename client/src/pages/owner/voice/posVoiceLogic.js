@@ -26,8 +26,13 @@ export const normSpeech = norm;
 // Fold-matched so STT spellings (chhotu/chotoo/chottu) all land. Scans the FIRST
 // 3 tokens only: a mid-sentence "chotu" in ambient counter chatter must not wake
 // the mic — that was the "disturbance takes multiple orders" pilot bug.
-const WAKE_WORDS = new Set(['chotu', 'chhotu', 'chotoo', 'chottu', 'choto', 'sling', 'suno', 'sunno']);
-const WAKE_FOLDS = new Set(['chotu', 'sling', 'suno'].map(foldToken));
+//
+// "chotu" is the REQUIRED distinctive token. Bare "suno"/"sunno" are deliberately NOT
+// wake tokens: "suno" ("listen/hey") is said constantly in Hindi counter/meeting speech,
+// so treating it as a standalone wake fired on every casual "suno" (live-reported on
+// earphones). The full phrase "suno chotu" still wakes — on the "chotu" token.
+const WAKE_WORDS = new Set(['chotu', 'chhotu', 'chotoo', 'chottu', 'choto', 'sling']);
+const WAKE_FOLDS = new Set(['chotu', 'sling'].map(foldToken));
 
 // Bare table numbers on the grid ("Chaar." after a failed open) — whole-utterance
 // number words ONLY, never fished out of longer speech (ambient-safety).

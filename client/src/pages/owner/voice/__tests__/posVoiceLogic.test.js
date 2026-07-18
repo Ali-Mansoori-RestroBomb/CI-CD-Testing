@@ -98,13 +98,13 @@ describe('detectWake — "suno chotu" phrase (B.wake)', () => {
   it('plain speech does NOT wake', () => {
     assert.equal(detectWake('do cutting aur ek samosa').wake, false);
   });
-  it('"suno" alone is a wake token (STT dropped "chotu")', () => {
-    const r = detectWake('suno table 4 ka order le');
-    assert.equal(r.wake, true);
-    assert.equal(r.rest, 'table 4 ka order le');
+  it('bare "suno" does NOT wake — too common in Hindi speech (needs "chotu")', () => {
+    // "suno" alone fired on every casual "suno" mid-conversation (live earphone report).
+    assert.equal(detectWake('suno table 4 ka order le').wake, false);
+    assert.equal(detectWake('suno yaar woh order aa gaya').wake, false);
   });
-  it('strips a swapped/repeated wake run ("chotu suno table 4")', () => {
-    assert.equal(detectWake('chotu suno table 4').rest, 'table 4');
+  it('strips a repeated "chotu" wake run ("chotu chhotu table 4")', () => {
+    assert.equal(detectWake('chotu chhotu table 4').rest, 'table 4');
   });
 });
 

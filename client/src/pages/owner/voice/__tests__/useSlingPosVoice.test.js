@@ -105,6 +105,38 @@ test('wake-gated: asleep utterance is NOT posted; after onWake it IS', async () 
   assert.equal(posts, 1);
 });
 
+test('probation: on-device fire without "chotu" in transcript → posted but NOT actioned', async () => {
+  // A bare-"suno" ONNX fire opens probation (utterance reaches STT) but must NOT engage a
+  // command session unless the transcript confirms "chotu". Prevents casual "suno" false-wakes.
+  let posts = 0;
+  let onWake;
+  let speechEnd;
+  const actions = [];
+  const responses = [
+    { transcript: 'suno yaar woh order aa gaya', kind: 'command', action: { action: 'add_line', itemId: 'm3', qty: 1 } },
+    { transcript: 'chotu do chai', kind: 'command', action: { action: 'add_line', itemId: 'm3', qty: 2 } },
+  ];
+  const createVad = async ({ onSpeechEnd }) => { speechEnd = onSpeechEnd; return { start() {}, pause() {}, destroy() {} }; };
+  const createWakeEngine = async (opts) => { onWake = opts.onWake; return { start() {}, stop() {}, ready: true }; };
+  const postUtterance = async () => { posts += 1; return responses.shift(); };
+  renderHook(() => useSlingPosVoice({
+    restaurantId: 'r1', enabled: true, onAction: (a) => actions.push(a),
+    createVad, createWakeEngine, postUtterance, autoStart: true, requireWake: true,
+  }));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  // fire (probation) → "suno yaar…" reaches STT (posted) but has no "chotu" → dropped
+  await act(async () => { onWake(); });
+  await act(async () => { await speechEnd(new Float32Array(1600)); });
+  assert.equal(posts, 1);
+  assert.equal(actions.length, 0);
+  // fire again → "chotu do chai" confirms → actioned
+  await act(async () => { onWake(); });
+  await act(async () => { await speechEnd(new Float32Array(1600)); });
+  assert.equal(posts, 2);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].action.action, 'add_line');
+});
+
 test('fallback: wake engine not ready → posts regardless (today\'s behavior)', async () => {
   let posts = 0;
   let speechEnd;
