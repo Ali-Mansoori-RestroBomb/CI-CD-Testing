@@ -3,6 +3,7 @@
 // keeps cosine == dot. Pure; no I/O.
 
 export const ENROLL_TARGET = 5;
+export const EMBED_DIM = 256; // must match the speaker encoder + server voiceEnroll.controller
 
 /** Mean of unit embeddings, re-L2-normalized → the enrolled voiceprint. */
 export function meanNormalize(vectors) {

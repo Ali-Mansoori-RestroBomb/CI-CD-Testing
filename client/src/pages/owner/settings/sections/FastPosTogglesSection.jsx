@@ -9,6 +9,7 @@
  * Every save sends the COMPLETE fastPos sub-object so no field is dropped.
  */
 import { useState, useEffect } from 'react';
+import VoiceEnrollPanel from '../../../../components/sling/VoiceEnrollPanel.jsx';
 
 export default function FastPosTogglesSection({ restaurant, save, refetch }) {
   const fp = restaurant?.settings?.fastPos || {};
@@ -117,6 +118,8 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
           </label>
         </div>
       </div>
+
+      {restaurant?.flags?.posVoiceBiometric && <VoiceEnrollPanel />}
     </div>
   );
 }
