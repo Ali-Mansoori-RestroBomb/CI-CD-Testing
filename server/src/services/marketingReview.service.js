@@ -1,4 +1,5 @@
-import realClient, { AI_MODELS } from './claudeClient.js';
+import { AI_MODELS } from './claudeClient.js';
+import realClient from './marketingLlm.js';
 
 /**
  * Marketing Kit AI review generation — variance engine + similarity gate.

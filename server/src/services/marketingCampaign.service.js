@@ -6,7 +6,8 @@ import WhatsappOptIn from '../models/WhatsappOptIn.js';
 import WhatsappInstance from '../models/WhatsappInstance.js';
 import Voucher from '../models/Voucher.js';
 import { issueVoucher } from './voucher.service.js';
-import realClient, { AI_MODELS } from './claudeClient.js';
+import { AI_MODELS } from './claudeClient.js';
+import realClient from './marketingLlm.js';
 import { whatsappGateway } from './whatsapp/gateway.js';
 import { instanceKeyFor } from './whatsapp/instanceKey.js';
 
