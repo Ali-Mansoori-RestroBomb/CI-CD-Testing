@@ -136,6 +136,63 @@ describe('marketing.controller (owner)', () => {
     assert.equal(r.settings.marketing.todaySpecial.text, '');
   });
 
+  test('broadcast draft via seam + create with connected instance', async () => {
+    const runs = [];
+    ctrl._setCampaignForTests({
+      draft: async () => 'Namaste! Aaj 20% off — aa jao!',
+      isConnected: async () => true,
+      run: async (id) => { runs.push(String(id)); },
+    });
+    const MarketingScan = (await import('../models/MarketingScan.js')).default;
+    const WhatsappOptIn = (await import('../models/WhatsappOptIn.js')).default;
+    await MarketingScan.create({ restaurantId: rid, phone: '9111100001', surface: 'review' });
+    await WhatsappOptIn.findOneAndUpdate(
+      { restaurantId: rid, phone: '9111100001' },
+      { $set: { status: 'in', source: 't' } },
+      { upsert: true }
+    );
+
+    const draft = mockRes();
+    await ctrl.draftBroadcast(mockReq({ rid, body: { goal: 'weekend', offerText: '20% off' } }), draft, boom);
+    assert.equal(draft.statusCode, 200);
+    assert.match(draft.body.message, /20% off/);
+
+    const create = mockRes();
+    await ctrl.createBroadcast(mockReq({ rid, body: { audience: 'all', message: 'Aaj 20% off!' } }), create, boom);
+    assert.equal(create.statusCode, 202);
+    assert.equal(create.body.targeted, 1);
+    assert.equal(runs.length, 1);
+
+    const list = mockRes();
+    await ctrl.listBroadcasts(mockReq({ rid }), list, boom);
+    assert.equal(list.statusCode, 200);
+    assert.equal(list.body.broadcasts.length, 1);
+    assert.equal(list.body.monthUsed, 1);
+    assert.equal(list.body.whatsappConnected, true);
+  });
+
+  test('createBroadcast 409 when WhatsApp not connected', async () => {
+    ctrl._setCampaignForTests({ isConnected: async () => false });
+    const res = mockRes();
+    await ctrl.createBroadcast(mockReq({ rid, body: { audience: 'all', message: 'Hello!' } }), res, boom);
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.body.code, 'whatsapp_not_connected');
+    ctrl._setCampaignForTests({ isConnected: async () => true, run: async () => {} });
+  });
+
+  test('patchSettings accepts winback object with clamping', async () => {
+    const res = mockRes();
+    await ctrl.patchSettings(
+      mockReq({ rid, body: { winback: { enabled: true, days: 500, offerText: 'Chai on us!' } } }),
+      res, boom
+    );
+    assert.equal(res.statusCode, 200);
+    const r = await Restaurant.findById(rid).lean();
+    assert.equal(r.settings.marketing.winback.enabled, true);
+    assert.equal(r.settings.marketing.winback.days, 120); // clamped
+    assert.equal(r.settings.marketing.winback.offerText, 'Chai on us!');
+  });
+
   test('upgradeRequest creates a Lead', async () => {
     const res = mockRes();
     await ctrl.upgradeRequest(mockReq({ rid, body: { interest: 'POS + billing', note: 'call after 5pm' } }), res, boom);

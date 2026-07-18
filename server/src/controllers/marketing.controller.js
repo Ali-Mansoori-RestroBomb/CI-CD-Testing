@@ -10,6 +10,15 @@ import { normalizeShortCode } from '../utils/shortCode.js';
 import { generateReplyDrafts } from '../services/marketingReview.service.js';
 import { checkAndIncrementBudget } from '../services/claudeBudget.js';
 import { refreshGoogleData, getGoogleSnapshot } from '../services/places.service.js';
+import MarketingBroadcast from '../models/MarketingBroadcast.js';
+import {
+  audienceCounts,
+  generateBroadcastDraft,
+  isInstanceConnected,
+  runBroadcast,
+  broadcastsThisMonth,
+  resolveAudience,
+} from '../services/marketingCampaign.service.js';
 import { generateMarketingQrPdf, marketingLinks } from '../services/marketingQr.service.js';
 
 /** IST calendar-day key + its UTC start instant. */
@@ -24,6 +33,16 @@ function istDayStart(ymd = ymdIST()) {
 let _generateReplies = generateReplyDrafts;
 export function _setReplyGenForTests(fn) {
   _generateReplies = fn || generateReplyDrafts;
+}
+
+/** Test seams for campaigns — never hit Claude/WhatsApp/timers in tests. */
+let _broadcastDraft = generateBroadcastDraft;
+let _isConnected = isInstanceConnected;
+let _runBroadcast = runBroadcast;
+export function _setCampaignForTests({ draft, isConnected, run } = {}) {
+  _broadcastDraft = draft || generateBroadcastDraft;
+  _isConnected = isConnected || isInstanceConnected;
+  _runBroadcast = run || runBroadcast;
 }
 
 async function loadRestaurant(req, res) {
@@ -196,6 +215,7 @@ const SETTINGS_WHITELIST = [
   'reviewDailyCap',
   'menuTheme',
   'menuAccent',
+  'winback',
 ];
 const MENU_THEMES = ['lively', 'royal', 'fresh'];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -221,6 +241,14 @@ export async function patchSettings(req, res, next) {
       }
       else if (key === 'followRewardExpiryDays') {
         value = Math.max(1, Math.min(365, parseInt(value, 10) || 30));
+      }
+      else if (key === 'winback') {
+        const w = req.body.winback || {};
+        value = {
+          enabled: w.enabled === true,
+          days: Math.max(7, Math.min(120, parseInt(w.days, 10) || 30)),
+          offerText: String(w.offerText ?? '').trim().slice(0, 200),
+        };
       } else {
         value = String(value ?? '').trim().slice(0, 500);
         if (key === 'instagramHandle') value = value.replace(/^@/, '');
@@ -261,6 +289,93 @@ export async function googleRefresh(req, res, next) {
       if (e.status) return res.status(e.status).json({ error: e.message });
       throw e;
     }
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listBroadcasts(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const [broadcasts, counts, monthUsed, whatsappConnected] = await Promise.all([
+      MarketingBroadcast.find({ restaurantId: restaurant._id }).sort({ createdAt: -1 }).limit(20).lean(),
+      audienceCounts(restaurant._id),
+      broadcastsThisMonth(restaurant._id),
+      _isConnected(restaurant),
+    ]);
+    const cap = restaurant.settings?.marketing?.broadcastMonthlyCap ?? 4;
+    return res.json({
+      broadcasts,
+      audienceCounts: counts,
+      monthUsed,
+      monthlyCap: cap,
+      whatsappConnected,
+      winback: restaurant.settings?.marketing?.winback || { enabled: false, days: 30, offerText: '' },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function draftBroadcast(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const budget = await checkAndIncrementBudget(restaurant._id.toString(), restaurant.plan?.tier || 'marketing');
+    if (!budget.allowed) return res.status(429).json({ error: 'Daily AI limit reached, please try tomorrow' });
+    const { goal, offerText } = req.body || {};
+    try {
+      const message = await _broadcastDraft({
+        restaurantName: restaurant.name,
+        goal: goal ? String(goal).trim().slice(0, 200) : '',
+        offerText: offerText ? String(offerText).trim().slice(0, 200) : '',
+      });
+      return res.json({ message });
+    } catch (aiErr) {
+      console.error('[marketing] broadcast draft failed:', aiErr.message);
+      return res.status(503).json({ error: 'Writer is busy, please try again' });
+    }
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createBroadcast(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const { audience, message } = req.body || {};
+    if (!['all', 'regulars', 'lapsed'].includes(audience)) {
+      return res.status(400).json({ error: 'audience must be all, regulars or lapsed' });
+    }
+    const text = String(message || '').trim();
+    if (!text || text.length > 1000) return res.status(400).json({ error: 'message required (max 1000 chars)' });
+
+    if (!(await _isConnected(restaurant))) {
+      return res.status(409).json({ error: 'Connect your WhatsApp first', code: 'whatsapp_not_connected' });
+    }
+    const cap = restaurant.settings?.marketing?.broadcastMonthlyCap ?? 4;
+    const used = await broadcastsThisMonth(restaurant._id);
+    if (used >= cap) {
+      return res.status(429).json({ error: `Monthly broadcast limit reached (${cap})` });
+    }
+    const targeted = (await resolveAudience(restaurant._id, audience)).length;
+    if (!targeted) return res.status(400).json({ error: 'No opted-in customers in that audience yet' });
+
+    const broadcast = await MarketingBroadcast.create({
+      restaurantId: restaurant._id,
+      audience,
+      message: text,
+      counts: { targeted },
+      createdBy: {
+        userId: mongoose.Types.ObjectId.isValid(req.user?.id) ? req.user.id : undefined,
+        name: req.user?.name || '',
+      },
+    });
+    // Long-running (anti-ban gaps) — intentionally NOT awaited.
+    _runBroadcast(broadcast._id);
+    return res.status(202).json({ broadcastId: broadcast._id, targeted });
   } catch (err) {
     next(err);
   }
