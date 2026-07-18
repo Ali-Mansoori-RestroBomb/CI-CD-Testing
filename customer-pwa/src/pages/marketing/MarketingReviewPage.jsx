@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getPublicMenu } from '../../api.js';
 import {
@@ -9,6 +9,11 @@ import {
   claimFollowReward,
 } from '../../marketingApi.js';
 import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../../orderStorage.js';
+
+/** Follow-reward gate: countdown before the claim unlocks… */
+const FOLLOW_WAIT_SECONDS = 15;
+/** …or unlock early once they've genuinely been away on Instagram this long. */
+const MIN_AWAY_MS = 8000;
 
 const ASPECTS = [
   { key: 'ambience', label: 'Ambience' },
@@ -94,7 +99,53 @@ export default function MarketingReviewPage() {
   const [copied, setCopied] = useState(false);
 
   const [voucher, setVoucher] = useState(null);
-  const [claimState, setClaimState] = useState('idle'); // idle | opened | claiming | claimed | already
+  /** idle → waiting (follow tapped, timer runs) → ready (unlocked) → claiming → claimed | already */
+  const [claimState, setClaimState] = useState('idle');
+  const [waitLeft, setWaitLeft] = useState(FOLLOW_WAIT_SECONDS);
+  /** Tracks time actually spent away on Instagram via page-visibility. */
+  const awayRef = useRef({ hiddenAt: null, awayMs: 0 });
+
+  function handleFollowTap() {
+    awayRef.current = { hiddenAt: null, awayMs: 0 };
+    setWaitLeft(FOLLOW_WAIT_SECONDS);
+    setClaimState('waiting');
+  }
+
+  useEffect(() => {
+    if (claimState !== 'waiting') return undefined;
+    const onVisibility = () => {
+      if (document.hidden) {
+        awayRef.current.hiddenAt = Date.now();
+      } else if (awayRef.current.hiddenAt) {
+        awayRef.current.awayMs += Date.now() - awayRef.current.hiddenAt;
+        awayRef.current.hiddenAt = null;
+        // They actually went to Instagram and came back — unlock early.
+        if (awayRef.current.awayMs >= MIN_AWAY_MS) setClaimState('ready');
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const tick = setInterval(() => {
+      setWaitLeft((s) => {
+        if (s <= 1) {
+          setClaimState('ready');
+          return 0;
+        }
+        return s - 1;
+      });
+    }, 1000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearInterval(tick);
+    };
+  }, [claimState]);
+
+  // Came back from Instagram with a phone on file → claim automatically.
+  useEffect(() => {
+    if (claimState === 'ready' && phone.trim() && awayRef.current.awayMs >= MIN_AWAY_MS) {
+      handleClaim();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claimState]);
 
   useEffect(() => {
     getMarketingConfig(restaurantId)
@@ -168,7 +219,7 @@ export default function MarketingReviewPage() {
     } catch (err) {
       if (err?.response?.status === 409) setClaimState('already');
       else {
-        setClaimState('opened');
+        setClaimState('ready');
         setError(err?.response?.data?.error || 'Could not claim right now.');
       }
     }
@@ -355,13 +406,35 @@ export default function MarketingReviewPage() {
                   href={`https://instagram.com/${config.instagramHandle}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={() => setClaimState('opened')}
-                  className="block w-full rounded-xl bg-pink-500 py-2.5 text-center text-sm font-semibold text-white"
+                  onClick={handleFollowTap}
+                  className="block w-full rounded-xl bg-pink-500 py-2.5 text-center text-sm font-semibold text-white transition active:scale-[0.98]"
                 >
                   Follow @{config.instagramHandle}
                 </a>
               )}
-              {claimState === 'opened' && (
+              {claimState === 'waiting' && (
+                <div className="space-y-2">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100">
+                    <div
+                      className="h-full rounded-full bg-pink-500 transition-all duration-1000 ease-linear"
+                      style={{ width: `${((FOLLOW_WAIT_SECONDS - waitLeft) / FOLLOW_WAIT_SECONDS) * 100}%` }}
+                    />
+                  </div>
+                  <p className="text-center text-xs text-gray-500">
+                    Finish following on Instagram — your reward unlocks
+                    {waitLeft > 0 ? ` in ${waitLeft}s` : ' now'}. Come back here after.
+                  </p>
+                  <a
+                    href={`https://instagram.com/${config.instagramHandle}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-center text-xs text-pink-500 underline"
+                  >
+                    Instagram didn't open? Tap again
+                  </a>
+                </div>
+              )}
+              {claimState === 'ready' && (
                 <div className="space-y-2">
                   {!phone.trim() && (
                     <input
@@ -375,9 +448,9 @@ export default function MarketingReviewPage() {
                   <button
                     onClick={handleClaim}
                     disabled={!phone.trim()}
-                    className="w-full rounded-xl bg-gray-900 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
+                    className="w-full rounded-xl bg-gray-900 py-2.5 text-sm font-semibold text-white transition active:scale-[0.98] disabled:opacity-40"
                   >
-                    I followed — claim my reward
+                    Claim my reward
                   </button>
                   {error ? <p className="text-xs text-red-500">{error}</p> : null}
                 </div>
