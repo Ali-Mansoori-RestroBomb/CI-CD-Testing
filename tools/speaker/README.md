@@ -29,3 +29,22 @@ linear → **256-d**, L2-normalized in-graph). 1.42M params.
 ## Files
 - `export_encoder.py` — export + int8 quantize (stubs webrtcvad/librosa; only torch weights needed).
 - `eval_encoder.py` — separation eval (torchaudio approx mel + volume-norm).
+
+## RESOLVED (2026-07-18) — Task 1 gate PASSED
+
+Faithful e2e export (`export_encoder_e2e.py`) — waveform → embedding, Resemblyzer's exact
+front-end baked in (volume-norm to -30 dBFS + **librosa's exact slaney 40-mel**, verified
+`|ref-mine| = 0.0000`). Shipped **fp16** (`speaker_encoder.onnx`, **3.2 MB**):
+
+- **Runs in onnxruntime-web** ✅ `waveform[1,N]` → `embedding[1,256]` unit-norm.
+- **Separation** ✅ margin **0.166** on two TTS voices — matches Resemblyzer's own pipeline (0.152).
+- **int8 is NOT viable** — dynamic-quantized LSTM collapses the margin to 0.05. fp16 preserves it.
+- Feed the encoder the **VAD-segmented utterance** (speech-tight), same as Resemblyzer trims silence.
+
+**Contract:** input `waveform[1,N]` float32 16 kHz mono (N dynamic), output `embedding[1,256]`
+fp32, L2-normalized in-graph → cosine = dot product. `EMBED_DIM = 256`.
+
+**Still needed:** a REAL same-mic second speaker to set `acceptThreshold` (TTS impostors + our
+3-mic genuine set confound the you-vs-impostor number; the encoder itself is proven).
+`export_encoder_e2e.py` needs librosa (install with `pip install --only-binary=:all: librosa`
+on this x86_64 Python) + resemblyzer.
