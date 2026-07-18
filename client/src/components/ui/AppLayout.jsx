@@ -21,6 +21,7 @@ import {
   IconNotifications,
   IconCreditCard,
   IconClock,
+  IconDocument,
   IconTag,
   IconRoomService,
   IconRoom,
