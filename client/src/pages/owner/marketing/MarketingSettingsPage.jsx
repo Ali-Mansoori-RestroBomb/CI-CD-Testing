@@ -3,7 +3,6 @@ import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import MarketingPage from './MarketingPage.jsx';
-import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import { patchMarketingSettings } from '../../../api/marketingKit.js';
@@ -71,6 +70,49 @@ function PresetRow({ presets, onPick }) {
   );
 }
 
+/* Section icons — inline SVG, stroke 2, match the app icon language. */
+function IconPalette({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 3a9 9 0 100 18h1.5a2 2 0 001.6-3.2 2 2 0 011.6-3.2H19a2 2 0 002-2A9 9 0 0012 3z" />
+      <circle cx="7.5" cy="10.5" r="1" fill="currentColor" /><circle cx="12" cy="7.5" r="1" fill="currentColor" /><circle cx="16.5" cy="10.5" r="1" fill="currentColor" />
+    </svg>
+  );
+}
+function IconStar({ className }) {
+  return <svg className={className} viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6.2 6.6.8-4.9 4.6 1.3 6.5-5.9-3.3-5.9 3.3 1.3-6.5L2.5 9.5l6.6-.8L12 2.5z" /></svg>;
+}
+function IconGift({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M4 11h16v9a1 1 0 01-1 1H5a1 1 0 01-1-1v-9zM3 7h18v4H3V7zM12 7v14M12 7c-1.5 0-4-.5-4-2.5S10.5 2 12 4c1.5-2 4-1.5 4 .5S13.5 7 12 7z" />
+    </svg>
+  );
+}
+function IconVoice({ className }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M13 3L4 14h7l-2 7 9-11h-7l2-7z" />
+    </svg>
+  );
+}
+
+/** One settings block: label + description on the left, controls on the right. */
+function SettingsSection({ icon, title, description, children }) {
+  return (
+    <section className="grid gap-4 px-5 py-6 md:grid-cols-[220px_minmax(0,1fr)] md:gap-8 md:px-6">
+      <div>
+        <div className="flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gray-100 text-gray-500">{icon}</span>
+          <h2 className="text-sm font-semibold text-gray-900">{title}</h2>
+        </div>
+        <p className="mt-1.5 text-xs leading-relaxed text-gray-500">{description}</p>
+      </div>
+      <div className="min-w-0">{children}</div>
+    </section>
+  );
+}
+
 function buildForm(m = {}) {
   return {
     googleReviewUrl: m.googleReviewUrl || '',
@@ -133,153 +175,171 @@ export default function MarketingSettingsPage() {
 
   return (
     <MarketingPage className="pb-24">
-      <div className="max-w-3xl">
-      <PageHeader title="Settings" description="Your menu look, Google, rewards and AI voice." />
+      <div className="max-w-4xl">
+      <PageHeader title="Settings" description="Your menu look, Google, rewards and AI voice — all in one place." />
       {message.text && !dirty ? (
         <Alert variant={message.type === 'error' ? 'error' : 'success'} className="mb-4">{message.text}</Alert>
       ) : null}
 
-      {/* Menu appearance — theme + brand colour together (both customer-facing) */}
-      <Card title="Menu appearance" className="mb-4">
-        <p className="mb-3 text-sm text-gray-500">How your QR menu looks to customers.</p>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {MENU_THEMES.map((t) => {
-            const on = form.menuTheme === t.key;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => set('menuTheme', t.key)}
-                className={`rounded-xl border-2 p-3 text-left transition active:scale-[0.98] ${on ? 'border-primary-500 bg-primary-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}
-              >
-                <div className="mb-2 flex gap-1">
-                  {t.swatch.map((c) => <span key={c} className="h-5 w-5 rounded-full ring-1 ring-black/10" style={{ background: c }} />)}
-                </div>
-                <p className="text-sm font-semibold text-gray-900">{t.name}</p>
-                <p className="mt-0.5 text-xs text-gray-500">{t.line}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="mt-5 border-t border-gray-100 pt-4">
-          <p className="text-sm font-medium text-gray-800">Brand colour</p>
-          <p className="mb-2 text-xs text-gray-400">Tints buttons, highlights and headings. Leave on default for the theme's own look.</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => set('menuAccent', '')}
-              className={`rounded-full border-2 px-4 py-2 text-xs font-semibold transition ${!form.menuAccent ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-gray-200 text-gray-600 hover:border-gray-300'}`}
-            >
-              Default
-            </button>
-            {BRAND_COLOURS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                aria-label={`Use colour ${c}`}
-                onClick={() => set('menuAccent', c)}
-                className={`h-9 w-9 rounded-full ring-2 ring-offset-2 transition active:scale-90 ${form.menuAccent === c ? 'ring-gray-900' : 'ring-transparent hover:ring-gray-300'}`}
-                style={{ background: c }}
-              />
-            ))}
-            <label className="flex cursor-pointer items-center gap-2 rounded-full border-2 border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 hover:border-gray-300">
-              <input type="color" value={form.menuAccent || '#F97316'} onChange={(e) => set('menuAccent', e.target.value.toUpperCase())} className="h-6 w-6 cursor-pointer appearance-none border-0 bg-transparent p-0" />
-              Pick any
-            </label>
-          </div>
-        </div>
-      </Card>
-
-      {/* Google */}
-      <Card title="Google reviews" className="mb-4">
-        <div className="space-y-4">
-          <Field label="Google review link" hint="Where customers land to post their review. Search Google for 'get my review link', or set the Place ID below.">
-            <input className={INPUT_CLS} value={form.googleReviewUrl} onChange={(e) => set('googleReviewUrl', e.target.value)} placeholder="https://search.google.com/local/writereview?placeid=…" />
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-[1fr_180px]">
-            <Field label="Google Place ID" hint="Pulls your rating + recent reviews.">
-              <input className={INPUT_CLS} value={form.googlePlaceId} onChange={(e) => set('googlePlaceId', e.target.value)} placeholder="ChIJ…" />
-            </Field>
-            <Field label="Daily Google target" hint="Keeps growth natural. 5–8 ideal.">
-              <input type="number" min="0" max="50" className={INPUT_CLS} value={form.dailyGoogleTarget} onChange={(e) => set('dailyGoogleTarget', e.target.value)} />
-            </Field>
-          </div>
-        </div>
-      </Card>
-
-      {/* Follow reward */}
-      <Card title="Follow reward" className="mb-4">
-        <p className="mb-3 text-sm text-gray-500">Customers who follow you on Instagram get a one-time voucher — one per phone, redeemed at your Redeem screen.</p>
-        <div className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Instagram handle" hint="Without the @">
-              <input className={INPUT_CLS} value={form.instagramHandle} onChange={(e) => set('instagramHandle', e.target.value)} placeholder="yourcafe" />
-            </Field>
-          </div>
-          <label className="flex items-center gap-2 text-sm text-gray-800">
-            <input type="checkbox" checked={form.followRewardEnabled} onChange={(e) => set('followRewardEnabled', e.target.checked)} className="h-4 w-4 accent-primary-600" />
-            Give a reward for following
-          </label>
-          {form.followRewardEnabled ? (
-            <>
-              <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
-                <Field label="The reward (70% of scratches)" hint="Tap an idea to fill it, or write your own — keep it small and real.">
-                  <input className={INPUT_CLS} value={form.followRewardText} onChange={(e) => set('followRewardText', e.target.value)} placeholder="Free cookie with your next chai" />
-                  <PresetRow presets={REWARD_PRESETS} onPick={(v) => set('followRewardText', v)} />
-                </Field>
-                <Field label="Valid for" hint="Days until it expires.">
-                  <div className="flex items-center gap-2">
-                    <input type="number" min="1" max="365" className={INPUT_CLS} value={form.followRewardExpiryDays} onChange={(e) => set('followRewardExpiryDays', e.target.value)} />
-                    <span className="text-sm text-gray-500">days</span>
+      <div className="divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-card">
+        {/* Menu appearance */}
+        <SettingsSection
+          icon={<IconPalette className="h-4 w-4" />}
+          title="Menu appearance"
+          description="How your QR menu looks to customers — pick a theme and an optional brand colour."
+        >
+          <div className="grid gap-3 sm:grid-cols-3">
+            {MENU_THEMES.map((t) => {
+              const on = form.menuTheme === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => set('menuTheme', t.key)}
+                  className={`rounded-xl border-2 p-3 text-left transition active:scale-[0.98] ${on ? 'border-primary-500 bg-primary-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}
+                >
+                  <div className="mb-2 flex gap-1">
+                    {t.swatch.map((c) => <span key={c} className="h-5 w-5 rounded-full ring-1 ring-black/10" style={{ background: c }} />)}
                   </div>
-                </Field>
-              </div>
-              <div className="rounded-xl bg-gray-50 p-3">
-                <p className="mb-1 text-sm font-semibold text-gray-800">Scratch-card surprises (optional)</p>
-                <p className="mb-3 text-xs text-gray-500">Add bigger prizes customers can win by scratching. Leave empty to always give the reward above.</p>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Lucky scratch — 25% chance">
-                    <input className={INPUT_CLS} value={form.scratchTiers.luckyText} onChange={(e) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: e.target.value } }))} placeholder="Free chai + cookie" />
-                    <PresetRow presets={SCRATCH_PRESETS} onPick={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: v } }))} />
+                  <p className="text-sm font-semibold text-gray-900">{t.name}</p>
+                  <p className="mt-0.5 text-xs text-gray-500">{t.line}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-5 border-t border-gray-100 pt-4">
+            <p className="text-sm font-medium text-gray-800">Brand colour</p>
+            <p className="mb-2 text-xs text-gray-400">Tints buttons, highlights and headings. Leave on default for the theme's own look.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => set('menuAccent', '')}
+                className={`rounded-full border-2 px-4 py-2 text-xs font-semibold transition ${!form.menuAccent ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-gray-200 text-gray-600 hover:border-gray-300'}`}
+              >
+                Default
+              </button>
+              {BRAND_COLOURS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={`Use colour ${c}`}
+                  onClick={() => set('menuAccent', c)}
+                  className={`h-9 w-9 rounded-full ring-2 ring-offset-2 transition active:scale-90 ${form.menuAccent === c ? 'ring-gray-900' : 'ring-transparent hover:ring-gray-300'}`}
+                  style={{ background: c }}
+                />
+              ))}
+              <label className="flex cursor-pointer items-center gap-2 rounded-full border-2 border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 hover:border-gray-300">
+                <input type="color" value={form.menuAccent || '#F97316'} onChange={(e) => set('menuAccent', e.target.value.toUpperCase())} className="h-6 w-6 cursor-pointer appearance-none border-0 bg-transparent p-0" />
+                Pick any
+              </label>
+            </div>
+          </div>
+        </SettingsSection>
+
+        {/* Google reviews */}
+        <SettingsSection
+          icon={<IconStar className="h-4 w-4" />}
+          title="Google reviews"
+          description="Where happy customers post, and how fast we grow your rating."
+        >
+          <div className="space-y-4">
+            <Field label="Google review link" hint="Where customers land to post their review. Search Google for 'get my review link', or set the Place ID below.">
+              <input className={INPUT_CLS} value={form.googleReviewUrl} onChange={(e) => set('googleReviewUrl', e.target.value)} placeholder="https://search.google.com/local/writereview?placeid=…" />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-[1fr_180px]">
+              <Field label="Google Place ID" hint="Pulls your rating + recent reviews.">
+                <input className={INPUT_CLS} value={form.googlePlaceId} onChange={(e) => set('googlePlaceId', e.target.value)} placeholder="ChIJ…" />
+              </Field>
+              <Field label="Daily Google target" hint="Keeps growth natural. 5–8 ideal.">
+                <input type="number" min="0" max="50" className={INPUT_CLS} value={form.dailyGoogleTarget} onChange={(e) => set('dailyGoogleTarget', e.target.value)} />
+              </Field>
+            </div>
+          </div>
+        </SettingsSection>
+
+        {/* Follow reward */}
+        <SettingsSection
+          icon={<IconGift className="h-4 w-4" />}
+          title="Follow reward"
+          description="Customers who follow you on Instagram get a one-time voucher — one per phone, redeemed at your Redeem screen."
+        >
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Instagram handle" hint="Without the @">
+                <input className={INPUT_CLS} value={form.instagramHandle} onChange={(e) => set('instagramHandle', e.target.value)} placeholder="yourcafe" />
+              </Field>
+            </div>
+            <label className="flex items-center gap-2 text-sm text-gray-800">
+              <input type="checkbox" checked={form.followRewardEnabled} onChange={(e) => set('followRewardEnabled', e.target.checked)} className="h-4 w-4 accent-primary-600" />
+              Give a reward for following
+            </label>
+            {form.followRewardEnabled ? (
+              <>
+                <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
+                  <Field label="The reward (70% of scratches)" hint="Tap an idea to fill it, or write your own — keep it small and real.">
+                    <input className={INPUT_CLS} value={form.followRewardText} onChange={(e) => set('followRewardText', e.target.value)} placeholder="Free cookie with your next chai" />
+                    <PresetRow presets={REWARD_PRESETS} onPick={(v) => set('followRewardText', v)} />
                   </Field>
-                  <Field label="Jackpot — 5% chance">
-                    <input className={INPUT_CLS} value={form.scratchTiers.jackpotText} onChange={(e) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: e.target.value } }))} placeholder="Full meal on us!" />
-                    <PresetRow presets={SCRATCH_PRESETS} onPick={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: v } }))} />
+                  <Field label="Valid for" hint="Days until it expires.">
+                    <div className="flex items-center gap-2">
+                      <input type="number" min="1" max="365" className={INPUT_CLS} value={form.followRewardExpiryDays} onChange={(e) => set('followRewardExpiryDays', e.target.value)} />
+                      <span className="text-sm text-gray-500">days</span>
+                    </div>
                   </Field>
                 </div>
-              </div>
-            </>
-          ) : null}
-        </div>
-      </Card>
+                <div className="rounded-xl bg-gray-50 p-3">
+                  <p className="mb-1 text-sm font-semibold text-gray-800">Scratch-card surprises (optional)</p>
+                  <p className="mb-3 text-xs text-gray-500">Add bigger prizes customers can win by scratching. Leave empty to always give the reward above.</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Lucky scratch — 25% chance">
+                      <input className={INPUT_CLS} value={form.scratchTiers.luckyText} onChange={(e) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: e.target.value } }))} placeholder="Free chai + cookie" />
+                      <PresetRow presets={SCRATCH_PRESETS} onPick={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: v } }))} />
+                    </Field>
+                    <Field label="Jackpot — 5% chance">
+                      <input className={INPUT_CLS} value={form.scratchTiers.jackpotText} onChange={(e) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: e.target.value } }))} placeholder="Full meal on us!" />
+                      <PresetRow presets={SCRATCH_PRESETS} onPick={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: v } }))} />
+                    </Field>
+                  </div>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </SettingsSection>
 
-      {/* AI voice */}
-      <Card title="AI voice" className="mb-4">
-        <p className="mb-3 text-sm text-gray-500">How the AI writes your review replies, captions and invites. Shayar mode gets screenshotted.</p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-          {AI_PERSONAS.map((p) => {
-            const on = form.aiPersona === p.key;
-            return (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => set('aiPersona', p.key)}
-                className={`rounded-xl border-2 p-3 text-left transition active:scale-[0.97] ${on ? 'border-primary-500 bg-primary-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}
-              >
-                <p className="text-sm font-semibold text-gray-900">{p.name}</p>
-                <p className="mt-0.5 text-[11px] leading-snug text-gray-500">{p.line}</p>
-              </button>
-            );
-          })}
-        </div>
-      </Card>
+        {/* AI voice */}
+        <SettingsSection
+          icon={<IconVoice className="h-4 w-4" />}
+          title="AI voice"
+          description="How the AI writes your review replies, captions and invites. Shayar mode gets screenshotted."
+        >
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+            {AI_PERSONAS.map((p) => {
+              const on = form.aiPersona === p.key;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => set('aiPersona', p.key)}
+                  className={`rounded-xl border-2 p-3 text-left transition active:scale-[0.97] ${on ? 'border-primary-500 bg-primary-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}
+                >
+                  <p className="text-sm font-semibold text-gray-900">{p.name}</p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-gray-500">{p.line}</p>
+                </button>
+              );
+            })}
+          </div>
+        </SettingsSection>
+      </div>
 
       {/* Sticky save bar — only when there are unsaved changes */}
       {dirty ? (
-        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white/95 px-4 py-3 backdrop-blur md:left-64">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
-            <p className="text-sm font-medium text-gray-600">You have unsaved changes</p>
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white/95 px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.04)] backdrop-blur md:left-64">
+          <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
+            <p className="flex items-center gap-2 text-sm font-medium text-gray-700">
+              <span className="h-2 w-2 rounded-full bg-amber-400" />
+              You have unsaved changes
+            </p>
             <div className="flex gap-2">
               <Button variant="secondary" onClick={() => { setForm(JSON.parse(saved)); setMessage({ type: '', text: '' }); }}>Discard</Button>
               <Button onClick={handleSave} loading={saving}>Save changes</Button>
