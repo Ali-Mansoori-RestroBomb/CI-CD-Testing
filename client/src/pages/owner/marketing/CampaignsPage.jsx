@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore.js';
 import MarketingPage from './MarketingPage.jsx';
 import Card from '../../../components/ui/Card.jsx';
@@ -37,7 +38,9 @@ export default function CampaignsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
 
-  const [tab, setTab] = useState('offers'); // offers | winback | events | leads
+  const [searchParams] = useSearchParams();
+  const initialTab = ['offers', 'winback', 'events', 'leads'].includes(searchParams.get('tab')) ? searchParams.get('tab') : 'offers';
+  const [tab, setTab] = useState(initialTab); // offers | winback | events | leads
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');

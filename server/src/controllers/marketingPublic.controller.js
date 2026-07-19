@@ -14,6 +14,7 @@ import MarketingEvent from '../models/MarketingEvent.js';
 import CateringLead from '../models/CateringLead.js';
 import { whatsappGateway } from '../services/whatsapp/gateway.js';
 import { PLATFORM_INSTANCE_KEY } from '../services/whatsapp/instanceKey.js';
+import { createNotification } from '../services/notification.service.js';
 
 export async function getEvent(req, res, next) {
   try {
@@ -74,6 +75,18 @@ export async function cateringLead(req, res, next) {
       eventDate: eventDate ? new Date(eventDate) : undefined,
       note: note ? String(note).trim().slice(0, 500) : '',
     });
+    // In-app notification (bell) so the lead is never missed even if WhatsApp is down.
+    createNotification(req.app.get('io'), {
+      restaurantId: restaurant._id,
+      type: 'marketing_lead',
+      title: `New party enquiry — ${lead.name || 'Someone'}`,
+      body: `${lead.phone}${lead.people ? ` · ~${lead.people} people` : ''}${lead.note ? ` · "${lead.note}"` : ''} — WhatsApp them while it's hot.`,
+      severity: 'high',
+      refId: lead._id,
+      deepLink: '/marketing-kit/campaigns?tab=leads',
+      meta: { phone: lead.phone, name: lead.name, people: lead.people },
+    }).catch(() => {});
+
     // Best-effort instant ping to the owner via the platform number.
     const ownerRestaurant = await Restaurant.findById(restaurant._id).select('name owner.phone').lean();
     if (ownerRestaurant?.owner?.phone) {

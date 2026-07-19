@@ -13,6 +13,8 @@ before(async () => {
   // Import models so they are registered
   await import('../models/Ingredient.js');
   await import('../models/Notification.js');
+  await import('../models/Voucher.js');
+  await import('../models/Customer.js');
   // Ensure the partial-unique index exists for dedupe
   const Notification = mongoose.model('Notification');
   await Notification.createIndexes();
@@ -137,5 +139,38 @@ describe('notificationCron.service', () => {
     // Only the expiring ingredient should produce a notification
     const notifs = await Notification.find({ type: 'expiring_stock' }).lean();
     assert.equal(notifs.length, 1, 'only the truly expiring ingredient triggers a notification');
+  });
+
+  it('scanExpiringVouchers notifies for a soon-expiring active voucher, not used/far/no-phone ones', async () => {
+    const { scanExpiringVouchers } = await import('./notificationCron.service.js');
+    const Notification = mongoose.model('Notification');
+    const Voucher = mongoose.model('Voucher');
+    const rid = new mongoose.Types.ObjectId();
+
+    await Voucher.create({ restaurantId: rid, phone: '9000000001', code: 'AAA111', source: 'follow', rewardText: 'Free cookie', status: 'active', expiresAt: new Date(Date.now() + 2 * 86400000) });
+    await Voucher.create({ restaurantId: rid, phone: '9000000002', code: 'BBB222', source: 'follow', rewardText: 'Free chai', status: 'used', expiresAt: new Date(Date.now() + 2 * 86400000) });
+    await Voucher.create({ restaurantId: rid, phone: '9000000003', code: 'CCC333', source: 'follow', rewardText: 'Far off', status: 'active', expiresAt: new Date(Date.now() + 20 * 86400000) });
+    await Voucher.create({ restaurantId: rid, phone: '', code: 'DDD444', source: 'winback', rewardText: 'No phone', status: 'active', expiresAt: new Date(Date.now() + 1 * 86400000) });
+
+    await scanExpiringVouchers(fakeIo);
+
+    const notifs = await Notification.find({ type: 'voucher_expiring' }).lean();
+    assert.equal(notifs.length, 1, 'only the active, soon-expiring, has-phone voucher notifies');
+    assert.match(notifs[0].body, /AAA111/);
+    assert.equal(notifs[0].meta.phone, '9000000001');
+  });
+
+  it('scanExpiringVouchers is idempotent — a voucher notifies only once', async () => {
+    const { scanExpiringVouchers } = await import('./notificationCron.service.js');
+    const Notification = mongoose.model('Notification');
+    const Voucher = mongoose.model('Voucher');
+    const rid = new mongoose.Types.ObjectId();
+    await Voucher.create({ restaurantId: rid, phone: '9000000009', code: 'EEE555', source: 'follow', rewardText: 'Free cookie', status: 'active', expiresAt: new Date(Date.now() + 2 * 86400000) });
+
+    await scanExpiringVouchers(fakeIo);
+    await scanExpiringVouchers(fakeIo);
+
+    const notifs = await Notification.find({ type: 'voucher_expiring' }).lean();
+    assert.equal(notifs.length, 1, 'dedupe by refId prevents repeat nudges');
   });
 });
