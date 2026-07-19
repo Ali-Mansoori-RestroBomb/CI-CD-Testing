@@ -174,7 +174,7 @@ export default function MasterRegisterPage() {
           </p>
 
           {data.leaks && (
-            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
               <LeakPanel title="Discounts by staff" empty="No discounts this month"
                 rows={data.leaks.discountsByStaff.map((d) => ({ key: d.name, left: d.name, mid: `${d.bills} bills`, right: money(d.amount) }))} />
               <LeakPanel title="Internal punches" empty="No internal punches"
@@ -182,6 +182,8 @@ export default function MasterRegisterPage() {
                   ...data.leaks.internalByStaff.map((r) => ({ key: `s-${r.staffName}`, left: r.staffName, mid: `${r.count}×`, right: money(r.menu) })),
                   ...data.leaks.internalByReason.map((r) => ({ key: `r-${r.reason}`, left: r.reason.replace(/_/g, ' '), mid: `${r.count}×`, right: money(r.menu), muted: true })),
                 ]} />
+              <LeakPanel title="Given away — by dish" empty="No dishes given away"
+                rows={(data.leaks.internalByDish || []).map((d) => ({ key: d.name, left: d.name, mid: `×${d.qty}`, right: money(d.menu) }))} />
               <LeakPanel title={`Credit purchases (owed ${money(data.leaks.creditPOs.total)})`} empty="No unpaid credit purchases"
                 rows={data.leaks.creditPOs.items.map((p) => ({ key: p.poId, left: p.supplierName, mid: new Date(p.receivedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), right: money(p.amount) }))} />
             </div>

@@ -69,7 +69,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     Order.find({
       restaurantId, createdAt: { $gte: start, $lt: end },
       isPlaceholder: { $ne: true }, isDummy: { $ne: true },
-    }).select('createdAt total paymentMethod status internal').lean(),
+    }).select('createdAt total paymentMethod status internal items').lean(),
     Expense.find({
       restaurantId, occurredAt: { $gte: start, $lt: end },
       'voided.isVoided': { $ne: true }, 'approval.status': 'approved',
@@ -118,6 +118,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
 
   const internalByStaff = new Map();
   const internalByReason = new Map();
+  const internalByDish = new Map(); // which dishes went out as bogus punches this month
   for (const o of orders) {
     const k = key(o.createdAt);
     if (o.status === 'cancelled') {
@@ -134,6 +135,14 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     const rr = internalByReason.get(rName) || { reason: rName, count: 0, menu: 0, cost: 0 };
     rr.count += 1; rr.menu += o.internal.menuValue || 0; rr.cost += o.internal.costValue || 0;
     internalByReason.set(rName, rr);
+    for (const it of o.items || []) {
+      const q = Number(it.quantity) || 0;
+      if (!q) continue;
+      const dk = it.menuItemId ? String(it.menuItemId) : (it.name || 'Item');
+      const dd = internalByDish.get(dk) || { name: it.name || 'Item', count: 0, qty: 0, menu: 0 };
+      dd.count += 1; dd.qty += q; dd.menu += (Number(it.price) || 0) * q;
+      internalByDish.set(dk, dd);
+    }
   }
 
   const discountsByStaff = new Map();
@@ -259,6 +268,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     discountsByStaff: [...discountsByStaff.values()].map((d) => ({ ...d, amount: round2(d.amount) })).sort(byDesc('amount')),
     internalByStaff: [...internalByStaff.values()].map((s) => ({ ...s, menu: round2(s.menu), cost: round2(s.cost) })).sort(byDesc('menu')),
     internalByReason: [...internalByReason.values()].map((r) => ({ ...r, menu: round2(r.menu), cost: round2(r.cost) })).sort(byDesc('menu')),
+    internalByDish: [...internalByDish.values()].map((d) => ({ ...d, menu: round2(d.menu) })).sort(byDesc('menu')),
     creditPOs: {
       items: creditPOsRaw.map((p) => ({ poId: String(p._id), supplierName: p.supplierId?.name || 'Supplier', amount: round2(p.totalAmount || 0), receivedAt: p.receivedAt })),
       total: round2(creditPOsRaw.reduce((s, p) => s + (p.totalAmount || 0), 0)),

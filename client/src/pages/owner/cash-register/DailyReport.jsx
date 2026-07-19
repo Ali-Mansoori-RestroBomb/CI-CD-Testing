@@ -23,13 +23,19 @@ function reportHtml(r) {
   )).join('');
   const puRows = (r.personalUse?.items || []).map((i) => row(`${esc(i.name)}${modeTag(i.mode)}`, money(i.amount))).join('');
   const c = r.cash || {};
-  const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [] };
+  const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [], byDish: [] };
   const internalBlock = (inc.total?.count || 0) === 0 ? '' : `
         <table>
           <thead><tr><th colspan="2">Internal / given away (not sales)</th></tr></thead>
           <tbody>
             ${inc.byReason.map((x) => row(`${esc(REASON_LABELS[x.reason] || x.reason)} <span class="q">×${x.count}</span>`, `${money(x.menu)} <span class="q">(cost ${money(x.cost)})</span>`)).join('')}
             ${row('<b>Total given away</b>', `<b>${money(inc.total.menu)}</b> <span class="q">(cost ${money(inc.total.cost)})</span>`, 'tot')}
+          </tbody>
+        </table>
+        <table>
+          <thead><tr><th colspan="2">Given away — by dish</th></tr></thead>
+          <tbody>
+            ${(inc.byDish || []).map((d) => row(`${esc(d.name)} <span class="q">×${d.qty}</span>`, money(d.menu))).join('') || '<tr><td colspan="2" class="empty">None</td></tr>'}
           </tbody>
         </table>
         <table>

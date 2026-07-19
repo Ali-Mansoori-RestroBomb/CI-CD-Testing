@@ -25,9 +25,9 @@ describe('getDailyReport internal breakdown', () => {
     const user = { restaurantId: ridStr, id: String(new mongoose.Types.ObjectId()), name: 'R' };
     await openShift({ params: { restaurantId: ridStr }, user, body: { openingFloat: 0 } }, mockRes(), (e) => { if (e) throw e; });
     const staffA = new mongoose.Types.ObjectId();
-    await Order.create({ restaurantId: rid, orderNumber: 'I1', orderType: 'counter', total: 0, status: 'served', internal: { isInternal: true, reason: 'staff_meal', staffId: staffA, staffName: 'Ramesh', costValue: 40, menuValue: 90 } });
-    await Order.create({ restaurantId: rid, orderNumber: 'I2', orderType: 'counter', total: 0, status: 'served', internal: { isInternal: true, reason: 'staff_meal', staffId: staffA, staffName: 'Ramesh', costValue: 20, menuValue: 50 } });
-    await Order.create({ restaurantId: rid, orderNumber: 'I3', orderType: 'counter', total: 0, status: 'served', internal: { isInternal: true, reason: 'complimentary', staffId: new mongoose.Types.ObjectId(), staffName: 'Sita', costValue: 10, menuValue: 30 } });
+    await Order.create({ restaurantId: rid, orderNumber: 'I1', orderType: 'counter', total: 0, status: 'served', internal: { isInternal: true, reason: 'staff_meal', staffId: staffA, staffName: 'Ramesh', costValue: 40, menuValue: 90 }, items: [{ name: 'Samosa', quantity: 1, price: 90 }] });
+    await Order.create({ restaurantId: rid, orderNumber: 'I2', orderType: 'counter', total: 0, status: 'served', internal: { isInternal: true, reason: 'staff_meal', staffId: staffA, staffName: 'Ramesh', costValue: 20, menuValue: 50 }, items: [{ name: 'Samosa', quantity: 2, price: 25 }] });
+    await Order.create({ restaurantId: rid, orderNumber: 'I3', orderType: 'counter', total: 0, status: 'served', internal: { isInternal: true, reason: 'complimentary', staffId: new mongoose.Types.ObjectId(), staffName: 'Sita', costValue: 10, menuValue: 30 }, items: [{ name: 'Tea', quantity: 1, price: 30 }] });
     const res = mockRes();
     await getDailyReport({ params: { restaurantId: ridStr }, user }, res, (e) => { if (e) throw e; });
     const inc = res.body.internal;
@@ -38,5 +38,11 @@ describe('getDailyReport internal breakdown', () => {
     assert.equal(meal.count, 2); assert.equal(meal.menu, 140);
     const ramesh = inc.byStaff.find((s) => s.staffName === 'Ramesh');
     assert.equal(ramesh.count, 2); assert.equal(ramesh.cost, 60);
+    // By dish: Samosa ×3 @ (90 + 2×25) = 140 leads, then Tea ×1 = 30
+    assert.equal(inc.byDish[0].name, 'Samosa');
+    assert.equal(inc.byDish[0].qty, 3);
+    assert.equal(inc.byDish[0].menu, 140);
+    const tea = inc.byDish.find((d) => d.name === 'Tea');
+    assert.equal(tea.qty, 1); assert.equal(tea.menu, 30);
   });
 });

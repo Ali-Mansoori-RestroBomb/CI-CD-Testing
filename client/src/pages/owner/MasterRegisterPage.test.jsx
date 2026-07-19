@@ -31,6 +31,7 @@ const DATA = {
     discountsByStaff: [{ name: 'Suresh', amount: 120, bills: 1 }],
     internalByStaff: [{ staffName: 'Amit', count: 1, menu: 150, cost: 60 }],
     internalByReason: [{ reason: 'staff_meal', count: 1, menu: 150, cost: 60 }],
+    internalByDish: [{ name: 'Samosa', count: 1, qty: 2, menu: 100 }],
     creditPOs: { items: [{ poId: 'p1', supplierName: 'VeggieCo', amount: 3200, receivedAt: '2026-07-06T11:00:00.000Z' }], total: 3200 },
   },
 };
@@ -70,6 +71,8 @@ describe('MasterRegisterPage', () => {
     renderPage();
     expect(await screen.findByText('Suresh')).toBeInTheDocument();       // discounts by staff
     expect(screen.getByText('Amit')).toBeInTheDocument();                // internal by staff
+    expect(screen.getByText('Given away — by dish')).toBeInTheDocument(); // dish breakdown panel
+    expect(screen.getByText('Samosa')).toBeInTheDocument();              // given-away dish
     expect(screen.getByText('VeggieCo')).toBeInTheDocument();            // credit POs
     fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
     expect(downloadCsvMock).toHaveBeenCalledOnce();

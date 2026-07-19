@@ -490,9 +490,10 @@ export async function getDailyReport(req, res, next) {
     // Internal / given-away (bogus punches) in the window — by reason and by staff.
     const internalOrders = await Order.find({
       restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' }, 'internal.isInternal': true,
-    }).select('internal').lean();
+    }).select('internal items').lean();
     const reasonMap = new Map();
     const staffMap = new Map();
+    const dishMap = new Map(); // what dishes went out as bogus punches — so the owner sees where product goes
     let intCount = 0, intCost = 0, intMenu = 0;
     for (const o of internalOrders) {
       const i = o.internal || {};
@@ -504,12 +505,20 @@ export async function getDailyReport(req, res, next) {
       const sk = i.staffId ? String(i.staffId) : 'unknown';
       const s = staffMap.get(sk) || { staffId: sk, staffName: i.staffName || 'Unknown', count: 0, cost: 0, menu: 0 };
       s.count += 1; s.cost += cost; s.menu += menu; staffMap.set(sk, s);
+      for (const it of o.items || []) {
+        const q = Number(it.quantity) || 0;
+        if (!q) continue;
+        const dk = it.menuItemId ? String(it.menuItemId) : (it.name || 'Item');
+        const d = dishMap.get(dk) || { name: it.name || 'Item', qty: 0, menu: 0 };
+        d.qty += q; d.menu += (Number(it.price) || 0) * q; dishMap.set(dk, d);
+      }
     }
     const round2 = (n) => Math.round(n * 100) / 100;
     const internal = {
       total: { count: intCount, cost: round2(intCost), menu: round2(intMenu) },
       byReason: [...reasonMap.values()].map((r) => ({ ...r, cost: round2(r.cost), menu: round2(r.menu) })).sort((a, b) => b.menu - a.menu),
       byStaff: [...staffMap.values()].map((s) => ({ ...s, cost: round2(s.cost), menu: round2(s.menu) })).sort((a, b) => b.menu - a.menu),
+      byDish: [...dishMap.values()].map((d) => ({ ...d, menu: round2(d.menu) })).sort((a, b) => b.menu - a.menu),
     };
 
     res.json({

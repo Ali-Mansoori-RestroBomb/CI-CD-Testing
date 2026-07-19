@@ -139,7 +139,7 @@ describe('masterRegister.service — core ledger', () => {
     await TableSession.create({ restaurantId: rid, tableId: new mongoose.Types.ObjectId(), status: 'closed', closedBy: 'Suresh', discountAmount: 120, payment: { status: 'paid', method: 'cash', amount: 1000, paidAt: at(6, 12) } });
 
     // Internal punch + cancelled order on day 6
-    await Order.create({ restaurantId: rid, orderNumber: 'ORD-0100', orderType: 'counter', status: 'served', paymentMethod: null, subtotal: 0, total: 0, internal: { isInternal: true, reason: 'staff_meal', staffName: 'Amit', menuValue: 150, costValue: 60 }, createdAt: at(6, 13), items: [{ name: 'Tea', quantity: 1, price: 0 }] });
+    await Order.create({ restaurantId: rid, orderNumber: 'ORD-0100', orderType: 'counter', status: 'served', paymentMethod: null, subtotal: 0, total: 0, internal: { isInternal: true, reason: 'staff_meal', staffName: 'Amit', menuValue: 150, costValue: 60 }, createdAt: at(6, 13), items: [{ name: 'Samosa', quantity: 2, price: 50 }, { name: 'Tea', quantity: 1, price: 50 }] });
     await Order.create({ restaurantId: rid, orderNumber: 'ORD-0101', orderType: 'counter', status: 'cancelled', paymentMethod: null, subtotal: 500, total: 500, createdAt: at(6, 14), items: [{ name: 'Tea', quantity: 1, price: 500 }] });
 
     // Credit PO received in the month
@@ -179,6 +179,12 @@ describe('masterRegister.service — core ledger', () => {
     assert.equal(out.leaks.internalByStaff[0].staffName, 'Amit');
     assert.equal(out.leaks.internalByStaff[0].menu, 150);
     assert.equal(out.leaks.internalByReason[0].reason, 'staff_meal');
+    // Given-away dishes: Samosa ×2 @50 = 100 (leads), Tea ×1 @50 = 50
+    assert.equal(out.leaks.internalByDish[0].name, 'Samosa');
+    assert.equal(out.leaks.internalByDish[0].qty, 2);
+    assert.equal(out.leaks.internalByDish[0].menu, 100);
+    assert.equal(out.leaks.internalByDish[1].name, 'Tea');
+    assert.equal(out.leaks.internalByDish[1].menu, 50);
     assert.equal(out.leaks.creditPOs.total, 3200);
     assert.equal(out.leaks.creditPOs.items[0].supplierName, 'VeggieCo');
   });
