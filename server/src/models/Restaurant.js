@@ -309,6 +309,19 @@ const RestaurantSchema = new Schema(
           lucky:   { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
           jackpot: { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
         },
+        /**
+         * Google Business Profile connection (owner OAuth). Only the refresh token
+         * is kept, encrypted at rest; access tokens are minted on demand.
+         */
+        googleBusiness: {
+          connected: { type: Boolean, default: false },
+          refreshTokenEnc: { type: String, default: '' },
+          scope: { type: String, default: '' },
+          accountName: { type: String, default: '' },   // "accounts/123"
+          locationName: { type: String, default: '' },  // "locations/456"
+          locationTitle: { type: String, default: '' },
+          connectedAt: { type: Date },
+        },
         /** Owner WhatsApp broadcasts per calendar month. */
         broadcastMonthlyCap: { type: Number, default: 4 },
         winback: {

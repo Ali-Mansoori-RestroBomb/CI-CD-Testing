@@ -28,6 +28,23 @@ export function saveTodaySpecial(restaurantId, text) {
   return axios.put(`/restaurants/${restaurantId}/marketing/special`, { text }).then((r) => r.data);
 }
 
+/* ---- Google Business Profile connection ---- */
+export function getGoogleBusinessStatus(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/google/status`).then((r) => r.data);
+}
+export function startGoogleBusinessConnect(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/google/connect`).then((r) => r.data);
+}
+export function getGoogleBusinessLocations(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/google/locations`).then((r) => r.data);
+}
+export function linkGoogleBusinessLocation(restaurantId, payload) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/google/link-location`, payload).then((r) => r.data);
+}
+export function disconnectGoogleBusiness(restaurantId) {
+  return axios.post(`/restaurants/${restaurantId}/marketing/google/disconnect`).then((r) => r.data);
+}
+
 export function refreshGoogleData(restaurantId) {
   return axios.post(`/restaurants/${restaurantId}/marketing/google/refresh`).then((r) => r.data);
 }

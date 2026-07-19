@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
@@ -6,7 +7,124 @@ import MarketingPage from './MarketingPage.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import axios from '../../../api/axiosInstance.js';
-import { patchMarketingSettings } from '../../../api/marketingKit.js';
+import {
+  patchMarketingSettings,
+  getGoogleBusinessStatus,
+  startGoogleBusinessConnect,
+  getGoogleBusinessLocations,
+  linkGoogleBusinessLocation,
+  disconnectGoogleBusiness,
+} from '../../../api/marketingKit.js';
+
+function GoogleBusinessConnect({ restaurantId }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [status, setStatus] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [locations, setLocations] = useState(null);
+  const [msg, setMsg] = useState({ type: '', text: '' });
+
+  const load = useCallback(() => {
+    if (!restaurantId) return;
+    getGoogleBusinessStatus(restaurantId).then(setStatus).catch(() => setStatus({ configured: false, connected: false }));
+  }, [restaurantId]);
+  useEffect(() => { load(); }, [load]);
+
+  // Show the result of the OAuth callback redirect (?google=…), then clean the URL.
+  useEffect(() => {
+    const g = searchParams.get('google');
+    if (!g) return;
+    const map = {
+      connected: { type: 'success', text: 'Google Business Profile connected.' },
+      denied: { type: 'error', text: 'Connection cancelled.' },
+      scope_missing: { type: 'error', text: 'Please allow the "manage business" permission to connect.' },
+      no_refresh: { type: 'error', text: "Google didn't return a refresh token — try again and tap Allow." },
+      error: { type: 'error', text: 'Could not connect to Google. Please try again.' },
+    };
+    if (map[g]) setMsg(map[g]);
+    searchParams.delete('google');
+    setSearchParams(searchParams, { replace: true });
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleConnect() {
+    setBusy(true);
+    try {
+      const { authUrl } = await startGoogleBusinessConnect(restaurantId);
+      window.location.href = authUrl; // full redirect to Google consent
+    } catch (err) {
+      setMsg({ type: 'error', text: err?.response?.data?.error || 'Could not start Google connect.' });
+      setBusy(false);
+    }
+  }
+  async function handleDisconnect() {
+    setBusy(true);
+    try { await disconnectGoogleBusiness(restaurantId); setLocations(null); await load(); setMsg({ type: 'success', text: 'Disconnected.' }); }
+    catch { setMsg({ type: 'error', text: 'Could not disconnect.' }); }
+    finally { setBusy(false); }
+  }
+  async function handleLoadLocations() {
+    setBusy(true); setMsg({ type: '', text: '' });
+    try { const d = await getGoogleBusinessLocations(restaurantId); setLocations(d.locations || []); }
+    catch (err) { setMsg({ type: 'error', text: err?.response?.data?.error || 'Could not load locations — your Business Profile API access may still be pending Google approval.' }); }
+    finally { setBusy(false); }
+  }
+  async function handlePick(loc) {
+    setBusy(true);
+    try { await linkGoogleBusinessLocation(restaurantId, { name: loc.name, title: loc.title }); setLocations(null); await load(); setMsg({ type: 'success', text: `Linked ${loc.title || 'location'}.` }); }
+    catch { setMsg({ type: 'error', text: 'Could not link location.' }); }
+    finally { setBusy(false); }
+  }
+
+  if (!status) return null;
+
+  return (
+    <div className="mt-5 border-t border-gray-100 pt-4">
+      <p className="text-sm font-medium text-gray-800">Connect Google Business Profile</p>
+      <p className="mb-2 text-xs text-gray-400">Reply to reviews in one tap and keep your Google info in sync — connect the Google account that manages this listing.</p>
+      {msg.text ? <Alert variant={msg.type === 'error' ? 'error' : 'success'} className="mb-2">{msg.text}</Alert> : null}
+
+      {!status.configured ? (
+        <p className="text-xs text-gray-400">Google connect isn't enabled on the server yet.</p>
+      ) : status.connected ? (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-2.5 py-1 text-xs font-semibold text-green-700">
+              <span className="h-2 w-2 rounded-full bg-green-500" /> Connected{status.locationTitle ? ` · ${status.locationTitle}` : ''}
+            </span>
+            <button type="button" onClick={handleLoadLocations} disabled={busy} className="rounded-lg border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50">Choose location</button>
+            <button type="button" onClick={handleDisconnect} disabled={busy} className="rounded-lg border border-gray-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50">Disconnect</button>
+          </div>
+          {locations ? (
+            locations.length ? (
+              <ul className="divide-y divide-gray-100 rounded-xl border border-gray-100">
+                {locations.map((l) => (
+                  <li key={l.name} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-gray-800">{l.title || l.name}</p>
+                      {l.address ? <p className="truncate text-xs text-gray-400">{l.address}</p> : null}
+                    </div>
+                    <button type="button" onClick={() => handlePick(l)} disabled={busy} className="shrink-0 rounded-lg bg-primary-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-primary-700 disabled:opacity-50">Use this</button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-xs text-gray-400">No locations found on this Google account.</p>
+          ) : null}
+        </div>
+      ) : (
+        <button type="button" onClick={handleConnect} disabled={busy} className="inline-flex items-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-800 transition hover:bg-gray-50 disabled:opacity-50">
+          <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.2a5.3 5.3 0 01-2.3 3.5v2.9h3.7C21.8 18.9 23 15.9 23 12.3z" />
+            <path fill="#34A853" d="M12 24c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.4 1.1-3.9 1.1-3 0-5.5-2-6.4-4.8H1.7v3C3.6 21.3 7.5 24 12 24z" />
+            <path fill="#FBBC05" d="M5.6 14.6a7.2 7.2 0 010-4.6v-3H1.7a12 12 0 000 10.6l3.9-3z" />
+            <path fill="#EA4335" d="M12 4.8c1.7 0 3.2.6 4.4 1.7l3.3-3.3C17.7 1.2 15.1 0 12 0 7.5 0 3.6 2.7 1.7 6.9l3.9 3C6.5 7.1 9 4.8 12 4.8z" />
+          </svg>
+          {busy ? 'Redirecting…' : 'Connect Google'}
+        </button>
+      )}
+    </div>
+  );
+}
 
 function Field({ label, hint, children }) {
   return (
@@ -344,6 +462,7 @@ export default function MarketingSettingsPage() {
                 <input type="number" min="0" max="50" className={INPUT_CLS} value={form.dailyGoogleTarget} onChange={(e) => set('dailyGoogleTarget', e.target.value)} />
               </Field>
             </div>
+            <GoogleBusinessConnect restaurantId={restaurantId} />
           </div>
         </SettingsSection>
 
