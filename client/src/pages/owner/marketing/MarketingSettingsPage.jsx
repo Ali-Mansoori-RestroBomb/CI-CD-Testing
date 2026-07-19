@@ -5,6 +5,7 @@ import PageHeader from '../../../components/ui/PageHeader.jsx';
 import MarketingPage from './MarketingPage.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
+import axios from '../../../api/axiosInstance.js';
 import { patchMarketingSettings } from '../../../api/marketingKit.js';
 
 function Field({ label, hint, children }) {
@@ -66,6 +67,109 @@ function PresetRow({ presets, onPick }) {
           {p}
         </button>
       ))}
+    </div>
+  );
+}
+
+const REWARD_MODES = [
+  { key: 'custom', label: 'Custom' },
+  { key: 'free_item', label: 'Free item' },
+  { key: 'percent', label: '% off' },
+  { key: 'flat', label: '₹ off' },
+  { key: 'bogo', label: 'Buy 1 Get 1' },
+];
+
+const SMALL_INPUT = 'rounded-lg border border-gray-300 px-2.5 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500';
+
+/**
+ * Full-freedom reward builder — mirrors how the main-package offer builder is
+ * organised (type + menu-item selection + value), but composes a plain reward
+ * string (voucher redemption is manual). Owner picks a type, selects a real
+ * menu item where relevant, and the customer-facing text is generated live.
+ */
+function RewardBuilder({ value, onChange, menuItems, presets, placeholder }) {
+  const [mode, setMode] = useState('custom');
+  const [itemId, setItemId] = useState('');
+  const [amt, setAmt] = useState('');
+  const [minBill, setMinBill] = useState('');
+
+  const itemName = (id) => menuItems.find((m) => String(m._id || m.id) === String(id))?.name || '';
+
+  function textFor(next) {
+    const m = next.mode ?? mode;
+    const id = next.itemId ?? itemId;
+    const a = next.amt ?? amt;
+    const mb = next.minBill ?? minBill;
+    if (m === 'free_item') return id ? `Free ${itemName(id)}` : '';
+    if (m === 'percent') return a ? `${a}% off your bill${mb ? ` above ₹${mb}` : ''}` : '';
+    if (m === 'flat') return a ? `₹${a} off${mb ? ` above ₹${mb}` : ''}` : '';
+    if (m === 'bogo') return id ? `Buy 1 Get 1 on ${itemName(id)}` : '';
+    return null;
+  }
+
+  function update(patch) {
+    if ('mode' in patch) setMode(patch.mode);
+    if ('itemId' in patch) setItemId(patch.itemId);
+    if ('amt' in patch) setAmt(patch.amt);
+    if ('minBill' in patch) setMinBill(patch.minBill);
+    const t = textFor(patch);
+    if (t) onChange(t);
+  }
+
+  const noMenu = !menuItems.length;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1.5">
+        {REWARD_MODES.map((m) => (
+          <button
+            key={m.key}
+            type="button"
+            onClick={() => setMode(m.key)}
+            className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition active:scale-95 ${mode === m.key ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'}`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'custom' ? (
+        <>
+          <input className={INPUT_CLS} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+          {presets ? <PresetRow presets={presets} onPick={onChange} /> : null}
+        </>
+      ) : null}
+
+      {mode === 'free_item' || mode === 'bogo' ? (
+        noMenu ? (
+          <p className="text-xs text-gray-400">Your menu list isn't available here — use Custom to type the item name.</p>
+        ) : (
+          <select className={`${INPUT_CLS} bg-white`} value={itemId} onChange={(e) => update({ itemId: e.target.value })}>
+            <option value="">Choose a menu item…</option>
+            {menuItems.map((m) => (
+              <option key={m._id || m.id} value={m._id || m.id}>{m.name}</option>
+            ))}
+          </select>
+        )
+      ) : null}
+
+      {mode === 'percent' || mode === 'flat' ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1">
+            {mode === 'flat' ? <span className="text-sm text-gray-500">₹</span> : null}
+            <input type="number" min="0" className={`${SMALL_INPUT} w-20`} value={amt} onChange={(e) => update({ amt: e.target.value })} placeholder={mode === 'flat' ? '50' : '10'} />
+            {mode === 'percent' ? <span className="text-sm text-gray-500">% off</span> : <span className="text-sm text-gray-500">off</span>}
+          </div>
+          <span className="text-xs text-gray-400">min bill ₹</span>
+          <input type="number" min="0" className={`${SMALL_INPUT} w-24`} value={minBill} onChange={(e) => update({ minBill: e.target.value })} placeholder="optional" />
+        </div>
+      ) : null}
+
+      {mode !== 'custom' ? (
+        <p className="text-xs text-gray-500">
+          Customer sees: <span className="font-semibold text-gray-800">{value || '—'}</span>
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -142,6 +246,7 @@ export default function MarketingSettingsPage() {
   const [saved, setSaved] = useState(null); // last-persisted snapshot for dirty check
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState({ type: '', text: '' });
+  const [menuItems, setMenuItems] = useState([]); // for the "Free item" reward picker
 
   useEffect(() => {
     if (!restaurant) return;
@@ -149,6 +254,14 @@ export default function MarketingSettingsPage() {
     setForm(f);
     setSaved(JSON.stringify(f));
   }, [restaurant]);
+
+  useEffect(() => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/menu/items`)
+      .then(({ data }) => setMenuItems((data.items || data || []).filter((m) => m && m.name)))
+      .catch(() => setMenuItems([]));
+  }, [restaurantId]);
 
   const dirty = useMemo(() => form && saved && JSON.stringify(form) !== saved, [form, saved]);
 
@@ -277,9 +390,8 @@ export default function MarketingSettingsPage() {
             {form.followRewardEnabled ? (
               <>
                 <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
-                  <Field label="The reward (70% of scratches)" hint="Tap an idea to fill it, or write your own — keep it small and real.">
-                    <input className={INPUT_CLS} value={form.followRewardText} onChange={(e) => set('followRewardText', e.target.value)} placeholder="Free cookie with your next chai" />
-                    <PresetRow presets={REWARD_PRESETS} onPick={(v) => set('followRewardText', v)} />
+                  <Field label="The reward (70% of scratches)" hint="Pick a reward type — free item, discount, buy-1-get-1 — or write your own.">
+                    <RewardBuilder value={form.followRewardText} onChange={(v) => set('followRewardText', v)} menuItems={menuItems} presets={REWARD_PRESETS} placeholder="Free cookie with your next chai" />
                   </Field>
                   <Field label="Valid for" hint="Days until it expires.">
                     <div className="flex items-center gap-2">
@@ -291,14 +403,12 @@ export default function MarketingSettingsPage() {
                 <div className="rounded-xl bg-gray-50 p-3">
                   <p className="mb-1 text-sm font-semibold text-gray-800">Scratch-card surprises (optional)</p>
                   <p className="mb-3 text-xs text-gray-500">Add bigger prizes customers can win by scratching. Leave empty to always give the reward above.</p>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid gap-4 sm:grid-cols-2">
                     <Field label="Lucky scratch — 25% chance">
-                      <input className={INPUT_CLS} value={form.scratchTiers.luckyText} onChange={(e) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: e.target.value } }))} placeholder="Free chai + cookie" />
-                      <PresetRow presets={SCRATCH_PRESETS} onPick={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: v } }))} />
+                      <RewardBuilder value={form.scratchTiers.luckyText} onChange={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: v } }))} menuItems={menuItems} presets={SCRATCH_PRESETS} placeholder="Free chai + cookie" />
                     </Field>
                     <Field label="Jackpot — 5% chance">
-                      <input className={INPUT_CLS} value={form.scratchTiers.jackpotText} onChange={(e) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: e.target.value } }))} placeholder="Full meal on us!" />
-                      <PresetRow presets={SCRATCH_PRESETS} onPick={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: v } }))} />
+                      <RewardBuilder value={form.scratchTiers.jackpotText} onChange={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: v } }))} menuItems={menuItems} presets={SCRATCH_PRESETS} placeholder="Full meal on us!" />
                     </Field>
                   </div>
                 </div>
