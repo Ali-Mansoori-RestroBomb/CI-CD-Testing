@@ -36,6 +36,41 @@ const MENU_THEMES = [
 
 const BRAND_COLOURS = ['#E23744', '#1E88E5', '#6A1B9A', '#00897B', '#F4511E', '#C2185B', '#2E7D32', '#5D4037'];
 
+/** One-tap reward ideas — fill the box, owner tweaks the wording. Everyday treats vs. bigger scratch prizes. */
+const REWARD_PRESETS = [
+  'Free cookie with your chai',
+  'Free dessert with any meal',
+  '10% off your bill',
+  '₹50 off above ₹300',
+  'Buy 1 Get 1 on chai',
+  'Complimentary starter',
+];
+const SCRATCH_PRESETS = [
+  'Free chai + cookie',
+  '20% off your bill',
+  'Free dessert',
+  'Buy 1 Get 1 free',
+  'Full meal on us!',
+  '₹100 off above ₹500',
+];
+
+function PresetRow({ presets, onPick }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {presets.map((p) => (
+        <button
+          key={p}
+          type="button"
+          onClick={() => onPick(p)}
+          className="rounded-full border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-600 transition hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700 active:scale-95"
+        >
+          {p}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function buildForm(m = {}) {
   return {
     googleReviewUrl: m.googleReviewUrl || '',
@@ -189,8 +224,9 @@ export default function MarketingSettingsPage() {
           {form.followRewardEnabled ? (
             <>
               <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
-                <Field label="The reward (70% of scratches)" hint="What most customers win — keep it small and real.">
+                <Field label="The reward (70% of scratches)" hint="Tap an idea to fill it, or write your own — keep it small and real.">
                   <input className={INPUT_CLS} value={form.followRewardText} onChange={(e) => set('followRewardText', e.target.value)} placeholder="Free cookie with your next chai" />
+                  <PresetRow presets={REWARD_PRESETS} onPick={(v) => set('followRewardText', v)} />
                 </Field>
                 <Field label="Valid for" hint="Days until it expires.">
                   <div className="flex items-center gap-2">
@@ -201,13 +237,15 @@ export default function MarketingSettingsPage() {
               </div>
               <div className="rounded-xl bg-gray-50 p-3">
                 <p className="mb-1 text-sm font-semibold text-gray-800">Scratch-card surprises (optional)</p>
-                <p className="mb-3 text-xs text-gray-500">Customers scratch to reveal their prize. Leave empty to always give the reward above.</p>
+                <p className="mb-3 text-xs text-gray-500">Add bigger prizes customers can win by scratching. Leave empty to always give the reward above.</p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Lucky scratch — 25% chance">
                     <input className={INPUT_CLS} value={form.scratchTiers.luckyText} onChange={(e) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: e.target.value } }))} placeholder="Free chai + cookie" />
+                    <PresetRow presets={SCRATCH_PRESETS} onPick={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: v } }))} />
                   </Field>
                   <Field label="Jackpot — 5% chance">
                     <input className={INPUT_CLS} value={form.scratchTiers.jackpotText} onChange={(e) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: e.target.value } }))} placeholder="Full meal on us!" />
+                    <PresetRow presets={SCRATCH_PRESETS} onPick={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: v } }))} />
                   </Field>
                 </div>
               </div>
