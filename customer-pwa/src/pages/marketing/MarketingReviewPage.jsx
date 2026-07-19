@@ -361,8 +361,12 @@ export default function MarketingReviewPage() {
       setVoucher(v);
       setClaimState('claimed');
     } catch (err) {
-      if (err?.response?.status === 409) setClaimState('already');
-      else {
+      if (err?.response?.status === 409) {
+        // Already claimed on this phone — surface the existing voucher so they can still redeem it.
+        const d = err?.response?.data || {};
+        if (d.code) setVoucher({ code: d.code, rewardText: d.rewardText, tier: d.tier || 'common', redeemed: !!d.redeemed });
+        setClaimState('already');
+      } else {
         setClaimState('ready');
         setError(err?.response?.data?.error || 'Could not claim right now.');
       }
@@ -705,7 +709,36 @@ export default function MarketingReviewPage() {
                   </div>
                 )}
                 {claimState === 'already' && (
-                  <p className="text-center text-xs font-semibold text-stone-500">You've already claimed your treat here — enjoy!</p>
+                  voucher?.code ? (
+                    <div
+                      className="rounded-2xl border-2 border-dashed border-stone-900 p-4 text-center"
+                      style={{
+                        background: voucher.redeemed ? '#F5F5F4' : `linear-gradient(135deg, ${accentSoft}, #FFF7EC)`,
+                        minHeight: 96,
+                      }}
+                    >
+                      {voucher.redeemed ? (
+                        <>
+                          <p className="text-[10px] font-extrabold uppercase tracking-[0.3em] text-stone-400">Already used</p>
+                          <p className="my-1 text-2xl font-extrabold tracking-[0.25em] text-stone-400 line-through" style={DISPLAY}>{voucher.code}</p>
+                          <p className="text-xs font-semibold text-stone-500">Hope you enjoyed it — follow again next time!</p>
+                        </>
+                      ) : (
+                        <>
+                          {TIER_LABEL[voucher.tier] ? (
+                            <p className="mb-1 inline-block rounded-full bg-stone-900 px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                              {TIER_LABEL[voucher.tier]}
+                            </p>
+                          ) : null}
+                          <p className="text-[10px] font-extrabold uppercase tracking-[0.3em] text-stone-500">Show this at the counter</p>
+                          <p className="my-1 text-3xl font-extrabold tracking-[0.25em] text-stone-900" style={DISPLAY}>{voucher.code}</p>
+                          <p className="text-xs font-semibold text-stone-600">{voucher.rewardText}</p>
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-center text-xs font-semibold text-stone-500">You've already claimed your treat here — enjoy!</p>
+                  )
                 )}
               </div>
             ) : null}

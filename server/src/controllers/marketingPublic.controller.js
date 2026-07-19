@@ -263,7 +263,19 @@ export async function claimFollowReward(req, res, next) {
       expiresAt: voucher.expiresAt,
     });
   } catch (err) {
-    if (err.status === 409) return res.status(409).json({ error: 'Already claimed' });
+    if (err.status === 409) {
+      // Hand back the voucher they already claimed so the PWA can show its code + reward.
+      const v = err.voucher;
+      return res.status(409).json({
+        error: 'Already claimed',
+        alreadyClaimed: true,
+        code: v?.code || null,
+        rewardText: v?.rewardText || null,
+        tier: v?.tier || 'common',
+        expiresAt: v?.expiresAt || null,
+        redeemed: v?.status === 'redeemed',
+      });
+    }
     next(err);
   }
 }
