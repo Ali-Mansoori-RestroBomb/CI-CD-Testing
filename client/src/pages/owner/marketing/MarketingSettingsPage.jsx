@@ -237,13 +237,6 @@ export default function MarketingSettingsPage() {
         </div>
       </Card>
 
-      {/* Your numbers */}
-      <Card title="Your numbers" className="mb-4">
-        <Field label="Average bill per visit (₹)" hint="Powers the ₹ value shown on Home for what your marketing brings back.">
-          <input type="number" min="0" max="100000" className={`${INPUT_CLS} max-w-[160px]`} value={form.avgSpendPerVisit} onChange={(e) => set('avgSpendPerVisit', e.target.value)} />
-        </Field>
-      </Card>
-
       {/* Sticky save bar — only when there are unsaved changes */}
       {dirty ? (
         <div className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white/95 px-4 py-3 backdrop-blur md:left-64">

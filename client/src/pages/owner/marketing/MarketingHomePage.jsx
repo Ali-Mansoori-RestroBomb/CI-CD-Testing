@@ -140,7 +140,7 @@ function AttributionCard({ restaurantId }) {
           <p className="mt-1 text-sm text-gray-600">
             {a.returnVisits} customer{a.returnVisits === 1 ? '' : 's'} came back and redeemed · {a.newCustomers} new captured · {a.reviewsPosted} reviews posted · {a.followsGained} new followers
           </p>
-          <p className="mt-1 text-[11px] text-gray-400">Based on ₹{a.avgSpendPerVisit}/visit — set your real average in Settings for a truer number.</p>
+          <p className="mt-1 text-[11px] text-gray-400">Based on an average ₹{a.avgSpendPerVisit}/visit — the exact figure connects from your POS when you upgrade.</p>
         </>
       ) : (
         <p className="mt-1 text-sm text-gray-500">
