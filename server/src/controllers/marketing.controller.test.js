@@ -124,6 +124,25 @@ describe('marketing.controller (owner)', () => {
     assert.equal(r.plan.tier, 'marketing'); // not clobbered
   });
 
+  test('patchSettings persists structured rewardBuild (with mode sanitising)', async () => {
+    const res = mockRes();
+    await ctrl.patchSettings(
+      mockReq({ rid, body: { rewardBuild: {
+        main: { mode: 'free_item', itemId: 'abc123', itemName: 'Paneer Momos', amt: '', minBill: '' },
+        lucky: { mode: 'percent', amt: '20', minBill: '500' },
+        jackpot: { mode: 'NONSENSE' },
+      } } }),
+      res, boom
+    );
+    assert.equal(res.statusCode, 200);
+    const r = await Restaurant.findById(rid).lean();
+    assert.equal(r.settings.marketing.rewardBuild.main.mode, 'free_item');
+    assert.equal(r.settings.marketing.rewardBuild.main.itemName, 'Paneer Momos');
+    assert.equal(r.settings.marketing.rewardBuild.lucky.mode, 'percent');
+    assert.equal(r.settings.marketing.rewardBuild.lucky.amt, '20');
+    assert.equal(r.settings.marketing.rewardBuild.jackpot.mode, 'custom'); // invalid mode → custom
+  });
+
   test('putSpecial sets and clears', async () => {
     const res = mockRes();
     await ctrl.putSpecial(mockReq({ rid, body: { text: 'Momos + chai combo 149' } }), res, boom);

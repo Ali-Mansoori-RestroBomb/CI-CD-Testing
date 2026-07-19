@@ -297,6 +297,18 @@ const RestaurantSchema = new Schema(
           luckyText: { type: String, default: '' },
           jackpotText: { type: String, default: '' },
         },
+        /**
+         * Structured reward builder state per slot (main / lucky / jackpot) so the
+         * Settings reward builder re-hydrates on reload. The customer-facing text
+         * lives in followRewardText / scratchTiers.*Text; this only remembers HOW
+         * the owner composed it (type + menu item + values). mode ∈
+         * custom|free_item|percent|flat|bogo.
+         */
+        rewardBuild: {
+          main:    { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
+          lucky:   { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
+          jackpot: { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
+        },
         /** Owner WhatsApp broadcasts per calendar month. */
         broadcastMonthlyCap: { type: Number, default: 4 },
         winback: {

@@ -84,36 +84,35 @@ const SMALL_INPUT = 'rounded-lg border border-gray-300 px-2.5 py-2 text-sm focus
 /**
  * Full-freedom reward builder — mirrors how the main-package offer builder is
  * organised (type + menu-item selection + value), but composes a plain reward
- * string (voucher redemption is manual). Owner picks a type, selects a real
- * menu item where relevant, and the customer-facing text is generated live.
+ * string (voucher redemption is manual). Controlled by the form's structured
+ * `build` config so it re-hydrates exactly on reload; `text` is the generated
+ * customer-facing string that the voucher uses. onChange(nextBuild, nextText).
  */
-function RewardBuilder({ value, onChange, menuItems, presets, placeholder }) {
-  const [mode, setMode] = useState('custom');
-  const [itemId, setItemId] = useState('');
-  const [amt, setAmt] = useState('');
-  const [minBill, setMinBill] = useState('');
+function RewardBuilder({ build, text, onChange, menuItems, presets, placeholder }) {
+  const mode = build?.mode || 'custom';
+  const itemId = build?.itemId || '';
+  const amt = build?.amt || '';
+  const minBill = build?.minBill || '';
+  const savedItemName = build?.itemName || '';
 
-  const itemName = (id) => menuItems.find((m) => String(m._id || m.id) === String(id))?.name || '';
+  const nameFor = (id) => menuItems.find((m) => String(m._id || m.id) === String(id))?.name
+    || (String(id) === String(itemId) ? savedItemName : '');
 
-  function textFor(next) {
-    const m = next.mode ?? mode;
-    const id = next.itemId ?? itemId;
-    const a = next.amt ?? amt;
-    const mb = next.minBill ?? minBill;
-    if (m === 'free_item') return id ? `Free ${itemName(id)}` : '';
-    if (m === 'percent') return a ? `${a}% off your bill${mb ? ` above ₹${mb}` : ''}` : '';
-    if (m === 'flat') return a ? `₹${a} off${mb ? ` above ₹${mb}` : ''}` : '';
-    if (m === 'bogo') return id ? `Buy 1 Get 1 on ${itemName(id)}` : '';
+  function composed(b) {
+    if (b.mode === 'free_item') return b.itemId ? `Free ${b.itemName || nameFor(b.itemId)}` : '';
+    if (b.mode === 'percent') return b.amt ? `${b.amt}% off your bill${b.minBill ? ` above ₹${b.minBill}` : ''}` : '';
+    if (b.mode === 'flat') return b.amt ? `₹${b.amt} off${b.minBill ? ` above ₹${b.minBill}` : ''}` : '';
+    if (b.mode === 'bogo') return b.itemId ? `Buy 1 Get 1 on ${b.itemName || nameFor(b.itemId)}` : '';
     return null;
   }
 
-  function update(patch) {
-    if ('mode' in patch) setMode(patch.mode);
-    if ('itemId' in patch) setItemId(patch.itemId);
-    if ('amt' in patch) setAmt(patch.amt);
-    if ('minBill' in patch) setMinBill(patch.minBill);
-    const t = textFor(patch);
-    if (t) onChange(t);
+  function update(patch, explicitText) {
+    const b = { mode, itemId, itemName: savedItemName, amt, minBill, ...patch };
+    if ('itemId' in patch) b.itemName = nameFor(patch.itemId) || '';
+    let t = text;
+    if (b.mode === 'custom') t = explicitText !== undefined ? explicitText : text;
+    else { const c = composed(b); if (c) t = c; }
+    onChange(b, t);
   }
 
   const noMenu = !menuItems.length;
@@ -125,7 +124,7 @@ function RewardBuilder({ value, onChange, menuItems, presets, placeholder }) {
           <button
             key={m.key}
             type="button"
-            onClick={() => setMode(m.key)}
+            onClick={() => update({ mode: m.key })}
             className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition active:scale-95 ${mode === m.key ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'}`}
           >
             {m.label}
@@ -135,8 +134,8 @@ function RewardBuilder({ value, onChange, menuItems, presets, placeholder }) {
 
       {mode === 'custom' ? (
         <>
-          <input className={INPUT_CLS} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
-          {presets ? <PresetRow presets={presets} onPick={onChange} /> : null}
+          <input className={INPUT_CLS} value={text} onChange={(e) => update({ mode: 'custom' }, e.target.value)} placeholder={placeholder} />
+          {presets ? <PresetRow presets={presets} onPick={(v) => update({ mode: 'custom' }, v)} /> : null}
         </>
       ) : null}
 
@@ -167,7 +166,7 @@ function RewardBuilder({ value, onChange, menuItems, presets, placeholder }) {
 
       {mode !== 'custom' ? (
         <p className="text-xs text-gray-500">
-          Customer sees: <span className="font-semibold text-gray-800">{value || '—'}</span>
+          Customer sees: <span className="font-semibold text-gray-800">{text || '—'}</span>
         </p>
       ) : null}
     </div>
@@ -234,6 +233,21 @@ function buildForm(m = {}) {
       luckyText: m.scratchTiers?.luckyText || '',
       jackpotText: m.scratchTiers?.jackpotText || '',
     },
+    rewardBuild: {
+      main: normRewardSlot(m.rewardBuild?.main),
+      lucky: normRewardSlot(m.rewardBuild?.lucky),
+      jackpot: normRewardSlot(m.rewardBuild?.jackpot),
+    },
+  };
+}
+
+function normRewardSlot(s = {}) {
+  return {
+    mode: s?.mode || 'custom',
+    itemId: s?.itemId || '',
+    itemName: s?.itemName || '',
+    amt: s?.amt || '',
+    minBill: s?.minBill || '',
   };
 }
 
@@ -391,7 +405,14 @@ export default function MarketingSettingsPage() {
               <>
                 <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
                   <Field label="The reward (70% of scratches)" hint="Pick a reward type — free item, discount, buy-1-get-1 — or write your own.">
-                    <RewardBuilder value={form.followRewardText} onChange={(v) => set('followRewardText', v)} menuItems={menuItems} presets={REWARD_PRESETS} placeholder="Free cookie with your next chai" />
+                    <RewardBuilder
+                      build={form.rewardBuild.main}
+                      text={form.followRewardText}
+                      menuItems={menuItems}
+                      presets={REWARD_PRESETS}
+                      placeholder="Free cookie with your next chai"
+                      onChange={(b, t) => setForm((f) => ({ ...f, rewardBuild: { ...f.rewardBuild, main: b }, followRewardText: t }))}
+                    />
                   </Field>
                   <Field label="Valid for" hint="Days until it expires.">
                     <div className="flex items-center gap-2">
@@ -405,10 +426,24 @@ export default function MarketingSettingsPage() {
                   <p className="mb-3 text-xs text-gray-500">Add bigger prizes customers can win by scratching. Leave empty to always give the reward above.</p>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field label="Lucky scratch — 25% chance">
-                      <RewardBuilder value={form.scratchTiers.luckyText} onChange={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, luckyText: v } }))} menuItems={menuItems} presets={SCRATCH_PRESETS} placeholder="Free chai + cookie" />
+                      <RewardBuilder
+                        build={form.rewardBuild.lucky}
+                        text={form.scratchTiers.luckyText}
+                        menuItems={menuItems}
+                        presets={SCRATCH_PRESETS}
+                        placeholder="Free chai + cookie"
+                        onChange={(b, t) => setForm((f) => ({ ...f, rewardBuild: { ...f.rewardBuild, lucky: b }, scratchTiers: { ...f.scratchTiers, luckyText: t } }))}
+                      />
                     </Field>
                     <Field label="Jackpot — 5% chance">
-                      <RewardBuilder value={form.scratchTiers.jackpotText} onChange={(v) => setForm((f) => ({ ...f, scratchTiers: { ...f.scratchTiers, jackpotText: v } }))} menuItems={menuItems} presets={SCRATCH_PRESETS} placeholder="Full meal on us!" />
+                      <RewardBuilder
+                        build={form.rewardBuild.jackpot}
+                        text={form.scratchTiers.jackpotText}
+                        menuItems={menuItems}
+                        presets={SCRATCH_PRESETS}
+                        placeholder="Full meal on us!"
+                        onChange={(b, t) => setForm((f) => ({ ...f, rewardBuild: { ...f.rewardBuild, jackpot: b }, scratchTiers: { ...f.scratchTiers, jackpotText: t } }))}
+                      />
                     </Field>
                   </div>
                 </div>

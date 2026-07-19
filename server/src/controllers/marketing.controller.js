@@ -231,7 +231,16 @@ const SETTINGS_WHITELIST = [
   'winback',
   'aiPersona',
   'scratchTiers',
+  'rewardBuild',
 ];
+const REWARD_MODES = ['custom', 'free_item', 'percent', 'flat', 'bogo'];
+const sanitizeRewardSlot = (s = {}) => ({
+  mode: REWARD_MODES.includes(s.mode) ? s.mode : 'custom',
+  itemId: String(s.itemId ?? '').slice(0, 64),
+  itemName: String(s.itemName ?? '').trim().slice(0, 120),
+  amt: String(s.amt ?? '').slice(0, 12),
+  minBill: String(s.minBill ?? '').slice(0, 12),
+});
 const AI_PERSONAS = ['standard', 'shayar', 'filmy', 'nawabi', 'tapori'];
 const MENU_THEMES = ['lively', 'royal', 'fresh'];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -269,6 +278,14 @@ export async function patchSettings(req, res, next) {
         value = {
           luckyText: String(t.luckyText ?? '').trim().slice(0, 120),
           jackpotText: String(t.jackpotText ?? '').trim().slice(0, 120),
+        };
+      }
+      else if (key === 'rewardBuild') {
+        const rb = req.body.rewardBuild || {};
+        value = {
+          main: sanitizeRewardSlot(rb.main),
+          lucky: sanitizeRewardSlot(rb.lucky),
+          jackpot: sanitizeRewardSlot(rb.jackpot),
         };
       }
       else if (key === 'winback') {
