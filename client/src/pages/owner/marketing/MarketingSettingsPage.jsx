@@ -36,41 +36,6 @@ const MENU_THEMES = [
 
 const BRAND_COLOURS = ['#E23744', '#1E88E5', '#6A1B9A', '#00897B', '#F4511E', '#C2185B', '#2E7D32', '#5D4037'];
 
-/** One-tap reward ideas — fill the box, owner tweaks the wording. Everyday treats vs. bigger scratch prizes. */
-const REWARD_PRESETS = [
-  'Free cookie with your chai',
-  'Free dessert with any meal',
-  '10% off your bill',
-  '₹50 off above ₹300',
-  'Buy 1 Get 1 on chai',
-  'Complimentary starter',
-];
-const SCRATCH_PRESETS = [
-  'Free chai + cookie',
-  '20% off your bill',
-  'Free dessert',
-  'Buy 1 Get 1 free',
-  'Full meal on us!',
-  '₹100 off above ₹500',
-];
-
-function PresetRow({ presets, onPick }) {
-  return (
-    <div className="mt-2 flex flex-wrap gap-1.5">
-      {presets.map((p) => (
-        <button
-          key={p}
-          type="button"
-          onClick={() => onPick(p)}
-          className="rounded-full border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-600 transition hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700 active:scale-95"
-        >
-          {p}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 const REWARD_MODES = [
   { key: 'custom', label: 'Custom' },
   { key: 'free_item', label: 'Free item' },
@@ -88,7 +53,7 @@ const SMALL_INPUT = 'rounded-lg border border-gray-300 px-2.5 py-2 text-sm focus
  * `build` config so it re-hydrates exactly on reload; `text` is the generated
  * customer-facing string that the voucher uses. onChange(nextBuild, nextText).
  */
-function RewardBuilder({ build, text, onChange, menuItems, presets, placeholder }) {
+function RewardBuilder({ build, text, onChange, menuItems, placeholder }) {
   const mode = build?.mode || 'custom';
   const itemId = build?.itemId || '';
   const amt = build?.amt || '';
@@ -133,10 +98,7 @@ function RewardBuilder({ build, text, onChange, menuItems, presets, placeholder 
       </div>
 
       {mode === 'custom' ? (
-        <>
-          <input className={INPUT_CLS} value={text} onChange={(e) => update({ mode: 'custom' }, e.target.value)} placeholder={placeholder} />
-          {presets ? <PresetRow presets={presets} onPick={(v) => update({ mode: 'custom' }, v)} /> : null}
-        </>
+        <input className={INPUT_CLS} value={text} onChange={(e) => update({ mode: 'custom' }, e.target.value)} placeholder={placeholder} />
       ) : null}
 
       {mode === 'free_item' || mode === 'bogo' ? (
@@ -409,7 +371,6 @@ export default function MarketingSettingsPage() {
                       build={form.rewardBuild.main}
                       text={form.followRewardText}
                       menuItems={menuItems}
-                      presets={REWARD_PRESETS}
                       placeholder="Free cookie with your next chai"
                       onChange={(b, t) => setForm((f) => ({ ...f, rewardBuild: { ...f.rewardBuild, main: b }, followRewardText: t }))}
                     />
@@ -430,7 +391,6 @@ export default function MarketingSettingsPage() {
                         build={form.rewardBuild.lucky}
                         text={form.scratchTiers.luckyText}
                         menuItems={menuItems}
-                        presets={SCRATCH_PRESETS}
                         placeholder="Free chai + cookie"
                         onChange={(b, t) => setForm((f) => ({ ...f, rewardBuild: { ...f.rewardBuild, lucky: b }, scratchTiers: { ...f.scratchTiers, luckyText: t } }))}
                       />
@@ -440,7 +400,6 @@ export default function MarketingSettingsPage() {
                         build={form.rewardBuild.jackpot}
                         text={form.scratchTiers.jackpotText}
                         menuItems={menuItems}
-                        presets={SCRATCH_PRESETS}
                         placeholder="Full meal on us!"
                         onChange={(b, t) => setForm((f) => ({ ...f, rewardBuild: { ...f.rewardBuild, jackpot: b }, scratchTiers: { ...f.scratchTiers, jackpotText: t } }))}
                       />
