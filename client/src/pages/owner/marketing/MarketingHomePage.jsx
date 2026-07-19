@@ -115,7 +115,7 @@ const UPSELL_ITEMS = [
   { key: 'ai', title: 'AI insights', line: 'Your restaurant answers questions: what sells, when, to whom.' },
 ];
 
-function AttributionCard({ restaurantId }) {
+function AttributionCard({ restaurantId, isGrowthPlus }) {
   const [a, setA] = useState(null);
   useEffect(() => {
     if (!restaurantId) return;
@@ -131,7 +131,11 @@ function AttributionCard({ restaurantId }) {
   return (
     <section className="mb-6 overflow-hidden rounded-2xl border border-green-100 bg-gradient-to-br from-green-50 to-emerald-50 p-5 shadow-card">
       <p className="text-xs font-semibold uppercase tracking-wide text-green-700">What your marketing did — last 30 days</p>
-      {hasValue ? (
+      {!hasValue ? (
+        <p className="mt-1 text-sm text-gray-500">
+          Once customers start redeeming rewards, you'll see what your marketing brought back — the story you show at renewal time.
+        </p>
+      ) : isGrowthPlus ? (
         <>
           <p className="mt-1 text-3xl font-bold text-gray-900">
             ~₹{a.estimatedValue.toLocaleString('en-IN')}
@@ -140,12 +144,23 @@ function AttributionCard({ restaurantId }) {
           <p className="mt-1 text-sm text-gray-600">
             {a.returnVisits} customer{a.returnVisits === 1 ? '' : 's'} came back and redeemed · {a.newCustomers} new captured · {a.reviewsPosted} reviews posted · {a.followsGained} new followers
           </p>
-          <p className="mt-1 text-[11px] text-gray-400">Based on an average ₹{a.avgSpendPerVisit}/visit — the exact figure connects from your POS when you upgrade.</p>
         </>
       ) : (
-        <p className="mt-1 text-sm text-gray-500">
-          Once customers start redeeming rewards, you'll see the rupees your marketing brought back — the number you show at renewal time.
-        </p>
+        <>
+          <p className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-2xl font-bold text-gray-900">
+            <span>{a.returnVisits} came back</span>
+            <span className="text-gray-300">·</span>
+            <span>{a.newCustomers} new</span>
+            <span className="text-gray-300">·</span>
+            <span>{a.reviewsPosted} reviews</span>
+            <span className="text-gray-300">·</span>
+            <span>{a.followsGained} follows</span>
+          </p>
+          <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/70 px-3 py-1.5 text-[11px] font-medium text-green-800">
+            <LockIcon className="h-3.5 w-3.5" />
+            See the ₹ value each visit brings back on Growth+ — it reads your real bills from the POS.
+          </p>
+        </>
       )}
     </section>
   );
@@ -207,6 +222,8 @@ export default function MarketingHomePage() {
   const restaurantId = user?.restaurantId;
   /** Upgrade cards only make sense on the entry tier. */
   const isMarketingTier = restaurant?.plan?.tier === 'marketing';
+  /** ₹ attribution reads real bills from the POS — Growth+ only; below that we show reach counts + an upgrade nudge. */
+  const isGrowthPlus = ['growth', 'pro', 'enterprise', 'custom'].includes(restaurant?.plan?.tier);
 
   const [stats, setStats] = useState(null);
   const [message, setMessage] = useState({ type: '', text: '' });
@@ -338,7 +355,7 @@ export default function MarketingHomePage() {
       )}
 
       {/* Value of marketing */}
-      <AttributionCard restaurantId={restaurantId} />
+      <AttributionCard restaurantId={restaurantId} isGrowthPlus={isGrowthPlus} />
 
       {/* Google — health + rating together */}
       <div className={`mb-6 grid gap-4 ${stats?.google ? 'md:grid-cols-2' : ''}`}>
