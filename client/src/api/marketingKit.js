@@ -79,3 +79,7 @@ export function getCateringLeads(restaurantId) {
 export function updateCateringLead(restaurantId, leadId, status) {
   return axios.patch(`/restaurants/${restaurantId}/marketing/catering-leads/${leadId}`, { status }).then((r) => r.data);
 }
+
+export function getAttribution(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/attribution`).then((r) => r.data);
+}

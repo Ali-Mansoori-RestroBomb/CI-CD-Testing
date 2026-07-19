@@ -67,6 +67,7 @@ export default function MarketingSettingsPage() {
       followRewardEnabled: m.followRewardEnabled !== false,
       followRewardText: m.followRewardText || '',
       followRewardExpiryDays: m.followRewardExpiryDays ?? 30,
+      avgSpendPerVisit: m.avgSpendPerVisit ?? 250,
       dailyGoogleTarget: m.dailyGoogleTarget ?? 8,
       menuTheme: m.menuTheme || 'lively',
       menuAccent: m.menuAccent || '',
@@ -226,6 +227,12 @@ export default function MarketingSettingsPage() {
             </>
           ) : null}
         </div>
+      </Card>
+
+      <Card title="Your numbers" className="mb-4">
+        <Field label="Average bill per visit (₹)" hint="Used to estimate the rupee value your marketing brings back, shown on Home.">
+          <input type="number" min="0" max="100000" className={`${INPUT_CLS} max-w-[160px]`} value={form.avgSpendPerVisit} onChange={(e) => set('avgSpendPerVisit', e.target.value)} />
+        </Field>
       </Card>
 
       <Card title="AI personality" className="mb-4">

@@ -263,6 +263,21 @@ describe('marketing.controller (owner)', () => {
     assert.equal(upd.body.lead.status, 'contacted');
   });
 
+  test('attribution: returnVisits × avgSpend = estimatedValue', async () => {
+    const Voucher = (await import('../models/Voucher.js')).default;
+    await Voucher.create({ restaurantId: rid, phone: '9333300001', source: 'winback', code: 'ATTR01', status: 'used', redeemedAt: new Date(), expiresAt: new Date(Date.now() + 86400000) });
+    await Voucher.create({ restaurantId: rid, phone: '9333300002', source: 'winback', code: 'ATTR02', status: 'used', redeemedAt: new Date(), expiresAt: new Date(Date.now() + 86400000) });
+    await ctrl.patchSettings(mockReq({ rid, body: { avgSpendPerVisit: 300 } }), mockRes(), boom);
+
+    const res = mockRes();
+    await ctrl.attribution(mockReq({ rid }), res, boom);
+    assert.equal(res.statusCode, 200);
+    const a = res.body.attribution;
+    assert.ok(a.returnVisits >= 2);
+    assert.equal(a.avgSpendPerVisit, 300);
+    assert.equal(a.estimatedValue, a.returnVisits * 300);
+  });
+
   test('upgradeRequest creates a Lead', async () => {
     const res = mockRes();
     await ctrl.upgradeRequest(mockReq({ rid, body: { interest: 'POS + billing', note: 'call after 5pm' } }), res, boom);

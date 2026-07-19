@@ -276,6 +276,8 @@ const RestaurantSchema = new Schema(
         followRewardText: { type: String, default: '' },
         /** Days a follow-reward voucher stays valid. */
         followRewardExpiryDays: { type: Number, default: 30 },
+        /** Owner's rough average bill per visit — powers the attribution ₹ estimate. */
+        avgSpendPerVisit: { type: Number, default: 250 },
         /** Soft daily cap on "Post on Google" offers — velocity smoothing (marketing-kit spec, anti-spam). */
         dailyGoogleTarget: { type: Number, default: 8 },
         /** Hard daily cap on AI review generations (abuse control). */

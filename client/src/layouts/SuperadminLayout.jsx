@@ -15,6 +15,7 @@ export default function SuperadminLayout() {
     { to: '/superadmin/pipeline', label: 'Pipeline' },
     { to: '/superadmin/restaurants/new', label: 'Create restaurant' },
     { to: '/superadmin/marketing-kits/new', label: 'Create Marketing Kit' },
+    { to: '/superadmin/marketing-kits/leads', label: 'Kit Upsell Leads' },
     { to: '/superadmin/system-health', label: 'System Health' },
     { to: '/superadmin/aggregator/health', label: 'Aggregator Health' },
     { to: '/superadmin/finder-insights', label: 'Finder Insights' },

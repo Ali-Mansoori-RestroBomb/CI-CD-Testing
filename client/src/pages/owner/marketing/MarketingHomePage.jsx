@@ -114,6 +114,42 @@ const UPSELL_ITEMS = [
   { key: 'ai', title: 'AI insights', line: 'Your restaurant answers questions: what sells, when, to whom.' },
 ];
 
+function AttributionCard({ restaurantId }) {
+  const [a, setA] = useState(null);
+  useEffect(() => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/marketing/attribution`)
+      .then(({ data }) => setA(data.attribution))
+      .catch(() => {});
+  }, [restaurantId]);
+
+  if (!a) return null;
+  const hasValue = a.returnVisits > 0 || a.newCustomers > 0;
+
+  return (
+    <section className="mb-6 overflow-hidden rounded-2xl border border-green-100 bg-gradient-to-br from-green-50 to-emerald-50 p-5 shadow-card">
+      <p className="text-xs font-semibold uppercase tracking-wide text-green-700">What your marketing did — last 30 days</p>
+      {hasValue ? (
+        <>
+          <p className="mt-1 text-3xl font-bold text-gray-900">
+            ~₹{a.estimatedValue.toLocaleString('en-IN')}
+            <span className="ml-2 text-sm font-medium text-gray-500">in return visits</span>
+          </p>
+          <p className="mt-1 text-sm text-gray-600">
+            {a.returnVisits} customer{a.returnVisits === 1 ? '' : 's'} came back and redeemed · {a.newCustomers} new captured · {a.reviewsPosted} reviews posted · {a.followsGained} new followers
+          </p>
+          <p className="mt-1 text-[11px] text-gray-400">Based on ₹{a.avgSpendPerVisit}/visit — set your real average in Settings for a truer number.</p>
+        </>
+      ) : (
+        <p className="mt-1 text-sm text-gray-500">
+          Once customers start redeeming rewards, you'll see the rupees your marketing brought back — the number you show at renewal time.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function GoogleHealthCard({ restaurantId }) {
   const [health, setHealth] = useState(null);
   const [reason, setReason] = useState('');
@@ -317,6 +353,9 @@ export default function MarketingHomePage() {
           {downloading ? 'Preparing PDF…' : 'Download print-ready QRs (PDF)'}
         </button>
       </section>
+
+      {/* Value of marketing */}
+      <AttributionCard restaurantId={restaurantId} />
 
       {/* Google health */}
       <GoogleHealthCard restaurantId={restaurantId} />
