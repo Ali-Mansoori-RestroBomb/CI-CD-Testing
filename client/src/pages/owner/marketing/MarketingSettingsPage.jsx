@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
+import MarketingPage from './MarketingPage.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
@@ -96,7 +97,8 @@ export default function MarketingSettingsPage() {
   if (!form) return <p className="text-sm text-gray-400">Loading…</p>;
 
   return (
-    <div className="mx-auto max-w-2xl pb-24">
+    <MarketingPage className="pb-24">
+      <div className="max-w-3xl">
       <PageHeader title="Settings" description="Your menu look, Google, rewards and AI voice." />
       {message.text && !dirty ? (
         <Alert variant={message.type === 'error' ? 'error' : 'success'} className="mb-4">{message.text}</Alert>
@@ -245,7 +247,7 @@ export default function MarketingSettingsPage() {
       {/* Sticky save bar — only when there are unsaved changes */}
       {dirty ? (
         <div className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white/95 px-4 py-3 backdrop-blur md:left-64">
-          <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
             <p className="text-sm font-medium text-gray-600">You have unsaved changes</p>
             <div className="flex gap-2">
               <Button variant="secondary" onClick={() => { setForm(JSON.parse(saved)); setMessage({ type: '', text: '' }); }}>Discard</Button>
@@ -254,6 +256,7 @@ export default function MarketingSettingsPage() {
           </div>
         </div>
       ) : null}
-    </div>
+      </div>
+    </MarketingPage>
   );
 }

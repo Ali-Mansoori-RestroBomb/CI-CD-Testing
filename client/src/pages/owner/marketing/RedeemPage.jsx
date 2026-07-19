@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
+import MarketingPage from './MarketingPage.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
@@ -58,7 +59,8 @@ export default function RedeemPage() {
   const expired = voucher && new Date(voucher.expiresAt) < new Date();
 
   return (
-    <div className="mx-auto max-w-md">
+    <MarketingPage>
+      <div className="max-w-md">
       <PageHeader title="Redeem voucher" description="Type the code the customer shows you." />
       {error ? <Alert variant="error" className="mb-4">{error}</Alert> : null}
 
@@ -105,6 +107,7 @@ export default function RedeemPage() {
           </div>
         ) : null}
       </Card>
-    </div>
+      </div>
+    </MarketingPage>
   );
 }

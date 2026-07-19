@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
+import MarketingPage from './MarketingPage.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
@@ -79,7 +80,7 @@ export default function ContentPage() {
   const currentWeek = Math.min(4, Math.ceil(new Date().getDate() / 7));
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <MarketingPage>
       <PageHeader
         title="Content calendar"
         description={`Instagram posts built from your own menu${monthName ? ` — ${monthName}` : ''}. Point the camera where we tell you.`}
@@ -144,6 +145,6 @@ export default function ContentPage() {
           </section>
         ))
       )}
-    </div>
+    </MarketingPage>
   );
 }

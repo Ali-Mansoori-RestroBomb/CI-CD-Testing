@@ -4,6 +4,7 @@ import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
+import MarketingPage from './MarketingPage.jsx';
 import { getMarketingStats, saveTodaySpecial, requestUpgrade } from '../../../api/marketingKit.js';
 
 /* Inline icons (match app icon language: 24px viewBox, stroke 2) */
@@ -281,7 +282,7 @@ export default function MarketingHomePage() {
   const firstName = (user?.name || '').split(' ')[0];
 
   return (
-    <div className="mx-auto max-w-5xl pb-10">
+    <MarketingPage className="pb-10">
       <header className="mb-6">
         <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">
           {firstName ? `Namaste, ${firstName}` : 'Your Marketing Kit'}
@@ -320,7 +321,7 @@ export default function MarketingHomePage() {
 
       {/* Stats */}
       {stats ? (
-        <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
+        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
           <StatTile tone="blue" icon={<ScanIcon className="h-5 w-5" />} label="Scans today" value={stats.today.scans} sub={`${stats.week.scans} this week`} />
           <StatTile tone="amber" icon={<PenIcon className="h-5 w-5" />} label="Reviews today" value={stats.today.reviews} sub={`${stats.week.reviews} this week`} />
           <StatTile tone="green" icon={<StarIcon className="h-5 w-5" />} label="Posted to Google" value={stats.today.googleClicks} sub={`${stats.week.googleClicks} this week`} />
@@ -329,7 +330,7 @@ export default function MarketingHomePage() {
           <StatTile tone="green" icon={<CheckIcon className="h-5 w-5" />} label="Rewards used" value={stats.totals.vouchersRedeemed} sub={`${stats.totals.vouchersIssued} given`} />
         </div>
       ) : (
-        <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
+        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
           {[...Array(6)].map((_, i) => (
             <div key={i} className="h-[74px] animate-pulse rounded-2xl bg-gray-100" />
           ))}
@@ -340,7 +341,7 @@ export default function MarketingHomePage() {
       <AttributionCard restaurantId={restaurantId} />
 
       {/* Google — health + rating together */}
-      <div className="mb-6 grid gap-4 md:grid-cols-2">
+      <div className={`mb-6 grid gap-4 ${stats?.google ? 'md:grid-cols-2' : ''}`}>
         <GoogleHealthCard restaurantId={restaurantId} embedded />
         {stats?.google ? (
           <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
@@ -466,6 +467,6 @@ export default function MarketingHomePage() {
         )}
       </section>
       ) : null}
-    </div>
+    </MarketingPage>
   );
 }

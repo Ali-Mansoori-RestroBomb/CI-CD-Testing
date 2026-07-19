@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
+import MarketingPage from './MarketingPage.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
@@ -113,7 +114,7 @@ export default function MarketingReviewsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <MarketingPage>
       <PageHeader
         title="Reviews"
         description="What customers said — on Google and through your QR."
@@ -171,6 +172,6 @@ export default function MarketingReviewsPage() {
           <EmptyState title="No QR reviews yet" description="Reviews land here as customers scan the T-stand QR." />
         )}
       </Card>
-    </div>
+    </MarketingPage>
   );
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
-import PageHeader from '../../../components/ui/PageHeader.jsx';
+import MarketingPage from './MarketingPage.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
@@ -178,27 +178,28 @@ export default function CampaignsPage() {
     { key: 'events', label: 'Events' },
     { key: 'leads', label: 'Leads', badge: newLeads },
   ];
+  const TAB_TIPS = {
+    offers: 'Keep offers rare and real — one good ₹ reason beats five "just checking in" pings.',
+    winback: 'Set it once and forget it. The daily sweep quietly pulls back regulars who drifted away.',
+    events: 'An event fills a slow night and gives regulars a reason to bring friends. We write the invite and poster.',
+    leads: 'Reply within the hour — party enquiries convert far better while the plan is still fresh in their head.',
+  };
+  const monthUsed = data?.monthUsed ?? 0;
+  const monthlyCap = data?.monthlyCap ?? 4;
+  const usedPct = monthlyCap ? Math.min(100, (monthUsed / monthlyCap) * 100) : 0;
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader
-        title="Campaigns"
-        description="Bring your customers back — offers, events and win-back, all on WhatsApp."
-      />
-
-      {data && !data.whatsappConnected ? (
-        <Alert variant="warning" className="mb-4">
-          Your WhatsApp isn't connected yet — broadcasts, win-back and event invites need it. Connect it from Settings → WhatsApp.
-        </Alert>
-      ) : null}
-
+    <MarketingPage
+      title="Campaigns"
+      description="Bring your customers back — offers, events and win-back, all on WhatsApp."
+    >
       {/* Tab bar */}
-      <div className="mb-5 flex gap-1 border-b border-gray-200">
+      <div className="mb-5 flex gap-1 overflow-x-auto border-b border-gray-200">
         {TABS.map((t) => (
           <button
             key={t.key}
             onClick={() => setTab(t.key)}
-            className={`relative -mb-px flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
+            className={`relative -mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-semibold transition ${
               tab === t.key ? 'border-primary-600 text-primary-700' : 'border-transparent text-gray-500 hover:text-gray-700'
             }`}
           >
@@ -215,6 +216,8 @@ export default function CampaignsPage() {
       {error ? <Alert variant="error" className="mb-4">{error}</Alert> : null}
       {notice ? <Alert variant="success" className="mb-4">{notice}</Alert> : null}
 
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="min-w-0">
       {/* ── OFFERS ── */}
       {tab === 'offers' && (
         <>
@@ -433,6 +436,53 @@ export default function CampaignsPage() {
           )}
         </Card>
       )}
-    </div>
+        </div>
+
+        {/* Context rail */}
+        <aside className="space-y-4 lg:sticky lg:top-4">
+          {/* WhatsApp connection */}
+          <div className={`rounded-2xl border p-4 shadow-card ${data?.whatsappConnected ? 'border-green-100 bg-green-50/50' : 'border-amber-200 bg-amber-50/60'}`}>
+            <div className="flex items-center gap-2">
+              <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${data?.whatsappConnected ? 'bg-green-100 text-green-600' : 'bg-amber-100 text-amber-600'}`}>
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 11.5a8.5 8.5 0 01-12.2 7.6L3 21l1.9-5.6A8.5 8.5 0 1121 11.5z" />
+                </svg>
+              </span>
+              <p className="text-sm font-semibold text-gray-900">WhatsApp</p>
+            </div>
+            <p className="mt-2 text-xs text-gray-600">
+              {data?.whatsappConnected
+                ? 'Connected — offers, win-back and invites will go out from your number.'
+                : 'Not connected yet. Broadcasts, win-back and event invites need it.'}
+            </p>
+            {!data?.whatsappConnected ? (
+              <a href="/marketing-kit/settings" className="mt-2 inline-block text-xs font-semibold text-primary-700 hover:underline">
+                Connect in Settings →
+              </a>
+            ) : null}
+          </div>
+
+          {/* This month */}
+          <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-card">
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-sm font-semibold text-gray-900">This month</p>
+              <span className="text-xs text-gray-400">{monthUsed}/{monthlyCap} broadcasts</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100">
+              <div className={`h-full rounded-full transition-all ${capReached ? 'bg-red-400' : 'bg-primary-500'}`} style={{ width: `${usedPct}%` }} />
+            </div>
+            <p className="mt-2 text-xs text-gray-500">
+              {capReached ? 'Monthly limit reached — resets on the 1st.' : `${monthlyCap - monthUsed} left. We cap sends to keep your number safe from bans.`}
+            </p>
+          </div>
+
+          {/* Contextual tip */}
+          <div className="rounded-2xl border border-gray-100 bg-gray-50 p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">Tip</p>
+            <p className="mt-1 text-xs leading-relaxed text-gray-600">{TAB_TIPS[tab]}</p>
+          </div>
+        </aside>
+      </div>
+    </MarketingPage>
   );
 }
