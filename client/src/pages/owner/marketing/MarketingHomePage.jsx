@@ -150,7 +150,7 @@ function AttributionCard({ restaurantId }) {
   );
 }
 
-function GoogleHealthCard({ restaurantId }) {
+function GoogleHealthCard({ restaurantId, embedded = false }) {
   const [health, setHealth] = useState(null);
   const [reason, setReason] = useState('');
   useEffect(() => {
@@ -167,7 +167,7 @@ function GoogleHealthCard({ restaurantId }) {
   const tone = score == null ? '#9CA3AF' : score >= 75 ? '#16A34A' : score >= 45 ? '#D97706' : '#DC2626';
 
   return (
-    <section className="mb-6 rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
+    <section className={`${embedded ? '' : 'mb-6'} rounded-2xl border border-gray-100 bg-white p-5 shadow-card`}>
       <div className="flex items-center gap-4">
         <div className="relative h-16 w-16 shrink-0">
           <svg viewBox="0 0 36 36" className="h-16 w-16 -rotate-90">
@@ -293,6 +293,31 @@ export default function MarketingHomePage() {
         <Alert variant={message.type === 'error' ? 'error' : 'success'} className="mb-4">{message.text}</Alert>
       ) : null}
 
+      {/* Today's special — the one daily action, up top */}
+      <section className="mb-6 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-5 shadow-card">
+        <div className="flex items-center gap-2">
+          <h2 className="text-lg font-semibold text-gray-900">Today's special</h2>
+          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">Do this daily</span>
+        </div>
+        <p className="mb-3 text-sm text-gray-500">Change it each morning — it shows on top of your QR menu and keeps it fresh.</p>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            value={special}
+            onChange={(e) => setSpecial(e.target.value)}
+            maxLength={200}
+            placeholder="e.g. Adrak chai + bun maska @ 99"
+            className="min-h-[44px] flex-1 rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+          />
+          <button
+            onClick={handleSaveSpecial}
+            disabled={savingSpecial}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-60 ${specialSaved ? 'bg-green-600' : 'bg-gray-900 hover:bg-gray-800'} ${PRESS}`}
+          >
+            {specialSaved ? (<><CheckIcon className="h-4 w-4" /> Live on menu</>) : savingSpecial ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </section>
+
       {/* Stats */}
       {stats ? (
         <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3">
@@ -310,6 +335,35 @@ export default function MarketingHomePage() {
           ))}
         </div>
       )}
+
+      {/* Value of marketing */}
+      <AttributionCard restaurantId={restaurantId} />
+
+      {/* Google — health + rating together */}
+      <div className="mb-6 grid gap-4 md:grid-cols-2">
+        <GoogleHealthCard restaurantId={restaurantId} embedded />
+        {stats?.google ? (
+          <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-500">
+                <StarIcon className="h-6 w-6" />
+              </span>
+              <div className="flex-1">
+                <p className="text-xl font-bold text-gray-900">
+                  {stats.google.rating ?? '—'}
+                  <span className="ml-1.5 text-sm font-normal text-gray-500">on Google · {stats.google.reviewCount ?? '—'} reviews</span>
+                </p>
+                <p className="text-xs text-gray-400">
+                  Updated {stats.google.fetchedAt ? new Date(stats.google.fetchedAt).toLocaleDateString('en-IN') : 'never'}
+                </p>
+              </div>
+            </div>
+            <Link to="/marketing-kit/reviews" className={`mt-3 inline-block rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 ${PRESS}`}>
+              See reviews
+            </Link>
+          </section>
+        ) : null}
+      </div>
 
       {/* Your QR codes */}
       <section className="mb-6 overflow-hidden rounded-2xl border border-primary-100 bg-gradient-to-br from-primary-50 to-amber-50 p-5 shadow-card">
@@ -352,57 +406,6 @@ export default function MarketingHomePage() {
           <DownloadIcon className="h-4 w-4" />
           {downloading ? 'Preparing PDF…' : 'Download print-ready QRs (PDF)'}
         </button>
-      </section>
-
-      {/* Value of marketing */}
-      <AttributionCard restaurantId={restaurantId} />
-
-      {/* Google health */}
-      <GoogleHealthCard restaurantId={restaurantId} />
-
-      {/* Google rating */}
-      {stats?.google ? (
-        <section className="mb-6 rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-500">
-              <StarIcon className="h-6 w-6" />
-            </span>
-            <div className="flex-1">
-              <p className="text-xl font-bold text-gray-900">
-                {stats.google.rating ?? '—'}
-                <span className="ml-1.5 text-sm font-normal text-gray-500">on Google · {stats.google.reviewCount ?? '—'} reviews</span>
-              </p>
-              <p className="text-xs text-gray-400">
-                Updated {stats.google.fetchedAt ? new Date(stats.google.fetchedAt).toLocaleDateString('en-IN') : 'never'}
-              </p>
-            </div>
-            <Link to="/marketing-kit/reviews" className={`rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 ${PRESS}`}>
-              See reviews
-            </Link>
-          </div>
-        </section>
-      ) : null}
-
-      {/* Today's special */}
-      <section className="mb-6 rounded-2xl border border-gray-100 bg-white p-5 shadow-card">
-        <h2 className="text-lg font-semibold text-gray-900">Today's special</h2>
-        <p className="mb-3 text-sm text-gray-500">Shows on top of your QR menu. Change it every morning — it keeps the menu alive.</p>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
-            value={special}
-            onChange={(e) => setSpecial(e.target.value)}
-            maxLength={200}
-            placeholder="e.g. Adrak chai + bun maska @ 99"
-            className="min-h-[44px] flex-1 rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
-          />
-          <button
-            onClick={handleSaveSpecial}
-            disabled={savingSpecial}
-            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-60 ${specialSaved ? 'bg-green-600' : 'bg-gray-900 hover:bg-gray-800'} ${PRESS}`}
-          >
-            {specialSaved ? (<><CheckIcon className="h-4 w-4" /> Live on menu</>) : savingSpecial ? 'Saving…' : 'Save'}
-          </button>
-        </div>
       </section>
 
       {/* Upsell — entry tier only */}
