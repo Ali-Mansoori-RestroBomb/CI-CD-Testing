@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import Badge from '../../components/ui/Badge.jsx';
 import { orderDisplayNo } from '../../utils/orderNumber.js';
 import { voidOrderItem, approveOrder, rejectOrder } from '../../api/orders.js';
@@ -366,9 +366,13 @@ export default function OrderDetailDrawer({
   const isSettled    = order?.payment?.status === 'paid' ||
                        order?.session?.payment?.status === 'paid';
 
-  // Keep local order in sync if the parent passes a new one (e.g. after socket update)
-  // We only sync when the parent order reference changes and no void-form is open.
-  if (order !== initialOrder && voidingItemId === null) {
+  // Keep local order in sync when the parent passes a NEW one (e.g. after socket
+  // update). Track the last-synced prop in a ref — comparing against local `order`
+  // instead would clobber a fresh void/reconcile response back to the stale prop
+  // the moment the form closed (the "void doesn't show until reopen" bug).
+  const lastSyncedOrderRef = useRef(initialOrder);
+  if (initialOrder !== lastSyncedOrderRef.current && voidingItemId === null) {
+    lastSyncedOrderRef.current = initialOrder;
     setOrder(initialOrder);
   }
 

@@ -12,7 +12,7 @@
 //   • Add button disabled (grey/opacity) until required groups satisfied
 
 import { useState, useMemo } from 'react';
-import { resolveZonePrice } from '../../../utils/zonePrice.js';
+import { resolveZonePrice , resolveModifierPriceAdjust } from '../../../utils/zonePrice.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────────── */
 function XIcon({ className = 'w-5 h-5' }) {
@@ -70,7 +70,7 @@ function newLineId() {
  *   • selectedModifiers shape: [{ modifierGroupId, optionId }] sent to server
  *   • server adds modifierTotal itself; we never send a modifier-inclusive price
  */
-export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onAdd, onClose, spotZone, globalZoneCfg }) {
+export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onAdd, onClose, spotZone, globalZoneCfg, upsellItems = [] }) {
   const priceVariants = Array.isArray(item?.priceVariants) ? item.priceVariants : [];
   const modifierGroups = Array.isArray(item?.modifierGroups) ? item.modifierGroups : [];
 
@@ -134,7 +134,8 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
             modifierGroupId: grp.id,
             optionId: opt.id,
             label: opt.label || '',
-            priceAdjust: Number(opt.priceAdjust) || 0,
+            // Zone-aware add-on price (AC vs non-AC) — mirrors the server's resolution.
+            priceAdjust: resolveModifierPriceAdjust(opt, item, spotZone, globalZoneCfg),
           });
         }
       }
@@ -143,7 +144,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
       selectedModifiers: mods,
       modifierTotal: mods.reduce((s, m) => s + m.priceAdjust, 0),
     };
-  }, [modifierGroups, selectedModsByGroup]);
+  }, [modifierGroups, selectedModsByGroup, item, spotZone, globalZoneCfg]);
 
   const unitTotal = linePrice + modifierTotal;
   const grandTotal = unitTotal * qty;
@@ -178,6 +179,13 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
     });
   }
 
+  /* ── upsell picks (owner-curated 'goes well with' — separate lines) ────── */
+  const [upsellPicks, setUpsellPicks] = useState([]);
+  const toggleUpsell = (u) =>
+    setUpsellPicks((prev) => (prev.some((x) => String(x._id) === String(u._id))
+      ? prev.filter((x) => String(x._id) !== String(u._id))
+      : [...prev, u]));
+
   /* ── build + emit cart line ──────────────────────────────────────────── */
   function handleAdd() {
     if (requiredUnsatisfied) return;
@@ -194,7 +202,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
         ? { selectedModifiers, modifierTotal }
         : {}),
     };
-    onAdd(line);
+    onAdd(line, upsellPicks);
   }
 
   /* ── render ──────────────────────────────────────────────────────────── */
@@ -303,7 +311,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
                     if (!opt) return null;
                     const optId = opt?.id ?? `o${oidx}`;
                     const isSelected = chosenIds.includes(optId);
-                    const adjPrice = Number(opt?.priceAdjust) || 0;
+                    const adjPrice = resolveModifierPriceAdjust(opt, item, spotZone, globalZoneCfg);
                     return (
                       <button
                         key={optId}
@@ -330,6 +338,40 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
               </div>
             );
           })}
+
+          {/* Goes well with — owner-curated upsell items. Each pick becomes its
+              own order line (never multiplies with this item's quantity). */}
+          {upsellItems.length > 0 && (
+            <div className="mb-5">
+              <div className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-2.5">
+                Goes well with
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {upsellItems.map((u) => {
+                  const isSelected = upsellPicks.some((x) => String(x._id) === String(u._id));
+                  return (
+                    <button
+                      key={u._id}
+                      type="button"
+                      onClick={() => toggleUpsell(u)}
+                      className={`rounded-xl border-2 px-4 py-2 text-[13px] font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 ${
+                        isSelected
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-700 shadow-sm'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300 hover:bg-emerald-50/50'
+                      }`}
+                      style={{ minHeight: 46 }}
+                      aria-pressed={isSelected}
+                    >
+                      {u.name}
+                      <span className={`ml-1.5 text-[12px] font-semibold tabular-nums ${isSelected ? 'text-emerald-500' : 'text-slate-400'}`}>
+                        +{rupee(u.price)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ── Footer: quantity stepper + total + Add ── */}

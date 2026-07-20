@@ -5,18 +5,25 @@ import Input from '../../../components/ui/Input.jsx';
 import axios from '../../../api/axiosInstance.js';
 import { createExpense, listExpenseCategories } from '../../../api/expenses.js';
 import VendorPicker from '../expenses/VendorPicker.jsx';
+import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 
 // 'credit' (udhaar) intentionally lives only on the Expenses page — the drawer
 // quick-add is for money that actually moved right now.
 const PAY_MODES = ['cash', 'upi', 'card', 'bank'];
 
-export default function QuickAdd({ rid, onAdded }) {
-  const [mode, setMode] = useState(null); // 'expense' | 'withdrawal' | 'stock'
+export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
+  const restaurant = useRestaurant();
+  const quickAddCfg = restaurant?.settings?.cashRegister?.quickAdd;
+  const showPetty = quickAddCfg?.pettyCash !== false;
+  const showSalary = quickAddCfg?.salary === true;
+  const [mode, setMode] = useState(null); // 'expense' | 'salary' | 'withdrawal' | 'stock'
   const [cats, setCats] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [amount, setAmount] = useState('');
   const [paymentMode, setPaymentMode] = useState('cash');
   const [categoryId, setCategoryId] = useState('');
+  const [isPetty, setIsPetty] = useState(false);
+  const [pettyAction, setPettyAction] = useState('spend'); // 'spend' | 'topup'
   const [whatFor, setWhatFor] = useState('');
   const [paidTo, setPaidTo] = useState('');
   const [supplierId, setSupplierId] = useState(null);
@@ -44,6 +51,8 @@ export default function QuickAdd({ rid, onAdded }) {
   // Food / raw-material (COGS) categories belong to "+ Stock purchase" (they hit inventory),
   // so the plain expense picker only shows non-COGS operating expenses (gas, rent, repairs…).
   const generalCats = expenseCats.filter((c) => c.pnlGroup !== 'cogs');
+  const pettyCat = expenseCats.find((c) => /petty/i.test(c.name));
+  const salaryCat = expenseCats.find((c) => /salar|wage/i.test(c.name));
   const withdrawalCats = cats.filter((c) => c.kind === 'withdrawal' && !c.archived);
   const defaultWithdrawalCat = withdrawalCats.find((c) => /owner.*withdraw|drawing/i.test(c.name)) || withdrawalCats[0];
 
@@ -61,7 +70,7 @@ export default function QuickAdd({ rid, onAdded }) {
   };
 
   const reset = () => {
-    setAmount(''); setPaymentMode('cash'); setCategoryId(''); setWhatFor(''); setPaidTo(''); setSupplierId(null); setNote('');
+    setAmount(''); setPaymentMode('cash'); setCategoryId(''); setIsPetty(false); setPettyAction('spend'); setWhatFor(''); setPaidTo(''); setSupplierId(null); setNote('');
     setIngCat(''); setIngredientId(''); setQty(''); setError('');
   };
   const close = () => { setMode(null); reset(); };
@@ -82,11 +91,19 @@ export default function QuickAdd({ rid, onAdded }) {
           paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
           inventoryItems: [{ ingredientId, quantity: q, amount: amt }],
         });
-      } else if (mode === 'expense') {
-        if (!categoryId) { setError('Pick a category'); return; }
+      } else if (mode === 'expense' && isPetty && pettyAction === 'topup') {
+        if (!pettyCat) { setError('No petty-cash category set up'); return; }
         setSaving(true);
         await createExpense(rid, {
-          type: 'expense', amount: amt, paymentMode, category: categoryId,
+          type: 'deposit', amount: amt, paymentMode: 'cash', category: pettyCat._id,
+          subCategory: 'Petty cash top-up', notes: whatFor.trim(),
+        });
+      } else if (mode === 'expense' || mode === 'salary') {
+        const catForSave = mode === 'salary' ? salaryCat?._id : (isPetty && pettyCat ? pettyCat._id : categoryId);
+        if (!catForSave) { setError(mode === 'salary' ? 'No salary category set up' : 'Pick a category'); return; }
+        setSaving(true);
+        await createExpense(rid, {
+          type: 'expense', amount: amt, paymentMode, category: catForSave,
           subCategory: whatFor.trim(), paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
         });
       } else { // withdrawal
@@ -103,12 +120,30 @@ export default function QuickAdd({ rid, onAdded }) {
     finally { setSaving(false); }
   };
 
-  const title = mode === 'stock' ? 'Stock purchase' : mode === 'expense' ? 'Add expense' : 'Personal use (money out)';
+  const title = mode === 'stock' ? 'Stock purchase' : mode === 'salary' ? 'Salary / Wages' : mode === 'expense' ? (isPetty ? 'Petty cash' : 'Add expense') : 'Personal use (money out)';
 
   return (
     <Card title="Quick add">
       <div className="grid grid-cols-1 gap-2">
         <Button onClick={() => setMode('expense')}>+ Expense</Button>
+        {showPetty && (
+          <button
+            type="button"
+            onClick={() => { setIsPetty(true); setMode('expense'); }}
+            className="min-h-[44px] w-full rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800 transition hover:bg-amber-100"
+          >
+            + Petty cash
+          </button>
+        )}
+        {showSalary && (
+          <button
+            type="button"
+            onClick={() => setMode('salary')}
+            className="min-h-[44px] w-full rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100"
+          >
+            + Salary / Wages
+          </button>
+        )}
         <Button variant="secondary" onClick={() => setMode('withdrawal')}>+ Personal use</Button>
         <Button variant="secondary" onClick={() => setMode('stock')}>+ Stock purchase</Button>
       </div>
@@ -123,6 +158,7 @@ export default function QuickAdd({ rid, onAdded }) {
               <Input type="number" min={0} inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value)} />
             </label>
 
+            {!(mode === 'expense' && isPetty && pettyAction === 'topup') && (
             <div className="mt-3">
               <p className="text-sm font-medium text-gray-700">Paid by</p>
               <div className="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="Payment mode">
@@ -141,23 +177,72 @@ export default function QuickAdd({ rid, onAdded }) {
                 <p className="mt-1.5 text-xs text-gray-400">Paid by {paymentMode === 'upi' ? 'UPI' : paymentMode} — won't change cash in drawer; shows under Digital out.</p>
               )}
             </div>
+            )}
 
             {mode === 'expense' && (
               <>
                 <label className="mt-3 block text-sm font-medium text-gray-700">What for?
                   <Input value={whatFor} onChange={(e) => setWhatFor(e.target.value)} placeholder="e.g. Gas cylinder, Maggi, cleaning" />
                 </label>
-                <label className="mt-3 block text-sm font-medium text-gray-700">Category
-                  <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
-                    <option value="">Select…</option>
-                    {generalCats.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
-                  </select>
-                </label>
+                {pettyCat && showPetty && (
+                  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isPetty}
+                        onChange={(e) => setIsPetty(e.target.checked)}
+                        className="h-4 w-4 rounded border-amber-300 text-amber-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                        aria-label="This is petty cash"
+                      />
+                      <span className="text-sm font-semibold text-amber-800">Petty cash</span>
+                      {pettyBalance != null && (
+                        <span className="ml-auto text-xs font-bold text-amber-800">Fund: ₹{Number(pettyBalance).toLocaleString('en-IN')}</span>
+                      )}
+                    </label>
+                    {isPetty && (
+                      <div className="mt-2 flex gap-2" role="radiogroup" aria-label="Petty cash action">
+                        {[['spend', 'Spend from fund'], ['topup', 'Add money to fund']].map(([k, label]) => (
+                          <button key={k} type="button" role="radio" aria-checked={pettyAction === k}
+                            onClick={() => setPettyAction(k)}
+                            className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${pettyAction === k ? 'bg-amber-600 text-white' : 'bg-white border border-amber-300 text-amber-800 hover:bg-amber-100'}`}>
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {isPetty && pettyAction === 'spend' && pettyBalance != null && Number(amount) > Number(pettyBalance) && (
+                      <p className="mt-1.5 text-xs font-semibold text-red-600">More than the petty fund (₹{Number(pettyBalance).toLocaleString('en-IN')}) — top it up first or record as a normal expense.</p>
+                    )}
+                    {isPetty && pettyAction === 'topup' && (
+                      <p className="mt-1.5 text-xs text-amber-700/90">Cash set aside into the petty box — adds to the drawer's deposits.</p>
+                    )}
+                  </div>
+                )}
+                {!isPetty && (
+                  <label className="mt-3 block text-sm font-medium text-gray-700">Category
+                    <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
+                      <option value="">Select…</option>
+                      {generalCats.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
+                    </select>
+                  </label>
+                )}
                 <div className="mt-3">
                   <VendorPicker restaurantId={rid} label="Paid to" value={paidTo} supplierId={supplierId}
                     onChange={({ name, supplierId: sid }) => { setPaidTo(name); setSupplierId(sid || null); }} />
                 </div>
                 <p className="mt-2 text-xs text-gray-400">Buying vegetables / ingredients? Use <b>+ Stock purchase</b> so it also updates inventory.</p>
+              </>
+            )}
+
+            {mode === 'salary' && (
+              <>
+                <label className="mt-3 block text-sm font-medium text-gray-700">What for?
+                  <Input value={whatFor} onChange={(e) => setWhatFor(e.target.value)} placeholder="e.g. July salary, advance, overtime" />
+                </label>
+                <label className="mt-3 block text-sm font-medium text-gray-700">Paid to (staff)
+                  <Input value={paidTo} onChange={(e) => setPaidTo(e.target.value)} placeholder="e.g. Ramesh" />
+                </label>
+                <p className="mt-2 text-xs text-gray-400">Recorded under the {salaryCat?.name || 'Salary / Wages'} expense category.</p>
               </>
             )}
 

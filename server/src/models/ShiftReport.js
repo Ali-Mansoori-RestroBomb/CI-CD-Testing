@@ -37,6 +37,9 @@ const ShiftReportSchema = new Schema(
     cancelledAmount: { type: Number, default: 0 },
     notes: { type: String },
     status: { type: String, enum: ['open', 'closed'], default: 'closed' },
+    // Closed by the day-end cron (drawer left open past the business-day boundary).
+    // Nobody counted the cash — actual mirrors expected, variance 0.
+    autoClosed: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

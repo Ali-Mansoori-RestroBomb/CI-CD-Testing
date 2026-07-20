@@ -139,3 +139,62 @@ describe('RunningOrderSheet', () => {
     );
   });
 });
+
+describe('RunningOrderSheet — merge into a running table', () => {
+  const freeTables = [{ tableId: 'tf', tableNumber: 9 }];
+  const occupiedTables = [{ tableId: 'to', tableNumber: 5, runningTotal: 640 }];
+
+  it('shows both target sections and confirms a MERGE with merge:true', async () => {
+    const onTransferred = vi.fn();
+    render(
+      <RunningOrderSheet
+        table={unsettledTable} restaurantId="r1"
+        onAddItems={() => {}} onBill={() => {}} onClose={() => {}}
+        freeTables={freeTables} occupiedTables={occupiedTables} onTransferred={onTransferred}
+      />
+    );
+    // Merge is its own button, separate from Transfer.
+    expect(screen.getByRole('button', { name: /transfer to another table/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /merge tables/i }));
+    expect(screen.getByText(/merge tables — one bill/i)).toBeInTheDocument();
+    expect(screen.queryByText(/move to free table/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('option', { name: /T5/i }));
+    expect(await screen.findByText(/one seating — one bill/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /confirm merge/i }));
+    await waitFor(() => expect(onTransferred).toHaveBeenCalled());
+    const call = axios.post.mock.calls.find((c) => c[0].includes('/transfer-session'));
+    expect(call[1]).toEqual({ targetTableId: 'to', merge: true });
+  });
+
+  it('a plain transfer to a free table sends no merge flag', async () => {
+    render(
+      <RunningOrderSheet
+        table={unsettledTable} restaurantId="r1"
+        onAddItems={() => {}} onBill={() => {}} onClose={() => {}}
+        freeTables={freeTables} occupiedTables={occupiedTables} onTransferred={() => {}}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /transfer to another table/i }));
+    expect(screen.queryByText(/merge tables — one bill/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: /T9/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm transfer/i }));
+    await waitFor(() => {
+      const call = axios.post.mock.calls.find((c) => c[0].includes('/transfer-session'));
+      expect(call[1]).toEqual({ targetTableId: 'tf' });
+    });
+  });
+
+  it('with only running tables: Merge button shows, Transfer does not', () => {
+    render(
+      <RunningOrderSheet
+        table={unsettledTable} restaurantId="r1"
+        onAddItems={() => {}} onBill={() => {}} onClose={() => {}}
+        freeTables={[]} occupiedTables={occupiedTables} onTransferred={() => {}}
+      />
+    );
+    expect(screen.queryByRole('button', { name: /transfer to another table/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /merge tables/i })).toBeInTheDocument();
+  });
+});

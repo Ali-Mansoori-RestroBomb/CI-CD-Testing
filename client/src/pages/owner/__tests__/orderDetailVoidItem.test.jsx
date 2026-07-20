@@ -200,6 +200,25 @@ describe('OrderDetailDrawer — per-item cancel/void', () => {
     });
   });
 
+  describe('UI updates immediately after a successful void', () => {
+    it('the voided line shows as Voided without reopening the drawer', async () => {
+      // Server confirms the void — the drawer must render the returned order,
+      // not clobber it back to the stale prop copy.
+      axios.post.mockResolvedValue({
+        data: { order: { ...UNPAID_ORDER, items: [{ ...ITEM_A, billAdjustment: { voided: true, voidReason: 'wrong_qty' } }, ITEM_B] } },
+      });
+      renderDrawer(UNPAID_ORDER);
+      expect(screen.getAllByText(/voided/i)).toHaveLength(1); // only ITEM_B so far
+
+      fireEvent.click(screen.getByRole('button', { name: /cancel item/i }));
+      fireEvent.change(screen.getByRole('combobox', { name: /reason/i }), { target: { value: 'wrong_qty' } });
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+      await waitFor(() => expect(screen.getAllByText(/voided/i)).toHaveLength(2));
+      expect(screen.queryByRole('button', { name: /cancel item/i })).not.toBeInTheDocument();
+    });
+  });
+
   describe('voided item rendering', () => {
     it('renders "Voided" tag for a voided item', () => {
       renderDrawer(UNPAID_ORDER);

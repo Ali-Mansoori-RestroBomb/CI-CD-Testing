@@ -1,6 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
+import { registerPWA } from './registerPWA.js';
 import './index.css';
 import App from './App.jsx';
 import { initSentry, SentryErrorBoundary } from './observability/sentry.js';
@@ -12,7 +12,7 @@ initSentry();
 
 const vapidSet = !!import.meta.env.VITE_VAPID_PUBLIC_KEY;
 if (import.meta.env.PROD || vapidSet) {
-  registerSW({ immediate: true });
+  registerPWA();
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(

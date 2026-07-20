@@ -3,9 +3,11 @@ import Order from '../models/Order.js';
 import mongoose from 'mongoose';
 import Expense from '../models/Expense.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
+import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { buildCloseReportFields, businessDayStartFor } from '../services/drawerClose.service.js';
 import { resolveWindow } from './todayReport.controller.js';
 
 function assertRestaurantMatch(req) {
@@ -33,111 +35,19 @@ export async function closeShift(req, res, next) {
       ? (openDrawer.openingFloat || 0)
       : Math.max(0, Number(req.body.openingFloat) || 0);
 
-    const orders = await Order.find({
-      restaurantId,
-      createdAt: { $gte: shiftStart, $lte: shiftEnd },
-      'internal.isInternal': { $ne: true },
-    }).lean();
-
-    let cashExpected = 0;
-    let cardTotal = 0;
-    let upiTotal = 0;
-    let onlineTotal = 0;
-    let totalRevenue = 0;
-    let cancelledOrders = 0;
-    let cancelledAmount = 0;
-
-    for (const order of orders) {
-      if (order.status === 'cancelled') {
-        cancelledOrders++;
-        cancelledAmount += order.total || 0;
-        continue;
-      }
-      const amount = order.total || 0;
-      totalRevenue += amount;
-      switch (order.paymentMethod) {
-        case 'cash':
-        case 'manual': // manual folds into cash — must match getCurrentShift's live drawer math
-          cashExpected += amount;
-          break;
-        case 'card':
-          cardTotal += amount;
-          break;
-        case 'upi':
-          upiTotal += amount;
-          break;
-        default:
-          onlineTotal += amount;
-          break;
-      }
-    }
-
-    const cashSales = cashExpected; // the loop above summed cash-payment orders
-
-    const denominations = Array.isArray(req.body.denominations)
-      ? req.body.denominations
-          .filter((d) => d && typeof d === 'object')
-          .map((d) => ({ note: Number(d.note) || 0, count: Math.max(0, Math.round(Number(d.count) || 0)) }))
-          .filter((d) => d.note > 0 && d.count > 0)
-      : [];
-
-    const cashAgg = await Expense.aggregate([
-      {
-        $match: {
-          restaurantId: new mongoose.Types.ObjectId(restaurantId),
-          paymentMode: 'cash',
-          'approval.status': 'approved',
-          'voided.isVoided': { $ne: true },
-          occurredAt: { $gte: shiftStart, $lte: shiftEnd },
-        },
-      },
-      { $group: { _id: '$type', total: { $sum: '$amount' } } },
-    ]);
-    let cashExpensesTotal = 0, cashWithdrawalsTotal = 0, cashDepositsTotal = 0;
-    for (const row of cashAgg) {
-      if (row._id === 'expense') cashExpensesTotal = row.total || 0;
-      else if (row._id === 'withdrawal') cashWithdrawalsTotal = row.total || 0;
-      else if (row._id === 'deposit') cashDepositsTotal = row.total || 0;
-    }
-    // Net out give-away discounts (incl. lucky free bills) on cash bills — cashSales counts
-    // orders at full total, so without this a free bill causes a false drawer shortage.
-    const discSessionsClose = await TableSession.find({
-      restaurantId, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
-      'payment.paidAt': { $gte: shiftStart, $lte: shiftEnd }, discountAmount: { $gt: 0 },
-    }).select('discountAmount').lean();
-    const cashDiscountsTotal = Math.round(discSessionsClose.reduce((s, x) => s + (x.discountAmount || 0), 0) * 100) / 100;
-    const expectedCash = openingFloatResolved + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal - cashDiscountsTotal;
-
+    const computed = await buildCloseReportFields(restaurantId, {
+      shiftStart, shiftEnd,
+      openingFloat: openingFloatResolved,
+      actualCash: actualCash != null ? Number(actualCash) : null,
+      notes,
+      denominations: req.body.denominations,
+    });
     const reportFields = {
-      restaurantId,
-      status: 'closed',
-      shiftDate: shiftStart,
-      openedAt: shiftStart,
-      closedAt: shiftEnd,
+      ...computed,
       closedBy: req.user.id,
       closedByName: req.user.name || req.user.email,
-      openingFloat: openingFloatResolved,
       openedBy: openDrawer?.openedBy || req.user.id,
       openedByName: openDrawer?.openedByName || req.user.name || req.user.email,
-      denominations,
-      paymentSummary: {
-        cash: {
-          expected: expectedCash,
-          actual: actualCash != null ? Number(actualCash) : expectedCash,
-          variance: actualCash != null ? Number(actualCash) - expectedCash : 0,
-          payIns: cashDepositsTotal,
-          expenses: cashExpensesTotal,
-          withdrawals: cashWithdrawalsTotal,
-        },
-        card: { total: cardTotal },
-        upi: { total: upiTotal },
-        online: { total: onlineTotal },
-      },
-      totalOrders: orders.filter((o) => o.status !== 'cancelled').length,
-      totalRevenue,
-      cancelledOrders,
-      cancelledAmount,
-      notes: notes || '',
     };
 
     let report;
@@ -244,11 +154,7 @@ export async function openShift(req, res, next) {
     // the business-day start (or the previous drawer's close, whichever is later),
     // not at the moment the cashier taps "Open".
     const rest = await Restaurant.findById(restaurantId).select('settings.businessDayStart').lean();
-    const offsetMin = businessDayOffsetMinutes(rest);
-    const dayStart = new Date(now);
-    dayStart.setHours(0, 0, 0, 0);
-    dayStart.setMinutes(dayStart.getMinutes() + offsetMin);
-    if (dayStart > now) dayStart.setDate(dayStart.getDate() - 1); // before day-start hour → the business day began yesterday
+    const dayStart = businessDayStartFor(now, businessDayOffsetMinutes(rest));
     const lastClose = await ShiftReport.findOne({ restaurantId, status: 'closed' })
       .sort({ closedAt: -1 }).select('closedAt').lean();
     let windowFrom = dayStart;
@@ -305,6 +211,7 @@ export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
     b.amount += o.total || 0;
     b.discount += o.discountAmount || 0;
     for (const it of o.items || []) {
+      if (it.billAdjustment?.voided) continue; // post-settle voided line — not sold
       const name = it.name || 'Item';
       const cur = b._items.get(name) || { name, qty: 0, revenue: 0 };
       const qty = Number(it.quantity) || 0;
@@ -428,13 +335,35 @@ export async function getCurrentShift(req, res, next) {
     const discounts = Math.round(discSessions.reduce((s, x) => s + (x.discountAmount || 0), 0) * 100) / 100;
 
     const openingFloat = shift.openingFloat || 0;
-    const expected = openingFloat + cashSales - discounts + depositTotal - expenseTotal - withdrawalTotal;
+    // Discounts are NOT subtracted: settle writes the NET total onto each order
+    // (distributeSessionTotals), so cashSales is already post-discount money.
+    // `discounts` stays in the payload purely as give-away information.
+    const expected = openingFloat + cashSales + depositTotal - expenseTotal - withdrawalTotal;
 
     // Credit POs received (unpaid) in window (fetched above) → non-cash notes.
     const creditPOs = creditPOsRaw.map((p) => ({
       poId: String(p._id), supplierName: p.supplierId?.name || 'Supplier',
       amount: p.totalAmount || 0, receivedAt: p.receivedAt,
     }));
+
+    // ---- Petty cash FUND (all-time, not window-bound — the float carries across days) ----
+    // Deposited into petty − spent from petty = balance available in the box.
+    const pettyCash = { deposited: 0, spent: 0, balance: 0 };
+    const pettyCatIds = (await ExpenseCategory.find({ $or: [{ restaurantId: rid }, { restaurantId: null }], name: /petty/i }).select('_id').lean()).map((c) => c._id);
+    if (pettyCatIds.length) {
+      const pettyAgg = await Expense.aggregate([
+        { $match: {
+          restaurantId: rid, category: { $in: pettyCatIds },
+          'approval.status': 'approved', 'voided.isVoided': { $ne: true },
+        } },
+        { $group: { _id: '$type', total: { $sum: '$amount' } } },
+      ]);
+      for (const row of pettyAgg) {
+        if (row._id === 'deposit') pettyCash.deposited = row.total || 0;
+        else if (row._id === 'expense') pettyCash.spent = row.total || 0;
+      }
+      pettyCash.balance = Math.round((pettyCash.deposited - pettyCash.spent) * 100) / 100;
+    }
 
     res.json({
       open: true,
@@ -454,6 +383,7 @@ export async function getCurrentShift(req, res, next) {
       },
       inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
       entries: allEntries, creditPOs,
+      pettyCash,
       orders: { count, revenue },
       // Per-payment-method breakdown: count / amount / discount / top items sold on each.
       byMethod: buildPaymentBreakdown(orders),
@@ -553,7 +483,8 @@ export async function getDailyReport(req, res, next) {
     const cashSales = dining.cash;
     // Only CASH movements affect the physical drawer — UPI/card/bank expenses are shown in
     // the report but never reduce cash-in-hand.
-    const cashInHand = Math.round((openingFloat + cashSales - discounts + cashDepositTotal - cashExpenseTotal - cashPersonalTotal) * 100) / 100;
+    // No `- discounts`: order totals are already net of the bill's discount.
+    const cashInHand = Math.round((openingFloat + cashSales + cashDepositTotal - cashExpenseTotal - cashPersonalTotal) * 100) / 100;
     const counted = shift.status === 'closed' ? (shift.paymentSummary?.cash?.actual ?? null) : null;
 
     // Internal / given-away (bogus punches) in the window — by reason and by staff.

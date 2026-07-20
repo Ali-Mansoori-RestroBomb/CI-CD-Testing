@@ -215,13 +215,7 @@ export default function OrderScreen({
    * Up to 2 computed suggestions from the last fetch, excluding items already in cart.
    * Recomputes automatically when rawPairings or cart changes (useMemo).
    */
-  const upsellSuggestions = useMemo(() => {
-    if (!upsellEnabled || rawPairings.length === 0) return [];
-    const cartIds = new Set(cart.map((c) => String(c.menuItemId)));
-    return rawPairings
-      .filter((s) => !cartIds.has(String(s.menuItemId)))
-      .slice(0, 2);
-  }, [rawPairings, cart, upsellEnabled]);
+// (upsellSuggestions memo moved below menuById — it needs the lookup map)
 
   // ── AC / non-AC zone pricing ─────────────────────────────
   // Dual-path: new-model items (have zonePricingMode) use resolveZonePrice;
@@ -238,6 +232,26 @@ export default function OrderScreen({
     return mp;
   }, [menu]);
   // Favorites/recents may arrive without priceVariants — resolve to the full menu item.
+  const upsellSuggestions = useMemo(() => {
+    if (!upsellEnabled) return [];
+    const cartIds = new Set(cart.map((c) => String(c.menuItemId)));
+    // Owner-curated links of in-cart items come FIRST (latest cart line first),
+    // then the co-occurrence pairings fill the remaining slots.
+    const curated = [];
+    for (let i = cart.length - 1; i >= 0; i--) {
+      const mi = menuById.get(String(cart[i].menuItemId));
+      for (const id of mi?.upsellItemIds || []) {
+        const sid = String(id);
+        if (cartIds.has(sid) || curated.some((c) => String(c.menuItemId) === sid)) continue;
+        if (menuById.get(sid)?.isAvailable === false) continue;
+        curated.push({ menuItemId: sid, curated: true });
+      }
+    }
+    const auto = rawPairings.filter((s) =>
+      !cartIds.has(String(s.menuItemId)) && !curated.some((c) => String(c.menuItemId) === String(s.menuItemId)));
+    return [...curated, ...auto].slice(0, 2);
+  }, [rawPairings, cart, upsellEnabled, menuById]);
+
   const fullItem = (item) => (item?.priceVariants ? item : (item?._id != null && menuById.get(item._id)) || item);
 
   /** Resolve zone price for one row (variant or item) using the new model. */
@@ -515,11 +529,27 @@ export default function OrderScreen({
     const m = fullItem(item);
     const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
     const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
-    return mg.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
+    const up = Array.isArray(m?.upsellItemIds) ? m.upsellItemIds : [];
+    return mg.length > 0 || up.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
   };
 
   /** Push a picker line (no merge — each Add from picker is its own line). */
   const addPickedLine = (line) => setCart((c) => [...c, line]);
+
+  /** Add owner-curated upsell picks as their OWN lines (tagged source:'upsell').
+      A repeat pick of the same item bumps the existing upsell line instead. */
+  const addUpsellPicks = (picks) => {
+    if (!picks?.length) return;
+    setCart((prev) => {
+      let next = [...prev];
+      for (const u of picks) {
+        const i = next.findIndex((l) => String(l.menuItemId) === String(u._id) && l.source === 'upsell');
+        if (i >= 0) next[i] = { ...next[i], quantity: next[i].quantity + 1 };
+        else next.push({ lineId: `up_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, menuItemId: u._id, name: u.name, price: u.price, quantity: 1, source: 'upsell' });
+      }
+      return next;
+    });
+  };
 
   /**
    * Route item tap: open picker when needed, otherwise direct-add (merge by menuItemId).
@@ -638,6 +668,7 @@ export default function OrderScreen({
           // Server contract: send variant price ONLY (not modifier-inclusive).
           // Server re-resolves selectedModifiers and adds modifier total itself.
           price: c.price,
+          ...(c.source ? { source: c.source } : {}),
           ...(c.instructions?.trim() ? { instructions: c.instructions.trim().slice(0, 140) } : {}),
           ...(c.variantKey ? { variantKey: c.variantKey, variantLabel: c.variantLabel } : {}),
           // Strip display-only fields (label, priceAdjust) — server resolves them
@@ -2054,7 +2085,11 @@ export default function OrderScreen({
           zoneVariant={isZoneMenuItem(pickerItem) ? zoneVariant : null}
           spotZone={spotZone}
           globalZoneCfg={globalZoneCfg}
-          onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}
+          upsellItems={(pickerItem.upsellItemIds || [])
+            .map((id) => menuById.get(String(id)))
+            .filter((u) => u && u.isAvailable !== false)
+            .map((u) => ({ _id: u._id, name: u.name, price: effectivePrice(u) }))}
+          onAdd={(line, upsellPicks) => { addPickedLine(line); addUpsellPicks(upsellPicks); setPickerItem(null); }}
           onClose={() => setPickerItem(null)}
         />
       )}

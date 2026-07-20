@@ -70,3 +70,9 @@ export async function createPnlAdjustment(restaurantId, body) {
 export async function deletePnlAdjustment(restaurantId, id) {
   await axios.delete(`/restaurants/${restaurantId}/reports/pnl/adjustments/${id}`);
 }
+
+// ── Master Register (monthly drawer audit ledger) ──
+export async function fetchMasterRegister(restaurantId, month) {
+  const { data } = await axios.get(`/restaurants/${restaurantId}/reports/master`, { params: { month } });
+  return data;
+}

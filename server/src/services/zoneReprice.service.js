@@ -1,5 +1,5 @@
 // server/src/services/zoneReprice.service.js
-import { resolveZonePrice } from '../utils/zonePrice.js';
+import { resolveZonePrice, resolveModifierPriceAdjust } from '../utils/zonePrice.js';
 import { isItemVoided } from './sessionBill.service.js';
 
 /**
@@ -22,8 +22,17 @@ export function repriceOrderLinesForZone(order, targetZone, menuMap, restaurant)
     const menuItem = menuMap.get(line.menuItemId?.toString());
     if (!menuItem) continue; // unresolvable — leave unchanged
 
-    const modifierTotal = (line.selectedModifiers || []).reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
     const oldPrice = Number(line.price) || 0;
+    const oldModifierTotal = (line.selectedModifiers || []).reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
+    // Re-resolve each stored modifier's price for the target zone (updates the
+    // stored priceAdjust so bills/KOTs stay consistent after the move).
+    const optById = new Map((menuItem.modifierGroups || []).flatMap((g) => (g.options || []).map((o) => [String(o.id), o])));
+    let modifierTotal = 0;
+    for (const m of line.selectedModifiers || []) {
+      const opt = optById.get(String(m.optionId));
+      if (opt) m.priceAdjust = resolveModifierPriceAdjust(opt, menuItem, targetZone, globalZoneCfg);
+      modifierTotal += Number(m.priceAdjust) || 0;
+    }
 
     const isLegacyZoneItem = menuItem.zonePricingMode == null
       && (menuItem.priceVariants || []).some((v) => v.key === 'ac' || v.key === 'non_ac');
@@ -50,10 +59,11 @@ export function repriceOrderLinesForZone(order, targetZone, menuMap, restaurant)
         globalZoneCfg,
       });
     }
-    // Flat item (newBase stays null) → unchanged.
-    if (newBase == null) continue;
+    // Flat item: base stays put, but zone-priced ADD-ONS may still move the
+    // line total (line.price folds modifiers in).
+    const base = newBase != null ? Number(newBase) : oldPrice - oldModifierTotal;
 
-    const newPrice = Number(newBase) + modifierTotal;
+    const newPrice = base + modifierTotal;
     if (newPrice !== oldPrice) {
       line.price = newPrice;
       changedLines.push({ name: line.name || 'Item', from: oldPrice, to: newPrice });

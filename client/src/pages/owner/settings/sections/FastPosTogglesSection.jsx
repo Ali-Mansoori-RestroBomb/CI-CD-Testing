@@ -14,6 +14,7 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
   const fp = restaurant?.settings?.fastPos || {};
   const [captureCustomer, setCaptureCustomer] = useState(fp.captureCustomer ?? true);
   const [showImages, setShowImages] = useState(fp.showImages ?? false);
+  const [showOffers, setShowOffers] = useState(fp.showOffersOnSettle ?? true);
   const [tableLimit, setTableLimit] = useState(fp.tableTimeLimitMinutes ?? 30);
   const [prepBuffer, setPrepBuffer] = useState(fp.prepBufferMinutes ?? 5);
   const [saving, setSaving] = useState(false);
@@ -22,6 +23,7 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
     const f = restaurant?.settings?.fastPos || {};
     setCaptureCustomer(f.captureCustomer ?? true);
     setShowImages(f.showImages ?? false);
+    setShowOffers(f.showOffersOnSettle ?? true);
     setTableLimit(f.tableTimeLimitMinutes ?? 30);
     setPrepBuffer(f.prepBufferMinutes ?? 5);
   }, [restaurant?.settings?.fastPos]);
@@ -29,7 +31,7 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
   // Persist the full fastPos object (never a partial write).
   const persist = async (over) => {
     const next = {
-      captureCustomer, showImages,
+      captureCustomer, showImages, showOffersOnSettle: showOffers,
       tableTimeLimitMinutes: tableLimit, prepBufferMinutes: prepBuffer,
       ...over,
     };
@@ -40,6 +42,7 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
 
   const toggle = (field, next) => {
     if (field === 'captureCustomer') setCaptureCustomer(next);
+    else if (field === 'showOffersOnSettle') setShowOffers(next);
     else setShowImages(next);
     persist({ [field]: next });
   };
@@ -85,6 +88,24 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
           <span className="block text-sm font-medium text-slate-800">Show item images on tiles</span>
           <span className="mt-0.5 block text-xs text-slate-500">
             Adds a thumbnail to each menu tile. Best for visual menus.
+          </span>
+        </span>
+      </label>
+
+      {/* Offers + promo code on the settle sheet */}
+      <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 transition hover:bg-slate-100 focus-within:ring-2 focus-within:ring-orange-500/30">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+          checked={showOffers}
+          disabled={saving}
+          onChange={(e) => toggle('showOffersOnSettle', e.target.checked)}
+          aria-label="Show offers on the settle sheet"
+        />
+        <span>
+          <span className="block text-sm font-medium text-slate-800">Show offers on the settle sheet</span>
+          <span className="mt-0.5 block text-xs text-slate-500">
+            The Offers + promo-code block cashiers see while settling a bill. Turn off if offers shouldn't be picked at settle time.
           </span>
         </span>
       </label>

@@ -54,7 +54,7 @@ export default function CloseDrawerSheet({ rid, current, onClose, onClosed }) {
           <div className="flex justify-between"><span>Expected</span><span className="tabular-nums">{money(expected)}</span></div>
           <div className="flex justify-between font-bold"><span>Counted</span><span data-testid="counted-total" className="tabular-nums">{money(counted)}</span></div>
           <div className="flex justify-between font-bold">
-            <span>Variance</span>
+            <span>Short cash</span>
             <span data-testid="variance" className={`tabular-nums ${TONE[vs.tone]}`}>{vs.label}</span>
           </div>
         </div>

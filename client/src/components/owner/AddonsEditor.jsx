@@ -99,6 +99,28 @@ function OptionRow({ option, groupIndex, optionIndex, onUpdate, onRemove, labelI
         onFocus={(e) => { e.target.style.borderColor = '#2563eb'; e.target.style.boxShadow = '0 0 0 3px rgba(37,99,235,0.12)'; }}
         onBlur={(e) => { e.target.style.borderColor = '#e2e8f0'; e.target.style.boxShadow = 'none'; }}
       />
+      <span style={{ fontSize: '12px', color: '#64748b', whiteSpace: 'nowrap' }} title="Price when the spot is in the AC zone — blank follows the item's zone rule">AC ₹</span>
+      <input
+        aria-label="option AC price"
+        type="number"
+        value={option.zonePriceAc ?? ''}
+        placeholder="auto"
+        min="0"
+        onChange={(e) => onUpdate(groupIndex, optionIndex, 'zonePriceAc', e.target.value)}
+        style={{
+          width: '64px',
+          padding: '7px 9px',
+          border: '1px solid #e2e8f0',
+          borderRadius: '7px',
+          fontSize: '13px',
+          color: '#0f172a',
+          backgroundColor: '#fff',
+          minHeight: '36px',
+          outline: 'none',
+        }}
+        onFocus={(e) => { e.target.style.borderColor = '#2563eb'; e.target.style.boxShadow = '0 0 0 3px rgba(37,99,235,0.12)'; }}
+        onBlur={(e) => { e.target.style.borderColor = '#e2e8f0'; e.target.style.boxShadow = 'none'; }}
+      />
       {preparations && preparations.length > 0 && (
         <select
           aria-label="links to prep"

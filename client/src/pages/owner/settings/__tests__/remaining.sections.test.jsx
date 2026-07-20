@@ -97,7 +97,7 @@ describe('FastPosTogglesSection', () => {
     refetch = vi.fn();
   });
 
-  it('renders both toggle checkboxes', () => {
+  it('renders the toggle checkboxes (capture customer, images, offers-on-settle)', () => {
     render(
       <FastPosTogglesSection
         restaurant={baseRestaurant}
@@ -107,7 +107,23 @@ describe('FastPosTogglesSection', () => {
       />,
     );
     const checkboxes = screen.getAllByRole('checkbox');
-    expect(checkboxes).toHaveLength(2);
+    expect(checkboxes).toHaveLength(3);
+    expect(screen.getByLabelText(/show offers on the settle sheet/i)).toBeChecked(); // default on
+  });
+
+  it('toggling offers-on-settle saves the full fastPos object with showOffersOnSettle=false', () => {
+    render(
+      <FastPosTogglesSection
+        restaurant={baseRestaurant}
+        save={save}
+        notify={notify}
+        refetch={refetch}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText(/show offers on the settle sheet/i));
+    expect(save).toHaveBeenCalledWith({
+      settings: { fastPos: expect.objectContaining({ showOffersOnSettle: false, captureCustomer: expect.any(Boolean) }) },
+    });
   });
 
   it('captureCustomer checkbox is checked based on restaurant prop', () => {

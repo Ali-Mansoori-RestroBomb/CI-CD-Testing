@@ -8,6 +8,7 @@ import Button from '../../components/ui/Button.jsx';
 import { hasPlanFeature, getSegmentPlanName, FEATURE_DESCRIPTIONS } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import TokenDisplay from '../../components/TokenDisplay.jsx';
+import LuckyBillCounter from '../../components/LuckyBillCounter.jsx';
 import DailyPulseCard from '../../components/owner/DailyPulseCard.jsx';
 import ChurnPanel from '../../components/owner/ChurnPanel.jsx';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
@@ -149,6 +150,8 @@ export default function Dashboard() {
             Plan: {getSegmentPlanName(restaurant)}
           </p>
         )}
+        {/* Lucky-bill cycle position — renders nothing when the feature is off */}
+        <LuckyBillCounter className="mt-3" />
       </div>
 
       {restaurantId && <AdvisorCard restaurantId={restaurantId} />}

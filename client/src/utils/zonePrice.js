@@ -13,3 +13,14 @@ export function resolveZonePrice(row, { zone, mode = 'inherit', globalZoneCfg } 
   }
   return applyMarkup(base, globalZoneCfg?.[zone]); // inherit
 }
+
+/** Zone-aware add-on price. Follows the ITEM's zone mode: legacy items (null
+ *  mode) honour explicit option zonePrices only; modern items inherit the
+ *  global markup / use explicit entries / stay flat, same as the item price. */
+export function resolveModifierPriceAdjust(opt, menuItem, zone, globalZoneCfg) {
+  const mode = menuItem?.zonePricingMode == null ? 'explicit' : menuItem.zonePricingMode;
+  return resolveZonePrice(
+    { price: Number(opt?.priceAdjust) || 0, zonePrices: opt?.zonePrices },
+    { zone, mode, globalZoneCfg }
+  );
+}

@@ -72,7 +72,10 @@ setPrinterIo(io);
 connectDB().then(() => {
   // Dev opt-out: a local server sharing prod Mongo must NOT run crons (they would
   // double-fire against prod — duplicate WhatsApp/AI/push jobs). Set DISABLE_CRONS=true.
-  const runCrons = (!cluster.isWorker || cluster.worker.id === 1) && process.env.DISABLE_CRONS !== 'true';
+  // Accept both DISABLE_CRONS=true and =1 — the npm dev script sets 1, and the old
+  // 'true'-only check silently ran every cron in dev for months.
+  const cronsDisabled = ['true', '1'].includes(String(process.env.DISABLE_CRONS || '').toLowerCase());
+  const runCrons = (!cluster.isWorker || cluster.worker.id === 1) && !cronsDisabled;
   if (runCrons) {
     startComplaintEscalationCron();
     startWhatsAppReviewNudgeCron();

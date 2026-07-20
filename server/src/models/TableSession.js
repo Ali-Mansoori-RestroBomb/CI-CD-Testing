@@ -38,6 +38,10 @@ const TableSessionSchema = new Schema(
     tokenNumber: { type: Number, default: null },  // the bill's daily "Order #" — shared by all rounds
     roundCount: { type: Number, default: 0 },      // rounds punched on this session so far
     startedAt: { type: Date, default: Date.now },
+    // Tables physically joined to this seating (big group across spots) — ONE
+    // session, ONE bill. Every by-table session lookup matches tableId OR this
+    // array; settle frees all of them together.
+    mergedTableIds: { type: [Schema.Types.ObjectId], default: undefined },
     /** Last customer-side activity (scan, ping, order); drives idle session auto-close */
     lastActivityAt: { type: Date },
     endedAt: { type: Date },
