@@ -49,6 +49,7 @@ import CurrentPlanSection from './sections/CurrentPlanSection.jsx';
 import WhatsappSection from './sections/WhatsappSection.jsx';
 import OfflineSection from './sections/OfflineSection.jsx';
 import KioskSettingsSection from './sections/KioskSettingsSection.jsx';
+import WebAddressSection from './sections/WebAddressSection.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons — 20×20 viewBox, 1.5 stroke-width, currentColor, no fill.
@@ -259,6 +260,13 @@ export const SETTINGS_CATEGORIES = [
         label: 'Business type',
         render: ({ restaurant }) => (
           <BusinessTypeSection restaurant={restaurant} />
+        ),
+      },
+      {
+        id: 'web-address',
+        label: 'Your link (web address)',
+        render: ({ restaurant, refetch, notify }) => (
+          <WebAddressSection restaurant={restaurant} refetch={refetch} notify={notify} />
         ),
       },
       {

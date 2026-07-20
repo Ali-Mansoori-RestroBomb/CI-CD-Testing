@@ -30,6 +30,7 @@ import CateringLead from '../models/CateringLead.js';
 import MarketingContentPlan from '../models/MarketingContentPlan.js';
 import { hashPassword } from '../services/auth.service.js';
 import { generateShortCode } from '../utils/shortCode.js';
+import { ensureUniqueSlug } from '../utils/slug.js';
 
 // ---- config ----
 const OWNER_EMAIL = 'demo@restrobomb.com';
@@ -126,8 +127,13 @@ if (restaurant) {
   });
   console.log('Creating new demo restaurant…');
 }
+// Give it a real slug so QR/menu links resolve to <slug>.<PWA_DOMAIN> like a live store.
+if (!restaurant.slug) {
+  restaurant.slug = await ensureUniqueSlug('the-corner-cafe', restaurant._id);
+}
 await restaurant.save();
 const rid = restaurant._id;
+console.log('  slug:', restaurant.slug);
 
 // ---------------------------------------------------------------------------
 // 2. Menu (imageUrl, chef/today specials)

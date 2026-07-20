@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore.js';
-import { useRestaurant } from '../../../context/RestaurantContext.jsx';
+import { useRestaurant, useRefetchRestaurant } from '../../../context/RestaurantContext.jsx';
+import WebAddressSection from '../settings/sections/WebAddressSection.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
 import MarketingPage from './MarketingPage.jsx';
 import Button from '../../../components/ui/Button.jsx';
@@ -334,6 +335,7 @@ function normRewardSlot(s = {}) {
 export default function MarketingSettingsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
+  const refetchRestaurant = useRefetchRestaurant();
   const restaurantId = user?.restaurantId;
 
   const [form, setForm] = useState(null);
@@ -389,6 +391,24 @@ export default function MarketingSettingsPage() {
       ) : null}
 
       <div className="divide-y divide-gray-100 overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-card">
+        {/* Your web address (slug) */}
+        <SettingsSection
+          icon={
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+              <path d="M8.5 11.5a3 3 0 0 0 4.24 0l2.5-2.5a3 3 0 0 0-4.24-4.24l-1 1" />
+              <path d="M11.5 8.5a3 3 0 0 0-4.24 0l-2.5 2.5a3 3 0 0 0 4.24 4.24l1-1" />
+            </svg>
+          }
+          title="Your web address"
+          description="The link behind your QR menu and review pages."
+        >
+          <WebAddressSection
+            restaurant={restaurant}
+            refetch={refetchRestaurant}
+            notify={(type, text) => setMessage({ type, text })}
+          />
+        </SettingsSection>
+
         {/* Menu appearance */}
         <SettingsSection
           icon={<IconPalette className="h-4 w-4" />}

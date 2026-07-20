@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
-import { slugify, ensureUniqueSlug } from '../utils/slug.js';
+import { validateSlug } from '../utils/slug.js';
 import { generateDeliveryQRPng } from '../services/qr.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } from '../services/push.service.js';
@@ -128,9 +128,14 @@ export async function patchMe(req, res, next) {
     }
     if (req.body.slug !== undefined) {
       const raw = req.body.slug != null ? String(req.body.slug).trim() : '';
-      const baseSlug = raw ? slugify(raw) : null;
-      if (baseSlug) {
-        updates.slug = await ensureUniqueSlug(baseSlug, restaurantId);
+      // Empty string is ignored (never unset an existing slug); a real value must validate.
+      if (raw) {
+        const v = validateSlug(raw);
+        if (!v.ok) return res.status(400).json({ error: v.error });
+        const taken = await Restaurant.findOne({ slug: v.slug, _id: { $ne: restaurantId } })
+          .select('_id').lean();
+        if (taken) return res.status(409).json({ error: 'That link is already taken — please choose another.' });
+        updates.slug = v.slug;
       }
     }
     const validSegments = ['cafe', 'qsr', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
