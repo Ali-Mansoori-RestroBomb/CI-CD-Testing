@@ -1065,6 +1065,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           upiId={upiId}
           primaryLabel="Pay & print bill"
           loyalty={settleSheetLoyalty || undefined}
+          customerName={settleSheetOrder.customerName || undefined}
           customerPhone={settleSheetOrder.customerPhone || undefined}
           ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
           offers={restaurant?.offers || []}

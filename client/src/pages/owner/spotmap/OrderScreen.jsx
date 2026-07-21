@@ -2071,6 +2071,8 @@ export default function OrderScreen({
           upiId={upiId}
           offers={offers}
           offerId={selectedOfferId}
+          customerName={customerName || undefined}
+          customerPhone={customerPhone || undefined}
           primaryLabel="Pay & punch"
           onConfirm={payAndPunch}
           onClose={() => setShowSettleSheet(false)}

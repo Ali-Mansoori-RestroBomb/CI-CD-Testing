@@ -229,7 +229,11 @@ export default function SettleSheet({
   // loyalty
   // { enabled, balance, redeemValuePerPoint, minRedeemPoints }
   loyalty,
-  // explicit phone for cart/order mode (session mode reads from bill)
+  // explicit customer for cart/order mode (session mode reads from bill).
+  // The order/cart punch saves the customer onto the ORDER; the settle sheet must
+  // surface it so the cashier sees who the bill is for. Without customerName here,
+  // a name captured at punch (Fast POS) never appears on the settle sheet.
+  customerName: customerNameProp = '',
   customerPhone: customerPhoneProp,
   // offers
   offers = [],
@@ -569,7 +573,10 @@ export default function SettleSheet({
       // Order mode (takeaway) has no session — send the captured customer with the settle
       // so the server saves it onto the order (and uses it for the receipt + e-bill).
       if (!isSession) {
-        if (orderCust?.name) body = { ...body, customerName: orderCust.name };
+        // Preserve the customer name on settle — prefer a freshly-typed one, else the
+        // name already captured at punch (passed in), so the receipt/e-bill keep it.
+        const settleName = orderCust?.name || customerNameProp;
+        if (settleName) body = { ...body, customerName: settleName };
         if (ebillPhone) body = { ...body, customerPhone: ebillPhone };
       }
 
@@ -711,7 +718,7 @@ export default function SettleSheet({
               Settle — Spot {table.tableNumber}
             </div>
             {(() => {
-              const cName = isSession ? billCustName : orderCust?.name;
+              const cName = isSession ? billCustName : (orderCust?.name || customerNameProp);
               const cPhone = isSession ? billCustPhone : (orderCust?.phone || customerPhoneProp);
               return (cName || cPhone) ? (
                 <div className="text-xs text-gray-500 mt-0.5">
@@ -1000,7 +1007,7 @@ export default function SettleSheet({
           {/* ── Customer details — collapsible add when none captured (session or takeaway) ─── */}
           {(((isSession
               ? (!billCustName && !billCustPhone)
-              : (!orderCust && !customerPhoneProp)) || ebillWantPhone)) && (
+              : (!orderCust && !customerPhoneProp && !customerNameProp)) || ebillWantPhone)) && (
             <div className="px-4 pt-1 pb-1">
               {!showCustForm ? (
                 <button

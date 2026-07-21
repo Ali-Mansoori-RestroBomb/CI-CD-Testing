@@ -434,6 +434,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
       charges={presetCharges}
       upiId={upiId}
       primaryLabel="Pay & print bill"
+      customerName={settlingOrder.customerName || undefined}
       customerPhone={settlingOrder.customerPhone || undefined}
       ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
       offers={offers}

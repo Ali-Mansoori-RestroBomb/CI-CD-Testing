@@ -429,6 +429,44 @@ describe('SettleSheet mode="cart"', () => {
     );
   });
 
+  it('order mode: shows the customerName passed from the punched order (name captured at Fast POS)', () => {
+    render(
+      <SettleSheet
+        {...cartProps}
+        mode="order"
+        customerName="Meera"
+        customerPhone="9812345678"
+      />
+    );
+    // Header must surface the name + phone captured at punch time.
+    expect(screen.getByText(/Meera/)).toBeInTheDocument();
+    expect(screen.getByText(/9812345678/)).toBeInTheDocument();
+    // And the "Add customer details" prompt must NOT appear — we already have them.
+    expect(screen.queryByRole('button', { name: /add customer details/i })).not.toBeInTheDocument();
+  });
+
+  it('order mode: settle body carries the passed customerName even without re-typing', async () => {
+    const onConfirm = vi.fn();
+    render(
+      <SettleSheet
+        {...cartProps}
+        mode="order"
+        customerName="Meera"
+        customerPhone="9812345678"
+        onConfirm={onConfirm}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+    await waitFor(() =>
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ paymentMethod: 'cash', customerName: 'Meera' }),
+        null,
+        null
+      )
+    );
+  });
+
   it('does NOT call axios /bill or /bill-done in cart mode', async () => {
     const onConfirm = vi.fn();
     render(<SettleSheet {...cartProps} onConfirm={onConfirm} />);
