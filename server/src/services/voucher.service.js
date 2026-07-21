@@ -34,8 +34,11 @@ export async function issueVoucher({
         // Which unique index collided? Follow-claim dup → 409; code dup → retry.
         const keys = Object.keys(err.keyPattern || {});
         if (keys.includes('source')) {
+          // Return the voucher they already have so the customer can still see + redeem its code.
+          const existing = await Voucher.findOne({ restaurantId, phone, source }).lean();
           const dup = new Error('Already claimed');
           dup.status = 409;
+          dup.voucher = existing || null;
           throw dup;
         }
         continue;

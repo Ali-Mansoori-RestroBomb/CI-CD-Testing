@@ -3,6 +3,7 @@ import { requireOwnerOrManager, requireBilling } from '../middleware/auth.middle
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as marketingController from '../controllers/marketing.controller.js';
+import * as googleBusinessController from '../controllers/googleBusiness.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId'));
@@ -14,6 +15,7 @@ const redeemGate = [requireBilling, requireActivePlan, requirePlanFeature('marke
 router.get('/:restaurantId/marketing/stats', ...gate, marketingController.getStats);
 router.get('/:restaurantId/marketing/qr-pdf', ...gate, marketingController.getQrPdf);
 router.get('/:restaurantId/marketing/google-health', ...gate, marketingController.googleHealth);
+router.get('/:restaurantId/marketing/attribution', ...gate, marketingController.attribution);
 router.get('/:restaurantId/marketing/reviews', ...gate, marketingController.listReviews);
 router.post('/:restaurantId/marketing/reviews/reply-draft', ...gate, marketingController.replyDraft);
 router.get('/:restaurantId/marketing/vouchers/:code', ...redeemGate, marketingController.lookupVoucher);
@@ -21,6 +23,12 @@ router.post('/:restaurantId/marketing/vouchers/:code/redeem', ...redeemGate, mar
 router.patch('/:restaurantId/marketing/settings', ...gate, marketingController.patchSettings);
 router.put('/:restaurantId/marketing/special', ...gate, marketingController.putSpecial);
 router.post('/:restaurantId/marketing/google/refresh', ...gate, marketingController.googleRefresh);
+// Google Business Profile OAuth connection (owner-scoped; ownership re-asserted in the controller)
+router.get('/:restaurantId/marketing/google/connect', ...gate, googleBusinessController.connect);
+router.get('/:restaurantId/marketing/google/status', ...gate, googleBusinessController.status);
+router.get('/:restaurantId/marketing/google/locations', ...gate, googleBusinessController.locations);
+router.post('/:restaurantId/marketing/google/link-location', ...gate, googleBusinessController.linkLocation);
+router.post('/:restaurantId/marketing/google/disconnect', ...gate, googleBusinessController.disconnect);
 router.post('/:restaurantId/marketing/upgrade-request', ...gate, marketingController.upgradeRequest);
 router.get('/:restaurantId/marketing/broadcasts', ...gate, marketingController.listBroadcasts);
 router.post('/:restaurantId/marketing/broadcasts/draft', ...gate, marketingController.draftBroadcast);

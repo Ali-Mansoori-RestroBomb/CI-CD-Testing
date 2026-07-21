@@ -49,6 +49,7 @@ router.delete('/groups/:id/branches/:rid', ...requirePermission('restaurants'), 
 router.post('/groups/:id/reset-password', ...requirePermission('restaurants'), groupAdmin.resetGroupPassword);
 router.post('/restaurants', ...requirePermission('restaurants'), superadminController.createRestaurant);
 router.post('/marketing-kits', ...requirePermission('restaurants'), marketingKitAdmin.createMarketingKit);
+router.get('/marketing-kits/hot-leads', ...requirePermission('restaurants'), marketingKitAdmin.getHotLeads);
 router.get('/marketing-kits/:restaurantId/readiness', validateObjectId('restaurantId'), ...requirePermission('restaurants'), marketingKitAdmin.getMarketingKitReadiness);
 router.get('/marketing-kits/:restaurantId/qr-pdfs', validateObjectId('restaurantId'), ...requirePermission('restaurants'), marketingKitAdmin.getMarketingKitQrPdf);
 router.patch('/restaurants/:id/test-store', ...requirePermission('admin_management'), superadminController.toggleTestStore);

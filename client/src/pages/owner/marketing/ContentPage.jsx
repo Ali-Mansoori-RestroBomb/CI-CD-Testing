@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
+import MarketingPage from './MarketingPage.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
@@ -43,6 +44,8 @@ export default function ContentPage() {
   useEffect(() => { fetchPlan(); }, [fetchPlan]);
 
   async function handleGenerate() {
+    // eslint-disable-next-line no-alert
+    if (data?.plan && !window.confirm('This replaces this month\'s calendar with 12 fresh posts. Continue?')) return;
     setGenerating(true);
     setError('');
     try {
@@ -72,8 +75,12 @@ export default function ContentPage() {
     posts: (data?.plan?.posts || []).map((p, i) => ({ ...p, index: i })).filter((p) => p.week === w),
   }));
 
+  const allPosts = data?.plan?.posts || [];
+  const postedCount = allPosts.filter((p) => p.posted).length;
+  const currentWeek = Math.min(4, Math.ceil(new Date().getDate() / 7));
+
   return (
-    <div className="mx-auto max-w-4xl">
+    <MarketingPage>
       <PageHeader
         title="Content calendar"
         description={`Instagram posts built from your own menu${monthName ? ` — ${monthName}` : ''}. Point the camera where we tell you.`}
@@ -85,6 +92,18 @@ export default function ContentPage() {
       />
       {error ? <Alert variant="error" className="mb-4">{error}</Alert> : null}
 
+      {data?.plan ? (
+        <div className="mb-6 rounded-2xl border border-gray-100 bg-white p-4 shadow-card">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-sm font-semibold text-gray-900">{postedCount} of {allPosts.length} posted this month</p>
+            <p className="text-xs text-gray-400">{allPosts.length - postedCount} to go</p>
+          </div>
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-gray-100">
+            <div className="h-full rounded-full bg-green-500 transition-all duration-500" style={{ width: `${allPosts.length ? (postedCount / allPosts.length) * 100 : 0}%` }} />
+          </div>
+        </div>
+      ) : null}
+
       {!data?.plan ? (
         <Card>
           <p className="text-sm text-gray-500">
@@ -94,7 +113,12 @@ export default function ContentPage() {
       ) : (
         byWeek.map(({ week, posts }) => (
           <section key={week} className="mb-6">
-            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">Week {week}</h2>
+            <div className="mb-2 flex items-center gap-2">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Week {week}</h2>
+              {week === currentWeek ? (
+                <span className="rounded-full bg-primary-100 px-2 py-0.5 text-[10px] font-bold uppercase text-primary-700">This week</span>
+              ) : null}
+            </div>
             <div className="grid gap-3 sm:grid-cols-3">
               {posts.map((p) => (
                 <div key={p.index} className={`rounded-xl border-2 p-4 transition ${p.posted ? 'border-green-200 bg-green-50/50' : 'border-gray-200 bg-white'}`}>
@@ -121,6 +145,6 @@ export default function ContentPage() {
           </section>
         ))
       )}
-    </div>
+    </MarketingPage>
   );
 }

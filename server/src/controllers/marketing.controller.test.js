@@ -124,6 +124,25 @@ describe('marketing.controller (owner)', () => {
     assert.equal(r.plan.tier, 'marketing'); // not clobbered
   });
 
+  test('patchSettings persists structured rewardBuild (with mode sanitising)', async () => {
+    const res = mockRes();
+    await ctrl.patchSettings(
+      mockReq({ rid, body: { rewardBuild: {
+        main: { mode: 'free_item', itemId: 'abc123', itemName: 'Paneer Momos', amt: '', minBill: '' },
+        lucky: { mode: 'percent', amt: '20', minBill: '500' },
+        jackpot: { mode: 'NONSENSE' },
+      } } }),
+      res, boom
+    );
+    assert.equal(res.statusCode, 200);
+    const r = await Restaurant.findById(rid).lean();
+    assert.equal(r.settings.marketing.rewardBuild.main.mode, 'free_item');
+    assert.equal(r.settings.marketing.rewardBuild.main.itemName, 'Paneer Momos');
+    assert.equal(r.settings.marketing.rewardBuild.lucky.mode, 'percent');
+    assert.equal(r.settings.marketing.rewardBuild.lucky.amt, '20');
+    assert.equal(r.settings.marketing.rewardBuild.jackpot.mode, 'custom'); // invalid mode → custom
+  });
+
   test('putSpecial sets and clears', async () => {
     const res = mockRes();
     await ctrl.putSpecial(mockReq({ rid, body: { text: 'Momos + chai combo 149' } }), res, boom);
@@ -261,6 +280,21 @@ describe('marketing.controller (owner)', () => {
     const upd = mockRes();
     await ctrl.updateCateringLead(mockReq({ rid, params: { leadId: String(lead._id) }, body: { status: 'contacted' } }), upd, boom);
     assert.equal(upd.body.lead.status, 'contacted');
+  });
+
+  test('attribution: returnVisits × avgSpend = estimatedValue', async () => {
+    const Voucher = (await import('../models/Voucher.js')).default;
+    await Voucher.create({ restaurantId: rid, phone: '9333300001', source: 'winback', code: 'ATTR01', status: 'used', redeemedAt: new Date(), expiresAt: new Date(Date.now() + 86400000) });
+    await Voucher.create({ restaurantId: rid, phone: '9333300002', source: 'winback', code: 'ATTR02', status: 'used', redeemedAt: new Date(), expiresAt: new Date(Date.now() + 86400000) });
+    await ctrl.patchSettings(mockReq({ rid, body: { avgSpendPerVisit: 300 } }), mockRes(), boom);
+
+    const res = mockRes();
+    await ctrl.attribution(mockReq({ rid }), res, boom);
+    assert.equal(res.statusCode, 200);
+    const a = res.body.attribution;
+    assert.ok(a.returnVisits >= 2);
+    assert.equal(a.avgSpendPerVisit, 300);
+    assert.equal(a.estimatedValue, a.returnVisits * 300);
   });
 
   test('upgradeRequest creates a Lead', async () => {

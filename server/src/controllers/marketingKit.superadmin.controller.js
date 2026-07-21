@@ -85,6 +85,60 @@ export async function createMarketingKit(req, res, next) {
   }
 }
 
+/**
+ * Hot upsell candidates — marketing-tier restaurants scored by engagement,
+ * so BDAs pitch the ripe ones (active, growing, redeeming) for the full plan.
+ * Score blends 30-day activity + captured audience + proven redemptions.
+ */
+export async function getHotLeads(req, res, next) {
+  try {
+    const MarketingScan = (await import('../models/MarketingScan.js')).default;
+    const Customer = (await import('../models/Customer.js')).default;
+    const Voucher = (await import('../models/Voucher.js')).default;
+    const MarketingReview = (await import('../models/MarketingReview.js')).default;
+    const WhatsappOptIn = (await import('../models/WhatsappOptIn.js')).default;
+
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const kits = await Restaurant.find({ 'plan.tier': 'marketing' })
+      .select('name owner.name owner.phone owner.email plan.currentPeriodEndsAt createdAt')
+      .lean();
+
+    const rows = await Promise.all(
+      kits.map(async (r) => {
+        const rid = r._id;
+        const [scans30d, customers, optIns, redeemed, reviews] = await Promise.all([
+          MarketingScan.countDocuments({ restaurantId: rid, createdAt: { $gte: since } }),
+          Customer.countDocuments({ restaurantId: rid }),
+          WhatsappOptIn.countDocuments({ restaurantId: rid, status: 'in' }),
+          Voucher.countDocuments({ restaurantId: rid, status: 'used' }),
+          MarketingReview.countDocuments({ restaurantId: rid, createdAt: { $gte: since } }),
+        ]);
+        // Weighted engagement — redemptions (proven value) + captured audience matter most.
+        const score = scans30d * 1 + customers * 2 + optIns * 1 + redeemed * 5 + reviews * 2;
+        return {
+          restaurantId: rid,
+          name: r.name,
+          ownerName: r.owner?.name || '',
+          ownerPhone: r.owner?.phone || '',
+          ownerEmail: r.owner?.email || '',
+          renewsAt: r.plan?.currentPeriodEndsAt || null,
+          scans30d,
+          customers,
+          optIns,
+          redeemed,
+          reviews,
+          score,
+        };
+      })
+    );
+
+    rows.sort((a, b) => b.score - a.score);
+    return res.json({ leads: rows });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getMarketingKitReadiness(req, res, next) {
   try {
     const restaurant = await Restaurant.findById(req.params.restaurantId)

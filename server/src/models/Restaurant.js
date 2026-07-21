@@ -285,6 +285,8 @@ const RestaurantSchema = new Schema(
         followRewardText: { type: String, default: '' },
         /** Days a follow-reward voucher stays valid. */
         followRewardExpiryDays: { type: Number, default: 30 },
+        /** Owner's rough average bill per visit — powers the attribution ₹ estimate. */
+        avgSpendPerVisit: { type: Number, default: 250 },
         /** Soft daily cap on "Post on Google" offers — velocity smoothing (marketing-kit spec, anti-spam). */
         dailyGoogleTarget: { type: Number, default: 8 },
         /** Hard daily cap on AI review generations (abuse control). */
@@ -303,6 +305,31 @@ const RestaurantSchema = new Schema(
         scratchTiers: {
           luckyText: { type: String, default: '' },
           jackpotText: { type: String, default: '' },
+        },
+        /**
+         * Structured reward builder state per slot (main / lucky / jackpot) so the
+         * Settings reward builder re-hydrates on reload. The customer-facing text
+         * lives in followRewardText / scratchTiers.*Text; this only remembers HOW
+         * the owner composed it (type + menu item + values). mode ∈
+         * custom|free_item|percent|flat|bogo.
+         */
+        rewardBuild: {
+          main:    { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
+          lucky:   { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
+          jackpot: { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
+        },
+        /**
+         * Google Business Profile connection (owner OAuth). Only the refresh token
+         * is kept, encrypted at rest; access tokens are minted on demand.
+         */
+        googleBusiness: {
+          connected: { type: Boolean, default: false },
+          refreshTokenEnc: { type: String, default: '' },
+          scope: { type: String, default: '' },
+          accountName: { type: String, default: '' },   // "accounts/123"
+          locationName: { type: String, default: '' },  // "locations/456"
+          locationTitle: { type: String, default: '' },
+          connectedAt: { type: Date },
         },
         /** Owner WhatsApp broadcasts per calendar month. */
         broadcastMonthlyCap: { type: Number, default: 4 },

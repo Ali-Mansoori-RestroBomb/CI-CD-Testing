@@ -88,6 +88,10 @@ describe('marketing public routes', () => {
       .post(`/api/v1/public/restaurants/${rid}/marketing/follow/claim`)
       .send({ phone: '9876543210' });
     assert.equal(second.status, 409);
+    // The 409 must still hand back the existing code so the customer can redeem it.
+    assert.equal(second.body.code, first.body.code);
+    assert.equal(second.body.rewardText, 'Free cookie');
+    assert.equal(second.body.redeemed, false);
   });
 
   test('GET vouchers lists active vouchers for phone', async () => {

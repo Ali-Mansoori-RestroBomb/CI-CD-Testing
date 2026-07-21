@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
+import MarketingPage from './MarketingPage.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
@@ -25,8 +26,12 @@ async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
 
-function GoogleReviewCard({ review, restaurantId, googleReviewUrl, onError }) {
+/** Where owners actually reply to reviews — their Business Profile, not the write-a-review page. */
+const GOOGLE_REVIEWS_MANAGE_URL = 'https://business.google.com/reviews';
+
+function GoogleReviewCard({ review, restaurantId, onError }) {
   const [drafts, setDrafts] = useState(null);
+  const [chosen, setChosen] = useState('');   // editable text of the selected reply
   const [state, setState] = useState('idle'); // idle | drafting | drafted | copied
 
   async function handleDraft() {
@@ -37,7 +42,9 @@ function GoogleReviewCard({ review, restaurantId, googleReviewUrl, onError }) {
         rating: review.rating,
         authorName: review.author,
       });
-      setDrafts(data.replies);
+      const replies = data.replies || [];
+      setDrafts(replies);
+      setChosen(replies[0] || '');
       setState('drafted');
     } catch (err) {
       setState('idle');
@@ -45,10 +52,9 @@ function GoogleReviewCard({ review, restaurantId, googleReviewUrl, onError }) {
     }
   }
 
-  async function handleCopyOpen(text) {
-    await copyText(text);
+  async function handleCopy() {
+    await copyText(chosen);
     setState('copied');
-    if (googleReviewUrl) window.open(googleReviewUrl, '_blank', 'noopener');
   }
 
   return (
@@ -64,13 +70,40 @@ function GoogleReviewCard({ review, restaurantId, googleReviewUrl, onError }) {
       {state === 'drafting' && <p className="text-xs text-gray-400">Writing replies…</p>}
       {(state === 'drafted' || state === 'copied') && drafts && (
         <div className="space-y-2">
-          {drafts.map((d, i) => (
-            <div key={i} className="rounded-lg bg-gray-50 p-3">
-              <p className="mb-2 text-sm text-gray-800">{d}</p>
-              <Button size="sm" onClick={() => handleCopyOpen(d)}>Copy & open Google</Button>
+          {drafts.length > 1 && (
+            <div className="flex flex-wrap gap-1.5">
+              {drafts.map((d, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => { setChosen(d); setState('drafted'); }}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-semibold transition ${chosen === d ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-gray-200 text-gray-600 hover:border-gray-300'}`}
+                >
+                  Version {i + 1}
+                </button>
+              ))}
             </div>
-          ))}
-          {state === 'copied' && <p className="text-xs text-green-600">Copied — paste it as your reply on Google.</p>}
+          )}
+          <textarea
+            value={chosen}
+            onChange={(e) => { setChosen(e.target.value); if (state === 'copied') setState('drafted'); }}
+            rows={3}
+            spellCheck={false}
+            className="w-full rounded-lg border border-gray-300 p-2.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={handleCopy} disabled={!chosen.trim()}>Copy reply</Button>
+            <a
+              href={GOOGLE_REVIEWS_MANAGE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-semibold text-primary-700 hover:underline"
+            >
+              Open Google Reviews →
+            </a>
+            {state === 'copied' && <span className="text-xs font-semibold text-green-600">Copied — paste it as your reply on Google.</span>}
+          </div>
+          <p className="text-[11px] text-gray-400">Tweak it if you like, copy, then paste it in your Google Business Profile → Reviews.</p>
         </div>
       )}
     </div>
@@ -83,7 +116,6 @@ export default function MarketingReviewsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
-  const googleReviewUrl = restaurant?.settings?.marketing?.googleReviewUrl || '';
 
   const [data, setData] = useState(null);
   const [page, setPage] = useState(1);
@@ -113,7 +145,7 @@ export default function MarketingReviewsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <MarketingPage>
       <PageHeader
         title="Reviews"
         description="What customers said — on Google and through your QR."
@@ -125,7 +157,7 @@ export default function MarketingReviewsPage() {
         {data?.googleReviews?.length ? (
           <div className="space-y-3">
             {data.googleReviews.map((r, i) => (
-              <GoogleReviewCard key={i} review={r} restaurantId={restaurantId} googleReviewUrl={googleReviewUrl} onError={setError} />
+              <GoogleReviewCard key={i} review={r} restaurantId={restaurantId} onError={setError} />
             ))}
             <p className="text-xs text-gray-400">
               Updated {data.googleFetchedAt ? new Date(data.googleFetchedAt).toLocaleString('en-IN') : '—'}
@@ -171,6 +203,6 @@ export default function MarketingReviewsPage() {
           <EmptyState title="No QR reviews yet" description="Reviews land here as customers scan the T-stand QR." />
         )}
       </Card>
-    </div>
+    </MarketingPage>
   );
 }

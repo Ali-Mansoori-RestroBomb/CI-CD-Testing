@@ -106,25 +106,31 @@ function ScratchCard({ revealed, onRevealed, children }) {
     if (revealed) return undefined;
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
-    const rect = canvas.parentElement.getBoundingClientRect();
+    // Use layout size (offsetWidth/Height), NOT getBoundingClientRect — the reward
+    // box animates in with a scale() transform, and the bounding rect reports the
+    // scaled-to-~0 size at mount, which would leave the foil canvas empty.
+    const parent = canvas.parentElement;
+    const w = parent.offsetWidth;
+    const h = parent.offsetHeight;
+    if (!w || !h) return undefined;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = rect.width * dpr;
-    canvas.height = rect.height * dpr;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
     const ctx = canvas.getContext('2d');
     ctx.scale(dpr, dpr);
 
-    const g = ctx.createLinearGradient(0, 0, rect.width, rect.height);
+    const g = ctx.createLinearGradient(0, 0, w, h);
     g.addColorStop(0, '#C9CCD6');
     g.addColorStop(0.5, '#9BA1AE');
     g.addColorStop(1, '#C9CCD6');
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, rect.width, rect.height);
+    ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = '#565B66';
     ctx.font = "800 15px 'Bricolage Grotesque', system-ui, sans-serif";
     ctx.textAlign = 'center';
-    ctx.fillText('SCRATCH KARO', rect.width / 2, rect.height / 2 - 4);
+    ctx.fillText('SCRATCH KARO', w / 2, h / 2 - 4);
     ctx.font = '600 11px system-ui, sans-serif';
-    ctx.fillText('rub with your finger', rect.width / 2, rect.height / 2 + 14);
+    ctx.fillText('rub with your finger', w / 2, h / 2 + 14);
 
     let drawing = false;
     const scratch = (x, y) => {
@@ -195,6 +201,19 @@ const TIER_LABEL = {
   lucky: 'LUCKY SCRATCH',
   jackpot: 'JACKPOT! AAJ TOH MAZAA AA GAYA',
 };
+
+/** Nudge to save the code — vouchers are per-phone, so a screenshot is their backup. */
+function ScreenshotHint() {
+  return (
+    <p className="mt-2 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-stone-500">
+      <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M4 8a2 2 0 012-2h1.2l1-2h5.6l1 2H20a2 2 0 012 2v9a2 2 0 01-2 2H4a2 2 0 01-2-2V8z" />
+        <circle cx="12" cy="12.5" r="3" />
+      </svg>
+      Screenshot this — show it on your next visit.
+    </p>
+  );
+}
 
 export default function MarketingReviewPage() {
   const { restaurantId } = useParams();
@@ -361,8 +380,12 @@ export default function MarketingReviewPage() {
       setVoucher(v);
       setClaimState('claimed');
     } catch (err) {
-      if (err?.response?.status === 409) setClaimState('already');
-      else {
+      if (err?.response?.status === 409) {
+        // Already claimed on this phone — surface the existing voucher so they can still redeem it.
+        const d = err?.response?.data || {};
+        if (d.code) setVoucher({ code: d.code, rewardText: d.rewardText, tier: d.tier || 'common', redeemed: !!d.redeemed });
+        setClaimState('already');
+      } else {
         setClaimState('ready');
         setError(err?.response?.data?.error || 'Could not claim right now.');
       }
@@ -678,34 +701,69 @@ export default function MarketingReviewPage() {
                   </p>
                 )}
                 {claimState === 'claimed' && voucher && (
-                  <div className="burst -rotate-1">
-                    <ScratchCard revealed={scratched} onRevealed={() => setScratched(true)}>
-                      <div
-                        className="rounded-2xl border-2 border-dashed border-stone-900 p-4 text-center"
-                        style={{
-                          background:
-                            voucher.tier === 'jackpot'
-                              ? 'linear-gradient(135deg, #FDE68A, #F59E0B)'
-                              : voucher.tier === 'lucky'
-                                ? 'linear-gradient(135deg, #FBCFE8, #FDE68A)'
-                                : `linear-gradient(135deg, ${accentSoft}, #FFF7EC)`,
-                          minHeight: 110,
-                        }}
-                      >
-                        {scratched && TIER_LABEL[voucher.tier] ? (
-                          <p className="mb-1 inline-block rounded-full bg-stone-900 px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
-                            {TIER_LABEL[voucher.tier]}
-                          </p>
-                        ) : null}
-                        <p className="text-[10px] font-extrabold uppercase tracking-[0.3em] text-stone-500">Show this at the counter</p>
-                        <p className="my-1 text-3xl font-extrabold tracking-[0.25em] text-stone-900" style={DISPLAY}>{voucher.code}</p>
-                        <p className="text-xs font-semibold text-stone-600">{voucher.rewardText}</p>
-                      </div>
-                    </ScratchCard>
-                  </div>
+                  <>
+                    <div className="burst -rotate-1">
+                      <ScratchCard revealed={scratched} onRevealed={() => setScratched(true)}>
+                        <div
+                          className="rounded-2xl border-2 border-dashed border-stone-900 p-4 text-center"
+                          style={{
+                            background:
+                              voucher.tier === 'jackpot'
+                                ? 'linear-gradient(135deg, #FDE68A, #F59E0B)'
+                                : voucher.tier === 'lucky'
+                                  ? 'linear-gradient(135deg, #FBCFE8, #FDE68A)'
+                                  : `linear-gradient(135deg, ${accentSoft}, #FFF7EC)`,
+                            minHeight: 110,
+                          }}
+                        >
+                          {scratched && TIER_LABEL[voucher.tier] ? (
+                            <p className="mb-1 inline-block rounded-full bg-stone-900 px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                              {TIER_LABEL[voucher.tier]}
+                            </p>
+                          ) : null}
+                          <p className="text-[10px] font-extrabold uppercase tracking-[0.3em] text-stone-500">Show this at the counter</p>
+                          <p className="my-1 text-3xl font-extrabold tracking-[0.25em] text-stone-900" style={DISPLAY}>{voucher.code}</p>
+                          <p className="text-xs font-semibold text-stone-600">{voucher.rewardText}</p>
+                        </div>
+                      </ScratchCard>
+                    </div>
+                    {scratched ? <ScreenshotHint /> : null}
+                  </>
                 )}
                 {claimState === 'already' && (
-                  <p className="text-center text-xs font-semibold text-stone-500">You've already claimed your treat here — enjoy!</p>
+                  voucher?.code ? (
+                    <>
+                    <div
+                      className="rounded-2xl border-2 border-dashed border-stone-900 p-4 text-center"
+                      style={{
+                        background: voucher.redeemed ? '#F5F5F4' : `linear-gradient(135deg, ${accentSoft}, #FFF7EC)`,
+                        minHeight: 96,
+                      }}
+                    >
+                      {voucher.redeemed ? (
+                        <>
+                          <p className="text-[10px] font-extrabold uppercase tracking-[0.3em] text-stone-400">Already used</p>
+                          <p className="my-1 text-2xl font-extrabold tracking-[0.25em] text-stone-400 line-through" style={DISPLAY}>{voucher.code}</p>
+                          <p className="text-xs font-semibold text-stone-500">Hope you enjoyed it — follow again next time!</p>
+                        </>
+                      ) : (
+                        <>
+                          {TIER_LABEL[voucher.tier] ? (
+                            <p className="mb-1 inline-block rounded-full bg-stone-900 px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                              {TIER_LABEL[voucher.tier]}
+                            </p>
+                          ) : null}
+                          <p className="text-[10px] font-extrabold uppercase tracking-[0.3em] text-stone-500">Show this at the counter</p>
+                          <p className="my-1 text-3xl font-extrabold tracking-[0.25em] text-stone-900" style={DISPLAY}>{voucher.code}</p>
+                          <p className="text-xs font-semibold text-stone-600">{voucher.rewardText}</p>
+                        </>
+                      )}
+                    </div>
+                    {!voucher.redeemed ? <ScreenshotHint /> : null}
+                    </>
+                  ) : (
+                    <p className="text-center text-xs font-semibold text-stone-500">You've already claimed your treat here — enjoy!</p>
+                  )
                 )}
               </div>
             ) : null}

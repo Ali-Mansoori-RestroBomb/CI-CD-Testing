@@ -36,6 +36,22 @@ describe('voucher.service', () => {
     );
   });
 
+  test('409 dup carries the existing voucher so the customer can still see its code', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const first = await issueVoucher({ restaurantId: rid, phone: '9000000001', source: 'follow', rewardText: 'Free cookie', tier: 'lucky' });
+    await assert.rejects(
+      () => issueVoucher({ restaurantId: rid, phone: '9000000001', source: 'follow', rewardText: 'Something else' }),
+      (err) => {
+        assert.equal(err.status, 409);
+        assert.ok(err.voucher, 'error should carry the existing voucher');
+        assert.equal(err.voucher.code, first.code);
+        assert.equal(err.voucher.rewardText, 'Free cookie');
+        assert.equal(err.voucher.tier, 'lucky');
+        return true;
+      }
+    );
+  });
+
   test('same phone can claim follow voucher at a DIFFERENT restaurant', async () => {
     const v = await issueVoucher({
       restaurantId: new mongoose.Types.ObjectId(),

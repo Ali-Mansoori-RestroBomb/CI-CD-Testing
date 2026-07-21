@@ -45,6 +45,12 @@ export function formatWeeklyReport(restaurant, data, google = null) {
   if (data.googleHealth) {
     lines.push(`Google health: *${data.googleHealth.score}/100*${data.googleHealth.fixes[0] ? ` — this week: ${data.googleHealth.fixes[0]}` : ''}`);
   }
+  if (data.attribution && (data.attribution.returnVisits || data.attribution.newCustomers)) {
+    const a = data.attribution;
+    lines.push(
+      `_This month marketing brought you *${a.returnVisits}* return visits (~*₹${a.estimatedValue.toLocaleString('en-IN')}*) and *${a.newCustomers}* new customers._`
+    );
+  }
   lines.push(
     `New customers captured: *${data.newCustomers}* (total ${data.customers}, ${data.optIns} on WhatsApp)`,
     `Rewards redeemed: *${data.vouchersRedeemed}*`
@@ -62,6 +68,42 @@ export function formatWeeklyReport(restaurant, data, google = null) {
       : 'Keep it up — every review makes you easier to find on Google.'
   );
   return lines.join('\n');
+}
+
+/**
+ * Attribution — "what marketing did for you" in ₹ terms. Deliberately
+ * conservative: only counts events we can PROVE were marketing-driven.
+ * Redeemed vouchers = confirmed return visits (someone physically came in
+ * and used a reward at the counter) → the ₹ estimate multiplies those by the
+ * owner's own avg-spend-per-visit. New captures, posted reviews and follows
+ * are shown as reach but NOT counted as rupees (they're leading indicators).
+ * Injectable counts (deps.*) keep it unit-testable without a DB.
+ */
+export async function computeAttribution(restaurant, deps = {}) {
+  const periodDays = deps.periodDays || 30;
+  const since = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
+  const rid = restaurant._id;
+
+  const Voucher = (await import('../models/Voucher.js')).default;
+  const Customer = (await import('../models/Customer.js')).default;
+
+  const returnVisits = deps.returnVisits !== undefined
+    ? deps.returnVisits
+    : await Voucher.countDocuments({ restaurantId: rid, status: 'used', redeemedAt: { $gte: since } });
+  const newCustomers = deps.newCustomers !== undefined
+    ? deps.newCustomers
+    : await Customer.countDocuments({ restaurantId: rid, createdAt: { $gte: since } });
+  const reviewsPosted = deps.reviewsPosted !== undefined
+    ? deps.reviewsPosted
+    : await MarketingReview.countDocuments({ restaurantId: rid, googleClicked: true, createdAt: { $gte: since } });
+  const followsGained = deps.followsGained !== undefined
+    ? deps.followsGained
+    : await Voucher.countDocuments({ restaurantId: rid, source: 'follow', createdAt: { $gte: since } });
+
+  const avgSpendPerVisit = restaurant.settings?.marketing?.avgSpendPerVisit ?? 250;
+  const estimatedValue = returnVisits * avgSpendPerVisit;
+
+  return { periodDays, returnVisits, newCustomers, reviewsPosted, followsGained, avgSpendPerVisit, estimatedValue };
 }
 
 /**
@@ -129,6 +171,7 @@ export async function sendWeeklyMarketingReports(deps = {}) {
       const data = await buildWeeklyReportData(r._id);
       data.weekPosts = await weekPostsFor(r._id).catch(() => []);
       data.googleHealth = await computeGoogleHealth(r).catch(() => null);
+      data.attribution = await computeAttribution(r).catch(() => null);
       const google = await getGoogleSnapshot(r).catch(() => null);
       const res = await send({
         instanceKey: PLATFORM_INSTANCE_KEY,
