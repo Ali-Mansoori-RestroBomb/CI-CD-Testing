@@ -93,9 +93,10 @@ function reportHtml(r) {
             ${row('− Expenses', money(c.expenses))}
             ${row('− Personal use', money(c.personalUse))}
             ${c.discounts ? row('<span class="q">Discounts given (in sales, not deducted)</span>', `<span class="q">${money(c.discounts)}</span>`) : ''}
-            ${row('<b>Cash in hand</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
+            ${row('<b>Total cash in hand</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
             ${row('Cash in drawer (counted)', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
-            ${row('Short cash', c.variance != null ? money(c.variance) : '—')}
+            ${row('Short cash', c.variance != null ? money(c.variance < 0 ? -c.variance : 0) : '—')}
+            ${row('Excess cash', c.variance != null ? money(c.variance > 0 ? c.variance : 0) : '—')}
           </tbody>
         </table>
       </div>
