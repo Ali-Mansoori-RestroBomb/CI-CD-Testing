@@ -7,6 +7,7 @@ import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import VendorPicker from './VendorPicker.jsx';
+import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
 
 const TYPES = ['expense', 'withdrawal', 'deposit'];
 const MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -177,11 +178,11 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         {!isDeposit && (
           <label className="text-sm font-medium text-gray-700">
             Category
-            <select aria-label="Category" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}
+            <SearchableSelect aria-label="Category" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}
               className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
               <option value="">Select…</option>
               {visibleCategories.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
-            </select>
+            </SearchableSelect>
           </label>
         )}
 
@@ -194,12 +195,12 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
                 const ing = ingById(r.ingredientId);
                 return (
                   <div key={i} className="flex items-center gap-2">
-                    <select aria-label={`Ingredient ${i + 1}`} value={r.ingredientId}
+                    <SearchableSelect aria-label={`Ingredient ${i + 1}`} value={r.ingredientId}
                       onChange={(e) => setRow(i, { ingredientId: e.target.value })}
                       className="min-w-0 flex-[2] rounded-lg border border-gray-200 px-2 py-2 text-sm">
                       <option value="">Ingredient…</option>
                       {ingredients.map((x) => <option key={x._id} value={String(x._id)}>{x.name}</option>)}
-                    </select>
+                    </SearchableSelect>
                     <div className="flex items-center gap-1">
                       <input aria-label={`Quantity ${i + 1}`} type="number" min="0" step="0.001" placeholder="Qty"
                         value={r.quantity} onChange={(e) => setRow(i, { quantity: e.target.value })}

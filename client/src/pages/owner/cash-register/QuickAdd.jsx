@@ -6,6 +6,7 @@ import axios from '../../../api/axiosInstance.js';
 import { createExpense, listExpenseCategories } from '../../../api/expenses.js';
 import VendorPicker from '../expenses/VendorPicker.jsx';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
+import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
 
 // 'credit' (udhaar) intentionally lives only on the Expenses page — the drawer
 // quick-add is for money that actually moved right now.
@@ -220,10 +221,10 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
                 )}
                 {!isPetty && (
                   <label className="mt-3 block text-sm font-medium text-gray-700">Category
-                    <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
+                    <SearchableSelect aria-label="Category" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
                       <option value="">Select…</option>
                       {generalCats.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
-                    </select>
+                    </SearchableSelect>
                   </label>
                 )}
                 <div className="mt-3">
@@ -261,10 +262,10 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
                   </div>
                 )}
                 <label className="mt-3 block text-sm font-medium text-gray-700">Ingredient
-                  <select value={ingredientId} onChange={(e) => setIngredientId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
+                  <SearchableSelect aria-label="Ingredient" value={ingredientId} onChange={(e) => setIngredientId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
                     <option value="">{ingredients.length ? 'Select…' : 'Loading…'}</option>
                     {filteredIngredients.map((i) => <option key={i._id} value={String(i._id)}>{i.name}</option>)}
-                  </select>
+                  </SearchableSelect>
                 </label>
                 <label className="mt-3 block text-sm font-medium text-gray-700">How much bought
                   <div className="mt-1 flex items-center gap-2">

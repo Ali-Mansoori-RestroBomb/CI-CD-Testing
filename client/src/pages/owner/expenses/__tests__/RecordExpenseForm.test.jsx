@@ -6,6 +6,7 @@ vi.mock('../../../../api/expenses.js', () => ({
   uploadReceipt: vi.fn(() => Promise.resolve({ data: { url: 'https://cdn/r.jpg' } })),
 }));
 import { createExpense, uploadReceipt } from '../../../../api/expenses.js';
+import { pickOption } from '../../../../test-utils/pickOption.js';
 import RecordExpenseForm from '../RecordExpenseForm.jsx';
 
 const CATEGORIES = [
@@ -36,7 +37,7 @@ describe('RecordExpenseForm', () => {
     const onCreated = vi.fn();
     render(<RecordExpenseForm restaurantId="r1" categories={CATEGORIES} defaultSpentByName="Mary" onCreated={onCreated} />);
     fireEvent.change(screen.getByLabelText(/amount/i), { target: { value: '500' } });
-    fireEvent.change(screen.getByLabelText(/category/i), { target: { value: 'c1' } });
+    pickOption(screen.getByLabelText(/category/i), 'c1');
     fireEvent.change(screen.getByLabelText(/paid to/i), { target: { value: 'Landlord' } });
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(createExpense).toHaveBeenCalledTimes(1));
@@ -50,7 +51,7 @@ describe('RecordExpenseForm', () => {
   it('clears the selected category when the type changes', async () => {
     render(<RecordExpenseForm restaurantId="r1" categories={CATEGORIES} defaultSpentByName="Mary" onCreated={() => {}} />);
     fireEvent.change(screen.getByLabelText(/amount/i), { target: { value: '500' } });
-    fireEvent.change(screen.getByLabelText(/category/i), { target: { value: 'c1' } });
+    pickOption(screen.getByLabelText(/category/i), 'c1');
     // switch type → previously chosen expense category must be cleared
     fireEvent.change(screen.getByLabelText(/type/i), { target: { value: 'withdrawal' } });
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
@@ -79,7 +80,7 @@ describe('RecordExpenseForm', () => {
     const onCreated = vi.fn();
     render(<RecordExpenseForm restaurantId="r1" categories={CATEGORIES} defaultSpentByName="Mary" staff={[{ _id: 's1', name: 'Ravi', isActive: true }]} onCreated={onCreated} />);
     fireEvent.change(screen.getByLabelText(/amount/i), { target: { value: '300' } });
-    fireEvent.change(screen.getByLabelText(/category/i), { target: { value: 'c1' } });
+    pickOption(screen.getByLabelText(/category/i), 'c1');
     fireEvent.change(screen.getByLabelText(/spent by/i), { target: { value: 's1' } });
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(createExpense).toHaveBeenCalledTimes(1));
