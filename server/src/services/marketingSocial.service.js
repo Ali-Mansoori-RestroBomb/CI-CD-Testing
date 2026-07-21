@@ -21,6 +21,9 @@ function buildCalendarPrompt({ restaurantName, city, dishNames, persona }) {
     '- hashtags (6-8, mix of dish + local Indian food tags, no # symbol needed)',
     '- bestTime (like "Tue 12:30 PM" — Indian meal-craving hours)',
     personaLine,
+    // Hard language rule: captions must be Hinglish in Latin/Roman script — NOT
+    // Devanagari. Personas (filmy/nawabi/tapori/shayar) set the *tone*, not the script.
+    'CAPTION LANGUAGE (strict): write every caption in Hinglish — Hindi words spelled in Latin/Roman script mixed naturally with English (e.g. "ekdum mast", "aaj garam-garam try karo", "weekend plans sorted!"). NEVER use Devanagari / Hindi (देवनागरी) script anywhere. shotInstruction stays in plain simple English.',
     '',
     'Reply with ONLY a JSON array of 12 objects with keys: week, dishName, caption, shotInstruction, hashtags, bestTime. No other text.',
   ].join('\n');
