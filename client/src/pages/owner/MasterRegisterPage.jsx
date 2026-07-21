@@ -176,15 +176,21 @@ export default function MasterRegisterPage() {
           {data.leaks && (
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
               <LeakPanel title="Discounts by staff" empty="No discounts this month"
+                total={money(data.leaks.discountsByStaff.reduce((s, d) => s + d.amount, 0))}
                 rows={data.leaks.discountsByStaff.map((d) => ({ key: d.name, left: d.name, mid: `${d.bills} bills`, right: money(d.amount) }))} />
               <LeakPanel title="Internal punches" empty="No internal punches"
+                total={money(data.leaks.internalByStaff.reduce((s, r) => s + r.menu, 0))}
                 rows={[
+                  ...(data.leaks.internalByStaff.length ? [{ key: 'sec-staff', section: 'By staff' }] : []),
                   ...data.leaks.internalByStaff.map((r) => ({ key: `s-${r.staffName}`, left: r.staffName, mid: `${r.count}×`, right: money(r.menu) })),
+                  ...(data.leaks.internalByReason.length ? [{ key: 'sec-reason', section: 'By reason' }] : []),
                   ...data.leaks.internalByReason.map((r) => ({ key: `r-${r.reason}`, left: r.reason.replace(/_/g, ' '), mid: `${r.count}×`, right: money(r.menu), muted: true })),
                 ]} />
               <LeakPanel title="Given away — by dish" empty="No dishes given away"
+                total={money((data.leaks.internalByDish || []).reduce((s, d) => s + d.menu, 0))}
                 rows={(data.leaks.internalByDish || []).map((d) => ({ key: d.name, left: d.name, mid: `×${d.qty}`, right: money(d.menu) }))} />
-              <LeakPanel title={`Credit purchases (owed ${money(data.leaks.creditPOs.total)})`} empty="No unpaid credit purchases"
+              <LeakPanel title="Credit purchases" empty="No unpaid credit purchases"
+                total={money(data.leaks.creditPOs.total)} totalLabel="owed"
                 rows={data.leaks.creditPOs.items.map((p) => ({ key: p.poId, left: p.supplierName, mid: new Date(p.receivedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), right: money(p.amount) }))} />
             </div>
           )}
@@ -196,18 +202,31 @@ export default function MasterRegisterPage() {
   );
 }
 
-function LeakPanel({ title, rows, empty }) {
+function LeakPanel({ title, rows, empty, total, totalLabel }) {
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-3">
-      <p className="mb-2 text-xs font-semibold uppercase text-gray-500">{title}</p>
-      {rows.length === 0 && <p className="text-sm text-gray-400">{empty}</p>}
+      <div className="mb-2 flex items-baseline justify-between gap-2 border-b border-gray-100 pb-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{title}</p>
+        {total != null && rows.length > 0 && (
+          <p className="shrink-0 text-xs font-bold tabular-nums text-gray-700">
+            {totalLabel && <span className="mr-1 font-normal text-gray-400">{totalLabel}</span>}{total}
+          </p>
+        )}
+      </div>
+      {rows.length === 0 && <p className="py-1 text-sm text-gray-400">{empty}</p>}
       <ul className="space-y-1">
         {rows.map((r) => (
-          <li key={r.key} className={`flex items-center justify-between text-sm ${r.muted ? 'text-gray-400' : ''}`}>
-            <span className="truncate">{r.left}</span>
-            <span className="ml-2 shrink-0 text-xs text-gray-400">{r.mid}</span>
-            <span className="ml-3 shrink-0 font-semibold tabular-nums">{r.right}</span>
-          </li>
+          r.section ? (
+            <li key={r.key} className="pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400">{r.section}</li>
+          ) : (
+            <li key={r.key} className={`flex items-baseline justify-between gap-2 text-sm ${r.muted ? 'text-gray-400' : 'text-gray-800'}`}>
+              <span className="flex min-w-0 items-baseline gap-1.5">
+                <span className="truncate">{r.left}</span>
+                {r.mid && <span className="shrink-0 text-[11px] text-gray-400">{r.mid}</span>}
+              </span>
+              <span className="shrink-0 font-semibold tabular-nums">{r.right}</span>
+            </li>
+          )
         ))}
       </ul>
     </div>

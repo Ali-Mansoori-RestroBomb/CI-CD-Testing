@@ -13,6 +13,7 @@ import Order from '../models/Order.js';
 import Expense from '../models/Expense.js';
 import TableSession from '../models/TableSession.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
+import Staff from '../models/Staff.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
@@ -145,9 +146,25 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     }
   }
 
+  // Resolve TableSession.closedBy — it stores req.user.id (the owner account's id equals
+  // the restaurant id; staff store their Staff._id) or a literal like 'merge'/'idle_timeout'.
+  // Turn those into human names so the leak panel never shows a bare ObjectId.
+  const isObjectId = (v) => /^[a-f0-9]{24}$/i.test(v || '');
+  const LITERAL_NAMES = { owner: 'Owner', merge: 'Merged bill', idle_timeout: 'Auto-closed', '': 'Unknown' };
+  const closerIds = [...new Set(discountSessions.map((s) => s.closedBy).filter(isObjectId))];
+  const staffDocs = closerIds.length ? await Staff.find({ _id: { $in: closerIds } }).select('name').lean() : [];
+  const staffNameById = new Map(staffDocs.map((s) => [String(s._id), s.name || 'Staff']));
+  const resolveCloser = (cb) => {
+    if (!cb) return 'Unknown';
+    if (staffNameById.has(cb)) return staffNameById.get(cb);
+    if (String(restaurantId) === cb) return 'Owner';
+    if (LITERAL_NAMES[cb] != null) return LITERAL_NAMES[cb];
+    return isObjectId(cb) ? 'Owner' : cb; // unresolved id = owner/removed account
+  };
+
   const discountsByStaff = new Map();
   for (const s of discountSessions) {
-    const name = s.closedBy || 'Unknown';
+    const name = resolveCloser(s.closedBy);
     const d = discountsByStaff.get(name) || { name, amount: 0, bills: 0 };
     d.amount += s.discountAmount || 0; d.bills += 1;
     discountsByStaff.set(name, d);
