@@ -24,6 +24,7 @@ import Card from '../../../components/ui/Card.jsx';
 import Badge from '../../../components/ui/Badge.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
+import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
 
 /* ─── constants ──────────────────────────────────────────────────────────── */
 
@@ -218,12 +219,11 @@ function WasteFormOverlay({ ingredients, onClose, onSaved, restaurantId }) {
             >
               Ingredient <span className="text-red-500">*</span>
             </label>
-            <select
+            <SearchableSelect
               id="waste-ingredient"
               aria-label="Ingredient"
               value={form.ingredientId}
               onChange={set('ingredientId')}
-              required
               className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
             >
               <option value="">Select ingredient...</option>
@@ -232,7 +232,7 @@ function WasteFormOverlay({ ingredients, onClose, onSaved, restaurantId }) {
                   {i.name} ({i.unit})
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
 
           {/* quantity */}

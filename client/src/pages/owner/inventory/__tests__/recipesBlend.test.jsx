@@ -98,6 +98,7 @@ function makeGetHandler() {
 /* ─── import under test ──────────────────────────────────────────────────── */
 
 import RecipesMixes from '../RecipesMixes.jsx';
+import { pickOption } from '../../../../test-utils/pickOption.js';
 
 /* ─── setup ──────────────────────────────────────────────────────────────── */
 
@@ -119,7 +120,7 @@ async function openAddRecipeForm() {
   const addBtn = screen.getByRole('button', { name: /add recipe/i });
   fireEvent.click(addBtn);
   // Wait for the form drawer to appear
-  await waitFor(() => screen.getByLabelText(/menu item/i));
+  await waitFor(() => screen.getByRole('combobox', { name: /menu item/i }));
   // Add an ingredient row so the picker appears
   const addRowBtn = screen.getByRole('button', { name: /add row/i });
   fireEvent.click(addRowBtn);
@@ -134,22 +135,18 @@ async function openAddRecipeForm() {
 describe('RecipesMixes — Task 7: picker tags + sauce-blend note', () => {
   it('ingredient picker lists a Made item tagged [MADE]', async () => {
     await openAddRecipeForm();
-    // All comboboxes: first is menu-item, rest are ingredient rows
-    const selects = screen.getAllByRole('combobox');
-    // The last select is the ingredient row we added
-    const ingSelect = selects[selects.length - 1];
-    const html = ingSelect.innerHTML;
-    expect(html).toContain('House Dip');
-    expect(html).toContain('MADE');
+    fireEvent.click(screen.getByRole('combobox', { name: /select ingredient/i }));
+    const listbox = document.querySelector('[role="listbox"]');
+    expect(listbox.textContent).toContain('House Dip');
+    expect(listbox.textContent).toContain('MADE');
   });
 
   it('ingredient picker lists a Packaging item tagged [PACK]', async () => {
     await openAddRecipeForm();
-    const selects = screen.getAllByRole('combobox');
-    const ingSelect = selects[selects.length - 1];
-    const html = ingSelect.innerHTML;
-    expect(html).toContain('Paper Cup');
-    expect(html).toContain('PACK');
+    fireEvent.click(screen.getByRole('combobox', { name: /select ingredient/i }));
+    const listbox = document.querySelector('[role="listbox"]');
+    expect(listbox.textContent).toContain('Paper Cup');
+    expect(listbox.textContent).toContain('PACK');
   });
 
   it('Sauce blend notes textarea is present in the recipe form', async () => {
@@ -163,17 +160,14 @@ describe('RecipesMixes — Task 7: picker tags + sauce-blend note', () => {
     await openAddRecipeForm();
 
     // Select a menu item
-    const menuSelect = screen.getByLabelText(/menu item/i);
-    fireEvent.change(menuSelect, { target: { value: 'mi-1' } });
+    pickOption(screen.getByRole('combobox', { name: /menu item/i }), 'mi-1');
 
     // Fill sauce blend note
     const blendField = screen.getByLabelText(/sauce blend/i);
     fireEvent.change(blendField, { target: { value: '3 in-house : 2 chilli-garlic' } });
 
     // Select ingredient in the row
-    const selects = screen.getAllByRole('combobox');
-    const ingSelect = selects[selects.length - 1];
-    fireEvent.change(ingSelect, { target: { value: 'ing-1' } });
+    pickOption(screen.getByRole('combobox', { name: /select ingredient/i }), 'ing-1');
 
     // Set quantity
     const qtyInputs = screen.getAllByPlaceholderText(/qty/i);

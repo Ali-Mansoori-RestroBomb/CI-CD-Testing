@@ -114,6 +114,7 @@ function makeGetHandler() {
 /* ─── import under test (after mocks) ───────────────────────────────────── */
 
 import RecipesMixes from '../RecipesMixes.jsx';
+import { pickOption } from '../../../../test-utils/pickOption.js';
 
 /* ─── setup ──────────────────────────────────────────────────────────────── */
 
@@ -175,8 +176,7 @@ describe('RecipesMixes', () => {
     });
 
     // select menu item
-    const menuSelect = screen.getByRole('combobox', { name: /menu item/i });
-    fireEvent.change(menuSelect, { target: { value: 'mi-2' } });
+    pickOption(screen.getByRole('combobox', { name: /menu item/i }), 'mi-2');
 
     // set yield
     const yieldInput = screen.getByRole('spinbutton', { name: /yield/i });
@@ -193,9 +193,7 @@ describe('RecipesMixes', () => {
     });
 
     // select ingredient in the first row
-    const combos = screen.getAllByRole('combobox');
-    const ingSelect = combos[combos.length - 1];
-    fireEvent.change(ingSelect, { target: { value: 'ing-1' } });
+    pickOption(screen.getByRole('combobox', { name: /select ingredient/i }), 'ing-1');
 
     // set quantity
     const qtyInputs = screen.getAllByPlaceholderText(/qty/i);

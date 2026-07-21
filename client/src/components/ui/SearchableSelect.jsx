@@ -155,6 +155,7 @@ export default function SearchableSelect({
               key={`${o.value}-${i}`}
               type="button"
               role="option"
+              data-value={o.value}
               aria-selected={isSel}
               disabled={o.disabled}
               onMouseEnter={() => setActive(i)}
@@ -181,10 +182,12 @@ export default function SearchableSelect({
         ref={btnRef}
         type="button"
         id={id}
+        role="combobox"
         disabled={disabled}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
+        data-value={String(value ?? '')}
         onClick={() => (open ? close() : openMenu())}
         onKeyDown={onKeyDown}
         className={`flex items-center justify-between gap-2 bg-white text-left ${className} ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}

@@ -35,6 +35,7 @@ import Card from '../../../components/ui/Card.jsx';
 import Badge from '../../../components/ui/Badge.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
+import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
 
 /* ─── constants ──────────────────────────────────────────────────────────── */
 
@@ -335,7 +336,7 @@ function AddRuleOverlay({ ingredients, restaurantId, onClose, onSaved }) {
                     >
                       Ingredient
                     </label>
-                    <select
+                    <SearchableSelect
                       id={`pkg-ingredient-${idx}`}
                       aria-label="Ingredient"
                       value={item.ingredientId}
@@ -349,7 +350,7 @@ function AddRuleOverlay({ ingredients, restaurantId, onClose, onSaved }) {
                           {ing.isPackaging ? ' — packaging' : ''}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   </div>
 
                   {/* quantity */}

@@ -16,13 +16,13 @@ function OptionSelect({ value = '', onChange = () => {} }) {
 describe('SearchableSelect', () => {
   it('shows the selected option label (drop-in <option> children)', () => {
     render(<OptionSelect value="cherry" />);
-    expect(screen.getByRole('button', { name: /fruit/i })).toHaveTextContent('Cherry');
+    expect(screen.getByRole('combobox', { name: /fruit/i })).toHaveTextContent('Cherry');
   });
 
   it('opens on click and calls onChange with { target: { value } } on select', () => {
     const onChange = vi.fn();
     render(<OptionSelect onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: /fruit/i }));
+    fireEvent.click(screen.getByRole('combobox', { name: /fruit/i }));
     const listbox = screen.getByRole('listbox');
     fireEvent.click(within(listbox).getByRole('option', { name: 'Banana' }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ value: 'banana' }) }));
@@ -30,7 +30,7 @@ describe('SearchableSelect', () => {
 
   it('shows a search box for long lists and filters options', () => {
     render(<OptionSelect />);
-    fireEvent.click(screen.getByRole('button', { name: /fruit/i }));
+    fireEvent.click(screen.getByRole('combobox', { name: /fruit/i }));
     const search = screen.getByLabelText(/search options/i);
     fireEvent.change(search, { target: { value: 'gra' } });
     const listbox = screen.getByRole('listbox');
@@ -46,12 +46,12 @@ describe('SearchableSelect', () => {
         <option value="b">Large</option>
       </SearchableSelect>
     );
-    fireEvent.click(screen.getByRole('button', { name: /size/i }));
+    fireEvent.click(screen.getByRole('combobox', { name: /size/i }));
     expect(screen.queryByLabelText(/search options/i)).not.toBeInTheDocument();
   });
 
   it('accepts an options array too', () => {
     render(<SearchableSelect value="b" onChange={() => {}} aria-label="Letter" options={[{ value: 'a', label: 'Alpha' }, { value: 'b', label: 'Bravo' }]} />);
-    expect(screen.getByRole('button', { name: /letter/i })).toHaveTextContent('Bravo');
+    expect(screen.getByRole('combobox', { name: /letter/i })).toHaveTextContent('Bravo');
   });
 });

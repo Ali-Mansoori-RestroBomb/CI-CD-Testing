@@ -38,7 +38,7 @@ describe('StockLinkPage', () => {
     expect(await screen.findByText('Wild Mushroom')).toBeInTheDocument();
     // suggested ingredient pre-selected
     const select = screen.getAllByRole('combobox')[0];
-    expect(select.value).toBe('i1');
+    expect(select).toHaveAttribute('data-value', 'i1');
     // variant item shows auto qty, not an input
     expect(screen.getByText('auto from choice')).toBeInTheDocument();
   });
