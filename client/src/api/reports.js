@@ -76,3 +76,14 @@ export async function fetchMasterRegister(restaurantId, month) {
   const { data } = await axios.get(`/restaurants/${restaurantId}/reports/master`, { params: { month } });
   return data;
 }
+
+// ── Give-aways & Offers reports ──
+export async function fetchGiveawayReport(restaurantId, params) {
+  const { data } = await axios.get(`/restaurants/${restaurantId}/reports/giveaways`, { params });
+  return data;
+}
+
+export async function fetchOfferReport(restaurantId, params) {
+  const { data } = await axios.get(`/restaurants/${restaurantId}/reports/offers`, { params });
+  return data;
+}
