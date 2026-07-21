@@ -8,6 +8,7 @@ import Input from '../../../components/ui/Input.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import VendorPicker from './VendorPicker.jsx';
 import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
+import { purchaseUnitOptions, convertQuantity } from '../../../utils/unitConvert.js';
 
 const TYPES = ['expense', 'withdrawal', 'deposit'];
 const MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -16,7 +17,7 @@ function todayStr() {
   return new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD (local)
 }
 
-const emptyRow = () => ({ ingredientId: '', quantity: '', amount: '' });
+const emptyRow = () => ({ ingredientId: '', quantity: '', amount: '', unit: '' });
 
 export default function RecordExpenseForm({ restaurantId, categories, staff, defaultSpentByName, onCreated }) {
   const [type, setType] = useState('expense');
@@ -98,7 +99,13 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
     // Stock purchase: build inventory lines; amount is the sum (server authoritative).
     if (stockMode) {
       const items = rows
-        .map((r) => ({ ingredientId: r.ingredientId, quantity: Number(r.quantity), amount: Number(r.amount) }))
+        .map((r) => {
+          const ing = ingById(r.ingredientId);
+          // Convert the entered qty (in the row's chosen unit) to the ingredient's
+          // stock unit, so currentStock + costPerUnit stay in that unit.
+          const quantity = convertQuantity(Number(r.quantity), r.unit || ing?.unit, ing?.unit);
+          return { ingredientId: r.ingredientId, quantity, amount: Number(r.amount) };
+        })
         .filter((r) => r.ingredientId && Number.isFinite(r.quantity) && r.quantity > 0 && Number.isFinite(r.amount) && r.amount >= 0);
       if (!items.length) { setError('Add at least one ingredient with quantity and amount'); return; }
       if (!categoryId) { setError('Choose a category'); return; }
@@ -196,7 +203,7 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
                 return (
                   <div key={i} className="flex items-center gap-2">
                     <SearchableSelect aria-label={`Ingredient ${i + 1}`} value={r.ingredientId}
-                      onChange={(e) => setRow(i, { ingredientId: e.target.value })}
+                      onChange={(e) => setRow(i, { ingredientId: e.target.value, unit: '' })}
                       className="min-w-0 flex-[2] rounded-lg border border-gray-200 px-2 py-2 text-sm">
                       <option value="">Ingredient…</option>
                       {ingredients.map((x) => <option key={x._id} value={String(x._id)}>{x.name}</option>)}
@@ -205,7 +212,14 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
                       <input aria-label={`Quantity ${i + 1}`} type="number" min="0" step="0.001" placeholder="Qty"
                         value={r.quantity} onChange={(e) => setRow(i, { quantity: e.target.value })}
                         className="w-20 rounded-lg border border-gray-200 px-2 py-2 text-sm" />
-                      <span className="w-10 text-xs text-gray-400">{ing?.unit || ''}</span>
+                      {ing ? (
+                        <select aria-label={`Unit ${i + 1}`} value={r.unit || ing.unit}
+                          onChange={(e) => setRow(i, { unit: e.target.value })}
+                          disabled={purchaseUnitOptions(ing.unit).length <= 1}
+                          className="w-16 rounded-lg border border-gray-200 px-1 py-2 text-xs text-gray-700 disabled:bg-gray-50 disabled:text-gray-400">
+                          {purchaseUnitOptions(ing.unit).map((u) => <option key={u} value={u}>{u}</option>)}
+                        </select>
+                      ) : <span className="w-16 text-xs text-gray-400" />}
                     </div>
                     <input aria-label={`Amount ${i + 1}`} type="number" min="0" step="0.01" placeholder="₹ Amount"
                       value={r.amount} onChange={(e) => setRow(i, { amount: e.target.value })}
