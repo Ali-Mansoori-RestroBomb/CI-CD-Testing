@@ -7,6 +7,8 @@ const TABS = [
   { to: '/reports/pnl', label: 'P&L' },
   { to: '/reports/shifts', label: 'Day Close' },
   { to: '/reports/expenses', label: 'Expenses' },
+  { to: '/reports/giveaways', label: 'Give-aways', roles: ['owner', 'manager'] },
+  { to: '/reports/offers', label: 'Offers', roles: ['owner', 'manager'] },
   // Owner/manager-only monthly audit ledger — hidden from accountant.
   { to: '/reports/master', label: 'Master Register', roles: ['owner', 'manager'] },
 ];

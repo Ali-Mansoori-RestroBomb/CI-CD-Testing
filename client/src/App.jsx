@@ -25,6 +25,8 @@ const MenuIntelligencePage = lazy(() => import('./pages/owner/MenuIntelligencePa
 const ReportsSalesPage = lazy(() => import('./pages/owner/ReportsSalesPage.jsx'));
 const ReportsGstPage = lazy(() => import('./pages/owner/ReportsGstPage.jsx'));
 const ReportsPnlPage = lazy(() => import('./pages/owner/ReportsPnlPage.jsx'));
+const ReportsGiveawaysPage = lazy(() => import('./pages/owner/ReportsGiveawaysPage.jsx'));
+const ReportsOffersPage = lazy(() => import('./pages/owner/ReportsOffersPage.jsx'));
 const MasterRegisterPage = lazy(() => import('./pages/owner/MasterRegisterPage.jsx'));
 const ExpenseReportPage = lazy(() => import('./pages/owner/ExpenseReportPage.jsx'));
 const SuperadminDashboard = lazy(() => import('./pages/superadmin/SuperadminDashboard.jsx'));
@@ -205,6 +207,8 @@ function App() {
             <Route path="pnl" element={<ReportsPnlPage />} />
             <Route path="shifts" element={<ShiftReportsPage />} />
             <Route path="expenses" element={<ExpenseReportPage />} />
+            <Route path="giveaways" element={<ReportsGiveawaysPage />} />
+            <Route path="offers" element={<ReportsOffersPage />} />
             <Route path="master" element={<MasterRegisterPage />} />
           </Route>
           <Route path="expenses" element={<ExpensesPage />} />
