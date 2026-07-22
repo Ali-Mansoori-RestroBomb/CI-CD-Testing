@@ -591,19 +591,12 @@ export async function generateContentPlan(req, res, next) {
     if (!restaurant) return;
     const budget = await checkAndIncrementBudget(restaurant._id.toString(), restaurant.plan?.tier || 'marketing');
     if (!budget.allowed) return res.status(429).json({ error: 'Daily AI limit reached, please try tomorrow' });
-    const items = await MenuItem.find({ restaurantId: restaurant._id, isAvailable: { $ne: false } })
-      .select('name')
-      .limit(40)
-      .lean();
-    if (!items.length) return res.status(400).json({ error: 'Add your menu first — the calendar is built from your dishes' });
+    const { gatherContentInputs } = await import('../services/marketingContentInputs.js');
+    const inputs = await gatherContentInputs(restaurant);
+    if (!inputs.menu.dishes.length) return res.status(400).json({ error: 'Add your menu first — the calendar is built from your dishes' });
     let posts;
     try {
-      posts = await _generateCalendar({
-        restaurantName: restaurant.name,
-        city: restaurant.city || '',
-        dishNames: items.map((i) => i.name),
-        persona: restaurant.settings?.marketing?.aiPersona || 'standard',
-      });
+      posts = await _generateCalendar(inputs);
     } catch (aiErr) {
       console.error('[marketing] calendar generation failed:', aiErr.message);
       return res.status(503).json({ error: 'Calendar writer is busy, please try again' });

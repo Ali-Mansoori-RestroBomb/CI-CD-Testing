@@ -12,6 +12,11 @@ const PostSchema = new Schema(
     hashtags: [{ type: String }],
     bestTime: { type: String, default: '' },
     posted: { type: Boolean, default: false },
+    // v2: what drove this post + when it should land (offer/festival get a real date)
+    kind: { type: String, enum: ['dish', 'offer', 'festival', 'momentum', 'vibe'], default: 'dish' },
+    date: { type: String, default: '' }, // 'YYYY-MM-DD' when tied to an offer/festival day
+    offerId: { type: Schema.Types.ObjectId, ref: 'Offer' },
+    menuItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
   },
   { _id: false }
 );
