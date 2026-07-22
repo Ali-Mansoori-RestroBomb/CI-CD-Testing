@@ -1419,20 +1419,7 @@ export async function createManualOrder(req, res, next) {
       await printOrderReceipt(order, restaurant);
     }
 
-    // Fast POS e-bill: WhatsApp the invoice PDF to the customer, if the cashier
-    // requested it and the restaurant has it configured. Fire-and-forget — the order
-    // is already placed, so nothing here can fail the response.
-    if (paid && req.body?.sendEbill && order.customerPhone && restaurant?.settings?.whatsapp?.ebillEnabled) {
-      try {
-        const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
-        // Customer handed over their number at the counter and asked for the e-bill → record consent.
-        await setConsent(restaurantId, order.customerPhone, 'in', 'fast_pos');
-        sendEbillWhatsApp({ restaurant, customerPhone: order.customerPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber, total: order.total })
-          .catch((e) => console.error('[createManualOrder] e-bill whatsapp failed:', e.message));
-      } catch (e) {
-        console.error('[createManualOrder] e-bill build failed (order already placed):', e.message);
-      }
-    }
+    const wantsEbill = Boolean(paid && req.body?.sendEbill);
 
     res.status(201).json(order);
 
@@ -1464,6 +1451,20 @@ export async function createManualOrder(req, res, next) {
             io?.to(`restaurant:${restaurantId}`).emit('order:updated', { ...order.toObject(), estimatedTime: realETA });
           }
         } catch { /* ETA refine is best-effort */ }
+        // Fast POS e-bill: build the invoice PDF and WhatsApp it. Deferred here so
+        // the (heavy) PDFKit render never blocks the punch response — the order is
+        // already placed, so nothing here can fail it.
+        if (wantsEbill && order.customerPhone && restaurant?.settings?.whatsapp?.ebillEnabled) {
+          try {
+            const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
+            // Customer handed over their number at the counter and asked for the e-bill → record consent.
+            await setConsent(restaurantId, order.customerPhone, 'in', 'fast_pos');
+            sendEbillWhatsApp({ restaurant, customerPhone: order.customerPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber, total: order.total })
+              .catch((e) => console.error('[createManualOrder] e-bill whatsapp failed:', e.message));
+          } catch (e) {
+            console.error('[createManualOrder] e-bill build failed (order already placed):', e.message);
+          }
+        }
       } catch (bgErr) {
         console.error('[punch] manual deferred side-effects failed for', order?._id?.toString(), '—', bgErr?.message);
       }
