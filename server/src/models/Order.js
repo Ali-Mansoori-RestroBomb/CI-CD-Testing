@@ -444,6 +444,9 @@ OrderSchema.index({ restaurantId: 1, status: 1, tableType: 1 });
 // previously seeked on the restaurantId prefix and sorted createdAt in memory.
 OrderSchema.index({ restaurantId: 1, createdAt: -1 });
 OrderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
+// Backs the ETA historical queries (filter by restaurant+status+createdAt window,
+// sort by readyAt) so they use an index instead of an in-memory sort.
+OrderSchema.index({ restaurantId: 1, readyAt: -1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });

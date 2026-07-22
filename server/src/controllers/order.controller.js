@@ -9,7 +9,7 @@ import Restaurant from '../models/Restaurant.js';
 import Offer from '../models/Offer.js';
 import Rider from '../models/Rider.js';
 import Customer from '../models/Customer.js';
-import { calculateETA } from '../services/eta.service.js';
+import { calculateETA, quickETA } from '../services/eta.service.js';
 import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../services/combo.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.service.js';
@@ -1066,7 +1066,9 @@ export async function createManualOrder(req, res, next) {
       };
     }
 
-    const estimatedTime = await calculateETA(restaurantId, prepTimes);
+    // Cheap ETA now (no DB) so the punch responds fast; the accurate ETA is
+    // computed off the critical path in res.punchSideEffects and patched via socket.
+    const estimatedTime = quickETA(prepTimes);
     const manualRail = restaurant?.settings?.kitchen?.railModeEnabled === true;
 
     // Phase 3: assemble extra charges (auto-applied presets + ad-hoc), compute round-off.
@@ -1247,26 +1249,13 @@ export async function createManualOrder(req, res, next) {
       }).catch(() => {});
     }
 
-    await deductItemStock(orderItems, restaurantId, req.app.get('io'));
-    await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
-    await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
-
+    // Emit NOW so the KDS / other devices reflect the order immediately. Stock
+    // deduction, the notification and the accurate ETA are deferred below (they
+    // must not block the punch response — see res.punchSideEffects).
     const io = req.app.get('io');
     if (io) {
       io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
     }
-    try {
-      const type = orderNotificationType(order);
-      await createNotification(io, {
-        restaurantId, type,
-        title: type === 'pwa_order' ? 'New PWA order' : 'Order punched',
-        body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
-        severity: type === 'pwa_order' ? 'high' : 'info',
-        refType: 'order', refId: order._id,
-        deepLink: `/orders?focus=${order._id}`,
-        meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
-      });
-    } catch (e) { console.error('[notif] manual order create', e); }
 
     // -----------------------------------------------------------------------
     // Pay-&-punch: if a payment method or splits were supplied, record payment
@@ -1430,22 +1419,57 @@ export async function createManualOrder(req, res, next) {
       await printOrderReceipt(order, restaurant);
     }
 
-    // Fast POS e-bill: WhatsApp the invoice PDF to the customer, if the cashier
-    // requested it and the restaurant has it configured. Fire-and-forget — the order
-    // is already placed, so nothing here can fail the response.
-    if (paid && req.body?.sendEbill && order.customerPhone && restaurant?.settings?.whatsapp?.ebillEnabled) {
-      try {
-        const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
-        // Customer handed over their number at the counter and asked for the e-bill → record consent.
-        await setConsent(restaurantId, order.customerPhone, 'in', 'fast_pos');
-        sendEbillWhatsApp({ restaurant, customerPhone: order.customerPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber, total: order.total })
-          .catch((e) => console.error('[createManualOrder] e-bill whatsapp failed:', e.message));
-      } catch (e) {
-        console.error('[createManualOrder] e-bill build failed (order already placed):', e.message);
-      }
-    }
+    const wantsEbill = Boolean(paid && req.body?.sendEbill);
 
     res.status(201).json(order);
+
+    // Deferred, fire-and-forget — must NOT block the punch response. Stock
+    // deduction (recomputeAvailability), the notification, and the accurate ETA
+    // run here. Exposed so tests can `await res.punchSideEffects`; production
+    // never awaits it.
+    res.punchSideEffects = (async () => {
+      try {
+        await deductItemStock(orderItems, restaurantId, io);
+        await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
+        await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
+        try {
+          const type = orderNotificationType(order);
+          await createNotification(io, {
+            restaurantId, type,
+            title: type === 'pwa_order' ? 'New PWA order' : 'Order punched',
+            body: `${order.orderNumber || ''} — ${order.tableNumber ? 'Table ' + order.tableNumber : order.orderType}`,
+            severity: type === 'pwa_order' ? 'high' : 'info',
+            refType: 'order', refId: order._id,
+            deepLink: `/orders?focus=${order._id}`,
+            meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+          });
+        } catch (e) { console.error('[notif] manual order create', e); }
+        try {
+          const realETA = await calculateETA(restaurantId, prepTimes);
+          if (realETA != null && realETA !== estimatedTime) {
+            await Order.updateOne({ _id: order._id }, { $set: { estimatedTime: realETA } });
+            io?.to(`restaurant:${restaurantId}`).emit('order:updated', { ...order.toObject(), estimatedTime: realETA });
+          }
+        } catch { /* ETA refine is best-effort */ }
+        // Fast POS e-bill: build the invoice PDF and WhatsApp it. Deferred here so
+        // the (heavy) PDFKit render never blocks the punch response — the order is
+        // already placed, so nothing here can fail it.
+        if (wantsEbill && order.customerPhone && restaurant?.settings?.whatsapp?.ebillEnabled) {
+          try {
+            const pdf = await buildOrderInvoiceBuffer(order, restaurant, restaurant.settings?.gstRatePercent);
+            // Customer handed over their number at the counter and asked for the e-bill → record consent.
+            await setConsent(restaurantId, order.customerPhone, 'in', 'fast_pos');
+            sendEbillWhatsApp({ restaurant, customerPhone: order.customerPhone, pdfBuffer: pdf, invoiceNumber: order.orderNumber, total: order.total })
+              .catch((e) => console.error('[createManualOrder] e-bill whatsapp failed:', e.message));
+          } catch (e) {
+            console.error('[createManualOrder] e-bill build failed (order already placed):', e.message);
+          }
+        }
+      } catch (bgErr) {
+        console.error('[punch] manual deferred side-effects failed for', order?._id?.toString(), '—', bgErr?.message);
+      }
+    })();
+    return;
   } catch (err) {
     next(err);
   }

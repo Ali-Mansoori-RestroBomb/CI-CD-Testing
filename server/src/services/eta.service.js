@@ -71,6 +71,15 @@ export async function getAverageCookMinutes(restaurantId) {
   return Math.round(sum / minutes.length);
 }
 
+/**
+ * Cheap synchronous ETA (no DB) for the immediate punch response — just the
+ * slowest item's prep time. Refine with calculateETA() off the critical path.
+ */
+export function quickETA(orderItemsWithPrepTime) {
+  const prepTimes = (orderItemsWithPrepTime || []).map((i) => i.prepTime ?? 10);
+  return prepTimes.length ? Math.max(...prepTimes) : 10;
+}
+
 export async function calculateETA(restaurantId, orderItemsWithPrepTime) {
   const prepTimes = orderItemsWithPrepTime.map((i) => i.prepTime ?? 10);
   const maxPrepTime = prepTimes.length ? Math.max(...prepTimes) : 10;
