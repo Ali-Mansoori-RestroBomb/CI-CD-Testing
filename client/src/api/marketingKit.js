@@ -65,6 +65,10 @@ export function sendBroadcast(restaurantId, payload) {
   return axios.post(`/restaurants/${restaurantId}/marketing/broadcasts`, payload).then((r) => r.data);
 }
 
+export function getTodaysMove(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/today`).then((r) => r.data);
+}
+
 export function getContentPlan(restaurantId) {
   return axios.get(`/restaurants/${restaurantId}/marketing/social`).then((r) => r.data);
 }

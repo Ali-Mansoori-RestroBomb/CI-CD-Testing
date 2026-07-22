@@ -154,7 +154,14 @@ export default function ContentPage() {
     const weekSeen = {};
     const postsByDay = {};
     const BAND_OFFSETS = [2, 4, 6];
+    const monthPrefix = data?.month ? `${data.month}-` : null;
     posts.forEach((p, i) => {
+      // Offer/festival posts carry a real date → land on that exact day.
+      if (p.date && monthPrefix && p.date.startsWith(monthPrefix)) {
+        const d = Math.min(daysInMonth, Math.max(1, Number(p.date.slice(8, 10)) || 1));
+        (postsByDay[d] ||= []).push({ ...p, index: i });
+        return;
+      }
       const w = Math.min(4, Math.max(1, Number(p.week) || 1));
       const pos = weekSeen[w] || 0;
       weekSeen[w] = pos + 1;

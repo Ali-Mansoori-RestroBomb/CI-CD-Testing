@@ -632,6 +632,61 @@ export async function markPostDone(req, res, next) {
   }
 }
 
+/** GET /marketing/today — deterministic "Today's move": weather + festival + the
+ *  plan post to publish + a weather-fit Today's Special + an optional WhatsApp nudge.
+ *  No per-day AI spend; weather failures degrade to null. */
+export async function todaysMove(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const { getTodayWeather, cravingCategoriesFor } = await import('../services/marketingWeather.service.js');
+    const { festivalOn } = await import('../services/marketingFestivals.js');
+
+    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const weather = await getTodayWeather(restaurant); // null on any failure
+    const festivalToday = festivalOn(todayStr);
+
+    const month = currentMonthKey();
+    const plan = await MarketingContentPlan.findOne({ restaurantId: restaurant._id, month }).lean();
+    const posts = (plan?.posts || []).map((p, i) => ({ ...p, index: i }));
+    const post = posts.find((p) => p.date === todayStr)
+      || posts.find((p) => !p.posted)
+      || posts[0] || null;
+
+    let todaysSpecialSuggestion = null;
+    if (weather) {
+      const hints = cravingCategoriesFor(weather.band);
+      const items = await MenuItem.find({ restaurantId: restaurant._id, isAvailable: { $ne: false } })
+        .select('name category').limit(80).lean();
+      const match = items.find((it) => {
+        const hay = `${it.name} ${it.category || ''}`.toLowerCase();
+        return hints.some((h) => hay.includes(h));
+      });
+      if (match) todaysSpecialSuggestion = { menuItemId: match._id, name: match.name, reason: `Fits today's ${weather.band} weather` };
+    }
+
+    let whatsappNudge = null;
+    if (weather?.band === 'rain') {
+      whatsappNudge = { audience: 'all', draft: `Baarish ka mood? Aaj garam-garam ${todaysSpecialSuggestion?.name || 'snacks'} + chai — ${restaurant.name} mein aa jao!` };
+    } else if (festivalToday) {
+      whatsappNudge = { audience: 'all', draft: `Happy ${festivalToday.name}! Aaj special hai ${restaurant.name} mein — family ko lao, celebrate karo.` };
+    } else if (weather?.band === 'hot') {
+      whatsappNudge = { audience: 'all', draft: `Garmi mein thanda-thanda! Aaj ${todaysSpecialSuggestion?.name || 'cold coffee'} ready hai — ${restaurant.name}.` };
+    }
+
+    return res.json({
+      date: todayStr,
+      weather: weather ? { band: weather.band, tempMax: weather.tempMax, precipProb: weather.precipProb } : null,
+      festivalToday: festivalToday ? { name: festivalToday.name } : null,
+      post,
+      todaysSpecialSuggestion,
+      whatsappNudge,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function attribution(req, res, next) {
   try {
     const restaurant = await loadRestaurant(req, res);

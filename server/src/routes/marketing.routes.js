@@ -36,6 +36,7 @@ router.post('/:restaurantId/marketing/broadcasts', ...gate, marketingController.
 router.get('/:restaurantId/marketing/social', ...gate, marketingController.getContentPlan);
 router.post('/:restaurantId/marketing/social/generate', ...gate, marketingController.generateContentPlan);
 router.patch('/:restaurantId/marketing/social/posts/:index', ...gate, marketingController.markPostDone);
+router.get('/:restaurantId/marketing/today', ...gate, marketingController.todaysMove);
 router.post('/:restaurantId/marketing/events', ...gate, marketingController.createEvent);
 router.get('/:restaurantId/marketing/events', ...gate, marketingController.listEvents);
 router.get('/:restaurantId/marketing/events/:eventId/poster-pdf', ...gate, marketingController.eventPosterPdf);
