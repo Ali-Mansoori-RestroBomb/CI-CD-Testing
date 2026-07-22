@@ -69,6 +69,10 @@ export function getTodaysMove(restaurantId) {
   return axios.get(`/restaurants/${restaurantId}/marketing/today`).then((r) => r.data);
 }
 
+export function getCompetitorRadar(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/marketing/competitors`).then((r) => r.data);
+}
+
 export function getContentPlan(restaurantId) {
   return axios.get(`/restaurants/${restaurantId}/marketing/social`).then((r) => r.data);
 }

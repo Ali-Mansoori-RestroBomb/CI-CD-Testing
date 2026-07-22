@@ -7,6 +7,7 @@ import Alert from '../../../components/ui/Alert.jsx';
 import MarketingPage from './MarketingPage.jsx';
 import { getMarketingStats, saveTodaySpecial, requestUpgrade } from '../../../api/marketingKit.js';
 import TodaysMoveCard from './TodaysMoveCard.jsx';
+import CompetitorRadarCard from './CompetitorRadarCard.jsx';
 
 /* Inline icons (match app icon language: 24px viewBox, stroke 2) */
 function StarIcon({ className }) {
@@ -314,6 +315,9 @@ export default function MarketingHomePage() {
 
       {/* Today's move — live weather/festival-aware suggestion */}
       <TodaysMoveCard />
+
+      {/* Competitor radar — how you compare nearby on Google */}
+      <CompetitorRadarCard />
 
       {/* Today's special — the one daily action, up top */}
       <section className="mb-6 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-5 shadow-card">

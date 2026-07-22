@@ -58,7 +58,7 @@ export function _setCampaignForTests({ draft, isConnected, run } = {}) {
 
 async function loadRestaurant(req, res) {
   const restaurant = await Restaurant.findById(req.params.restaurantId)
-    .select('name slug plan settings.marketing owner.phone owner.email owner.name city')
+    .select('name slug plan settings.marketing owner.phone owner.email owner.name city pincode location')
     .lean();
   if (!restaurant) {
     res.status(404).json({ error: 'Restaurant not found' });
@@ -682,6 +682,42 @@ export async function todaysMove(req, res, next) {
       todaysSpecialSuggestion,
       whatsappNudge,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** GET /marketing/competitors — Google Places competitor radar (you vs top-3
+ *  nearby + reviews-to-overtake). Cached weekly; degrades to available:false. */
+export async function competitorRadar(req, res, next) {
+  try {
+    const restaurant = await loadRestaurant(req, res);
+    if (!restaurant) return;
+    const CompetitorCache = (await import('../models/MarketingCompetitorCache.js')).default;
+    const WEEK = 7 * 86400000;
+    const cached = await CompetitorCache.findOne({ restaurantId: restaurant._id }).lean();
+    if (cached && Date.now() - new Date(cached.fetchedAt).getTime() < WEEK) {
+      return res.json({ ...cached.payload, fetchedAt: cached.fetchedAt });
+    }
+
+    const { resolveGeo } = await import('../services/marketingWeather.service.js');
+    const { searchNearbyCompetitors, getGoogleSnapshot, buildCompetitorRadar } = await import('../services/places.service.js');
+    const geo = await resolveGeo(restaurant);
+    if (!geo) return res.json({ available: false });
+
+    const snap = await getGoogleSnapshot(restaurant).catch(() => null);
+    const you = snap && snap.rating != null ? { rating: snap.rating, count: snap.reviewCount ?? 0 } : null;
+
+    const nearby = await searchNearbyCompetitors(geo.lat, geo.lng);
+    const { topNearby, reviewsToOvertake } = buildCompetitorRadar(you, nearby, restaurant.name);
+
+    const payload = { available: true, you, topNearby, reviewsToOvertake };
+    await CompetitorCache.findOneAndUpdate(
+      { restaurantId: restaurant._id },
+      { $set: { payload, fetchedAt: new Date() } },
+      { upsert: true },
+    );
+    return res.json({ ...payload, fetchedAt: new Date() });
   } catch (err) {
     next(err);
   }

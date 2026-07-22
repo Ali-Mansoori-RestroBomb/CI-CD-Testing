@@ -161,3 +161,63 @@ export async function getGoogleSnapshot(restaurant) {
     hasSummary: g.hasSummary ?? null,
   };
 }
+
+/**
+ * Nearby restaurants via Google Places (New) Nearby Search — Basic field-masked
+ * data (rating + count + price), for the marketing competitor radar. Cheap; the
+ * caller caches weekly. Returns [] on empty, null on missing key / any failure.
+ */
+export async function searchNearbyCompetitors(lat, lng, deps = {}) {
+  const apiKey = process.env.GOOGLE_PLACES_API_KEY;
+  if (!apiKey || lat == null || lng == null) return null;
+  const doFetch = deps.fetch || fetch;
+  try {
+    const res = await doFetch('https://places.googleapis.com/v1/places:searchNearby', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': 'places.displayName,places.rating,places.userRatingCount,places.priceLevel',
+      },
+      body: JSON.stringify({
+        includedTypes: ['restaurant'],
+        maxResultCount: 20,
+        locationRestriction: { circle: { center: { latitude: lat, longitude: lng }, radius: 1500 } },
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return (data.places || []).map((p) => ({
+      name: p.displayName?.text || '',
+      rating: p.rating ?? null,
+      count: p.userRatingCount ?? null,
+      priceLevel: p.priceLevel ?? null,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure radar math: from `you` {rating,count} + a list of nearby {name,rating,count},
+ * excluding the venue itself, produce top-3 nearby (>=20 reviews) and the extra
+ * 5-star reviews to overtake the lowest-rated competitor above you.
+ *   (R*n + 5x)/(n+x) > A  →  x = ceil(n*(A-R)/(5-A))
+ */
+export function buildCompetitorRadar(you, nearby, ownName = '') {
+  const own = String(ownName || '').trim().toLowerCase();
+  const competitors = (nearby || [])
+    .filter((c) => c.rating != null && (c.count ?? 0) >= 20 && String(c.name).trim().toLowerCase() !== own)
+    .sort((a, b) => b.rating - a.rating);
+  const topNearby = competitors.slice(0, 3).map((c) => ({ name: c.name, rating: c.rating, count: c.count }));
+  let reviewsToOvertake = null;
+  if (you && you.rating != null && you.count > 0) {
+    const above = competitors.filter((c) => c.rating > you.rating).sort((a, b) => a.rating - b.rating)[0];
+    if (above) {
+      const den = 5 - above.rating;
+      const x = den > 0 ? Math.ceil((you.count * (above.rating - you.rating)) / den) : null;
+      if (x && x > 0) reviewsToOvertake = { competitor: above.name, reviews: x };
+    }
+  }
+  return { topNearby, reviewsToOvertake };
+}
