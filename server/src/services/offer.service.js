@@ -2,6 +2,7 @@ import Offer from '../models/Offer.js';
 import MenuItem from '../models/MenuItem.js';
 import { isOfferLiveNow } from './offerTiming.js';
 import { clearPriceOverrideCache } from './offerPrice.service.js';
+import { getActiveComboOffers, clearComboOfferCache } from './comboCache.service.js';
 
 const bad = (m) => {
   const e = new Error(m);
@@ -107,6 +108,7 @@ export async function createOfferForRestaurant(restaurantId, body, actor) {
 
   const offer = await Offer.create(offerData);
   if (offer.type === 'price_override') clearPriceOverrideCache();
+  if (offer.type === 'combo') clearComboOfferCache();
   return offer;
 }
 
@@ -273,6 +275,12 @@ export async function recomputeAppliedOffer(order) {
  * @param {Array<{menuItemId, price, quantity}>} items
  * @returns {{ appliedCombos: Array<{offerId, label, comboPrice, sets, discountAmount}>, totalDiscount: number }}
  */
+/** DB-backed combo resolution: fetch live combos for the restaurant, then allocate. */
+export async function resolveOrderCombos(restaurantId, items) {
+  const comboOffers = await getActiveComboOffers(restaurantId);
+  return resolveAutoCombos(comboOffers, items);
+}
+
 export function resolveAutoCombos(comboOffers, items) {
   const availQty = new Map();   // itemIdStr -> remaining quantity
   const unitPrice = new Map();  // itemIdStr -> unit line price

@@ -200,6 +200,16 @@ const OrderSchema = new Schema(
       label: { type: String },
       discountAmount: { type: Number, default: 0 },
     },
+    appliedCombos: {
+      type: [{
+        offerId: { type: Schema.Types.ObjectId, ref: 'Offer' },
+        label: { type: String },
+        comboPrice: { type: Number },
+        sets: { type: Number, default: 1 },
+        discountAmount: { type: Number, default: 0 },
+      }],
+      default: undefined,
+    },
     waveProgress: {
       type: [{
         courseOrder: { type: Number, required: true },
