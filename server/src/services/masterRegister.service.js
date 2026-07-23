@@ -16,6 +16,7 @@ import PurchaseOrder from '../models/PurchaseOrder.js';
 import Staff from '../models/Staff.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { orderTenderBuckets } from '../utils/paymentTender.js';
 
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
 const round2 = (n) => Math.round((n || 0) * 100) / 100;
@@ -70,7 +71,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     Order.find({
       restaurantId, createdAt: { $gte: start, $lt: end },
       isPlaceholder: { $ne: true }, isDummy: { $ne: true },
-    }).select('createdAt total paymentMethod status internal items').lean(),
+    }).select('createdAt total paymentMethod payment.split status internal items').lean(),
     Expense.find({
       restaurantId, occurredAt: { $gte: start, $lt: end },
       'voided.isVoided': { $ne: true }, 'approval.status': 'approved',
@@ -91,9 +92,12 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     if (!LIVE_STATUSES.includes(o.status)) continue;
     const k = key(o.createdAt);
     const bucket = salesByDay.get(k) || { sales: 0, byMethod: emptyByMethod(), orderCount: 0 };
-    const method = o.paymentMethod === 'manual' ? 'cash' : (o.paymentMethod || 'unpaid');
     bucket.sales += o.total || 0;
-    bucket.byMethod[method] = (bucket.byMethod[method] || 0) + (o.total || 0);
+    // Split-aware: distribute the bill's ₹ across the methods it was paid with (folds
+    // manual → cash) so cash and digital columns reconcile against the physical drawer.
+    for (const t of orderTenderBuckets(o)) {
+      bucket.byMethod[t.method] = (bucket.byMethod[t.method] || 0) + (t.amount || 0);
+    }
     bucket.orderCount += 1;
     salesByDay.set(k, bucket);
   }

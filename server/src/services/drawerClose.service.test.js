@@ -73,6 +73,23 @@ describe('autoCloseOverdueDrawers', () => {
     assert.equal(report.openedByName, 'Ramesh', 'opener is preserved');
   });
 
+  it('a split-tender bill raises expected cash by ONLY its cash portion', async () => {
+    const r = await seedRestaurant('06:00');
+    const shiftStart = at(-1, 10);
+    const shiftEnd = at(0, 6);
+    // ₹247 split: ₹100 cash + ₹147 UPI (top-level collapses to 'manual').
+    await Order.create({
+      restaurantId: r._id, orderNumber: 'ORD-SPLIT', orderType: 'counter',
+      total: 247, paymentMethod: 'manual', status: 'served', createdAt: at(-1, 20),
+      payment: { status: 'paid', split: [{ method: 'cash', amount: 100 }, { method: 'upi', amount: 147 }] },
+    });
+    const fields = await svc.buildCloseReportFields(r._id, { shiftStart, shiftEnd, openingFloat: 500, actualCash: 0 });
+    // Expected cash = float 500 + cash slice 100 (NOT the whole ₹247).
+    assert.equal(fields.paymentSummary.cash.expected, 600, 'only the ₹100 cash slice hits the drawer');
+    assert.equal(fields.paymentSummary.upi.total, 147, 'UPI slice tracked separately');
+    assert.equal(fields.totalRevenue, 247, 'full bill still counts as revenue');
+  });
+
   it('leaves a drawer opened in the CURRENT business day alone', async () => {
     const r = await seedRestaurant('06:00');
     await ShiftReport.create({ restaurantId: r._id, status: 'open', shiftDate: at(0, 7), openedAt: at(0, 7), windowFrom: at(0, 7), openingFloat: 0 });

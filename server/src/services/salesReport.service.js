@@ -13,6 +13,7 @@ import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import MenuItem from '../models/MenuItem.js';
+import { tenderProjectStages } from '../utils/paymentTender.js';
 
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
 
@@ -53,7 +54,8 @@ export async function salesSummary(rid, start, end, timezone) {
         ],
         byPayment: [
           { $match: { status: { $in: LIVE_STATUSES } } },
-          { $group: { _id: { $ifNull: ['$paymentMethod', 'unpaid'] }, orders: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
+          ...tenderProjectStages(),
+          { $group: { _id: '$__tenders.method', orders: { $sum: 1 }, revenue: { $sum: '$__tenders.amount' } } },
         ],
         byChannel: [
           { $match: { status: { $in: LIVE_STATUSES } } },
@@ -234,7 +236,8 @@ export async function salesByCategory(rid, start, end) {
 export async function salesPayments(rid, start, end) {
   const rows = await Order.aggregate([
     { $match: liveMatch(rid, start, end) },
-    { $group: { _id: { $ifNull: ['$paymentMethod', 'unpaid'] }, orders: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
+    ...tenderProjectStages(),
+    { $group: { _id: '$__tenders.method', orders: { $sum: 1 }, revenue: { $sum: '$__tenders.amount' } } },
     { $sort: { revenue: -1 } },
   ]);
   const out = {};

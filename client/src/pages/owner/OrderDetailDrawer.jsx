@@ -691,12 +691,37 @@ export default function OrderDetailDrawer({
                 <span className="text-gray-900">Total</span>
                 <span className="text-gray-900">₹{order.total}</span>
               </div>
-              {order.paymentMethod && (
-                <div className="flex justify-between pt-1">
-                  <span className="text-gray-400">Method</span>
-                  <span className="text-gray-700 capitalize">{order.paymentMethod}</span>
-                </div>
-              )}
+              {(() => {
+                // Split-tender bill: show the real breakdown (Cash ₹X · UPI ₹Y) instead of the
+                // bare "manual" the top-level paymentMethod collapses to for a split.
+                const LABEL = { cash: 'Cash', manual: 'Cash', upi: 'UPI', card: 'Card', online: 'Online' };
+                const splitRows = Array.isArray(order.payment?.split)
+                  ? order.payment.split.filter((r) => r && Number(r.amount) > 0)
+                  : [];
+                if (splitRows.length > 1) {
+                  return (
+                    <>
+                      <div className="flex justify-between pt-1">
+                        <span className="text-gray-400">Method</span>
+                        <span className="text-gray-700">Split</span>
+                      </div>
+                      {splitRows.map((r, i) => (
+                        <div key={i} className="flex justify-between pl-3 text-[13px]">
+                          <span className="text-gray-400">{LABEL[r.method] || r.method}</span>
+                          <span className="text-gray-600">₹{Math.round(Number(r.amount))}</span>
+                        </div>
+                      ))}
+                    </>
+                  );
+                }
+                if (!order.paymentMethod) return null;
+                return (
+                  <div className="flex justify-between pt-1">
+                    <span className="text-gray-400">Method</span>
+                    <span className="text-gray-700">{LABEL[order.paymentMethod] || order.paymentMethod}</span>
+                  </div>
+                );
+              })()}
               {order.payment?.status && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Payment status</span>
