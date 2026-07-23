@@ -219,6 +219,9 @@ export default function SettleSheet({
   // cart/order-only
   lineItems,
   total: propTotal,
+  // Auto-applied combos (cart/order mode) — already subtracted from `total` by the
+  // caller; passed here only to render one transparency line per combo.
+  appliedCombos: appliedCombosProp = [],
   // order-mode only: discount already baked into `total` from when the order was punched
   // (order.discountAmount). The server REPLACES it if a new offer/discount is chosen at
   // settle, so we add it back before subtracting the new one (mirrors session replace-logic).
@@ -1171,6 +1174,13 @@ export default function SettleSheet({
                 )}
               </div>
             )}
+            {/* Auto-applied combos (cart/order mode) — already baked into `total` */}
+            {!isSession && appliedCombosProp.map((c) => (
+              <div key={c.offerId} className="flex justify-between py-0.5">
+                <span className="text-xs text-emerald-700">{c.label}{c.sets > 1 ? ` ×${c.sets}` : ''}</span>
+                <span className="text-xs text-emerald-700 tabular-nums">−{rupee(c.discountAmount)}</span>
+              </div>
+            ))}
             {/* Offer discount preview in cart/order mode */}
             {!isSession && offerSelected && selectedOfferRow && selectedOfferRow.discountPreview > 0 && (
               <div className="flex justify-between py-0.5">

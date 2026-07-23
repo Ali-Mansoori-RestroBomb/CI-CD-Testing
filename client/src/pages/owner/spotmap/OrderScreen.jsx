@@ -2108,7 +2108,8 @@ export default function OrderScreen({
           restaurantId={restaurantId}
           table={{ tableId: null, tableNumber: target.label || 'Counter' }}
           lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
-          total={total}
+          total={Math.max(0, total - comboDiscount)}
+          appliedCombos={autoCombo.appliedCombos}
           discounts={discounts}
           upiId={upiId}
           offers={offers}

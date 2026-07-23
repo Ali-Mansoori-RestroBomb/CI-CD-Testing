@@ -658,12 +658,24 @@ export default function OrderDetailDrawer({
                   <span className="text-gray-700">₹{order.deliveryCharge}</span>
                 </div>
               )}
+              {/* Auto-applied combos — one line each (stacked). */}
+              {(order.appliedCombos || []).map((c) => (
+                <div key={c.offerId} className="flex justify-between text-emerald-600">
+                  <span>{c.label}{c.sets > 1 ? ` ×${c.sets}` : ''}</span>
+                  <span>-₹{c.discountAmount}</span>
+                </div>
+              ))}
               {(() => {
-                // Unified discount line: manual/preset discount OR an applied offer.
-                // order.discountAmount is written on settle (counter + dine-in); fall
-                // back to the offer's own amount for historical orders.
+                // Unified discount line for the NON-combo portion (manual/preset
+                // discount OR an applied offer). order.discountAmount is written on
+                // settle and includes combos, so subtract the combo total here to
+                // avoid double-showing. Fall back to the offer's own amount for
+                // historical orders.
+                const comboTotal = (order.appliedCombos || [])
+                  .reduce((s, c) => s + (Number(c.discountAmount) || 0), 0);
                 const discountAmt = Number(order.discountAmount) || Number(order.appliedOffer?.discountAmount) || 0;
-                if (discountAmt <= 0) return null;
+                const nonCombo = Math.round((discountAmt - comboTotal) * 100) / 100;
+                if (nonCombo <= 0) return null;
                 const label = order.manualDiscount?.name
                   || order.appliedOffer?.label
                   || order.appliedOffer?.code
@@ -671,7 +683,7 @@ export default function OrderDetailDrawer({
                 return (
                   <div className="flex justify-between text-emerald-600">
                     <span>Discount ({label})</span>
-                    <span>-₹{discountAmt}</span>
+                    <span>-₹{nonCombo}</span>
                   </div>
                 );
               })()}

@@ -197,7 +197,16 @@ export function mergeDineInBySession(orders) {
       subtotal: contributing.reduce((s, r) => s + (Number(r.subtotal ?? r.total) || 0), 0),
       total: contributing.reduce((s, r) => s + (Number(r.total) || 0), 0),
       discountAmount: contributing.reduce(
-        (s, r) => s + (Number(r.discountAmount ?? r.appliedOffer?.discountAmount ?? 0) || 0),
+        (s, r) => {
+          // discountAmount (set on settle) already includes combos; for punch
+          // orders it's absent, so fall back to the offer + combo amounts.
+          const comboTotal = (r.appliedCombos || [])
+            .reduce((cs, c) => cs + (Number(c.discountAmount) || 0), 0);
+          const amt = r.discountAmount != null
+            ? Number(r.discountAmount) || 0
+            : (Number(r.appliedOffer?.discountAmount) || 0) + comboTotal;
+          return s + amt;
+        },
         0,
       ),
       status: pickGroupStatus(rounds),
