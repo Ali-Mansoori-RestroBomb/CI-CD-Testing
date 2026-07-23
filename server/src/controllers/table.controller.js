@@ -20,7 +20,9 @@ import {
   isManualDiscountReason,
   isItemAdjustmentReason,
   ordersRawSubtotal,
+  orderRawSubtotal,
   distributeSessionTotals,
+  allocateByWeight,
   isItemVoided,
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
@@ -1094,7 +1096,8 @@ export async function markBillDone(req, res, next) {
 
     const now = new Date();
     const closedBy = req.user?.id?.toString() || req.user?._id?.toString() || 'owner';
-    const primaryMethod = splits.length > 1 ? 'manual' : splits[0].method;
+    const isSplitTender = splits.length > 1;
+    const primaryMethod = isSplitTender ? 'manual' : splits[0].method;
 
     sessionDoc.payment = sessionDoc.payment || {};
     sessionDoc.payment.status = 'paid';
@@ -1109,15 +1112,46 @@ export async function markBillDone(req, res, next) {
     // meal otherwise keep no paymentMethod, so order-level reports (Cash Register live
     // drawer, today-summary byPayment) miscount the sale — e.g. a cash bill lands in
     // "online". primaryMethod is 'manual' for split payments (folds into cash downstream).
-    await Order.updateMany(
-      { restaurantId, sessionId: sessionDoc._id, status: { $ne: 'cancelled' } },
-      { $set: {
-        paymentMethod: primaryMethod,
-        'payment.status': 'paid',
-        'payment.method': primaryMethod, // enum now includes upi/card/online (see Order.js)
-        'payment.paidAt': now,
-      } },
-    );
+    if (isSplitTender) {
+      // Split tender: the breakdown lives session-wide but every money report aggregates
+      // per ORDER, so allocate each method's ₹ across this session's orders proportional to
+      // their raw subtotal (largest-remainder → parts sum exactly to each method's total).
+      // Each order carries its share on `payment.split`; split-aware reporting distributes
+      // the order's revenue across those methods instead of folding the whole bill into cash.
+      const weights = orders.map((o) => orderRawSubtotal(o));
+      const perMethodParts = splits.map((s) => allocateByWeight(weights, s.amount));
+      await Order.bulkWrite(
+        orders.map((o, i) => {
+          const orderSplit = splits
+            .map((s, si) => ({ method: s.method, amount: perMethodParts[si][i] }))
+            .filter((r) => r.amount > 0);
+          return {
+            updateOne: {
+              filter: { _id: o._id },
+              update: { $set: {
+                paymentMethod: primaryMethod,
+                'payment.status': 'paid',
+                'payment.method': primaryMethod,
+                'payment.paidAt': now,
+                'payment.split': orderSplit,
+              } },
+            },
+          };
+        }),
+        { ordered: false },
+      );
+    } else {
+      await Order.updateMany(
+        { restaurantId, sessionId: sessionDoc._id, status: { $ne: 'cancelled' } },
+        { $set: {
+          paymentMethod: primaryMethod,
+          'payment.status': 'paid',
+          'payment.method': primaryMethod, // enum now includes upi/card/online (see Order.js)
+          'payment.paidAt': now,
+          'payment.split': splits, // single-tender: one row (mirrors session)
+        } },
+      );
+    }
 
     // Phase 2: when spot-map ordering is on, settling auto-serves any still-open items.
     const rstFlags = restaurantRow; // reuse the settle's restaurant read

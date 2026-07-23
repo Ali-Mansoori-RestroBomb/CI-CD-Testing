@@ -17,6 +17,7 @@ import Order from '../models/Order.js';
 import Expense from '../models/Expense.js';
 import Restaurant from '../models/Restaurant.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { orderTenderBuckets } from '../utils/paymentTender.js';
 
 /** Most recent business-day start at or before `now` (server-local, like openShift). */
 export function businessDayStartFor(now, offsetMin) {
@@ -51,20 +52,14 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     }
     const amount = order.total || 0;
     totalRevenue += amount;
-    switch (order.paymentMethod) {
-      case 'cash':
-      case 'manual': // manual folds into cash — must match getCurrentShift's live drawer math
-        cashExpected += amount;
-        break;
-      case 'card':
-        cardTotal += amount;
-        break;
-      case 'upi':
-        upiTotal += amount;
-        break;
-      default:
-        onlineTotal += amount;
-        break;
+    // Split-aware (must match getCurrentShift's live drawer math): a split bill's ₹ lands in
+    // each method it was paid with, so only its CASH portion raises the expected drawer.
+    // manual folds into cash; online/unpaid bucket into onlineTotal (as the old default did).
+    for (const t of orderTenderBuckets(order)) {
+      if (t.method === 'cash') cashExpected += t.amount;
+      else if (t.method === 'card') cardTotal += t.amount;
+      else if (t.method === 'upi') upiTotal += t.amount;
+      else onlineTotal += t.amount;
     }
   }
 

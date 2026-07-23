@@ -8,6 +8,7 @@ import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { buildCloseReportFields, businessDayStartFor } from '../services/drawerClose.service.js';
+import { orderTenderBuckets, isSplitTender } from '../utils/paymentTender.js';
 import { resolveWindow } from './todayReport.controller.js';
 import { buildGiveawayBreakdown } from '../services/giveawayReport.service.js';
 
@@ -191,13 +192,8 @@ export async function openShift(req, res, next) {
  */
 export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
   // A missing payment method = not yet settled (order still cooking / open table) → 'unpaid',
-  // NOT 'online'. Only an explicit 'online' method counts as an online sale.
-  const bucket = (m) =>
-    (m === 'cash' || m === 'manual') ? 'cash'
-      : m === 'upi' ? 'upi'
-        : m === 'card' ? 'card'
-          : m === 'online' ? 'online'
-            : 'unpaid';
+  // NOT 'online'. Only an explicit 'online' method counts as an online sale. Split-tender
+  // orders distribute their ₹ across methods via orderTenderBuckets (below).
   const bm = {
     cash: { count: 0, amount: 0, discount: 0, _items: new Map() },
     upi: { count: 0, amount: 0, discount: 0, _items: new Map() },
@@ -207,9 +203,17 @@ export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
   };
   for (const o of orders) {
     if (o.status === 'cancelled') continue;
-    const b = bm[bucket(o.paymentMethod)];
+    // Split-aware amounts: a split bill's ₹ lands in each method it was paid with.
+    // Count / discount / top-items are attributed to the DOMINANT method (largest slice) —
+    // splitting item lines across tenders isn't meaningful, but the money must reconcile.
+    const tenders = orderTenderBuckets(o); // folds manual → cash; unknown → unpaid
+    for (const t of tenders) {
+      const dest = bm[t.method] || bm.unpaid;
+      dest.amount += t.amount || 0;
+    }
+    const dominant = tenders.reduce((a, b2) => (b2.amount > a.amount ? b2 : a), tenders[0]);
+    const b = bm[dominant?.method] || bm.unpaid;
     b.count += 1;
-    b.amount += o.total || 0;
     b.discount += o.discountAmount || 0;
     for (const it of o.items || []) {
       if (it.billAdjustment?.voided) continue; // post-settle voided line — not sold
@@ -249,7 +253,7 @@ export async function getCurrentShift(req, res, next) {
     // All four window reads are independent — fetch in parallel, then tally in memory.
     const [orders, expenses, discSessions, creditPOsRaw] = await Promise.all([
       Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
-        .select('total paymentMethod status orderNumber createdAt tableNumber items discountAmount').lean(),
+        .select('total paymentMethod payment.split status orderNumber createdAt tableNumber items discountAmount').lean(),
       Expense.find({
         restaurantId: rid, 'approval.status': 'approved',
         'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
@@ -270,19 +274,26 @@ export async function getCurrentShift(req, res, next) {
       if (o.status === 'cancelled') continue;
       const amt = o.total || 0;
       revenue += amt; count += 1;
-      const isCashSale = o.paymentMethod === 'cash' || o.paymentMethod === 'manual';
       // No payment method yet = order still cooking / table open → UNPAID, not online.
-      const isUnpaid = !o.paymentMethod;
-      if (isCashSale) cashSales += amt;
-      else if (o.paymentMethod === 'upi') upi += amt;
-      else if (o.paymentMethod === 'card') card += amt;
-      else if (o.paymentMethod === 'online') online += amt;
-      else unpaid += amt;
+      const isUnpaid = !o.paymentMethod && !isSplitTender(o);
+      // Split-aware: distribute the bill's ₹ across the methods it was actually paid with,
+      // so the drawer expects only the CASH portion of a split (not the whole bill).
+      const tenders = orderTenderBuckets(o); // folds manual → cash
+      for (const t of tenders) {
+        if (t.method === 'cash') cashSales += t.amount;
+        else if (t.method === 'upi') upi += t.amount;
+        else if (t.method === 'card') card += t.amount;
+        else if (t.method === 'online') online += t.amount;
+        else unpaid += t.amount;
+      }
+      const hasCash = tenders.some((t) => t.method === 'cash');
+      const split = isSplitTender(o);
       saleEntries.push({
-        id: String(o._id), kind: 'sale', channel: isCashSale ? 'cash' : 'online',
+        id: String(o._id), kind: 'sale', channel: hasCash ? 'cash' : 'online',
         title: o.tableNumber != null ? `Table ${o.tableNumber}` : (o.orderNumber || 'Sale'),
         label: o.orderNumber || 'Sale',
-        method: o.paymentMethod || 'unpaid',
+        method: split ? 'split' : (o.paymentMethod || 'unpaid'),
+        split: split ? tenders.map((t) => ({ method: t.method, amount: t.amount })) : undefined,
         unpaid: isUnpaid,
         amount: amt, at: o.createdAt,
       });
