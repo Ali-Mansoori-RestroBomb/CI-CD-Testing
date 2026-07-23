@@ -5,6 +5,7 @@ import {
   lineTotal,
   orderRawSubtotal,
   cappedOfferDiscountForOrder,
+  cappedComboDiscountForOrder,
   sanitizeOrdersForCustomer,
   isItemVoided,
 } from './sessionBill.service.js';
@@ -32,6 +33,34 @@ describe('sessionBill.service', () => {
     assert.equal(b.manualDiscountAmount, 50);
     assert.equal(b.taxableValue, 120);
     assert.ok(b.grandTotal > 120);
+  });
+
+  it('includes appliedCombos discount in the session total', () => {
+    const order = {
+      status: 'served',
+      items: [
+        { quantity: 1, price: 110 }, { quantity: 1, price: 110 },
+        { quantity: 1, price: 110 }, { quantity: 1, price: 110 },
+      ],
+      appliedCombos: [{ offerId: 'x', label: '4 Pizza', comboPrice: 299, sets: 1, discountAmount: 141 }],
+      charges: [],
+    };
+    assert.equal(cappedComboDiscountForOrder(order), 141);
+    const bill = computeSessionBill(null, [order], 0);
+    // 440 subtotal - 141 combo = 299 grand total (no GST)
+    assert.equal(bill.grandTotal, 299);
+  });
+
+  it('stacks a manual appliedOffer on top of combos', () => {
+    const order = {
+      status: 'served',
+      items: [{ quantity: 1, price: 110 }, { quantity: 1, price: 110 }, { quantity: 1, price: 110 }, { quantity: 1, price: 110 }],
+      appliedCombos: [{ offerId: 'x', label: '4 Pizza', comboPrice: 299, sets: 1, discountAmount: 141 }],
+      appliedOffer: { offerId: 'y', label: '10% off', discountAmount: 30 },
+      charges: [],
+    };
+    const bill = computeSessionBill(null, [order], 0);
+    assert.equal(bill.grandTotal, 269); // 440 - 141 - 30
   });
 
   it('replacedOffer zeroes offer discounts', () => {
