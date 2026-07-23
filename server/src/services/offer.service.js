@@ -275,9 +275,18 @@ export async function recomputeAppliedOffer(order) {
  * @param {Array<{menuItemId, price, quantity}>} items
  * @returns {{ appliedCombos: Array<{offerId, label, comboPrice, sets, discountAmount}>, totalDiscount: number }}
  */
-/** DB-backed combo resolution: fetch live combos for the restaurant, then allocate. */
-export async function resolveOrderCombos(restaurantId, items) {
-  const comboOffers = await getActiveComboOffers(restaurantId);
+/**
+ * DB-backed combo resolution: fetch live combos for the restaurant, then allocate.
+ * `excludeOfferId` drops one combo from the auto layer — used when that combo is
+ * already carried in the single manual `appliedOffer` slot (e.g. a legacy order,
+ * or a combo passed explicitly as the manual offer), so it isn't counted twice.
+ */
+export async function resolveOrderCombos(restaurantId, items, excludeOfferId = null) {
+  let comboOffers = await getActiveComboOffers(restaurantId);
+  if (excludeOfferId) {
+    const ex = String(excludeOfferId);
+    comboOffers = comboOffers.filter((o) => String(o._id) !== ex);
+  }
   return resolveAutoCombos(comboOffers, items);
 }
 
@@ -285,13 +294,15 @@ export async function resolveOrderCombos(restaurantId, items) {
  * Re-price an order's appliedCombos against its remaining LIVE (non-voided)
  * items — called after void/decrement/edit so a combo can't outlive the items
  * that earned it. Parallels recomputeAppliedOffer for the manual offer slot.
+ * Excludes any combo sitting in the manual appliedOffer slot (no double count).
  */
 export async function recomputeAutoCombos(order) {
   if (!order) return;
   const liveItems = (order.items || [])
     .filter((it) => it?.billAdjustment?.voided !== true)
     .map((it) => ({ menuItemId: it.menuItemId, price: it.price, quantity: it.quantity }));
-  const { appliedCombos } = await resolveOrderCombos(order.restaurantId, liveItems);
+  const { appliedCombos } = await resolveOrderCombos(
+    order.restaurantId, liveItems, order.appliedOffer?.offerId || null);
   order.appliedCombos = appliedCombos;
   if (typeof order.markModified === 'function') order.markModified('appliedCombos');
 }

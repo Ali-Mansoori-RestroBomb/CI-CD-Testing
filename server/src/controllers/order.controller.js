@@ -523,6 +523,7 @@ export async function createOrder(req, res, next) {
     const { appliedCombos, totalDiscount: comboDiscount } = await resolveOrderCombos(
       restaurantId,
       orderItems.map((i) => ({ menuItemId: i.menuItemId, price: i.price, quantity: i.quantity })),
+      appliedOffer?.offerId || null,
     );
     discountAmount += comboDiscount;
 
@@ -1134,6 +1135,7 @@ export async function createManualOrder(req, res, next) {
       await resolveOrderCombos(
         restaurantId,
         orderItems.map((i) => ({ menuItemId: i.menuItemId, price: i.price, quantity: i.quantity })),
+        manualAppliedOffer?.offerId || null,
       );
     const finalTotal = Math.max(0, roundedTotal - offerDiscountAmount - comboDiscount2) + deliveryFee;
 
@@ -3150,6 +3152,11 @@ export async function settleCounterOrder(req, res, next) {
       };
     }
 
+    // Auto-combos: re-price against current non-voided items so an edited/voided
+    // cart settles at the right combo discount. Usage was already bumped at
+    // creation, so no re-bump here.
+    await recomputeAutoCombos(order);
+
     // Build a minimal session-like object so computeSessionBill can resolve
     // the manualDiscount field (it reads session?.manualDiscount).
     const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
@@ -3388,6 +3395,7 @@ export async function voidOrderItem(req, res, next) {
     //    First re-price the stored offer against the remaining live items — the
     //    voided line must not keep earning its share of the discount.
     await recomputeAppliedOffer(order);
+    await recomputeAutoCombos(order);
     const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
     const gstRate = restaurantDoc?.settings?.gstRatePercent;
     const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
@@ -3496,6 +3504,7 @@ export async function decrementOrderItem(req, res, next) {
     if (!cancelledEmpty) {
       // Re-price the stored offer against the remaining live items first.
       await recomputeAppliedOffer(order);
+      await recomputeAutoCombos(order);
       const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
       const gstRate = restaurantDoc?.settings?.gstRatePercent;
       const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
