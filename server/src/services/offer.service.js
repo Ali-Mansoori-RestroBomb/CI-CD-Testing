@@ -281,6 +281,21 @@ export async function resolveOrderCombos(restaurantId, items) {
   return resolveAutoCombos(comboOffers, items);
 }
 
+/**
+ * Re-price an order's appliedCombos against its remaining LIVE (non-voided)
+ * items — called after void/decrement/edit so a combo can't outlive the items
+ * that earned it. Parallels recomputeAppliedOffer for the manual offer slot.
+ */
+export async function recomputeAutoCombos(order) {
+  if (!order) return;
+  const liveItems = (order.items || [])
+    .filter((it) => it?.billAdjustment?.voided !== true)
+    .map((it) => ({ menuItemId: it.menuItemId, price: it.price, quantity: it.quantity }));
+  const { appliedCombos } = await resolveOrderCombos(order.restaurantId, liveItems);
+  order.appliedCombos = appliedCombos;
+  if (typeof order.markModified === 'function') order.markModified('appliedCombos');
+}
+
 export function resolveAutoCombos(comboOffers, items) {
   const availQty = new Map();   // itemIdStr -> remaining quantity
   const unitPrice = new Map();  // itemIdStr -> unit line price
