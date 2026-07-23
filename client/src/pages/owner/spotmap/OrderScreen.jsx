@@ -31,6 +31,7 @@ import SettleSheet from './SettleSheet.jsx';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
 import BogusPunchSheet from './BogusPunchSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
+import { resolveAutoCombos } from './autoCombos.js';
 import { isValidPhone, isValidCustomerName } from '../../../utils/phone.js';
 import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
@@ -610,7 +611,25 @@ export default function OrderScreen({
   // Net total shown in the cart footer = gross minus the selected offer's discount.
   // (The gross `total` is still passed to SettleSheet, which re-applies the offer itself.)
   const offerDiscount = selectedOfferRow?.discountPreview || 0;
-  const netTotal = Math.max(0, total - offerDiscount) + (isDelivery ? (Number(deliveryFee) || 0) : 0);
+
+  // Auto-combos: preview mirror of the server (resolveOrderCombos). Every live
+  // combo whose items are in the cart applies automatically and stacks — the
+  // operator no longer "selects" a combo. Excludes any combo sitting in the
+  // manual offer slot (parity with the server's excludeOfferId).
+  const autoCombo = useMemo(() => {
+    const activeComboIds = new Set(
+      evaluatedOffers.filter((r) => r.type === 'combo' && r.active).map((r) => String(r.offerId)));
+    const comboOffers = (offers || []).filter(
+      (o) => o.type === 'combo'
+        && activeComboIds.has(String(o._id))
+        && String(o._id) !== String(selectedOfferId || ''));
+    return resolveAutoCombos(
+      comboOffers,
+      cart.map((c) => ({ menuItemId: c.menuItemId, price: c.price, quantity: c.quantity })));
+  }, [offers, evaluatedOffers, cart, selectedOfferId]);
+  const comboDiscount = autoCombo.totalDiscount || 0;
+
+  const netTotal = Math.max(0, total - offerDiscount - comboDiscount) + (isDelivery ? (Number(deliveryFee) || 0) : 0);
 
   function addPresetCharge(p) {
     const amount =
@@ -1267,9 +1286,12 @@ export default function OrderScreen({
                                 if (added < comboItems.length) {
                                   alert(`Heads up: ${comboItems.length - added} item(s) in this offer are no longer on the menu and were skipped — please fix the offer.`);
                                 }
+                                // Combos auto-apply from the cart (see autoCombo) — no
+                                // longer occupy the single manual offer slot.
+                              } else {
+                                // Non-combo (%/fixed/code): select it as the manual offer.
+                                setSelectedOfferId(row.offerId);
                               }
-                              // Select the offer (offer hint appears in the cart)
-                              setSelectedOfferId(row.offerId);
                               // Return to the item grid so the user sees the cart updating
                               setView('items');
                             }}
@@ -1503,6 +1525,16 @@ export default function OrderScreen({
               </div>
             ))}
           </div>
+
+          {/* Auto-applied combos — stacked, not clearable (server re-computes) */}
+          {autoCombo.appliedCombos.map((c) => (
+            <div key={c.offerId} className="mx-3.5 mt-2 flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2">
+              <TagIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="text-[12px] font-black text-emerald-800 truncate">
+                {c.label}{c.sets > 1 ? ` ×${c.sets}` : ''}{c.discountAmount > 0 ? ` −₹${c.discountAmount}` : ''}
+              </span>
+            </div>
+          ))}
 
           {/* Offer hint — shows selected offer label + savings, clearable */}
           {selectedOfferRow && (
@@ -1878,6 +1910,16 @@ export default function OrderScreen({
               ))}
             </div>
 
+            {/* Auto-applied combos — mobile sheet */}
+            {autoCombo.appliedCombos.map((c) => (
+              <div key={c.offerId} className="mx-3.5 mb-0.5 flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2">
+                <TagIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="text-[12px] font-black text-emerald-800 truncate">
+                  {c.label}{c.sets > 1 ? ` ×${c.sets}` : ''}{c.discountAmount > 0 ? ` −₹${c.discountAmount}` : ''}
+                </span>
+              </div>
+            ))}
+
             {/* Offer hint — mobile sheet */}
             {selectedOfferRow && (
               <div className="mx-3.5 mb-0.5 flex items-center justify-between gap-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2">
@@ -2066,7 +2108,8 @@ export default function OrderScreen({
           restaurantId={restaurantId}
           table={{ tableId: null, tableNumber: target.label || 'Counter' }}
           lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
-          total={total}
+          total={Math.max(0, total - comboDiscount)}
+          appliedCombos={autoCombo.appliedCombos}
           discounts={discounts}
           upiId={upiId}
           offers={offers}

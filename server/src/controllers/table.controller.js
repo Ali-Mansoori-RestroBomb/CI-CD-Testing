@@ -146,7 +146,7 @@ export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null,
   if (orderIds?.length) orderFilter._id = { $in: orderIds };
   const orders = await Order.find(orderFilter)
     .sort({ createdAt: 1 })
-    .select('orderNumber items subtotal total createdAt status payment appliedOffer billing charges roundOff')
+    .select('orderNumber items subtotal total createdAt status payment appliedOffer appliedCombos billing charges roundOff')
     .lean();
 
   const restaurant = await Restaurant.findById(restaurantId)
@@ -622,7 +622,7 @@ export async function getTableBill(req, res, next) {
       status: { $ne: 'cancelled' },
     })
       .sort({ createdAt: 1 })
-      .select('orderNumber items subtotal total createdAt status appliedOffer _id charges roundOff')
+      .select('orderNumber items subtotal total createdAt status appliedOffer appliedCombos _id charges roundOff')
       .lean();
 
     const subtotalSum = orders.reduce((sum, o) => sum + (o.subtotal ?? 0), 0);
@@ -919,7 +919,7 @@ export async function markBillDone(req, res, next) {
       orderType: { $in: SESSION_ORDER_TYPES },
       status: { $ne: 'cancelled' },
     })
-      .select('items appliedOffer')
+      .select('items appliedOffer appliedCombos')
       .lean();
 
     // One restaurant read for the whole settle (settings + plan + flags + name) — was 3 separate findByIds.
@@ -1403,7 +1403,7 @@ export async function postManualDiscount(req, res, next) {
       orderType: { $in: SESSION_ORDER_TYPES },
       status: { $ne: 'cancelled' },
     })
-      .select('items appliedOffer')
+      .select('items appliedOffer appliedCombos')
       .lean();
 
     let offerDiscountTotal = 0;
@@ -1676,7 +1676,7 @@ export async function patchBillItems(req, res, next) {
       orderType: { $in: SESSION_ORDER_TYPES },
       status: { $ne: 'cancelled' },
     })
-      .select('orderNumber items subtotal total createdAt status appliedOffer _id')
+      .select('orderNumber items subtotal total createdAt status appliedOffer appliedCombos _id')
       .lean();
     const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
     const billBreakdown = computeSessionBill(sessionDoc, ordersAll, restaurant?.settings?.gstRatePercent);

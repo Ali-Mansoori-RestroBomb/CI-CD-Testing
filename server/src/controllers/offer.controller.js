@@ -3,6 +3,7 @@ import MenuItem from '../models/MenuItem.js';
 import { assertRestaurantAccess } from '../middleware/auth.middleware.js';
 import { isOfferLiveNow } from '../services/offerTiming.js';
 import { clearPriceOverrideCache } from '../services/offerPrice.service.js';
+import { clearComboOfferCache } from '../services/comboCache.service.js';
 import { createOfferForRestaurant } from '../services/offer.service.js';
 
 export async function listOffers(req, res, next) {
@@ -134,6 +135,7 @@ export async function updateOffer(req, res, next) {
     }
     await offer.save();
     if (offer.type === 'price_override') clearPriceOverrideCache();
+    if (offer.type === 'combo') clearComboOfferCache();
     res.json(offer);
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
@@ -148,6 +150,7 @@ export async function deleteOffer(req, res, next) {
     const deleted = await Offer.findOneAndDelete({ _id: offerId, restaurantId });
     if (!deleted) return res.status(404).json({ error: 'Offer not found' });
     if (deleted.type === 'price_override') clearPriceOverrideCache();
+    if (deleted.type === 'combo') clearComboOfferCache();
     res.status(204).send();
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });

@@ -205,8 +205,9 @@ describe('OrderScreen — Offers rail entry + deal cards (Task 2)', () => {
     expect(sidebar.textContent).toContain('Combo Deal');
   });
 
-  // ── (11) offerId is sent on punch after Add ──────────────────────────────
-  it('after tapping Add the punch payload includes the offerId', async () => {
+  // ── (11) combo Add puts items in the cart; the combo auto-applies server-side ──
+  //   (combos no longer occupy the manual offer slot → no offerId on the payload)
+  it('after tapping Add the combo items are punched without an offerId', async () => {
     const onPunched = vi.fn();
     const { container } = renderOS({ offers: [comboOffer], onPunched });
     const rail = container.querySelector('[data-testid="category-rail"]');
@@ -218,7 +219,7 @@ describe('OrderScreen — Offers rail entry + deal cards (Task 2)', () => {
     fireEvent.click(screen.getByRole('button', { name: /punch order/i }));
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
     const payload = axios.post.mock.calls[0][1];
-    expect(payload.offerId).toBe('oc');
+    expect(payload.offerId).toBeUndefined();
     expect(payload.items.find((i) => i.menuItemId === 'm1')).toBeTruthy();
     expect(payload.items.find((i) => i.menuItemId === 'm2')).toBeTruthy();
   });

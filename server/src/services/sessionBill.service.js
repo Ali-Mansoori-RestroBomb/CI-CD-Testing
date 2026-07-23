@@ -119,6 +119,15 @@ export function cappedOfferDiscountForOrder(order) {
   return Math.min(Math.max(0, amt), raw);
 }
 
+/** Combo discount for one order, capped to that order's raw subtotal. */
+export function cappedComboDiscountForOrder(order) {
+  const raw = orderRawSubtotal(order);
+  const amt = Array.isArray(order?.appliedCombos)
+    ? order.appliedCombos.reduce((s, c) => s + (Number(c?.discountAmount) || 0), 0)
+    : 0;
+  return Math.min(Math.max(0, amt), raw);
+}
+
 /**
  * Compute full session bill breakdown.
  * @param {object|null} session - TableSession doc (needs manualDiscount if any)
@@ -130,12 +139,13 @@ export function computeSessionBill(session, orders, gstRatePercent) {
 
   // 1. Per-order offer capping + replacedOffer rule — stays here (session-aware).
   //    Cancelled orders contribute neither items nor offer discounts.
+  //    Auto-combos are always-on (not "the offer"), so they apply even when a
+  //    session manual discount replaced the manual offer.
   let offerDiscountTotal = 0;
-  if (!replaced) {
-    for (const o of orders || []) {
-      if (o?.status === 'cancelled') continue;
-      offerDiscountTotal += cappedOfferDiscountForOrder(o);
-    }
+  for (const o of orders || []) {
+    if (o?.status === 'cancelled') continue;
+    if (!replaced) offerDiscountTotal += cappedOfferDiscountForOrder(o);
+    offerDiscountTotal += cappedComboDiscountForOrder(o);
   }
 
   // 2. Translate session manualDiscount → flat amount using legacy semantics

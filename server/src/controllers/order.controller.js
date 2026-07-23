@@ -31,7 +31,7 @@ import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { hasPlanFeature } from '../config/plans.js';
-import { resolveAppliedOffer, recomputeAppliedOffer } from '../services/offer.service.js';
+import { resolveAppliedOffer, recomputeAppliedOffer, resolveOrderCombos, recomputeAutoCombos } from '../services/offer.service.js';
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
@@ -517,6 +517,16 @@ export async function createOrder(req, res, next) {
       }
     }
 
+    // Auto-combos: automatic, stackable, computed from the cart — independent of
+    // the single manual appliedOffer slot above. Reduces the total like a
+    // price-override layer (see resolveAutoCombos).
+    const { appliedCombos, totalDiscount: comboDiscount } = await resolveOrderCombos(
+      restaurantId,
+      orderItems.map((i) => ({ menuItemId: i.menuItemId, price: i.price, quantity: i.quantity })),
+      appliedOffer?.offerId || null,
+    );
+    discountAmount += comboDiscount;
+
     const subtotalAfterDiscount = subtotal - discountAmount;
 
     let deliveryCharge = 0;
@@ -625,6 +635,7 @@ export async function createOrder(req, res, next) {
       deliveryCharge,
       total,
       ...(appliedOffer && { appliedOffer }),
+      ...(appliedCombos && appliedCombos.length > 0 && { appliedCombos }),
       status: initialStatus,
       tableType: isCounter ? 'counter' : isRoomOrder ? 'room' : 'dine_in',
       estimatedTime,
@@ -708,6 +719,9 @@ export async function createOrder(req, res, next) {
             restaurantId, offer: appliedOffer, orderId: order._id,
             source: isDelivery ? 'delivery' : 'customer', customerPhone: order.customerPhone,
           }).catch(() => {});
+        }
+        for (const c of appliedCombos || []) {
+          Offer.updateOne({ _id: c.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
         }
         await deductItemStock(orderItems, restaurantId, io);
         await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
@@ -1113,7 +1127,17 @@ export async function createManualOrder(req, res, next) {
         throw err;
       }
     }
-    const finalTotal = Math.max(0, roundedTotal - offerDiscountAmount) + deliveryFee;
+    // Auto-combos: stackable, computed from the cart (independent of the single
+    // manual appliedOffer slot). If this order is paid below, computeSessionBill
+    // re-derives grandTotal from appliedCombos (Task 4) and overwrites total —
+    // so this finalTotal adjustment only governs the unpaid-punch case.
+    const { appliedCombos: manualAppliedCombos, totalDiscount: comboDiscount2 } =
+      await resolveOrderCombos(
+        restaurantId,
+        orderItems.map((i) => ({ menuItemId: i.menuItemId, price: i.price, quantity: i.quantity })),
+        manualAppliedOffer?.offerId || null,
+      );
+    const finalTotal = Math.max(0, roundedTotal - offerDiscountAmount - comboDiscount2) + deliveryFee;
 
     const orderData = {
       restaurantId,
@@ -1134,6 +1158,7 @@ export async function createManualOrder(req, res, next) {
       charges: orderCharges,
       roundOff,
       ...(manualAppliedOffer && { appliedOffer: manualAppliedOffer }),
+      ...(manualAppliedCombos && manualAppliedCombos.length > 0 && { appliedCombos: manualAppliedCombos }),
       status: manualRail ? 'preparing' : 'received',
       preparingAt: manualRail ? new Date() : undefined,
       estimatedTime,
@@ -1247,6 +1272,9 @@ export async function createManualOrder(req, res, next) {
         source: 'counter',
         customerPhone: order.customerPhone,
       }).catch(() => {});
+    }
+    for (const c of manualAppliedCombos || []) {
+      Offer.updateOne({ _id: c.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
     }
 
     // Emit NOW so the KDS / other devices reflect the order immediately. Stock
@@ -3124,6 +3152,11 @@ export async function settleCounterOrder(req, res, next) {
       };
     }
 
+    // Auto-combos: re-price against current non-voided items so an edited/voided
+    // cart settles at the right combo discount. Usage was already bumped at
+    // creation, so no re-bump here.
+    await recomputeAutoCombos(order);
+
     // Build a minimal session-like object so computeSessionBill can resolve
     // the manualDiscount field (it reads session?.manualDiscount).
     const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
@@ -3362,6 +3395,7 @@ export async function voidOrderItem(req, res, next) {
     //    First re-price the stored offer against the remaining live items — the
     //    voided line must not keep earning its share of the discount.
     await recomputeAppliedOffer(order);
+    await recomputeAutoCombos(order);
     const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
     const gstRate = restaurantDoc?.settings?.gstRatePercent;
     const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
@@ -3470,6 +3504,7 @@ export async function decrementOrderItem(req, res, next) {
     if (!cancelledEmpty) {
       // Re-price the stored offer against the remaining live items first.
       await recomputeAppliedOffer(order);
+      await recomputeAutoCombos(order);
       const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
       const gstRate = restaurantDoc?.settings?.gstRatePercent;
       const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
