@@ -158,7 +158,7 @@ describe('OrderScreen — Offers', () => {
     expect(sidebar.textContent).not.toContain('15% off');
   });
 
-  it('tapping + Add on a combo deal card adds items and sends offerId on punch', async () => {
+  it('tapping + Add on a combo deal card adds items and auto-applies the combo (no offerId)', async () => {
     const onPunched = vi.fn();
     const { container } = renderOS({ offers: comboOfferArr, onPunched });
 
@@ -167,14 +167,41 @@ describe('OrderScreen — Offers', () => {
     fireEvent.click(rail.querySelector('[data-testid="offers-rail-entry"]'));
     fireEvent.click(container.querySelector('button[aria-label="Add Combo deal"]'));
 
+    // Combo shows as an auto-applied preview line (Espresso ₹120 → combo ₹100 = −₹20)
+    const sidebar = container.querySelector('[data-testid="cart-sidebar"]');
+    expect(sidebar.textContent).toContain('Combo deal');
+    expect(sidebar.textContent).toContain('−₹20');
+
     // Punch
     fireEvent.click(screen.getByRole('button', { name: /punch order/i }));
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
 
     const payload = axios.post.mock.calls[0][1];
-    expect(payload.offerId).toBe('oc');
+    // Combos are auto-applied server-side — they no longer occupy the manual offer slot.
+    expect(payload.offerId).toBeUndefined();
     expect(payload.items.find((i) => i.menuItemId === 'm1')).toBeTruthy();
     await waitFor(() => expect(onPunched).toHaveBeenCalled());
+  });
+
+  it('two combos both auto-apply and stack as separate preview lines', () => {
+    const twoCombos = [
+      { _id: 'oc1', label: 'Espresso Combo', type: 'combo', comboItems: [{ itemId: 'm1', qty: 1, name: 'Espresso' }], comboPrice: 100, isActive: true, startAt: pastDate, endAt: futureDate },
+      { _id: 'oc2', label: 'Sandwich Combo', type: 'combo', comboItems: [{ itemId: 'm2', qty: 1, name: 'Sandwich' }], comboPrice: 150, isActive: true, startAt: pastDate, endAt: futureDate },
+    ];
+    const { container } = renderOS({ offers: twoCombos });
+    const rail = container.querySelector('[data-testid="category-rail"]');
+    fireEvent.click(rail.querySelector('[data-testid="offers-rail-entry"]'));
+    fireEvent.click(container.querySelector('button[aria-label="Add Espresso Combo"]'));
+    fireEvent.click(rail.querySelector('[data-testid="offers-rail-entry"]'));
+    fireEvent.click(container.querySelector('button[aria-label="Add Sandwich Combo"]'));
+
+    const sidebar = container.querySelector('[data-testid="cart-sidebar"]');
+    // Both combos discounted (Espresso −₹20, Sandwich −₹50); neither selected as manual offer.
+    expect(sidebar.textContent).toContain('Espresso Combo');
+    expect(sidebar.textContent).toContain('−₹20');
+    expect(sidebar.textContent).toContain('Sandwich Combo');
+    expect(sidebar.textContent).toContain('−₹50');
+    expect(sidebar.querySelector('[aria-label="Clear offer"]')).toBeNull();
   });
 
   it('no Offers chip in the narrow category bar', () => {
