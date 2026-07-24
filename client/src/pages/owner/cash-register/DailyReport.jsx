@@ -84,6 +84,9 @@ function reportHtml(r) {
           <thead><tr><th colspan="2">Online Sale (Aggregator)</th></tr></thead>
           <tbody>${row('Swiggy', money(r.online?.swiggy))}${row('Zomato', money(r.online?.zomato))}</tbody>
         </table>
+        ${r.extendedReport ? `<table>
+          <tbody>${row('<b>GRAND TOTAL SALE (Dining + Online)</b>', `<b>${money(r.grandTotalSale)}</b>`, 'tot')}</tbody>
+        </table>` : ''}
         <table>
           <thead><tr><th colspan="2">Cash</th></tr></thead>
           <tbody>
@@ -97,6 +100,10 @@ function reportHtml(r) {
             ${row('Cash in drawer (counted)', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
             ${row('Short cash', c.variance != null ? money(c.variance < 0 ? -c.variance : 0) : '—')}
             ${row('Excess cash', c.variance != null ? money(c.variance > 0 ? c.variance : 0) : '—')}
+            ${r.extendedReport ? (
+              row('Drawer (float kept for tomorrow)', c.retainedFloat != null ? money(c.retainedFloat) : '—')
+              + row('<b>Cash to bank</b>', c.cashToBank != null ? `<b>${money(c.cashToBank)}</b>` : '—', 'tot')
+            ) : ''}
           </tbody>
         </table>
       </div>

@@ -15,6 +15,10 @@ const ShiftReportSchema = new Schema(
     closedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     closedByName: { type: String },
     openingFloat: { type: Number, default: 0 },
+    // Cash kept in the drawer as the next day's opening float (owner enters at close).
+    // Drives the "Cash to bank" split on the extended (9 Teas-style) daily report.
+    // null = not captured (feature off, or a legacy/auto close).
+    retainedFloat: { type: Number, default: null },
     openedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     openedByName: { type: String },
     denominations: [{ note: { type: Number }, count: { type: Number } }],

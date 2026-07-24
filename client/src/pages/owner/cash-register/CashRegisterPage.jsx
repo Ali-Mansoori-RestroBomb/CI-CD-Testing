@@ -185,7 +185,8 @@ export default function CashRegisterPage() {
       )}
 
       {closing && current?.open && (
-        <CloseDrawerSheet rid={rid} current={current} onClose={() => setClosing(false)} onClosed={() => { setClosing(false); refresh(); }} />
+        <CloseDrawerSheet rid={rid} current={current} bankOut={!!restaurant?.flags?.dailyReportBankOut}
+          onClose={() => setClosing(false)} onClosed={() => { setClosing(false); refresh(); }} />
       )}
     </div>
   );

@@ -567,6 +567,8 @@ const RestaurantSchema = new Schema(
       inventoryHome: { type: Boolean, default: false },
       /** Shows the POS ⇄ Pickup-board switch on the full-screen POS (/pos). Per-store opt-in. */
       pickupBoard: { type: Boolean, default: false },
+      /** Extended "9 Teas-style" daily cash report: GRAND TOTAL SALE + Float-kept/Cash-to-bank. Per-store opt-in. */
+      dailyReportBankOut: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.

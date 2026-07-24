@@ -25,7 +25,7 @@ function assertRestaurantMatch(req) {
 export async function closeShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { actualCash, notes } = req.body;
+    const { actualCash, notes, retainedFloat } = req.body;
 
     // Prefer the currently-open drawer; fall back to the legacy ad-hoc window.
     const openDrawer = await ShiftReport.findOne({ restaurantId, status: 'open' });
@@ -50,6 +50,10 @@ export async function closeShift(req, res, next) {
       closedByName: req.user.name || req.user.email,
       openedBy: openDrawer?.openedBy || req.user.id,
       openedByName: openDrawer?.openedByName || req.user.name || req.user.email,
+      // Owner's chosen next-day float (extended report only); null when not provided.
+      ...(retainedFloat != null && Number.isFinite(Number(retainedFloat))
+        ? { retainedFloat: Math.max(0, Math.round(Number(retainedFloat) * 100) / 100) }
+        : {}),
     };
 
     let report;
@@ -428,11 +432,12 @@ export async function getDailyReport(req, res, next) {
 
     const from = shift.windowFrom || shift.openedAt || shift.createdAt;
     const to = shift.status === 'closed' ? (shift.closedAt || new Date()) : new Date();
-    const restaurant = await Restaurant.findById(rid).select('name').lean();
+    const restaurant = await Restaurant.findById(rid).select('name flags').lean();
+    const extendedReport = restaurant?.flags?.dailyReportBankOut === true;
 
     // ---- Sales (exclude cancelled) ----
     const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' }, 'internal.isInternal': { $ne: true } })
-      .select('total paymentMethod source items discountAmount').lean();
+      .select('total paymentMethod payment.split source items discountAmount').lean();
     // Dining-only (exclude Swiggy/Zomato) per-method breakdown with top items sold.
     const byMethod = buildPaymentBreakdown(orders.filter((o) => o.source !== 'swiggy' && o.source !== 'zomato'));
     const dining = { total: 0, cash: 0, upi: 0, card: 0, online: 0, unpaid: 0 };
@@ -442,11 +447,13 @@ export async function getDailyReport(req, res, next) {
       if (o.source === 'swiggy') { online.swiggy += amt; continue; }
       if (o.source === 'zomato') { online.zomato += amt; continue; }
       dining.total += amt;
-      // No payment method = not yet settled (still cooking / open table) → 'unpaid', not 'online'.
-      const m = (o.paymentMethod === 'cash' || o.paymentMethod === 'manual') ? 'cash'
-        : o.paymentMethod === 'upi' ? 'upi' : o.paymentMethod === 'card' ? 'card'
-          : o.paymentMethod === 'online' ? 'online' : 'unpaid';
-      dining[m] += amt;
+      // Split-aware: a split bill's ₹ lands in each method it was paid with (folds manual →
+      // cash); no payment method yet = still cooking / open table → 'unpaid'. cashSales below
+      // reads dining.cash, so this must only credit the cash slice of a split — not the whole bill.
+      for (const t of orderTenderBuckets(o)) {
+        if (dining[t.method] != null) dining[t.method] += t.amount;
+        else dining.unpaid += t.amount;
+      }
     }
 
     // ---- Expenses / personal use / deposits (approved, in window; ALL payment modes) ----
@@ -502,8 +509,29 @@ export async function getDailyReport(req, res, next) {
     // Internal / given-away (bogus punches) in the window — by dish, staff, reason.
     const internal = await buildGiveawayBreakdown(rid, from, to);
 
+    const cashBlock = {
+      // CASH block reflects the physical-drawer math → cash-only movements.
+      openingFloat, cashSales, discounts, deposits: cashDepositTotal, expenses: cashExpenseTotal, personalUse: cashPersonalTotal,
+      cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,
+    };
+
+    // Extended (9 Teas-style) report: keep a chosen float for tomorrow and bank the rest.
+    // `retainedFloat` is owner-entered at close (null until then). Cash to bank is drawn from
+    // the counted cash when available, else the expected cash-in-hand.
+    if (extendedReport) {
+      const retainedFloat = shift.retainedFloat != null ? Number(shift.retainedFloat) : null;
+      cashBlock.retainedFloat = retainedFloat;
+      if (retainedFloat != null) {
+        const base = counted != null ? counted : cashInHand;
+        cashBlock.cashToBank = Math.round((base - retainedFloat) * 100) / 100;
+      } else {
+        cashBlock.cashToBank = null;
+      }
+    }
+
     res.json({
       hasData: true,
+      extendedReport,
       restaurantName: restaurant?.name || '',
       date: to,
       status: shift.status,
@@ -511,16 +539,14 @@ export async function getDailyReport(req, res, next) {
       dining,
       byMethod,
       online,
+      // Combined Dining + Aggregator sale — the "GRAND TOTAL SALE" line on the day sheet.
+      grandTotalSale: Math.round((dining.total + online.swiggy + online.zomato) * 100) / 100,
       expenses: { groups: expenses, total: expenseTotal },
       personalUse: { items: personalUse, total: personalTotal },
       deposits: depositTotal,
       discounts,
       internal,
-      cash: {
-        // CASH block reflects the physical-drawer math → cash-only movements.
-        openingFloat, cashSales, discounts, deposits: cashDepositTotal, expenses: cashExpenseTotal, personalUse: cashPersonalTotal,
-        cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,
-      },
+      cash: cashBlock,
     });
   } catch (err) { next(err); }
 }
