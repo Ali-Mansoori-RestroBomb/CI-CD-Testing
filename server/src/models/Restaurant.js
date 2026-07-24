@@ -245,6 +245,12 @@ const RestaurantSchema = new Schema(
         dineInLabel: { type: String, default: 'Dine-in' },
         defaultDashboard: { type: String, enum: ['tablemap', 'tokens', 'orders'], default: 'tablemap' },
       },
+      // Self-order QR (printed QR → customer phone → counter route). Separate
+      // from kiosk.paymentMode by design: a tablet kiosk and a customer's own
+      // phone often want different rules. Default 'counter' = today's behavior.
+      selfOrderQr: {
+        paymentMode: { type: String, enum: ['counter', 'online', 'both'], default: 'counter' },
+      },
       // Cash-register (drawer) open/close push reminders. On by default for outlets
       // using the register (shiftReports feature). Owner-toggleable.
       cashRegister: {
