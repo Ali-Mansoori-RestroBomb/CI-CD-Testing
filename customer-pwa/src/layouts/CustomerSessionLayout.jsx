@@ -77,6 +77,7 @@ import { recordSelfOrder } from './counterWallet.js';
 import MyOrders from '../components/menu/MyOrders.jsx';
 import { getOrders } from '../selfOrderWallet.js';
 import { resolveSelfOrderPay } from './selfOrderPay.js';
+import { resolvePwaPayAction, savePendingPayment } from './pwaPay.js';
 import { getLabels } from '../utils/labels.js';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false, counterOnly = false }) {
@@ -1256,6 +1257,14 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
               amount: amountPaise,
             });
 
+            // Redirect-flow gateways (PhonePe v2) navigate the phone to the hosted
+            // checkout; confirmation is reconciled at /payment/callback on return.
+            if (resolvePwaPayAction(pc?.gateway) === 'redirect' && paymentOrder.redirectUrl) {
+              savePendingPayment({ restaurantId: tableInfo.restaurantId, orderId: data._id, orderNumber: data.orderNumber, tableToken: effectiveTableToken });
+              window.location.href = paymentOrder.redirectUrl;
+              return;
+            }
+
             await new Promise((resolve, reject) => {
               openPaymentCheckout({
                 gateway: pc?.gateway,
@@ -1312,6 +1321,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         sessionId,
         amount: amountPaise,
       });
+
+      // NOTE: session-bill (dine-in) online pay via a redirect gateway (PhonePe v2)
+      // is out of scope for this feature — the /payment/callback reconcile is
+      // order-based, not session-based. Left on the existing checkout path.
 
       await new Promise((resolve, reject) => {
         openPaymentCheckout({

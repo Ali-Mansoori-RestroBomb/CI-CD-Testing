@@ -9,6 +9,7 @@ import { RouteErrorBoundary } from './RouteErrorBoundary.jsx';
 import { debug } from './debug.js';
 import { isStandalone } from './utils/device.js';
 import ScanPage from './pages/ScanPage.jsx';
+import PaymentCallback from './components/menu/PaymentCallback.jsx';
 import SlugResolverPage from './pages/SlugResolverPage.jsx';
 
 function HomeOrLanding() {
@@ -108,6 +109,7 @@ function AppRoutes() {
         }
       />
       <Route path="/scan" element={<ScanPage />} />
+      <Route path="/payment/callback" element={<PaymentCallback />} />
       <Route
         path="/r/:restaurantId/t/:tableToken/*"
         element={
