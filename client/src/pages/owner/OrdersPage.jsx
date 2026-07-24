@@ -229,6 +229,17 @@ function isCounterPaid(order) {
   return order.payment?.status === 'paid';
 }
 
+/**
+ * Badge for a self-order-QR order (customer's phone via the printed QR).
+ * Paid-online → PAID; pay-at-counter → COLLECT ₹total. null for other intakes.
+ */
+export function selfOrderBadge(order) {
+  if (order?.intake !== 'self_qr') return null;
+  return order.payment?.status === 'paid'
+    ? { label: 'PAID', tone: 'success' }
+    : { label: `COLLECT ₹${order.total ?? 0}`, tone: 'warning' };
+}
+
 /** Per-row overflow (⋮) menu — currently holds Cancel order (when allowed). */
 function OrderRowMenu({ order, onCancel }) {
   const [open, setOpen] = useState(false);
@@ -897,6 +908,11 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                          {order.intake === 'self_qr' && (
+                            <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
+                              Self-order
+                            </span>
+                          )}
                           {action && (
                             <button onClick={() => advanceOrder(order, action.next)}
                               className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800">
@@ -967,6 +983,11 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   <div className="mt-3 flex items-center justify-between">
                     <TotalCell order={order} />
                     <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+                      {order.intake === 'self_qr' && (
+                        <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
+                          Self-order
+                        </span>
+                      )}
                       {action && (
                         <button onClick={() => advanceOrder(order, action.next)}
                           className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800">
