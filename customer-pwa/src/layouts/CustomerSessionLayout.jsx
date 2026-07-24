@@ -76,6 +76,7 @@ import { isKioskSession } from './KioskSessionLayout.jsx';
 import { recordSelfOrder } from './counterWallet.js';
 import MyOrders from '../components/menu/MyOrders.jsx';
 import { getOrders } from '../selfOrderWallet.js';
+import { resolveSelfOrderPay } from './selfOrderPay.js';
 import { getLabels } from '../utils/labels.js';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false, counterOnly = false }) {
@@ -1096,6 +1097,17 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const placeWithoutOffer = options?.placeWithoutOffer === true;
 
     if (!tableInfo || cart.length === 0) return;
+
+    // Self-order QR payment mode gates how a counter order pays. 'counter' (the
+    // default) always pays at the counter (cash); 'online' forces pre-pay; 'both'
+    // honors the method the customer picked in the cart. This reuses the existing
+    // gateway path below (which triggers when paymentMethod !== 'cash').
+    if (isCounterRoute && tableInfo.isCounter) {
+      const soMode = menu?.settings?.selfOrderPaymentMode;
+      const payFlow = resolveSelfOrderPay(soMode, paymentMethod === 'cash' ? 'counter' : 'online');
+      paymentMethod = payFlow === 'online' ? (paymentMethod !== 'cash' ? paymentMethod : 'online') : 'cash';
+    }
+
     if (orderType === 'delivery') {
       if (!deliveryAddress.trim()) {
         setError('Please enter delivery address');
