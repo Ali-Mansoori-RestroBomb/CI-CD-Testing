@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
+import { useSocket } from '../../hooks/useSocket.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Card from '../../components/ui/Card.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
@@ -9,11 +10,23 @@ import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
 
+const INCOMING_ACTIVE = new Set(['received', 'preparing', 'ready', 'pending_approval', 'payment_pending']);
+
+/** Active customer-initiated self-order-QR orders, newest first. Staff punches (intake:'pos') are excluded. */
+export function incomingSelfOrders(orders = []) {
+  return orders
+    .filter((o) => o.intake === 'self_qr' && INCOMING_ACTIVE.has(o.status))
+    .sort((a, b) => (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0));
+}
+
 export default function QsrPosPage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
+  const socket = useSocket();
 
   const [restaurant, setRestaurant] = useState(null);
+  const [incomingOrders, setIncomingOrders] = useState([]);
+  const [settlingId, setSettlingId] = useState(null);
   const [gateLoading, setGateLoading] = useState(true);
   const [menuItems, setMenuItems] = useState([]);
   const [frequentItems, setFrequentItems] = useState([]);
@@ -77,6 +90,39 @@ export default function QsrPosPage() {
   }, [restaurantId, isCafe]);
 
   useEffect(() => { fetchTables(); }, [fetchTables]);
+
+  // Incoming self-order-QR orders (customer phones) — a strip staff can settle
+  // without leaving Fast POS. Fetch active counter orders + refresh on socket.
+  const fetchIncoming = useCallback(() => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/orders`, { params: { scope: 'counter', status: 'received,preparing,ready', limit: 50 } })
+      .then(({ data }) => setIncomingOrders(incomingSelfOrders(data?.orders || [])))
+      .catch(() => {});
+  }, [restaurantId]);
+
+  useEffect(() => { fetchIncoming(); }, [fetchIncoming]);
+
+  useEffect(() => {
+    if (!socket || !restaurantId) return;
+    const refresh = () => fetchIncoming();
+    socket.on('order:new', refresh);
+    socket.on('order:updated', refresh);
+    return () => {
+      socket.off('order:new', refresh);
+      socket.off('order:updated', refresh);
+    };
+  }, [socket, restaurantId, fetchIncoming]);
+
+  const settleIncoming = useCallback((orderId) => {
+    if (!restaurantId || settlingId) return;
+    setSettlingId(orderId);
+    axios
+      .post(`/restaurants/${restaurantId}/orders/${orderId}/settle`, { paymentMethod: 'cash' })
+      .then(() => fetchIncoming())
+      .catch(() => {})
+      .finally(() => setSettlingId(null));
+  }, [restaurantId, settlingId, fetchIncoming]);
 
   const categories = useMemo(() => {
     // Include categories that hold only out-of-stock items — those items stay visible
@@ -499,6 +545,39 @@ export default function QsrPosPage() {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
+          {incomingOrders.length > 0 && (
+            <div className="shrink-0 border-b border-indigo-100 bg-indigo-50/60 px-3 py-2 sm:px-4">
+              <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-indigo-700">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" /><path d="M3 6h18" /><path d="M16 10a4 4 0 0 1-8 0" />
+                </svg>
+                Incoming (self-order)
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {incomingOrders.map((o) => {
+                  const paid = o.payment?.status === 'paid';
+                  return (
+                    <div key={o._id} className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 shadow-sm">
+                      <span className="text-sm font-bold text-gray-900">#{o.tokenNumber || o.orderNumber}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${paid ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
+                        {paid ? 'PAID' : `COLLECT ₹${o.total ?? 0}`}
+                      </span>
+                      {!paid && (
+                        <button
+                          type="button"
+                          onClick={() => settleIncoming(o._id)}
+                          disabled={settlingId === o._id}
+                          className="rounded-full bg-green-600 px-2.5 py-0.5 text-[10px] font-semibold text-white transition hover:bg-green-700 disabled:opacity-50"
+                        >
+                          {settlingId === o._id ? '…' : 'Settle'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {captureCustomer && (
             <div className="shrink-0 border-b bg-white px-3 py-2 sm:px-4">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
