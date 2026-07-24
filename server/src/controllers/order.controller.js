@@ -24,6 +24,7 @@ import {
   queuePrintJob,
 } from '../services/printer.service.js';
 import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
+import { resolveIntake } from '../utils/intake.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
@@ -622,6 +623,7 @@ export async function createOrder(req, res, next) {
     const orderData = {
       restaurantId,
       orderType: isCounter ? 'counter' : isDelivery ? 'delivery' : 'dine_in',
+      intake: resolveIntake(req.body?.intake, { isCounter, isDelivery }),
       source: orderSource,
       tableId: table?._id,
       tableNumber: table?.tableNumber,
