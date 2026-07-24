@@ -37,6 +37,7 @@ import { resolveAppliedOffer } from '../services/offer.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import Offer from '../models/Offer.js';
 import { resolveByRef } from '../services/notification.service.js';
+import { upsertCustomerContact } from '../services/customerContact.service.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
 import { repriceOrderLinesForZone } from '../services/zoneReprice.service.js';
 
@@ -1176,6 +1177,16 @@ export async function markBillDone(req, res, next) {
     sessionDoc.closedBy = closedBy;
     await sessionDoc.save();
 
+    // Propagate the session's customer name onto the Customer record at settle too — covers
+    // names captured via the PWA (no patchSessionGuest call). Blank-fill, best-effort.
+    if (sessionDoc.customerPhone) {
+      try {
+        await upsertCustomerContact(restaurantId, { phone: sessionDoc.customerPhone, name: sessionDoc.customerName });
+      } catch (e) {
+        console.error('[markBillDone] customer contact upsert failed:', e?.message);
+      }
+    }
+
     // ---------- Offer post-save: bump usageCount + record redemption ----------
     if (billAppliedOffer?.offerId) {
       Offer.updateOne({ _id: billAppliedOffer.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
@@ -1383,6 +1394,17 @@ export async function patchSessionGuest(req, res, next) {
       .lean();
 
     if (!session) return res.status(404).json({ error: 'No open session for this table' });
+
+    // The name must also land on the Customer record (Customers page) — not only the
+    // session. Blank-fill so a loyalty-created, name-less customer gets named without
+    // clobbering an existing real name. Best-effort: never fail the save on this.
+    if (session.customerPhone) {
+      try {
+        await upsertCustomerContact(restaurantId, { phone: session.customerPhone, name: session.customerName });
+      } catch (e) {
+        console.error('[patchSessionGuest] customer contact upsert failed:', e?.message);
+      }
+    }
 
     const io = req.app.get('io');
     emitSessionBillUpdated(io, restaurantId, table._id);
