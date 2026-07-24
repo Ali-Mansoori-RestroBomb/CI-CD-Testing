@@ -86,6 +86,7 @@ function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems
   return {
     restaurantId,
     orderType: 'counter',
+    intake: 'kiosk',
     tableToken,
     isTakeaway: orderType === 'takeaway',
     items,

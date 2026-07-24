@@ -73,6 +73,9 @@ import UpsellCard from '../components/menu/UpsellCard.jsx';
 import ComboBuilder from '../components/ComboBuilder.jsx';
 import TokenScreen from '../components/TokenScreen.jsx';
 import { isKioskSession } from './KioskSessionLayout.jsx';
+import { recordSelfOrder } from './counterWallet.js';
+import MyOrders from '../components/menu/MyOrders.jsx';
+import { getOrders } from '../selfOrderWallet.js';
 import { getLabels } from '../utils/labels.js';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false, counterOnly = false }) {
@@ -113,6 +116,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [placing, setPlacing] = useState(false);
   const [orderResult, setOrderResult] = useState(null);
   const [orderStatus, setOrderStatus] = useState(null);
+  // Self-order device wallet ("My orders" pill on the counter route).
+  const [showMyOrders, setShowMyOrders] = useState(false);
+  const [myOrdersCount, setMyOrdersCount] = useState(0);
   const [waveProgress, setWaveProgress] = useState(null);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [complaintView, setComplaintView] = useState(false);
@@ -813,6 +819,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setOrderStatus(activeOrder.status || 'received');
   }, [isCounterRoute, tableInfo?.restaurantId, effectiveTableToken, orderResult]);
 
+  // Seed the "My orders" pill count from the device wallet on the counter route.
+  useEffect(() => {
+    if (!isCounterRoute || !tableInfo?.restaurantId) return;
+    setMyOrdersCount(getOrders(tableInfo.restaurantId).length);
+  }, [isCounterRoute, tableInfo?.restaurantId]);
+
   useEffect(() => {
     if (!isCounterRoute || !tableInfo?.restaurantId || !menu || !effectiveTableToken) return;
     if (orderResult) return;
@@ -1149,6 +1161,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     if (effectiveOrderType === 'counter') {
       payload.tableToken = tableToken;
       payload.isTakeaway = isTakeaway;
+      payload.intake = 'self_qr'; // customer's own phone via the printed self-order QR
     } else if (orderType === 'dine_in') {
       payload.tableToken = effectiveTableToken === 'delivery' ? undefined : tableToken;
     } else {
@@ -1175,6 +1188,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       lastOrderedCartNamesRef.current = cart.map((c) => c.name).filter(Boolean);
       const orderWithToken = { ...data, tableToken: data.tableToken ?? effectiveTableToken };
       setOrderResult(orderWithToken);
+      if (effectiveOrderType === 'counter') {
+        recordSelfOrder(tableInfo.restaurantId, orderWithToken); // self-order device wallet
+        setMyOrdersCount(getOrders(tableInfo.restaurantId).length);
+      }
       saveCurrentOrder(tableInfo.restaurantId, effectiveTableToken, orderWithToken, tableInfo);
       const session = addOrderToSession(
         tableInfo.restaurantId,
@@ -2608,6 +2625,25 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         )}
         <Outlet />
       </div>
+      {isCounterRoute && myOrdersCount > 0 && !showMyOrders && (
+        <button
+          type="button"
+          onClick={() => { setMyOrdersCount(getOrders(tableInfo.restaurantId).length); setShowMyOrders(true); }}
+          className="fixed right-4 top-4 z-40 flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-stone-800 shadow-lg ring-1 ring-stone-200"
+          aria-label={`My orders (${myOrdersCount})`}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+            <path d="M3 6h18" />
+            <path d="M16 10a4 4 0 0 1-8 0" />
+          </svg>
+          My orders
+          <span className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-600 px-1.5 text-xs font-bold text-white">{myOrdersCount}</span>
+        </button>
+      )}
+      {showMyOrders && (
+        <MyOrders restaurantId={tableInfo?.restaurantId} onClose={() => setShowMyOrders(false)} />
+      )}
       {tableInfo?.restaurantId && menu && (
         <>
           <NotificationPrePermissionModal
