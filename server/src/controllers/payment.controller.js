@@ -3,18 +3,73 @@
  * All public endpoints (no auth) — customers call these from the PWA.
  */
 import crypto from 'crypto';
+import QRCode from 'qrcode';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import Restaurant from '../models/Restaurant.js';
 import {
   createPaymentOrder as createGatewayOrder,
   verifyPaymentSignature,
+  getGatewayOrderStatus,
   getPublicPaymentConfig,
 } from '../services/payment.service.js';
 import { printOrderReceipt } from '../services/printer.service.js';
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+
+/**
+ * Mark a single order paid (idempotent) and, if it was awaiting payment, send it
+ * to the kitchen (emit + push + print). Used by the redirect/QR status-confirm
+ * flow (PhonePe v2). Kept standalone to avoid disturbing verifyPayment's live path.
+ */
+export async function markOrderPaid(order, restaurantId, io, { gatewayPaymentId } = {}) {
+  if (order.payment?.status === 'paid') return; // idempotent
+  order.payment.status = 'paid';
+  order.payment.paidAt = new Date();
+  if (gatewayPaymentId) order.payment.gatewayPaymentId = gatewayPaymentId;
+  order.paymentMethod = 'online';
+  const wasPending = order.status === 'payment_pending';
+  if (wasPending) order.status = 'received';
+  await order.save();
+  if (wasPending) {
+    if (io) io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+    sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err?.message));
+    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    await printOrderReceipt(order, restaurant);
+    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+  }
+}
+
+/**
+ * POST /api/v1/public/restaurants/:restaurantId/payments/status  Body: { orderId }
+ * Confirms a redirect-flow (PhonePe v2) payment by querying the gateway status API.
+ * COMPLETED → marks the order paid (idempotent). Never marks paid on PENDING/FAILED.
+ */
+export async function confirmPaymentStatus(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const { orderId } = req.body;
+    if (!orderId) return res.status(400).json({ error: 'orderId required' });
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (order.payment?.status === 'paid') return res.json({ status: 'paid' });
+    if (!order.payment?.gatewayOrderId) return res.status(400).json({ error: 'No gateway order for this order' });
+
+    const { state } = await getGatewayOrderStatus(restaurantId, { gatewayOrderId: order.payment.gatewayOrderId });
+    if (state === 'COMPLETED') {
+      await markOrderPaid(order, restaurantId, req.app.get('io'));
+      return res.json({ status: 'paid' });
+    }
+    if (state === 'FAILED') {
+      order.payment.status = 'failed';
+      order.payment.failedAt = new Date();
+      await order.save();
+      return res.json({ status: 'failed' });
+    }
+    return res.json({ status: 'pending' });
+  } catch (err) { next(err); }
+}
 
 /** In-memory set of processed webhook payment IDs for idempotency (use Redis in production). */
 const processedWebhookPaymentIds = new Set();
@@ -165,6 +220,13 @@ export async function createPaymentOrderEndpoint(req, res, next) {
       );
     }
 
+    // For redirect-flow gateways (PhonePe v2), also return a QR of the redirectUrl
+    // so a shared kiosk/counter screen can display it for the customer to scan.
+    let qrDataUrl;
+    if (result.redirectUrl) {
+      try { qrDataUrl = await QRCode.toDataURL(result.redirectUrl); } catch { qrDataUrl = undefined; }
+    }
+
     res.json({
       gatewayOrderId: result.gatewayOrderId,
       amount: result.amount,
@@ -174,6 +236,7 @@ export async function createPaymentOrderEndpoint(req, res, next) {
       // Extra fields some gateways return
       paymentSessionId: result.paymentSessionId,
       redirectUrl: result.redirectUrl,
+      qrDataUrl,
       txnToken: result.txnToken,
     });
   } catch (err) {
