@@ -234,6 +234,13 @@ export async function patchMe(req, res, next) {
         // `mode` is superadmin-only — deliberately not read here.
         incoming.serviceModel = { ...(current?.settings?.serviceModel || {}), ...validSM };
       }
+      if (incoming.selfOrderQr && typeof incoming.selfOrderQr === 'object') {
+        const validSO = {};
+        if (['counter', 'online', 'both'].includes(incoming.selfOrderQr.paymentMode)) {
+          validSO.paymentMode = incoming.selfOrderQr.paymentMode;
+        }
+        incoming.selfOrderQr = { ...(current?.settings?.selfOrderQr || {}), ...validSO };
+      }
       updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;

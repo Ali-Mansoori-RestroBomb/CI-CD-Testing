@@ -2911,17 +2911,22 @@ export async function validateOffer(req, res, next) {
 export async function getKioskConfig(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk settings.serviceModel').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk settings.serviceModel settings.selfOrderQr').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    // Self-order QR payment mode is surfaced even when the tablet kiosk is off,
+    // because the counter self-order route (customer phones) reads it independently.
+    const selfOrderPaymentMode = restaurant.settings?.selfOrderQr?.paymentMode ?? 'counter';
 
     const kiosk = restaurant.settings?.kiosk;
     if (!kiosk?.enabled || !hasPlanFeature(restaurant, 'kioskMode')) {
-      return res.json({ enabled: false });
+      return res.json({ enabled: false, selfOrderPaymentMode });
     }
 
     res.json({
       enabled: true,
       paymentMode: kiosk.paymentMode ?? 'counter',
+      selfOrderPaymentMode,
       orderTypes: {
         dineIn: kiosk.orderTypes?.dineIn ?? true,
         takeaway: kiosk.orderTypes?.takeaway ?? true,
