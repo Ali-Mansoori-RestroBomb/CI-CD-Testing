@@ -7,9 +7,10 @@ const NOTES = [500, 200, 100, 50, 20, 10, 5, 2, 1];
 const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
 const TONE = { positive: 'text-green-600', warning: 'text-amber-600', negative: 'text-red-600' };
 
-export default function CloseDrawerSheet({ rid, current, onClose, onClosed }) {
+export default function CloseDrawerSheet({ rid, current, onClose, onClosed, bankOut = false }) {
   const [counts, setCounts] = useState({});
   const [notes, setNotes] = useState('');
+  const [keepFloat, setKeepFloat] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -18,6 +19,9 @@ export default function CloseDrawerSheet({ rid, current, onClose, onClosed }) {
   const expected = current?.cash?.expected || 0;
   const variance = Math.round((counted - expected) * 100) / 100;
   const vs = varianceState(variance);
+  // Extended (9 Teas-style) close: keep a float for tomorrow, bank the rest of the counted cash.
+  const retained = keepFloat === '' ? null : Math.max(0, Number(keepFloat) || 0);
+  const toBank = bankOut && retained != null ? Math.round((counted - retained) * 100) / 100 : null;
 
   const submit = async () => {
     setSaving(true); setError('');
@@ -26,6 +30,7 @@ export default function CloseDrawerSheet({ rid, current, onClose, onClosed }) {
         actualCash: counted,
         denominations: rows.filter((r) => r.count > 0),
         notes: notes.trim() || undefined,
+        ...(bankOut && retained != null ? { retainedFloat: retained } : {}),
       });
       onClosed?.();
     } catch (e) { setError(e.response?.data?.error || 'Could not close the drawer'); }
@@ -58,6 +63,23 @@ export default function CloseDrawerSheet({ rid, current, onClose, onClosed }) {
             <span data-testid="variance" className={`tabular-nums ${TONE[vs.tone]}`}>{vs.label}</span>
           </div>
         </div>
+        {bankOut && (
+          <div className="mt-3 space-y-1 border-t border-gray-100 pt-3 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="keep-float" className="text-gray-600">Float to keep for tomorrow</label>
+              <div className="flex items-center gap-1">
+                <span className="text-gray-400">₹</span>
+                <input id="keep-float" type="number" min={0} inputMode="numeric" aria-label="Float to keep for tomorrow"
+                  value={keepFloat} onChange={(e) => setKeepFloat(e.target.value)}
+                  className="w-24 rounded-lg border border-gray-200 px-2 py-2 text-right text-sm" />
+              </div>
+            </div>
+            <div className="flex justify-between font-bold">
+              <span>Cash to bank</span>
+              <span data-testid="cash-to-bank" className="tabular-nums">{toBank != null ? money(toBank) : '—'}</span>
+            </div>
+          </div>
+        )}
         <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes (optional)"
           className="mt-3 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm" />
         <div className="mt-4 flex justify-end gap-2">
