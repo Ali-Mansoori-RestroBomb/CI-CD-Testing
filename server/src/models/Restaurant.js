@@ -456,9 +456,11 @@ const RestaurantSchema = new Schema(
         secretKeyEncrypted: { type: String },
       },
       phonepe: {
-        merchantId: { type: String },
-        saltKeyEncrypted: { type: String },
-        saltIndex: { type: Number, default: 1 },
+        // Standard Checkout v2 (OAuth). Salt-key fields removed — see
+        // docs/superpowers/specs/2026-07-24-phonepe-v2-design.md.
+        clientId: { type: String },
+        clientSecretEncrypted: { type: String },
+        clientVersion: { type: String },
       },
       paytm: {
         mid: { type: String },

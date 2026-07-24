@@ -407,9 +407,9 @@ export async function getPaymentConfigOwner(req, res, next) {
         secretKeySet: !!pc.cashfree?.secretKeyEncrypted,
       },
       phonepe: {
-        merchantId: pc.phonepe?.merchantId || '',
-        saltKeySet: !!pc.phonepe?.saltKeyEncrypted,
-        saltIndex: pc.phonepe?.saltIndex || 1,
+        clientId: pc.phonepe?.clientId || '',
+        clientVersion: pc.phonepe?.clientVersion || '',
+        clientSecretSet: !!pc.phonepe?.clientSecretEncrypted,
       },
       paytm: {
         mid: pc.paytm?.mid || '',
@@ -472,16 +472,16 @@ export async function updatePaymentConfig(req, res, next) {
       }
     }
 
-    // PhonePe credentials
+    // PhonePe credentials (Standard Checkout v2)
     if (body.phonepe) {
-      if (body.phonepe.merchantId !== undefined) {
-        updates['paymentConfig.phonepe.merchantId'] = body.phonepe.merchantId || '';
+      if (body.phonepe.clientId !== undefined) {
+        updates['paymentConfig.phonepe.clientId'] = body.phonepe.clientId || '';
       }
-      if (body.phonepe.saltKey) {
-        updates['paymentConfig.phonepe.saltKeyEncrypted'] = encryptSecret(body.phonepe.saltKey);
+      if (body.phonepe.clientVersion !== undefined) {
+        updates['paymentConfig.phonepe.clientVersion'] = body.phonepe.clientVersion || '1';
       }
-      if (body.phonepe.saltIndex !== undefined) {
-        updates['paymentConfig.phonepe.saltIndex'] = Number(body.phonepe.saltIndex) || 1;
+      if (body.phonepe.clientSecret) {
+        updates['paymentConfig.phonepe.clientSecretEncrypted'] = encryptSecret(body.phonepe.clientSecret);
       }
     }
 
@@ -517,9 +517,9 @@ export async function updatePaymentConfig(req, res, next) {
         secretKeySet: !!pc.cashfree?.secretKeyEncrypted,
       },
       phonepe: {
-        merchantId: pc.phonepe?.merchantId || '',
-        saltKeySet: !!pc.phonepe?.saltKeyEncrypted,
-        saltIndex: pc.phonepe?.saltIndex || 1,
+        clientId: pc.phonepe?.clientId || '',
+        clientVersion: pc.phonepe?.clientVersion || '',
+        clientSecretSet: !!pc.phonepe?.clientSecretEncrypted,
       },
       paytm: {
         mid: pc.paytm?.mid || '',

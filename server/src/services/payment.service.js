@@ -305,7 +305,7 @@ export function getPublicPaymentConfig(restaurant) {
   let gatewayPublicKey = null;
   if (gateway === 'razorpay') gatewayPublicKey = pc.razorpay?.keyId || null;
   else if (gateway === 'cashfree') gatewayPublicKey = pc.cashfree?.appId || null;
-  else if (gateway === 'phonepe') gatewayPublicKey = pc.phonepe?.merchantId || null;
+  else if (gateway === 'phonepe') gatewayPublicKey = pc.phonepe?.clientId || null;
   else if (gateway === 'paytm') gatewayPublicKey = pc.paytm?.mid || null;
 
   return {
