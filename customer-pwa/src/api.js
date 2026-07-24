@@ -196,6 +196,14 @@ export function getOrderStatus(orderNumber, restaurantId) {
     .then((r) => r.data);
 }
 
+// Confirm a redirect/QR-flow payment (PhonePe v2) by asking the server to poll the
+// gateway status API. Returns { status: 'paid' | 'pending' | 'failed' }.
+export function confirmPaymentStatus(restaurantId, orderId) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/payments/status`, { orderId })
+    .then((r) => r.data);
+}
+
 export function submitReview(payload) {
   return api.post('/public/reviews', payload).then((r) => r.data);
 }

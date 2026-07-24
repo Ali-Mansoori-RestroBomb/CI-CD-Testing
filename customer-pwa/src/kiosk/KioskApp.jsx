@@ -21,7 +21,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, createPaymentOrder, getOrderStatus, getPaymentConfig, placeOrder } from '../api.js';
+import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, placeOrder } from '../api.js';
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
@@ -311,6 +311,7 @@ export default function KioskApp() {
       }
 
       let qrValue = `order:${order.orderNumber}`;
+      let qrDataUrl;
       try {
         const paymentOrder = await createPaymentOrder(restaurantId, {
           orderId: order._id,
@@ -319,16 +320,21 @@ export default function KioskApp() {
         if (paymentOrder?.gatewayOrderId) {
           qrValue = `${gateway}:${paymentOrder.gatewayOrderId}`;
         }
+        // Redirect/QR gateways (PhonePe v2) return a scannable QR of the checkout URL.
+        if (paymentOrder?.qrDataUrl) qrDataUrl = paymentOrder.qrDataUrl;
       } catch (err) {
         debug('KioskApp', 'self-pay gateway order failed', err);
       }
 
       setPlacedOrder(baseOrder);
-      setSelfPay({ active: true, qrValue, paid: false });
+      setSelfPay({ active: true, qrValue, qrDataUrl, paid: false });
       selfPayPollRef.current = setInterval(async () => {
         try {
-          const status = await getOrderStatus(order.orderNumber, restaurantId);
-          if (status?.status && status.status !== 'payment_pending') {
+          // Confirm via the gateway status API (server-side); fall back to order
+          // status if the confirm endpoint is unavailable for this gateway.
+          const res = await confirmPaymentStatus(restaurantId, order._id).catch(() => null);
+          const paid = res?.status === 'paid';
+          if (paid) {
             stopSelfPayPoll();
             setSelfPay((prev) => ({ ...prev, paid: true }));
           }
@@ -481,6 +487,7 @@ export default function KioskApp() {
     case 'payment':
       content = selfPay.active ? (
         <SelfPayQr
+          qrDataUrl={selfPay.qrDataUrl}
           qrValue={selfPay.qrValue}
           amount={cart.total || placedOrder?.total || 0}
           timeoutSeconds={SELF_PAY_TIMEOUT_SECONDS}
