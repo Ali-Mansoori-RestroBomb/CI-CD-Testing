@@ -37,9 +37,16 @@ const defaultConfig = {
   activeGateway: null,
   razorpay: { keyId: '', keySecretSet: false },
   cashfree: { appId: '', secretKeySet: false },
-  phonepe: { merchantId: '', saltKeySet: false, saltIndex: 1 },
+  phonepe: { clientId: '', clientVersion: '', clientSecretSet: false },
   paytm: { mid: '', merchantKeySet: false },
 };
+
+/** Build the PhonePe v2 payload for the payment-config PATCH. Secret only when re-entered. */
+export function buildPhonepeBody(cfg, secretInput) {
+  const body = { clientId: cfg?.clientId ?? '', clientVersion: String(cfg?.clientVersion || '1') };
+  if (secretInput) body.clientSecret = secretInput;
+  return body;
+}
 
 export default function PaymentSection({ restaurant, refetch, notify }) {
   const hasOnlinePayments = hasPlanFeature(restaurant, 'onlinePayments');
@@ -52,7 +59,7 @@ export default function PaymentSection({ restaurant, refetch, notify }) {
   // Local form state for credentials (only send when user types new secret)
   const [razorpayKeySecret, setRazorpayKeySecret] = useState('');
   const [cashfreeSecretKey, setCashfreeSecretKey] = useState('');
-  const [phonepeSaltKey, setPhonepeSaltKey] = useState('');
+  const [phonepeClientSecret, setPhonepeClientSecret] = useState('');
   const [paytmMerchantKey, setPaytmMerchantKey] = useState('');
 
   useEffect(() => {
@@ -89,11 +96,7 @@ export default function PaymentSection({ restaurant, refetch, notify }) {
       if (cashfreeSecretKey) body.cashfree.secretKey = cashfreeSecretKey;
     }
     if (config.activeGateway === 'phonepe') {
-      body.phonepe = {
-        merchantId: config.phonepe?.merchantId ?? '',
-        saltIndex: Number(config.phonepe?.saltIndex) || 1,
-      };
-      if (phonepeSaltKey) body.phonepe.saltKey = phonepeSaltKey;
+      body.phonepe = buildPhonepeBody(config.phonepe, phonepeClientSecret);
     }
     if (config.activeGateway === 'paytm') {
       body.paytm = { mid: config.paytm?.mid ?? '' };
@@ -106,7 +109,7 @@ export default function PaymentSection({ restaurant, refetch, notify }) {
         setConfig(data || defaultConfig);
         setRazorpayKeySecret('');
         setCashfreeSecretKey('');
-        setPhonepeSaltKey('');
+        setPhonepeClientSecret('');
         setPaytmMerchantKey('');
         notify('success', 'Payment settings saved.');
         refetch();
@@ -276,29 +279,28 @@ export default function PaymentSection({ restaurant, refetch, notify }) {
 
       {activeGateway === 'phonepe' && (
         <div className="space-y-4 rounded-lg border border-gray-200 bg-gray-50/50 p-4">
-          <h3 className="text-sm font-semibold text-gray-800">PhonePe</h3>
+          <h3 className="text-sm font-semibold text-gray-800">PhonePe (Standard Checkout v2)</h3>
           <Input
-            label="Merchant ID"
-            value={config.phonepe?.merchantId ?? ''}
-            onChange={(e) => updateGateway('phonepe', 'merchantId', e.target.value)}
-            placeholder="Merchant ID"
+            label="Client ID"
+            value={config.phonepe?.clientId ?? ''}
+            onChange={(e) => updateGateway('phonepe', 'clientId', e.target.value)}
+            placeholder="Client ID"
           />
           <Input
-            label="Salt key"
+            label="Client secret"
             type="password"
-            value={phonepeSaltKey}
-            onChange={(e) => setPhonepeSaltKey(e.target.value)}
+            value={phonepeClientSecret}
+            onChange={(e) => setPhonepeClientSecret(e.target.value)}
             placeholder={
-              config.phonepe?.saltKeySet ? 'Leave blank to keep existing' : 'Enter salt key'
+              config.phonepe?.clientSecretSet ? 'Secret saved — enter to replace' : 'Enter client secret'
             }
             autoComplete="new-password"
           />
           <Input
-            label="Salt index"
-            type="number"
-            min={1}
-            value={config.phonepe?.saltIndex ?? 1}
-            onChange={(e) => updateGateway('phonepe', 'saltIndex', e.target.value)}
+            label="Client version"
+            value={config.phonepe?.clientVersion ?? ''}
+            onChange={(e) => updateGateway('phonepe', 'clientVersion', e.target.value)}
+            placeholder="1"
           />
         </div>
       )}
