@@ -81,6 +81,16 @@ const OrderSchema = new Schema(
     roundSeq: { type: Number, default: 1 }, // 1 = first round / standalone; 2,3… = later rounds
     tokenNumber: { type: Number },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
+    /**
+     * Intake channel — which surface created this order. Distinguishes the three
+     * flows that all use orderType:'counter' (self-order QR, kiosk, staff punch).
+     *   pos        — staff-punched (Fast POS / take-order). Default.
+     *   self_qr    — customer's own phone via the printed self-order QR.
+     *   kiosk      — locked-tablet kiosk app.
+     *   qr_dinein  — dine-in QR-scan flow.
+     *   online     — aggregator / online-direct.
+     */
+    intake: { type: String, enum: ['pos', 'self_qr', 'kiosk', 'qr_dinein', 'online'], default: 'pos' },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },
     sessionId: { type: Schema.Types.ObjectId, ref: 'TableSession' },
