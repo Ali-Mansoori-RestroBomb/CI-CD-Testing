@@ -52,3 +52,8 @@ export function resolveUsual(identifyResult) {
   const items = identifyResult?.brain?.last_order_items;
   return Array.isArray(items) && items.length > 0 ? items : null;
 }
+
+/** Distinct menu-item ids in the kiosk cart — the input to the checkout-upsell fetch. */
+export function cartItemIds(items) {
+  return [...new Set((items || []).map((i) => i.itemId).filter(Boolean))];
+}

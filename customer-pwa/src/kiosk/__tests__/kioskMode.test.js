@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual } from '../kioskMode.js';
+import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds } from '../kioskMode.js';
 
 describe('resolveCounterExperience', () => {
   it('kiosk when set', () => expect(resolveCounterExperience({ selfOrderExperience: 'kiosk' })).toBe('kiosk'));
@@ -47,4 +47,9 @@ describe('resolveUsual', () => {
     expect(resolveUsual({ brain: {} })).toBeNull();
     expect(resolveUsual(null)).toBeNull();
   });
+});
+
+describe('cartItemIds', () => {
+  it('distinct item ids', () => expect(cartItemIds([{ itemId: 'a' }, { itemId: 'a' }, { itemId: 'b' }])).toEqual(['a', 'b']));
+  it('empty safe', () => expect(cartItemIds()).toEqual([]));
 });
