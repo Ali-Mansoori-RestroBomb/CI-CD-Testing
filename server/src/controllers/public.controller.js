@@ -24,7 +24,6 @@ import {
 } from '../services/push.service.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { getPlanFeatures, hasPlanFeature } from '../config/plans.js';
-import { PRD_MOODS, MOOD_LABELS } from '../services/moodPresets.service.js';
 import { getPublicPaymentConfig } from '../services/payment.service.js';
 import {
   createGroup,
