@@ -57,3 +57,8 @@ export function resolveUsual(identifyResult) {
 export function cartItemIds(items) {
   return [...new Set((items || []).map((i) => i.itemId).filter(Boolean))];
 }
+
+/** Loyalty points a customer will earn on an order (credited on settle). Mirrors loyalty.service. */
+export function loyaltyPreview(total, per100) {
+  return Math.floor((Number(total) || 0) / 100 * (Number(per100) || 0));
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds } from '../kioskMode.js';
+import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview } from '../kioskMode.js';
 
 describe('resolveCounterExperience', () => {
   it('kiosk when set', () => expect(resolveCounterExperience({ selfOrderExperience: 'kiosk' })).toBe('kiosk'));
@@ -52,4 +52,13 @@ describe('resolveUsual', () => {
 describe('cartItemIds', () => {
   it('distinct item ids', () => expect(cartItemIds([{ itemId: 'a' }, { itemId: 'a' }, { itemId: 'b' }])).toEqual(['a', 'b']));
   it('empty safe', () => expect(cartItemIds()).toEqual([]));
+});
+
+describe('loyaltyPreview', () => {
+  it('floor(total/100 * rate)', () => {
+    expect(loyaltyPreview(250, 5)).toBe(12);
+    expect(loyaltyPreview(0, 5)).toBe(0);
+    expect(loyaltyPreview(100, 0)).toBe(0);
+    expect(loyaltyPreview(undefined, undefined)).toBe(0);
+  });
 });
