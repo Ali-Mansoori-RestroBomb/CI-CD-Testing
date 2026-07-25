@@ -65,6 +65,7 @@ router.post(
 );
 router.post('/restaurants/:restaurantId/tree-analytics', submitTreeAnalytics);
 router.get('/orders/:orderId/queue-position', publicController.getQueuePosition);
+router.post('/restaurants/:restaurantId/orders/:orderId/contact', publicController.attachOrderContact);
 router.get('/restaurants/:restaurantId/ordering-flow', publicController.getOrderingFlow);
 router.get('/restaurants/:restaurantId/combo-templates', publicController.getPublicComboTemplates);
 router.post('/restaurants/:restaurantId/offers/validate', publicController.validateOffer);

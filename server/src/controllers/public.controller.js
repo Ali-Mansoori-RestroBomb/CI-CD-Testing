@@ -7,6 +7,7 @@ import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import Offer from '../models/Offer.js';
 import Order from '../models/Order.js';
+import { isValidPhone } from '../utils/phone.js';
 import Review from '../models/Review.js';
 import Complaint from '../models/Complaint.js';
 import Lead from '../models/Lead.js';
@@ -2910,6 +2911,32 @@ export async function validateOffer(req, res, next) {
  * (`verifyKioskExitPin` below) that only ever returns a boolean verdict.
  * GET /public/restaurants/:restaurantId/kiosk-config
  */
+/**
+ * POST /public/restaurants/:restaurantId/orders/:orderId/contact  Body: { phone, name? }
+ * Attach a customer's phone (+ name when blank) to an already-placed order, so a
+ * customer who skipped their number can still bank loyalty points (credited on
+ * settle by the order's customerPhone). Never overwrites an existing name.
+ */
+export async function attachOrderContact(req, res, next) {
+  try {
+    const { restaurantId, orderId } = req.params;
+    const { phone, name } = req.body || {};
+    if (!phone || !isValidPhone(phone)) {
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+    }
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    order.customerPhone = String(phone).trim().slice(0, 20);
+    if (name && String(name).trim() && !order.customerName) {
+      order.customerName = String(name).trim().slice(0, 100);
+    }
+    await order.save();
+    return res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getKioskConfig(req, res, next) {
   try {
     const { restaurantId } = req.params;
