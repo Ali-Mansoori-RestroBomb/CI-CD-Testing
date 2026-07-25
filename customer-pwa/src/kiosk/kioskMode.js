@@ -25,3 +25,12 @@ export function idleEnabled(mode, stage) {
 export function showExitHotspot(mode) {
   return mode === 'tablet';
 }
+
+/**
+ * Auto-reset countdown for the token screen. Only the wall tablet resets itself
+ * for the next customer; a personal phone (counter-QR kiosk) must NOT auto-reset
+ * back to the attract screen. Returns null on phone so TokenScreen skips it.
+ */
+export function autoResetSecondsFor(mode, configSeconds) {
+  return mode === 'tablet' ? configSeconds : null;
+}

@@ -25,7 +25,7 @@ import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPayme
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
-import { initialKioskStage, idleEnabled, showExitHotspot } from './kioskMode.js';
+import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor } from './kioskMode.js';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
@@ -212,8 +212,10 @@ export default function KioskApp({ mode = 'tablet' }) {
     setPlacedOrder(null);
     setOrderError('');
     setSelfPay({ active: false, qrValue: '', paid: false });
-    setStage('attract');
-  }, [cart, stopSelfPayPoll]);
+    // Tablet returns to its attract loop; a phone (counter-QR) has no attract
+    // screen, so "start over" lands on a fresh order screen instead.
+    setStage(initialKioskStage(mode));
+  }, [cart, stopSelfPayPoll, mode]);
 
   // Idle watchdog: any stage other than Attract is a mid-flow, potentially
   // customer-identifying state (cart contents, name/phone, payment). After
@@ -511,7 +513,7 @@ export default function KioskApp({ mode = 'tablet' }) {
           token={placedOrder?.tokenNumber}
           paid={Boolean(placedOrder?.paid)}
           amount={placedOrder?.total}
-          autoResetSeconds={config?.autoResetSeconds}
+          autoResetSeconds={autoResetSecondsFor(mode, config?.autoResetSeconds)}
           onReset={resetToAttract}
           onOrderMore={() => goTo('menu')}
         />

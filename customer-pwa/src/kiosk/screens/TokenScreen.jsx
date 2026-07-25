@@ -72,9 +72,11 @@ export default function TokenScreen({ token, paid, amount, autoResetSeconds, onR
         </p>
       )}
 
-      <p data-testid="kiosk-token-countdown" className="text-sm text-gray-500">
-        Resetting in {secondsLeft}s
-      </p>
+      {autoResetSeconds > 0 && (
+        <p data-testid="kiosk-token-countdown" className="text-sm text-gray-500">
+          Resetting in {secondsLeft}s
+        </p>
+      )}
 
       <div className="mt-4 flex w-full max-w-md flex-col gap-3 sm:flex-row">
         <button
