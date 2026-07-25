@@ -21,12 +21,12 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, placeOrder } from '../api.js';
+import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, getUpsellCheckoutSuggestions, trackUpsell, placeOrder } from '../api.js';
 import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../orderStorage.js';
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
-import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual } from './kioskMode.js';
+import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds } from './kioskMode.js';
 import { recordSelfOrder } from '../layouts/counterWallet.js';
 import { savePendingPayment } from '../layouts/pwaPay.js';
 import { getOrders, updateOrderStatus } from '../selfOrderWallet.js';
@@ -123,6 +123,8 @@ export default function KioskApp({ mode = 'tablet' }) {
   const [showMoodSheet, setShowMoodSheet] = useState(false);
   const [moodSuggestions, setMoodSuggestions] = useState([]);
   const [moodLoading, setMoodLoading] = useState(false);
+  // Cart upsell ("You might also like").
+  const [upsell, setUpsell] = useState([]);
   // "↺ Your usual" (reorder) flow — phone kiosk only.
   const [usual, setUsual] = useState(null); // last_order_items | null
   const [showUsualSheet, setShowUsualSheet] = useState(false);
@@ -270,6 +272,23 @@ export default function KioskApp({ mode = 'tablet' }) {
       setMoodLoading(false);
     }
   }, [restaurantId]);
+
+  // Whole-cart upsell suggestions — fetched on the cart stage; adapts to cart changes.
+  const cartIds = useMemo(() => cartItemIds(cart.items), [cart.items]);
+  useEffect(() => {
+    if (stage !== 'cart' || !restaurantId || cartIds.length === 0) { setUpsell([]); return; }
+    let cancelled = false;
+    getUpsellCheckoutSuggestions(restaurantId, cartIds)
+      .then((list) => { if (!cancelled) setUpsell(Array.isArray(list) ? list : []); })
+      .catch(() => { if (!cancelled) setUpsell([]); });
+    return () => { cancelled = true; };
+  }, [stage, restaurantId, cartIds]);
+
+  const onAddUpsell = useCallback((menuItemId) => {
+    const item = menuItemsById[menuItemId];
+    if (item) cart.add(item, { qty: 1 });
+    trackUpsell(restaurantId, { suggestedItemId: menuItemId, source: 'checkout_upsell' });
+  }, [menuItemsById, cart, restaurantId]);
 
   const addMoodItem = useCallback((menuItemId) => {
     const item = menuItemsById[menuItemId];
@@ -653,6 +672,8 @@ export default function KioskApp({ mode = 'tablet' }) {
           onOrderNote={setOrderNote}
           tip={tip}
           onTip={setTip}
+          upsellSuggestions={upsell}
+          onAddUpsell={onAddUpsell}
         />
       );
       break;
