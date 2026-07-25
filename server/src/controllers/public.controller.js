@@ -2914,7 +2914,7 @@ export async function validateOffer(req, res, next) {
 export async function getKioskConfig(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk settings.serviceModel settings.selfOrderQr').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk settings.serviceModel settings.selfOrderQr settings.loyalty settings.whatsappOrderAlerts').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
 
     // Self-order QR payment mode + experience are surfaced even when the tablet
@@ -2926,10 +2926,16 @@ export async function getKioskConfig(req, res, next) {
     const moodEnabled = hasPlanFeature(restaurant, 'mood');
     const repeatCustomerEnabled = hasPlanFeature(restaurant, 'repeatCustomer');
     const moodPresets = PRD_MOODS.map((m) => ({ mood: m, label: MOOD_LABELS[m] || m }));
+    // Post-order engagement flags.
+    const loyaltyEnabled = hasPlanFeature(restaurant, 'loyaltyProgram') && restaurant.settings?.loyalty?.enabled === true;
+    const loyaltyEarnPer100 = restaurant.settings?.loyalty?.earnPointsPer100 ?? 0;
+    const whatsappAlertsEnabled = restaurant.settings?.whatsappOrderAlerts === true;
+    const marketingOptInEnabled = hasPlanFeature(restaurant, 'marketingKit');
+    const engagement = { loyaltyEnabled, loyaltyEarnPer100, whatsappAlertsEnabled, marketingOptInEnabled };
 
     const kiosk = restaurant.settings?.kiosk;
     if (!kiosk?.enabled || !hasPlanFeature(restaurant, 'kioskMode')) {
-      return res.json({ enabled: false, selfOrderPaymentMode, selfOrderExperience, moodEnabled, repeatCustomerEnabled, moodPresets });
+      return res.json({ enabled: false, selfOrderPaymentMode, selfOrderExperience, moodEnabled, repeatCustomerEnabled, moodPresets, ...engagement });
     }
 
     res.json({
@@ -2940,6 +2946,7 @@ export async function getKioskConfig(req, res, next) {
       moodEnabled,
       repeatCustomerEnabled,
       moodPresets,
+      ...engagement,
       orderTypes: {
         dineIn: kiosk.orderTypes?.dineIn ?? true,
         takeaway: kiosk.orderTypes?.takeaway ?? true,
