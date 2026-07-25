@@ -26,6 +26,9 @@ import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
 import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor } from './kioskMode.js';
+import { recordSelfOrder } from '../layouts/counterWallet.js';
+import { getOrders, updateOrderStatus } from '../selfOrderWallet.js';
+import MyOrders from '../components/menu/MyOrders.jsx';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
@@ -113,6 +116,10 @@ export default function KioskApp({ mode = 'tablet' }) {
   const [counterError, setCounterError] = useState('');
   const [openItem, setOpenItem] = useState(null);
   const [placedOrder, setPlacedOrder] = useState(null);
+  // Self-order device wallet ("My orders") — phone (counter-QR) kiosk only; a
+  // shared wall tablet has no per-customer device to remember.
+  const [showMyOrders, setShowMyOrders] = useState(false);
+  const [myOrdersCount, setMyOrdersCount] = useState(0);
   const [orderError, setOrderError] = useState('');
   const [selfPay, setSelfPay] = useState({ active: false, qrValue: '', paid: false });
   const [exitPinOpen, setExitPinOpen] = useState(false);
@@ -231,6 +238,11 @@ export default function KioskApp({ mode = 'tablet' }) {
     onIdle: resetToAttract,
   });
 
+  const refreshMyOrders = useCallback(() => {
+    if (mode === 'phone' && restaurantId) setMyOrdersCount(getOrders(restaurantId).length);
+  }, [mode, restaurantId]);
+  useEffect(() => { refreshMyOrders(); }, [refreshMyOrders]);
+
   const buildPayload = useCallback(
     (paymentMethod) =>
       buildKioskOrderPayload({
@@ -255,7 +267,8 @@ export default function KioskApp({ mode = 'tablet' }) {
       const order = await placeOrder(buildPayload('cash'));
       if (order?.error) throw new Error(order.error);
       cart.clear();
-      setPlacedOrder({ tokenNumber: order.tokenNumber, total: order.total, paid: false });
+      if (mode === 'phone') { recordSelfOrder(restaurantId, order); refreshMyOrders(); }
+      setPlacedOrder({ orderId: order._id, tokenNumber: order.tokenNumber, total: order.total, paid: false });
       goTo('token');
     } catch (err) {
       debug('KioskApp', 'place order (counter) failed', err);
@@ -268,9 +281,15 @@ export default function KioskApp({ mode = 'tablet' }) {
   const handleSelfPayConfirmed = useCallback(() => {
     stopSelfPayPoll();
     setSelfPay({ active: false, qrValue: '', paid: false });
-    setPlacedOrder((prev) => (prev ? { ...prev, paid: true } : prev));
+    setPlacedOrder((prev) => {
+      if (prev && mode === 'phone' && prev.orderId) {
+        updateOrderStatus(restaurantId, prev.orderId, { paymentStatus: 'paid' });
+        refreshMyOrders();
+      }
+      return prev ? { ...prev, paid: true } : prev;
+    });
     goTo('token');
-  }, [stopSelfPayPoll, goTo]);
+  }, [stopSelfPayPoll, goTo, mode, restaurantId, refreshMyOrders]);
 
   const handleSelfPayFallback = useCallback(() => {
     stopSelfPayPoll();
@@ -301,7 +320,8 @@ export default function KioskApp({ mode = 'tablet' }) {
       const order = await placeOrder(buildPayload(gateway || 'cash'));
       if (order?.error) throw new Error(order.error);
       cart.clear();
-      const baseOrder = { tokenNumber: order.tokenNumber, total: order.total };
+      if (mode === 'phone') { recordSelfOrder(restaurantId, order); refreshMyOrders(); }
+      const baseOrder = { orderId: order._id, tokenNumber: order.tokenNumber, total: order.total };
 
       if (!gateway || order.status !== 'payment_pending') {
         // No online gateway configured (or the store doesn't pre-pay dine-in),
@@ -553,6 +573,26 @@ export default function KioskApp({ mode = 'tablet' }) {
         </div>
       )}
       {content}
+      {mode === 'phone' && myOrdersCount > 0 && !showMyOrders && (
+        <button
+          type="button"
+          data-testid="kiosk-my-orders-pill"
+          onClick={() => { refreshMyOrders(); setShowMyOrders(true); }}
+          className="fixed right-4 top-4 z-40 flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-stone-800 shadow-lg ring-1 ring-stone-200"
+          aria-label={`My orders (${myOrdersCount})`}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+            <path d="M3 6h18" />
+            <path d="M16 10a4 4 0 0 1-8 0" />
+          </svg>
+          My orders
+          <span className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-600 px-1.5 text-xs font-bold text-white">{myOrdersCount}</span>
+        </button>
+      )}
+      {mode === 'phone' && showMyOrders && (
+        <MyOrders restaurantId={restaurantId} onClose={() => setShowMyOrders(false)} />
+      )}
       {showExitHotspot(mode) && (
         <>
           <div
