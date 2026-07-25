@@ -25,8 +25,9 @@ import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPayme
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
-import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor } from './kioskMode.js';
+import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay } from './kioskMode.js';
 import { recordSelfOrder } from '../layouts/counterWallet.js';
+import { savePendingPayment } from '../layouts/pwaPay.js';
 import { getOrders, updateOrderStatus } from '../selfOrderWallet.js';
 import MyOrders from '../components/menu/MyOrders.jsx';
 import { useKioskCart } from './useKioskCart.js';
@@ -335,6 +336,7 @@ export default function KioskApp({ mode = 'tablet' }) {
 
       let qrValue = `order:${order.orderNumber}`;
       let qrDataUrl;
+      let redirectUrl;
       try {
         const paymentOrder = await createPaymentOrder(restaurantId, {
           orderId: order._id,
@@ -345,8 +347,24 @@ export default function KioskApp({ mode = 'tablet' }) {
         }
         // Redirect/QR gateways (PhonePe v2) return a scannable QR of the checkout URL.
         if (paymentOrder?.qrDataUrl) qrDataUrl = paymentOrder.qrDataUrl;
+        if (paymentOrder?.redirectUrl) redirectUrl = paymentOrder.redirectUrl;
       } catch (err) {
         debug('KioskApp', 'self-pay gateway order failed', err);
+      }
+
+      // Phone (counter-QR) kiosk: redirect the customer to the gateway's hosted
+      // checkout (their own UPI app) instead of showing an on-screen QR — the QR
+      // is the shared-tablet pattern. The unpaid order is already in the wallet;
+      // /payment/callback reconciles it to PAID on return.
+      if (shouldRedirectSelfPay(mode, redirectUrl)) {
+        savePendingPayment({
+          restaurantId,
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          tableToken: counterTableToken,
+        });
+        window.location.href = redirectUrl;
+        return;
       }
 
       setPlacedOrder(baseOrder);
