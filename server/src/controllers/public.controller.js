@@ -2029,6 +2029,22 @@ export async function identifyCustomer(req, res, next) {
             payload.brain = brainResult;
           }
         }
+        // Fallback for "Your usual": the Sling brain may be unavailable or hold no
+        // history — derive the customer's last order straight from Mongo so the
+        // reorder flow works regardless of the brain.
+        if (!(payload.brain?.last_order_items?.length)) {
+          const lastOrder = await Order.findOne({
+            restaurantId,
+            $or: [{ customerId: customer._id }, { customerPhone: normalized }],
+            status: { $in: ['received', 'preparing', 'ready', 'served', 'delivered'] },
+          }).sort({ createdAt: -1 }).select('items').lean();
+          const lastItems = (lastOrder?.items || [])
+            .filter((l) => l.menuItemId)
+            .map((l) => ({ menuItemId: l.menuItemId?.toString?.() ?? l.menuItemId, name: l.name, quantity: l.quantity || 1 }));
+          if (lastItems.length) {
+            payload.brain = { ...(payload.brain || {}), last_order_items: lastItems };
+          }
+        }
       }
       return res.json(payload);
     }
