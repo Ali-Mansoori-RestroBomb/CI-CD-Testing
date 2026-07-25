@@ -343,6 +343,23 @@ export default function KioskApp({ mode = 'tablet' }) {
     return () => { cancelled = true; };
   }, [repeatEnabled, restaurantId]);
 
+  const usualEnriched = useMemo(() => (usual || []).map((it) => {
+    const item = menuItemsById[it.menuItemId];
+    return {
+      menuItemId: it.menuItemId,
+      name: it.name || item?.name,
+      quantity: it.quantity ?? it.qty ?? 1,
+      price: item?.price,
+      imageUrl: item?.imageUrl,
+      available: item ? item.isAvailable !== false : false,
+    };
+  }), [usual, menuItemsById]);
+
+  const addUsualItem = useCallback((menuItemId, qty) => {
+    const item = menuItemsById[menuItemId];
+    if (item) cart.add(item, { qty: qty || 1 });
+  }, [menuItemsById, cart]);
+
   const addUsualAll = useCallback(() => {
     let missing = 0;
     (usual || []).forEach((it) => {
@@ -636,8 +653,8 @@ export default function KioskApp({ mode = 'tablet' }) {
           )}
           {showUsualSheet && (
             <UsualSheet
-              items={usual || []}
-              unavailableCount={usualUnavailable}
+              items={usualEnriched}
+              onAddItem={addUsualItem}
               onAddAll={addUsualAll}
               onClose={() => setShowUsualSheet(false)}
             />
