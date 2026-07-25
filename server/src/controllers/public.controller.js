@@ -24,6 +24,7 @@ import {
 } from '../services/push.service.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { getPlanFeatures, hasPlanFeature } from '../config/plans.js';
+import { PRD_MOODS, MOOD_LABELS } from '../services/moodPresets.service.js';
 import { getPublicPaymentConfig } from '../services/payment.service.js';
 import {
   createGroup,
@@ -2921,10 +2922,14 @@ export async function getKioskConfig(req, res, next) {
     // them independently.
     const selfOrderPaymentMode = restaurant.settings?.selfOrderQr?.paymentMode ?? 'counter';
     const selfOrderExperience = restaurant.settings?.selfOrderQr?.experience ?? 'standard';
+    // "Decide for me" chips: which are available for this store.
+    const moodEnabled = hasPlanFeature(restaurant, 'mood');
+    const repeatCustomerEnabled = hasPlanFeature(restaurant, 'repeatCustomer');
+    const moodPresets = PRD_MOODS.map((m) => ({ mood: m, label: MOOD_LABELS[m] || m }));
 
     const kiosk = restaurant.settings?.kiosk;
     if (!kiosk?.enabled || !hasPlanFeature(restaurant, 'kioskMode')) {
-      return res.json({ enabled: false, selfOrderPaymentMode, selfOrderExperience });
+      return res.json({ enabled: false, selfOrderPaymentMode, selfOrderExperience, moodEnabled, repeatCustomerEnabled, moodPresets });
     }
 
     res.json({
@@ -2932,6 +2937,9 @@ export async function getKioskConfig(req, res, next) {
       paymentMode: kiosk.paymentMode ?? 'counter',
       selfOrderPaymentMode,
       selfOrderExperience,
+      moodEnabled,
+      repeatCustomerEnabled,
+      moodPresets,
       orderTypes: {
         dineIn: kiosk.orderTypes?.dineIn ?? true,
         takeaway: kiosk.orderTypes?.takeaway ?? true,
