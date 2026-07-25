@@ -250,6 +250,9 @@ const RestaurantSchema = new Schema(
       // phone often want different rules. Default 'counter' = today's behavior.
       selfOrderQr: {
         paymentMode: { type: String, enum: ['counter', 'online', 'both'], default: 'counter' },
+        // What the scanned self-order QR opens: 'standard' (PWA menu) or 'kiosk'
+        // (branded kiosk-style UI, phone-adapted). Store-wide.
+        experience: { type: String, enum: ['standard', 'kiosk'], default: 'standard' },
       },
       // Cash-register (drawer) open/close push reminders. On by default for outlets
       // using the register (shiftReports feature). Owner-toggleable.

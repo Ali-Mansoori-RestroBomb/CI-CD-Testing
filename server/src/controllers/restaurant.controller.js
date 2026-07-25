@@ -239,6 +239,9 @@ export async function patchMe(req, res, next) {
         if (['counter', 'online', 'both'].includes(incoming.selfOrderQr.paymentMode)) {
           validSO.paymentMode = incoming.selfOrderQr.paymentMode;
         }
+        if (['standard', 'kiosk'].includes(incoming.selfOrderQr.experience)) {
+          validSO.experience = incoming.selfOrderQr.experience;
+        }
         incoming.selfOrderQr = { ...(current?.settings?.selfOrderQr || {}), ...validSO };
       }
       updates.settings = { ...(current?.settings || {}), ...incoming };

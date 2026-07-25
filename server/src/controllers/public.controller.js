@@ -836,6 +836,7 @@ export async function getPublicMenu(req, res, next) {
         zonePricing: restaurant.settings?.zonePricing ?? undefined,
         pwaCustomerCapture: restaurant.settings?.pwaCustomerCapture ?? 'optional',
         selfOrderPaymentMode: restaurant.settings?.selfOrderQr?.paymentMode ?? 'counter',
+        selfOrderExperience: restaurant.settings?.selfOrderQr?.experience ?? 'standard',
       },
     });
   } catch (err) {
@@ -2915,19 +2916,22 @@ export async function getKioskConfig(req, res, next) {
     const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk settings.serviceModel settings.selfOrderQr').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
 
-    // Self-order QR payment mode is surfaced even when the tablet kiosk is off,
-    // because the counter self-order route (customer phones) reads it independently.
+    // Self-order QR payment mode + experience are surfaced even when the tablet
+    // kiosk is off, because the counter self-order route (customer phones) reads
+    // them independently.
     const selfOrderPaymentMode = restaurant.settings?.selfOrderQr?.paymentMode ?? 'counter';
+    const selfOrderExperience = restaurant.settings?.selfOrderQr?.experience ?? 'standard';
 
     const kiosk = restaurant.settings?.kiosk;
     if (!kiosk?.enabled || !hasPlanFeature(restaurant, 'kioskMode')) {
-      return res.json({ enabled: false, selfOrderPaymentMode });
+      return res.json({ enabled: false, selfOrderPaymentMode, selfOrderExperience });
     }
 
     res.json({
       enabled: true,
       paymentMode: kiosk.paymentMode ?? 'counter',
       selfOrderPaymentMode,
+      selfOrderExperience,
       orderTypes: {
         dineIn: kiosk.orderTypes?.dineIn ?? true,
         takeaway: kiosk.orderTypes?.takeaway ?? true,
