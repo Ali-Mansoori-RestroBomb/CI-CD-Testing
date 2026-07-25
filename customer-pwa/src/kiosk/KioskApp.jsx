@@ -21,12 +21,12 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, getUpsellCheckoutSuggestions, trackUpsell, placeOrder } from '../api.js';
+import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, getUpsellCheckoutSuggestions, trackUpsell, recordMarketingScan, placeOrder } from '../api.js';
 import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../orderStorage.js';
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
-import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds } from './kioskMode.js';
+import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview } from './kioskMode.js';
 import { recordSelfOrder } from '../layouts/counterWallet.js';
 import { savePendingPayment } from '../layouts/pwaPay.js';
 import { getOrders, updateOrderStatus } from '../selfOrderWallet.js';
@@ -125,6 +125,8 @@ export default function KioskApp({ mode = 'tablet' }) {
   const [moodLoading, setMoodLoading] = useState(false);
   // Cart upsell ("You might also like").
   const [upsell, setUpsell] = useState([]);
+  // Post-order "Join WhatsApp for offers" opt-in state.
+  const [optInDone, setOptInDone] = useState(false);
   // "↺ Your usual" (reorder) flow — phone kiosk only.
   const [usual, setUsual] = useState(null); // last_order_items | null
   const [showUsualSheet, setShowUsualSheet] = useState(false);
@@ -236,10 +238,18 @@ export default function KioskApp({ mode = 'tablet' }) {
     setPlacedOrder(null);
     setOrderError('');
     setSelfPay({ active: false, qrValue: '', paid: false });
+    setOptInDone(false);
     // Tablet returns to its attract loop; a phone (counter-QR) has no attract
     // screen, so "start over" lands on a fresh order screen instead.
     setStage(initialKioskStage(mode));
   }, [cart, stopSelfPayPoll, mode]);
+
+  const handleOptIn = useCallback(() => {
+    if (!customer?.phone) return;
+    recordMarketingScan(restaurantId, { phone: customer.phone, name: customer.name, whatsappOptIn: true, surface: 'kiosk' })
+      .then(() => setOptInDone(true))
+      .catch(() => {});
+  }, [restaurantId, customer]);
 
   // Idle watchdog: any stage other than Attract is a mid-flow, potentially
   // customer-identifying state (cart contents, name/phone, payment). After
@@ -726,6 +736,11 @@ export default function KioskApp({ mode = 'tablet' }) {
           autoResetSeconds={autoResetSecondsFor(mode, config?.autoResetSeconds)}
           onReset={resetToAttract}
           onOrderMore={() => goTo('menu')}
+          pointsPreview={config?.loyaltyEnabled ? loyaltyPreview(placedOrder?.total, config?.loyaltyEarnPer100) : 0}
+          whatsappPhone={config?.whatsappAlertsEnabled && customer?.phone ? customer.phone : ''}
+          optInAvailable={Boolean(config?.marketingOptInEnabled && customer?.phone)}
+          optInDone={optInDone}
+          onOptIn={handleOptIn}
         />
       );
       break;
