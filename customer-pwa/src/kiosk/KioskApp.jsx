@@ -21,7 +21,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, placeOrder } from '../api.js';
+import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, placeOrder } from '../api.js';
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
@@ -30,6 +30,7 @@ import { recordSelfOrder } from '../layouts/counterWallet.js';
 import { savePendingPayment } from '../layouts/pwaPay.js';
 import { getOrders, updateOrderStatus } from '../selfOrderWallet.js';
 import MyOrders from '../components/menu/MyOrders.jsx';
+import MoodSheet from './screens/MoodSheet.jsx';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
@@ -116,6 +117,10 @@ export default function KioskApp({ mode = 'tablet' }) {
   const [counterTableToken, setCounterTableToken] = useState(null);
   const [counterError, setCounterError] = useState('');
   const [openItem, setOpenItem] = useState(null);
+  // "✨ Suggest me" (mood) flow.
+  const [showMoodSheet, setShowMoodSheet] = useState(false);
+  const [moodSuggestions, setMoodSuggestions] = useState([]);
+  const [moodLoading, setMoodLoading] = useState(false);
   const [placedOrder, setPlacedOrder] = useState(null);
   // Self-order device wallet ("My orders") — phone (counter-QR) kiosk only; a
   // shared wall tablet has no per-customer device to remember.
@@ -243,6 +248,30 @@ export default function KioskApp({ mode = 'tablet' }) {
     if (mode === 'phone' && restaurantId) setMyOrdersCount(getOrders(restaurantId).length);
   }, [mode, restaurantId]);
   useEffect(() => { refreshMyOrders(); }, [refreshMyOrders]);
+
+  const fetchMood = useCallback(async (params) => {
+    setMoodLoading(true);
+    try {
+      const res = await getMoodSuggestions(restaurantId, params);
+      setMoodSuggestions(Array.isArray(res?.suggestions) ? res.suggestions : []);
+    } catch (err) {
+      debug('KioskApp', 'mood suggestions failed', err);
+      setMoodSuggestions([]);
+    } finally {
+      setMoodLoading(false);
+    }
+  }, [restaurantId]);
+
+  const addMoodItem = useCallback((menuItemId) => {
+    const item = menuItemsById[menuItemId];
+    if (!item) return;
+    if (item.priceVariants?.length || item.modifierGroups?.length) {
+      setShowMoodSheet(false);
+      setOpenItem(item); // let the customer customize via ItemSheet
+    } else {
+      cart.add(item, { qty: 1 });
+    }
+  }, [menuItemsById, cart]);
 
   const buildPayload = useCallback(
     (paymentMethod) =>
@@ -469,7 +498,20 @@ export default function KioskApp({ mode = 'tablet' }) {
             onCustomize={(item) => setOpenItem(item)}
             onQuickAdd={(item) => cart.add(item, { qty: 1 })}
             onViewCart={() => goTo('cart')}
+            showSuggestMe={Boolean(config?.moodEnabled)}
+            onSuggestMe={() => { setMoodSuggestions([]); setShowMoodSheet(true); }}
           />
+          {showMoodSheet && (
+            <MoodSheet
+              presets={config?.moodPresets || []}
+              suggestions={moodSuggestions}
+              loading={moodLoading}
+              onPick={(mood) => fetchMood({ mood })}
+              onCraving={(customMood) => fetchMood({ customMood })}
+              onAddItem={addMoodItem}
+              onClose={() => setShowMoodSheet(false)}
+            />
+          )}
           {openItem && (
             <ItemSheet
               item={openItem}
