@@ -1,0 +1,27 @@
+/**
+ * Pure decisions for how the kiosk UI behaves per surface.
+ *   'tablet' — a locked, owner-launched kiosk device (default; today's behavior).
+ *   'phone'  — the same branded UI opened by a customer scanning the self-order QR;
+ *              no attract loop, no idle-reset wipe, no exit-PIN (a personal phone
+ *              owns its own session).
+ */
+
+/** Which experience the scanned counter QR should open, from the public config. */
+export function resolveCounterExperience(config) {
+  return config?.selfOrderExperience === 'kiosk' ? 'kiosk' : 'standard';
+}
+
+/** Stage the KioskApp state machine starts on. Phone skips the attract screen. */
+export function initialKioskStage(mode) {
+  return mode === 'phone' ? 'orderType' : 'attract';
+}
+
+/** Whether the idle-reset watchdog runs — tablet only, and never on attract. */
+export function idleEnabled(mode, stage) {
+  return mode === 'tablet' && stage !== 'attract';
+}
+
+/** Whether the hidden exit-PIN long-press hotspot is present — tablet only. */
+export function showExitHotspot(mode) {
+  return mode === 'tablet';
+}
