@@ -16,7 +16,25 @@ function CheckIcon() {
   );
 }
 
-export default function TokenScreen({ token, paid, amount, autoResetSeconds, onReset, onOrderMore }) {
+function maskPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length < 4) return '';
+  return `••• ••• ${digits.slice(-4)}`;
+}
+
+export default function TokenScreen({
+  token,
+  paid,
+  amount,
+  autoResetSeconds,
+  onReset,
+  onOrderMore,
+  pointsPreview = 0,
+  whatsappPhone = '',
+  optInAvailable = false,
+  optInDone = false,
+  onOptIn,
+}) {
   const [secondsLeft, setSecondsLeft] = useState(autoResetSeconds);
   const firedRef = useRef(false);
 
@@ -70,6 +88,45 @@ export default function TokenScreen({ token, paid, amount, autoResetSeconds, onR
         <p data-testid="kiosk-token-unpaid" className="rounded-full bg-amber-100 px-4 py-2 text-sm font-bold text-amber-700">
           Pay ₹{amount} at counter
         </p>
+      )}
+
+      {(pointsPreview > 0 || whatsappPhone || (optInAvailable || optInDone)) && (
+        <div data-testid="kiosk-token-engagement" className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-4 text-left shadow-sm">
+          {pointsPreview > 0 && (
+            <p className="flex items-center gap-2 text-sm text-stone-700">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-amber-500" aria-hidden="true">
+                <path d="M12 2 15 9l7 .5-5.5 4.5L18 21l-6-3.8L6 21l1.5-7L2 9.5 9 9z" />
+              </svg>
+              You'll earn ~{pointsPreview} points on this order
+            </p>
+          )}
+          {whatsappPhone && (
+            <p className={`flex items-center gap-2 text-sm text-stone-700 ${pointsPreview > 0 ? 'mt-2' : ''}`}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-green-600" aria-hidden="true">
+                <path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.4L3 21l2.1-5.6A8.4 8.4 0 1 1 21 11.5Z" />
+              </svg>
+              We'll WhatsApp you at {maskPhone(whatsappPhone)} when it's ready
+            </p>
+          )}
+          {optInAvailable && (
+            <div className={pointsPreview > 0 || whatsappPhone ? 'mt-3' : ''}>
+              {optInDone ? (
+                <p className="flex items-center gap-2 text-sm font-semibold text-green-700">
+                  <CheckIcon />
+                  You're in — we'll send you offers
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOptIn?.()}
+                  className="w-full rounded-xl border border-primary-200 bg-primary-50 py-2.5 text-sm font-semibold text-primary-700 active:scale-[0.99]"
+                >
+                  Join WhatsApp for offers
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {autoResetSeconds > 0 && (
