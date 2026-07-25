@@ -200,6 +200,10 @@ export default function MenuScreen({
   onCustomize,
   onQuickAdd,
   onViewCart,
+  showSuggestMe = false,
+  showYourUsual = false,
+  onSuggestMe,
+  onYourUsual,
 }) {
   const [activeCategory, setActiveCategory] = useState(categories?.[0] || null);
   const [query, setQuery] = useState('');
@@ -235,6 +239,35 @@ export default function MenuScreen({
   return (
     <div data-testid="kiosk-menu-screen" className="flex min-h-screen w-full flex-col bg-stone-50">
       <KioskHeader restaurant={restaurant} cartCount={cart?.count || 0} onCart={onViewCart} />
+
+      {(showSuggestMe || showYourUsual) && (
+        <div data-testid="kiosk-decide-chips" className="flex gap-2 border-b border-stone-100 bg-white px-3.5 py-2.5">
+          {showSuggestMe && (
+            <button
+              type="button"
+              onClick={() => onSuggestMe?.()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-primary-200 bg-primary-50 px-3.5 py-2 text-sm font-semibold text-primary-700 active:scale-95"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" />
+              </svg>
+              Suggest me
+            </button>
+          )}
+          {showYourUsual && (
+            <button
+              type="button"
+              onClick={() => onYourUsual?.()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3.5 py-2 text-sm font-semibold text-stone-700 active:scale-95"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" />
+              </svg>
+              Your usual
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-1 pb-28">
         {/* Visual category rail (left) */}
