@@ -21,16 +21,18 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, placeOrder } from '../api.js';
+import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, placeOrder } from '../api.js';
+import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../orderStorage.js';
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
-import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay } from './kioskMode.js';
+import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual } from './kioskMode.js';
 import { recordSelfOrder } from '../layouts/counterWallet.js';
 import { savePendingPayment } from '../layouts/pwaPay.js';
 import { getOrders, updateOrderStatus } from '../selfOrderWallet.js';
 import MyOrders from '../components/menu/MyOrders.jsx';
 import MoodSheet from './screens/MoodSheet.jsx';
+import UsualSheet from './screens/UsualSheet.jsx';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
@@ -121,6 +123,13 @@ export default function KioskApp({ mode = 'tablet' }) {
   const [showMoodSheet, setShowMoodSheet] = useState(false);
   const [moodSuggestions, setMoodSuggestions] = useState([]);
   const [moodLoading, setMoodLoading] = useState(false);
+  // "↺ Your usual" (reorder) flow — phone kiosk only.
+  const [usual, setUsual] = useState(null); // last_order_items | null
+  const [showUsualSheet, setShowUsualSheet] = useState(false);
+  const [usualUnavailable, setUsualUnavailable] = useState(0);
+  const [usualPrompt, setUsualPrompt] = useState(false);
+  const [usualPhone, setUsualPhone] = useState('');
+  const [usualMsg, setUsualMsg] = useState('');
   const [placedOrder, setPlacedOrder] = useState(null);
   // Self-order device wallet ("My orders") — phone (counter-QR) kiosk only; a
   // shared wall tablet has no per-customer device to remember.
@@ -272,6 +281,71 @@ export default function KioskApp({ mode = 'tablet' }) {
       cart.add(item, { qty: 1 });
     }
   }, [menuItemsById, cart]);
+
+  // Auto-recognize a returning customer from this device (phone kiosk only) so
+  // the "Your usual" chip can appear silently with their last order.
+  const repeatEnabled = mode === 'phone' && Boolean(config?.repeatCustomerEnabled);
+  useEffect(() => {
+    if (!repeatEnabled || !restaurantId) return;
+    const saved = loadCustomerForRestaurant(restaurantId);
+    const phone = (saved?.phone || '').trim();
+    if (!phone) return;
+    let cancelled = false;
+    identifyCustomer(restaurantId, { phone, name: (saved?.name || '').trim() })
+      .then((res) => { if (!cancelled) setUsual(resolveUsual(res)); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [repeatEnabled, restaurantId]);
+
+  const addUsualAll = useCallback(() => {
+    let missing = 0;
+    (usual || []).forEach((it) => {
+      const item = menuItemsById[it.menuItemId];
+      if (item && item.isAvailable !== false) cart.add(item, { qty: it.quantity ?? it.qty ?? 1 });
+      else missing += 1;
+    });
+    setShowUsualSheet(false);
+    goTo('cart');
+    void missing;
+  }, [usual, menuItemsById, cart, goTo]);
+
+  const onYourUsual = useCallback(() => {
+    if (usual) {
+      const missing = (usual || []).filter((it) => {
+        const item = menuItemsById[it.menuItemId];
+        return !item || item.isAvailable === false;
+      }).length;
+      setUsualUnavailable(missing);
+      setShowUsualSheet(true);
+    } else {
+      setUsualMsg('');
+      setUsualPrompt(true);
+    }
+  }, [usual, menuItemsById]);
+
+  const submitUsualPhone = useCallback(async () => {
+    const phone = usualPhone.trim();
+    if (phone.length < 10) { setUsualMsg('Enter a valid mobile number.'); return; }
+    try {
+      const res = await identifyCustomer(restaurantId, { phone });
+      const items = resolveUsual(res);
+      if (items) {
+        saveCustomerForRestaurant(restaurantId, { phone });
+        setUsual(items);
+        setUsualPrompt(false);
+        const missing = items.filter((it) => {
+          const item = menuItemsById[it.menuItemId];
+          return !item || item.isAvailable === false;
+        }).length;
+        setUsualUnavailable(missing);
+        setShowUsualSheet(true);
+      } else {
+        setUsualMsg('No past orders found for that number.');
+      }
+    } catch {
+      setUsualMsg('Could not look that up. Try again.');
+    }
+  }, [usualPhone, restaurantId, menuItemsById]);
 
   const buildPayload = useCallback(
     (paymentMethod) =>
@@ -500,6 +574,8 @@ export default function KioskApp({ mode = 'tablet' }) {
             onViewCart={() => goTo('cart')}
             showSuggestMe={Boolean(config?.moodEnabled)}
             onSuggestMe={() => { setMoodSuggestions([]); setShowMoodSheet(true); }}
+            showYourUsual={repeatEnabled}
+            onYourUsual={onYourUsual}
           />
           {showMoodSheet && (
             <MoodSheet
@@ -511,6 +587,39 @@ export default function KioskApp({ mode = 'tablet' }) {
               onAddItem={addMoodItem}
               onClose={() => setShowMoodSheet(false)}
             />
+          )}
+          {showUsualSheet && (
+            <UsualSheet
+              items={usual || []}
+              unavailableCount={usualUnavailable}
+              onAddAll={addUsualAll}
+              onClose={() => setShowUsualSheet(false)}
+            />
+          )}
+          {usualPrompt && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-6">
+              <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+                <h3 className="text-lg font-semibold text-stone-900">Find your usual</h3>
+                <p className="mt-1 text-sm text-stone-500">Enter your mobile number to pull up your last order.</p>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  value={usualPhone}
+                  onChange={(e) => setUsualPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  placeholder="10-digit mobile"
+                  className="mt-3 w-full rounded-xl border border-stone-200 px-3 py-2.5 text-base"
+                />
+                {usualMsg && <p className="mt-2 text-xs text-amber-600">{usualMsg}</p>}
+                <div className="mt-4 flex gap-2">
+                  <button type="button" onClick={() => { setUsualPrompt(false); setUsualPhone(''); setUsualMsg(''); }} className="flex-1 rounded-xl border border-stone-200 py-2.5 text-sm font-semibold text-stone-600">
+                    Cancel
+                  </button>
+                  <button type="button" onClick={submitUsualPhone} className="flex-1 rounded-xl bg-primary-600 py-2.5 text-sm font-semibold text-white">
+                    Find
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
           {openItem && (
             <ItemSheet

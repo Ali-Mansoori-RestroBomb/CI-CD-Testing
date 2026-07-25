@@ -43,3 +43,12 @@ export function autoResetSecondsFor(mode, configSeconds) {
 export function shouldRedirectSelfPay(mode, redirectUrl) {
   return mode === 'phone' && Boolean(redirectUrl);
 }
+
+/**
+ * Extract the returning customer's last-order items from an identifyCustomer
+ * result. Returns the array when non-empty, else null (nothing to reorder).
+ */
+export function resolveUsual(identifyResult) {
+  const items = identifyResult?.brain?.last_order_items;
+  return Array.isArray(items) && items.length > 0 ? items : null;
+}
