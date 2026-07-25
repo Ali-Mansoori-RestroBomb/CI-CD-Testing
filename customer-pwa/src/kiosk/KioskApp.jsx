@@ -25,6 +25,7 @@ import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPayme
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
+import { initialKioskStage, idleEnabled, showExitHotspot } from './kioskMode.js';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
@@ -98,12 +99,12 @@ function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems
   };
 }
 
-export default function KioskApp() {
+export default function KioskApp({ mode = 'tablet' }) {
   const { restaurantId } = useParams();
   const { config, loading: configLoading, error: configError } = useKioskConfig(restaurantId);
   const cart = useKioskCart();
 
-  const [stage, setStage] = useState('attract');
+  const [stage, setStage] = useState(() => initialKioskStage(mode));
   const [orderType, setOrderType] = useState(null);
   const [customer, setCustomer] = useState({ name: '', phone: '' });
   const [orderNote, setOrderNote] = useState('');
@@ -223,7 +224,7 @@ export default function KioskApp() {
   // already 'attract' is a no-op, so they never fight. Keep it idempotent if
   // TokenScreen's timer ever changes.
   useIdleReset({
-    enabled: stage !== 'attract',
+    enabled: idleEnabled(mode, stage),
     timeoutMs: IDLE_RESET_MS,
     onIdle: resetToAttract,
   });
@@ -550,17 +551,21 @@ export default function KioskApp() {
         </div>
       )}
       {content}
-      <div
-        data-testid="kiosk-exit-hotspot"
-        aria-hidden="true"
-        className="fixed left-0 top-0 z-30 h-14 w-14"
-        onPointerDown={startExitLongPress}
-        onPointerUp={cancelExitLongPress}
-        onPointerLeave={cancelExitLongPress}
-        onPointerCancel={cancelExitLongPress}
-      />
-      {exitPinOpen && (
-        <ExitPinOverlay restaurantId={restaurantId} onExit={handleExit} onClose={closeExitPin} />
+      {showExitHotspot(mode) && (
+        <>
+          <div
+            data-testid="kiosk-exit-hotspot"
+            aria-hidden="true"
+            className="fixed left-0 top-0 z-30 h-14 w-14"
+            onPointerDown={startExitLongPress}
+            onPointerUp={cancelExitLongPress}
+            onPointerLeave={cancelExitLongPress}
+            onPointerCancel={cancelExitLongPress}
+          />
+          {exitPinOpen && (
+            <ExitPinOverlay restaurantId={restaurantId} onExit={handleExit} onClose={closeExitPin} />
+          )}
+        </>
       )}
     </div>
   );
