@@ -639,6 +639,8 @@ export default function KioskApp({ mode = 'tablet' }) {
             onSuggestMe={() => { setMoodSuggestions([]); setShowMoodSheet(true); }}
             showYourUsual={repeatEnabled}
             onYourUsual={onYourUsual}
+            myOrdersCount={mode === 'phone' ? myOrdersCount : 0}
+            onMyOrders={mode === 'phone' ? (() => { refreshMyOrders(); setShowMyOrders(true); }) : undefined}
           />
           {showMoodSheet && (
             <MoodSheet
@@ -815,23 +817,6 @@ export default function KioskApp({ mode = 'tablet' }) {
         </div>
       )}
       {content}
-      {mode === 'phone' && myOrdersCount > 0 && !showMyOrders && (
-        <button
-          type="button"
-          data-testid="kiosk-my-orders-pill"
-          onClick={() => { refreshMyOrders(); setShowMyOrders(true); }}
-          className="fixed right-4 top-4 z-40 flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-stone-800 shadow-lg ring-1 ring-stone-200"
-          aria-label={`My orders (${myOrdersCount})`}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
-            <path d="M3 6h18" />
-            <path d="M16 10a4 4 0 0 1-8 0" />
-          </svg>
-          My orders
-          <span className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-600 px-1.5 text-xs font-bold text-white">{myOrdersCount}</span>
-        </button>
-      )}
       {mode === 'phone' && showMyOrders && (
         <MyOrders restaurantId={restaurantId} onClose={() => setShowMyOrders(false)} />
       )}

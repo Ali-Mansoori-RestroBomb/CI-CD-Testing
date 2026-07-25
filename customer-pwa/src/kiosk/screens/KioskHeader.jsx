@@ -23,7 +23,7 @@ function BagIcon() {
   );
 }
 
-export default function KioskHeader({ restaurant, onBack, cartCount = 0, onCart }) {
+export default function KioskHeader({ restaurant, onBack, cartCount = 0, onCart, myOrdersCount = 0, onMyOrders }) {
   return (
     <header className="sticky top-0 z-40 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-white/95 px-4 backdrop-blur-sm sm:px-6">
       <div className="flex min-w-0 items-center gap-2.5">
@@ -47,18 +47,33 @@ export default function KioskHeader({ restaurant, onBack, cartCount = 0, onCart 
         </span>
       </div>
 
-      {onCart && cartCount > 0 && (
-        <button
-          type="button"
-          data-testid="kiosk-header-cart"
-          onClick={onCart}
-          aria-label={`View cart, ${cartCount} item${cartCount === 1 ? '' : 's'}`}
-          className="flex shrink-0 items-center gap-2 rounded-full bg-stone-900 px-3.5 py-2 text-white transition-transform active:scale-95"
-        >
-          <BagIcon />
-          <span key={cartCount} className="animate-pill-bump text-sm font-bold tabular-nums">{cartCount}</span>
-        </button>
-      )}
+      <div className="flex shrink-0 items-center gap-2">
+        {onMyOrders && myOrdersCount > 0 && (
+          <button
+            type="button"
+            data-testid="kiosk-header-my-orders"
+            onClick={onMyOrders}
+            aria-label={`My orders, ${myOrdersCount}`}
+            className="flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-2 text-stone-800 transition-transform active:scale-95"
+          >
+            <BagIcon />
+            <span className="hidden text-sm font-semibold sm:inline">My orders</span>
+            <span className="flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-600 px-1.5 text-xs font-bold text-white">{myOrdersCount}</span>
+          </button>
+        )}
+        {onCart && cartCount > 0 && (
+          <button
+            type="button"
+            data-testid="kiosk-header-cart"
+            onClick={onCart}
+            aria-label={`View cart, ${cartCount} item${cartCount === 1 ? '' : 's'}`}
+            className="flex items-center gap-2 rounded-full bg-stone-900 px-3.5 py-2 text-white transition-transform active:scale-95"
+          >
+            <BagIcon />
+            <span key={cartCount} className="animate-pill-bump text-sm font-bold tabular-nums">{cartCount}</span>
+          </button>
+        )}
+      </div>
     </header>
   );
 }
