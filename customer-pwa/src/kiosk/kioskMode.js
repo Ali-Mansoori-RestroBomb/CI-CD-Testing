@@ -34,3 +34,12 @@ export function showExitHotspot(mode) {
 export function autoResetSecondsFor(mode, configSeconds) {
   return mode === 'tablet' ? configSeconds : null;
 }
+
+/**
+ * Phone-kiosk self-pay should REDIRECT to the gateway's hosted checkout (the
+ * customer's own UPI app) rather than show an on-screen QR — that QR pattern is
+ * for the shared wall tablet, scanned by a separate phone. Tablet never redirects.
+ */
+export function shouldRedirectSelfPay(mode, redirectUrl) {
+  return mode === 'phone' && Boolean(redirectUrl);
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor } from '../kioskMode.js';
+import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay } from '../kioskMode.js';
 
 describe('resolveCounterExperience', () => {
   it('kiosk when set', () => expect(resolveCounterExperience({ selfOrderExperience: 'kiosk' })).toBe('kiosk'));
@@ -29,4 +29,10 @@ describe('kiosk mode gates', () => {
     expect(autoResetSecondsFor('phone', 15)).toBeNull();
     expect(autoResetSecondsFor('phone', undefined)).toBeNull();
   });
+});
+
+describe('shouldRedirectSelfPay', () => {
+  it('phone + redirectUrl → true', () => expect(shouldRedirectSelfPay('phone', 'https://x')).toBe(true));
+  it('phone + no url → false', () => expect(shouldRedirectSelfPay('phone', undefined)).toBe(false));
+  it('tablet never redirects', () => expect(shouldRedirectSelfPay('tablet', 'https://x')).toBe(false));
 });
