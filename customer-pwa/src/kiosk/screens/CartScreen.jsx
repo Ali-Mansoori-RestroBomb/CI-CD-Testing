@@ -11,6 +11,7 @@
 import { useState } from 'react';
 import KioskHeader from './KioskHeader.jsx';
 import KioskDoodles from './KioskDoodles.jsx';
+import UpsellStrip from './UpsellStrip.jsx';
 
 const TIP_PRESETS = [20, 50, 80];
 
@@ -74,6 +75,8 @@ export default function CartScreen({
   onOrderNote,
   tip = 0,
   onTip,
+  upsellSuggestions = [],
+  onAddUpsell,
 }) {
   const items = cart?.items || [];
   const subtotal = cart?.total ?? 0;
@@ -204,6 +207,9 @@ export default function CartScreen({
             </>
           )}
         </div>
+
+        {/* Cart upsell — sits just above the totals, visible near checkout. */}
+        <UpsellStrip suggestions={upsellSuggestions} onAdd={onAddUpsell} />
 
         {/* Sticky footer: totals + checkout (always reachable) */}
         <div className="relative z-10 shrink-0 border-t border-stone-200 bg-white/95 px-4 py-4 backdrop-blur sm:px-6">
