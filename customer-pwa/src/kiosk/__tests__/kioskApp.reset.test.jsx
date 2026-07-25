@@ -66,6 +66,7 @@ vi.mock('../../api.js', () => ({
   getUpsellCheckoutSuggestions: () => Promise.resolve([]),
   trackUpsell: () => {},
   recordMarketingScan: () => Promise.resolve({}),
+  attachOrderContact: () => Promise.resolve({}),
 }));
 
 import KioskApp from '../KioskApp.jsx';

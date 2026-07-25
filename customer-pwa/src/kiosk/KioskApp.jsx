@@ -21,7 +21,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, getUpsellCheckoutSuggestions, trackUpsell, recordMarketingScan, placeOrder } from '../api.js';
+import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, getUpsellCheckoutSuggestions, trackUpsell, recordMarketingScan, attachOrderContact, placeOrder } from '../api.js';
 import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../orderStorage.js';
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
@@ -127,6 +127,8 @@ export default function KioskApp({ mode = 'tablet' }) {
   const [upsell, setUpsell] = useState([]);
   // Post-order "Join WhatsApp for offers" opt-in state.
   const [optInDone, setOptInDone] = useState(false);
+  // Loyalty magnet: points banked after a no-contact customer adds their number.
+  const [pointsClaimed, setPointsClaimed] = useState(false);
   // "↺ Your usual" (reorder) flow — phone kiosk only.
   const [usual, setUsual] = useState(null); // last_order_items | null
   const [showUsualSheet, setShowUsualSheet] = useState(false);
@@ -239,6 +241,7 @@ export default function KioskApp({ mode = 'tablet' }) {
     setOrderError('');
     setSelfPay({ active: false, qrValue: '', paid: false });
     setOptInDone(false);
+    setPointsClaimed(false);
     // Tablet returns to its attract loop; a phone (counter-QR) has no attract
     // screen, so "start over" lands on a fresh order screen instead.
     setStage(initialKioskStage(mode));
@@ -250,6 +253,20 @@ export default function KioskApp({ mode = 'tablet' }) {
       .then(() => setOptInDone(true))
       .catch(() => {});
   }, [restaurantId, customer]);
+
+  // Loyalty magnet: a customer who skipped their number adds it on the token
+  // screen → attach it to the placed order so the points bank on settle.
+  const handleClaimPoints = useCallback((phone) => {
+    const orderId = placedOrder?.orderId;
+    if (!orderId || !phone) return;
+    attachOrderContact(restaurantId, orderId, { phone, name: customer?.name })
+      .then(() => {
+        setCustomer((prev) => ({ ...prev, phone }));
+        saveCustomerForRestaurant(restaurantId, { phone, name: customer?.name });
+        setPointsClaimed(true);
+      })
+      .catch(() => {});
+  }, [restaurantId, placedOrder, customer]);
 
   // Idle watchdog: any stage other than Attract is a mid-flow, potentially
   // customer-identifying state (cart contents, name/phone, payment). After
@@ -741,6 +758,9 @@ export default function KioskApp({ mode = 'tablet' }) {
           optInAvailable={Boolean(config?.marketingOptInEnabled && customer?.phone)}
           optInDone={optInDone}
           onOptIn={handleOptIn}
+          hasContact={Boolean(customer?.phone)}
+          pointsClaimed={pointsClaimed}
+          onClaimPoints={handleClaimPoints}
         />
       );
       break;

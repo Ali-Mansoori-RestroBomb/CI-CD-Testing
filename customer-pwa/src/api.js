@@ -219,6 +219,16 @@ export function recordMarketingScan(restaurantId, { phone, name, whatsappOptIn, 
     .then((r) => r.data);
 }
 
+/** Attach a phone (+ name) to an already-placed order so loyalty points can bank on settle. */
+export function attachOrderContact(restaurantId, orderId, { phone, name } = {}) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/orders/${orderId}/contact`, {
+      phone: phone?.trim ? phone.trim() : phone,
+      name: name?.trim ? name.trim() || undefined : name || undefined,
+    })
+    .then((r) => r.data);
+}
+
 export function submitReview(payload) {
   return api.post('/public/reviews', payload).then((r) => r.data);
 }
