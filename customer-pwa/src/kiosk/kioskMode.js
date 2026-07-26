@@ -64,6 +64,22 @@ export function loyaltyPreview(total, per100) {
 }
 
 /**
+ * Preview a loyalty redemption on the cart, mirroring the server's previewRedeem:
+ * clamp the redeemable points to what the bill can absorb (floor(subtotal/perPoint))
+ * and require the effective points to meet the minimum. Returns { points, amount }
+ * where `points` is what to send as `loyaltyRedeemPoints` and `amount` is the ₹ off.
+ * The server re-validates and is the source of truth; this only drives the UI.
+ */
+export function redeemPreview(points, subtotal, perPoint, min) {
+  const per = Number(perPoint) || 0;
+  if (per <= 0) return { points: 0, amount: 0 };
+  const maxByBill = Math.floor((Number(subtotal) || 0) / per);
+  const p = Math.min(Number(points) || 0, maxByBill);
+  if (p <= 0 || p < (Number(min) || 0)) return { points: 0, amount: 0 };
+  return { points: p, amount: Math.round(p * per) };
+}
+
+/**
  * Resolve a "curated for you" list (bestsellers use `menuItemId`, customer
  * suggestions use `_id`) to full menu items, in order, de-duped, available only.
  */

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated } from '../kioskMode.js';
+import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated, redeemPreview } from '../kioskMode.js';
 
 describe('resolveCounterExperience', () => {
   it('kiosk when set', () => expect(resolveCounterExperience({ selfOrderExperience: 'kiosk' })).toBe('kiosk'));
@@ -72,5 +72,20 @@ describe('resolveCurated', () => {
   it('skips unavailable + empty-safe', () => {
     expect(resolveCurated([{ _id: 'm3' }], { m3: { _id: 'm3', isAvailable: false } })).toEqual([]);
     expect(resolveCurated(null, byId)).toEqual([]);
+  });
+});
+
+describe('redeemPreview', () => {
+  it('caps by points and bill, respects min, mirrors previewRedeem', () => {
+    // full 146 pts fit the ₹360 bill: 146 × 0.5 = 73
+    expect(redeemPreview(146, 360, 0.5, 50)).toEqual({ points: 146, amount: 73 });
+    // ₹80 bill caps redeemable to floor(80/0.5)=160; 146 < 160 → 146 pts, 73
+    expect(redeemPreview(146, 80, 0.5, 50)).toEqual({ points: 146, amount: 73 });
+    // ₹40 bill caps to floor(40/0.5)=80; 146 clamps to 80 → 80 × 0.5 = 40
+    expect(redeemPreview(146, 40, 0.5, 50)).toEqual({ points: 80, amount: 40 });
+    // below min (40 < 50) → nothing
+    expect(redeemPreview(40, 360, 0.5, 50)).toEqual({ points: 0, amount: 0 });
+    // no per-point value → nothing
+    expect(redeemPreview(146, 360, 0, 50)).toEqual({ points: 0, amount: 0 });
   });
 });
