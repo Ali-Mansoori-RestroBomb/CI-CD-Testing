@@ -12,8 +12,17 @@ import { useState } from 'react';
 import KioskHeader from './KioskHeader.jsx';
 import KioskDoodles from './KioskDoodles.jsx';
 import UpsellStrip from './UpsellStrip.jsx';
+import { redeemPreview } from '../kioskMode.js';
 
 const TIP_PRESETS = [20, 50, 80];
+
+function StarIcon() {
+  return (
+    <svg className="h-5 w-5 shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden>
+      <path d="M12 2.5l2.9 6.06 6.6.78-4.9 4.5 1.32 6.56L12 17.9 6.08 20.9 7.4 14.34 2.5 9.84l6.6-.78L12 2.5z" />
+    </svg>
+  );
+}
 
 function MinusIcon() {
   return (
@@ -77,10 +86,17 @@ export default function CartScreen({
   onTip,
   upsellSuggestions = [],
   onAddUpsell,
+  loyalty = null,
+  redeemOn = false,
+  onToggleRedeem,
+  onIdentify,
 }) {
   const items = cart?.items || [];
   const subtotal = cart?.total ?? 0;
-  const grandTotal = subtotal + (tip || 0);
+  // Server is the source of truth; this mirrors previewRedeem to drive the UI.
+  const redeem = loyalty ? redeemPreview(loyalty.points, subtotal, loyalty.perPoint, loyalty.min) : { points: 0, amount: 0 };
+  const redeemAmount = redeemOn ? redeem.amount : 0;
+  const grandTotal = subtotal - redeemAmount + (tip || 0);
   const [openNotes, setOpenNotes] = useState(() => new Set());
 
   const toggleNote = (lineId) =>
@@ -211,13 +227,51 @@ export default function CartScreen({
         {/* Cart upsell — sits just above the totals, visible near checkout. */}
         <UpsellStrip suggestions={upsellSuggestions} onAdd={onAddUpsell} />
 
-        {/* Sticky footer: totals + checkout (always reachable) */}
+        {/* Sticky footer: loyalty + totals + checkout (always reachable) */}
         <div className="relative z-10 shrink-0 border-t border-stone-200 bg-white/95 px-4 py-4 backdrop-blur sm:px-6">
+          {/* Loyalty: one-tap "use max" redeem for a recognized customer, or a
+              prompt to add their number so points can be earned/redeemed. */}
+          {items.length > 0 && loyalty && redeem.amount > 0 && (
+            <button
+              type="button"
+              data-testid="kiosk-cart-redeem"
+              aria-pressed={redeemOn}
+              onClick={() => onToggleRedeem?.(!redeemOn)}
+              className={`mb-3 flex w-full items-center justify-between gap-3 rounded-2xl border-2 px-4 py-3 text-left transition-colors active:scale-[0.99] ${redeemOn ? 'border-amber-500 bg-amber-50' : 'border-stone-200 bg-white'}`}
+            >
+              <span className="flex items-center gap-2.5">
+                <span className={redeemOn ? 'text-amber-500' : 'text-stone-400'}><StarIcon /></span>
+                <span className="flex flex-col">
+                  <span className="text-sm font-bold text-stone-900">{loyalty.points} pts available</span>
+                  <span className="text-xs text-stone-500">{redeemOn ? `Saving ₹${redeem.amount}` : `Tap to save ₹${redeem.amount}`}</span>
+                </span>
+              </span>
+              <span className={`flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors ${redeemOn ? 'bg-amber-500' : 'bg-stone-300'}`}>
+                <span className={`h-6 w-6 rounded-full bg-white shadow transition-transform ${redeemOn ? 'translate-x-5' : 'translate-x-0'}`} />
+              </span>
+            </button>
+          )}
+          {items.length > 0 && !loyalty && (
+            <button
+              type="button"
+              data-testid="kiosk-cart-identify"
+              onClick={onIdentify}
+              className="mb-3 flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-amber-300 px-4 py-2.5 text-sm font-bold text-amber-700 active:scale-[0.99]"
+            >
+              <StarIcon /> Have points? Add your number
+            </button>
+          )}
           <div className="mb-3 space-y-1">
             <div className="flex items-center justify-between text-sm text-stone-500">
               <span>Subtotal</span>
               <span className="tabular-nums">₹{subtotal}</span>
             </div>
+            {redeemOn && redeemAmount > 0 && (
+              <div data-testid="kiosk-cart-redeem-line" className="flex items-center justify-between text-sm font-semibold text-amber-700">
+                <span>Loyalty ({redeem.points} pts)</span>
+                <span className="tabular-nums">−₹{redeemAmount}</span>
+              </div>
+            )}
             {tip > 0 && (
               <div className="flex items-center justify-between text-sm text-stone-500">
                 <span>Tip</span>
