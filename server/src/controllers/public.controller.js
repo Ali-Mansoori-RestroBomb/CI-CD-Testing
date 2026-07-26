@@ -2011,6 +2011,7 @@ export async function identifyCustomer(req, res, next) {
           phone: customer.phone,
           orderCount: customer.orderCount ?? 0,
           lastOrderAt: customer.lastOrderAt,
+          loyaltyPoints: customer.loyaltyPoints ?? 0,
         },
         isReturning: true,
       };
@@ -2063,6 +2064,7 @@ export async function identifyCustomer(req, res, next) {
         phone: newCustomer.phone,
         orderCount: 0,
         lastOrderAt: null,
+        loyaltyPoints: 0,
       },
       isReturning: false,
     };
