@@ -162,15 +162,27 @@ function ItemTile({ item, index, qty, onCustomize, onQuickAdd, onDec }) {
         <p className={`line-clamp-1 font-semibold tracking-tight text-stone-900 ${feature ? 'text-[17px]' : 'text-[15px]'}`}>{item.name}</p>
         {feature && item.description && <p className="line-clamp-1 text-[13px] text-stone-500">{item.description}</p>}
         <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className={`font-semibold tabular-nums tracking-tight text-stone-900 ${feature ? 'text-lg' : 'text-[15px]'}`}>
+          <p className={`min-w-0 truncate font-semibold tabular-nums tracking-tight text-stone-900 ${feature ? 'text-lg' : 'text-[15px]'}`}>
             {price.prefix && <span className="mr-0.5 text-[11px] font-medium text-stone-400">{price.prefix}</span>}
             {price.amount}
           </p>
 
           {customizable ? (
-            <span data-testid={`kiosk-item-action-${item._id}`} className="flex min-h-[34px] items-center rounded-full border border-stone-300 bg-white px-3.5 text-[13px] font-semibold text-stone-800 transition-transform group-active:scale-95">
-              Customise
-            </span>
+            feature ? (
+              <span data-testid={`kiosk-item-action-${item._id}`} className="flex min-h-[34px] shrink-0 items-center rounded-full border border-stone-300 bg-white px-3.5 text-[13px] font-semibold text-stone-800 transition-transform group-active:scale-95">
+                Customise
+              </span>
+            ) : (
+              <button
+                type="button"
+                data-testid={`kiosk-item-action-${item._id}`}
+                aria-label={`Customise ${item.name}`}
+                onClick={(e) => { stop(e); onCustomize(item); }}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-800 transition-transform active:scale-90"
+              >
+                <PlusIcon />
+              </button>
+            )
           ) : qty > 0 ? (
             <span className="flex items-center gap-1.5" onClick={stop}>
               <button type="button" aria-label={`Remove one ${item.name}`} onClick={() => onDec(item)} className="flex h-9 w-9 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 transition-transform active:scale-90">
