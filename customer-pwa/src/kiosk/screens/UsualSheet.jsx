@@ -40,7 +40,7 @@ export default function UsualSheet({ items = [], onAddItem, onAddAll, onClose })
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-gradient-to-b from-primary-50/50 via-stone-50 to-stone-50">
+    <div className="fixed inset-0 z-50 flex flex-col bg-stone-50 bg-gradient-to-b from-primary-100 via-stone-50 to-stone-50">
       <header className="flex items-start justify-between px-5 pt-5 pb-3">
         <div>
           <h2 className="text-xl font-extrabold leading-tight text-stone-900">Welcome back 👋</h2>
