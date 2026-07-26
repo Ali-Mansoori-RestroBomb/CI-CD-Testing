@@ -199,28 +199,57 @@ html.lenis {
 
 /* ── Revamp (light) theme tokens — used only by components/site/* pages ── */
 @theme {
-  --color-paper: #fafaf8;
+  --color-paper: #ffffff;
   --color-paper-raised: #ffffff;
-  --color-ink: #111110;
-  --color-ink-soft: #44443f;
-  --color-ink-faint: #6b6b64;
-  --color-line: #e5e5df;
-  --color-accent: #f59e0b;        /* brand amber, carried over */
+  --color-paper-soft: #f6f6f3;
+  --color-ink: #14140f;
+  --color-ink-soft: #3d3d38;
+  --color-ink-faint: #71716a;
+  --color-line: #e8e8e2;
+  --color-accent: #f0a92c;        /* brand amber/gold */
   --color-accent-strong: #d97706; /* hover / high-contrast on light bg */
+  --color-brandblue: #3b5bfd;     /* handhold-style blue for the ribbon */
+
+  /* Serif display face (Instrument Serif via next/font) */
+  --font-serif: var(--font-instrument-serif), ui-serif, Georgia, "Times New Roman", serif;
 }
 
 /* Scroll-reveal used by components/site/Reveal.jsx */
-.site-reveal { opacity: 0; transform: translateY(16px); transition: opacity 0.6s var(--ease-cinema), transform 0.6s var(--ease-cinema); }
+.site-reveal { opacity: 0; transform: translateY(20px); transition: opacity 0.7s var(--ease-cinema), transform 0.7s var(--ease-cinema); }
 .site-reveal.is-visible { opacity: 1; transform: none; }
 
-/* Waveform bar pulse */
+/* Waveform bar pulse (legacy small waveform, still used in a few spots) */
 @keyframes wave-bounce {
   0%, 100% { transform: scaleY(0.3); }
   50% { transform: scaleY(1); }
 }
 .wave-bar { transform-origin: center; animation: wave-bounce 1.1s ease-in-out infinite; }
 
+/* ── Flowing gradient ribbon (hero signature) ── */
+@keyframes ribbon-drift {
+  0%   { transform: translate3d(0, 0, 0) scale(1.02); }
+  50%  { transform: translate3d(-2%, 1.5%, 0) scale(1.06); }
+  100% { transform: translate3d(0, 0, 0) scale(1.02); }
+}
+.ribbon-drift { animation: ribbon-drift 18s ease-in-out infinite; will-change: transform; }
+
+/* ── Marquee (scrolling brand names) ── */
+@keyframes marquee-scroll {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
+.marquee-track { animation: marquee-scroll 30s linear infinite; }
+.marquee-track:hover { animation-play-state: paused; }
+
+/* ── Panel float (rotating hero panels) ── */
+@keyframes panel-float {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-10px); }
+}
+.panel-float { animation: panel-float 6s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   .site-reveal { opacity: 1; transform: none; transition: none; }
   .wave-bar { animation: none; transform: scaleY(0.6); }
+  .ribbon-drift, .marquee-track, .panel-float { animation: none; }
 }

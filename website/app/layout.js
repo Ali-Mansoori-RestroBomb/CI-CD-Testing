@@ -1,4 +1,4 @@
-import { Instrument_Sans, DM_Sans, Anton } from "next/font/google";
+import { Instrument_Sans, DM_Sans, Anton, Instrument_Serif } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import { SegmentProvider } from "../context/SegmentContext";
@@ -6,6 +6,14 @@ import { SegmentProvider } from "../context/SegmentContext";
 const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
   variable: "--font-heading",
+  display: "swap",
+});
+
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: "400",
+  style: ["normal", "italic"],
+  variable: "--font-instrument-serif",
   display: "swap",
 });
 
@@ -64,7 +72,7 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={`scroll-smooth ${instrumentSans.variable} ${dmSans.variable} ${anton.variable}`}>
+    <html lang="en" className={`scroll-smooth ${instrumentSans.variable} ${dmSans.variable} ${anton.variable} ${instrumentSerif.variable}`}>
       <body className="font-sans antialiased">
         <SegmentProvider>{children}</SegmentProvider>
         <Script

@@ -1,75 +1,72 @@
 import { SITE } from '../data/site';
+import AnnouncementBar from '../components/site/AnnouncementBar';
 import SiteNav from '../components/site/Nav';
 import SiteFooter from '../components/site/Footer';
 import StickyDemoBar from '../components/site/StickyDemoBar';
-import VoiceHero from '../components/site/VoiceHero';
+import Hero from '../components/site/Hero';
+import Marquee from '../components/site/Marquee';
+import FeatureSlider from '../components/site/FeatureSlider';
 import Reveal from '../components/site/Reveal';
-import Waveform from '../components/site/Waveform';
 import SectionHeading from '../components/site/SectionHeading';
 import Button from '../components/site/Button';
 import StatCounter from '../components/site/StatCounter';
-import LogoBar from '../components/site/LogoBar';
 import SegmentCard from '../components/site/SegmentCard';
 import DemoForm from '../components/site/DemoForm';
-import { IconMic, IconQr, IconScreen, IconBox, IconSpark, IconChat, IconArrowRight } from '../components/site/icons';
 
 export const metadata = {
-  title: 'RestroBomb — India’s First Restaurant POS You Can Talk To',
-  description: 'Voice-operated POS, QR ordering, kitchen display, inventory and AI — one system for cafes, QSRs and restaurants. Live in Mumbai. Book a 15-minute demo.',
+  title: 'RestroBomb — One System to Run Your Entire Restaurant',
+  description: 'Billing, QR ordering, kitchen display, live inventory and AI insights — one system for cafes, QSRs and restaurants across India. Live in 30+ outlets. Book a demo.',
   alternates: { canonical: '/' },
 };
-
-const TILE_ICONS = { pos: IconMic, qr: IconQr, kds: IconScreen, inventory: IconBox, ai: IconSpark, whatsapp: IconChat };
 
 export default function Home() {
   return (
     <main className="bg-paper text-ink">
-      <SiteNav tone="dark" />
-      <VoiceHero />
+      <AnnouncementBar />
+      <SiteNav tone="light" sticky={false} />
+      <Hero />
 
-      <section className="py-16 border-b border-line">
+      {/* Marquee brand bar */}
+      <section className="py-14 border-y border-line">
+        <div className="mx-auto max-w-7xl">
+          <Marquee />
+        </div>
+      </section>
+
+      {/* Feature slider */}
+      <section id="features" className="py-24 scroll-mt-8">
         <div className="mx-auto max-w-6xl px-6">
-          <Reveal><LogoBar /></Reveal>
-          <Reveal delay={100}>
-            <div className="mt-12 grid grid-cols-3 gap-6">
-              {SITE.stats.map((s) => <StatCounter key={s.label} {...s} />)}
-            </div>
+          <Reveal>
+            <SectionHeading
+              eyebrow="Everything, one system"
+              title="Run the whole floor from a single screen."
+              sub="Each piece solves a problem you feel every service. Click through — or watch it cycle."
+            />
           </Reveal>
+          <Reveal delay={80}><FeatureSlider /></Reveal>
         </div>
       </section>
 
-      <section id="voice" className="py-24 scroll-mt-16">
-        <div className="mx-auto max-w-6xl px-6">
-          <Reveal><SectionHeading eyebrow="The full OS" title={SITE.osGrid.title} sub={SITE.osGrid.sub} /></Reveal>
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {SITE.osGrid.tiles.map((t, i) => {
-              const Icon = TILE_ICONS[t.key];
-              return (
-                <Reveal key={t.key} delay={i * 80}>
-                  <a href={t.href} className="group block h-full rounded-2xl border border-line bg-paper-raised p-6 transition-shadow hover:shadow-lg">
-                    <Icon className="text-accent-strong" />
-                    <h3 className="mt-4 font-heading text-xl font-bold">{t.title}</h3>
-                    <p className="mt-2 text-ink-faint">{t.desc}</p>
-                    <span className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-accent-strong">
-                      Learn more <IconArrowRight width={16} height={16} className="transition-transform group-hover:translate-x-1" />
-                    </span>
-                  </a>
-                </Reveal>
-              );
-            })}
-          </div>
+      {/* Stats */}
+      <section className="py-16 bg-paper-soft border-y border-line">
+        <div className="mx-auto max-w-5xl px-6 grid grid-cols-3 gap-6">
+          {SITE.stats.map((s) => (
+            <Reveal key={s.label}><StatCounter {...s} /></Reveal>
+          ))}
         </div>
       </section>
 
-      <section className="py-24 bg-paper-raised border-y border-line">
+      {/* How it works */}
+      <section className="py-24">
         <div className="mx-auto max-w-6xl px-6">
           <Reveal><SectionHeading title={SITE.howItWorks.title} /></Reveal>
           <div className="grid gap-10 md:grid-cols-3">
             {SITE.howItWorks.steps.map((s, i) => (
               <Reveal key={s.title} delay={i * 120}>
-                <div className="flex gap-4">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent font-heading font-bold text-ink">{i + 1}</span>
-                  <div><h3 className="font-heading text-lg font-bold">{s.title}</h3><p className="mt-1 text-ink-faint">{s.desc}</p></div>
+                <div>
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-ink font-serif text-xl text-paper">{i + 1}</span>
+                  <h3 className="mt-5 font-serif text-2xl text-ink">{s.title}</h3>
+                  <p className="mt-2 text-ink-faint">{s.desc}</p>
                 </div>
               </Reveal>
             ))}
@@ -77,7 +74,8 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="py-24">
+      {/* Segment fork */}
+      <section className="py-24 bg-paper-soft border-y border-line">
         <div className="mx-auto max-w-6xl px-6">
           <Reveal><SectionHeading title={SITE.fork.title} /></Reveal>
           <div className="grid gap-6 md:grid-cols-2">
@@ -87,26 +85,26 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="py-20 text-center border-t border-line">
+      {/* Pricing anchor */}
+      <section className="py-20 text-center">
         <div className="mx-auto max-w-3xl px-6">
           <Reveal>
-            <Waveform className="mx-auto mb-6 justify-center" animate={false} />
-            <p className="font-heading text-2xl md:text-3xl font-bold">{SITE.pricingAnchor.line}</p>
+            <p className="font-serif text-3xl md:text-4xl text-ink">{SITE.pricingAnchor.line}</p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <Button href="/pricing" variant="ghost" track="home_pricing_anchor">See pricing</Button>
+              <Button href="/pricing" variant="secondary" track="home_pricing_anchor">See pricing</Button>
               <Button href="/book-demo" track="home_pricing_anchor_demo">Book a demo</Button>
             </div>
           </Reveal>
         </div>
       </section>
 
-      <section className="bg-ink py-24 text-paper">
-        <div className="mx-auto max-w-2xl px-6">
-          <Reveal>
-            <h2 className="text-center font-heading text-3xl md:text-5xl font-bold">{SITE.finale.title}</h2>
-            <p className="mt-3 mb-10 text-center text-lg text-paper/70">{SITE.finale.sub}</p>
-          </Reveal>
-          <DemoForm sourcePage="home_finale" tone="dark" />
+      {/* Finale demo */}
+      <section className="relative overflow-hidden bg-paper py-24 border-t border-line">
+        <div className="relative mx-auto max-w-2xl px-6">
+          <Reveal><SectionHeading title={SITE.finale.title} sub={SITE.finale.sub} /></Reveal>
+          <div className="rounded-3xl border border-line bg-paper-raised p-6 md:p-8 shadow-[0_30px_80px_-40px_rgba(20,20,15,0.3)]">
+            <DemoForm sourcePage="home_finale" />
+          </div>
         </div>
       </section>
 

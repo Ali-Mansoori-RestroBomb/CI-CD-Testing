@@ -2,10 +2,15 @@ import stats from './stats.json';
 
 /** All copy + config for the revamped pages. Edit copy here, not in components. */
 export const SITE = {
-  claim: 'India’s first restaurant POS you can talk to.',
+  claim: 'One system to run your entire restaurant.',
   whatsapp: {
     number: '', // digits incl. country code, e.g. '919876543210'. Empty = WhatsApp buttons hidden.
     prefill: 'Hi RestroBomb! I want a demo for my outlet.',
+  },
+  announcement: {
+    badge: 'Coming soon',
+    text: 'Just talk to your POS — meet Chotu, voice ordering.',
+    href: '#voice',
   },
   stats: [
     { label: 'outlets live', value: stats.outletsLive, suffix: '+' },
@@ -16,29 +21,21 @@ export const SITE = {
     '9 Teas', 'K-Town', 'Kebabji', 'Suto', 'Hira', 'Zaatar', 'Vindhya', 'Sip & Kush',
   ],
   hero: {
-    headline: 'India’s first restaurant POS you can talk to.',
-    sub: 'Say it — order punched, KOT printed, kitchen fired. RestroBomb runs your whole restaurant: billing, QR ordering, kitchen screens, inventory and marketing. And now it listens.',
-    command: 'Chotu, do chai aur ek vada pav — table 4',
-    orderLines: [
-      { name: 'Cutting Chai', qty: 2, price: 30 },
-      { name: 'Vada Pav', qty: 1, price: 35 },
-    ],
-    ctaPrimary: 'Book a live demo',
+    headline: 'One system to run\nyour entire restaurant.',
+    sub: 'Billing, QR ordering, kitchen display, live inventory and AI insights — for cafes, QSRs and restaurants across India.',
+    ctaPrimary: 'Book a demo',
     ctaSecondary: 'See how it works',
   },
   trustLine: 'Running live in Mumbai’s cafes and restaurants',
-  osGrid: {
-    title: 'Voice is just the beginning',
-    sub: 'One system runs the whole operation — by voice, touch, or QR.',
-    tiles: [
-      { key: 'pos', title: 'Fast POS', desc: 'Counter billing with hotkeys. Punch an order in seconds, not taps.', href: '/for/cafes' },
-      { key: 'qr', title: 'QR ordering', desc: 'Customers scan, order and track from their phone. No app installs.', href: '/features/qr-ordering' },
-      { key: 'kds', title: 'Kitchen display', desc: 'Orders fire straight to a kitchen screen. No paper, no shouting.', href: '/features/kitchen-display' },
-      { key: 'inventory', title: 'Live inventory', desc: 'Stock deducts per order. A dish that runs out turns itself off.', href: '/features/inventory' },
-      { key: 'ai', title: 'AI insights', desc: 'Ask your restaurant anything — sales, dead hours, what to prep.', href: '/features/ai-engine' },
-      { key: 'whatsapp', title: 'WhatsApp bills & marketing', desc: 'E-bills on WhatsApp, Google review nudges, repeat-customer offers.', href: '/features/analytics' },
-    ],
-  },
+  // Feature slider — each item is a problem the owner feels + how RestroBomb solves it.
+  features: [
+    { key: 'pos', title: 'Fast POS', panel: 'pos', problem: 'Billing crawls at rush hour and the queue backs up to the door.', solution: 'Hotkey counter billing punches an order in seconds — cash, UPI or card, split or whole.', href: '/for/cafes' },
+    { key: 'qr', title: 'QR ordering', panel: 'qr', problem: 'Staff run back and forth taking orders, and half of them come out wrong.', solution: 'Guests scan the table QR and order from their own phone. No app, nothing lost in translation.', href: '/features/qr-ordering' },
+    { key: 'kds', title: 'Kitchen display', panel: 'kds', problem: 'Paper KOTs pile up, get lost, and nobody knows what’s pending.', solution: 'Orders fire straight to a kitchen screen, sequenced by station. No paper, no shouting.', href: '/features/kitchen-display' },
+    { key: 'inventory', title: 'Live inventory', panel: 'inventory', problem: 'Dishes keep selling after the stock behind them has run out.', solution: 'Stock deducts with every order and a dish auto-86s the moment its ingredients hit zero.', href: '/features/inventory' },
+    { key: 'ai', title: 'AI insights', panel: 'ai', problem: 'You only find out what went wrong when you read the report next morning.', solution: 'Ask your restaurant anything — today’s sales, dead hours, what to prep — and get an answer now.', href: '/features/ai-engine' },
+    { key: 'voice', title: 'Voice ordering', panel: 'voice', comingSoon: true, problem: 'Hands full at the counter, and every order still needs taps on a screen.', solution: 'Just say it — “Chotu, do chai ek vada pav” — and the order punches itself. Coming soon.', href: '#voice' },
+  ],
   howItWorks: {
     title: 'Switching is the easy part',
     steps: [
