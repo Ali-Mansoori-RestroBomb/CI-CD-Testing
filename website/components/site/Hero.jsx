@@ -1,15 +1,15 @@
 import { SITE } from '../../data/site';
 import Button from './Button';
 import GradientWave from './GradientWave';
-import RotatingPanels from './RotatingPanels';
+import HeroVisual from './HeroVisual';
 import { IconArrowRight } from './icons';
 
 export default function Hero() {
   const { hero } = SITE;
   return (
     <section className="relative overflow-hidden bg-paper pt-16 pb-24 md:pt-24 md:pb-32">
-      {/* signature gradient ribbon */}
-      <GradientWave className="absolute inset-x-0 bottom-0 h-[70%] opacity-90" />
+      {/* signature gradient ribbon — floats through the middle of the hero */}
+      <GradientWave className="absolute inset-x-0 top-[38%] h-[46%] -z-0" />
 
       <div className="relative mx-auto max-w-7xl px-6 grid gap-16 lg:grid-cols-2 lg:items-center">
         <div>
@@ -27,7 +27,7 @@ export default function Hero() {
         </div>
 
         <div className="relative">
-          <RotatingPanels />
+          <HeroVisual />
         </div>
       </div>
     </section>

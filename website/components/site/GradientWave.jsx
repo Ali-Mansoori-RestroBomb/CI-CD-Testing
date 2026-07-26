@@ -1,74 +1,78 @@
 /**
  * Silky flowing gradient ribbon — the hero signature (Handhold-style).
- * Pure inline SVG: layered blurred wavy bands (blue → gold), a soft grain
- * overlay, drifting slowly. Server component; motion is CSS-only and pauses
- * under prefers-reduced-motion.
+ * A twisting silk band whose thickness pinches and swells (top + bottom edges
+ * run at different phases), filled with a blue→gold gradient, softly blurred and
+ * drifting. Transparent background, ends feather off-canvas. CSS-only motion,
+ * pauses under prefers-reduced-motion.
  */
 export default function GradientWave({ className = '' }) {
   return (
-    <div aria-hidden className={`pointer-events-none overflow-hidden ${className}`}>
+    <div aria-hidden className={`pointer-events-none overflow-visible ${className}`}>
       <svg
-        className="ribbon-drift h-full w-full"
-        viewBox="0 0 1440 520"
-        preserveAspectRatio="xMidYMid slice"
+        className="ribbon-drift h-full w-full overflow-visible"
+        viewBox="0 0 1440 360"
+        preserveAspectRatio="xMidYMid meet"
         xmlns="http://www.w3.org/2000/svg"
       >
         <defs>
-          <linearGradient id="rb-a" x1="0" y1="0" x2="1" y2="0.4">
-            <stop offset="0%" stopColor="#3b5bfd" />
-            <stop offset="42%" stopColor="#8b7bf0" />
-            <stop offset="70%" stopColor="#f0a92c" />
-            <stop offset="100%" stopColor="#fbdca0" />
+          <linearGradient id="rb-main" x1="0" y1="0" x2="1" y2="0.25">
+            <stop offset="0%" stopColor="#4a6bff" />
+            <stop offset="30%" stopColor="#7c7cf2" />
+            <stop offset="55%" stopColor="#c79fd6" />
+            <stop offset="75%" stopColor="#f0a92c" />
+            <stop offset="100%" stopColor="#ffd98a" />
           </linearGradient>
-          <linearGradient id="rb-b" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#f0a92c" />
-            <stop offset="45%" stopColor="#fbdca0" />
-            <stop offset="78%" stopColor="#6f86ff" />
-            <stop offset="100%" stopColor="#3b5bfd" />
+          <linearGradient id="rb-hi" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.0" />
+            <stop offset="35%" stopColor="#ffffff" stopOpacity="0.55" />
+            <stop offset="60%" stopColor="#fff2d6" stopOpacity="0.5" />
+            <stop offset="100%" stopColor="#ffffff" stopOpacity="0.0" />
           </linearGradient>
-          <filter id="rb-blur" x="-20%" y="-40%" width="140%" height="180%">
-            <feGaussianBlur stdDeviation="26" />
+          <filter id="rb-soft" x="-30%" y="-80%" width="160%" height="260%">
+            <feGaussianBlur stdDeviation="10" />
           </filter>
-          <filter id="rb-blur2" x="-20%" y="-40%" width="140%" height="180%">
-            <feGaussianBlur stdDeviation="14" />
-          </filter>
-          <filter id="rb-grain">
-            <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" />
-            <feColorMatrix type="saturate" values="0" />
-            <feComponentTransfer><feFuncA type="linear" slope="0.06" /></feComponentTransfer>
-            <feComposite operator="in" in2="SourceGraphic" />
+          <filter id="rb-softer" x="-30%" y="-120%" width="160%" height="340%">
+            <feGaussianBlur stdDeviation="34" />
           </filter>
         </defs>
 
-        {/* soft wide band */}
+        {/* ambient glow underneath the ribbon */}
         <path
-          d="M-120,300 C 220,140 460,420 760,300 C 1040,190 1240,400 1560,250 L 1560,560 L -120,560 Z"
-          fill="url(#rb-a)"
-          filter="url(#rb-blur)"
-          opacity="0.55"
-        />
-        {/* crisper ribbon */}
-        <path
-          d="M-120,330 C 260,210 480,430 780,320 C 1060,220 1260,410 1560,290"
+          d="M-160,210 C 240,90 520,300 820,190 C 1080,95 1320,250 1620,150"
           fill="none"
-          stroke="url(#rb-b)"
-          strokeWidth="120"
+          stroke="url(#rb-main)"
+          strokeWidth="150"
           strokeLinecap="round"
-          filter="url(#rb-blur2)"
-          opacity="0.8"
+          filter="url(#rb-softer)"
+          opacity="0.45"
         />
-        {/* highlight thread */}
+
+        {/* the silk ribbon: a filled strip between two out-of-phase edges so it
+            visually twists (pinches where the edges converge) */}
         <path
-          d="M-120,340 C 260,230 480,440 780,330 C 1060,235 1260,420 1560,300"
-          fill="none"
-          stroke="url(#rb-a)"
-          strokeWidth="42"
-          strokeLinecap="round"
-          filter="url(#rb-blur2)"
+          d="
+            M-160,196
+            C 240,84 520,286 820,182
+            C 1080,92 1320,238 1620,140
+            L 1620,196
+            C 1320,300 1080,150 820,246
+            C 520,344 240,150 -160,262
+            Z"
+          fill="url(#rb-main)"
+          filter="url(#rb-soft)"
           opacity="0.9"
         />
-        {/* grain */}
-        <rect x="0" y="0" width="1440" height="520" filter="url(#rb-grain)" opacity="0.5" />
+
+        {/* bright highlight thread riding along the top edge */}
+        <path
+          d="M-160,190 C 240,78 520,280 820,176 C 1080,86 1320,232 1620,134"
+          fill="none"
+          stroke="url(#rb-hi)"
+          strokeWidth="10"
+          strokeLinecap="round"
+          filter="url(#rb-soft)"
+          opacity="0.9"
+        />
       </svg>
     </div>
   );
