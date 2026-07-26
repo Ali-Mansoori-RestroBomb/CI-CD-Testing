@@ -251,11 +251,11 @@ export default function MenuScreen({
     : (effectiveCategory && itemsByCategory?.[effectiveCategory]) || [];
 
   return (
-    <div data-testid="kiosk-menu-screen" className="flex min-h-screen w-full flex-col bg-stone-50">
+    <div data-testid="kiosk-menu-screen" className="flex h-[100dvh] w-full flex-col overflow-hidden bg-stone-50">
       <KioskHeader restaurant={restaurant} cartCount={cart?.count || 0} onCart={onViewCart} myOrdersCount={myOrdersCount} onMyOrders={onMyOrders} />
 
       {(showSuggestMe || showYourUsual) && (
-        <div data-testid="kiosk-decide-chips" className="flex items-stretch gap-2.5 border-b border-stone-100 bg-white px-3.5 py-3">
+        <div data-testid="kiosk-decide-chips" className="flex shrink-0 items-stretch gap-2.5 border-b border-stone-100 bg-white px-3.5 py-3">
           {showSuggestMe && (
             <button
               type="button"
@@ -283,9 +283,12 @@ export default function MenuScreen({
         </div>
       )}
 
-      <div className="flex flex-1 pb-28">
-        {/* Visual category rail (left) */}
-        <nav aria-label="Menu categories" className="sticky top-16 z-20 flex h-[calc(100vh-4rem)] w-24 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-stone-200 bg-stone-50 px-1.5 py-4 sm:w-28">
+      <div className="flex min-h-0 flex-1">
+        {/* Visual category rail (left) — internal scroll, scrollbar hidden */}
+        <nav
+          aria-label="Menu categories"
+          className="flex w-24 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-stone-200 bg-stone-50 px-1.5 py-4 sm:w-28 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {(categories || []).map((category) => (
             <CategoryChip
               key={category}
@@ -297,47 +300,53 @@ export default function MenuScreen({
           ))}
         </nav>
 
-        {/* Right panel: search + bento over a symmetric dot-grid ground */}
-        <div className="relative flex-1 px-5 py-5 sm:px-8">
+        {/* Right panel: fixed search + internally-scrolling bento over a dot-grid ground */}
+        <div className="relative flex min-w-0 flex-1 flex-col">
           <div className="pointer-events-none absolute inset-0 z-0" aria-hidden style={{ backgroundImage: 'radial-gradient(rgba(28,25,23,0.05) 1px, transparent 1px)', backgroundSize: '22px 22px', backgroundPosition: 'center' }} />
 
-          <div className="relative z-10 mb-4">
-            <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-stone-400"><SearchIcon /></span>
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search the menu"
-              aria-label="Search the menu"
-              className="h-12 w-full rounded-full border border-stone-200 bg-white pl-12 pr-4 text-[15px] text-stone-900 placeholder:text-stone-400 focus:border-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-600/20"
-            />
+          {/* Fixed search */}
+          <div className="relative z-10 shrink-0 px-5 pt-5 sm:px-8">
+            <div className="relative">
+              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-stone-400"><SearchIcon /></span>
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search the menu"
+                aria-label="Search the menu"
+                className="h-12 w-full rounded-full border border-stone-200 bg-white pl-12 pr-4 text-[15px] text-stone-900 placeholder:text-stone-400 focus:border-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-600/20"
+              />
+            </div>
           </div>
 
-          <div className="relative z-10 mb-4 flex items-baseline justify-between">
-            <h1 className="text-[24px] font-bold tracking-tight text-stone-900">{searching ? 'Search results' : effectiveCategory}</h1>
-            <span className="text-[13px] tabular-nums text-stone-400">{items.length} item{items.length === 1 ? '' : 's'}</span>
-          </div>
+          {/* Scrolling items — scrollbar hidden */}
+          <div className="relative z-10 min-h-0 flex-1 overflow-y-auto px-5 pb-28 pt-4 sm:px-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="mb-4 flex items-baseline justify-between">
+              <h1 className="text-[24px] font-bold tracking-tight text-stone-900">{searching ? 'Search results' : effectiveCategory}</h1>
+              <span className="text-[13px] tabular-nums text-stone-400">{items.length} item{items.length === 1 ? '' : 's'}</span>
+            </div>
 
-          {items.length === 0 ? (
-            <div className="relative z-10 flex flex-col items-center justify-center gap-2 py-24 text-center">
-              <DishGlyph className="h-10 w-10" />
-              <p className="text-[15px] font-medium text-stone-500">No dishes match “{query}”.</p>
-            </div>
-          ) : (
-            <div className="relative z-10 grid auto-rows-[9.75rem] grid-flow-dense grid-cols-2 gap-4 lg:grid-cols-4">
-              {items.map((item, index) => (
-                <ItemTile
-                  key={item._id}
-                  item={item}
-                  index={index}
-                  qty={qtyByItemId[item._id] || 0}
-                  onCustomize={onCustomize}
-                  onQuickAdd={onQuickAdd}
-                  onDec={decSimple}
-                />
-              ))}
-            </div>
-          )}
+            {items.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-24 text-center">
+                <DishGlyph className="h-10 w-10" />
+                <p className="text-[15px] font-medium text-stone-500">No dishes match “{query}”.</p>
+              </div>
+            ) : (
+              <div className="grid auto-rows-[9.75rem] grid-flow-dense grid-cols-2 gap-4 lg:grid-cols-4">
+                {items.map((item, index) => (
+                  <ItemTile
+                    key={item._id}
+                    item={item}
+                    index={index}
+                    qty={qtyByItemId[item._id] || 0}
+                    onCustomize={onCustomize}
+                    onQuickAdd={onQuickAdd}
+                    onDec={decSimple}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
