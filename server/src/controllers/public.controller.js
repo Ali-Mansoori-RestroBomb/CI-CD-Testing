@@ -2973,9 +2973,11 @@ export async function getKioskConfig(req, res, next) {
     // Post-order engagement flags.
     const loyaltyEnabled = hasPlanFeature(restaurant, 'loyaltyProgram') && restaurant.settings?.loyalty?.enabled === true;
     const loyaltyEarnPer100 = restaurant.settings?.loyalty?.earnPointsPer100 ?? 0;
+    const loyaltyRedeemPerPoint = restaurant.settings?.loyalty?.redeemValuePerPoint ?? 0;
+    const loyaltyMinRedeem = restaurant.settings?.loyalty?.minRedeemPoints ?? 0;
     const whatsappAlertsEnabled = restaurant.settings?.whatsappOrderAlerts === true;
     const marketingOptInEnabled = hasPlanFeature(restaurant, 'marketingKit');
-    const engagement = { loyaltyEnabled, loyaltyEarnPer100, whatsappAlertsEnabled, marketingOptInEnabled };
+    const engagement = { loyaltyEnabled, loyaltyEarnPer100, loyaltyRedeemPerPoint, loyaltyMinRedeem, whatsappAlertsEnabled, marketingOptInEnabled };
 
     const kiosk = restaurant.settings?.kiosk;
     if (!kiosk?.enabled || !hasPlanFeature(restaurant, 'kioskMode')) {
