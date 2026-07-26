@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview } from '../kioskMode.js';
+import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated } from '../kioskMode.js';
 
 describe('resolveCounterExperience', () => {
   it('kiosk when set', () => expect(resolveCounterExperience({ selfOrderExperience: 'kiosk' })).toBe('kiosk'));
@@ -60,5 +60,17 @@ describe('loyaltyPreview', () => {
     expect(loyaltyPreview(0, 5)).toBe(0);
     expect(loyaltyPreview(100, 0)).toBe(0);
     expect(loyaltyPreview(undefined, undefined)).toBe(0);
+  });
+});
+
+describe('resolveCurated', () => {
+  const byId = { m1: { _id: 'm1', name: 'A', isAvailable: true }, m2: { _id: 'm2', name: 'B' } };
+  it('resolves both id shapes, in order, de-duped, available only', () => {
+    const out = resolveCurated([{ menuItemId: 'm1' }, { _id: 'm2' }, { menuItemId: 'm1' }, { _id: 'gone' }], byId);
+    expect(out.map((i) => i._id)).toEqual(['m1', 'm2']);
+  });
+  it('skips unavailable + empty-safe', () => {
+    expect(resolveCurated([{ _id: 'm3' }], { m3: { _id: 'm3', isAvailable: false } })).toEqual([]);
+    expect(resolveCurated(null, byId)).toEqual([]);
   });
 });

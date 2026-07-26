@@ -21,6 +21,8 @@
 import { useMemo, useState } from 'react';
 import KioskHeader from './KioskHeader.jsx';
 
+const FOR_YOU = '__for_you__';
+
 function VegMark({ veg, className = '' }) {
   const color = veg ? 'text-green-600' : 'text-red-600';
   return (
@@ -218,10 +220,14 @@ export default function MenuScreen({
   onYourUsual,
   myOrdersCount = 0,
   onMyOrders,
+  curatedItems = [],
+  curatedLabel = 'Curated for you',
 }) {
-  const [activeCategory, setActiveCategory] = useState(categories?.[0] || null);
+  const [activeCategory, setActiveCategory] = useState(null);
   const [query, setQuery] = useState('');
-  const effectiveCategory = categories?.includes(activeCategory) ? activeCategory : categories?.[0];
+  const hasCurated = Array.isArray(curatedItems) && curatedItems.length > 0;
+  const onForYou = activeCategory === FOR_YOU || (activeCategory == null && hasCurated);
+  const effectiveCategory = onForYou ? FOR_YOU : (categories?.includes(activeCategory) ? activeCategory : categories?.[0]);
 
   const categoryThumbs = useMemo(() => {
     const map = {};
@@ -248,7 +254,10 @@ export default function MenuScreen({
   const searching = q.length > 0;
   const items = searching
     ? (categories || []).flatMap((c) => itemsByCategory?.[c] || []).filter((it) => it.name?.toLowerCase().includes(q))
-    : (effectiveCategory && itemsByCategory?.[effectiveCategory]) || [];
+    : onForYou
+      ? (curatedItems || [])
+      : (effectiveCategory && itemsByCategory?.[effectiveCategory]) || [];
+  const headingLabel = searching ? 'Search results' : onForYou ? curatedLabel : effectiveCategory;
 
   return (
     <div data-testid="kiosk-menu-screen" className="flex h-[100dvh] w-full flex-col overflow-hidden bg-stone-50">
@@ -289,12 +298,27 @@ export default function MenuScreen({
           aria-label="Menu categories"
           className="flex w-24 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-stone-200 bg-stone-50 px-1.5 py-4 sm:w-28 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
+          {hasCurated && (
+            <button
+              type="button"
+              data-testid="kiosk-cat-for-you"
+              onClick={() => { setQuery(''); setActiveCategory(FOR_YOU); }}
+              className="group flex flex-col items-center gap-2 rounded-2xl px-1.5 py-2.5 text-center transition-colors"
+            >
+              <span className={`flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-primary-500 to-primary-600 text-white ring-2 transition-all ${!searching && onForYou ? 'ring-primary-600' : 'ring-transparent group-hover:ring-stone-300'}`}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="motion-safe:animate-pulse">
+                  <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" />
+                </svg>
+              </span>
+              <span className={`line-clamp-2 text-[12.5px] leading-tight tracking-tight ${!searching && onForYou ? 'font-bold text-stone-900' : 'font-medium text-stone-500'}`}>For you</span>
+            </button>
+          )}
           {(categories || []).map((category) => (
             <CategoryChip
               key={category}
               category={category}
               image={categoryThumbs[category]}
-              selected={!searching && category === effectiveCategory}
+              selected={!searching && !onForYou && category === effectiveCategory}
               onClick={() => { setQuery(''); setActiveCategory(category); }}
             />
           ))}
@@ -322,7 +346,7 @@ export default function MenuScreen({
           {/* Scrolling items — scrollbar hidden */}
           <div className="relative z-10 min-h-0 flex-1 overflow-y-auto px-5 pb-28 pt-4 sm:px-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <div className="mb-4 flex items-baseline justify-between">
-              <h1 className="text-[24px] font-bold tracking-tight text-stone-900">{searching ? 'Search results' : effectiveCategory}</h1>
+              <h1 className="text-[24px] font-bold tracking-tight text-stone-900">{headingLabel}</h1>
               <span className="text-[13px] tabular-nums text-stone-400">{items.length} item{items.length === 1 ? '' : 's'}</span>
             </div>
 

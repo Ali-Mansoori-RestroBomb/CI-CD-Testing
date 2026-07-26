@@ -62,3 +62,21 @@ export function cartItemIds(items) {
 export function loyaltyPreview(total, per100) {
   return Math.floor((Number(total) || 0) / 100 * (Number(per100) || 0));
 }
+
+/**
+ * Resolve a "curated for you" list (bestsellers use `menuItemId`, customer
+ * suggestions use `_id`) to full menu items, in order, de-duped, available only.
+ */
+export function resolveCurated(list, itemsById) {
+  if (!Array.isArray(list) || !itemsById) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    const rawId = raw?.menuItemId ?? raw?._id;
+    const id = rawId?.toString ? rawId.toString() : rawId;
+    if (!id || seen.has(id)) continue;
+    const item = itemsById[id];
+    if (item && item.isAvailable !== false) { out.push(item); seen.add(id); }
+  }
+  return out;
+}

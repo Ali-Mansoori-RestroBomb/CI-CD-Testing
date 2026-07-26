@@ -21,12 +21,12 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, getUpsellCheckoutSuggestions, trackUpsell, recordMarketingScan, attachOrderContact, placeOrder } from '../api.js';
+import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, getUpsellCheckoutSuggestions, trackUpsell, recordMarketingScan, attachOrderContact, getBestsellers, getCustomerSuggestions, placeOrder } from '../api.js';
 import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../orderStorage.js';
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
-import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview } from './kioskMode.js';
+import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated } from './kioskMode.js';
 import { recordSelfOrder } from '../layouts/counterWallet.js';
 import { savePendingPayment } from '../layouts/pwaPay.js';
 import { getOrders, updateOrderStatus } from '../selfOrderWallet.js';
@@ -137,6 +137,9 @@ export default function KioskApp({ mode = 'tablet' }) {
   const [usualPhone, setUsualPhone] = useState('');
   const [usualMsg, setUsualMsg] = useState('');
   const [placedOrder, setPlacedOrder] = useState(null);
+
+  const [curated, setCurated] = useState([]); // full menu items — favourites or bestsellers
+  const [curatedLabel, setCuratedLabel] = useState('Curated for you');
   // Self-order device wallet ("My orders") — phone (counter-QR) kiosk only; a
   // shared wall tablet has no per-customer device to remember.
   const [showMyOrders, setShowMyOrders] = useState(false);
@@ -342,6 +345,41 @@ export default function KioskApp({ mode = 'tablet' }) {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [repeatEnabled, restaurantId]);
+
+  // "For you" rail on the mobile kiosk menu: a recognized customer sees their
+  // favourites ("Curated for you"), everyone else sees the crowd bestsellers
+  // ("Popular here"). Resolved to full menu items so they render as tiles.
+  // Keep a live ref to the menu map so the fetch below can resolve picks to full
+  // items WITHOUT listing menuItemsById in the effect deps — its identity can
+  // change every render, which would re-fire the effect (and setCurated) in a
+  // loop. We depend only on the stable `menuLoaded` boolean instead.
+  const menuItemsByIdRef = useRef(menuItemsById);
+  menuItemsByIdRef.current = menuItemsById;
+  const menuLoaded = Object.keys(menuItemsById).length > 0;
+  const clearCurated = useCallback(() => setCurated((c) => (c.length ? [] : c)), []);
+  useEffect(() => {
+    if (mode !== 'phone' || !restaurantId || !menuLoaded) { clearCurated(); return; }
+    const saved = loadCustomerForRestaurant(restaurantId);
+    const phone = (customer?.phone || saved?.phone || '').trim();
+    let cancelled = false;
+    (async () => {
+      try {
+        if (phone) {
+          const res = await getCustomerSuggestions(restaurantId, phone);
+          const list = resolveCurated(res?.suggestions, menuItemsByIdRef.current);
+          if (cancelled) return;
+          if (list.length) { setCurated(list); setCuratedLabel('Curated for you'); return; }
+        }
+        const res = await getBestsellers(restaurantId);
+        if (cancelled) return;
+        setCurated(resolveCurated(res?.bestsellers, menuItemsByIdRef.current));
+        setCuratedLabel('Popular here');
+      } catch (err) {
+        if (!cancelled) { debug('KioskApp', 'curated fetch failed', err); clearCurated(); }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [mode, restaurantId, menuLoaded, customer?.phone, clearCurated]);
 
   const usualEnriched = useMemo(() => (usual || []).map((it) => {
     const item = menuItemsById[it.menuItemId];
@@ -641,6 +679,8 @@ export default function KioskApp({ mode = 'tablet' }) {
             onYourUsual={onYourUsual}
             myOrdersCount={mode === 'phone' ? myOrdersCount : 0}
             onMyOrders={mode === 'phone' ? (() => { refreshMyOrders(); setShowMyOrders(true); }) : undefined}
+            curatedItems={mode === 'phone' ? curated : []}
+            curatedLabel={curatedLabel}
           />
           {showMoodSheet && (
             <MoodSheet
