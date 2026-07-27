@@ -27,7 +27,7 @@ beforeEach(async () => {
     plan: { tier: 'custom', isActive: true, featureOverrides: { kioskMode: true, loyaltyProgram: true, marketingKit: true } },
     settings: {
       kiosk: { enabled: true },
-      loyalty: { enabled: true, earnPointsPer100: 5 },
+      loyalty: { enabled: true, earnPointsPer100: 5, redeemValuePerPoint: 0.5, minRedeemPoints: 50 },
       whatsappOrderAlerts: true,
     },
   });
@@ -46,6 +46,8 @@ test('kiosk-config exposes engagement flags', async () => {
   expect(res.status).toBe(200);
   expect(res.body.loyaltyEnabled).toBe(true);
   expect(res.body.loyaltyEarnPer100).toBe(5);
+  expect(res.body.loyaltyRedeemPerPoint).toBe(0.5);
+  expect(res.body.loyaltyMinRedeem).toBe(50);
   expect(res.body.whatsappAlertsEnabled).toBe(true);
   expect(res.body.marketingOptInEnabled).toBe(true);
 });

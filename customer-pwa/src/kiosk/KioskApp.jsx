@@ -26,7 +26,7 @@ import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../orderSt
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
-import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated } from './kioskMode.js';
+import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated, redeemPreview } from './kioskMode.js';
 import { recordSelfOrder } from '../layouts/counterWallet.js';
 import { savePendingPayment } from '../layouts/pwaPay.js';
 import { getOrders, updateOrderStatus } from '../selfOrderWallet.js';
@@ -70,7 +70,7 @@ function findModifierGroupId(menuItem, optionId) {
 }
 
 /** Builds the payload for the existing public order endpoint from the kiosk cart. */
-function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems, customer, menuItemsById, paymentMethod, orderNote, tip }) {
+function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems, customer, menuItemsById, paymentMethod, orderNote, tip, loyaltyRedeemPoints }) {
   const items = (cartItems || []).map((line) => {
     const menuItem = menuItemsById[line.itemId];
     const selectedModifiers = (line.addOns || []).map((addOn) => ({
@@ -103,6 +103,7 @@ function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems
     customerNote: orderNote?.trim() || undefined,
     tip: tip || undefined,
     paymentMethod,
+    loyaltyRedeemPoints: loyaltyRedeemPoints || undefined,
   };
 }
 
@@ -130,6 +131,10 @@ export default function KioskApp({ mode = 'tablet' }) {
   // Loyalty magnet: points banked after a no-contact customer adds their number.
   const [pointsClaimed, setPointsClaimed] = useState(false);
   // "↺ Your usual" (reorder) flow — phone kiosk only.
+  // Loyalty: a recognized customer's balance (+ redeem params from config) and
+  // whether they've toggled "use max" on the cart.
+  const [loyalty, setLoyalty] = useState(null); // { points, perPoint, min } | null
+  const [redeemOn, setRedeemOn] = useState(false);
   const [usual, setUsual] = useState(null); // last_order_items | null
   const [showUsualSheet, setShowUsualSheet] = useState(false);
   const [usualUnavailable, setUsualUnavailable] = useState(0);
@@ -245,6 +250,8 @@ export default function KioskApp({ mode = 'tablet' }) {
     setSelfPay({ active: false, qrValue: '', paid: false });
     setOptInDone(false);
     setPointsClaimed(false);
+    setLoyalty(null);
+    setRedeemOn(false);
     // Tablet returns to its attract loop; a phone (counter-QR) has no attract
     // screen, so "start over" lands on a fresh order screen instead.
     setStage(initialKioskStage(mode));
@@ -331,6 +338,17 @@ export default function KioskApp({ mode = 'tablet' }) {
     }
   }, [menuItemsById, cart]);
 
+  // Turn an identifyCustomer result into the cart's loyalty state (balance +
+  // redeem params from kiosk-config). Only when loyalty is enabled.
+  const applyLoyaltyFromIdentify = useCallback((res) => {
+    if (!config?.loyaltyEnabled) return;
+    setLoyalty({
+      points: res?.customer?.loyaltyPoints ?? 0,
+      perPoint: config?.loyaltyRedeemPerPoint ?? 0,
+      min: config?.loyaltyMinRedeem ?? 0,
+    });
+  }, [config]);
+
   // Auto-recognize a returning customer from this device (phone kiosk only) so
   // the "Your usual" chip can appear silently with their last order.
   const repeatEnabled = mode === 'phone' && Boolean(config?.repeatCustomerEnabled);
@@ -341,10 +359,10 @@ export default function KioskApp({ mode = 'tablet' }) {
     if (!phone) return;
     let cancelled = false;
     identifyCustomer(restaurantId, { phone, name: (saved?.name || '').trim() })
-      .then((res) => { if (!cancelled) setUsual(resolveUsual(res)); })
+      .then((res) => { if (!cancelled) { setUsual(resolveUsual(res)); applyLoyaltyFromIdentify(res); } })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [repeatEnabled, restaurantId]);
+  }, [repeatEnabled, restaurantId, applyLoyaltyFromIdentify]);
 
   // "For you" rail on the mobile kiosk menu: a recognized customer sees their
   // favourites ("Curated for you"), everyone else sees the crowd bestsellers
@@ -429,9 +447,13 @@ export default function KioskApp({ mode = 'tablet' }) {
     if (phone.length < 10) { setUsualMsg('Enter a valid mobile number.'); return; }
     try {
       const res = await identifyCustomer(restaurantId, { phone });
+      // Capture the number + loyalty balance regardless of order history — the
+      // same prompt backs the cart's "Add your number" (redeem) entry point.
+      saveCustomerForRestaurant(restaurantId, { phone });
+      setCustomer((prev) => ({ ...prev, phone }));
+      applyLoyaltyFromIdentify(res);
       const items = resolveUsual(res);
       if (items) {
-        saveCustomerForRestaurant(restaurantId, { phone });
         setUsual(items);
         setUsualPrompt(false);
         const missing = items.filter((it) => {
@@ -440,13 +462,17 @@ export default function KioskApp({ mode = 'tablet' }) {
         }).length;
         setUsualUnavailable(missing);
         setShowUsualSheet(true);
+      } else if (config?.loyaltyEnabled && (res?.customer?.loyaltyPoints ?? 0) > 0) {
+        // No reorderable history, but they have points — close the prompt; the
+        // cart's redeem card now reflects their balance.
+        setUsualPrompt(false);
       } else {
         setUsualMsg('No past orders found for that number.');
       }
     } catch {
       setUsualMsg('Could not look that up. Try again.');
     }
-  }, [usualPhone, restaurantId, menuItemsById]);
+  }, [usualPhone, restaurantId, menuItemsById, applyLoyaltyFromIdentify, config]);
 
   const buildPayload = useCallback(
     (paymentMethod) =>
@@ -460,8 +486,11 @@ export default function KioskApp({ mode = 'tablet' }) {
         paymentMethod,
         orderNote,
         tip,
+        loyaltyRedeemPoints: redeemOn && loyalty
+          ? (redeemPreview(loyalty.points, cart.total, loyalty.perPoint, loyalty.min).points || undefined)
+          : undefined,
       }),
-    [restaurantId, counterTableToken, orderType, cart.items, customer, menuItemsById, orderNote, tip]
+    [restaurantId, counterTableToken, orderType, cart.items, cart.total, customer, menuItemsById, orderNote, tip, redeemOn, loyalty]
   );
 
   const handleCounterPay = useCallback(async () => {
@@ -760,6 +789,10 @@ export default function KioskApp({ mode = 'tablet' }) {
           onTip={setTip}
           upsellSuggestions={upsell}
           onAddUpsell={onAddUpsell}
+          loyalty={loyalty}
+          redeemOn={redeemOn}
+          onToggleRedeem={setRedeemOn}
+          onIdentify={() => { setUsualMsg(''); setUsualPrompt(true); }}
         />
       );
       break;

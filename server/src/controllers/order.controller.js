@@ -600,7 +600,37 @@ export async function createOrder(req, res, next) {
     const isRoomOrder = !isDelivery && table?.tableType === 'room';
     const railMode = settings.kitchen?.railModeEnabled === true;
     const useRail = railMode && !isRoomOrder && !needsPrePay && !isCounter;
-    const total = subtotalAfterDiscount + deliveryCharge;
+
+    // ---------- Loyalty redeem (self-order / kiosk): reduce the bill by the
+    // redeemed points' value. The client only previews; the server re-validates
+    // via previewRedeem and clamps to the bill. A raced/invalid redeem SKIPS
+    // (order placed at full price) — it must never 500. Mirrors createManualOrder.
+    const loyaltyRedeemPointsBody = req.body?.loyaltyRedeemPoints != null
+      ? Math.floor(Number(req.body.loyaltyRedeemPoints))
+      : 0;
+    let loyaltyRedeemAmount = 0;
+    let loyaltyRedeemCustomer = null;
+    let loyaltyRedeemPreview = null;
+    const loyaltyEnabled = restaurant?.settings?.loyalty?.enabled === true
+      && hasPlanFeature(restaurant, 'loyaltyProgram');
+    if (loyaltyRedeemPointsBody > 0 && loyaltyEnabled) {
+      try {
+        loyaltyRedeemCustomer = await resolveCustomer(restaurantId, {
+          customerId: customerId || customerIdBody,
+          phone: customerPhoneFinal,
+        });
+        if (loyaltyRedeemCustomer) {
+          loyaltyRedeemPreview = previewRedeem(restaurant, loyaltyRedeemCustomer, loyaltyRedeemPointsBody, subtotalAfterDiscount);
+          loyaltyRedeemAmount = loyaltyRedeemPreview.redeemAmount || 0;
+        }
+      } catch (e) {
+        // insufficient balance / below min / raced → skip redeem, place at full price.
+        loyaltyRedeemAmount = 0;
+        loyaltyRedeemPreview = null;
+      }
+    }
+
+    const total = subtotalAfterDiscount - loyaltyRedeemAmount + deliveryCharge;
 
     const isPwaApprovalOrder =
       restaurant.settings?.pwaOrderApproval === true &&
@@ -691,6 +721,23 @@ export async function createOrder(req, res, next) {
     const order = new Order(orderData);
     await order.save();
     await finalizeFirstCheck(session, order); // first round → record the session's check number (in the returned order)
+
+    // Loyalty redeem — deduct points now that the discounted order is persisted.
+    // Best-effort: if the deduction fails after the order is saved, log but never
+    // 500 (the customer already has their order at the reduced price).
+    if (loyaltyRedeemPreview && loyaltyRedeemCustomer) {
+      try {
+        await commitRedeem({
+          restaurant,
+          customer: loyaltyRedeemCustomer,
+          points: loyaltyRedeemPreview.points,
+          orderId: order._id,
+          performedBy: { role: 'customer' },
+        });
+      } catch (_redeemErr) {
+        console.error('[createOrder] loyalty commitRedeem failed (order saved):', _redeemErr.message);
+      }
+    }
 
     const io = req.app.get('io');
     const isPending = order.status === 'pending_approval';
