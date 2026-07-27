@@ -40,3 +40,27 @@ describe('DailyReport — extended (9 Teas) lines', () => {
     expect(screen.getByText((t) => t.includes('800'))).toBeTruthy();
   });
 });
+
+describe('DailyReport — digital (UPI/Card) reconciliation', () => {
+  it('renders the Digital block with Net to bank when there is digital activity', async () => {
+    getDailyReport.mockResolvedValue({
+      data: {
+        ...base,
+        digital: { upiSales: 12400, cardSales: 0, onlineSales: 0, salesIn: 12400, expenses: 1150, withdrawals: 500, netToBank: 10750 },
+      },
+    });
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/Digital \(UPI \/ Card\)/)).toBeTruthy());
+    expect(screen.getByText(/Net to bank/)).toBeTruthy();
+    expect(screen.getByText((t) => t.includes('10,750') || t.includes('10750'))).toBeTruthy();
+  });
+
+  it('hides the Digital block for a cash-only day (no digital activity)', async () => {
+    getDailyReport.mockResolvedValue({
+      data: { ...base, digital: { upiSales: 0, cardSales: 0, onlineSales: 0, salesIn: 0, expenses: 0, withdrawals: 0, netToBank: 0 } },
+    });
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/Total Dining Sale/)).toBeTruthy());
+    expect(screen.queryByText(/Digital \(UPI \/ Card\)/)).toBeNull();
+  });
+});

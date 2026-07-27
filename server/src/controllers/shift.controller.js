@@ -389,7 +389,12 @@ export async function getCurrentShift(req, res, next) {
       cash: { sales: cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, expected },
       // `unpaid` = orders not yet settled (still cooking / open table) — money not collected,
       // so it's excluded from the online total and the "in all" collected total below.
-      digital: { upi, card, online, unpaid, total: Math.round((upi + card + online) * 100) / 100 },
+      digital: {
+        upi, card, online, unpaid,
+        total: Math.round((upi + card + online) * 100) / 100,
+        // Net that should land in the bank = digital collected − digital paid out (UPI/card/bank).
+        netToBank: Math.round((upi + card + online - digitalExpenseTotal - digitalWithdrawalTotal) * 100) / 100,
+      },
       // Money paid OUT digitally (UPI/card/bank) in this shift window — recorded
       // for visibility; does not change cash `expected` or the collected totals.
       digitalOut: {
@@ -469,15 +474,18 @@ export async function getDailyReport(req, res, next) {
     const personalUse = [];
     let expenseTotal = 0, personalTotal = 0, depositTotal = 0;             // all modes (display)
     let cashExpenseTotal = 0, cashPersonalTotal = 0, cashDepositTotal = 0; // cash only (drawer math)
+    let digitalExpenseTotal = 0, digitalPersonalTotal = 0;                 // UPI/card/bank (bank recon)
     for (const e of expDocs) {
       const amt = e.amount || 0;
       const isCash = e.paymentMode === 'cash';
+      // Digital = paid out of a bank/UPI account (not physical cash, not owed-on-credit).
+      const isDigital = !isCash && e.paymentMode !== 'credit';
       if (e.type === 'withdrawal') {
         personalUse.push({ name: e.subCategory || e.notes || e.paidTo || 'Personal use', amount: amt, mode: e.paymentMode });
-        personalTotal += amt; if (isCash) cashPersonalTotal += amt; continue;
+        personalTotal += amt; if (isCash) cashPersonalTotal += amt; else if (isDigital) digitalPersonalTotal += amt; continue;
       }
       if (e.type === 'deposit') { depositTotal += amt; if (isCash) cashDepositTotal += amt; continue; }
-      expenseTotal += amt; if (isCash) cashExpenseTotal += amt;
+      expenseTotal += amt; if (isCash) cashExpenseTotal += amt; else if (isDigital) digitalExpenseTotal += amt;
       const cat = e.category?.name || 'Other';
       const item = Array.isArray(e.inventoryItems) && e.inventoryItems[0] ? e.inventoryItems[0] : null;
       (groups[cat] = groups[cat] || []).push({
@@ -529,6 +537,21 @@ export async function getDailyReport(req, res, next) {
       }
     }
 
+    // DIGITAL (UPI/Card) reconciliation — the mirror of the cash drawer, but its "drawer" is
+    // the bank/UPI account. Digital money in (UPI + card + online, all settle to a bank) minus
+    // digital money out (UPI/card/bank expenses + withdrawals) = what should net into the bank.
+    // Purely a report line: it never touches the cash-in-hand math above.
+    const digital = (() => {
+      const upiSales = Math.round(dining.upi * 100) / 100;
+      const cardSales = Math.round(dining.card * 100) / 100;
+      const onlineSales = Math.round(dining.online * 100) / 100;
+      const salesIn = Math.round((dining.upi + dining.card + dining.online) * 100) / 100;
+      const expenses = Math.round(digitalExpenseTotal * 100) / 100;
+      const withdrawals = Math.round(digitalPersonalTotal * 100) / 100;
+      const netToBank = Math.round((salesIn - digitalExpenseTotal - digitalPersonalTotal) * 100) / 100;
+      return { upiSales, cardSales, onlineSales, salesIn, expenses, withdrawals, netToBank };
+    })();
+
     res.json({
       hasData: true,
       extendedReport,
@@ -547,6 +570,7 @@ export async function getDailyReport(req, res, next) {
       discounts,
       internal,
       cash: cashBlock,
+      digital,
     });
   } catch (err) { next(err); }
 }
