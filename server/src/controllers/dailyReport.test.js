@@ -123,6 +123,39 @@ describe('getDailyReport', () => {
     assert.equal(res.body.dining.cash, 100, 'only the ₹100 cash slice hits dining.cash');
     assert.equal(res.body.dining.upi, 147, 'the ₹147 UPI slice tracked separately');
     assert.equal(res.body.cash.cashInHand, 100, 'cash-in-hand reflects only the cash slice');
+    assert.equal(res.body.digital.salesIn, 147, 'the UPI slice of a split bill is digital money in');
+  });
+
+  it('digital block: UPI/card sales in − digital expenses/withdrawals = net to bank (all stores, cash untouched)', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const ridStr = String(rid);
+    const user = { restaurantId: ridStr, id: String(new mongoose.Types.ObjectId()), name: 'R' };
+    await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'DigiCafe' });
+    const gas = await ExpenseCategory.create({ restaurantId: rid, name: 'Gas', kind: 'expense' });
+    const draw = await ExpenseCategory.create({ restaurantId: rid, name: 'Drawings', kind: 'withdrawal' });
+    await openShift({ params: { restaurantId: ridStr }, user, body: { openingFloat: 0 } }, mockRes(), (e) => { if (e) throw e; });
+    // sales: UPI 12400 (to bank) + cash 500 (drawer only)
+    await Order.create({ restaurantId: rid, orderNumber: 'D1', orderType: 'dine_in', total: 12400, paymentMethod: 'upi', status: 'served' });
+    await Order.create({ restaurantId: rid, orderNumber: 'D2', orderType: 'dine_in', total: 500, paymentMethod: 'cash', status: 'served' });
+    const approved = { status: 'approved' };
+    // UPI expense 1150 + UPI withdrawal 500 (both out of bank) + cash expense 200 (drawer only)
+    await Expense.create({ restaurantId: rid, type: 'expense', amount: 1150, paymentMode: 'upi', approval: approved, category: gas._id, occurredAt: new Date() });
+    await Expense.create({ restaurantId: rid, type: 'withdrawal', amount: 500, paymentMode: 'upi', approval: approved, category: draw._id, occurredAt: new Date() });
+    await Expense.create({ restaurantId: rid, type: 'expense', amount: 200, paymentMode: 'cash', approval: approved, category: gas._id, occurredAt: new Date() });
+
+    const res = mockRes();
+    await getDailyReport({ params: { restaurantId: ridStr }, user }, res, (e) => { if (e) throw e; });
+    const r = res.body;
+    assert.ok(r.digital, 'digital reconciliation block present for every store');
+    assert.equal(r.digital.upiSales, 12400);
+    assert.equal(r.digital.cardSales, 0);
+    assert.equal(r.digital.salesIn, 12400, 'UPI + card + online collected');
+    assert.equal(r.digital.expenses, 1150, 'only non-cash, non-credit expenses');
+    assert.equal(r.digital.withdrawals, 500, 'only non-cash, non-credit withdrawals');
+    assert.equal(r.digital.netToBank, 10750, '12400 − 1150 − 500');
+    // the cash drawer must be completely unaffected by the digital movements
+    assert.equal(r.cash.cashInHand, 300, '0 + 500 cash sale − 200 cash expense');
+    assert.equal(r.cash.expenses, 200, 'cash block sees only the cash expense');
   });
 
   it('extended report OFF by default: no cash-to-bank / retained-float fields', async () => {

@@ -23,6 +23,7 @@ function reportHtml(r) {
   )).join('');
   const puRows = (r.personalUse?.items || []).map((i) => row(`${esc(i.name)}${modeTag(i.mode)}`, money(i.amount))).join('');
   const c = r.cash || {};
+  const d = r.digital || {};
   const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [], byDish: [] };
   const internalBlock = (inc.total?.count || 0) === 0 ? '' : `
         <table>
@@ -106,6 +107,18 @@ function reportHtml(r) {
             ) : ''}
           </tbody>
         </table>
+        ${(d.salesIn || d.expenses || d.withdrawals) ? `<table>
+          <thead><tr><th colspan="2">Digital (UPI / Card)</th></tr></thead>
+          <tbody>
+            ${row('UPI collected', money(d.upiSales))}
+            ${row('Card collected', money(d.cardSales))}
+            ${d.onlineSales > 0 ? row('Online collected', money(d.onlineSales)) : ''}
+            ${row('<b>Digital collected</b>', `<b>${money(d.salesIn)}</b>`)}
+            ${row('− Digital expenses', money(d.expenses))}
+            ${row('− Digital withdrawals', money(d.withdrawals))}
+            ${row('<b>Net to bank</b>', `<b>${money(d.netToBank)}</b>`, 'tot')}
+          </tbody>
+        </table>` : ''}
       </div>
     </div>
   </div>`;
