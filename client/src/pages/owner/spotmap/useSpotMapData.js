@@ -81,6 +81,15 @@ export function statusColor(status) {
   return COLORS[status] || COLORS.free;
 }
 
+/** Derived view-state for a spot tile: occupied/overdue/startedAt + its status colour. */
+export function spotTileView(t, { now = Date.now(), limitMin = 30, bufferMin = 5 } = {}) {
+  const color = statusColor(t.status);
+  const occupied = !!t.status && t.status !== 'free';
+  const startedAt = occupied && t.sessionStartedAt ? new Date(t.sessionStartedAt).getTime() : null;
+  const overdue = startedAt ? isOverdue(startedAt, now, t.prepMinutes, limitMin, bufferMin) : false;
+  return { occupied, overdue, startedAt, color };
+}
+
 const RUNNING_STATUSES = ['received', 'preparing', 'ready'];
 const isFreeSpot = (t) => !t.status || t.status === 'free';
 
