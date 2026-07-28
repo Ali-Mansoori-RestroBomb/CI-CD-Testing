@@ -111,6 +111,7 @@ export async function createExpense(req, res, next) {
       category: b.category || null,
       subCategory: b.subCategory || '',
       paymentMode,
+      cashSource: paymentMode === 'cash' && b.cashSource === 'reserve' ? 'reserve' : 'drawer',
       paidTo: b.paidTo || '',
       supplierId: b.supplierId || null,
       spentBy: {
