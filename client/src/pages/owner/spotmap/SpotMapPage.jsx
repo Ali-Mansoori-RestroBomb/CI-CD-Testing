@@ -123,6 +123,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const [settlingOrder, setSettlingOrder] = useState(null); // counter/delivery order — order-mode SettleSheet
   const [now, setNow] = useState(Date.now()); // ticks so the elapsed timers climb live
   const [spotFilter, setSpotFilter] = useState('all'); // spot-grid status filter (all|free|running|bill)
+  const [editMode, setEditMode] = useState(false); // mobile: reveal per-tile delete (desktop keeps always-on X)
   const tableLimitMin = restaurant?.settings?.fastPos?.tableTimeLimitMinutes ?? 30;
   const prepBufferMin = restaurant?.settings?.fastPos?.prepBufferMinutes ?? 5;
   const [addSpotOpen, setAddSpotOpen] = useState(false);
@@ -661,8 +662,8 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setSpotFilter(f.key)}
-                    className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-bold transition-colors ${
-                      active ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-300' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-2xl md:rounded-lg px-3 text-sm font-bold transition-all shadow-[0_1px_2px_rgba(12,10,9,0.04),0_6px_16px_-12px_rgba(12,10,9,0.25)] md:shadow-none ${
+                      active ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-300' : 'bg-white text-slate-600 hover:bg-slate-50 md:bg-slate-100 md:hover:bg-slate-200'
                     }`}
                   >
                     {DOT[f.key] && <span className="h-2.5 w-2.5 rounded-full" style={{ background: DOT[f.key] }} aria-hidden="true" />}
@@ -670,6 +671,17 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
                   </button>
                 );
               })}
+              {/* Mobile-only: toggle per-tile delete (desktop keeps its always-on free-tile X) */}
+              <button
+                type="button"
+                onClick={() => setEditMode((v) => !v)}
+                aria-pressed={editMode}
+                className={`md:hidden ml-auto shrink-0 flex min-h-[44px] items-center rounded-2xl px-3 text-sm font-bold transition-all ${
+                  editMode ? 'bg-gray-900 text-white' : 'bg-white text-slate-600 shadow-[0_1px_2px_rgba(12,10,9,0.04),0_6px_16px_-12px_rgba(12,10,9,0.25)]'
+                }`}
+              >
+                {editMode ? 'Done' : 'Edit'}
+              </button>
               {/* Lucky-bill cycle position — moved up from the old KEY strip; renders nothing when off */}
               <LuckyBillCounter className="ml-auto shrink-0" />
             </div>
@@ -681,6 +693,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
           <SpotGrid
             fullscreen={fullscreen}
             tables={filterSpots(tables, spotFilter)}
+            editMode={editMode}
             parkedCount={parked.length}
             onTapSpot={tapSpot}
             onAddSpot={() => setAddSpotOpen(true)}
