@@ -599,31 +599,29 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
 
   // ── Home: spot grid ──────────────────────────────────────────────────────
   return (
-    <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col p-3">
+    <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col -mx-4 px-2 py-2 md:mx-0 md:p-3">
       {/* Pending-approval notification bar — renders nothing when empty */}
       <PendingApprovalBar restaurantId={restaurantId} onChange={refresh} />
 
-      {/* Full-screen entry — hidden when already in the chrome-free /pos route */}
+      {/* Top-right control: mobile = Edit-spots toggle; desktop = Full screen (hidden on /pos). */}
       {!fullscreen && (
-        <div className="flex justify-end pb-1.5">
+        <div className="flex justify-end px-1 pb-1.5">
+          {/* Mobile: Edit spots (reveals per-tile delete). */}
+          <button
+            type="button"
+            onClick={() => setEditMode((v) => !v)}
+            aria-pressed={editMode}
+            className={`md:hidden flex items-center gap-1.5 min-h-[38px] rounded-xl px-3 text-xs font-bold transition-colors ${editMode ? 'bg-gray-900 text-white' : 'bg-white text-slate-600 shadow-[0_1px_2px_rgba(12,10,9,0.06)]'}`}
+          >
+            {editMode ? 'Done' : 'Edit spots'}
+          </button>
+          {/* Desktop: Full screen. */}
           <button
             onClick={() => { window.location.href = '/pos'; }}
             aria-label="Full screen"
-            className="flex items-center gap-1.5 min-h-[44px] rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors cursor-pointer"
+            className="hidden md:flex items-center gap-1.5 min-h-[44px] rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors cursor-pointer"
           >
-            {/* Expand / maximise icon (inline SVG, no emoji) */}
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M8 3H5a2 2 0 0 0-2 2v3" />
               <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
               <path d="M3 16v3a2 2 0 0 0 2 2h3" />
@@ -634,7 +632,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
         </div>
       )}
 
-      <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50 rounded-xl p-3 pb-24 md:pb-3">
+      <div className="flex-1 min-h-0 overflow-y-auto bg-transparent md:bg-slate-50 rounded-none md:rounded-xl px-1.5 pt-2 pb-24 md:p-3 md:pb-3 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden">
         {takeawayOrders.length > 0 && (
           <div className="mb-3">
             <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>
@@ -652,7 +650,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
           // Status dot per chip — these ARE the colour legend now (the old KEY strip is gone).
           const DOT = { free: '#22c55e', running: '#f59e0b', bill: '#6b7280' };
           return (
-            <div className="mb-3 flex items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="Filter spots">
+            <div className="mb-3 flex items-center gap-1.5 md:overflow-x-auto" role="tablist" aria-label="Filter spots">
               {SPOT_FILTERS.map((f) => {
                 const active = spotFilter === f.key;
                 return (
@@ -662,28 +660,17 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setSpotFilter(f.key)}
-                    className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-2xl md:rounded-lg px-3 text-sm font-bold transition-all shadow-[0_1px_2px_rgba(12,10,9,0.04),0_6px_16px_-12px_rgba(12,10,9,0.25)] md:shadow-none ${
+                    className={`flex min-h-[44px] flex-1 md:flex-none md:shrink-0 items-center justify-center md:justify-start gap-1.5 rounded-2xl md:rounded-lg px-2 md:px-3 text-[13px] md:text-sm font-bold transition-all shadow-[0_1px_2px_rgba(12,10,9,0.04),0_6px_16px_-12px_rgba(12,10,9,0.25)] md:shadow-none ${
                       active ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-300' : 'bg-white text-slate-600 hover:bg-slate-50 md:bg-slate-100 md:hover:bg-slate-200'
                     }`}
                   >
-                    {DOT[f.key] && <span className="h-2.5 w-2.5 rounded-full" style={{ background: DOT[f.key] }} aria-hidden="true" />}
+                    {DOT[f.key] && <span className="h-2 w-2 md:h-2.5 md:w-2.5 shrink-0 rounded-full" style={{ background: DOT[f.key] }} aria-hidden="true" />}
                     {f.label} <span className="tabular-nums opacity-70">{counts[f.key]}</span>
                   </button>
                 );
               })}
-              {/* Mobile-only: toggle per-tile delete (desktop keeps its always-on free-tile X) */}
-              <button
-                type="button"
-                onClick={() => setEditMode((v) => !v)}
-                aria-pressed={editMode}
-                className={`md:hidden ml-auto shrink-0 flex min-h-[44px] items-center rounded-2xl px-3 text-sm font-bold transition-all ${
-                  editMode ? 'bg-gray-900 text-white' : 'bg-white text-slate-600 shadow-[0_1px_2px_rgba(12,10,9,0.04),0_6px_16px_-12px_rgba(12,10,9,0.25)]'
-                }`}
-              >
-                {editMode ? 'Done' : 'Edit'}
-              </button>
-              {/* Lucky-bill cycle position — moved up from the old KEY strip; renders nothing when off */}
-              <LuckyBillCounter className="ml-auto shrink-0" />
+              {/* Lucky-bill cycle position — desktop only (Edit moved to the top-right control on mobile) */}
+              <LuckyBillCounter className="hidden md:inline-flex ml-auto shrink-0" />
             </div>
           );
         })()}
