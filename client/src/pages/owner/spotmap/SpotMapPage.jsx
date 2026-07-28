@@ -15,7 +15,7 @@ import { useSearchParams } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
-import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue, intakeChannel } from './useSpotMapData.js';
+import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue, intakeChannel, SPOT_FILTERS, spotCounts, filterSpots } from './useSpotMapData.js';
 import { useSocket } from '../../../hooks/useSocket.js';
 import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
@@ -120,6 +120,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const [assigningOrder, setAssigningOrder] = useState(null); // delivery order — rider-picker sheet
   const [settlingOrder, setSettlingOrder] = useState(null); // counter/delivery order — order-mode SettleSheet
   const [now, setNow] = useState(Date.now()); // ticks so the elapsed timers climb live
+  const [spotFilter, setSpotFilter] = useState('all'); // spot-grid status filter (all|free|running|bill)
   const tableLimitMin = restaurant?.settings?.fastPos?.tableTimeLimitMinutes ?? 30;
   const prepBufferMin = restaurant?.settings?.fastPos?.prepBufferMinutes ?? 5;
   const [addSpotOpen, setAddSpotOpen] = useState(false);
@@ -636,12 +637,36 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             {deliveryTilesGrid}
           </div>
         )}
+        {!loading && (() => {
+          const counts = spotCounts(tables); // counts read the FULL set so they don't change while filtering
+          return (
+            <div className="mb-3 flex gap-1.5 overflow-x-auto" role="tablist" aria-label="Filter spots">
+              {SPOT_FILTERS.map((f) => {
+                const active = spotFilter === f.key;
+                return (
+                  <button
+                    key={f.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSpotFilter(f.key)}
+                    className={`min-h-[44px] shrink-0 rounded-lg px-3 text-sm font-bold transition-colors ${
+                      active ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-300' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {f.label} <span className="tabular-nums opacity-70">{counts[f.key]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
         {loading ? (
           <div className="text-sm text-gray-500">Loading...</div>
         ) : (
           <SpotGrid
             fullscreen={fullscreen}
-            tables={tables}
+            tables={filterSpots(tables, spotFilter)}
             parkedCount={parked.length}
             onTapSpot={tapSpot}
             onAddSpot={() => setAddSpotOpen(true)}
