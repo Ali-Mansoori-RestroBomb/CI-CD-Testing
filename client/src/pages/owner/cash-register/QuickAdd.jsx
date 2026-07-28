@@ -4,6 +4,7 @@ import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
 import axios from '../../../api/axiosInstance.js';
 import { createExpense, listExpenseCategories } from '../../../api/expenses.js';
+import { resolveCashSource } from './reserveDecision.js';
 import VendorPicker from '../expenses/VendorPicker.jsx';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
@@ -13,7 +14,7 @@ import { purchaseUnitOptions, convertQuantity } from '../../../utils/unitConvert
 // quick-add is for money that actually moved right now.
 const PAY_MODES = ['cash', 'upi', 'card', 'bank'];
 
-export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
+export default function QuickAdd({ rid, onAdded, pettyBalance = null, drawerExpected = null }) {
   const restaurant = useRestaurant();
   const quickAddCfg = restaurant?.settings?.cashRegister?.quickAdd;
   const showPetty = quickAddCfg?.pettyCash !== false;
@@ -85,6 +86,18 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
   const submit = async () => {
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) { setError('Enter an amount'); return; }
+    // Cash EXPENSE saves (stock / expense / salary — not a petty top-up, not a withdrawal) larger
+    // than today's drawer ask to be paid from the overall reserve.
+    const isTopup = mode === 'expense' && isPetty && pettyAction === 'topup';
+    const isExpenseSave = mode === 'stock' || mode === 'salary' || (mode === 'expense' && !isTopup);
+    let cashSource = 'drawer';
+    if (isExpenseSave) {
+      cashSource = resolveCashSource({
+        paymentMode, amount: amt, drawerExpected,
+        confirm: () => window.confirm(`Today's drawer has ₹${drawerExpected}. Take ₹${amt} from overall cash in hand instead?`),
+      });
+      if (cashSource === null) return; // owner declined
+    }
     try {
       if (mode === 'stock') {
         if (!ingredientId) { setError('Pick an ingredient'); return; }
@@ -94,7 +107,7 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
         if (!expCat) { setError('No expense category set up'); return; }
         setSaving(true);
         await createExpense(rid, {
-          type: 'expense', paymentMode, category: expCat,
+          type: 'expense', paymentMode, category: expCat, cashSource,
           paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
           inventoryItems: [{ ingredientId, quantity: convertQuantity(q, effectiveUnit, selectedIng?.unit), amount: amt }],
         });
@@ -110,7 +123,7 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
         if (!catForSave) { setError(mode === 'salary' ? 'No salary category set up' : 'Pick a category'); return; }
         setSaving(true);
         await createExpense(rid, {
-          type: 'expense', amount: amt, paymentMode, category: catForSave,
+          type: 'expense', amount: amt, paymentMode, category: catForSave, cashSource,
           subCategory: whatFor.trim(), paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
         });
       } else { // withdrawal

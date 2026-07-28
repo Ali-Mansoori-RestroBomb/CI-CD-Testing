@@ -10,6 +10,8 @@ import VendorPicker from './VendorPicker.jsx';
 import CategoryPicker from './CategoryPicker.jsx';
 import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
 import { purchaseUnitOptions, convertQuantity } from '../../../utils/unitConvert.js';
+import { getCurrentShift } from '../../../api/cashRegister.js';
+import { resolveCashSource } from '../cash-register/reserveDecision.js';
 
 const TYPES = ['expense', 'withdrawal', 'deposit'];
 const MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -37,6 +39,13 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
   const fileInputRef = useRef(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // Today's drawer available cash (expected). null = no open drawer → a cash expense never prompts.
+  const [drawerExpected, setDrawerExpected] = useState(null);
+  useEffect(() => {
+    getCurrentShift(restaurantId)
+      .then(({ data }) => setDrawerExpected(data?.open ? (data.cash?.expected ?? null) : null))
+      .catch(() => setDrawerExpected(null));
+  }, [restaurantId]);
 
   // Stock-purchase mode: this expense also adds ingredients to inventory. Owner/manager only
   // (they have inventory access — needed to load the ingredient list).
@@ -181,6 +190,15 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         body.paidTo = paidTo.trim();
         body.spentBy = resolveSpentBy();
         if (supplierId) body.supplierId = supplierId;
+      }
+      // A cash EXPENSE bigger than today's drawer asks to be paid from the overall reserve.
+      if (type === 'expense') {
+        const cashSource = resolveCashSource({
+          paymentMode, amount: amt, drawerExpected,
+          confirm: () => window.confirm(`Today's drawer has ₹${drawerExpected}. Take ₹${amt} from overall cash in hand instead?`),
+        });
+        if (cashSource === null) { setSaving(false); return; } // owner declined
+        body.cashSource = cashSource;
       }
       await createExpense(restaurantId, body);
       reset();

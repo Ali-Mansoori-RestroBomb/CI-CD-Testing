@@ -168,7 +168,7 @@ export default function CashRegisterPage() {
           <div className="grid gap-4 lg:grid-cols-3">
             <DrawerSummary current={current} />
             <OnlineDrawer digital={current.digital} digitalOut={current.digitalOut} byMethod={current.byMethod} />
-            <QuickAdd rid={rid} onAdded={refresh} pettyBalance={current?.pettyCash?.balance ?? null} />
+            <QuickAdd rid={rid} onAdded={refresh} pettyBalance={current?.pettyCash?.balance ?? null} drawerExpected={current?.open ? (current.cash?.expected ?? null) : null} />
           </div>
 
           {/* Cash + Online = in-all total */}
