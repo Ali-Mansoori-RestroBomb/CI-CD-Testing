@@ -15,7 +15,7 @@ import { useSearchParams } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
-import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue } from './useSpotMapData.js';
+import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue, intakeChannel } from './useSpotMapData.js';
 import { useSocket } from '../../../hooks/useSocket.js';
 import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
@@ -339,11 +339,12 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
       {takeawayOrders.map((o) => {
         const startedAt = o.createdAt ? new Date(o.createdAt).getTime() : null;
         const overdue = startedAt ? isOverdue(startedAt, now, o.prepMinutes, tableLimitMin, prepBufferMin) : false;
+        const channel = intakeChannel(o.intake);
         return (
           <button
             key={o._id}
             onClick={() => setSettlingOrder(o)}
-            aria-label={`Settle takeaway ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
+            aria-label={`Settle ${channel ? `${channel.label} order` : 'takeaway'} ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
             className={`relative flex flex-col items-start rounded-xl border bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100 ${
               overdue ? 'snake-border border-red-400' : 'border-amber-300'
             }`}
@@ -355,6 +356,14 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
                 }`}
               >
                 {elapsedLabel(startedAt, now)}
+              </span>
+            )}
+            {channel && (
+              <span
+                className="mb-1 inline-block rounded-full px-1.5 py-0.5 text-[9px] font-black uppercase leading-none tracking-wide"
+                style={{ background: channel.bg, color: channel.fg, border: `1px solid ${channel.border}` }}
+              >
+                {channel.label}
               </span>
             )}
             <span className="text-sm font-black text-amber-800">{o.tokenNumber ? `#${o.tokenNumber}` : o.orderNumber}</span>

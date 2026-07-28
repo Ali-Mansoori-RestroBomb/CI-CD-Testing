@@ -81,6 +81,19 @@ export function statusColor(status) {
   return COLORS[status] || COLORS.free;
 }
 
+/**
+ * Channel badge for a counter-tray tile. Counter orders all persist as
+ * orderType:'counter' but arrive via different surfaces (`Order.intake`):
+ * a customer's kiosk or self-order QR vs. a staff punch. Distinguish the
+ * self-serve ones so the counter can tell a Kiosk / QR order apart from a
+ * staff-punched takeaway. Returns null for POS punches (plain takeaway).
+ */
+export function intakeChannel(intake) {
+  if (intake === 'kiosk') return { label: 'Kiosk', bg: '#eef2ff', fg: '#4338ca', border: '#c7d2fe' };
+  if (intake === 'self_qr') return { label: 'QR', bg: '#ecfeff', fg: '#0e7490', border: '#a5f3fc' };
+  return null;
+}
+
 /** "Just now" / "12m" / "1h 5m" for a timer since `startedAtMs`. */
 export function elapsedLabel(startedAtMs, nowMs) {
   const min = Math.floor((nowMs - startedAtMs) / 60000);
