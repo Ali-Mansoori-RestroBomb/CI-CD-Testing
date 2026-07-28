@@ -11,7 +11,7 @@
 //   - AC/Non-AC section dividers: only when BOTH groups are non-empty
 
 import { useRef, useEffect } from 'react';
-import { statusColor, elapsedLabel, isOverdue } from './useSpotMapData.js';
+import { statusColor, elapsedLabel, isOverdue, spotTileView } from './useSpotMapData.js';
 import { PlusIcon } from './spotIcons.jsx';
 
 function ParkedBadge({ count }) {
@@ -74,7 +74,7 @@ function ZoneDivider({ label, isAc }) {
  * When highlightTableNumber matches a tile's tableNumber the tile receives a
  * blue ring + a brief pulse (motion-safe only) and is scrolled into view.
  */
-function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, now = Date.now(), limitMin = 30, bufferMin = 5 }) {
+function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false }) {
   // Ref points to the highlighted tile's button so we can scroll to it.
   const highlightRef = useRef(null);
 
@@ -84,8 +84,50 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
     }
   }, [highlightTableNumber]);
 
+  /** Premium mobile tile (below md). Simplest free spot (number + status dot + label);
+      active spots keep ₹ + overdue timer. Delete-X shows only in editMode. */
+  const renderMobileTile = (t) => {
+    const { occupied, overdue, startedAt, color } = spotTileView(t, { now, limitMin, bufferMin });
+    return (
+      <div key={t.tableId} className="relative">
+        <button
+          onClick={() => onTapSpot(t)}
+          className="w-full text-left rounded-2xl bg-white p-3 min-h-[76px] shadow-[0_1px_2px_rgba(12,10,9,0.05),0_10px_22px_-16px_rgba(12,10,9,0.35)] transition active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer"
+          style={occupied ? { background: 'linear-gradient(180deg,#fffdf8,#ffffff)' } : undefined}
+        >
+          <span
+            className="absolute top-3 right-3 h-2 w-2 rounded-full"
+            style={{ background: color.dot, boxShadow: `0 0 0 3px ${color.dot}22` }}
+            aria-hidden="true"
+          />
+          <div className="mt-0.5 text-[22px] font-extrabold leading-none tracking-tight tabular-nums text-gray-900">{t.tableNumber}</div>
+          <div className="mt-1.5 text-[9px] font-extrabold uppercase tracking-wider" style={{ color: color.text }}>{color.label}</div>
+          {occupied && t.runningTotal != null && (
+            <div className="mt-0.5 text-[12px] font-extrabold tabular-nums tracking-tight text-gray-900">&#8377;{Math.round(Number(t.runningTotal) || 0)}</div>
+          )}
+        </button>
+        {occupied && startedAt && (
+          <span className={`pointer-events-none absolute bottom-2 right-2 z-10 rounded-md px-1.5 py-0.5 text-[8px] font-bold leading-none ${overdue ? 'bg-red-600 text-white shadow-[0_3px_8px_-3px_rgba(220,38,38,0.6)]' : 'bg-gray-100 text-gray-500'}`}>
+            {elapsedLabel(startedAt, now)}
+          </span>
+        )}
+        {!occupied && editMode && onDeleteSpot && (
+          <button
+            onClick={(e) => { e.stopPropagation(); onDeleteSpot(t); }}
+            aria-label={`Delete spot ${t.tableNumber}`}
+            className="absolute -top-1.5 -right-1.5 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-white text-red-500 shadow-[0_2px_8px_rgba(220,38,38,0.35)] ring-1 ring-red-100"
+          >
+            <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+    <>
+      {/* Desktop / tablet (md+) — unchanged grid */}
+      <div className="hidden md:grid grid-cols-6 gap-2.5">
       {tiles.map((t) => {
         const c = statusColor(t.status);
         const occupied = t.status && t.status !== 'free';
@@ -157,7 +199,12 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
           </div>
         );
       })}
-    </div>
+      </div>
+      {/* Mobile (below md) — premium tile branch */}
+      <div className="grid grid-cols-4 gap-2 md:hidden">
+        {tiles.map((t) => renderMobileTile(t))}
+      </div>
+    </>
   );
 }
 
@@ -172,7 +219,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
  *   highlightTableNumber string|number|null — when set, the matching tile gets a
  *                        blue ring + pulse and is scrolled into view
  */
-export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5 }) {
+export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false }) {
   const acTables = tables.filter((t) => t.isAc === true);
   const nonAcTables = tables.filter((t) => t.isAc !== true);
   const showSections = acTables.length > 0 && nonAcTables.length > 0;
@@ -190,13 +237,13 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
           <>
             <ZoneDivider label="AC" isAc={true} />
             <div className="mb-3">
-              <SpotTileGrid tiles={acTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} />
+              <SpotTileGrid tiles={acTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} />
             </div>
             <ZoneDivider label="Non-AC" isAc={false} />
-            <SpotTileGrid tiles={nonAcTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} />
+            <SpotTileGrid tiles={nonAcTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} />
           </>
         ) : (
-          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} />
+          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} />
         )}
       </div>
 
