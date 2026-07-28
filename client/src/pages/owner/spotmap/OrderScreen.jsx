@@ -181,6 +181,7 @@ export default function OrderScreen({
   const [bogusOpen, setBogusOpen] = useState(false);
   // E9: controls narrow-viewport slide-up cart sheet
   const [showCartSheet, setShowCartSheet] = useState(false);
+  const [showCustomer, setShowCustomer] = useState(false); // mobile: customer capture collapses behind a person-icon toggle
   // Offers: the selected offer _id (sent in punch payload as offerId)
   const [selectedOfferId, setSelectedOfferId] = useState(null);
   // Item currently shown in the variant/modifier picker sheet (null = closed)
@@ -970,10 +971,25 @@ export default function OrderScreen({
             />
           </div>
         )}
+        {/* Mobile: person-icon toggles the customer row (collapsed by default) */}
+        {captureCustomer && (
+          <button
+            type="button"
+            onClick={() => setShowCustomer((v) => !v)}
+            aria-label="Customer details"
+            aria-expanded={showCustomer}
+            className={`md:hidden relative shrink-0 flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${showCustomer ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}
+          >
+            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" strokeLinecap="round" /></svg>
+            {!showCustomer && (customerName || customerPhone) && (
+              <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full bg-blue-600 ring-2 ring-white" aria-hidden="true" />
+            )}
+          </button>
+        )}
       </div>
 
-      {/* ── Customer capture row — narrow only (< md) ── */}
-      {captureCustomer && (
+      {/* ── Customer capture row — narrow only (< md), collapsed behind the person icon ── */}
+      {captureCustomer && showCustomer && (
         <div className="md:hidden flex gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0">
           <CustomerAutocomplete
             variant="row"
@@ -1129,38 +1145,34 @@ export default function OrderScreen({
         {/* ── Center: category bar (narrow) + item grid + hint bar ── */}
         <div data-testid="item-pane" className="flex-1 flex flex-col min-w-0 min-h-0 border-r border-slate-200">
           {/* Category bar — narrow only (< md); single horizontal-scroll row */}
-          <div className="md:hidden bg-white border-b border-slate-200 shrink-0">
+          <div className="md:hidden bg-[#f6f6f4] shrink-0">
             <div
-              className="overflow-x-auto whitespace-nowrap px-3.5 py-2 flex gap-2"
+              className="overflow-x-auto whitespace-nowrap px-3.5 py-2 flex gap-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               role="list"
               aria-label="Categories"
             >
               {categories.map((c) => {
                 const isActive = cat === c && !q.trim();
-                const colour =
-                  c === 'favorites' || c === 'all'
-                    ? '#0f172a'
-                    : catColour(c, categoryColors);
+                const isFave = c === 'favorites';
+                const isAll = c === 'all';
+                const colour = isFave || isAll ? '#0f172a' : catColour(c, categoryColors);
                 return (
                   <button
                     key={c}
                     role="listitem"
-                    data-testid={c === 'favorites' ? 'chip-faves' : c === 'all' ? 'chip-all' : undefined}
+                    data-testid={isFave ? 'chip-faves' : isAll ? 'chip-all' : undefined}
                     onClick={() => { setCat(c); setQ(''); setView('items'); }}
-                    className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-3 py-1.5 text-[13px] font-black transition-all cursor-pointer active:scale-[0.97] motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+                    className={`inline-flex items-center gap-1.5 shrink-0 rounded-2xl px-3.5 min-h-[42px] text-[13px] font-bold transition-all cursor-pointer active:scale-[0.97] motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
                       isActive
-                        ? 'ring-2 ring-offset-1 shadow-sm'
-                        : 'opacity-80 hover:opacity-100'
+                        ? 'bg-[#eff4ff] text-[#1d4ed8] shadow-[inset_0_0_0_1.6px_#bcd3ff]'
+                        : 'bg-white text-slate-700 shadow-[0_1px_2px_rgba(12,10,9,0.05),0_6px_16px_-12px_rgba(12,10,9,0.28)]'
                     }`}
-                    style={{
-                      backgroundColor: colour,
-                      color: '#fff',
-                      ...(isActive ? { boxShadow: `0 0 0 2px #fff, 0 0 0 4px ${colour}` } : {}),
-                    }}
                     aria-pressed={isActive}
                   >
-                    {c === 'favorites' && <StarIcon className="w-3.5 h-3.5" />}
-                    {c === 'favorites' ? 'Faves' : c === 'all' ? 'All' : c}
+                    {isFave
+                      ? <StarIcon className="w-3.5 h-3.5" />
+                      : (!isAll && <span className="h-2 w-2 rounded-full shrink-0" style={{ background: colour }} aria-hidden="true" />)}
+                    {isFave ? 'Faves' : isAll ? 'All' : c}
                   </button>
                 );
               })}
@@ -1310,7 +1322,7 @@ export default function OrderScreen({
             </div>
           ) : (
             /* ── Normal item grid — 2 cols narrow → 4 md+ ── */
-            <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2.5 content-start items-start auto-rows-max">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 max-md:bg-[#f6f6f4] max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2.5 max-md:gap-3 content-start items-start auto-rows-max">
               {shown.length === 0 && (
                 <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
                   No items
@@ -1344,10 +1356,10 @@ export default function OrderScreen({
                         Out of stock
                       </span>
                     )}
-                    {/* Fast-key keycap (E4 wires the handler; render-only here) */}
+                    {/* Fast-key keycap — keyboard-only, hidden on touch (max-md) */}
                     {idx < 9 && (
                       <span
-                        className="absolute top-1.5 left-1.5 z-10 bg-slate-900 text-white rounded-[5px] text-[11px] font-black leading-none px-1.5 py-[3px]"
+                        className="absolute top-1.5 left-1.5 z-10 max-md:hidden bg-slate-900 text-white rounded-[5px] text-[11px] font-black leading-none px-1.5 py-[3px]"
                         style={{ fontFamily: 'monospace' }}
                         aria-hidden="true"
                       >
@@ -1463,9 +1475,9 @@ export default function OrderScreen({
             </div>
           )}
 
-          {/* Shortcut hint bar — hidden while viewing deal cards (shortcuts address item grid) */}
+          {/* Shortcut hint bar — keyboard-only, hidden on touch (max-md) + while viewing deal cards */}
           {!(view === 'offers' && !q.trim()) && (
-            <div className="bg-slate-900 text-slate-300 px-3.5 py-1.5 text-[12px] flex gap-4 flex-wrap shrink-0" style={{ fontFamily: 'monospace' }}>
+            <div className="max-md:hidden bg-slate-900 text-slate-300 px-3.5 py-1.5 text-[12px] flex gap-4 flex-wrap shrink-0" style={{ fontFamily: 'monospace' }}>
               <span><b className="text-white">1–9</b> add</span>
               <span><b className="text-white">/</b> search</span>
               <span><b className="text-white">T</b> takeaway</span>
