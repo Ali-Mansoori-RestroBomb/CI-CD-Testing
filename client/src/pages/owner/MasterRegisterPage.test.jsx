@@ -3,7 +3,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RestaurantProvider } from '../../context/RestaurantContext.jsx';
 
 const fetchMock = vi.fn();
-vi.mock('../../api/reports.js', () => ({ fetchMasterRegister: (...a) => fetchMock(...a) }));
+const cashPosMock = vi.fn();
+vi.mock('../../api/reports.js', () => ({
+  fetchMasterRegister: (...a) => fetchMock(...a),
+  fetchCashPosition: (...a) => cashPosMock(...a),
+}));
 vi.mock('../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ user: { restaurantId: 'r1', role: 'owner' } }) }));
 vi.mock('./cash-register/DailyReport.jsx', () => ({ default: ({ shiftId }) => <div data-testid="daily-report">DR:{shiftId}</div> }));
 const downloadCsvMock = vi.fn();
@@ -36,13 +40,27 @@ const DATA = {
   },
 };
 
-beforeEach(() => { fetchMock.mockReset(); fetchMock.mockResolvedValue(DATA); });
+beforeEach(() => {
+  fetchMock.mockReset(); fetchMock.mockResolvedValue(DATA);
+  cashPosMock.mockReset();
+  cashPosMock.mockResolvedValue({ cashInHand: { total: 7500, today: 1000 }, cashInBank: { total: 13000, today: 5000 }, float: 2000 });
+});
 
 const renderPage = () => render(
   <RestaurantProvider restaurant={growth}><MasterRegisterPage /></RestaurantProvider>
 );
 
 describe('MasterRegisterPage', () => {
+  it('shows the two-pool cash-position panel (hand + bank totals + float)', async () => {
+    renderPage();
+    await waitFor(() => expect(cashPosMock).toHaveBeenCalled());
+    expect(await screen.findByText('Cash in hand')).toBeInTheDocument();
+    expect(screen.getByText('Cash in bank')).toBeInTheDocument();
+    expect(screen.getByText('₹7,500')).toBeInTheDocument();   // cash-in-hand total
+    expect(screen.getByText('₹13,000')).toBeInTheDocument();  // cash-in-bank total
+    expect(screen.getByText('Float (fixed)')).toBeInTheDocument();
+  });
+
   it('fetches the month and renders one row per day with statuses', async () => {
     renderPage();
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());

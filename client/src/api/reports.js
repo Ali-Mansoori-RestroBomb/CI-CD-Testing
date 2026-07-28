@@ -87,3 +87,9 @@ export async function fetchOfferReport(restaurantId, params) {
   const { data } = await axios.get(`/restaurants/${restaurantId}/reports/offers`, { params });
   return data;
 }
+
+// Running two-pool cash position (cash-in-hand + cash-in-bank, cumulative + today) + fixed float.
+export async function fetchCashPosition(restaurantId) {
+  const { data } = await axios.get(`/restaurants/${restaurantId}/reports/cash-position`);
+  return data;
+}

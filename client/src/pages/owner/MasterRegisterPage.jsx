@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
-import { fetchMasterRegister } from '../../api/reports.js';
+import { fetchMasterRegister, fetchCashPosition } from '../../api/reports.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import DailyReport from './cash-register/DailyReport.jsx';
@@ -37,6 +37,12 @@ export default function MasterRegisterPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [openShiftId, setOpenShiftId] = useState(null);
+  // Running cash pools (all-time + today) — independent of the selected month.
+  const [pos, setPos] = useState(null);
+  useEffect(() => {
+    if (!rid || gated) return;
+    fetchCashPosition(rid).then(setPos).catch(() => setPos(null));
+  }, [rid, gated]);
 
   const load = useCallback(() => {
     if (!rid || gated) return;
@@ -99,6 +105,14 @@ export default function MasterRegisterPage() {
 
       {error && <Alert variant="error">{error}</Alert>}
       {loading && <p className="py-8 text-center text-sm text-gray-400">Loading…</p>}
+
+      {pos && (
+        <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <StatCard label="Cash in hand" value={money(pos.cashInHand.total)} sub={`Today ${money(pos.cashInHand.today)}`} />
+          <StatCard label="Cash in bank" value={money(pos.cashInBank.total)} sub={`Today ${money(pos.cashInBank.today)}`} />
+          <StatCard label="Float (fixed)" value={money(pos.float)} sub={`In the till · held cash = float + hand`} />
+        </div>
+      )}
 
       {!loading && data && (
         <>
