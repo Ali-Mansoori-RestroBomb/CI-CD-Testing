@@ -258,6 +258,9 @@ const RestaurantSchema = new Schema(
       // using the register (shiftReports feature). Owner-toggleable.
       cashRegister: {
         remindersEnabled: { type: Boolean, default: true },
+        // Fixed change-money float kept in the till. Shown separately in the Cash-position
+        // panel; NOT part of either running pool total (cash-in-hand / cash-in-bank). Owner-set once.
+        fixedFloat: { type: Number, default: 0, min: 0 },
         // Which Quick-add buttons the drawer shows. pettyCash also hides the
         // in-modal petty toggle; salary adds a Salary / Wages shortcut.
         quickAdd: {
