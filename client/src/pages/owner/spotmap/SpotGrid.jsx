@@ -11,11 +11,8 @@
 //   - AC/Non-AC section dividers: only when BOTH groups are non-empty
 
 import { useRef, useEffect } from 'react';
-import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import { statusColor, elapsedLabel, isOverdue } from './useSpotMapData.js';
 import { PlusIcon } from './spotIcons.jsx';
-
-const KEY_STATUSES = ['free', 'preparing', 'ready', 'pending_bill'];
 
 function ParkedBadge({ count }) {
   if (!count) return null;
@@ -182,21 +179,8 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
 
   return (
     <div>
-      {/* Colour key — reserve right space in full-screen so the corner control bar doesn't overlap it */}
-      <div className={`flex gap-3 flex-wrap items-center bg-white border border-gray-200 rounded-lg px-3 py-2 mb-3 text-xs font-bold ${fullscreen ? 'mr-[132px]' : ''}`}>
-        <span className="text-gray-500">KEY:</span>
-        {KEY_STATUSES.map((s) => {
-          const c = statusColor(s);
-          return (
-            <span key={s} className="flex items-center gap-1">
-              <span className="w-3 h-3 rounded-sm" style={{ background: c.dot }} />
-              {c.label}
-            </span>
-          );
-        })}
-        {/* Lucky-bill cycle position — renders nothing when the feature is off */}
-        <LuckyBillCounter className="ml-auto" />
-      </div>
+      {/* Colour key + Lucky-bill counter moved up to the SpotMapPage filter-chip row
+          (the coloured chips now carry the legend) — no separate KEY strip here. */}
 
       {/* Spot tiles — E9: 3 cols on narrow, 4 on sm, 6 on md+ (ui-ux-pro-max §5)
           When both AC and Non-AC spots exist, split into labelled sections.

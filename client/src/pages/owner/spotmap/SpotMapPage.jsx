@@ -20,6 +20,7 @@ import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue, intakeChann
 import { useSocket } from '../../../hooks/useSocket.js';
 import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
+import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import OrderScreen from './OrderScreen.jsx';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
@@ -647,8 +648,10 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
         )}
         {!loading && (() => {
           const counts = spotCounts(tables); // counts read the FULL set so they don't change while filtering
+          // Status dot per chip — these ARE the colour legend now (the old KEY strip is gone).
+          const DOT = { free: '#22c55e', running: '#f59e0b', bill: '#6b7280' };
           return (
-            <div className="mb-3 flex gap-1.5 overflow-x-auto" role="tablist" aria-label="Filter spots">
+            <div className="mb-3 flex items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="Filter spots">
               {SPOT_FILTERS.map((f) => {
                 const active = spotFilter === f.key;
                 return (
@@ -658,14 +661,17 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setSpotFilter(f.key)}
-                    className={`min-h-[44px] shrink-0 rounded-lg px-3 text-sm font-bold transition-colors ${
+                    className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-bold transition-colors ${
                       active ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-300' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
+                    {DOT[f.key] && <span className="h-2.5 w-2.5 rounded-full" style={{ background: DOT[f.key] }} aria-hidden="true" />}
                     {f.label} <span className="tabular-nums opacity-70">{counts[f.key]}</span>
                   </button>
                 );
               })}
+              {/* Lucky-bill cycle position — moved up from the old KEY strip; renders nothing when off */}
+              <LuckyBillCounter className="ml-auto shrink-0" />
             </div>
           );
         })()}
