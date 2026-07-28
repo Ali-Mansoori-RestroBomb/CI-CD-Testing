@@ -14,6 +14,7 @@ import { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react
 import { useSearchParams } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
+import { useUiStore } from '../../../store/uiStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue, intakeChannel, SPOT_FILTERS, spotCounts, filterSpots } from './useSpotMapData.js';
 import { useSocket } from '../../../hooks/useSocket.js';
@@ -131,6 +132,13 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   // the bar never floats over a modal.
   const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen);
   useEffect(() => { onFlowChange?.(flowActive); }, [flowActive, onFlowChange]);
+  // A full-screen POS flow (OrderScreen/SettleSheet/running sheet) owns the bottom with
+  // its own cart/settle bar — hide the global mobile tab bar so the two don't overlap.
+  const setBottomNavHidden = useUiStore((s) => s.setBottomNavHidden);
+  useEffect(() => {
+    setBottomNavHidden(flowActive);
+    return () => setBottomNavHidden(false);
+  }, [flowActive, setBottomNavHidden]);
   const [resumedCart, setResumedCart] = useState(null); // cart to resume in OrderScreen
 
   // Highlight a spot from a notification deep-link (?highlight=<tableNumber>).
@@ -624,7 +632,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
         </div>
       )}
 
-      <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50 rounded-xl p-3">
+      <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50 rounded-xl p-3 pb-24 md:pb-3">
         {takeawayOrders.length > 0 && (
           <div className="mb-3">
             <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>

@@ -2,6 +2,7 @@ import { useState, useCallback, Suspense } from 'react';
 import BrandLogo from './BrandLogo.jsx';
 import { Outlet, useNavigate, NavLink } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
+import { useUiStore } from '../../store/uiStore.js';
 import OfflineBanner from '../owner/OfflineBanner.jsx';
 import Button from './Button.jsx';
 import MobileAppBar from '../mobile/MobileAppBar.jsx';
@@ -228,6 +229,7 @@ function IconExpandRight() {
 
 export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar, groupBar, bottomTabs = [], mobileActions = null }) {
   const logout = useAuthStore((s) => s.logout);
+  const bottomNavHidden = useUiStore((s) => s.bottomNavHidden);
   const navigate = useNavigate();
   const [moreOpen, setMoreOpen] = useState(false);
   const [openSections, setOpenSections] = useState(() => loadSectionState(sidebarGroups));
@@ -532,8 +534,9 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
           </Suspense>
         </div>
       </main>
-      {/* Fixed bottom tab bar (md:hidden) — renders nothing when bottomTabs is empty. */}
-      <MobileBottomNav tabs={bottomTabs} onMore={() => setMoreOpen(true)} />
+      {/* Fixed bottom tab bar (md:hidden) — renders nothing when bottomTabs is empty
+          or when a full-screen operating flow (Fast POS cart/settle) owns the bottom. */}
+      {!bottomNavHidden && <MobileBottomNav tabs={bottomTabs} onMore={() => setMoreOpen(true)} />}
       </div>
     </>
   );

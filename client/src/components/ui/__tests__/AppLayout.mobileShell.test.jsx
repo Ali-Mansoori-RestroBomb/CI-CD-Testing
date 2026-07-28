@@ -1,7 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import AppLayout from '../AppLayout.jsx';
+import { useUiStore } from '../../../store/uiStore.js';
+
+afterEach(() => useUiStore.setState({ bottomNavHidden: false }));
 
 const groups = [{ section: 'Live', links: [
   { to: '/dashboard', label: 'Dashboard' },
@@ -36,6 +39,11 @@ describe('AppLayout mobile shell', () => {
     renderLayout();
     // The old button had accessible name "Open menu"; it must be gone.
     expect(screen.queryByLabelText('Open menu')).not.toBeInTheDocument();
+  });
+  it('hides the bottom nav when a POS flow owns the bottom (bottomNavHidden)', () => {
+    useUiStore.setState({ bottomNavHidden: true });
+    renderLayout();
+    expect(screen.queryByRole('button', { name: /more/i })).not.toBeInTheDocument();
   });
   it('renders no bottom bar when bottomTabs is empty', () => {
     render(
