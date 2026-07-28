@@ -169,6 +169,30 @@ export default function OwnerLayout() {
 
   const role = user?.role || 'owner';
 
+  const sidebarGroups = buildSidebarGroups(restaurant, role);
+
+  // Navigation shortcuts (g + letter), per-user customizable. Decorate each nav link with the
+  // letter it "owns" (conflict-resolved) so the sidebar can show a hint, and drive the chords.
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shortcutsVer, setShortcutsVer] = useState(0);
+  const navRoutes = useMemo(() => sidebarGroups.flatMap((g) => g.links.map((l) => l.to)), [sidebarGroups]);
+  const routeToLetter = useMemo(() => {
+    const map = buildKeyMap(navRoutes, loadCustom(user?.id));
+    const inv = {};
+    for (const [letter, route] of Object.entries(map)) inv[route] = letter;
+    return inv;
+  }, [navRoutes, user?.id, shortcutsVer]);
+  const decoratedGroups = useMemo(
+    () => sidebarGroups.map((g) => ({ ...g, links: g.links.map((l) => ({ ...l, shortcut: routeToLetter[l.to] })) })),
+    [sidebarGroups, routeToLetter]
+  );
+  useGoToShortcuts({ routes: navRoutes, userId: user?.id, onHelp: () => setShortcutsOpen(true), enabled: !shortcutsOpen });
+
+  // Role-based landing redirects. IMPORTANT: these conditional `return`s MUST stay
+  // below EVERY hook above. The supervisor guard depends on `restaurant`, which loads
+  // async, so it is false on the first render (restaurant null) and true on the next
+  // (restaurant loaded). If any hook ran after these returns, that flip would change
+  // the hook count between renders and crash with React #300 ("rendered fewer hooks").
   if (role === 'kitchen' && location.pathname !== '/kitchen') {
     return <Navigate to="/kitchen" replace />;
   }
@@ -191,25 +215,6 @@ export default function OwnerLayout() {
       return <Navigate to={cafeOrQsr ? '/qsr-pos' : '/take-order'} replace />;
     }
   }
-
-  const sidebarGroups = buildSidebarGroups(restaurant, role);
-
-  // Navigation shortcuts (g + letter), per-user customizable. Decorate each nav link with the
-  // letter it "owns" (conflict-resolved) so the sidebar can show a hint, and drive the chords.
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [shortcutsVer, setShortcutsVer] = useState(0);
-  const navRoutes = useMemo(() => sidebarGroups.flatMap((g) => g.links.map((l) => l.to)), [sidebarGroups]);
-  const routeToLetter = useMemo(() => {
-    const map = buildKeyMap(navRoutes, loadCustom(user?.id));
-    const inv = {};
-    for (const [letter, route] of Object.entries(map)) inv[route] = letter;
-    return inv;
-  }, [navRoutes, user?.id, shortcutsVer]);
-  const decoratedGroups = useMemo(
-    () => sidebarGroups.map((g) => ({ ...g, links: g.links.map((l) => ({ ...l, shortcut: routeToLetter[l.to] })) })),
-    [sidebarGroups, routeToLetter]
-  );
-  useGoToShortcuts({ routes: navRoutes, userId: user?.id, onHelp: () => setShortcutsOpen(true), enabled: !shortcutsOpen });
 
   const planLabel = role === 'owner' && restaurant
     ? `${getSegmentPlanName(restaurant)}${restaurant.plan?.billingInterval === 'yearly' ? ' (yearly)' : ''}`
