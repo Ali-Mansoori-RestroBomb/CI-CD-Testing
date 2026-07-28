@@ -707,15 +707,19 @@ export default function SettleSheet({
       onClick={onClose}
     >
       <div
-        className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+        className="bg-white w-full sm:max-w-md rounded-t-2xl max-sm:rounded-t-[28px] sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col"
         style={{ maxHeight: '92dvh' }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settle-sheet-title"
       >
+        {/* Grab handle — mobile only */}
+        <div className="sm:hidden flex justify-center pt-2.5 pb-1">
+          <span className="h-1.5 w-10 rounded-full bg-gray-200" aria-hidden="true" />
+        </div>
         {/* ── Header ─────────────────────────────────────────────────── */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+        <div className="flex items-center justify-between px-4 py-3 max-sm:pt-1 border-b border-gray-100">
           <div>
             <div id="settle-sheet-title" className="text-base font-black text-gray-900">
               Settle — Spot {table.tableNumber}
@@ -1255,7 +1259,7 @@ export default function SettleSheet({
                   onClick={() => setPayMode(m)}
                   aria-label={METHOD_LABELS[m] || m}
                   aria-pressed={payMode === m}
-                  className={`flex-1 rounded-xl py-2 text-sm font-black transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60
+                  className={`flex-1 rounded-xl max-sm:rounded-2xl py-2 max-sm:py-3 text-sm font-black transition-all border max-sm:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60
                     ${payMode === m
                       ? 'border-blue-600 bg-blue-50 text-blue-700'
                       : 'border-gray-200 bg-white text-gray-900 hover:bg-gray-50'
@@ -1337,13 +1341,13 @@ export default function SettleSheet({
         </div>{/* end scrollable body */}
 
         {/* ── Sticky footer: print (no payment) · Settle + Settle & print · Settle & e-bill ── */}
-        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white flex flex-col gap-2">
+        <div className="px-4 pt-2 pb-4 max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-gray-100 bg-white flex flex-col gap-2">
           {/* Print the bill without collecting payment — for delivery/takeaway handoff. */}
           <button
             onClick={handlePrintBill}
             disabled={printing || !canSettle}
             aria-label="Print bill without settling"
-            className="w-full flex items-center justify-center gap-2 bg-white border border-gray-300 text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-2.5 text-sm font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+            className="w-full flex items-center justify-center gap-2 bg-white border border-gray-300 text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl max-sm:rounded-2xl py-2.5 text-sm font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
             style={{ minHeight: 44 }}
           >
             <PrintIcon className="w-4 h-4" />
@@ -1354,7 +1358,7 @@ export default function SettleSheet({
               onClick={() => handleSettle(false)}
               disabled={settling || !canSettle}
               aria-label="Settle without printing"
-              className="flex-1 flex items-center justify-center bg-white border border-gray-300 text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3.5 text-base font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+              className="flex-1 flex items-center justify-center bg-white border border-gray-300 text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl max-sm:rounded-2xl py-3.5 text-base font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
               style={{ minHeight: 52 }}
             >
               {settling ? 'Settling…' : 'Settle'}
@@ -1363,7 +1367,7 @@ export default function SettleSheet({
               onClick={() => handleSettle(true)}
               disabled={settling || !canSettle}
               aria-label={primaryLabel}
-              className="flex-[1.6] flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
+              className="flex-[1.6] flex items-center justify-center gap-2 bg-green-600 max-sm:bg-gradient-to-b max-sm:from-green-600 max-sm:to-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl max-sm:rounded-2xl py-3.5 text-base font-black transition-colors hover:bg-green-700 max-sm:shadow-[0_10px_24px_-10px_rgba(22,163,74,0.6)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
               style={{ minHeight: 52 }}
             >
               <PrintIcon className="w-5 h-5" />
@@ -1375,7 +1379,7 @@ export default function SettleSheet({
               onClick={() => handleSettle(false, true)}
               disabled={settling || !canSettle}
               aria-label="Settle and send e-bill on WhatsApp"
-              className="w-full flex items-center justify-center gap-2 bg-white border border-emerald-600 text-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3 text-base font-bold transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+              className="w-full flex items-center justify-center gap-2 bg-white border border-emerald-600 text-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl max-sm:rounded-2xl py-3 text-base font-bold transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
               style={{ minHeight: 48 }}
             >
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className="w-5 h-5" aria-hidden="true">
