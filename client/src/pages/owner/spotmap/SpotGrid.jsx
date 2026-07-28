@@ -102,15 +102,19 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
           />
           <div className="mt-0.5 text-[22px] font-extrabold leading-none tracking-tight tabular-nums text-gray-900">{t.tableNumber}</div>
           <div className="mt-1.5 text-[9px] font-extrabold uppercase tracking-wider" style={{ color: color.text }}>{color.label}</div>
-          {occupied && t.runningTotal != null && (
-            <div className="mt-0.5 text-[12px] font-extrabold tabular-nums tracking-tight text-gray-900">&#8377;{Math.round(Number(t.runningTotal) || 0)}</div>
+          {occupied && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {t.runningTotal != null && (
+                <span className="text-[12px] font-extrabold tabular-nums tracking-tight text-gray-900">&#8377;{Math.round(Number(t.runningTotal) || 0)}</span>
+              )}
+              {startedAt && (
+                <span className={`rounded-md px-1.5 py-0.5 text-[8px] font-bold leading-none ${overdue ? 'bg-red-600 text-white shadow-[0_3px_8px_-3px_rgba(220,38,38,0.6)]' : 'bg-gray-100 text-gray-500'}`}>
+                  {elapsedLabel(startedAt, now)}
+                </span>
+              )}
+            </div>
           )}
         </button>
-        {occupied && startedAt && (
-          <span className={`pointer-events-none absolute bottom-2 right-2 z-10 rounded-md px-1.5 py-0.5 text-[8px] font-bold leading-none ${overdue ? 'bg-red-600 text-white shadow-[0_3px_8px_-3px_rgba(220,38,38,0.6)]' : 'bg-gray-100 text-gray-500'}`}>
-            {elapsedLabel(startedAt, now)}
-          </span>
-        )}
         {!occupied && editMode && onDeleteSpot && (
           <button
             onClick={(e) => { e.stopPropagation(); onDeleteSpot(t); }}
