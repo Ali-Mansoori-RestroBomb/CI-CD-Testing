@@ -21,6 +21,15 @@ const PackagingRuleSchema = new Schema(
     },
     // order_type → 'dine_in'|'delivery'|'counter'; dish → menuItemId; bill → null
     match: { type: String, default: null },
+    // Optional extra conditions for scope:'dish'. When set, the dish rule only
+    // applies to order lines of the matching variant (variantKey) and/or to
+    // orders of the matching orderType. null = no condition (back-compat).
+    variantMatch: { type: String, default: null },
+    orderTypeMatch: {
+      type: String,
+      enum: ['dine_in', 'delivery', 'counter', null],
+      default: null,
+    },
     items: {
       type: [PackagingItemSchema],
       validate: {

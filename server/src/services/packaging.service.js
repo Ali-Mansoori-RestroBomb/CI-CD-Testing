@@ -45,14 +45,19 @@ function computeDeltas(rules, order) {
         }
       }
     } else if (rule.scope === 'dish') {
+      // Optional order-type condition: when set, skip the whole rule unless the
+      // order matches (e.g. waffle plate ONLY for dine_in).
+      if (rule.orderTypeMatch && order.orderType !== rule.orderTypeMatch) continue;
       // Apply for EACH matching order line, scaled by line quantity
       for (const line of order.items) {
-        if (String(line.menuItemId) === rule.match) {
-          const lineQty = line.quantity || 1;
-          for (const item of rule.items) {
-            const id = String(item.ingredientId);
-            deltas.set(id, (deltas.get(id) || 0) + item.quantity * lineQty);
-          }
+        if (String(line.menuItemId) !== rule.match) continue;
+        // Optional variant condition: when set, only lines of that variant count
+        // (e.g. Small bowl-cake → small bowl, Medium → medium bowl).
+        if (rule.variantMatch && line.variantKey !== rule.variantMatch) continue;
+        const lineQty = line.quantity || 1;
+        for (const item of rule.items) {
+          const id = String(item.ingredientId);
+          deltas.set(id, (deltas.get(id) || 0) + item.quantity * lineQty);
         }
       }
     }
