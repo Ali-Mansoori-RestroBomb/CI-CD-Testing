@@ -1355,12 +1355,14 @@ export default function OrderScreen({
                       </span>
                     )}
 
-                    {/* Qty badge OR veg dot — top-right */}
-                    {qty > 0 ? (
+                    {/* Top-right: qty badge for PICKER items (their qty is edited via the
+                        picker, not inline); veg dot when nothing is in the cart yet. Plain
+                        items with qty>0 get the inline − n + stepper in the Info block below. */}
+                    {qty > 0 && needsPicker(m) ? (
                       <span className="absolute top-1.5 right-1.5 z-10 bg-blue-600 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 flex items-center justify-center px-1">
                         {qty}
                       </span>
-                    ) : m.isVeg ? (
+                    ) : qty === 0 && m.isVeg ? (
                       <span
                         className="absolute top-2 right-2 z-10 w-3 h-3 rounded-full border-2 border-white"
                         style={{ backgroundColor: '#22c55e' }}
@@ -1423,6 +1425,37 @@ export default function OrderScreen({
                           <span className="font-black tabular-nums text-slate-800">{rupee(base)}</span>
                         )}
                       </div>
+                      {/* Inline − n + stepper for plain items already in the cart. Controls are
+                          role="button" spans (NOT <button>, which can't nest in the card button)
+                          and stopPropagation so the card's tap-to-add never double-fires. */}
+                      {qty > 0 && !needsPicker(m) && (
+                        <span
+                          className="mt-1.5 inline-flex items-center overflow-hidden rounded-lg border-2 border-blue-600"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`Remove one ${m.name}`}
+                            onClick={(e) => { e.stopPropagation(); dec(m._id); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); dec(m._id); } }}
+                            className="flex h-8 w-8 select-none items-center justify-center text-lg font-black text-blue-600"
+                          >
+                            −
+                          </span>
+                          <span className="w-6 select-none text-center text-sm font-black tabular-nums text-slate-900">{qty}</span>
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`Add one ${m.name}`}
+                            onClick={(e) => { e.stopPropagation(); add(m); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); add(m); } }}
+                            className="flex h-8 w-8 select-none items-center justify-center bg-blue-600 text-lg font-black text-white"
+                          >
+                            +
+                          </span>
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
