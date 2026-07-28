@@ -81,6 +81,35 @@ export function statusColor(status) {
   return COLORS[status] || COLORS.free;
 }
 
+const RUNNING_STATUSES = ['received', 'preparing', 'ready'];
+const isFreeSpot = (t) => !t.status || t.status === 'free';
+
+/** Spot-grid filter definitions. Order drives the chip row. */
+export const SPOT_FILTERS = [
+  { key: 'all',     label: 'All',     match: () => true },
+  { key: 'free',    label: 'Free',    match: isFreeSpot },
+  { key: 'running', label: 'Running', match: (t) => RUNNING_STATUSES.includes(t.status) },
+  { key: 'bill',    label: 'Bill',    match: (t) => t.status === 'pending_bill' },
+];
+
+/** Tally spots into { all, free, running, bill }. Null-safe. */
+export function spotCounts(tables) {
+  const out = { all: 0, free: 0, running: 0, bill: 0 };
+  for (const t of tables || []) {
+    out.all++;
+    if (isFreeSpot(t)) out.free++;
+    else if (RUNNING_STATUSES.includes(t.status)) out.running++;
+    else if (t.status === 'pending_bill') out.bill++;
+  }
+  return out;
+}
+
+/** Filter tables by a SPOT_FILTERS key (unknown key → all). */
+export function filterSpots(tables, key) {
+  const f = SPOT_FILTERS.find((x) => x.key === key) || SPOT_FILTERS[0];
+  return (tables || []).filter(f.match);
+}
+
 /**
  * Channel badge for a counter-tray tile. Counter orders all persist as
  * orderType:'counter' but arrive via different surfaces (`Order.intake`):
