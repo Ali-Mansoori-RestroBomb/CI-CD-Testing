@@ -139,6 +139,50 @@ export function buildSidebarGroups(restaurant, role) {
   }).filter(Boolean);
 }
 
+/**
+ * Per-role mobile bottom-tab ordering. Each entry is a route, or an array of
+ * fallback candidates (first one PRESENT in the gated sidebar wins — used for the
+ * segment-dependent "Fast POS" tab: /qsr-pos on cafe, else /take-order).
+ * Routes are resolved against buildSidebarGroups() output, so plan/role/segment
+ * gating and segment labels are inherited — this list only decides ORDER, never
+ * visibility. Roles absent here (kitchen, captain) get no bottom bar by design.
+ * (Cashier has no /orders access — it is deliberately not listed.)
+ */
+const MOBILE_PRIMARY = {
+  owner:      ['/dashboard', '/orders', ['/qsr-pos', '/take-order'], '/cash-register'],
+  manager:    ['/dashboard', '/orders', ['/qsr-pos', '/take-order'], '/cash-register'],
+  supervisor: [['/qsr-pos', '/take-order'], '/orders', '/kitchen', '/table-map'],
+  cashier:    ['/table-map', '/tables', '/cash-register', '/expenses'],
+  accountant: ['/reports', '/expenses'],
+};
+
+/** Short labels for tabs whose sidebar label is too long for a bottom-bar cell. */
+const MOBILE_TAB_LABEL = {
+  '/dashboard': 'Home',
+  '/cash-register': 'Cash',
+  '/expenses': 'Expenses',
+};
+
+/**
+ * Resolve up to 4 role-primary bottom-tab destinations from the gated sidebar.
+ * Returns [] for kitchen/captain/unknown roles (no bottom bar). Consumed by AppLayout.
+ */
+export function buildBottomTabs(restaurant, role) {
+  const primary = MOBILE_PRIMARY[role];
+  if (!primary) return [];
+  const groups = buildSidebarGroups(restaurant, role);
+  const byRoute = new Map();
+  for (const g of groups) for (const l of g.links) byRoute.set(l.to, l);
+  const tabs = [];
+  for (const entry of primary) {
+    const candidates = Array.isArray(entry) ? entry : [entry];
+    const found = candidates.map((r) => byRoute.get(r)).find(Boolean);
+    if (found) tabs.push({ to: found.to, label: MOBILE_TAB_LABEL[found.to] || found.label });
+    if (tabs.length === 4) break;
+  }
+  return tabs;
+}
+
 export default function OwnerLayout() {
   useWakeLock(); // keep the screen awake across the whole dashboard
   const location = useLocation();
