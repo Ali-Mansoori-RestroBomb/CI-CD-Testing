@@ -4,6 +4,9 @@ import { Outlet, useNavigate, NavLink } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import OfflineBanner from '../owner/OfflineBanner.jsx';
 import Button from './Button.jsx';
+import MobileAppBar from '../mobile/MobileAppBar.jsx';
+import MobileBottomNav from '../mobile/MobileBottomNav.jsx';
+import MoreSheet from '../mobile/MoreSheet.jsx';
 import {
   IconDashboard,
   IconOrders,
@@ -223,10 +226,10 @@ function IconExpandRight() {
   );
 }
 
-export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar, groupBar }) {
+export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar, groupBar, bottomTabs = [], mobileActions = null }) {
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [openSections, setOpenSections] = useState(() => loadSectionState(sidebarGroups));
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => loadCollapseState());
 
@@ -257,7 +260,7 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
     navigate(isSuperadmin ? '/superadmin/login' : '/login', { replace: true });
   };
 
-  const onClose = () => setSidebarOpen(false);
+  const onClose = () => setMoreOpen(false);
 
   /**
    * Desktop sidebar chrome:
@@ -503,44 +506,25 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
         {desktopSidebarContent}
       </aside>
 
-      {/* Mobile overlay */}
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 md:hidden"
-          onClick={() => setSidebarOpen(false)}
-          aria-hidden
-        />
-      )}
-
-      {/* Mobile drawer — always full width, never collapses */}
-      <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 flex-col border-r border-gray-200 bg-white shadow-dropdown transition-transform duration-200 md:hidden ${
-          sidebarOpen ? 'flex' : 'hidden -translate-x-full'
-        }`}
-      >
+      {/* Mobile navigation now lives in the bottom bar + this "More" sheet
+          (reusing the same grouped nav content). */}
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)}>
         {mobileSidebarContent}
-      </aside>
+      </MoreSheet>
 
       {/* Main content */}
       <main className={`flex-1 overflow-auto transition-[padding] duration-200 ease-in-out motion-reduce:transition-none ${sidebarCollapsed ? 'md:pl-16' : 'md:pl-64'}`}>
+        {/* Mobile top app bar (md:hidden) — brand + page title + actions. Replaces the
+            old in-content "Menu" button; navigation is the bottom bar + More sheet. */}
+        <MobileAppBar brandName={brandName} sidebarGroups={sidebarGroups} actions={mobileActions} />
         {/* Group "acting as branch" bar — sits inside the offset main so it never slides under the sidebar */}
         {groupBar}
         {/* Top bar (Ask bar) — sticky inside the offset main so it never slides under the sidebar */}
         {topBar}
         {/* Urgent notification strip — rendered above page content */}
         {ticker}
-        <div className="p-6 md:p-8">
-          <button
-            type="button"
-            onClick={() => setSidebarOpen(true)}
-            className="mb-4 flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-card md:hidden"
-            aria-label="Open menu"
-          >
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-            </svg>
-            Menu
-          </button>
+        {/* px-4 mobile gutter; pb-24 clears the fixed bottom bar; desktop keeps p-8. */}
+        <div className="px-4 py-4 pb-24 md:p-8 md:pb-8">
           {/* Content-area Suspense: lazy page chunks load here so the sidebar + header
               stay mounted (no full-shell blank / "reload" on tab clicks). */}
           <Suspense fallback={<div className="flex items-center justify-center py-20"><div className="h-8 w-8 animate-spin rounded-full border-b-2 border-orange-500" /></div>}>
@@ -548,6 +532,8 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
           </Suspense>
         </div>
       </main>
+      {/* Fixed bottom tab bar (md:hidden) — renders nothing when bottomTabs is empty. */}
+      <MobileBottomNav tabs={bottomTabs} onMore={() => setMoreOpen(true)} />
       </div>
     </>
   );

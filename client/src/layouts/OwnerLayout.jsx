@@ -214,6 +214,7 @@ export default function OwnerLayout() {
   const role = user?.role || 'owner';
 
   const sidebarGroups = buildSidebarGroups(restaurant, role);
+  const bottomTabs = buildBottomTabs(restaurant, role);
 
   // Navigation shortcuts (g + letter), per-user customizable. Decorate each nav link with the
   // letter it "owns" (conflict-resolved) so the sidebar can show a hint, and drive the chords.
@@ -291,6 +292,26 @@ export default function OwnerLayout() {
     />
   ) : null;
 
+  // Mobile top-app-bar actions: an Ask entry (when the Ask bar is available) + the bell.
+  // The desktop AskSpotlight is hidden on mobile (see topBar below); this button replaces it.
+  const mobileActions = (
+    <>
+      {askBarShown && (
+        <button
+          type="button"
+          onClick={() => setAskOpen(true)}
+          aria-label="Ask your restaurant"
+          className="flex h-11 w-11 items-center justify-center rounded-lg text-gray-600 hover:bg-gray-100"
+        >
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M21 12a9 9 0 11-3.5-7.1L21 3v9z" />
+          </svg>
+        </button>
+      )}
+      {bellEl}
+    </>
+  );
+
   return (
     <ProtectedOwner>
       <BillRequestAlert
@@ -335,13 +356,15 @@ export default function OwnerLayout() {
           />
           <AppLayout
             sidebarGroups={decoratedGroups}
+            bottomTabs={bottomTabs}
+            mobileActions={mobileActions}
             brandName={brandName}
             userEmail={userEmail}
             planLabel={planLabel}
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
             headerRight={askBarShown ? null : bellEl}
             groupBar={<GroupBanner />}
-            topBar={askBarShown ? <AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /> : null}
+            topBar={askBarShown ? <div className="hidden md:block"><AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /></div> : null}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
                 <NotificationTicker
