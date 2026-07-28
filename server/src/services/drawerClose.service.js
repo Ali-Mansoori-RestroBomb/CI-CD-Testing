@@ -77,6 +77,9 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
       $match: {
         restaurantId: new mongoose.Types.ObjectId(String(restaurantId)),
         paymentMode: 'cash',
+        // Reserve-paid cash expenses came from the accumulated reserve, not today's till —
+        // exclude them so the drawer still tallies. ($ne keeps 'drawer' + legacy/missing.)
+        cashSource: { $ne: 'reserve' },
         'approval.status': 'approved',
         'voided.isVoided': { $ne: true },
         occurredAt: { $gte: shiftStart, $lte: shiftEnd },

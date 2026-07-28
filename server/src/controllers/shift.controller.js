@@ -261,7 +261,7 @@ export async function getCurrentShift(req, res, next) {
       Expense.find({
         restaurantId: rid, 'approval.status': 'approved',
         'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
-      }).select('type amount paymentMode paidTo category subCategory poId occurredAt notes inventoryItems')
+      }).select('type amount paymentMode cashSource paidTo category subCategory poId occurredAt notes inventoryItems')
         .populate('category', 'name').lean(),
       TableSession.find({
         restaurantId: rid, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
@@ -318,7 +318,9 @@ export async function getCurrentShift(req, res, next) {
       const amt = e.amount || 0;
       const isCash = e.paymentMode === 'cash';
       if (isCash) {
-        if (e.type === 'expense') expenseTotal += amt;
+        // Reserve-paid expenses came from the accumulated reserve, not today's till — they
+        // don't reduce the drawer's expected cash (but still appear in the feed below).
+        if (e.type === 'expense') { if (e.cashSource !== 'reserve') expenseTotal += amt; }
         else if (e.type === 'withdrawal') withdrawalTotal += amt;
         else if (e.type === 'deposit') depositTotal += amt;
       } else if (e.paymentMode !== 'credit') {
@@ -468,7 +470,7 @@ export async function getDailyReport(req, res, next) {
     const expDocs = await Expense.find({
       restaurantId: rid, 'approval.status': 'approved',
       'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
-    }).select('type amount paymentMode paidTo subCategory notes category inventoryItems poId').populate('category', 'name').lean();
+    }).select('type amount paymentMode cashSource paidTo subCategory notes category inventoryItems poId').populate('category', 'name').lean();
 
     const groups = {}; // categoryName -> items[]
     const personalUse = [];
@@ -485,7 +487,10 @@ export async function getDailyReport(req, res, next) {
         personalTotal += amt; if (isCash) cashPersonalTotal += amt; else if (isDigital) digitalPersonalTotal += amt; continue;
       }
       if (e.type === 'deposit') { depositTotal += amt; if (isCash) cashDepositTotal += amt; continue; }
-      expenseTotal += amt; if (isCash) cashExpenseTotal += amt; else if (isDigital) digitalExpenseTotal += amt;
+      expenseTotal += amt;
+      // Reserve-paid cash expenses stay in the display total/groups but skip the drawer accumulator.
+      if (isCash) { if (e.cashSource !== 'reserve') cashExpenseTotal += amt; }
+      else if (isDigital) digitalExpenseTotal += amt;
       const cat = e.category?.name || 'Other';
       const item = Array.isArray(e.inventoryItems) && e.inventoryItems[0] ? e.inventoryItems[0] : null;
       (groups[cat] = groups[cat] || []).push({
