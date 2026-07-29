@@ -1041,7 +1041,7 @@ export async function markBillDone(req, res, next) {
       if (newCount > 0 && newCount % everyN === 0) {
         luckyBillHit = true;
         sessionDoc.manualDiscount = {
-          name: 'Lucky bill — FREE',
+          name: '90th Customer — FREE',
           discountType: 'percentage',
           value: 100,
           reason: 'other',                 // enum-safe; label lives in name/reasonNote
@@ -1274,7 +1274,7 @@ export async function markBillDone(req, res, next) {
     // invoice number), thermal print and WhatsApp e-bill are best-effort — the block was
     // already guarded ("nothing here can break the HTTP response"); deferring it keeps that
     // posture and stops a slow print/PDF from blocking the settle response.
-    res.json({ success: true, session: sessionDoc, grandTotal, luckyBill: luckyBillHit, message: luckyBillHit ? 'Lucky bill — this one is FREE!' : 'Bill marked paid; table is free.' });
+    res.json({ success: true, session: sessionDoc, grandTotal, luckyBill: luckyBillHit, message: luckyBillHit ? '90th Customer — this one is FREE!' : 'Bill marked paid; table is free.' });
 
     const wantPrint = req.body?.print !== false; // "Settle" sends print:false; "Settle & print" omits it
     const wantEbill = !!(req.body?.sendEbill && restaurantRow?.settings?.whatsapp?.ebillEnabled && sessionDoc.customerPhone);

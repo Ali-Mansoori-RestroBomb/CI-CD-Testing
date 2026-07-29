@@ -23,6 +23,7 @@ import {
   sendEscPosToLan,
   queuePrintJob,
 } from '../services/printer.service.js';
+import { TENDER_METHODS } from '../utils/paymentTender.js';
 import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
 import { resolveIntake } from '../utils/intake.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
@@ -1906,7 +1907,7 @@ function buildCafeMakeNext(orders) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus, discounted } =
+    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus, paymentMethod, discounted } =
       req.query;
     /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
     const scope = scopeFromQuery || orderType;
@@ -1938,6 +1939,20 @@ export async function listOrders(req, res, next) {
     }
     if (paymentStatus === 'unpaid') filter['payment.status'] = { $ne: 'paid' };
     else if (paymentStatus === 'paid') filter['payment.status'] = 'paid';
+    // How the bill was paid. Mirrors the tender rules every money report uses
+    // (utils/paymentTender.js): legacy `manual` counts as cash, and a split-tender bill
+    // is matched on its split rows — its top-level paymentMethod collapses to 'manual',
+    // so matching that alone would file a upi+card split under Cash.
+    if (paymentMethod && TENDER_METHODS.includes(paymentMethod)) {
+      const methods = paymentMethod === 'cash' ? ['cash', 'manual'] : [paymentMethod];
+      filter.$and = (filter.$and || []).concat([{
+        $or: [
+          // 2+ split rows ⇒ a real split; match if any leg used this method.
+          { 'payment.split.1': { $exists: true }, 'payment.split': { $elemMatch: { method: { $in: methods }, amount: { $gt: 0 } } } },
+          { 'payment.split.1': { $exists: false }, paymentMethod: { $in: methods } },
+        ],
+      }]);
+    }
     // Only bills that carried a discount / free-bill give-away.
     if (discounted === 'true') filter.discountAmount = { $gt: 0 };
     // Bogus/internal punches are a separate section: shown only under the Internal tab, kept out

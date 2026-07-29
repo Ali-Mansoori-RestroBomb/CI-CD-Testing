@@ -2,7 +2,15 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      interactive-widget=resizes-content: the on-screen keyboard shrinks the LAYOUT
+      viewport, not just the visual one. Without it Android Chrome keeps the layout
+      viewport at full height, so the POS (h-100dvh column + fixed bottom cart bar)
+      renders partly under the keyboard — the customer name/phone row is hidden and
+      the cart bar is unreachable. `dvh` alone cannot fix this: under the default
+      resizes-visual the dynamic viewport does not change either.
+    -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#ea580c" />
     <!-- Manifest link is injected by vite-plugin-pwa (points to /manifest.webmanifest). -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />

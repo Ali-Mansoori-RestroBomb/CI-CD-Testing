@@ -49,5 +49,42 @@ describe('buildGiveawayBreakdown', () => {
     assert.deepEqual(out.byDish, []);
     assert.deepEqual(out.byStaff, []);
     assert.deepEqual(out.byReason, []);
+    assert.deepEqual(out.lines, []);
+  });
+
+  // `lines` is the merged ledger: one entry per give-away ticket, carrying its own dish rows —
+  // the single table that replaces the three by-dish/by-staff/by-reason breakdowns.
+  it('returns one line per give-away ticket with its dishes, staff and reason', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const staffA = new mongoose.Types.ObjectId();
+    await Order.create({ restaurantId: rid, orderNumber: 'I1', orderType: 'counter', total: 0, status: 'served', createdAt: at(10), internal: { isInternal: true, reason: 'staff_meal', staffId: staffA, staffName: 'Anita Patel', costValue: 40, menuValue: 379 }, items: [{ name: 'Pasta in Pink Sauce', quantity: 1, price: 279 }, { name: 'Omelette', quantity: 1, price: 100 }] });
+    await Order.create({ restaurantId: rid, orderNumber: 'I2', orderType: 'counter', total: 0, status: 'served', createdAt: at(11), internal: { isInternal: true, reason: 'complimentary', costValue: 10, menuValue: 280 }, items: [{ name: 'Cappuccino', quantity: 1, price: 180 }, { name: 'Omelette', quantity: 1, price: 100 }] });
+    // excluded exactly as the aggregates exclude them
+    await Order.create({ restaurantId: rid, orderNumber: 'I3', orderType: 'counter', total: 0, status: 'cancelled', createdAt: at(11), internal: { isInternal: true, reason: 'staff_meal', staffId: staffA, staffName: 'Anita Patel', costValue: 99, menuValue: 99 }, items: [{ name: 'Samosa', quantity: 1, price: 99 }] });
+    await Order.create({ restaurantId: rid, orderNumber: 'S1', orderType: 'counter', total: 200, status: 'served', createdAt: at(11), items: [{ name: 'Samosa', quantity: 1, price: 200 }] });
+    await Order.create({ restaurantId: rid, orderNumber: 'I4', orderType: 'counter', total: 0, status: 'served', createdAt: at(25), internal: { isInternal: true, reason: 'owner', costValue: 5, menuValue: 5 }, items: [{ name: 'Samosa', quantity: 1, price: 5 }] });
+
+    const out = await buildGiveawayBreakdown(rid, at(9), at(13));
+    assert.equal(out.lines.length, 2);
+
+    // sorted by menu value desc
+    const [first, second] = out.lines;
+    assert.equal(first.staffName, 'Anita Patel');
+    assert.equal(first.reason, 'staff_meal');
+    assert.equal(first.menu, 379);
+    assert.equal(first.cost, 40);
+    assert.deepEqual(first.at, at(10));
+    assert.deepEqual(first.items, [
+      { name: 'Pasta in Pink Sauce', qty: 1, menu: 279 },
+      { name: 'Omelette', qty: 1, menu: 100 },
+    ]);
+
+    // no staff recorded on the punch → 'Unknown', matching the byStaff fallback
+    assert.equal(second.staffName, 'Unknown');
+    assert.equal(second.reason, 'complimentary');
+    assert.equal(second.menu, 280);
+
+    // ticket menu values reconcile with the overall total
+    assert.equal(out.lines.reduce((s, l) => s + l.menu, 0), out.total.menu);
   });
 });

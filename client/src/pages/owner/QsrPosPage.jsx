@@ -507,7 +507,9 @@ export default function QsrPosPage() {
   );
 
   return (
-    <div className="flex h-screen flex-col bg-gray-50">
+    // h-[100dvh], not h-screen: with the keyboard open the dynamic viewport is the
+    // visible area, so the column and its fixed bottom cart bar stay above the keyboard.
+    <div className="flex h-[100dvh] flex-col bg-gray-50">
       <div className="shrink-0 border-b bg-white px-3 py-2 sm:px-4 sm:py-3">
         <div className="flex gap-2">
           <button

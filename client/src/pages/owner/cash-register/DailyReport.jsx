@@ -1,6 +1,13 @@
 import { useState, useEffect } from 'react';
 import Button from '../../../components/ui/Button.jsx';
 import { getDailyReport } from '../../../api/cashRegister.js';
+import { shareDailyReportPdf } from './dailyReportPdf.js';
+
+const WhatsappIcon = ({ className }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.46 1.32 4.96L2 22l5.25-1.38a9.9 9.9 0 0 0 4.79 1.22h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2Zm0 18.15h-.01a8.2 8.2 0 0 1-4.19-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.18 8.18 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24 2.2 0 4.27.86 5.83 2.42a8.19 8.19 0 0 1 2.41 5.83c0 4.54-3.7 8.23-8.24 8.23Zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.16.24-.64.8-.79.97-.14.16-.29.18-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.24-1.47-1.38-1.72-.15-.25-.02-.38.11-.5.11-.11.25-.29.37-.43.12-.15.16-.25.25-.41.08-.17.04-.31-.02-.43-.06-.12-.56-1.34-.76-1.84-.2-.48-.4-.42-.56-.43h-.48c-.16 0-.43.06-.65.31-.22.25-.85.84-.85 2.04s.87 2.37 1 2.53c.12.16 1.72 2.62 4.16 3.68.58.25 1.03.4 1.39.51.58.19 1.11.16 1.53.1.47-.07 1.47-.6 1.67-1.18.21-.58.21-1.07.15-1.18-.06-.1-.22-.16-.47-.28Z" />
+  </svg>
+);
 
 const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
 const dateStr = (d) => { try { return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); } catch { return ''; } };
@@ -24,25 +31,20 @@ function reportHtml(r) {
   const puRows = (r.personalUse?.items || []).map((i) => row(`${esc(i.name)}${modeTag(i.mode)}`, money(i.amount))).join('');
   const c = r.cash || {};
   const d = r.digital || {};
-  const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [], byDish: [] };
+  const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [], byDish: [], lines: [] };
+  // One ledger grouped by give-away ticket: the header row says WHO gave it away and WHY, the
+  // rows beneath say WHAT. The old by-dish / by-staff / by-reason tables each answered one axis
+  // and none of them tied a dish to the person who gave it.
+  const giveawayLines = (inc.lines || []).map((l) => (
+    `<tr class="grp"><td>${esc(l.staffName || 'Unknown')} · ${esc(REASON_LABELS[l.reason] || l.reason)}${l.cost ? ` <span class="q">(cost ${money(l.cost)})</span>` : ''}</td><td class="amt">${money(l.menu)}</td></tr>` +
+    (l.items || []).map((it) => `<tr><td class="sub">${esc(it.name)} <span class="q">×${it.qty}</span></td><td class="amt">${money(it.menu)}</td></tr>`).join('')
+  )).join('');
   const internalBlock = (inc.total?.count || 0) === 0 ? '' : `
         <table>
           <thead><tr><th colspan="2">Internal / given away (not sales)</th></tr></thead>
           <tbody>
-            ${inc.byReason.map((x) => row(`${esc(REASON_LABELS[x.reason] || x.reason)} <span class="q">×${x.count}</span>`, `${money(x.menu)} <span class="q">(cost ${money(x.cost)})</span>`)).join('')}
+            ${giveawayLines || '<tr><td colspan="2" class="empty">None</td></tr>'}
             ${row('<b>Total given away</b>', `<b>${money(inc.total.menu)}</b> <span class="q">(cost ${money(inc.total.cost)})</span>`, 'tot')}
-          </tbody>
-        </table>
-        <table>
-          <thead><tr><th colspan="2">Given away — by dish</th></tr></thead>
-          <tbody>
-            ${(inc.byDish || []).map((d) => row(`${esc(d.name)} <span class="q">×${d.qty}</span>`, money(d.menu))).join('') || '<tr><td colspan="2" class="empty">None</td></tr>'}
-          </tbody>
-        </table>
-        <table>
-          <thead><tr><th colspan="2">By staff</th></tr></thead>
-          <tbody>
-            ${inc.byStaff.map((s) => row(`${esc(s.staffName)} <span class="q">×${s.count}</span>`, `${money(s.menu)} <span class="q">(cost ${money(s.cost)})</span>`)).join('') || '<tr><td colspan="2" class="empty">None</td></tr>'}
           </tbody>
         </table>`;
   return `
@@ -97,8 +99,8 @@ function reportHtml(r) {
             ${row('− Expenses', money(c.expenses))}
             ${row('− Personal use', money(c.personalUse))}
             ${c.discounts ? row('<span class="q">Discounts given (in sales, not deducted)</span>', `<span class="q">${money(c.discounts)}</span>`) : ''}
-            ${row('<b>Total cash in hand</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
-            ${row('Cash in drawer (counted)', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
+            ${row('<b>Total</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
+            ${row('Cash in hand', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
             ${row('Short cash', c.variance != null ? money(c.variance < 0 ? -c.variance : 0) : '—')}
             ${row('Excess cash', c.variance != null ? money(c.variance > 0 ? c.variance : 0) : '—')}
             ${r.extendedReport ? (
@@ -136,6 +138,7 @@ const REPORT_CSS = `
   .rpt td { padding: 4px 8px; border: 1px solid #e5e7eb; }
   .rpt td.amt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rpt tr.grp td { background: #fafafa; font-weight: 700; }
+  .rpt td.sub { padding-left: 20px; }
   .rpt tr.tot td { border-top: 2px solid #111; }
   .rpt .q { color: #6b7280; font-size: 11px; }
   .rpt .empty { color: #9ca3af; text-align: center; }
@@ -152,6 +155,22 @@ export default function DailyReport({ rid, shiftId, onClose }) {
       .then(({ data }) => setReport(data?.hasData ? data : null))
       .catch(() => setError('Could not build the report'));
   }, [rid, shiftId]);
+
+  const [sharing, setSharing] = useState(false);
+  const share = async () => {
+    if (!report || sharing) return;
+    setSharing(true);
+    try {
+      const how = await shareDailyReportPdf(report);
+      // Downloading is a legitimate outcome on desktop, not an error — but say so,
+      // otherwise the click looks like it did nothing.
+      if (how === 'downloaded') setError('Your browser can’t share files — the PDF was downloaded instead.');
+    } catch {
+      setError('Could not prepare the PDF');
+    } finally {
+      setSharing(false);
+    }
+  };
 
   const print = () => {
     if (!report) return;
@@ -170,8 +189,22 @@ export default function DailyReport({ rid, shiftId, onClose }) {
       <div className="relative w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl">
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-lg font-bold">Daily report</h3>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {report && <Button onClick={print}>Print / Save PDF</Button>}
+            {report && (
+              // Shares the PDF itself through the OS share sheet, where WhatsApp is one
+              // of the targets. A wa.me link cannot carry an attachment, so on browsers
+              // that can't share files the PDF downloads instead.
+              <button
+                type="button"
+                onClick={share}
+                disabled={sharing}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#1EBE5B] disabled:opacity-60"
+              >
+                <WhatsappIcon className="h-4 w-4" />
+                {sharing ? 'Preparing…' : 'Share on WhatsApp'}
+              </button>
+            )}
             <Button variant="secondary" onClick={onClose}>Close</Button>
           </div>
         </div>

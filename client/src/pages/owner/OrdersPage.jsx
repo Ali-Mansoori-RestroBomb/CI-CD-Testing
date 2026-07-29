@@ -29,7 +29,7 @@ import SettleSheet from './spotmap/SettleSheet.jsx';
 import OrdersActionBar from '../../components/owner/OrdersActionBar.jsx';
 import OrdersFilterChips from '../../components/owner/OrdersFilterChips.jsx';
 import MobileSheet from '../../components/mobile/MobileSheet.jsx';
-import { ACTION_PRESETS, activePreset, presetLabel, PAYMENT_LABEL, SOURCE_LABEL } from './ordersFilters.js';
+import { ACTION_PRESETS, activePreset, presetLabel, PAYMENT_LABEL, METHOD_LABEL, METHOD_OPTIONS, SOURCE_LABEL } from './ordersFilters.js';
 
 const PAGE_SIZE = 25;
 
@@ -295,6 +295,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [success, setSuccess] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [paymentFilter, setPaymentFilter] = useState(''); // '' | 'paid' | 'unpaid'
+  const [methodFilter, setMethodFilter] = useState('');   // '' | 'cash' | 'upi' | 'card' | 'online'
   const [discountedOnly, setDiscountedOnly] = useState(false);
   const [sourceFilter, setSourceFilter] = useState(''); // '' | 'direct' | 'swiggy' | 'zomato'
   const [typeTab, setTypeTab] = useState('all');
@@ -334,6 +335,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       skip: page * PAGE_SIZE,
       ...(statusFilter ? { status: statusFilter } : {}),
       ...(paymentFilter ? { paymentStatus: paymentFilter } : {}),
+      ...(methodFilter ? { paymentMethod: methodFilter } : {}),
       ...(discountedOnly ? { discounted: 'true' } : {}),
       ...(sourceFilter ? { source: sourceFilter } : {}),
       ...(isRoomOnlyPage ? { tableType: 'room' } : typeTab !== 'all' ? { scope: typeTab } : {}),
@@ -348,7 +350,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       })
       .catch(() => setError('Failed to load orders'))
       .finally(() => setLoading(false));
-  }, [restaurantId, statusFilter, paymentFilter, discountedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
+  }, [restaurantId, statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
 
   // Whole-order cancel (shared hook — settled-password gate + inventory restore).
   const cancel = useCancelOrder({ restaurantId, onCancelled: () => fetchOrders() });
@@ -400,7 +402,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   }, [socket, restaurantId, fetchOrders, fetchSummary]);
 
   // Reset page when filters change
-  useEffect(() => { setPage(0); }, [statusFilter, paymentFilter, discountedOnly, sourceFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
+  useEffect(() => { setPage(0); }, [statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
 
   const updateStatus = (orderId, status) => {
     axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, { status })
@@ -563,12 +565,13 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     if (statusFilter) filterChips.push({ key: 'status', label: statusLabelFor(statusFilter), clear: () => setStatusFilter('') });
     if (paymentFilter) filterChips.push({ key: 'payment', label: PAYMENT_LABEL[paymentFilter], clear: () => setPaymentFilter('') });
   }
+  if (methodFilter) filterChips.push({ key: 'method', label: METHOD_LABEL[methodFilter], clear: () => setMethodFilter('') });
   if (discountedOnly) filterChips.push({ key: 'discounted', label: 'Discounted', clear: () => setDiscountedOnly(false) });
   if (sourceFilter) filterChips.push({ key: 'source', label: SOURCE_LABEL[sourceFilter], clear: () => setSourceFilter('') });
   if (!isRoomOnlyPage && typeTab !== 'all') filterChips.push({ key: 'type', label: TYPE_LABEL[typeTab] || typeTab, clear: () => setTypeTab('all') });
   if (datePreset !== 'today') filterChips.push({ key: 'date', label: DATE_LABEL[datePreset] || datePreset, clear: () => setDatePreset('today') });
   const clearAllFilters = () => {
-    setStatusFilter(''); setPaymentFilter(''); setDiscountedOnly(false); setSourceFilter('');
+    setStatusFilter(''); setPaymentFilter(''); setMethodFilter(''); setDiscountedOnly(false); setSourceFilter('');
     if (!isRoomOnlyPage) setTypeTab('all');
     setDatePreset('today');
   };
@@ -856,6 +859,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           <option value="">Any payment</option>
           <option value="paid">Paid</option>
           <option value="unpaid">Unpaid</option>
+        </select>
+
+        {/* Payment method — how the bill was tendered. A split bill matches every method it used. */}
+        <select value={methodFilter} onChange={(e) => setMethodFilter(e.target.value)} className={selectCls} style={selectArrow} aria-label="Payment method">
+          <option value="">Any method</option>
+          {METHOD_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
 
         {/* Source (only when the aggregator is connected) */}
@@ -1193,6 +1202,15 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               <option value="">Any payment</option>
               <option value="paid">Paid</option>
               <option value="unpaid">Unpaid</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wide text-gray-400">Payment method</label>
+            <select value={methodFilter} onChange={(e) => setMethodFilter(e.target.value)}
+              className="h-11 w-full rounded-2xl bg-gray-50 px-3 pr-8 text-[14px] font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              style={selectArrow}>
+              <option value="">Any method</option>
+              {METHOD_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </div>
           {showSource && (

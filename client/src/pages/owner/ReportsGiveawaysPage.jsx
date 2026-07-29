@@ -9,26 +9,36 @@ const REASON_LABELS = { staff_meal: 'Staff meal', complimentary: 'Complimentary'
 const csvCell = (v) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const toCsv = (header, rows) => [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\n');
 
-function Panel({ title, empty, rows }) {
+const stamp = (d) => { try { return new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' }); } catch { return ''; } };
+
+/**
+ * One give-away ticket: who gave it away and why on the header, what they gave beneath.
+ * The date/time sits on the header because this page spans a range (default: this month).
+ */
+function TicketRow({ line }) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3 max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
-      <p className="mb-2 border-b border-gray-100 pb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">{title}</p>
-      {rows.length === 0 ? (
-        <p className="py-1 text-sm text-gray-400">{empty}</p>
-      ) : (
-        <ul className="space-y-1">
-          {rows.map((r) => (
-            <li key={r.key} className="flex items-baseline justify-between gap-2 text-sm text-gray-800">
-              <span className="flex min-w-0 items-baseline gap-1.5">
-                <span className="truncate">{r.left}</span>
-                {r.mid && <span className="shrink-0 text-[11px] text-gray-400">{r.mid}</span>}
-              </span>
-              <span className="shrink-0 font-semibold tabular-nums">{r.right}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <li className="px-3 py-2">
+      <div className="flex items-baseline justify-between gap-2 text-sm">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="truncate font-semibold text-gray-900">
+            {line.staffName || 'Unknown'} · {REASON_LABELS[line.reason] || line.reason}
+          </span>
+          <span className="shrink-0 text-[11px] text-gray-400">{stamp(line.at)}</span>
+        </span>
+        <span className="shrink-0 font-semibold tabular-nums text-gray-900">{money(line.menu)}</span>
+      </div>
+      <ul className="mt-1 space-y-0.5 pl-4">
+        {(line.items || []).map((it, i) => (
+          <li key={`${line.orderId}-${i}`} className="flex items-baseline justify-between gap-2 text-sm text-gray-600">
+            <span className="flex min-w-0 items-baseline gap-1.5">
+              <span className="truncate">{it.name}</span>
+              <span className="shrink-0 text-[11px] text-gray-400">×{it.qty}</span>
+            </span>
+            <span className="shrink-0 tabular-nums">{money(it.menu)}</span>
+          </li>
+        ))}
+      </ul>
+    </li>
   );
 }
 
@@ -52,15 +62,12 @@ export default function ReportsGiveawaysPage() {
 
   const exportCsv = () => {
     if (!data) return;
-    const rows = [
-      ['— By dish —', '', ''],
-      ...data.byDish.map((d) => [d.name, d.qty, d.menu]),
-      ['— By staff —', '', ''],
-      ...data.byStaff.map((s) => [s.staffName, s.count, s.menu]),
-      ['— By reason —', '', ''],
-      ...data.byReason.map((r) => [REASON_LABELS[r.reason] || r.reason, r.count, r.menu]),
-    ];
-    downloadCsv(`giveaways-${data.range.from}-to-${data.range.to}.csv`, toCsv(['Name', 'Qty/Count', 'Menu value'], rows));
+    // One row per dish line, carrying its ticket's date/staff/reason — so the sheet can be
+    // pivoted on any axis instead of shipping three pre-baked breakdowns.
+    const rows = (data.lines || []).flatMap((l) => (l.items || []).map((it) => [
+      stamp(l.at), l.staffName || 'Unknown', REASON_LABELS[l.reason] || l.reason, it.name, it.qty, it.menu,
+    ]));
+    downloadCsv(`giveaways-${data.range.from}-to-${data.range.to}.csv`, toCsv(['Date', 'Staff', 'Reason', 'Dish', 'Qty', 'Menu value'], rows));
   };
 
   const isEmpty = data && (data.total?.count || 0) === 0;
@@ -91,10 +98,13 @@ export default function ReportsGiveawaysPage() {
               </div>
               <span className="text-2xl font-black tabular-nums text-white">{money(data.total.menu)}</span>
             </div>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <Panel title="By dish" empty="None" rows={data.byDish.map((d) => ({ key: d.name, left: d.name, mid: `×${d.qty}`, right: money(d.menu) }))} />
-              <Panel title="By staff" empty="None" rows={data.byStaff.map((s) => ({ key: s.staffId, left: s.staffName, mid: `×${s.count}`, right: money(s.menu) }))} />
-              <Panel title="By reason" empty="None" rows={data.byReason.map((r) => ({ key: r.reason, left: REASON_LABELS[r.reason] || r.reason, mid: `×${r.count}`, right: money(r.menu) }))} />
+            <div className="rounded-xl border border-gray-200 bg-white max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
+              <p className="border-b border-gray-100 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Every give-away
+              </p>
+              <ul className="divide-y divide-gray-100">
+                {(data.lines || []).map((l) => <TicketRow key={l.orderId} line={l} />)}
+              </ul>
             </div>
           </>
         )

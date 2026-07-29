@@ -369,6 +369,7 @@ export default function SettleSheet({
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
   const effectivePhone = isSession ? billCustPhone : (orderCust?.phone || customerPhoneProp || '');
+  const effectiveName = isSession ? billCustName : (orderCust?.name || customerNameProp || '');
   const redeemBalance = effectiveLoyalty?.balance ?? 0;
   const showLoyaltyRedeem = !!(effectiveLoyalty?.enabled && effectivePhone && redeemBalance > 0);
   const redeemValuePerPoint = effectiveLoyalty?.redeemValuePerPoint ?? 0;
@@ -540,14 +541,29 @@ export default function SettleSheet({
 
   async function handleSettle(print = true, ebill = false) {
     if (!canSettle || settling) return;
-    // E-bill needs a customer phone — both session and takeaway have the in-sheet
-    // customer form, so expand it and prompt inline (no browser alert).
-    const ebillPhone = effectivePhone.trim();
-    if (ebill && !ebillPhone) {
-      setEbillWantPhone(true);
-      setShowCustForm(true);
-      setError('Add the customer’s phone number to send the e-bill.');
-      return;
+    // An e-bill needs BOTH a name and a number: the number to send it to, the name so the
+    // message and the customer record are not anonymous. Read what is currently TYPED in
+    // the in-sheet form as well as what was already saved, so the cashier does not have to
+    // press "Save customer" and then tap e-bill a second time.
+    const ebillName = (effectiveName || custName || '').trim();
+    const ebillPhone = (effectivePhone || custPhone || '').trim();
+    if (ebill) {
+      if (!ebillName || !ebillPhone) {
+        setEbillWantPhone(true);
+        setShowCustForm(true);
+        setError(
+          !ebillName && !ebillPhone ? 'Add the customer’s name and mobile number to send the e-bill.'
+            : !ebillName ? 'Add the customer’s name to send the e-bill.'
+              : 'Add the customer’s mobile number to send the e-bill.',
+        );
+        return;
+      }
+      if (!isValidPhone(ebillPhone)) {
+        setEbillWantPhone(true);
+        setShowCustForm(true);
+        setError('Enter a valid 10-digit mobile number.');
+        return;
+      }
     }
     setSettling(true);
     setError('');
@@ -578,9 +594,17 @@ export default function SettleSheet({
       if (!isSession) {
         // Preserve the customer name on settle — prefer a freshly-typed one, else the
         // name already captured at punch (passed in), so the receipt/e-bill keep it.
-        const settleName = orderCust?.name || customerNameProp;
+        const settleName = ebill ? ebillName : (orderCust?.name || customerNameProp);
+        const settlePhone = ebill ? ebillPhone : effectivePhone.trim();
         if (settleName) body = { ...body, customerName: settleName };
-        if (ebillPhone) body = { ...body, customerPhone: ebillPhone };
+        if (settlePhone) body = { ...body, customerPhone: settlePhone };
+      } else if (ebill && (billCustName !== ebillName || billCustPhone !== ebillPhone)) {
+        // Session settles read the customer off the session, so a freshly-typed one has
+        // to land there before bill-done builds the e-bill.
+        await axios.patch(`/restaurants/${restaurantId}/tables/${table.tableId}/session-guest`, {
+          customerName: ebillName,
+          customerPhone: ebillPhone,
+        });
       }
 
       if (isSession) {
@@ -598,7 +622,7 @@ export default function SettleSheet({
         }
         const { data: settleRes } = await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
         if (settleRes?.luckyBill) {
-          window.alert('LUCKY BILL!\n\nThis order is FREE — collect ₹0 from the customer.');
+          window.alert('90TH CUSTOMER!\n\nThis order is FREE — collect ₹0 from the customer.');
         }
         onSettled?.();
       } else {
@@ -1225,7 +1249,7 @@ export default function SettleSheet({
 
             {luckyFree && (
               <div className="mt-2 flex items-center justify-between rounded-lg bg-green-50 px-3 py-2">
-                <span className="text-sm font-bold text-green-700">Lucky bill — this order is FREE</span>
+                <span className="text-sm font-bold text-green-700">90th Customer — this order is FREE</span>
                 <span className="text-xs font-semibold text-green-600 tabular-nums">−{rupee(grandTotal)}</span>
               </div>
             )}
