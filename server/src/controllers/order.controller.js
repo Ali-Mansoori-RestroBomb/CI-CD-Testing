@@ -42,6 +42,7 @@ import { computeInternalValues } from '../utils/internalPunch.js';
 import { deductPackaging, restorePackaging } from '../services/packaging.service.js';
 import { comparePassword } from '../services/auth.service.js';
 import { reconcileOrder } from '../services/orderReconcile.service.js';
+import { buildOrderItems } from '../services/orderItems.service.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
 import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
@@ -933,135 +934,26 @@ export async function createManualOrder(req, res, next) {
           }).lean()
         : Promise.resolve([]),
     ]);
-    const menuMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
-    const currentSlotIds = getCurrentSlotIds(restaurantForSlot || {});
-
-    const orderItems = [];
-    let subtotal = 0;
-    const prepTimes = [];
-
-    if (items.some(isBuildYourComboRequestLine)) {
-      const rPlan = await Restaurant.findById(restaurantId).select('plan').lean();
-      if (!hasPlanFeature(rPlan, 'buildYourCombo')) {
-        return res.status(403).json({ error: 'Build-your-combo is not included in your plan' });
-      }
-    }
-
-    for (const line of items.filter(isBuildYourComboRequestLine)) {
-      const result = await validateBuildYourComboLine(restaurantId, { ...line, source: 'manual' });
-      if (!result.valid) {
-        return res.status(400).json({ error: result.error });
-      }
-      orderItems.push(result.orderItem);
-      subtotal += result.orderItem.price * result.orderItem.quantity;
-      prepTimes.push({ prepTime: result.prepTime });
-    }
-
-    // B4 — fetch active price-override offers once per request so the item loop
-    // can accept a happy-hour price without an extra round-trip per line.
-    const priceOverrides = await getActivePriceOverrides(restaurantId);
-
     // Zone from the order's table (server-authoritative — no client-driven zone undercharge).
     // Dine-in AC table → 'ac'; counter/delivery/non-AC → null (base).
     const manualOrderZone = table?.isAc === true ? 'ac' : null;
-    const manualGlobalZoneCfg = restaurantForSlot?.settings?.zonePricing;
 
-    for (const line of items) {
-      if (isBuildYourComboRequestLine(line)) continue;
-      const menuItem = menuMap.get(line.menuItemId?.toString());
-      if (!menuItem || !line.quantity || line.quantity < 1) continue;
-      if (!isInternalPunch && currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
-        return res.status(400).json({
-          error: 'One or more items are not available in the current service slot. Please check the menu.',
-        });
-      }
-      const qty = Number(line.quantity);
-
-      // Resolve size row: matched priceVariant or item-level.
-      const manualVariantRow = line.variantKey
-        ? (menuItem.priceVariants || []).find((v) => v.key === String(line.variantKey))
-        : null;
-
-      // Dual-path: legacy zone items (ac/non_ac priceVariants, no zonePricingMode) use
-      // the selected variant price directly (no markup) — mirrors the display.
-      const isLegacyZoneItem = menuItem.zonePricingMode == null
-        && (menuItem.priceVariants || []).some((v) => v.key === 'ac' || v.key === 'non_ac');
-      let price;
-      if (isLegacyZoneItem) {
-        // legacy: the client variantKey already selected the zone variant; use its price as-is (no markup)
-        price = manualVariantRow ? Number(manualVariantRow.price) : Number(menuItem.price) || 0;
-      } else {
-        price = resolveZonePrice(manualVariantRow || menuItem, {
-          zone: manualOrderZone,
-          mode: menuItem.zonePricingMode,
-          globalZoneCfg: manualGlobalZoneCfg,
-        });
-      }
-
-      // B4: happy-hour override only reduces the price (discount semantics — matches display).
-      const overridePrice = priceOverrides.get(String(menuItem._id));
-      if (overridePrice !== undefined && overridePrice < price) {
-        price = overridePrice;
-      }
-
-      let selectedModifiers = [];
-      const rawModifiers = Array.isArray(line.selectedModifiers) ? line.selectedModifiers : [];
-      const groups = menuItem.modifierGroups || [];
-      for (const grp of groups) {
-        const chosen = rawModifiers.filter((m) => String(m.modifierGroupId || m.groupId) === String(grp.id));
-        for (const ch of chosen) {
-          const opt = (grp.options || []).find((o) => String(o.id) === String(ch.optionId || ch.optionId));
-          if (opt) {
-            selectedModifiers.push({
-              modifierGroupId: grp.id,
-              optionId: opt.id,
-              label: opt.label || ch.label,
-              priceAdjust: resolveModifierPriceAdjust(opt, menuItem, manualOrderZone, manualGlobalZoneCfg),
-            });
-          }
-        }
-      }
-      const modifierTotal = selectedModifiers.reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
-      price += modifierTotal;
-      const manualOi = {
-        menuItemId: menuItem._id,
-        name: menuItem.name,
-        price,
-        quantity: qty,
-        instructions: line.instructions ? String(line.instructions).slice(0, 200) : undefined,
-        variantKey: line.variantKey != null ? String(line.variantKey).slice(0, 50) : undefined,
-        variantLabel: line.variantLabel != null ? String(line.variantLabel).slice(0, 100) : undefined,
-        selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
-        courseOrder: (Number(line.courseOrder) >= 1 && Number(line.courseOrder) <= 5) ? Number(line.courseOrder) : (menuItem.courseOrder ?? 3),
-        source: 'manual',
-      };
-      if (line.isCombo || menuItem.isCombo) manualOi.isCombo = true;
-      if (line.comboTemplateId) manualOi.comboTemplateId = line.comboTemplateId;
-      if (Array.isArray(line.comboSelections) && line.comboSelections.length > 0) {
-        manualOi.comboSelections = line.comboSelections.map((s) => ({
-          step: s.step,
-          menuItemId: s.menuItemId,
-          name: s.name,
-          variantId: s.variantId,
-        }));
-      }
-      orderItems.push(manualOi);
-      subtotal += price * qty;
-      prepTimes.push({ prepTime: menuItem.prepTime ?? 10 });
-    }
-
-    if (orderItems.length === 0) {
-      // Name the culprit when the requested items were dropped for being unavailable — the bare
-      // "No valid items" is confusing when the item looked orderable (e.g. a stale Fast POS grid).
-      if (!isInternalPunch && menuItemIds.length) {
-        const requested = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId }).select('name isAvailable').lean();
-        const off = requested.filter((m) => m.isAvailable === false).map((m) => m.name);
-        if (off.length) {
-          const plural = off.length > 1;
-          return res.status(400).json({ error: `${off.join(', ')} ${plural ? 'are' : 'is'} currently unavailable. Mark ${plural ? 'them' : 'it'} available to sell, or use a Bogus punch.` });
-        }
-      }
-      return res.status(400).json({ error: 'No valid items' });
+    // Item pricing lives in orderItems.service.js so a Flash POS token round
+    // ("continue order") prices items exactly like this punch. The menu fetched
+    // in parallel above is passed straight through — no extra round-trip.
+    let orderItems, subtotal, prepTimes;
+    try {
+      ({ orderItems, subtotal, prepTimes } = await buildOrderItems({
+        restaurant: restaurantForSlot,
+        restaurantId,
+        items,
+        menuItems,
+        zone: manualOrderZone,
+        allowUnavailable: isInternalPunch,
+      }));
+    } catch (e) {
+      if (e.status) return res.status(e.status).json({ error: e.message });
+      throw e;
     }
 
     const restaurant = restaurantForSlot; // already fetched with the full field set above — no re-fetch
