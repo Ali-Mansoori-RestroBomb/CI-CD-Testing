@@ -48,9 +48,9 @@ export default function NetTodayCard({ restaurantId }) {
 function Tile({ label, value, tone }) {
   const valueClass = tone === 'good' ? 'text-emerald-700' : tone === 'bad' ? 'text-rose-700' : 'text-gray-900';
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-card">
-      <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</p>
-      <p className={`mt-1 text-2xl font-bold ${valueClass}`}>{value}</p>
+    <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-card max-md:border-0 max-md:p-3 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
+      <p className="text-xs font-medium uppercase tracking-wide text-gray-500 max-md:text-[10px]">{label}</p>
+      <p className={`mt-1 text-2xl font-bold tabular-nums tracking-tight break-words max-md:text-[19px] ${valueClass}`}>{value}</p>
     </div>
   );
 }
