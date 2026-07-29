@@ -1876,21 +1876,24 @@ export default function OrderScreen({
       {/* ── E9: Narrow-only sticky cart footer trigger (hidden on md+) ── */}
       <div
         data-testid="cart-footer-trigger"
-        className="md:hidden shrink-0 bg-white border-t border-slate-200 px-3.5 py-2.5 flex items-center gap-3"
+        className="md:hidden shrink-0 bg-[#f6f6f4] px-3.5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
       >
-        <div className="flex-1 min-w-0">
-          <span className="text-[13px] text-slate-500 font-medium">Total</span>
-          <span className="ml-2 text-[17px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
-          {cart.length > 0 && (
-            <span className="ml-2 text-[12px] text-slate-400">{cart.length} item{cart.length !== 1 ? 's' : ''}</span>
-          )}
-        </div>
         <button
           onClick={() => setShowCartSheet(true)}
-          className="flex-none bg-blue-600 text-white rounded-xl px-4 py-2.5 text-[14px] font-black hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
           aria-label="Open cart"
+          className="w-full flex items-center gap-3 rounded-[18px] bg-gradient-to-b from-blue-600 to-blue-700 text-white pl-4 pr-2 h-[58px] shadow-[0_16px_32px_-12px_rgba(37,99,235,0.55)] active:scale-[0.99] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
         >
-          Cart {cart.length > 0 && `(${cart.length})`}
+          {cart.length > 0 && (
+            <span className="flex-none rounded-[10px] bg-white/20 px-2.5 py-1 text-[13px] font-black tabular-nums">{cart.length}</span>
+          )}
+          <span className="flex-1 min-w-0 text-left">
+            <b className="block text-[17px] font-black tabular-nums leading-none">{rupee(netTotal)}</b>
+            <span className="text-[11px] text-white/60">{target.label ? `${target.label} · ` : ''}{cart.length} item{cart.length !== 1 ? 's' : ''}</span>
+          </span>
+          <span className="flex-none flex items-center gap-1.5 rounded-[13px] bg-white text-blue-700 h-[42px] px-4 text-[14px] font-black">
+            View cart
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.6} aria-hidden="true"><path strokeLinecap="round" d="M9 6l6 6-6 6" /></svg>
+          </span>
         </button>
       </div>
 
@@ -1904,9 +1907,11 @@ export default function OrderScreen({
             aria-hidden="true"
           />
           {/* Sheet */}
-          <div className="relative bg-white rounded-t-2xl flex flex-col max-h-[80dvh] overflow-hidden z-10">
-            {/* Sheet handle + header */}
-            <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+          <div className="relative bg-white rounded-t-[28px] flex flex-col max-h-[85dvh] overflow-hidden z-10">
+            {/* Grab handle */}
+            <div className="pt-2.5 pb-0.5 flex justify-center shrink-0"><span className="h-1.5 w-10 rounded-full bg-gray-200" aria-hidden="true" /></div>
+            {/* Header */}
+            <div className="px-4 pt-1.5 pb-2.5 border-b border-slate-100 flex items-center justify-between shrink-0">
               <span className="text-[14px] font-black text-slate-900">
                 Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
               </span>
