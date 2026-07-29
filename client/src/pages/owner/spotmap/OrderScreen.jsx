@@ -1398,29 +1398,25 @@ export default function OrderScreen({
                       style={
                         m.imageUrl
                           ? {
-                              backgroundImage: `url(${m.imageUrl})`,
+                              // Tint gradient sits BEHIND the photo — a broken/slow image falls
+                              // back to a coloured card + initial instead of blank white.
+                              backgroundImage: `url(${m.imageUrl}), linear-gradient(135deg, ${colour}33, ${colour}66)`,
                               backgroundSize: 'cover',
                               backgroundPosition: 'center',
                             }
                           : {
-                              background: `linear-gradient(135deg, ${colour}22, ${colour}44)`,
+                              background: `linear-gradient(135deg, ${colour}33, ${colour}66)`,
                             }
                       }
                     >
                       {!m.imageUrl && (
-                        <svg
-                          width="22"
-                          height="22"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke={colour}
-                          strokeWidth="1.6"
+                        <span
+                          className="text-[28px] font-black leading-none select-none"
+                          style={{ color: colour, opacity: 0.55 }}
                           aria-hidden="true"
                         >
-                          <rect x="3" y="3" width="18" height="18" rx="2" />
-                          <circle cx="9" cy="9" r="2" />
-                          <path d="m21 15-5-5L5 21" />
-                        </svg>
+                          {(m.name || '?').trim().charAt(0).toUpperCase()}
+                        </span>
                       )}
                     </div>
 
