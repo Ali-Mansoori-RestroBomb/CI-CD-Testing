@@ -138,7 +138,7 @@ export default function TodayReportCard({ restaurantId, segment, timezone }) {
     <section className="mb-8">
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 max-md:w-full max-md:justify-between">
           {isLive ? (
             <div className="flex items-center gap-2 text-xs text-gray-500">
               <span className="inline-flex h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
@@ -160,7 +160,7 @@ export default function TodayReportCard({ restaurantId, segment, timezone }) {
             : `No orders on ${periodLabel}.`}
         </div>
       ) : (
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
+        <div className="mt-4 grid gap-4 md:grid-cols-2 max-md:gap-3">
           <ChannelBreakdown byChannel={data?.byChannel} />
           <PaymentBreakdown byPayment={data?.byPayment} />
           <div className="md:col-span-2">

@@ -65,7 +65,7 @@ export default function ReportDatePicker({ value, resolved, today, onChange }) {
       <button
         type="button" aria-label="Previous period" disabled={!canStep}
         onClick={() => step(-1)}
-        className="rounded-lg border border-gray-200 px-2 py-1 text-gray-600 hover:bg-gray-50 disabled:opacity-40"
+        className="rounded-lg border border-gray-200 px-2 py-1 text-gray-600 hover:bg-gray-50 disabled:opacity-40 max-md:min-h-[40px] max-md:min-w-[40px] max-md:px-3"
       >
         &lsaquo;
       </button>
@@ -73,7 +73,7 @@ export default function ReportDatePicker({ value, resolved, today, onChange }) {
       <button
         type="button" onClick={() => setOpen((o) => !o)}
         aria-haspopup="dialog" aria-expanded={open}
-        className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-1 text-sm font-medium text-gray-800 hover:bg-gray-50"
+        className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-1 text-sm font-medium text-gray-800 hover:bg-gray-50 max-md:min-h-[40px]"
       >
         <span>{value?.label || 'Today'}</span>
         <span className="text-gray-400" aria-hidden>&#9662;</span>
@@ -82,7 +82,7 @@ export default function ReportDatePicker({ value, resolved, today, onChange }) {
       <button
         type="button" aria-label="Next period" disabled={forwardDisabled}
         onClick={() => step(1)}
-        className="rounded-lg border border-gray-200 px-2 py-1 text-gray-600 hover:bg-gray-50 disabled:opacity-40"
+        className="rounded-lg border border-gray-200 px-2 py-1 text-gray-600 hover:bg-gray-50 disabled:opacity-40 max-md:min-h-[40px] max-md:min-w-[40px] max-md:px-3"
       >
         &rsaquo;
       </button>
