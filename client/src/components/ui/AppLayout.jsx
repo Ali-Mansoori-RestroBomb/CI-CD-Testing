@@ -519,6 +519,9 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
         {/* Mobile top app bar (md:hidden) — brand + page title + actions. Replaces the
             old in-content "Menu" button; navigation is the bottom bar + More sheet. */}
         <MobileAppBar brandName={brandName} sidebarGroups={sidebarGroups} actions={mobileActions} />
+        {/* Spacer occupies the fixed MobileAppBar's height (h-14) so content still starts
+            below it. Mobile-only — the bar is md:hidden and fixed, so it's out of flow. */}
+        <div className="h-14 md:hidden" aria-hidden="true" />
         {/* Group "acting as branch" bar — sits inside the offset main so it never slides under the sidebar */}
         {groupBar}
         {/* Top bar (Ask bar) — sticky inside the offset main so it never slides under the sidebar */}

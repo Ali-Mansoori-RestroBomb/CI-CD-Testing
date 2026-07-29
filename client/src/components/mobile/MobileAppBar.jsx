@@ -23,7 +23,7 @@ export default function MobileAppBar({ brandName, sidebarGroups, actions }) {
   const { pathname } = useLocation();
   const title = deriveTitle(pathname, sidebarGroups);
   return (
-    <div className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-gray-200 bg-white px-4 md:hidden">
+    <div className="fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-2 border-b border-gray-200 bg-white px-4 md:hidden">
       <BrandLogo size={24} className="shrink-0" />
       <span className="flex-1 truncate text-base font-semibold text-gray-900">{title || brandName}</span>
       {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
