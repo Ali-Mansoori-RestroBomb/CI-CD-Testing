@@ -10,6 +10,16 @@
  */
 import { useState, useEffect } from 'react';
 
+/**
+ * Which home Fast POS renders. Values are the long-standing settings.fastOrderMode
+ * enum — 'takeaway' is the token/counter mode we now call Flash POS.
+ */
+const POS_MODES = [
+  { value: 'dine_in', label: 'Fast POS (tables)', hint: 'Spot grid home. A running tab per table.' },
+  { value: 'takeaway', label: 'Flash POS (tokens)', hint: 'No tables. Every order is a token — pay now, or keep an open tab.' },
+  { value: 'both', label: 'Both', hint: 'Spot grid plus a takeaway lane.' },
+];
+
 export default function FastPosTogglesSection({ restaurant, save, refetch }) {
   const fp = restaurant?.settings?.fastPos || {};
   const [captureCustomer, setCaptureCustomer] = useState(fp.captureCustomer ?? true);
@@ -17,6 +27,7 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
   const [showOffers, setShowOffers] = useState(fp.showOffersOnSettle ?? true);
   const [tableLimit, setTableLimit] = useState(fp.tableTimeLimitMinutes ?? 30);
   const [prepBuffer, setPrepBuffer] = useState(fp.prepBufferMinutes ?? 5);
+  const [posMode, setPosMode] = useState(restaurant?.settings?.fastOrderMode || 'both');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -27,6 +38,22 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
     setTableLimit(f.tableTimeLimitMinutes ?? 30);
     setPrepBuffer(f.prepBufferMinutes ?? 5);
   }, [restaurant?.settings?.fastPos]);
+
+  useEffect(() => {
+    setPosMode(restaurant?.settings?.fastOrderMode || 'both');
+  }, [restaurant?.settings?.fastOrderMode]);
+
+  /**
+   * fastOrderMode is a SIBLING of settings.fastPos, not a field inside it —
+   * merging it into the fastPos payload below would write it to the wrong place
+   * and silently do nothing. It gets its own patch.
+   */
+  const savePosMode = async (value) => {
+    setPosMode(value);
+    setSaving(true);
+    try { if (save) await save({ settings: { fastOrderMode: value } }); }
+    finally { refetch?.(); setSaving(false); }
+  };
 
   // Persist the full fastPos object (never a partial write).
   const persist = async (over) => {
@@ -56,6 +83,32 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
 
   return (
     <div className="space-y-3">
+      {/* POS mode — which home Fast POS renders */}
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium text-slate-800">POS mode</legend>
+        {POS_MODES.map((m) => (
+          <label
+            key={m.value}
+            className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 transition hover:bg-slate-100 focus-within:ring-2 focus-within:ring-orange-500/30"
+          >
+            <input
+              type="radio"
+              name="posMode"
+              value={m.value}
+              className="mt-0.5 h-4 w-4 border-slate-300 text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+              checked={posMode === m.value}
+              disabled={saving}
+              onChange={() => savePosMode(m.value)}
+              aria-label={m.label}
+            />
+            <span>
+              <span className="block text-sm font-medium text-slate-800">{m.label}</span>
+              <span className="mt-0.5 block text-xs text-slate-500">{m.hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+
       {/* Capture customer name + phone */}
       <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 transition hover:bg-slate-100 focus-within:ring-2 focus-within:ring-orange-500/30">
         <input
