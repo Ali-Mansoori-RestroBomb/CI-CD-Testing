@@ -575,30 +575,36 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const selectArrow = { appearance: 'none', backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center' };
 
   return (
-    <div className="min-h-screen px-8 py-8 lg:px-12 lg:py-10">
-      {/* Header */}
-      <div className="flex items-end justify-between">
-        <div>
+    <div className="px-0 py-0 md:min-h-screen md:px-8 md:py-8 lg:px-12 lg:py-10">
+      {/* Header — on mobile the app bar already shows the page title + the layout gives the
+          gutter, so the big <h1> and its column collapse (max-md:hidden); search goes full-width. */}
+      <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-end md:justify-between md:gap-0">
+        <div className="max-md:hidden">
           <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">{title}</h1>
           <p className="mt-1 text-[15px] text-gray-400">{loading ? 'Loading…' : `${summary ? summary.totalOrders : total} order${(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}`}</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 max-md:flex-col max-md:items-stretch">
           {/* Search */}
-          <div className="relative">
+          <div className="relative max-md:w-full">
             <input
               type="text"
               placeholder="Search orders…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-9 w-56 rounded-full bg-black/[0.04] pl-9 pr-3 text-[13px] text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              className="h-9 w-56 rounded-full bg-black/[0.04] pl-9 pr-3 text-[13px] text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10 max-md:h-11 max-md:w-full max-md:rounded-2xl max-md:bg-white max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)]"
             />
-            <svg className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+            <svg className="absolute left-3 top-2.5 h-4 w-4 text-gray-400 max-md:top-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path strokeLinecap="round" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" />
             </svg>
           </div>
-          {/* View toggle */}
+          {/* Mobile-only order count (the <h1> column is hidden on mobile) */}
+          <p className="md:hidden px-1 text-[13px] text-gray-400">
+            {loading ? 'Loading…' : `${summary ? summary.totalOrders : total} order${(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}`}
+          </p>
+          {/* View toggle — desktop/tablet only; mobile always uses cards (a 7-col table can't
+              fit a phone). */}
           {!isRoomOnlyPage && (
-            <div className="flex overflow-hidden rounded-lg border border-gray-200">
+            <div className="flex overflow-hidden rounded-lg border border-gray-200 max-md:hidden">
               <button onClick={() => setViewMode('table')}
                 className={`px-3 py-1.5 text-[12px] font-medium ${viewMode === 'table' ? 'bg-gray-900 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>
                 Table
@@ -850,9 +856,11 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           ) : (
             <EmptyState icon={<IconOrders />} title="No orders yet" description="New orders will appear here when customers place them." />
           )
-        ) : viewMode === 'table' ? (
-          /* TABLE VIEW */
-          <div className="overflow-x-auto rounded-2xl bg-white shadow-sm">
+        ) : (
+          <>
+          {/* TABLE VIEW — desktop/tablet only; mobile always renders the card list below */}
+          {viewMode === 'table' && (
+          <div className="hidden md:block overflow-x-auto rounded-2xl bg-white shadow-sm">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-gray-100 bg-gray-50/50">
@@ -956,9 +964,10 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               </tbody>
             </table>
           </div>
-        ) : (
-          /* CARD VIEW */
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          )}
+          {/* CARD VIEW — always shown on mobile; on desktop only when the card toggle is active */}
+          <div className={viewMode === 'table' ? 'md:hidden' : ''}>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 max-sm:gap-3">
             {displayOrders.map((order) => {
               const action = getNextAction(order);
               return (
@@ -1019,6 +1028,8 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               );
             })}
           </div>
+          </div>
+          </>
         )}
       </div>
 
