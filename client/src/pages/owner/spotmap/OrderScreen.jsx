@@ -2057,7 +2057,7 @@ export default function OrderScreen({
             )}
 
             {/* Sheet footer: total + Dine-in/Takeaway/Delivery + action buttons */}
-            <div className="px-3.5 pb-5 pt-2 border-t border-slate-100 shrink-0">
+            <div className="px-3.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2 border-t border-slate-100 shrink-0">
               {showToggle && modeToggle}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
