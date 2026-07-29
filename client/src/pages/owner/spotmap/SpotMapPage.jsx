@@ -669,8 +669,10 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
                   </button>
                 );
               })}
-              {/* Lucky-bill cycle position — desktop only (Edit moved to the top-right control on mobile) */}
-              <LuckyBillCounter className="hidden md:inline-flex ml-auto shrink-0" />
+              {/* Lucky-bill cycle position — desktop only (Edit moved to the top-right control on mobile).
+                  In full screen the POS corner controls (fullscreen toggle + Exit, ~120px) are an
+                  absolute overlay at top-right and sit on top of this row, so clear them. */}
+              <LuckyBillCounter className={`hidden md:inline-flex ml-auto shrink-0 ${fullscreen ? 'mr-[136px]' : ''}`} />
             </div>
           );
         })()}
