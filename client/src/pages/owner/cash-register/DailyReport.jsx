@@ -24,25 +24,20 @@ function reportHtml(r) {
   const puRows = (r.personalUse?.items || []).map((i) => row(`${esc(i.name)}${modeTag(i.mode)}`, money(i.amount))).join('');
   const c = r.cash || {};
   const d = r.digital || {};
-  const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [], byDish: [] };
+  const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [], byDish: [], lines: [] };
+  // One ledger grouped by give-away ticket: the header row says WHO gave it away and WHY, the
+  // rows beneath say WHAT. The old by-dish / by-staff / by-reason tables each answered one axis
+  // and none of them tied a dish to the person who gave it.
+  const giveawayLines = (inc.lines || []).map((l) => (
+    `<tr class="grp"><td>${esc(l.staffName || 'Unknown')} · ${esc(REASON_LABELS[l.reason] || l.reason)}${l.cost ? ` <span class="q">(cost ${money(l.cost)})</span>` : ''}</td><td class="amt">${money(l.menu)}</td></tr>` +
+    (l.items || []).map((it) => `<tr><td class="sub">${esc(it.name)} <span class="q">×${it.qty}</span></td><td class="amt">${money(it.menu)}</td></tr>`).join('')
+  )).join('');
   const internalBlock = (inc.total?.count || 0) === 0 ? '' : `
         <table>
           <thead><tr><th colspan="2">Internal / given away (not sales)</th></tr></thead>
           <tbody>
-            ${inc.byReason.map((x) => row(`${esc(REASON_LABELS[x.reason] || x.reason)} <span class="q">×${x.count}</span>`, `${money(x.menu)} <span class="q">(cost ${money(x.cost)})</span>`)).join('')}
+            ${giveawayLines || '<tr><td colspan="2" class="empty">None</td></tr>'}
             ${row('<b>Total given away</b>', `<b>${money(inc.total.menu)}</b> <span class="q">(cost ${money(inc.total.cost)})</span>`, 'tot')}
-          </tbody>
-        </table>
-        <table>
-          <thead><tr><th colspan="2">Given away — by dish</th></tr></thead>
-          <tbody>
-            ${(inc.byDish || []).map((d) => row(`${esc(d.name)} <span class="q">×${d.qty}</span>`, money(d.menu))).join('') || '<tr><td colspan="2" class="empty">None</td></tr>'}
-          </tbody>
-        </table>
-        <table>
-          <thead><tr><th colspan="2">By staff</th></tr></thead>
-          <tbody>
-            ${inc.byStaff.map((s) => row(`${esc(s.staffName)} <span class="q">×${s.count}</span>`, `${money(s.menu)} <span class="q">(cost ${money(s.cost)})</span>`)).join('') || '<tr><td colspan="2" class="empty">None</td></tr>'}
           </tbody>
         </table>`;
   return `
@@ -97,8 +92,8 @@ function reportHtml(r) {
             ${row('− Expenses', money(c.expenses))}
             ${row('− Personal use', money(c.personalUse))}
             ${c.discounts ? row('<span class="q">Discounts given (in sales, not deducted)</span>', `<span class="q">${money(c.discounts)}</span>`) : ''}
-            ${row('<b>Total cash in hand</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
-            ${row('Cash in drawer (counted)', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
+            ${row('<b>Total</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
+            ${row('Cash in hand', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
             ${row('Short cash', c.variance != null ? money(c.variance < 0 ? -c.variance : 0) : '—')}
             ${row('Excess cash', c.variance != null ? money(c.variance > 0 ? c.variance : 0) : '—')}
             ${r.extendedReport ? (
@@ -136,6 +131,7 @@ const REPORT_CSS = `
   .rpt td { padding: 4px 8px; border: 1px solid #e5e7eb; }
   .rpt td.amt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rpt tr.grp td { background: #fafafa; font-weight: 700; }
+  .rpt td.sub { padding-left: 20px; }
   .rpt tr.tot td { border-top: 2px solid #111; }
   .rpt .q { color: #6b7280; font-size: 11px; }
   .rpt .empty { color: #9ca3af; text-align: center; }

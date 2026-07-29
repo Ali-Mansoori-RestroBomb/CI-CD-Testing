@@ -18,11 +18,12 @@ export async function buildGiveawayBreakdown(restaurantId, from, to) {
     createdAt: { $gte: from, $lte: to },
     status: { $ne: 'cancelled' },
     'internal.isInternal': true,
-  }).select('internal items').lean();
+  }).select('internal items createdAt').lean();
 
   const reasonMap = new Map();
   const staffMap = new Map();
   const dishMap = new Map();
+  const lines = [];
   let count = 0, cost = 0, menu = 0;
 
   for (const o of internalOrders) {
@@ -30,6 +31,24 @@ export async function buildGiveawayBreakdown(restaurantId, from, to) {
     const c = Number(i.costValue) || 0;
     const m = Number(i.menuValue) || 0;
     count += 1; cost += c; menu += m;
+
+    // One ledger line per ticket — the merged view. `cost` stays at ticket level because
+    // internal.costValue is recorded per punch and cannot be split across dish rows.
+    lines.push({
+      orderId: String(o._id),
+      at: o.createdAt,
+      staffName: i.staffName || 'Unknown',
+      reason: i.reason || 'other',
+      cost: round2(c),
+      menu: round2(m),
+      items: (o.items || [])
+        .filter((it) => Number(it.quantity) > 0)
+        .map((it) => ({
+          name: it.name || 'Item',
+          qty: Number(it.quantity),
+          menu: round2((Number(it.price) || 0) * Number(it.quantity)),
+        })),
+    });
 
     const rk = i.reason || 'other';
     const r = reasonMap.get(rk) || { reason: rk, count: 0, cost: 0, menu: 0 };
@@ -53,5 +72,6 @@ export async function buildGiveawayBreakdown(restaurantId, from, to) {
     byReason: [...reasonMap.values()].map((r) => ({ ...r, cost: round2(r.cost), menu: round2(r.menu) })).sort((a, b) => b.menu - a.menu),
     byStaff: [...staffMap.values()].map((s) => ({ ...s, cost: round2(s.cost), menu: round2(s.menu) })).sort((a, b) => b.menu - a.menu),
     byDish: [...dishMap.values()].map((d) => ({ ...d, menu: round2(d.menu) })).sort((a, b) => b.menu - a.menu),
+    lines: lines.sort((a, b) => b.menu - a.menu),
   };
 }
