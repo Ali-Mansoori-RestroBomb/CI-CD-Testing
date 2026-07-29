@@ -215,11 +215,13 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
       aria-label={item?.name ?? 'Add item'}
     >
       <div
-        className="mt-auto flex max-h-[88dvh] flex-col rounded-t-2xl bg-white shadow-2xl"
+        className="mt-auto flex max-h-[88dvh] flex-col rounded-t-2xl max-sm:rounded-t-[28px] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Grab handle — mobile only */}
+        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0"><span className="h-1.5 w-10 rounded-full bg-gray-200" aria-hidden="true" /></div>
         {/* ── Header ── */}
-        <div className="flex items-center justify-between px-4 pt-4 pb-3 border-b border-slate-100 shrink-0">
+        <div className="flex items-center justify-between px-4 pt-4 max-sm:pt-1.5 pb-3 border-b border-slate-100 shrink-0">
           <div className="min-w-0 flex-1 pr-2">
             <div className="text-[17px] font-black text-slate-900 leading-tight">
               {item?.name}
@@ -375,7 +377,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
         </div>
 
         {/* ── Footer: quantity stepper + total + Add ── */}
-        <div className="border-t border-slate-100 px-4 pt-3 pb-5 shrink-0">
+        <div className="border-t border-slate-100 px-4 pt-3 pb-5 max-sm:pb-[calc(1.25rem+env(safe-area-inset-bottom))] shrink-0">
           {/* Qty stepper row */}
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-3">
@@ -417,7 +419,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
             onClick={handleAdd}
             disabled={requiredUnsatisfied}
             aria-label={requiredUnsatisfied ? 'Select required options to add' : `Add ${item?.name ?? 'item'}`}
-            className="w-full bg-orange-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl py-4 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-orange-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60"
+            className="w-full bg-orange-500 max-sm:bg-gradient-to-b max-sm:from-blue-600 max-sm:to-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl max-sm:rounded-2xl py-4 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-orange-600 max-sm:shadow-[0_12px_26px_-10px_rgba(37,99,235,0.6)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60"
             style={{ minHeight: 52 }}
           >
             {requiredUnsatisfied ? 'Select required options' : `Add — ${rupee(grandTotal)}`}
