@@ -11,8 +11,8 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.js',
       manifest: {
-        name: 'RestroBomb Dashboard',
-        short_name: 'Dashboard',
+        name: 'RestroBomb',
+        short_name: 'RestroBomb',
         description: 'Restaurant management dashboard',
         theme_color: '#ea580c',
         background_color: '#ffffff',
