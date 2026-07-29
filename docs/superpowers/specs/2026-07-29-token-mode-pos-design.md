@@ -1,7 +1,9 @@
-# Token Mode POS (counter / no-seating) — Design
+# Flash POS — token mode for counter / no-seating stores — Design
 
 **Date:** 2026-07-29
 **Status:** Approved (design), pending implementation plan
+**Naming:** the mode is **Flash POS** — the counterpart to today's table-based **Fast POS**. Both are the same surface (`SpotMapPage`); the setting picks which home it renders. Code keeps the existing `settings.fastOrderMode` field (no migration); "token" stays the word for an individual order, since `tokenNumber` is the data.
+
 **Scope:** Fast POS (`SpotMapPage` chain) when the store runs a counter/token service — no tables, every order is a token, orders can be paid immediately or kept open as a running tab. Server: one new round-append path + two small endpoints. Mobile and desktop both in scope.
 
 ## Problem
@@ -59,7 +61,7 @@ Rationale: without this, the round path becomes a second, weaker pricing impleme
 5. **Status:** if the order was already `ready` or `served`, drop it back to `received` (or `preparing` under rail mode), clear `readyAt`, and recompute `waveProgress` when rail mode is on — otherwise the kitchen never sees the new round.
 6. **KOT:** `printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch', items: newRoundSnapshot })` — prints only the new round; `kotPrints[]` keeps the audit trail.
 7. **Token slip** for the round (see Printing).
-8. Emit `order:updated` so KDS and the token home move live.
+8. Emit `order:updated` so KDS and the Flash home move live.
 
 ### 3. Routes (`restaurant.routes.js`, beside the existing void/decrement pair, same `requireTableMapOrBilling` + `requireActivePlan` gate)
 
@@ -81,7 +83,7 @@ Unchanged. `settleCounterOrder` already handles offers, manual discount, split t
 
 ## Client design
 
-### Token home (`SpotMapPage`, `fastOrderMode === 'takeaway'`)
+### Flash home (`SpotMapPage`, `fastOrderMode === 'takeaway'`)
 
 Replaces today's flat amber tray with two lanes. **One** poll, not two: fetch `scope=counter&status=received,preparing,ready,served` (today's takeaway query minus its `paymentStatus=unpaid` filter) and split client-side:
 
@@ -104,17 +106,17 @@ It must be included in `SpotMapPage`'s `flowActive` computation so the `/pos` fl
 
 Same screen. The target carries `{ continueOrderId, tokenNumber }` and the footer collapses to a single primary **"Add to token #7"** that POSTs `/round`. No pay button in this mode — money is only ever taken from the tab. The change lands in **both** footer render sites (desktop `~:1775`, mobile cart sheet `~:2085`).
 
-### New-order footer in token mode
+### New-order footer in Flash POS
 
 Relabel the two existing buttons: **"Pay now"** (primary, today's *Pay & punch*) and **"Continue order"** (secondary, today's *Punch (pay later)*). Primary stays *Pay now* on the assumption that most counter orders are pay-first; flipping the hierarchy is a one-line change if a store's traffic is mostly standing-and-eating.
 
 ### Settings
 
-A **"POS layout"** radio at the top of `FastPosTogglesSection`: **Tables / Tokens / Both** → writes `settings.fastOrderMode` (`dine_in` / `takeaway` / `both`).
+A **"POS mode"** radio at the top of `FastPosTogglesSection`: **Fast POS (tables) / Flash POS (tokens) / Both** → writes `settings.fastOrderMode` (`dine_in` / `takeaway` / `both`).
 
 Implementation note: that section persists the whole `settings.fastPos` object on every save, and `fastOrderMode` is a **sibling** of `fastPos`, not a child — so it needs its own patch call, never a merge into that object.
 
-Also: in token mode the **Pickup board tab shows on `/pos` regardless of `flags.pickupBoard`** — the board is the point of a token system. The flag stays as-is for table-mode stores.
+Also: in Flash POS the **Pickup board tab shows on `/pos` regardless of `flags.pickupBoard`** — the board is the point of a token system. The flag stays as-is for table-mode stores.
 
 ### Day-end
 
@@ -122,14 +124,14 @@ Also: in token mode the **Pickup board tab shows on `/pos` regardless of `flags.
 
 ## Mobile design
 
-Token mode is counter software: it will be used on a phone propped at the till as often as on a desktop. The token home and `TokenTabSheet` are **new** UI, so unlike the rest of Fast POS there is no desktop rendering to preserve — they are built responsive from the start, in the design language of the approved [Fast POS Mobile Premium Redesign](./2026-07-29-fast-pos-mobile-premium-design.md) so the two screens feel like one product:
+Flash POS is counter software: it will be used on a phone propped at the till as often as on a desktop. The Flash home and `TokenTabSheet` are **new** UI, so unlike the rest of Fast POS there is no desktop rendering to preserve — they are built responsive from the start, in the design language of the approved [Fast POS Mobile Premium Redesign](./2026-07-29-fast-pos-mobile-premium-design.md) so the two screens feel like one product:
 
 - Warm off-white canvas `#f6f6f4`, **pure-white cards with soft layered shadows** (no hard borders), tabular tight-tracked numerals for token numbers and ₹ amounts, 15–17px radii on an 8-pt rhythm, calm 150–250ms press/scale motion honouring `prefers-reduced-motion`, inline SVG icons only, ≥44px targets.
 - Status accents reuse that spec's palette: Making `#d97706`, Ready `#2563eb`, overdue timer `#dc2626`.
 
 Screen by screen:
 
-- **Token home, phone:** lanes stack in one column; tiles 2-up (`grid-cols-2`), rising to 3–4 on `sm`/`md`. The **token number is the dominant element** (large tabular numeral) — staff read it at arm's length from a counter. Lane headers (`OPEN TABS · 3`) stick while the list scrolls. The **"+ New order" CTA is a full-width gradient button pinned above the scroll area**, not a floating action button — the `/pos` floating tab bar already owns the bottom edge on this screen.
+- **Flash home, phone:** lanes stack in one column; tiles 2-up (`grid-cols-2`), rising to 3–4 on `sm`/`md`. The **token number is the dominant element** (large tabular numeral) — staff read it at arm's length from a counter. Lane headers (`OPEN TABS · 3`) stick while the list scrolls. The **"+ New order" CTA is a full-width gradient button pinned above the scroll area**, not a floating action button — the `/pos` floating tab bar already owns the bottom edge on this screen.
 - **`TokenTabSheet`:** a top-anchored bottom sheet on mobile (≈90vh, drag handle), a centred panel on `sm`+. Its two primary actions (**+ Add items**, **Bill & pay**) pin to a bottom action bar inside the sheet, within thumb reach, with `env(safe-area-inset-bottom)` padding — matching how `OrderScreen`'s mobile cart footer already handles the notch. Per-line void is an explicit **✕** target, never a swipe gesture (too easy to trigger by accident at a busy counter).
 - **Add-round mode:** reuses OrderScreen's existing mobile idiom unchanged — sticky cart footer (`md:hidden`, `:1878`) plus the slide-up cart sheet (`:1900`); only the button row inside them changes.
 - **Settings radio:** stacked full-width option cards on mobile, inline row on desktop.
