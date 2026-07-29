@@ -945,11 +945,11 @@ export default function OrderScreen({
   return (
     <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
       {/* ── Top bar: back + spot label + search + compact customer inputs (md+) ── */}
-      <div className={`flex items-center gap-2 pl-3.5 py-2 bg-white border-b border-slate-200 shrink-0 ${fullscreen ? 'pr-[132px]' : 'pr-3.5'}`}>
+      <div className={`flex items-center gap-2 pl-3.5 py-2 bg-white max-md:bg-[#f6f6f4] border-b border-slate-200 max-md:border-b-transparent shrink-0 ${fullscreen ? 'pr-[132px]' : 'pr-3.5'}`}>
         <button
           onClick={onBack}
           aria-label="Back"
-          className="p-2 bg-slate-100 border border-slate-200 rounded-lg text-slate-800 hover:bg-slate-200 transition-colors"
+          className="p-2.5 bg-slate-100 border border-slate-200 rounded-lg text-slate-800 hover:bg-slate-200 transition-colors max-md:bg-white max-md:border-transparent max-md:rounded-xl max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)]"
         >
           <BackIcon className="w-4 h-4" />
         </button>
@@ -957,12 +957,12 @@ export default function OrderScreen({
           {target.label || (target.tableId ? `Spot` : 'Counter')}
         </span>
         {/* Search */}
-        <div className="ml-auto flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 min-w-0 flex-1 max-w-xs">
+        <div className="ml-auto flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 max-md:py-2.5 min-w-0 flex-1 max-w-xs max-md:bg-white max-md:border-transparent max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)]">
           <SearchIcon className="w-4 h-4 text-slate-400 shrink-0" />
           <input
             ref={searchRef}
             className="flex-1 bg-transparent outline-none text-sm text-slate-800 placeholder-slate-400 min-w-0"
-            placeholder="Search items… (/)"
+            placeholder="Search items…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             aria-label="Search items"
@@ -988,7 +988,7 @@ export default function OrderScreen({
             onClick={() => setShowCustomer((v) => !v)}
             aria-label="Customer details"
             aria-expanded={showCustomer}
-            className={`md:hidden relative shrink-0 flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${showCustomer ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}
+            className={`md:hidden relative shrink-0 flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${showCustomer ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)]'}`}
           >
             <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" strokeLinecap="round" /></svg>
             {!showCustomer && (customerName || customerPhone) && (
