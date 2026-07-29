@@ -1398,11 +1398,14 @@ export default function OrderScreen({
                       style={
                         m.imageUrl
                           ? {
-                              // Tint gradient sits BEHIND the photo — a broken/slow image falls
-                              // back to a coloured card + initial instead of blank white.
-                              backgroundImage: `url(${m.imageUrl}), linear-gradient(135deg, ${colour}33, ${colour}66)`,
+                              // Photo only in backgroundImage (never combine with a gradient — a bad
+                              // gradient value drops the whole property, hiding the image). The tint
+                              // is a SEPARATE backgroundColor so a broken/slow image falls back to a
+                              // coloured card instead of blank white.
+                              backgroundImage: `url(${m.imageUrl})`,
                               backgroundSize: 'cover',
                               backgroundPosition: 'center',
+                              backgroundColor: `${colour}22`,
                             }
                           : {
                               background: `linear-gradient(135deg, ${colour}33, ${colour}66)`,
