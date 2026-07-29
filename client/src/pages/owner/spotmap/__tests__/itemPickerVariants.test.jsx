@@ -498,8 +498,8 @@ describe('Offer preview — scoped offer eligibility reflects add-on price', () 
     const dialog = screen.getByRole('dialog', { name: /chai/i });
     fireEvent.click(within(dialog).getByText('Extra Sugar'));
     fireEvent.click(within(dialog).getByRole('button', { name: /^add/i }));
-    // Counter has two punch buttons; click "Punch (pay later)" — either fires axios
-    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+    // Counter has two punch buttons; click "Continue order" — either fires axios
+    fireEvent.click(screen.getByRole('button', { name: /continue order/i }));
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
     const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
     const line = payload.items.find((i) => i.menuItemId === 'im1');

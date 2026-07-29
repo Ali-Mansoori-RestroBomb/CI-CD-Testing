@@ -7,7 +7,7 @@
 //   - Touch targets min 44px everywhere
 //   - No emoji — inline SVG throughout children
 //   - Single mental model: spot grid is the home; OrderScreen slides in on tap
-//   - Takeaway mode: no grid — single "New order" CTA centred on screen
+//   - Flash POS (fastOrderMode 'takeaway'): no grid — FlashHome's two token lanes
 //   - fastOrderMode threaded from useRestaurant()
 
 import { useState, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
@@ -20,6 +20,9 @@ import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue, intakeChann
 import { useSocket } from '../../../hooks/useSocket.js';
 import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
+import FlashHome from './FlashHome.jsx';
+import TokenTabSheet from './TokenTabSheet.jsx';
+import { splitFlashLanes } from './flashLanes.js';
 import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import OrderScreen from './OrderScreen.jsx';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
@@ -56,24 +59,6 @@ function useFillHeight() {
   }, [measure]);
   const ref = useCallback((node) => { nodeRef.current = node; }, []);
   return [ref, h];
-}
-
-// ── Takeaway empty state ─────────────────────────────────────────────────────
-function TakeawayHome({ onNew }) {
-  return (
-    <div className="flex-1 flex flex-col items-center justify-center gap-5 p-8">
-      <div className="text-center">
-        <div className="text-lg font-black text-gray-900">Takeaway mode</div>
-        <div className="text-sm text-gray-500 mt-1">Each tap creates a new counter order</div>
-      </div>
-      <button
-        onClick={onNew}
-        className="bg-blue-600 text-white font-extrabold text-base px-10 py-4 rounded-2xl shadow-md hover:bg-blue-700 transition-colors cursor-pointer min-h-[56px]"
-      >
-        New order
-      </button>
-    </div>
-  );
 }
 
 export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
@@ -121,6 +106,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const [riders, setRiders] = useState([]); // active riders (for spot-map assignment)
   const [assigningOrder, setAssigningOrder] = useState(null); // delivery order — rider-picker sheet
   const [settlingOrder, setSettlingOrder] = useState(null); // counter/delivery order — order-mode SettleSheet
+  const [tokenTab, setTokenTab] = useState(null); // Flash POS: open token — TokenTabSheet
   const [now, setNow] = useState(Date.now()); // ticks so the elapsed timers climb live
   const [spotFilter, setSpotFilter] = useState('all'); // spot-grid status filter (all|free|running|bill)
   const [editMode, setEditMode] = useState(false); // mobile: reveal per-tile delete (desktop keeps always-on X)
@@ -132,7 +118,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   // Tell the /pos shell whether a flow (order screen / running sheet / settle) is
   // open — it hides the floating tab bar so tabs can't be switched mid-flow and
   // the bar never floats over a modal.
-  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen);
+  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab);
   useEffect(() => { onFlowChange?.(flowActive); }, [flowActive, onFlowChange]);
   // A full-screen POS flow (OrderScreen/SettleSheet/running sheet) owns the bottom with
   // its own cart/settle bar — hide the global mobile tab bar so the two don't overlap.
@@ -185,12 +171,16 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   // Counter target used in takeaway mode (no tableId)
   const takeawayTarget = { label: 'Counter / Takeaway' };
 
-  // Unpaid takeaway/counter orders — surfaced on the spot map so they can be settled here
+  // Live counter/takeaway orders — surfaced on the spot map so they can be settled here
   // instead of on the Orders page. Polled so newly-punched takeaways appear.
+  //
+  // NOTE: paid orders are fetched too, so Flash POS can split one poll into its two
+  // lanes (open tabs / paid-waiting). Table mode still shows unpaid only — it filters
+  // client-side via splitFlashLanes below.
   const fetchTakeaway = useCallback(() => {
     if (!restaurantId) return;
     axios.get(`/restaurants/${restaurantId}/orders`, {
-      params: { scope: 'counter', paymentStatus: 'unpaid', status: 'received,preparing,ready,served', limit: 50 },
+      params: { scope: 'counter', status: 'received,preparing,ready,served', limit: 50 },
     })
       .then(({ data }) => setTakeawayOrders(Array.isArray(data) ? data : (data.orders || [])))
       .catch(() => {});
@@ -343,11 +333,14 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
     }
   }
 
-  // ── Takeaway mode ────────────────────────────────────────────────────────
-  // Shared across the spot-grid home and the takeaway-only home.
+  // ── Takeaway tray (table mode) ───────────────────────────────────────────
+  // The fetch now returns PAID counter orders too so Flash POS can build its
+  // paid-waiting lane from the same poll. Table mode's tray is a settle queue,
+  // so it filters back down to unpaid here.
+  const unpaidTakeawayOrders = splitFlashLanes(takeawayOrders).openTabs;
   const takeawayTilesGrid = (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-      {takeawayOrders.map((o) => {
+      {unpaidTakeawayOrders.map((o) => {
         const startedAt = o.createdAt ? new Date(o.createdAt).getTime() : null;
         const overdue = startedAt ? isOverdue(startedAt, now, o.prepMinutes, tableLimitMin, prepBufferMin) : false;
         const channel = intakeChannel(o.intake);
@@ -441,6 +434,22 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
       })}
     </div>
   );
+
+  // Flash POS: one open token — add a round, void a line, label it, or settle.
+  const tokenTabSheet = tokenTab ? (
+    <TokenTabSheet
+      restaurantId={restaurantId}
+      order={tokenTab}
+      onAddItems={(o) => {
+        setTokenTab(null);
+        // OrderScreen in add-round mode: punching POSTs /round instead of /orders/manual.
+        setOrdering({ continueOrderId: o._id, tokenNumber: o.tokenNumber, label: `Token #${o.tokenNumber}` });
+      }}
+      onSettle={(o) => { setTokenTab(null); setSettlingOrder(o); }}
+      onRefresh={fetchTakeaway}
+      onClose={() => setTokenTab(null)}
+    />
+  ) : null;
 
   const takeawaySettleSheet = settlingOrder ? (
     <SettleSheet
@@ -539,30 +548,18 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
     }
     return (
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
-        {takeawayOrders.length === 0 ? (
-          <TakeawayHome onNew={() => setOrdering(takeawayTarget)} />
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col">
-            <div className="shrink-0 p-3">
-              <button
-                onClick={() => setOrdering(takeawayTarget)}
-                className="min-h-[52px] w-full rounded-2xl bg-blue-600 px-6 py-3.5 text-base font-extrabold text-white shadow-md transition-colors hover:bg-blue-700"
-              >
-                + New takeaway order
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto rounded-xl bg-slate-50 p-3">
-              <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>
-              {takeawayTilesGrid}
-              {deliveryOrders.length > 0 && (
-                <div className="mt-3">
-                  <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-blue-600">Delivery · {deliveryOrders.length}</p>
-                  {deliveryTilesGrid}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+        <FlashHome
+          orders={takeawayOrders}
+          now={now}
+          tableLimitMin={tableLimitMin}
+          prepBufferMin={prepBufferMin}
+          onNew={() => setOrdering(takeawayTarget)}
+          onOpenTab={setTokenTab}
+          onOpenPaid={setSettlingOrder}
+          deliveryTiles={deliveryTilesGrid}
+          deliveryCount={deliveryOrders.length}
+        />
+        {tokenTabSheet}
         {takeawaySettleSheet}
         {riderPickerModal}
       </div>
@@ -633,9 +630,9 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
       )}
 
       <div className="flex-1 min-h-0 overflow-y-auto bg-transparent md:bg-slate-50 rounded-none md:rounded-xl px-1.5 pt-2 pb-24 md:p-3 md:pb-3 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden">
-        {takeawayOrders.length > 0 && (
+        {unpaidTakeawayOrders.length > 0 && (
           <div className="mb-3">
-            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {takeawayOrders.length}</p>
+            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {unpaidTakeawayOrders.length}</p>
             {takeawayTilesGrid}
           </div>
         )}

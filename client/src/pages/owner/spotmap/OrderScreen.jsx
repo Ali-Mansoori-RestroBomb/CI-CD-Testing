@@ -161,6 +161,10 @@ export default function OrderScreen({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [isTakeaway, setIsTakeaway] = useState(fastOrderMode === 'takeaway');
+  // Flash POS add-round mode: this cart joins an existing open token. No payment
+  // path and no dine-in/takeaway toggle — the tab already decided both.
+  const isAddRound = Boolean(target.continueOrderId);
+  const addRoundLabel = `Add to token #${target.tokenNumber ?? ''}`.trim();
   const [isDelivery, setIsDelivery] = useState(false);
   const [delivery, setDelivery] = useState({ address: '', landmark: '', pinCode: '', phone: '' });
   const [deliveryFee, setDeliveryFee] = useState('');
@@ -715,6 +719,20 @@ export default function OrderScreen({
       // A Takeaway order is never tied to a spot — even if a spot was tapped, the
       // "Takeaway" toggle routes it to counter/takeaway (else it saves as dine-in
       // and shows under Dine-in in the Orders page).
+      // Flash POS add-round mode: this cart joins an EXISTING open token rather
+      // than creating a new order — same items contract, different endpoint. No
+      // payment fields: money is only ever taken from the tab.
+      if (target.continueOrderId) {
+        const { data } = await axios.post(
+          `/restaurants/${restaurantId}/orders/${target.continueOrderId}/round`,
+          { items: payload.items, ...(skipKot ? { skipKot: true } : {}) }
+        );
+        setCart([]);
+        setCharges([]);
+        onPunched?.(data);
+        return;
+      }
+
       if (isDelivery && !internal) {
         // Delivery: standalone order (never tied to a spot), carries the delivery block.
         payload.orderType = 'delivery';
@@ -828,7 +846,9 @@ export default function OrderScreen({
   handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q };
 
   /* ── render ────────────────────────────────────────────── */
-  const showToggle = fastOrderMode === 'both' || deliveryAvailable;
+  // Add-round mode inherits the token's channel — offering Dine-in/Takeaway/Delivery
+  // there would imply the round could go somewhere else. It can't.
+  const showToggle = !isAddRound && (fastOrderMode === 'both' || deliveryAvailable);
 
   const pillCls = (on) =>
     `flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
@@ -1771,8 +1791,20 @@ export default function OrderScreen({
               <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
             </div>
 
-            {!target.tableId ? (
-              /* ── Counter footer: Skip KOT + Pay & punch (primary) + Punch pay-later (secondary) ── */
+            {isAddRound ? (
+              /* ── Flash POS add-round footer: one action, no payment ── */
+              <button
+                onClick={punch}
+                disabled={placing || cart.length === 0}
+                className="w-full bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                style={{ minHeight: 48 }}
+                aria-label={addRoundLabel}
+              >
+                <CheckIcon className="w-4 h-4" />
+                {placing ? 'Adding…' : addRoundLabel}
+              </button>
+            ) : !target.tableId ? (
+              /* ── Counter footer: Skip KOT + Pay now (primary) + Continue order (secondary) ── */
               <>
                 {/* Skip KOT toggle — ui-ux-pro-max: visible label, checkbox role, ≥44px row */}
                 <label
@@ -1789,7 +1821,7 @@ export default function OrderScreen({
                   <span className="text-[13px] font-semibold text-slate-700">Skip KOT</span>
                 </label>
 
-                {/* Primary: Pay & punch */}
+                {/* Primary: Pay now (settle at punch) */}
                 <button
                   onClick={() => {
                     if (cart.length === 0) return;
@@ -1798,13 +1830,13 @@ export default function OrderScreen({
                   disabled={placing || cart.length === 0}
                   className="w-full mb-2 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   style={{ minHeight: 48 }}
-                  aria-label="Pay & punch"
+                  aria-label="Pay now"
                 >
                   <CheckIcon className="w-4 h-4" />
-                  {placing ? 'Punching…' : 'Pay & punch'}
+                  {placing ? 'Punching…' : 'Pay now'}
                 </button>
 
-                {/* Secondary row: Hold + Punch pay-later */}
+                {/* Secondary row: Hold + Continue order (open tab, pay later) */}
                 <div className="flex gap-2">
                   <button
                     onClick={hold}
@@ -1819,9 +1851,9 @@ export default function OrderScreen({
                     disabled={placing || cart.length === 0}
                     className="flex-1 bg-white border border-slate-200 disabled:opacity-50 text-slate-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors"
                     style={{ minHeight: 44 }}
-                    aria-label="Punch (pay later)"
+                    aria-label="Continue order"
                   >
-                    Punch (pay later)
+                    Continue order
                   </button>
                 </div>
                 {cart.length > 0 && (
@@ -2062,7 +2094,19 @@ export default function OrderScreen({
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
                 <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
               </div>
-              {!target.tableId ? (
+              {isAddRound ? (
+                /* ── Flash POS add-round footer (sheet): one action, no payment ── */
+                <button
+                  onClick={() => { punch(); setShowCartSheet(false); }}
+                  disabled={placing || cart.length === 0}
+                  className="w-full bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                  style={{ minHeight: 48 }}
+                  aria-label={addRoundLabel}
+                >
+                  <CheckIcon className="w-4 h-4" />
+                  {placing ? 'Adding…' : addRoundLabel}
+                </button>
+              ) : !target.tableId ? (
                 /* ── Counter footer (sheet) ── */
                 <>
                   <label
@@ -2087,10 +2131,10 @@ export default function OrderScreen({
                     disabled={placing || cart.length === 0}
                     className="w-full mb-2 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     style={{ minHeight: 48 }}
-                    aria-label="Pay & punch"
+                    aria-label="Pay now"
                   >
                     <CheckIcon className="w-4 h-4" />
-                    {placing ? 'Punching…' : 'Pay & punch'}
+                    {placing ? 'Punching…' : 'Pay now'}
                   </button>
                   <div className="flex gap-2">
                     <button
@@ -2106,9 +2150,9 @@ export default function OrderScreen({
                       disabled={placing || cart.length === 0}
                       className="flex-1 bg-white border border-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       style={{ minHeight: 44 }}
-                      aria-label="Punch (pay later)"
+                      aria-label="Continue order"
                     >
-                      Punch (pay later)
+                      Continue order
                     </button>
                   </div>
                   {cart.length > 0 && (

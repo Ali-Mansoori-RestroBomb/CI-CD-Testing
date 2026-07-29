@@ -151,8 +151,8 @@ describe('OrderScreen', () => {
 
     // in takeaway mode, toggle should not be visible, isTakeaway defaults to true
     fireEvent.click(screen.getByText('Cappuccino'));
-    // Counter uses "Punch (pay later)" for no-payment punch; use exact label
-    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+    // Counter uses "Continue order" for the no-payment punch (an open token tab)
+    fireEvent.click(screen.getByRole('button', { name: /continue order/i }));
 
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
@@ -229,10 +229,10 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     axios.post.mockClear();
   });
 
-  it('shows "Pay & punch" and "Punch (pay later)" buttons for counter target', () => {
+  it('shows "Pay now" and "Continue order" buttons for counter target', () => {
     renderCounter();
-    expect(screen.getByRole('button', { name: /pay & punch/i })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /punch \(pay later\)/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /pay now/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /continue order/i })).toBeTruthy();
   });
 
   it('shows "Skip KOT" toggle for counter target', () => {
@@ -240,17 +240,17 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     expect(screen.getByRole('checkbox', { name: /skip kot/i })).toBeTruthy();
   });
 
-  it('dine-in target does NOT show Pay & punch or Skip KOT toggle', () => {
+  it('dine-in target does NOT show Pay now or Skip KOT toggle', () => {
     renderOS(); // uses the spot target with tableId
-    expect(screen.queryByRole('button', { name: /pay & punch/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /pay now/i })).toBeNull();
     expect(screen.queryByRole('checkbox', { name: /skip kot/i })).toBeNull();
   });
 
-  it('"Pay & punch" opens SettleSheet in cart mode', async () => {
+  it('"Pay now" opens SettleSheet in cart mode', async () => {
     renderCounter();
     fireEvent.click(screen.getByText('Cappuccino')); // add to cart
-    // Click Pay & punch in the sidebar (first occurrence since sidebar is rendered for desktop)
-    const payPunchBtns = screen.getAllByRole('button', { name: /pay & punch/i });
+    // Click Pay now in the sidebar (first occurrence since sidebar is rendered for desktop)
+    const payPunchBtns = screen.getAllByRole('button', { name: /pay now/i });
     fireEvent.click(payPunchBtns[0]);
     // SettleSheet should be visible — it renders as role="dialog"
     await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
@@ -264,7 +264,7 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     renderCounter({ onPunched });
     fireEvent.click(screen.getByText('Cappuccino'));
     // Open settle sheet
-    const payPunchBtns = screen.getAllByRole('button', { name: /pay & punch/i });
+    const payPunchBtns = screen.getAllByRole('button', { name: /pay now/i });
     fireEvent.click(payPunchBtns[0]);
 
     // SettleSheet opens; Cash is default — click the primary confirm button inside the dialog
@@ -285,11 +285,11 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     await waitFor(() => expect(onPunched).toHaveBeenCalled());
   });
 
-  it('"Punch (pay later)" POSTs without paymentMethod', async () => {
+  it('"Continue order" POSTs without paymentMethod', async () => {
     const onPunched = vi.fn();
     renderCounter({ onPunched });
     fireEvent.click(screen.getByText('Cappuccino'));
-    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /continue order/i }));
 
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
@@ -309,7 +309,7 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     renderCounter();
     fireEvent.click(screen.getByText('Cappuccino'));
     fireEvent.click(screen.getByRole('checkbox', { name: /skip kot/i })); // toggle ON
-    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /continue order/i }));
 
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
@@ -323,7 +323,7 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     renderCounter();
     fireEvent.click(screen.getByText('Cappuccino'));
     // Do NOT toggle Skip KOT
-    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /continue order/i }));
 
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
     const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
@@ -411,10 +411,61 @@ describe('OrderScreen — AC/non-AC zone pricing', () => {
   it('counter target (no isAc) uses base price and sends no variant', async () => {
     renderZone(undefined, { target: { label: 'Counter' } });
     fireEvent.click(screen.getByText('Latte'));
-    fireEvent.click(screen.getByRole('button', { name: /punch \(pay later\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /continue order/i }));
     const items = await punchedItems();
     const line = items.find((i) => i.menuItemId === 'mz');
     expect(line.price).toBe(200); // base, no zone
     expect(line.variantKey).toBeUndefined();
+  });
+});
+
+// ─── Flash POS add-round mode ─────────────────────────────────────────────────
+
+const ADD_ROUND_TARGET = { continueOrderId: 'o1', tokenNumber: 7, label: 'Token #7' };
+
+describe('OrderScreen — Flash POS add-round mode', () => {
+  beforeEach(() => {
+    axios.post.mockClear();
+  });
+
+  it('shows a single "Add to token" action and no payment button', () => {
+    renderCounter({ target: ADD_ROUND_TARGET });
+    expect(screen.getAllByRole('button', { name: /add to token #7/i }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /pay now/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /continue order/i })).toBeNull();
+  });
+
+  it('POSTs the round to /round, not /orders/manual', async () => {
+    const onPunched = vi.fn();
+    renderCounter({ target: ADD_ROUND_TARGET, onPunched });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getAllByRole('button', { name: /add to token #7/i })[0]);
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        `/restaurants/${RESTAURANT_ID}/orders/o1/round`,
+        expect.objectContaining({
+          items: expect.arrayContaining([expect.objectContaining({ menuItemId: 'm1' })]),
+        })
+      )
+    );
+    await waitFor(() => expect(onPunched).toHaveBeenCalled());
+  });
+
+  it('carries no payment fields — money is only taken from the tab', async () => {
+    renderCounter({ target: ADD_ROUND_TARGET });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getAllByRole('button', { name: /add to token #7/i })[0]);
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
+    expect(payload.paymentMethod).toBeUndefined();
+    expect(payload.paymentSplits).toBeUndefined();
+    expect(payload.orderType).toBeUndefined();
+  });
+
+  it('hides the dine-in / takeaway toggle — the tab already decided the channel', () => {
+    renderCounter({ target: ADD_ROUND_TARGET, fastOrderMode: 'both' });
+    expect(screen.queryByRole('button', { name: /^takeaway$/i })).toBeNull();
   });
 });
