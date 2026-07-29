@@ -6,7 +6,7 @@ import * as selfOrderQrController from '../controllers/selfOrderQr.controller.js
 import { exportData } from '../controllers/dataExport.controller.js';
 import { auditMiddleware } from '../middleware/audit.middleware.js';
 import sessionsRouter from './sessions.routes.js';
-import { cancelOrder, voidOrderItem, decrementOrderItem } from '../controllers/order.controller.js';
+import { cancelOrder, voidOrderItem, decrementOrderItem, addOrderRound, updateOrderCustomer } from '../controllers/order.controller.js';
 import kioskRoutes from './kiosk.routes.js';
 
 const router = express.Router();
@@ -75,5 +75,11 @@ router.post('/:restaurantId/orders/:orderId/cancel', requireTableMapOrBilling, r
 router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireTableMapOrBilling, requireActivePlan, voidOrderItem);
 // "−" on the spot sheet — remove one unit (undo an accidental extra).
 router.post('/:restaurantId/orders/:orderId/items/:itemId/decrement', requireTableMapOrBilling, requireActivePlan, decrementOrderItem);
+
+// ── Flash POS token tabs ──
+// Add a round to an open counter token ("continue order"), and label a token
+// before it is settled. Same gate as the void/decrement pair above.
+router.post('/:restaurantId/orders/:orderId/round', requireTableMapOrBilling, requireActivePlan, addOrderRound);
+router.patch('/:restaurantId/orders/:orderId/customer', requireTableMapOrBilling, requireActivePlan, updateOrderCustomer);
 
 export default router;

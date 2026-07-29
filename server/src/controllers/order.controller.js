@@ -44,6 +44,7 @@ import { deductPackaging, restorePackaging } from '../services/packaging.service
 import { comparePassword } from '../services/auth.service.js';
 import { reconcileOrder } from '../services/orderReconcile.service.js';
 import { buildOrderItems } from '../services/orderItems.service.js';
+import { addRoundToOrder } from '../services/orderRound.service.js';
 import { buildWaveProgress } from '../utils/waveProgress.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
 import OrderAudit from '../models/OrderAudit.js';
@@ -2951,6 +2952,123 @@ export async function cancelOrder(req, res, next) {
     return res.status(200).json({ message: 'Order cancelled', order });
   } catch (err) {
     next(err);
+  }
+}
+
+/**
+ * PATCH /restaurants/:restaurantId/orders/:orderId/customer
+ *
+ * Label an OPEN token — "blue shirt", a name, a phone — between punch and
+ * settle. Flash POS tabs need this because nothing else can name an order
+ * before settleCounterOrder captures the customer.
+ *
+ * Body: { customerName?, customerPhone? } — an empty string clears the field.
+ *
+ * Guards: order not found → 404 · already settled → 409
+ *
+ * Auth: requireTableMapOrBilling applied in the route.
+ */
+export async function updateOrderCustomer(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const order = await Order.findOne({ _id: req.params.orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (order.payment?.status === 'paid') {
+      return res.status(409).json({ error: 'This order is already settled' });
+    }
+
+    if (req.body?.customerName !== undefined) {
+      order.customerName = String(req.body.customerName || '').trim().slice(0, 100) || undefined;
+    }
+    if (req.body?.customerPhone !== undefined) {
+      order.customerPhone = String(req.body.customerPhone || '').trim().slice(0, 20) || undefined;
+    }
+
+    await order.save();
+    res.json({ order: order.toObject() });
+  } catch (e) {
+    next(e);
+  }
+}
+
+/**
+ * POST /restaurants/:restaurantId/orders/:orderId/round
+ *
+ * Flash POS "continue order": append a round of items to an OPEN counter token.
+ * One token = one Order = one bill, so the token number and the bill are the
+ * same object across every round and settle stays settleCounterOrder.
+ *
+ * Body: { items: [{ menuItemId, quantity, variantKey?, selectedModifiers?, instructions? }] }
+ *
+ * Guards (from addRoundToOrder):
+ *   - order not found → 404
+ *   - orderType !== 'counter' → 409
+ *   - payment.status === 'paid' → 409
+ *   - status cancelled/rejected → 409
+ *   - empty items → 400
+ *
+ * Auth: requireTableMapOrBilling applied in the route (same gate as void/decrement).
+ */
+export async function addOrderRound(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const order = await Order.findOne({ _id: req.params.orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+
+    const restaurant = await Restaurant.findById(restaurantId).lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    let result;
+    try {
+      result = await addRoundToOrder(order, restaurant, { items: req.body?.items });
+    } catch (e) {
+      if (e.status) return res.status(e.status).json({ error: e.message });
+      throw e;
+    }
+
+    res.json({ order: result.order.toObject() });
+
+    // Printing and the socket fan-out run AFTER the response — the counter must
+    // not wait on a printer. Exposed so tests can await it; production never does.
+    res.roundSideEffects = (async () => {
+      const printKot =
+        restaurant.settings?.kot?.enabled !== false &&
+        restaurant.settings?.kot?.printForTakeaway !== false &&
+        req.body?.skipKot !== true;
+      if (printKot) {
+        try {
+          await printOrderKOT(result.order, restaurant, {
+            triggeredBy: 'auto-punch',
+            // Only the new round goes to the kitchen — the earlier rounds were
+            // already cooked and sent.
+            items: result.addedItems.map((i) => ({
+              name: i.name,
+              quantity: i.quantity,
+              variantLabel: i.variantLabel,
+              modifiers: (i.selectedModifiers || []).map((m) => m.label),
+              instructions: i.instructions,
+            })),
+          });
+        } catch (e) {
+          console.error('[round] KOT failed:', e.message);
+        }
+      }
+
+      try {
+        await printTokenSlip(result.order, restaurant, { items: result.addedItems });
+      } catch (e) {
+        console.error('[round] token slip failed:', e.message);
+      }
+
+      try {
+        const io = req.app.get('io');
+        io?.to(`restaurant:${restaurantId}`).emit('order:updated', result.order.toObject());
+      } catch (e) {
+        console.error('[round] socket emit failed:', e.message);
+      }
+    })();
+  } catch (e) {
+    next(e);
   }
 }
 
