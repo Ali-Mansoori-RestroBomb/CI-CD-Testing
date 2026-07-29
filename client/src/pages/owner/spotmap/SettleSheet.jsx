@@ -598,7 +598,7 @@ export default function SettleSheet({
         }
         const { data: settleRes } = await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
         if (settleRes?.luckyBill) {
-          window.alert('LUCKY BILL!\n\nThis order is FREE — collect ₹0 from the customer.');
+          window.alert('90TH CUSTOMER!\n\nThis order is FREE — collect ₹0 from the customer.');
         }
         onSettled?.();
       } else {
@@ -1225,7 +1225,7 @@ export default function SettleSheet({
 
             {luckyFree && (
               <div className="mt-2 flex items-center justify-between rounded-lg bg-green-50 px-3 py-2">
-                <span className="text-sm font-bold text-green-700">Lucky bill — this order is FREE</span>
+                <span className="text-sm font-bold text-green-700">90th Customer — this order is FREE</span>
                 <span className="text-xs font-semibold text-green-600 tabular-nums">−{rupee(grandTotal)}</span>
               </div>
             )}

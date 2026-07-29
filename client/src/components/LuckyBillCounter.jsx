@@ -65,7 +65,7 @@ export default function LuckyBillCounter({ className = '' }) {
       title={lucky.nextIsFree ? 'The next settled bill is FREE' : `${toGo} more bill${toGo === 1 ? '' : 's'} to the next free one`}
     >
       <GiftIcon className={lucky.nextIsFree ? 'text-amber-600' : 'text-gray-400'} />
-      Lucky bill {inCycle}/{everyN}
+      90th Customer {inCycle}/{everyN}
       {lucky.nextIsFree && <span className="text-amber-700">· next FREE</span>}
     </span>
   );
