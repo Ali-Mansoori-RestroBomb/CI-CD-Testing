@@ -196,6 +196,90 @@ export function escPosOrderBody(order, restaurant) {
 }
 
 /** Order / bill receipt — the shared CHADHA'S layout for a single order. */
+/**
+ * Flash POS token slip — the counter-facing receipt for an UNPAID ("continue")
+ * counter order. Big token number so it can be called across a room, the round's
+ * items, the running total, and a PAY AT COUNTER footer. The real bill prints at
+ * settle; a direct-pay punch prints its full bill instead of this.
+ *
+ * @param {object} order
+ * @param {object} restaurant
+ * @param {object} [opts]
+ * @param {Array}  [opts.items]  Print only this round's lines (defaults to the whole order)
+ */
+export function buildEscPosTokenSlip(order, restaurant, opts = {}) {
+  const o = order?.toObject?.() ?? order;
+  const lines = opts.items?.length
+    ? opts.items
+    : (o.items || []).filter((i) => i?.billAdjustment?.voided !== true);
+
+  const parts = [];
+  parts.push(bufInit());
+
+  parts.push(bufAlign(1));
+  parts.push(bufBold(true));
+  parts.push(bufDoubleHeight(true));
+  parts.push(bufLine(`TOKEN #${o.tokenNumber ?? o.orderNumber ?? ''}`));
+  parts.push(bufDoubleHeight(false));
+  parts.push(bufLine(restaurant?.name || 'Restaurant'));
+  parts.push(bufBold(false));
+  parts.push(bufAlign(0));
+  parts.push(sepLine());
+
+  for (const it of lines) {
+    const label = `${it.quantity} x ${it.name}${it.variantLabel ? ` (${it.variantLabel})` : ''}`;
+    for (const row of wrapText(label)) parts.push(bufLine(row));
+    for (const m of it.selectedModifiers || []) {
+      if (m?.label) parts.push(bufLine(`   + ${m.label}`));
+    }
+    if (it.instructions) {
+      for (const row of wrapText(`   * ${it.instructions}`)) parts.push(bufLine(row));
+    }
+  }
+
+  parts.push(sepLine());
+  parts.push(rowLine('Running total', String(Math.round(Number(o.total) || 0))));
+  parts.push(bufLine(''));
+  parts.push(bufAlign(1));
+  parts.push(bufBold(true));
+  parts.push(bufLine('PAY AT COUNTER'));
+  parts.push(bufBold(false));
+  parts.push(bufAlign(0));
+
+  return Buffer.concat([...parts, bufCut()]);
+}
+
+/**
+ * Queue a token slip for the bill printer. Silent no-op when the store has no
+ * printer configured — never throws into a punch or a round.
+ */
+export async function printTokenSlip(order, restaurant, opts = {}) {
+  const settings = restaurant?.settings || {};
+  if (!settings.printerType || settings.printerType === 'none') {
+    return { printed: false, reason: 'no_printer' };
+  }
+
+  let buffer;
+  try {
+    buffer = buildEscPosTokenSlip(order, restaurant, opts);
+  } catch (err) {
+    console.error('[token-slip] build failed:', err.message);
+    return { printed: false, reason: 'build_failed' };
+  }
+
+  try {
+    await queuePrintJob(restaurant._id || restaurant.id, buffer, {
+      type: 'bill',
+      printerKey: 'bill',
+      label: `Token slip #${order.tokenNumber ?? order.orderNumber ?? order._id}`,
+    });
+    return { printed: true };
+  } catch (err) {
+    console.error('[token-slip] print failed:', err.message);
+    return { printed: false, reason: 'print_failed' };
+  }
+}
+
 export function buildEscPosOrderReceipt(order, restaurant) {
   return Buffer.concat([bufInit(), escPosOrderBody(order, restaurant), bufCut()]);
 }

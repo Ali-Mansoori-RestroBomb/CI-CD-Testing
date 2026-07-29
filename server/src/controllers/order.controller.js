@@ -18,6 +18,7 @@ import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isIt
 import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
 import {
   printOrderReceipt,
+  printTokenSlip,
   buildEscPosOrderReceipt,
   buildEscPosBillReceipt,
   sendEscPosToLan,
@@ -1363,6 +1364,13 @@ export async function createManualOrder(req, res, next) {
     // settled without printing (print: false).
     if (paid && req.body?.print !== false) {
       await printOrderReceipt(order, restaurant);
+    }
+
+    // Flash POS: an UNPAID counter punch is a "continue order" tab — the customer
+    // walks away with a token slip (token number + items + PAY AT COUNTER) and the
+    // real bill prints at settle. A direct-pay punch printed its bill just above.
+    if (isCounter && !paid && req.body?.print !== false) {
+      await printTokenSlip(order, restaurant);
     }
 
     const wantsEbill = Boolean(paid && req.body?.sendEbill);
