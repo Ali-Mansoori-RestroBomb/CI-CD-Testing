@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import Button from '../../../components/ui/Button.jsx';
 import { getDailyReport } from '../../../api/cashRegister.js';
-import { dailyReportWhatsappHref } from './dailyReportText.js';
+import { shareDailyReportPdf } from './dailyReportPdf.js';
 
 const WhatsappIcon = ({ className }) => (
   <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -156,6 +156,22 @@ export default function DailyReport({ rid, shiftId, onClose }) {
       .catch(() => setError('Could not build the report'));
   }, [rid, shiftId]);
 
+  const [sharing, setSharing] = useState(false);
+  const share = async () => {
+    if (!report || sharing) return;
+    setSharing(true);
+    try {
+      const how = await shareDailyReportPdf(report);
+      // Downloading is a legitimate outcome on desktop, not an error — but say so,
+      // otherwise the click looks like it did nothing.
+      if (how === 'downloaded') setError('Your browser can’t share files — the PDF was downloaded instead.');
+    } catch {
+      setError('Could not prepare the PDF');
+    } finally {
+      setSharing(false);
+    }
+  };
+
   const print = () => {
     if (!report) return;
     const w = window.open('', '_blank', 'width=900,height=1000');
@@ -176,17 +192,18 @@ export default function DailyReport({ rid, shiftId, onClose }) {
           <div className="flex flex-wrap items-center gap-2">
             {report && <Button onClick={print}>Print / Save PDF</Button>}
             {report && (
-              // A plain wa.me link with no recipient — the owner picks who gets it
-              // (accountant, partner, a group), same pattern as the offer share.
-              <a
-                href={dailyReportWhatsappHref(report)}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#1EBE5B]"
+              // Shares the PDF itself through the OS share sheet, where WhatsApp is one
+              // of the targets. A wa.me link cannot carry an attachment, so on browsers
+              // that can't share files the PDF downloads instead.
+              <button
+                type="button"
+                onClick={share}
+                disabled={sharing}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#25D366] px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#1EBE5B] disabled:opacity-60"
               >
                 <WhatsappIcon className="h-4 w-4" />
-                Share on WhatsApp
-              </a>
+                {sharing ? 'Preparing…' : 'Share on WhatsApp'}
+              </button>
             )}
             <Button variant="secondary" onClick={onClose}>Close</Button>
           </div>

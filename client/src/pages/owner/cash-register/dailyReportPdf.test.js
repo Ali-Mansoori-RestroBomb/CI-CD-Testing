@@ -1,0 +1,145 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  dailyReportSections, dailyReportCaption, dailyReportFilename,
+  buildDailyReportPdf, shareDailyReportPdf,
+} from './dailyReportPdf.js';
+
+const base = {
+  restaurantName: 'Sip & Kush',
+  date: '2026-07-29T00:00:00.000Z',
+  status: 'open',
+  dining: { total: 7180, cash: 4920, upi: 400, card: 0, online: 0, unpaid: 1860 },
+  online: { swiggy: 0, zomato: 0 },
+  expenses: { groups: [{ category: 'Bakery / Bread', items: [{ name: 'Bread Loaf', qty: 20, unit: 'piece', mode: 'upi', amount: 300 }] }], total: 300 },
+  personalUse: { items: [], total: 0 },
+  cash: { openingFloat: 500, cashSales: 4920, deposits: 0, expenses: 0, personalUse: 0, discounts: 2420, cashInHand: 5420, cashInDrawer: null, variance: null },
+  digital: { upiSales: 400, cardSales: 0, onlineSales: 0, salesIn: 400, expenses: 0, withdrawals: 0, netToBank: 400 },
+  internal: { total: { count: 0, cost: 0, menu: 0 }, lines: [] },
+};
+
+const titles = (r) => dailyReportSections(r).map((s) => s.title);
+const section = (r, t) => dailyReportSections(r).find((s) => s.title === t);
+const flat = (r) => dailyReportSections(r).flatMap((s) => s.rows.map((row) => row.join(' ')));
+
+describe('dailyReportSections', () => {
+  it('writes money as "Rs." — jsPDF helvetica has no rupee glyph', () => {
+    const all = flat(base).join('\n');
+    expect(all).toContain('Rs. 7,180');
+    expect(all).not.toContain('₹');
+  });
+
+  it('keeps the renamed cash wording', () => {
+    const rows = section(base, 'Cash').rows.map((r) => r[0]);
+    expect(rows).toContain('Total');
+    expect(rows).toContain('Cash in hand');
+    expect(rows).not.toContain('Total cash in hand');
+    expect(rows).not.toContain('Cash in drawer (counted)');
+  });
+
+  it('shows unpaid only when a bill is open', () => {
+    expect(flat(base).join()).toMatch(/Unpaid \(open bills\)/);
+    expect(flat({ ...base, dining: { ...base.dining, unpaid: 0 } }).join()).not.toMatch(/Unpaid/);
+  });
+
+  it('omits sections with nothing to say', () => {
+    const t = titles(base);
+    expect(t).not.toContain('Online sale (aggregator)');   // both zero
+    expect(t).not.toContain('Personal use');               // none
+    expect(t).not.toContain('Internal / given away (not sales)');
+    expect(t).toContain('Digital (UPI / Card)');           // has activity
+  });
+
+  it('drops the digital section on a cash-only day', () => {
+    const cashOnly = { ...base, digital: { upiSales: 0, cardSales: 0, onlineSales: 0, salesIn: 0, expenses: 0, withdrawals: 0, netToBank: 0 } };
+    expect(titles(cashOnly)).not.toContain('Digital (UPI / Card)');
+  });
+
+  it('lists expenses under their category, tagging non-cash modes', () => {
+    const rows = section(base, 'Expenses').rows;
+    expect(rows[0][0]).toBe('Bakery / Bread');
+    expect(rows[1][0]).toMatch(/Bread Loaf \(20 piece\) \[UPI\]/);
+    expect(rows[rows.length - 1]).toEqual(['TOTAL EXP', 'Rs. 300']);
+  });
+
+  it('renders the give-away ledger grouped by ticket', () => {
+    const withGiveaways = {
+      ...base,
+      internal: {
+        total: { count: 2, cost: 0, menu: 659 },
+        lines: [{ staffName: 'Anita Patel', reason: 'staff_meal', cost: 0, menu: 379, items: [{ name: 'Pasta', qty: 1, menu: 279 }] }],
+      },
+    };
+    const rows = section(withGiveaways, 'Internal / given away (not sales)').rows;
+    expect(rows[0]).toEqual(['Anita Patel · Staff meal', 'Rs. 379']);
+    expect(rows[1][0]).toMatch(/Pasta x1/);
+    expect(rows[rows.length - 1][0]).toBe('Total given away');
+  });
+
+  it('adds the bank-out lines only for the extended report', () => {
+    expect(flat(base).join()).not.toMatch(/Cash to bank/);
+    const ext = { ...base, extendedReport: true, grandTotalSale: 7180, cash: { ...base.cash, retainedFloat: 500, cashToBank: 4920 } };
+    expect(titles(ext)).toContain('Grand total sale');
+    expect(flat(ext).join()).toMatch(/Cash to bank Rs. 4,920/);
+  });
+
+  it('survives a bare report object', () => {
+    expect(() => dailyReportSections({})).not.toThrow();
+    expect(dailyReportSections({}).length).toBeGreaterThan(0);
+  });
+});
+
+describe('caption + filename', () => {
+  it('captions with the store, the date and the open caveat', () => {
+    expect(dailyReportCaption(base)).toMatch(/^Sip & Kush — Daily Report \d{2} \w{3} 2026 \(open, so far\)$/);
+    expect(dailyReportCaption({ ...base, status: 'closed' })).not.toMatch(/open, so far/);
+  });
+
+  it('builds a slugged, dated filename', () => {
+    expect(dailyReportFilename(base)).toBe('daily-report-sip-kush-2026-07-29.pdf');
+  });
+});
+
+describe('buildDailyReportPdf', () => {
+  it('produces a real PDF document', () => {
+    const doc = buildDailyReportPdf(base);
+    expect(doc.internal.getNumberOfPages()).toBeGreaterThanOrEqual(1);
+    expect(doc.output('datauristring').startsWith('data:application/pdf')).toBe(true);
+  });
+
+  it('paginates a very long day rather than overflowing one page', () => {
+    const busy = {
+      ...base,
+      expenses: { groups: [{ category: 'Groceries', items: Array.from({ length: 120 }, (_, i) => ({ name: `Item ${i}`, amount: 100 })) }], total: 12000 },
+    };
+    expect(buildDailyReportPdf(busy).internal.getNumberOfPages()).toBeGreaterThan(1);
+  });
+});
+
+describe('shareDailyReportPdf', () => {
+  it('shares the PDF as a file when the browser can', async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    const nav = { canShare: () => true, share };
+    expect(await shareDailyReportPdf(base, { nav })).toBe('shared');
+
+    const arg = share.mock.calls[0][0];
+    expect(arg.files).toHaveLength(1);
+    expect(arg.files[0].name).toBe('daily-report-sip-kush-2026-07-29.pdf');
+    expect(arg.files[0].type).toBe('application/pdf');
+    expect(arg.text).toContain('Sip & Kush');
+  });
+
+  it('downloads instead when file sharing is unsupported', async () => {
+    const nav = { canShare: () => false };
+    expect(await shareDailyReportPdf(base, { nav })).toBe('downloaded');
+  });
+
+  it('downloads when there is no share support at all', async () => {
+    expect(await shareDailyReportPdf(base, { nav: {} })).toBe('downloaded');
+  });
+
+  it('does not fall back to a download when the user dismisses the sheet', async () => {
+    const abort = Object.assign(new Error('cancelled'), { name: 'AbortError' });
+    const nav = { canShare: () => true, share: vi.fn().mockRejectedValue(abort) };
+    expect(await shareDailyReportPdf(base, { nav })).toBe('cancelled');
+  });
+});

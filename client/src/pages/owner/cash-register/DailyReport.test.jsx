@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import DailyReport from './DailyReport.jsx';
 import { getDailyReport } from '../../../api/cashRegister.js';
 
@@ -94,25 +94,38 @@ describe('DailyReport — merged give-away ledger', () => {
   });
 });
 
-describe('DailyReport — share on WhatsApp', () => {
-  it('offers a wa.me link carrying the report text, with no fixed recipient', async () => {
+describe('DailyReport — share the PDF on WhatsApp', () => {
+  it('hands the report PDF to the OS share sheet', async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, canShare: () => true, share });
     getDailyReport.mockResolvedValue({ data: base });
-    render(<DailyReport rid="r1" onClose={() => {}} />);
-    const link = await screen.findByRole('link', { name: /share on whatsapp/i });
 
-    expect(link.getAttribute('target')).toBe('_blank');
-    const href = link.getAttribute('href');
-    expect(href.startsWith('https://wa.me/?text=')).toBe(true);   // no recipient in the URL
-    const text = decodeURIComponent(href.replace('https://wa.me/?text=', ''));
-    expect(text).toContain('9 Teas Virar');
-    expect(text).toMatch(/Total Dining Sale/);
-    expect(text).toMatch(/Cash in hand/);
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    const btn = await screen.findByRole('button', { name: /share on whatsapp/i });
+    fireEvent.click(btn);
+
+    await waitFor(() => expect(share).toHaveBeenCalled());
+    const arg = share.mock.calls[0][0];
+    expect(arg.files[0].type).toBe('application/pdf');
+    expect(arg.files[0].name).toMatch(/^daily-report-9-teas-virar-/);
+    vi.unstubAllGlobals();
   });
 
-  it('shows no share link until the report has loaded', () => {
+  it('says so when the browser can only download the PDF', async () => {
+    vi.stubGlobal('navigator', { ...navigator, canShare: () => false });
+    getDailyReport.mockResolvedValue({ data: base });
+
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /share on whatsapp/i }));
+
+    await waitFor(() => expect(screen.getByText(/downloaded instead/i)).toBeTruthy());
+    vi.unstubAllGlobals();
+  });
+
+  it('shows no share button until the report has loaded', () => {
     getDailyReport.mockReturnValue(new Promise(() => {}));
     render(<DailyReport rid="r1" onClose={() => {}} />);
-    expect(screen.queryByRole('link', { name: /share on whatsapp/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /share on whatsapp/i })).toBeNull();
   });
 });
 
