@@ -43,6 +43,7 @@ import { deductPackaging, restorePackaging } from '../services/packaging.service
 import { comparePassword } from '../services/auth.service.js';
 import { reconcileOrder } from '../services/orderReconcile.service.js';
 import { buildOrderItems } from '../services/orderItems.service.js';
+import { buildWaveProgress } from '../utils/waveProgress.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
 import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
@@ -133,31 +134,6 @@ export async function upsertOpenSession({ restaurantId, tableId, now = new Date(
     { upsert: true, new: true }
   );
   return session;
-}
-
-function buildWaveProgress(orderItems, kitchenSettings) {
-  const courseSet = new Set();
-  for (const item of orderItems) {
-    if (item.courseOrder) courseSet.add(item.courseOrder);
-  }
-  if (courseSet.size === 0) return undefined;
-  const sorted = [...courseSet].sort((a, b) => a - b);
-  const stations = kitchenSettings?.stations || [];
-  const now = new Date();
-  return sorted.map((co, i) => {
-    const itemForCourse = orderItems.find((it) => it.courseOrder === co && it.stationName);
-    let station = itemForCourse?.stationName || null;
-    if (!station && stations.length > 0) {
-      const match = stations.find((s) => s.courseOrders?.includes(co));
-      if (match) station = match.name;
-    }
-    return {
-      courseOrder: co,
-      stationName: station || undefined,
-      status: i === 0 ? 'active' : 'queued',
-      firedAt: i === 0 ? now : undefined,
-    };
-  });
 }
 
 function assertRestaurantMatch(req) {

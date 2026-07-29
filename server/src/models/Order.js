@@ -34,6 +34,12 @@ const OrderItemSchema = new Schema({
   variantLabel: { type: String },
   selectedModifiers: { type: [SelectedModifierSchema], default: undefined },
   courseOrder: { type: Number },
+  /**
+   * Which round this line arrived in. 1 (or absent) = the punch that opened the
+   * order; 2,3… = Flash POS "continue order" rounds appended to the same token.
+   * Drives the round grouping in the token tab sheet and the per-round KOT.
+   */
+  roundSeq: { type: Number },
   source: { type: String, enum: ['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'], default: 'manual' },
   /** Cafe KDS: prepared quantity so far (when === quantity, line is done). */
   preparedQty: { type: Number, default: 0 },
