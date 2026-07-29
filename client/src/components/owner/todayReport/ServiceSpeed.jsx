@@ -7,7 +7,7 @@ function Stat({ label, value, sub, tone = 'text-gray-900' }) {
   return (
     <div className="rounded-lg border border-gray-100 bg-gray-50 p-3">
       <p className="text-xs text-gray-500">{label}</p>
-      <p className={`mt-0.5 text-xl font-bold ${tone}`}>{value}</p>
+      <p className={`mt-0.5 text-xl font-bold tabular-nums tracking-tight ${tone}`}>{value}</p>
       {sub && <p className="text-[11px] text-gray-400">{sub}</p>}
     </div>
   );
@@ -24,7 +24,7 @@ export default function ServiceSpeed({ serviceSpeed }) {
       : 'text-green-700';
 
   return (
-    <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-card">
+    <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-card max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
       <div className="mb-3 flex items-baseline justify-between">
         <h3 className="text-sm font-semibold text-gray-900">Service speed</h3>
         {s.tableTimeLimitMinutes != null && (
