@@ -37,7 +37,7 @@ export default function ReportsOffersPage() {
 
   return (
     <div>
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between max-md:flex-wrap max-md:gap-2">
         <ReportDateRange value={range} onChange={setRange} />
         {data && !isEmpty && (
           <button type="button" onClick={exportCsv} className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
@@ -62,8 +62,8 @@ export default function ReportsOffersPage() {
               <span className="text-2xl font-black tabular-nums text-white">{money(data.totals.revenue)}</span>
             </div>
 
-            <div className="overflow-x-auto rounded-xl border border-gray-200">
-              <table className="w-full text-sm">
+            <div className="overflow-x-auto rounded-xl border border-gray-200 max-md:rounded-2xl">
+              <table className="w-full min-w-[520px] text-sm">
                 <thead>
                   <tr className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
                     <th className="px-3 py-2">Offer</th>

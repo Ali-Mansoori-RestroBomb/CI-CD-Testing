@@ -67,15 +67,17 @@ export default function ReportsPnlPage() {
         )}
       </div>
 
-      <div className="flex items-center justify-between">
-        <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden">
-          <button onClick={() => chooseView('simple')} className={`px-4 py-1.5 text-sm ${view === 'simple' ? 'bg-primary-600 text-white' : 'bg-white text-gray-700'}`}>Simple</button>
-          <button onClick={() => chooseView('detailed')} className={`px-4 py-1.5 text-sm ${view === 'detailed' ? 'bg-primary-600 text-white' : 'bg-white text-gray-700'}`}>Detailed</button>
+      <div className="flex items-center justify-between max-md:flex-col max-md:items-stretch max-md:gap-3">
+        <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden max-md:self-start">
+          <button onClick={() => chooseView('simple')} className={`px-4 py-1.5 text-sm max-md:min-h-[40px] ${view === 'simple' ? 'bg-primary-600 text-white' : 'bg-white text-gray-700'}`}>Simple</button>
+          <button onClick={() => chooseView('detailed')} className={`px-4 py-1.5 text-sm max-md:min-h-[40px] ${view === 'detailed' ? 'bg-primary-600 text-white' : 'bg-white text-gray-700'}`}>Detailed</button>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 max-md:w-full max-md:justify-between">
           <label className="text-sm flex items-center gap-1"><input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />Compare</label>
-          <button onClick={() => downloadPnlReport(restaurantId, from, to, 'csv')} className="text-sm text-primary-600">Export CSV</button>
-          <button onClick={() => downloadPnlReport(restaurantId, from, to, 'pdf')} className="text-sm text-primary-600">Export PDF</button>
+          <div className="flex items-center gap-3">
+            <button onClick={() => downloadPnlReport(restaurantId, from, to, 'csv')} className="text-sm text-primary-600">Export CSV</button>
+            <button onClick={() => downloadPnlReport(restaurantId, from, to, 'pdf')} className="text-sm text-primary-600">Export PDF</button>
+          </div>
         </div>
       </div>
 

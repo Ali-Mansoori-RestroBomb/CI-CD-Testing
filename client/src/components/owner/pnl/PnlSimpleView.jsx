@@ -31,7 +31,7 @@ export default function PnlSimpleView({ report }) {
         <MoneyInIcon className="w-10 h-10 text-green-600" />
         <div>
           <div className="text-sm text-gray-600">Money in</div>
-          <div className="text-3xl font-extrabold text-gray-900">{rupee(c.netSales)}</div>
+          <div className="text-3xl font-extrabold tabular-nums tracking-tight text-gray-900 max-md:text-2xl">{rupee(c.netSales)}</div>
           <Trend delta={d?.netSales} />
         </div>
       </div>
@@ -39,12 +39,12 @@ export default function PnlSimpleView({ report }) {
         <MoneyOutIcon className="w-10 h-10 text-red-600" />
         <div>
           <div className="text-sm text-gray-600">Money out</div>
-          <div className="text-3xl font-extrabold text-gray-900">{rupee(moneyOut)}</div>
+          <div className="text-3xl font-extrabold tabular-nums tracking-tight text-gray-900 max-md:text-2xl">{rupee(moneyOut)}</div>
         </div>
       </div>
       <div className={`rounded-2xl p-6 text-center ${profit ? 'bg-green-600' : 'bg-red-600'}`}>
         <div className="text-white/90 text-base font-medium">{profit ? 'You kept' : 'Short by'}</div>
-        <div className="text-5xl font-black text-white">{rupee(Math.abs(c.netProfit))}</div>
+        <div className="text-5xl font-black tabular-nums tracking-tight text-white max-md:text-4xl">{rupee(Math.abs(c.netProfit))}</div>
         <div className="mt-1 flex justify-center">{profit ? <ArrowUpIcon className="w-7 h-7 text-white" /> : <ArrowDownIcon className="w-7 h-7 text-white" />}</div>
       </div>
       <div>

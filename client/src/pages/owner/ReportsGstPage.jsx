@@ -236,8 +236,8 @@ function SummaryBlock({ title, sections, note, emptyText }) {
       {sections.length === 0 ? (
         <p className="text-sm text-gray-500">{emptyText || 'No data.'}</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+        <div className="overflow-x-auto max-md:-mx-1">
+          <table className="w-full min-w-[560px] text-sm">
             <thead>
               <tr className="border-b text-left text-gray-600">
                 <th className="py-1">Section</th>

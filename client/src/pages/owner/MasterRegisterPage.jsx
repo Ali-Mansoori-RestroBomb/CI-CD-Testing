@@ -87,7 +87,7 @@ export default function MasterRegisterPage() {
     <div>
       <PageHeader title="Master Register" subtitle="Monthly cash audit — every day, every rupee" />
 
-      <div className="mb-4 flex items-center gap-3">
+      <div className="mb-4 flex items-center gap-3 max-md:flex-wrap">
         <button type="button" aria-label="Previous month" onClick={() => setMonth((m) => stepMonth(m, -1))}
           className="rounded-lg border border-gray-200 p-2 hover:bg-gray-50">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 18l-6-6 6-6" /></svg>
@@ -134,8 +134,8 @@ export default function MasterRegisterPage() {
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
-            <table className="w-full text-sm">
+          <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white max-md:rounded-2xl">
+            <table className="w-full min-w-[1000px] text-sm">
               <thead>
                 <tr className="border-b bg-gray-50 text-left text-xs uppercase text-gray-500">
                   <th className="px-3 py-2">Date</th><th className="px-3 py-2">Status</th>
@@ -218,7 +218,7 @@ export default function MasterRegisterPage() {
 
 function LeakPanel({ title, rows, empty, total, totalLabel }) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3">
+    <div className="rounded-xl border border-gray-200 bg-white p-3 max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
       <div className="mb-2 flex items-baseline justify-between gap-2 border-b border-gray-100 pb-2">
         <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{title}</p>
         {total != null && rows.length > 0 && (
@@ -249,9 +249,9 @@ function LeakPanel({ title, rows, empty, total, totalLabel }) {
 
 function StatCard({ label, value, sub, chips = [] }) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3">
+    <div className="rounded-xl border border-gray-200 bg-white p-3 max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
       <p className="text-xs font-medium uppercase text-gray-500">{label}</p>
-      <p className="mt-1 text-lg font-bold tabular-nums">{value}</p>
+      <p className="mt-1 text-lg font-bold tabular-nums tracking-tight">{value}</p>
       {sub && <p className="mt-0.5 text-[11px] text-gray-400">{sub}</p>}
       {chips.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-1">

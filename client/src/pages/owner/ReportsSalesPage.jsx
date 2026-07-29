@@ -22,10 +22,14 @@ const PRESETS = [
 const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 function Kpi({ label, value, sub, hero }) {
+  // Premium soft shadow on mobile; non-hero tiles drop the border, hero keeps its tint.
+  const premiumMobile = hero
+    ? 'max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]'
+    : 'max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]';
   return (
-    <div className={`rounded-xl border p-4 ${hero ? 'border-primary-200 bg-primary-50/50' : 'border-gray-200 bg-white'}`}>
+    <div className={`rounded-xl border p-4 max-md:rounded-2xl ${premiumMobile} ${hero ? 'border-primary-200 bg-primary-50/50' : 'border-gray-200 bg-white'}`}>
       <div className="text-xs font-medium text-gray-500">{label}</div>
-      <div className={`mt-1 font-semibold tabular-nums ${hero ? 'text-2xl text-primary-700' : 'text-lg text-gray-900'}`}>{value}</div>
+      <div className={`mt-1 font-semibold tabular-nums tracking-tight ${hero ? 'text-2xl text-primary-700' : 'text-lg text-gray-900'}`}>{value}</div>
       {sub != null && <div className="mt-0.5 text-xs text-gray-400">{sub}</div>}
     </div>
   );
@@ -47,7 +51,7 @@ function CalendarIcon() {
 }
 function Table({ head, rows, right = [] }) {
   return (
-    <div className="overflow-x-auto rounded-lg border border-gray-200">
+    <div className="overflow-x-auto rounded-lg border border-gray-200 max-md:rounded-2xl">
       <table className="min-w-full text-sm">
         <thead className="bg-gray-50 text-gray-600">
           <tr>{head.map((h, i) => <th key={i} className={`px-3 py-2 font-medium ${right.includes(i) ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr>
@@ -79,7 +83,7 @@ function CategoryTable({ categories }) {
   const [open, setOpen] = useState({});
   const toggle = (c) => setOpen((o) => ({ ...o, [c]: !o[c] }));
   return (
-    <div className="overflow-x-auto rounded-lg border border-gray-200">
+    <div className="overflow-x-auto rounded-lg border border-gray-200 max-md:rounded-2xl">
       <table className="min-w-full text-sm">
         <thead className="bg-gray-50 text-gray-600">
           <tr>
@@ -216,15 +220,15 @@ export default function ReportsSalesPage() {
     `rounded-lg px-3 py-1.5 text-sm font-medium transition ${on ? 'bg-primary-600 text-white shadow-sm' : 'bg-white text-gray-600 ring-1 ring-inset ring-gray-200 hover:bg-gray-50'}`;
 
   return (
-    <div className="space-y-5 px-4 pb-8">
-      {/* Report-type switcher — segmented control */}
-      <div className="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1">
+    <div className="space-y-5 px-4 pb-8 max-md:px-0">
+      {/* Report-type switcher — segmented control; scrolls horizontally on mobile (7 types) */}
+      <div className="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&::-webkit-scrollbar]:hidden">
         {TYPES.map((t) => {
           const on = type === t.key;
           return (
             <button key={t.key} type="button"
               onClick={() => { if (t.key !== type) { setData(null); setType(t.key); } }}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${on ? 'bg-white text-gray-900 shadow-sm ring-1 ring-black/5' : 'text-gray-500 hover:text-gray-900'}`}>
+              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition max-md:shrink-0 max-md:whitespace-nowrap ${on ? 'bg-white text-gray-900 shadow-sm ring-1 ring-black/5' : 'text-gray-500 hover:text-gray-900'}`}>
               {t.label}
             </button>
           );
@@ -290,7 +294,7 @@ export default function ReportsSalesPage() {
           {type === 'hourly' && <Table head={['Hour', 'Orders', 'Net sales']} right={[1, 2]} rows={(data.hourly || []).filter((h) => h.orders > 0).map((h) => [`${String(h.hour).padStart(2, '0')}:00`, h.orders, inr(h.netSales)])} />}
           {type === 'items' && (
             <div className="space-y-3">
-              <div className="overflow-x-auto rounded-lg border border-gray-200">
+              <div className="overflow-x-auto rounded-lg border border-gray-200 max-md:rounded-2xl">
                 <table className="min-w-full text-sm">
                   <thead className="bg-gray-50 text-gray-600">
                     <tr>

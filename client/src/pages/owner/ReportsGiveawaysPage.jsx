@@ -11,7 +11,7 @@ const toCsv = (header, rows) => [header, ...rows].map((r) => r.map(csvCell).join
 
 function Panel({ title, empty, rows }) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3">
+    <div className="rounded-xl border border-gray-200 bg-white p-3 max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
       <p className="mb-2 border-b border-gray-100 pb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">{title}</p>
       {rows.length === 0 ? (
         <p className="py-1 text-sm text-gray-400">{empty}</p>
@@ -67,7 +67,7 @@ export default function ReportsGiveawaysPage() {
 
   return (
     <div>
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between max-md:flex-wrap max-md:gap-2">
         <ReportDateRange value={range} onChange={setRange} />
         {data && !isEmpty && (
           <button type="button" onClick={exportCsv} className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
