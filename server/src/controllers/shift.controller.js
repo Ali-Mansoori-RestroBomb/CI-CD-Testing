@@ -257,7 +257,7 @@ export async function getCurrentShift(req, res, next) {
     // All four window reads are independent — fetch in parallel, then tally in memory.
     const [orders, expenses, discSessions, creditPOsRaw] = await Promise.all([
       Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
-        .select('total paymentMethod payment.split status orderNumber createdAt tableNumber items discountAmount').lean(),
+        .select('total paymentMethod payment.split payment.status orderType status orderNumber createdAt tableNumber items discountAmount').lean(),
       Expense.find({
         restaurantId: rid, 'approval.status': 'approved',
         'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
@@ -405,6 +405,21 @@ export async function getCurrentShift(req, res, next) {
         total: Math.round((digitalExpenseTotal + digitalWithdrawalTotal) * 100) / 100,
       },
       inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
+      // Flash POS: counter tokens still carrying an unpaid tab in this window.
+      // Surfaced on the close sheet so a forgotten tab is seen BEFORE the drawer
+      // is counted. Informational — it never blocks the close.
+      openTokenTabs: (() => {
+        const tabs = orders.filter(
+          (o) => o.orderType === 'counter'
+            && o.status !== 'cancelled'
+            && o.status !== 'rejected'
+            && o.payment?.status !== 'paid',
+        );
+        return {
+          count: tabs.length,
+          total: Math.round(tabs.reduce((sum, o) => sum + (Number(o.total) || 0), 0)),
+        };
+      })(),
       entries: allEntries, creditPOs,
       pettyCash,
       orders: { count, revenue },

@@ -39,6 +39,11 @@ const ShiftReportSchema = new Schema(
     totalRevenue: { type: Number, default: 0 },
     cancelledOrders: { type: Number, default: 0 },
     cancelledAmount: { type: Number, default: 0 },
+    /** Flash POS tokens still unpaid when this drawer closed — a warning, not a block. */
+    openTokenTabs: {
+      count: { type: Number, default: 0 },
+      total: { type: Number, default: 0 },
+    },
     notes: { type: String },
     status: { type: String, enum: ['open', 'closed'], default: 'closed' },
     // Closed by the day-end cron (drawer left open past the business-day boundary).

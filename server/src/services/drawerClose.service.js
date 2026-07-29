@@ -65,6 +65,21 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
 
   const cashSales = cashExpected; // the loop above summed cash-payment orders
 
+  // Flash POS: counter tokens still carrying an unpaid tab when the drawer closes.
+  // Surfaced on the close report so forgotten tabs are seen instead of silently
+  // rolling over — informational only, it never blocks or auto-settles anything.
+  // Read off the orders already fetched above, so no extra query.
+  const unpaidTabs = orders.filter(
+    (o) => o.orderType === 'counter'
+      && o.status !== 'cancelled'
+      && o.status !== 'rejected'
+      && o.payment?.status !== 'paid',
+  );
+  const openTokenTabs = {
+    count: unpaidTabs.length,
+    total: Math.round(unpaidTabs.reduce((sum, o) => sum + (Number(o.total) || 0), 0)),
+  };
+
   const cleanDenominations = Array.isArray(denominations)
     ? denominations
         .filter((d) => d && typeof d === 'object')
@@ -123,6 +138,7 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     totalRevenue,
     cancelledOrders,
     cancelledAmount,
+    openTokenTabs,
     notes: notes || '',
   };
 }
