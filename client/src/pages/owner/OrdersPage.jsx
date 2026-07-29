@@ -1017,9 +1017,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               const action = getNextAction(order);
               return (
                 <div key={order._id} onClick={() => setSelectedOrder(order)}
-                  className="cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md">
+                  className="cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:hover:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:active:scale-[0.99]">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-sm font-semibold text-gray-900">
+                    <span className="font-mono text-sm font-semibold tabular-nums text-gray-900">
                       {orderDisplayNo(order)}
                     </span>
                     <div className="flex flex-col items-end gap-1">
@@ -1034,9 +1034,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   <p className="mt-2 text-sm font-medium text-gray-900">{order.customerName || '—'}</p>
                   <p className="text-[12px] text-gray-400">{getOrderContext(order, labels)}</p>
                   <p className="mt-2 truncate text-[12px] text-gray-500">{truncateItems(order.items)}</p>
-                  <div className="mt-3 flex items-center justify-between">
-                    <TotalCell order={order} />
-                    <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+                  <div className="mt-3 flex items-center justify-between max-md:mt-4">
+                    <span className="max-md:tabular-nums max-md:tracking-tight"><TotalCell order={order} /></span>
+                    <div className="flex gap-1 max-md:flex-wrap max-md:justify-end max-md:gap-2" onClick={(e) => e.stopPropagation()}>
                       {order.intake === 'self_qr' && (
                         <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
                           Self-order
@@ -1044,14 +1044,14 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                       )}
                       {action && (
                         <button onClick={() => advanceOrder(order, action.next)}
-                          className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800">
+                          className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800 max-md:rounded-xl max-md:bg-gradient-to-b max-md:from-blue-600 max-md:to-blue-700 max-md:px-4 max-md:py-2 max-md:text-[13px] max-md:font-semibold max-md:shadow-[0_4px_12px_-4px_rgba(37,99,235,0.6)]">
                           {action.label}
                         </button>
                       )}
                       {isCounterOrder(order) && !isCounterPaid(order) && (
                         <button
-                          onClick={() => setSettleSheetOrder(order)}
-                          className="rounded-full bg-green-600 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-green-700"
+                          onClick={() => openSettleSheet(order)}
+                          className="rounded-full bg-green-600 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-green-700 max-md:rounded-xl max-md:bg-gradient-to-b max-md:from-green-600 max-md:to-green-700 max-md:px-4 max-md:py-2 max-md:text-[13px] max-md:font-semibold max-md:shadow-[0_4px_12px_-4px_rgba(22,163,74,0.5)]"
                           style={{ minHeight: 28 }}
                         >
                           Settle / Pay
