@@ -96,7 +96,10 @@ export default function FullScreenPos() {
   // Hide the tab bar while a POS flow (order screen / running sheet / settle) is
   // open — no mid-flow tab switches, no bar floating over modals.
   const [posFlowActive, setPosFlowActive] = useState(false);
-  const pickupBoardEnabled = Boolean(restaurant?.flags?.pickupBoard);
+  // The board IS the point of a token system, so Flash POS always gets it; the
+  // flag remains the opt-in for table-mode stores.
+  const flashMode = restaurant?.settings?.fastOrderMode === 'takeaway';
+  const pickupBoardEnabled = Boolean(restaurant?.flags?.pickupBoard) || flashMode;
   // A stale saved 'board' preference on a store without the flag falls back to POS.
   const activeView = view === 'board' && !pickupBoardEnabled ? 'pos' : view;
 
