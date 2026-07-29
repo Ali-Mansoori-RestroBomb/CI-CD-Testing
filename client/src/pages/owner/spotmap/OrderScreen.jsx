@@ -535,6 +535,16 @@ export default function OrderScreen({
     return mg.length > 0 || up.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
   };
 
+  /** True only when the item has a real size or add-on group (needsPicker minus the
+      upsell-only case). Drives the on-card control: options → qty badge (tap re-opens
+      the picker); no options → inline − n + stepper. */
+  const hasOptions = (item) => {
+    const m = fullItem(item);
+    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+    const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
+    return mg.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
+  };
+
   /** Push a picker line (no merge — each Add from picker is its own line). */
   const addPickedLine = (line) => setCart((c) => [...c, line]);
 
@@ -1370,7 +1380,7 @@ export default function OrderScreen({
                     {/* Top-right: qty badge for PICKER items (their qty is edited via the
                         picker, not inline); veg dot when nothing is in the cart yet. Plain
                         items with qty>0 get the inline − n + stepper in the Info block below. */}
-                    {qty > 0 && needsPicker(m) ? (
+                    {qty > 0 && hasOptions(m) ? (
                       <span className="absolute top-1.5 right-1.5 z-10 bg-blue-600 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 flex items-center justify-center px-1">
                         {qty}
                       </span>
@@ -1440,7 +1450,7 @@ export default function OrderScreen({
                       {/* Inline − n + stepper for plain items already in the cart. Controls are
                           role="button" spans (NOT <button>, which can't nest in the card button)
                           and stopPropagation so the card's tap-to-add never double-fires. */}
-                      {qty > 0 && !needsPicker(m) && (
+                      {qty > 0 && !hasOptions(m) && (
                         <span
                           className="mt-1.5 inline-flex items-center overflow-hidden rounded-lg border-2 border-blue-600"
                           onClick={(e) => e.stopPropagation()}
