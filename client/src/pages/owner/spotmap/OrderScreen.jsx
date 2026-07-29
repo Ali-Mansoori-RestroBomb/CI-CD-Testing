@@ -1380,11 +1380,11 @@ export default function OrderScreen({
                     {/* Top-right: qty badge for PICKER items (their qty is edited via the
                         picker, not inline); veg dot when nothing is in the cart yet. Plain
                         items with qty>0 get the inline − n + stepper in the Info block below. */}
-                    {qty > 0 && hasOptions(m) ? (
-                      <span className="absolute top-1.5 right-1.5 z-10 bg-blue-600 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 flex items-center justify-center px-1">
+                    {qty > 0 ? (
+                      <span className={`absolute top-1.5 right-1.5 z-10 bg-blue-600 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 items-center justify-center px-1 ${hasOptions(m) ? 'flex' : 'hidden md:flex'}`}>
                         {qty}
                       </span>
-                    ) : qty === 0 && m.isVeg ? (
+                    ) : m.isVeg ? (
                       <span
                         className="absolute top-2 right-2 z-10 w-3 h-3 rounded-full border-2 border-white"
                         style={{ backgroundColor: '#22c55e' }}
@@ -1448,7 +1448,7 @@ export default function OrderScreen({
                           and stopPropagation so the card's tap-to-add never double-fires. */}
                       {qty > 0 && !hasOptions(m) && (
                         <span
-                          className="mt-1.5 inline-flex items-center overflow-hidden rounded-lg border-2 border-blue-600"
+                          className="mt-1.5 md:hidden inline-flex items-center overflow-hidden rounded-lg border-2 border-blue-600"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <span
