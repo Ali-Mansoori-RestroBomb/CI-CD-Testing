@@ -94,6 +94,28 @@ describe('DailyReport — merged give-away ledger', () => {
   });
 });
 
+describe('DailyReport — share on WhatsApp', () => {
+  it('offers a wa.me link carrying the report text, with no fixed recipient', async () => {
+    getDailyReport.mockResolvedValue({ data: base });
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    const link = await screen.findByRole('link', { name: /share on whatsapp/i });
+
+    expect(link.getAttribute('target')).toBe('_blank');
+    const href = link.getAttribute('href');
+    expect(href.startsWith('https://wa.me/?text=')).toBe(true);   // no recipient in the URL
+    const text = decodeURIComponent(href.replace('https://wa.me/?text=', ''));
+    expect(text).toContain('9 Teas Virar');
+    expect(text).toMatch(/Total Dining Sale/);
+    expect(text).toMatch(/Cash in hand/);
+  });
+
+  it('shows no share link until the report has loaded', () => {
+    getDailyReport.mockReturnValue(new Promise(() => {}));
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    expect(screen.queryByRole('link', { name: /share on whatsapp/i })).toBeNull();
+  });
+});
+
 describe('DailyReport — digital (UPI/Card) reconciliation', () => {
   it('renders the Digital block with Net to bank when there is digital activity', async () => {
     getDailyReport.mockResolvedValue({
