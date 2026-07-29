@@ -5,10 +5,11 @@ import { ACTION_PRESETS } from '../../pages/owner/ordersFilters.js';
  * @param counts   summary.countsByAction ({ needs_approval, in_kitchen, ... })
  * @param active   the currently-active preset key (or null)
  * @param onSelect (presetKey) => void — toggles the preset
+ * @param wrapClassName override for the row container (mobile passes a no-wrap scroll variant)
  */
-export default function OrdersActionBar({ counts, active, onSelect }) {
+export default function OrdersActionBar({ counts, active, onSelect, wrapClassName = 'flex flex-wrap gap-2' }) {
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className={wrapClassName}>
       {ACTION_PRESETS.map((p) => {
         const n = counts?.[p.key] ?? 0;
         const isActive = active === p.key;
@@ -19,7 +20,7 @@ export default function OrdersActionBar({ counts, active, onSelect }) {
             type="button"
             aria-pressed={isActive}
             onClick={() => onSelect(p.key)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold transition ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold transition ${
               isActive
                 ? 'bg-gray-900 text-white'
                 : attention

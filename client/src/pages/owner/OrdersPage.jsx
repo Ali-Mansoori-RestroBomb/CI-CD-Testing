@@ -28,6 +28,7 @@ import DynoSyncStatus from '../../components/aggregator/DynoSyncStatus.jsx';
 import SettleSheet from './spotmap/SettleSheet.jsx';
 import OrdersActionBar from '../../components/owner/OrdersActionBar.jsx';
 import OrdersFilterChips from '../../components/owner/OrdersFilterChips.jsx';
+import MobileSheet from '../../components/mobile/MobileSheet.jsx';
 import { ACTION_PRESETS, activePreset, presetLabel, PAYMENT_LABEL, SOURCE_LABEL } from './ordersFilters.js';
 
 const PAGE_SIZE = 25;
@@ -310,6 +311,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [sortOrder, setSortOrder] = useState('desc');
   const [settleSheetOrder, setSettleSheetOrder] = useState(null);
   const [settleSheetLoyalty, setSettleSheetLoyalty] = useState(null);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false); // mobile filters bottom sheet
   // Inline reject state for the pending-approval banner
   const [bannerRejectOrderId, setBannerRejectOrderId] = useState(null);
   const [bannerRejectReason,  setBannerRejectReason]  = useState('');
@@ -749,15 +751,21 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         </div>
       )}
 
-      {/* Needs-you-now action bar — tap to filter by what needs doing */}
-      <div className="mt-5">
+      {/* Needs-you-now action bar — tap to filter by what needs doing. On mobile the row
+          scrolls horizontally instead of wrapping into a tall wall. */}
+      <div className="mt-5 max-md:overflow-x-auto max-md:-mx-4 max-md:px-4 max-md:[&::-webkit-scrollbar]:hidden">
         <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Needs you now</p>
-        <OrdersActionBar counts={summary?.countsByAction} active={currentPreset} onSelect={applyPreset} />
+        <OrdersActionBar
+          counts={summary?.countsByAction}
+          active={currentPreset}
+          onSelect={applyPreset}
+          wrapClassName="flex gap-2 flex-wrap max-md:flex-nowrap"
+        />
       </div>
 
-      {/* Tabs */}
+      {/* Tabs — wrap on desktop, scroll horizontally on mobile */}
       {!isRoomOnlyPage && (
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-4 flex flex-wrap gap-2 max-md:flex-nowrap max-md:overflow-x-auto max-md:-mx-4 max-md:px-4 max-md:[&::-webkit-scrollbar]:hidden">
           {[
             { id: 'all', label: 'All' },
             { id: 'dine_in', label: 'Dine-in' },
@@ -767,7 +775,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
             { id: 'internal', label: 'Internal' },
           ].map((tab) => (
             <button key={tab.id} type="button" onClick={() => setTypeTab(tab.id)}
-              className={`rounded-full px-3 py-1.5 text-[13px] font-medium transition ${
+              className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium transition ${
                 typeTab === tab.id ? 'bg-gray-900 text-white' : 'bg-black/[0.04] text-gray-500 hover:bg-black/[0.06]'
               }`}>
               {tab.label}
@@ -779,8 +787,45 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         </div>
       )}
 
-      {/* Filters row */}
-      <div className="mt-4 flex flex-wrap items-end gap-3">
+      {/* Mobile filter control row — date pill inline (high-frequency) + a single Filters
+          button that opens the bottom sheet with the rest. The full inline row below is
+          hidden on mobile (max-md:hidden) and unchanged on desktop. */}
+      <div className="mt-4 flex items-center gap-2 md:hidden">
+        <select value={datePreset} onChange={(e) => setDatePreset(e.target.value)}
+          aria-label="Date range"
+          className="h-11 flex-1 rounded-2xl bg-white px-3 pr-7 text-[13px] font-medium text-gray-600 shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)] focus:outline-none"
+          style={{ appearance: 'none', backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 12px center' }}>
+          <option value="today">Today</option>
+          <option value="yesterday">Yesterday</option>
+          <option value="week">This week</option>
+          <option value="month">This month</option>
+          <option value="custom">Custom</option>
+        </select>
+        <button
+          type="button"
+          onClick={() => setFilterSheetOpen(true)}
+          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-white px-4 text-[13px] font-semibold text-gray-700 shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)]"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z" />
+          </svg>
+          Filters
+          {(() => { const n = filterChips.filter((c) => c.key !== 'date' && c.key !== 'type').length; return n > 0 ? (
+            <span className="ml-0.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold tabular-nums text-white">{n}</span>
+          ) : null; })()}
+        </button>
+      </div>
+      {datePreset === 'custom' && (
+        <div className="mt-2 flex gap-2 md:hidden">
+          <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)}
+            className="h-11 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
+          <input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)}
+            className="h-11 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
+        </div>
+      )}
+
+      {/* Filters row (desktop/tablet) */}
+      <div className="mt-4 flex flex-wrap items-end gap-3 max-md:hidden">
         <select value={datePreset} onChange={(e) => setDatePreset(e.target.value)}
           className="h-9 rounded-full bg-black/[0.04] px-3 pr-7 text-[13px] font-medium text-gray-500 focus:outline-none"
           style={{ appearance: 'none', backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center' }}>
@@ -1121,6 +1166,78 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           onClose={() => { setSettleSheetOrder(null); setSettleSheetLoyalty(null); }}
         />
       )}
+
+      {/* Mobile filters bottom sheet — status / payment / source / discounted. Date preset
+          stays inline (Step 4). Filters apply live, so the primary button just closes. */}
+      <MobileSheet open={filterSheetOpen} onClose={() => setFilterSheetOpen(false)} title="Filters">
+        <div className="space-y-4 px-4 py-4">
+          <div>
+            <label className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wide text-gray-400">Status</label>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-11 w-full rounded-2xl bg-gray-50 px-3 pr-8 text-[14px] font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              style={selectArrow}>
+              {resolvedStatusOptions.map((opt) => (
+                <option key={opt.value || 'all'} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wide text-gray-400">Payment</label>
+            <select value={paymentFilter} onChange={(e) => setPaymentFilter(e.target.value)}
+              className="h-11 w-full rounded-2xl bg-gray-50 px-3 pr-8 text-[14px] font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              style={selectArrow}>
+              <option value="">Any payment</option>
+              <option value="paid">Paid</option>
+              <option value="unpaid">Unpaid</option>
+            </select>
+          </div>
+          {showSource && (
+            <div>
+              <label className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wide text-gray-400">Source</label>
+              <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}
+                className="h-11 w-full rounded-2xl bg-gray-50 px-3 pr-8 text-[14px] font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+                style={selectArrow}>
+                <option value="">Any source</option>
+                <option value="direct">Direct</option>
+                <option value="swiggy">Swiggy</option>
+                <option value="zomato">Zomato</option>
+              </select>
+            </div>
+          )}
+          <button
+            type="button"
+            aria-pressed={discountedOnly}
+            onClick={() => setDiscountedOnly((v) => !v)}
+            className={`flex w-full items-center justify-between rounded-2xl px-4 py-3 text-[14px] font-semibold transition ${discountedOnly ? 'bg-gray-900 text-white' : 'bg-gray-50 text-gray-600'}`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M15 3l-6 6m0-6 6 6" />
+              </svg>
+              Discounted only
+            </span>
+            <span className={`inline-flex h-6 w-10 items-center rounded-full p-0.5 transition ${discountedOnly ? 'bg-white/30' : 'bg-gray-300'}`}>
+              <span className={`h-5 w-5 rounded-full bg-white shadow transition ${discountedOnly ? 'translate-x-4' : ''}`} />
+            </span>
+          </button>
+          <div className="flex items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="shrink-0 rounded-2xl px-4 py-3 text-[14px] font-semibold text-gray-500 hover:text-gray-800"
+            >
+              Clear all
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterSheetOpen(false)}
+              className="flex-1 rounded-2xl bg-gradient-to-b from-blue-600 to-blue-700 py-3 text-center text-[15px] font-bold text-white shadow-[0_6px_16px_-6px_rgba(37,99,235,0.6)] active:scale-[0.99]"
+            >
+              Show {summary ? summary.totalOrders : total} order{(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}
+            </button>
+          </div>
+        </div>
+      </MobileSheet>
 
       <AudioUnlockBanner />
       <AggregatorRingModal
