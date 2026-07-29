@@ -1351,12 +1351,12 @@ export default function OrderScreen({
                     onClick={() => handleItemTap(m)}
                     disabled={soldOut}
                     aria-disabled={soldOut}
-                    className={`relative text-left bg-white rounded-xl overflow-hidden transition-all motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                    className={`relative text-left bg-white rounded-xl max-md:rounded-2xl overflow-hidden transition-all motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
                       soldOut
                         ? 'cursor-not-allowed opacity-60 border border-slate-200'
                         : `cursor-pointer active:scale-[0.98] ${qty
-                            ? 'border-2 border-blue-600 shadow-md'
-                            : 'border border-slate-200 hover:border-slate-300 hover:shadow-sm'}`
+                            ? 'border-2 border-blue-600 shadow-md max-md:border-0 max-md:shadow-[0_2px_10px_-2px_rgba(37,99,235,0.35)] max-md:ring-1 max-md:ring-blue-500/40'
+                            : 'border border-slate-200 hover:border-slate-300 hover:shadow-sm max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]'}`
                     }`}
                     style={{ borderTopColor: colour, borderTopWidth: 4 }}
                     aria-label={soldOut ? `${m.name} — out of stock` : `${m.name} — ${rupee(effective)}`}
