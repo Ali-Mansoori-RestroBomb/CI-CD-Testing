@@ -679,13 +679,13 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   )}
                   <p className="text-[12px] text-gray-400 mt-0.5 truncate">{truncateItems(order.items)}</p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center gap-2 shrink-0 max-md:flex-wrap max-md:justify-end" onClick={(e) => e.stopPropagation()}>
                   <TotalCell order={order} />
                   {/* Inline Accept */}
                   <button
                     aria-label="Accept"
                     onClick={() => approveOrderInline(order._id)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-orange-500 px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-orange-600 active:scale-[0.97]"
+                    className="inline-flex items-center gap-1 rounded-lg bg-orange-500 px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-orange-600 active:scale-[0.97] max-md:min-h-[40px] max-md:px-4"
                     style={{ minHeight: 32 }}
                   >
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
@@ -698,7 +698,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                     <button
                       aria-label="Reject"
                       onClick={() => { setBannerRejectOrderId(order._id); setBannerRejectReason(''); }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[12px] font-semibold text-red-700 transition hover:bg-red-100 active:scale-[0.97]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[12px] font-semibold text-red-700 transition hover:bg-red-100 active:scale-[0.97] max-md:min-h-[40px] max-md:px-4"
                       style={{ minHeight: 32 }}
                     >
                       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
@@ -711,7 +711,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   <button
                     aria-label="View details"
                     onClick={() => setSelectedOrder(order)}
-                    className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.07]"
+                    className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.07] max-md:min-h-[40px] max-md:px-4"
                     style={{ minHeight: 32 }}
                   >
                     View
@@ -1078,22 +1078,26 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         )}
       </div>
 
-      {/* Pagination */}
+      {/* Pagination — full numbered pager on desktop; Prev · "Page x of y" · Next (thumb-sized)
+          on mobile. */}
       {totalPages > 1 && (
-        <div className="mt-6 flex items-center justify-between">
-          <span className="text-[13px] text-gray-400">
+        <div className="mt-6 flex items-center justify-between max-md:gap-2">
+          <span className="text-[13px] text-gray-400 max-md:hidden">
             Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of {total}
           </span>
-          <div className="flex gap-1">
+          <div className="flex gap-1 max-md:w-full max-md:items-center max-md:gap-2">
             <button onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0}
-              className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.06] disabled:opacity-40">
+              className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.06] disabled:opacity-40 max-md:flex-1 max-md:rounded-xl max-md:py-2.5 max-md:text-[14px]">
               ← Prev
             </button>
+            <span className="hidden text-[13px] font-medium tabular-nums text-gray-500 max-md:inline-block">
+              Page {page + 1} of {totalPages}
+            </span>
             {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
               const pageNum = totalPages <= 5 ? i : Math.max(0, Math.min(page - 2, totalPages - 5)) + i;
               return (
                 <button key={pageNum} onClick={() => setPage(pageNum)}
-                  className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition ${
+                  className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition max-md:hidden ${
                     page === pageNum ? 'bg-gray-900 text-white' : 'bg-black/[0.04] text-gray-500 hover:bg-black/[0.06]'
                   }`}>
                   {pageNum + 1}
@@ -1101,7 +1105,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               );
             })}
             <button onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))} disabled={page >= totalPages - 1}
-              className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.06] disabled:opacity-40">
+              className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.06] disabled:opacity-40 max-md:flex-1 max-md:rounded-xl max-md:py-2.5 max-md:text-[14px]">
               Next →
             </button>
           </div>
