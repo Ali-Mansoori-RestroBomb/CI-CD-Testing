@@ -116,30 +116,56 @@ describe('buildDailyReportPdf', () => {
 });
 
 describe('shareDailyReportPdf', () => {
-  it('shares the PDF as a file when the browser can', async () => {
-    const share = vi.fn().mockResolvedValue(undefined);
-    const nav = { canShare: () => true, share };
-    expect(await shareDailyReportPdf(base, { nav })).toBe('shared');
+  const mobile = (extra = {}) => ({ userAgentData: { mobile: true }, canShare: () => true, share: vi.fn().mockResolvedValue(undefined), ...extra });
+  const desktop = (extra = {}) => ({ userAgentData: { mobile: false }, canShare: () => true, share: vi.fn(), ...extra });
 
-    const arg = share.mock.calls[0][0];
+  it('uses the OS share sheet on mobile, where WhatsApp is a share target', async () => {
+    const nav = mobile();
+    expect(await shareDailyReportPdf(base, { nav, openWindow: vi.fn() })).toBe('shared');
+
+    const arg = nav.share.mock.calls[0][0];
     expect(arg.files).toHaveLength(1);
     expect(arg.files[0].name).toBe('daily-report-sip-kush-2026-07-29.pdf');
     expect(arg.files[0].type).toBe('application/pdf');
     expect(arg.text).toContain('Sip & Kush');
   });
 
-  it('downloads instead when file sharing is unsupported', async () => {
-    const nav = { canShare: () => false };
-    expect(await shareDailyReportPdf(base, { nav })).toBe('downloaded');
-  });
-
-  it('downloads when there is no share support at all', async () => {
-    expect(await shareDailyReportPdf(base, { nav: {} })).toBe('downloaded');
-  });
-
   it('does not fall back to a download when the user dismisses the sheet', async () => {
     const abort = Object.assign(new Error('cancelled'), { name: 'AbortError' });
-    const nav = { canShare: () => true, share: vi.fn().mockRejectedValue(abort) };
-    expect(await shareDailyReportPdf(base, { nav })).toBe('cancelled');
+    const openWindow = vi.fn();
+    const nav = mobile({ share: vi.fn().mockRejectedValue(abort) });
+    expect(await shareDailyReportPdf(base, { nav, openWindow })).toBe('cancelled');
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
+  // macOS/Windows DO open a share sheet, but WhatsApp is not a registered target there,
+  // so canShare() alone must not decide — the desktop path downloads + opens WhatsApp Web.
+  it('on desktop downloads the PDF and opens WhatsApp Web, even though canShare is true', async () => {
+    const openWindow = vi.fn();
+    const nav = desktop();
+    expect(await shareDailyReportPdf(base, { nav, openWindow })).toBe('whatsapp-web');
+    expect(nav.share).not.toHaveBeenCalled();
+    expect(openWindow).toHaveBeenCalledWith('https://web.whatsapp.com');
+  });
+
+  it('treats a desktop UA string as desktop when userAgentData is missing (Safari/Firefox)', async () => {
+    const openWindow = vi.fn();
+    const nav = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1', canShare: () => true, share: vi.fn() };
+    expect(await shareDailyReportPdf(base, { nav, openWindow })).toBe('whatsapp-web');
+    expect(nav.share).not.toHaveBeenCalled();
+  });
+
+  it('still takes the sheet on an Android UA string', async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    const nav = { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel) Chrome/120', canShare: () => true, share };
+    expect(await shareDailyReportPdf(base, { nav, openWindow: vi.fn() })).toBe('shared');
+    expect(share).toHaveBeenCalled();
+  });
+
+  it('falls back to the WhatsApp Web path when the browser cannot share files at all', async () => {
+    const openWindow = vi.fn();
+    const nav = { userAgentData: { mobile: true }, canShare: () => false };
+    expect(await shareDailyReportPdf(base, { nav, openWindow })).toBe('whatsapp-web');
+    expect(openWindow).toHaveBeenCalledWith('https://web.whatsapp.com');
   });
 });

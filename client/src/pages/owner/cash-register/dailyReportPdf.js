@@ -165,15 +165,32 @@ export function buildDailyReportPdf(report) {
   return doc;
 }
 
+export const WHATSAPP_WEB_URL = 'https://web.whatsapp.com';
+
+/** Phone/tablet, where WhatsApp registers itself as an OS share target. */
+function isMobileLike(nav) {
+  if (typeof nav?.userAgentData?.mobile === 'boolean') return nav.userAgentData.mobile;
+  return /Android|iPhone|iPad|iPod/i.test(nav?.userAgent || '');
+}
+
 /**
- * Share the report PDF. Uses the OS share sheet (WhatsApp, Drive, mail…) where the
- * browser can share files — Android Chrome and iOS Safari can. Everywhere else the
- * PDF is downloaded instead, which is the only honest fallback: a wa.me link cannot
- * carry an attachment.
+ * Share the report PDF, by the only route that actually reaches WhatsApp on each platform.
  *
- * @returns {Promise<'shared'|'downloaded'|'cancelled'>}
+ * On a phone, the OS share sheet lists WhatsApp — use it.
+ *
+ * On a Mac/Windows desktop it does NOT: WhatsApp registers no macOS share target, and on
+ * Windows only if the Store app happens to be installed. Chrome on macOS still reports
+ * canShare({files}) === true and will happily open a sheet offering AirDrop and Messages,
+ * so canShare alone is the wrong test — the platform check has to come first. There the
+ * PDF is downloaded and WhatsApp Web is opened so it can be dragged into a chat, since no
+ * URL can carry an attachment.
+ *
+ * @returns {Promise<'shared'|'cancelled'|'whatsapp-web'>}
  */
-export async function shareDailyReportPdf(report, { nav = typeof navigator !== 'undefined' ? navigator : undefined } = {}) {
+export async function shareDailyReportPdf(report, {
+  nav = typeof navigator !== 'undefined' ? navigator : undefined,
+  openWindow = (url) => (typeof window !== 'undefined' ? window.open(url, '_blank', 'noopener') : undefined),
+} = {}) {
   const doc = buildDailyReportPdf(report);
   const name = dailyReportFilename(report);
 
@@ -181,20 +198,21 @@ export async function shareDailyReportPdf(report, { nav = typeof navigator !== '
   try {
     file = new File([doc.output('blob')], name, { type: 'application/pdf' });
   } catch {
-    file = null; // no File constructor (very old browsers) — fall through to download
+    file = null; // no File constructor — fall through to the WhatsApp Web route
   }
 
-  if (file && nav?.canShare?.({ files: [file] }) && nav.share) {
+  if (isMobileLike(nav) && file && nav?.canShare?.({ files: [file] }) && nav.share) {
     try {
       await nav.share({ files: [file], title: dailyReportCaption(report), text: dailyReportCaption(report) });
       return 'shared';
     } catch (e) {
-      // The user dismissing the sheet throws AbortError — not a failure, and must not
-      // trigger a surprise download.
+      // Dismissing the sheet throws AbortError — not a failure, and it must not leave a
+      // surprise download and a stray browser tab behind.
       if (e?.name === 'AbortError') return 'cancelled';
     }
   }
 
   doc.save(name);
-  return 'downloaded';
+  openWindow(WHATSAPP_WEB_URL);
+  return 'whatsapp-web';
 }

@@ -157,14 +157,17 @@ export default function DailyReport({ rid, shiftId, onClose }) {
   }, [rid, shiftId]);
 
   const [sharing, setSharing] = useState(false);
+  const [notice, setNotice] = useState('');
   const share = async () => {
     if (!report || sharing) return;
     setSharing(true);
     try {
       const how = await shareDailyReportPdf(report);
-      // Downloading is a legitimate outcome on desktop, not an error — but say so,
-      // otherwise the click looks like it did nothing.
-      if (how === 'downloaded') setError('Your browser can’t share files — the PDF was downloaded instead.');
+      // On desktop WhatsApp is not an OS share target, so the PDF is downloaded and
+      // WhatsApp Web is opened to drag it into. That is the intended path, not an error.
+      setNotice(how === 'whatsapp-web'
+        ? 'PDF downloaded — drag it into the WhatsApp Web tab that just opened.'
+        : '');
     } catch {
       setError('Could not prepare the PDF');
     } finally {
@@ -209,6 +212,7 @@ export default function DailyReport({ rid, shiftId, onClose }) {
           </div>
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
+        {notice && <p className="rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-700">{notice}</p>}
         {!report && !error && <p className="py-8 text-center text-sm text-gray-400">No data yet — open the drawer and record the day.</p>}
         {report && (
           <>

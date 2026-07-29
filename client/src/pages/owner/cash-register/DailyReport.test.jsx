@@ -97,7 +97,8 @@ describe('DailyReport — merged give-away ledger', () => {
 describe('DailyReport — share the PDF on WhatsApp', () => {
   it('hands the report PDF to the OS share sheet', async () => {
     const share = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('navigator', { ...navigator, canShare: () => true, share });
+    // mobile: WhatsApp is an OS share target there
+    vi.stubGlobal('navigator', { ...navigator, userAgentData: { mobile: true }, canShare: () => true, share });
     getDailyReport.mockResolvedValue({ data: base });
 
     render(<DailyReport rid="r1" onClose={() => {}} />);
@@ -111,14 +112,18 @@ describe('DailyReport — share the PDF on WhatsApp', () => {
     vi.unstubAllGlobals();
   });
 
-  it('says so when the browser can only download the PDF', async () => {
-    vi.stubGlobal('navigator', { ...navigator, canShare: () => false });
+  it('on desktop downloads the PDF and points at the WhatsApp Web tab', async () => {
+    const open = vi.fn();
+    // desktop: canShare is true on macOS Chrome, but WhatsApp is not in that sheet
+    vi.stubGlobal('navigator', { ...navigator, userAgentData: { mobile: false }, canShare: () => true, share: vi.fn() });
+    vi.stubGlobal('open', open);
     getDailyReport.mockResolvedValue({ data: base });
 
     render(<DailyReport rid="r1" onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: /share on whatsapp/i }));
 
-    await waitFor(() => expect(screen.getByText(/downloaded instead/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/drag it into the whatsapp web tab/i)).toBeTruthy());
+    expect(open).toHaveBeenCalledWith('https://web.whatsapp.com', '_blank', 'noopener');
     vi.unstubAllGlobals();
   });
 
