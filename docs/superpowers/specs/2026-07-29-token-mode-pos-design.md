@@ -88,7 +88,15 @@ Unchanged. `settleCounterOrder` already handles offers, manual discount, split t
 Replaces today's flat amber tray with two lanes. **One** poll, not two: fetch `scope=counter&status=received,preparing,ready,served` (today's takeaway query minus its `paymentStatus=unpaid` filter) and split client-side:
 
 - **OPEN TABS** — `payment.status !== 'paid'`, **any** of those statuses. A standing customer whose food is already served but who hasn't paid must stay on this lane, so `served` is deliberately included here. Tile: `#7` · label · running ₹ · elapsed · round badge when >1. Tap → `TokenTabSheet`.
-- **PAID · WAITING** — paid and **not** `served`; tile carries the MAKING/READY status accent. Tap → a two-action sheet: reprint bill · mark collected (→ `served`, which drops it off this lane without any client-side bookkeeping). Both lanes are naturally empty at the start of each business day.
+- **PAID · WAITING** — paid and **not** `served`; tile carries the MAKING/READY status accent. Tap → a two-action sheet: reprint bill · mark collected (→ `served`, which drops it off this lane without any client-side bookkeeping). **Both lanes are scoped to the current business day** via `startDate`/`endDate` =
+`businessToday(restaurant)`, which `listOrders` resolves through `businessWindow` (timezone +
+`businessDayStart`).
+
+> Corrected 2026-07-31 after live testing. This section originally claimed the lanes were
+> "naturally empty at the start of each business day" — nothing made that true. The query had no
+> date filter, so every counter order never marked `served` stayed live for ever; Sip & Kush showed
+> 15 paid tokens, the oldest 180 hours old. The same open-ended query sat behind table mode's
+> takeaway tray and predates Flash POS.
 - The existing **delivery lane** stays as a third lane when delivery orders exist.
 - Self-order-QR and kiosk orders land in these lanes automatically (they are counter orders). An unpaid self-QR order appearing as an open tab that staff can tap and settle is intended behaviour.
 
