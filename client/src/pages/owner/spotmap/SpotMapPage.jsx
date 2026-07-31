@@ -23,6 +23,7 @@ import SpotGrid from './SpotGrid.jsx';
 import FlashHome from './FlashHome.jsx';
 import TokenTabSheet from './TokenTabSheet.jsx';
 import { splitFlashLanes } from './flashLanes.js';
+import { businessToday } from '../../../utils/businessDay.js';
 import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import OrderScreen from './OrderScreen.jsx';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
@@ -179,12 +180,27 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   // client-side via splitFlashLanes below.
   const fetchTakeaway = useCallback(() => {
     if (!restaurantId) return;
+    // Scoped to TODAY's business day. Without this the query is open-ended: any
+    // counter order never marked `served` stays live for ever, so the lanes filled
+    // with tokens days old ("PAID · WAITING" showing a 180-hour-old token).
+    // businessToday is tz + businessDayStart aware, so a late-night outlet does not
+    // lose its tokens at midnight.
+    const today = businessToday(restaurant);
     axios.get(`/restaurants/${restaurantId}/orders`, {
-      params: { scope: 'counter', status: 'received,preparing,ready,served', limit: 50 },
+      params: {
+        scope: 'counter',
+        status: 'received,preparing,ready,served',
+        startDate: today,
+        endDate: today,
+        limit: 50,
+      },
     })
       .then(({ data }) => setTakeawayOrders(Array.isArray(data) ? data : (data.orders || [])))
       .catch(() => {});
-  }, [restaurantId]);
+    // `today` is computed per call, not per render, so a POS left open across the
+    // business-day boundary rolls over on its next poll. The deps only need the
+    // inputs businessToday reads, so a late settings load can't leave a stale closure.
+  }, [restaurantId, restaurant?.settings?.timezone, restaurant?.settings?.businessDayStart, restaurant?.settings?.operatingHours]);
 
   // Active delivery orders — surfaced on the spot map so they're visible here (not just
   // the Orders page). Rider assignment still happens on the Orders page.
