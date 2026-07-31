@@ -22,6 +22,7 @@ import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
 import FlashHome from './FlashHome.jsx';
 import TokenTabSheet from './TokenTabSheet.jsx';
+import PaidTokenSheet from './PaidTokenSheet.jsx';
 import { splitFlashLanes } from './flashLanes.js';
 import { businessToday } from '../../../utils/businessDay.js';
 import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
@@ -108,6 +109,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const [assigningOrder, setAssigningOrder] = useState(null); // delivery order — rider-picker sheet
   const [settlingOrder, setSettlingOrder] = useState(null); // counter/delivery order — order-mode SettleSheet
   const [tokenTab, setTokenTab] = useState(null); // Flash POS: open token — TokenTabSheet
+  const [paidToken, setPaidToken] = useState(null); // Flash POS: paid, uncollected — PaidTokenSheet
   const [now, setNow] = useState(Date.now()); // ticks so the elapsed timers climb live
   const [spotFilter, setSpotFilter] = useState('all'); // spot-grid status filter (all|free|running|bill)
   const [editMode, setEditMode] = useState(false); // mobile: reveal per-tile delete (desktop keeps always-on X)
@@ -119,7 +121,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   // Tell the /pos shell whether a flow (order screen / running sheet / settle) is
   // open — it hides the floating tab bar so tabs can't be switched mid-flow and
   // the bar never floats over a modal.
-  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab);
+  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab || paidToken);
   useEffect(() => { onFlowChange?.(flowActive); }, [flowActive, onFlowChange]);
   // A full-screen POS flow (OrderScreen/SettleSheet/running sheet) owns the bottom with
   // its own cart/settle bar — hide the global mobile tab bar so the two don't overlap.
@@ -467,6 +469,19 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
     />
   ) : null;
 
+  // Flash POS: a PAID token waiting to be handed over. No settle path — the money
+  // is already taken; the actions are reprint and mark-collected (status → served,
+  // which is what drops it off the paid-waiting lane).
+  const paidTokenSheet = paidToken ? (
+    <PaidTokenSheet
+      restaurantId={restaurantId}
+      order={paidToken}
+      restaurant={restaurant}
+      onRefresh={fetchTakeaway}
+      onClose={() => setPaidToken(null)}
+    />
+  ) : null;
+
   const takeawaySettleSheet = settlingOrder ? (
     <SettleSheet
       mode="order"
@@ -571,11 +586,12 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
           prepBufferMin={prepBufferMin}
           onNew={() => setOrdering(takeawayTarget)}
           onOpenTab={setTokenTab}
-          onOpenPaid={setSettlingOrder}
+          onOpenPaid={setPaidToken}
           deliveryTiles={deliveryTilesGrid}
           deliveryCount={deliveryOrders.length}
         />
         {tokenTabSheet}
+        {paidTokenSheet}
         {takeawaySettleSheet}
         {riderPickerModal}
       </div>
