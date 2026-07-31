@@ -112,6 +112,12 @@ const MenuItemSchema = new Schema(
     manualToggledBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     manualToggledAt: { type: Date, default: null },
     isTodaysSpecial: { type: Boolean, default: false },
+    /**
+     * Dish that can only be sold packed (e.g. a sizzler printed on the takeaway card
+     * alone). Selecting one in the POS switches the order to Takeaway and pins it there,
+     * because a dine-in bill for it would price and route the whole order wrongly.
+     */
+    takeawayOnly: { type: Boolean, default: false },
     isChefSpecial: { type: Boolean, default: false },
     isLimitedTime: { type: Boolean, default: false },
     limitedUntil: { type: Date, default: undefined },

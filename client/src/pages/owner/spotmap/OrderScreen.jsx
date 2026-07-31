@@ -34,6 +34,7 @@ import { evaluateOffers } from './offerEligibility.js';
 import { resolveAutoCombos } from './autoCombos.js';
 import { isValidPhone, isValidCustomerName } from '../../../utils/phone.js';
 import CustomerAutocomplete from './CustomerAutocomplete.jsx';
+import { isChannelItem, channelVariant, channelPrice } from '../../../utils/channelPrice.js';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
@@ -185,6 +186,7 @@ export default function OrderScreen({
   const [bogusOpen, setBogusOpen] = useState(false);
   // E9: controls narrow-viewport slide-up cart sheet
   const [showCartSheet, setShowCartSheet] = useState(false);
+  const [pendingTakeawayItem, setPendingTakeawayItem] = useState(null); // takeaway-only dish awaiting the channel switch
   const [showCustomer, setShowCustomer] = useState(false); // mobile: customer capture collapses behind a person-icon toggle
   // Offers: the selected offer _id (sent in punch payload as offerId)
   const [selectedOfferId, setSelectedOfferId] = useState(null);
@@ -264,10 +266,19 @@ export default function OrderScreen({
   const resolveNew = (row, m) =>
     resolveZonePrice(row, { zone: spotZone, mode: m.zonePricingMode, globalZoneCfg });
 
+  /** The channel this order is being punched on — drives dine-in vs takeaway pricing.
+      Delivery is packed like a takeaway, so it takes the takeaway price. */
+  const orderChannel = (isTakeaway || isDelivery) ? 'takeaway' : 'dinein';
+
   /** Zone-correct base price for an item (no offerPrice overlay). */
   const _zoneBase = (item) => {
     const m = fullItem(item);
     const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+
+    // Channel variants resolve from the order's own Dine-in/Takeaway toggle, like zone
+    // variants resolve from the spot. Never picked by hand.
+    const cp = channelPrice(m, orderChannel);
+    if (cp != null) return cp;
 
     if (m?.zonePricingMode !== undefined) {
       // New model: resolveZonePrice — use first size variant for the card preview
@@ -300,6 +311,44 @@ export default function OrderScreen({
 
   /** Returns the zone/base price BEFORE the happy-hour override — for strikethrough display. */
   const baseDisplayPrice = (item) => _zoneBase(item);
+
+  // Flipping Dine-in ⇄ Takeaway must carry the cart with it — that is the whole point of
+  // the toggle. Only channel-priced lines move; sizes and add-ons are left alone.
+  useEffect(() => {
+    setCart((c) => {
+      let changed = false;
+      const next = c.map((line) => {
+        const m = menuById.get(String(line.menuItemId));
+        if (!m || !isChannelItem(m)) return line;
+        const v = channelVariant(m, orderChannel);
+        const price = effectivePrice(m);
+        if (!v || (line.price === price && line.variantKey === v.key)) return line;
+        changed = true;
+        return { ...line, price, variantKey: v.key, variantLabel: v.label };
+      });
+      return changed ? next : c;
+    });
+    // effectivePrice is derived from orderChannel; re-running on the channel is what we want.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderChannel, menuById]);
+
+  /** A takeaway-only dish in the cart pins the order to takeaway. */
+  const lockedToTakeaway = cart.some((l) => menuById.get(String(l.menuItemId))?.takeawayOnly);
+
+  /** What switching to takeaway would do to the lines already in the cart. */
+  const repriceOnSwitch = (() => {
+    let count = 0, before = 0, after = 0;
+    for (const line of cart) {
+      const m = menuById.get(String(line.menuItemId));
+      if (!m || !isChannelItem(m)) continue;
+      const next = channelPrice(m, 'takeaway');
+      if (next == null) continue;
+      if (next !== line.price) count += 1;
+      before += line.price * line.quantity;
+      after += next * line.quantity;
+    }
+    return { count, before, after };
+  })();
 
   const zoneVariant = priceZone === 'ac' ? { key: 'ac', label: 'AC' }
     : priceZone === 'non_ac' ? { key: 'non_ac', label: 'Non-AC' }
@@ -469,7 +518,7 @@ export default function OrderScreen({
         return n;
       }
       const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
-      const v = priceZone && pv.length ? zoneVariant : null;
+      const v = channelVariant(m, orderChannel) || (priceZone && pv.length ? zoneVariant : null);
       return [...c, {
         menuItemId: m._id,
         name: m.name,
@@ -536,7 +585,7 @@ export default function OrderScreen({
     const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
     const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
     const up = Array.isArray(m?.upsellItemIds) ? m.upsellItemIds : [];
-    return mg.length > 0 || up.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
+    return mg.length > 0 || up.length > 0 || (pv.length > 1 && !isZoneMenuItem(m) && !isChannelItem(m));
   };
 
   /** True only when the item has a real size or add-on group (needsPicker minus the
@@ -575,6 +624,12 @@ export default function OrderScreen({
   const handleItemTap = (item) => {
     if (item?.isAvailable === false) return; // out of stock — visible but not orderable
     const m = fullItem(item);
+    // A takeaway-only dish cannot be sold to a table. Confirm the channel switch first,
+    // because it also reprices everything already in the cart.
+    if (m?.takeawayOnly && orderChannel !== 'takeaway') {
+      setPendingTakeawayItem(m);
+      return;
+    }
     if (needsPicker(m)) {
       setPickerItem(m);
     } else {
@@ -861,7 +916,10 @@ export default function OrderScreen({
     <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
       {(fastOrderMode === 'both' || fastOrderMode === 'dine_in') && (
         <button onClick={() => { setIsDelivery(false); setIsTakeaway(false); }}
-          className={pillCls(!isDelivery && !isTakeaway)} aria-pressed={!isDelivery && !isTakeaway}>
+          disabled={lockedToTakeaway}
+          title={lockedToTakeaway ? 'This order has a takeaway-only item' : undefined}
+          className={`${pillCls(!isDelivery && !isTakeaway)} disabled:opacity-40 disabled:cursor-not-allowed`}
+          aria-pressed={!isDelivery && !isTakeaway}>
           Dine-in
         </button>
       )}
@@ -879,6 +937,17 @@ export default function OrderScreen({
       )}
     </div>
   );
+
+  /** Confirmed the switch: flip the order to takeaway, then add the dish. The reprice
+      effect picks up the existing lines as soon as the channel changes. */
+  const confirmTakeawaySwitch = () => {
+    const m = pendingTakeawayItem;
+    setPendingTakeawayItem(null);
+    if (!m) return;
+    setIsDelivery(false);
+    setIsTakeaway(true);
+    if (needsPicker(m)) setPickerItem(m); else add(m);
+  };
 
   const closeDeliveryModal = () => { setShowDeliveryModal(false); if (!delivery.address.trim()) setIsDelivery(false); };
   const saveDeliveryModal = () => {
@@ -935,6 +1004,35 @@ export default function OrderScreen({
       {deliveryNote && <p className="text-xs text-amber-600">{deliveryNote}</p>}
     </div>
   );
+
+  // Takeaway-only confirmation — states plainly what the switch will cost, because it
+  // silently changes the price of everything already in the cart.
+  const takeawayOnlyModal = pendingTakeawayItem ? (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4" onClick={() => setPendingTakeawayItem(null)}>
+      <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Takeaway only">
+        <h3 className="text-[16px] font-black text-slate-900">{pendingTakeawayItem.name} is takeaway only</h3>
+        <p className="mt-2 text-sm text-slate-600">
+          {repriceOnSwitch.count > 0
+            ? `Switching this order to Takeaway will reprice ${repriceOnSwitch.count} item${repriceOnSwitch.count === 1 ? '' : 's'} — ${rupee(repriceOnSwitch.before)} to ${rupee(repriceOnSwitch.after)}.`
+            : 'This order will switch to Takeaway. Dine-in stays off while the item is in the cart.'}
+        </p>
+        <div className="mt-4 flex gap-2">
+          <button
+            onClick={() => setPendingTakeawayItem(null)}
+            className="flex-1 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={confirmTakeawaySwitch}
+            className="flex-[1.4] rounded-xl bg-slate-900 py-2.5 text-sm font-black text-white hover:bg-slate-800"
+          >
+            Switch to Takeaway
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   // Centered modal for capturing delivery details — keeps the order panel clean.
   const deliveryModal = showDeliveryModal ? (
@@ -2253,6 +2351,7 @@ export default function OrderScreen({
 
       {/* ── Delivery details modal ── */}
       {deliveryModal}
+      {takeawayOnlyModal}
     </div>
   );
 }

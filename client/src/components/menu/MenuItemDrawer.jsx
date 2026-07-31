@@ -35,6 +35,7 @@ const BLANK = {
   unavailableReason: '',
   isTodaysSpecial: false,
   isChefSpecial: false,
+  takeawayOnly: false,
   isManualBestseller: false,
   isLimitedTime: false,
   limitedUntil: '',
@@ -83,6 +84,7 @@ function seedFromItem(item, mode) {
     unavailableReason: isEdit ? (item.unavailableReason || '') : '',
     isTodaysSpecial: item.isTodaysSpecial === true,
     isChefSpecial: item.isChefSpecial === true,
+    takeawayOnly: item.takeawayOnly === true,
     isManualBestseller: item.isManualBestseller === true,
     isLimitedTime: item.isLimitedTime === true,
     limitedUntil: item.limitedUntil ? (typeof item.limitedUntil === 'string' ? item.limitedUntil.slice(0, 10) : new Date(item.limitedUntil).toISOString().slice(0, 10)) : '',
@@ -303,6 +305,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       unavailableReason: form.unavailableReason?.trim()?.slice(0, 100) || undefined,
       isTodaysSpecial: !!form.isTodaysSpecial,
       isChefSpecial: !!form.isChefSpecial,
+      takeawayOnly: !!form.takeawayOnly,
       isManualBestseller: !!form.isManualBestseller,
       isLimitedTime: !!form.isLimitedTime,
       limitedUntil: form.isLimitedTime && form.limitedUntil ? new Date(form.limitedUntil).toISOString() : undefined,
@@ -913,6 +916,17 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                       className="rounded border-gray-300"
                     />
                     <span className="text-sm font-medium text-gray-700">{labels.chefSpecial}</span>
+                  </label>
+                  {/* Packed-only dish: picking it in the POS switches the order to Takeaway
+                      and keeps Dine-in off while it is in the cart. */}
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!form.takeawayOnly}
+                      onChange={(e) => patchForm((p) => ({ ...p, takeawayOnly: e.target.checked }))}
+                      className="rounded border-gray-300"
+                    />
+                    <span className="text-sm font-medium text-gray-700">Takeaway only</span>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
