@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getOrderDetail, markDelivered } from '../api.js';
+import { getOrderDetail, markDelivered, markPickedUp } from '../api.js';
 
 export default function OrderDetailPage() {
   const { orderId } = useParams();
@@ -8,6 +8,7 @@ export default function OrderDetailPage() {
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [marking, setMarking] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -17,6 +18,16 @@ export default function OrderDetailPage() {
       .catch((err) => setError(err.message || 'Failed to load'))
       .finally(() => setLoading(false));
   }, [orderId]);
+
+  const handlePickedUp = () => {
+    if (!orderId || order?.status !== 'ready') return;
+    setPicking(true);
+    setError('');
+    markPickedUp(orderId)
+      .then((updated) => setOrder(updated))
+      .catch((err) => setError(err.message || 'Failed to update'))
+      .finally(() => setPicking(false));
+  };
 
   const handleMarkDelivered = () => {
     if (!orderId || order?.status !== 'out_for_delivery') return;
@@ -115,6 +126,22 @@ export default function OrderDetailPage() {
               </p>
             )}
           </section>
+
+          {order.status === 'ready' && (
+            <button
+              type="button"
+              onClick={handlePickedUp}
+              disabled={picking}
+              className="w-full rounded-xl bg-primary-600 py-3 font-medium text-white hover:bg-primary-700 disabled:opacity-60"
+            >
+              {picking ? '…' : 'Picked up — start delivery'}
+            </button>
+          )}
+          {['received', 'preparing'].includes(order.status) && (
+            <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 text-center text-gray-500">
+              Waiting for the kitchen
+            </div>
+          )}
 
           {order.status === 'out_for_delivery' && (
             <button

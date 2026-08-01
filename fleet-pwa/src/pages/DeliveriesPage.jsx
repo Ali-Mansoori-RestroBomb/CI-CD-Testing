@@ -30,6 +30,8 @@ export default function DeliveriesPage() {
     });
   };
 
+  // Assigned but still at the counter — the rider has to collect these before they move.
+  const toCollect = (data.orders || []).filter((o) => ['received', 'preparing', 'ready'].includes(o.status));
   const active = (data.orders || []).filter((o) => o.status === 'out_for_delivery');
   const delivered = (data.orders || []).filter((o) => o.status === 'delivered');
 
@@ -65,6 +67,30 @@ export default function DeliveriesPage() {
           </div>
         ) : (
           <div className="space-y-4">
+            {toCollect.length > 0 && (
+              <section>
+                <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-amber-600">
+                  To collect
+                </h2>
+                <ul className="space-y-2">
+                  {toCollect.map((order) => (
+                    <li
+                      key={order._id}
+                      onClick={() => navigate(`/orders/${order._id}`)}
+                      className="cursor-pointer rounded-xl border-2 border-amber-200 bg-white p-4 shadow-sm transition hover:border-amber-400"
+                    >
+                      <div className="flex justify-between">
+                        <span className="font-medium text-gray-900">#{order.tokenNumber ?? order.orderNumber}</span>
+                        <span className="text-xs text-amber-600">
+                          {order.status === 'ready' ? 'Ready — collect' : 'Kitchen preparing'}
+                        </span>
+                      </div>
+                      <p className="mt-1 truncate text-sm text-gray-600">{order.delivery?.address || '—'}</p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {active.length > 0 && (
               <section>
                 <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-primary-600">
