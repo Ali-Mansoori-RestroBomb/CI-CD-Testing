@@ -4,9 +4,10 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 describe('delivery dispatch', () => {
-  let mongod, Restaurant, Order, Rider, OrderAudit;
+  let mongod, app, staffId, Restaurant, Order, Rider, OrderAudit;
 
   before(async () => {
+    staffId = new mongoose.Types.ObjectId();
     process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
     mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
     await mongoose.connect(mongod.getUri());
@@ -15,6 +16,17 @@ describe('delivery dispatch', () => {
     Rider = (await import('../models/Rider.js')).default;
     OrderAudit = (await import('../models/OrderAudit.js')).default;
     await Order.init();
+
+    const express = (await import('express')).default;
+    const c = await import('./order.controller.js');
+    app = express();
+    app.use(express.json());
+    const staff = (req, _res, next) => {
+      req.user = { id: staffId.toString(), email: 'owner@x.com', role: 'owner', restaurantId: req.params.restaurantId };
+      req.app.set('io', null);
+      next();
+    };
+    app.patch('/o/:restaurantId/orders/:orderId/assign-rider', staff, c.assignRider);
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
   beforeEach(async () => {
@@ -188,5 +200,83 @@ describe('delivery dispatch', () => {
     const res = await dispatchDeliveryOrder(o, { by: 'staff' });
     assert.equal(res.ok, false);
     assert.equal(res.status, 400);
+  });
+
+  test('assigning a rider does NOT change status', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    const o = await seedOrder(r, { status: 'preparing' });
+
+    const res = await supertest(app)
+      .patch(`/o/${r._id}/orders/${o._id}/assign-rider`)
+      .send({ riderId: rider._id.toString() });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+
+    const saved = await Order.findById(o._id).lean();
+    assert.equal(saved.status, 'preparing', 'assignment must never dispatch');
+    assert.equal(String(saved.delivery.riderId), String(rider._id));
+    assert.equal(saved.delivery.riderName, 'Ravi');
+    assert.ok(saved.delivery.assignedAt);
+    assert.equal(saved.delivery.dispatchedAt, undefined);
+    assert.equal(saved.delivery.pickedUpAt, undefined);
+    assert.equal(saved.delivery.riderHistory.length, 1);
+  });
+
+  test('riderId null unassigns and closes the history row', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    const o = await seedOrder(r, { status: 'ready' });
+
+    await supertest(app).patch(`/o/${r._id}/orders/${o._id}/assign-rider`).send({ riderId: rider._id.toString() });
+    const res = await supertest(app).patch(`/o/${r._id}/orders/${o._id}/assign-rider`).send({ riderId: null });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+
+    const saved = await Order.findById(o._id).lean();
+    assert.equal(saved.delivery.riderId, undefined);
+    assert.equal(saved.delivery.riderName, undefined);
+    assert.equal(saved.status, 'ready');
+    assert.equal(saved.delivery.riderHistory.length, 1);
+    assert.ok(saved.delivery.riderHistory[0].clearedAt);
+    assert.equal((await OrderAudit.find({ orderId: o._id, action: 'unassign_rider' })).length, 1);
+  });
+
+  test('reassigning a dispatched order keeps dispatchedAt', async () => {
+    const { default: supertest } = await import('supertest');
+    const { dispatchDeliveryOrder } = await import('../services/deliveryDispatch.service.js');
+    const r = await seedR();
+    const ravi = await seedRider(r, 'Ravi');
+    const sunil = await seedRider(r, 'Sunil');
+    const o = await seedOrder(r, { status: 'ready', rider: ravi });
+    await dispatchDeliveryOrder(o, { by: 'staff' });
+    const dispatchedAt = (await Order.findById(o._id).lean()).delivery.dispatchedAt;
+
+    const res = await supertest(app)
+      .patch(`/o/${r._id}/orders/${o._id}/assign-rider`)
+      .send({ riderId: sunil._id.toString() });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+
+    const saved = await Order.findById(o._id).lean();
+    assert.equal(saved.delivery.riderName, 'Sunil');
+    assert.equal(saved.status, 'out_for_delivery');
+    assert.equal(
+      new Date(saved.delivery.dispatchedAt).getTime(),
+      new Date(dispatchedAt).getTime(),
+      'reassignment must not reset the delivery clock',
+    );
+    assert.equal(saved.delivery.riderHistory.length, 2);
+  });
+
+  test('a delivered order cannot be reassigned', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    const o = await seedOrder(r, { status: 'delivered', rider });
+    const other = await seedRider(r, 'Sunil');
+    const res = await supertest(app)
+      .patch(`/o/${r._id}/orders/${o._id}/assign-rider`)
+      .send({ riderId: other._id.toString() });
+    assert.equal(res.status, 409);
   });
 });

@@ -2522,18 +2522,20 @@ export async function updateOrderStatus(req, res, next) {
   }
 }
 
+/**
+ * Name (or clear) the rider for a delivery run. This does NOT send the order out —
+ * that is POST /orders/:id/dispatch. Pass `riderId: null` to unassign.
+ */
 export async function assignRider(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { orderId } = req.params;
-    const { riderId } = req.body;
-    if (!riderId) {
-      return res.status(400).json({ error: 'riderId required' });
+    const hasRiderId = Object.prototype.hasOwnProperty.call(req.body || {}, 'riderId');
+    const { riderId } = req.body || {};
+    if (!hasRiderId) {
+      return res.status(400).json({ error: 'riderId required (use null to unassign)' });
     }
-    const rider = await Rider.findOne({ _id: riderId, restaurantId, isActive: true }).lean();
-    if (!rider) {
-      return res.status(404).json({ error: 'Rider not found' });
-    }
+
     const order = await Order.findOne({ _id: orderId, restaurantId });
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
@@ -2541,19 +2543,66 @@ export async function assignRider(req, res, next) {
     if (order.orderType !== 'delivery') {
       return res.status(400).json({ error: 'Only delivery orders can have a rider assigned' });
     }
-    order.delivery = order.delivery || {};
-    order.delivery.riderId = rider._id;
-    order.delivery.riderName = rider.name;
-    order.delivery.pickedUpAt = new Date();
-    order.status = 'out_for_delivery';
-    await order.save();
+    if (order.status === 'delivered' || order.status === 'cancelled') {
+      return res.status(409).json({ error: `Cannot change the rider on a ${order.status} order` });
+    }
 
-    await recordOrderAudit({
-      req,
-      order,
-      action: 'assign_rider',
-      changes: [{ field: 'delivery.riderName', from: null, to: rider.name }],
-    });
+    order.delivery = order.delivery || {};
+    const previousName = order.delivery.riderName || null;
+    const now = new Date();
+
+    // Close the outgoing rider's history row before writing the new one. Orders that
+    // predate riderHistory carry a riderId with no rows at all — synthesise the row so
+    // reassigning a legacy order still records who had it first.
+    if (order.delivery.riderId) {
+      const history = order.delivery.riderHistory || [];
+      const open = history.find((h) => !h.clearedAt);
+      if (open) {
+        open.clearedAt = now;
+      } else {
+        order.delivery.riderHistory = [
+          ...history,
+          {
+            riderId: order.delivery.riderId,
+            riderName: order.delivery.riderName,
+            assignedAt: order.delivery.assignedAt || order.delivery.dispatchedAt || order.createdAt,
+            clearedAt: now,
+          },
+        ];
+      }
+    }
+
+    if (riderId === null) {
+      order.delivery.riderId = undefined;
+      order.delivery.riderName = undefined;
+      order.delivery.assignedAt = undefined;
+      order.delivery.assignedBy = undefined;
+      await order.save();
+
+      await recordOrderAudit({
+        req, order, action: 'unassign_rider',
+        changes: [{ field: 'delivery.riderName', from: previousName, to: null }],
+      });
+    } else {
+      const rider = await Rider.findOne({ _id: riderId, restaurantId, isActive: true }).lean();
+      if (!rider) {
+        return res.status(404).json({ error: 'Rider not found' });
+      }
+      order.delivery.riderId = rider._id;
+      order.delivery.riderName = rider.name;
+      order.delivery.assignedAt = now;
+      order.delivery.assignedBy = req.user?.id || undefined;
+      order.delivery.riderHistory = [
+        ...(order.delivery.riderHistory || []),
+        { riderId: rider._id, riderName: rider.name, assignedAt: now },
+      ];
+      await order.save();
+
+      await recordOrderAudit({
+        req, order, action: 'assign_rider',
+        changes: [{ field: 'delivery.riderName', from: previousName, to: rider.name }],
+      });
+    }
 
     const io = req.app.get('io');
     if (io) {
@@ -2561,10 +2610,6 @@ export async function assignRider(req, res, next) {
       io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
       io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
     }
-
-    const pushCtxAssign = await getOrderPushContext(order);
-    sendPushForOrder(order._id, 'Out for delivery', 'Your order is on the way.', pushCtxAssign)
-      .catch((err) => console.error('[push]', err.message));
 
     res.json(order);
   } catch (err) {
