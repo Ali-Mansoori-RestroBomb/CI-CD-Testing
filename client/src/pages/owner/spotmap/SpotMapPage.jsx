@@ -230,6 +230,15 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
       .catch((err) => window.alert(err.response?.data?.error || 'Failed to assign rider'));
   };
 
+  // Naming a rider no longer sends the food out — this does. `early` covers the
+  // case where staff hand the bag over before the kitchen has marked it ready.
+  const dispatchDelivery = (orderId, early) => {
+    if (early && !window.confirm("The kitchen hasn't marked this ready. Send it out anyway?")) return;
+    axios.post(`/restaurants/${restaurantId}/orders/${orderId}/dispatch`, early ? { force: true } : {})
+      .then(() => fetchDelivery())
+      .catch((err) => window.alert(err.response?.data?.error || 'Failed to send out'));
+  };
+
   useEffect(() => {
     fetchTakeaway();
     fetchDelivery();
@@ -429,22 +438,42 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             <span className="w-full truncate text-xs text-slate-600">{o.customerName || o.delivery?.phone || 'Delivery'}</span>
             {o.delivery?.address && <span className="w-full truncate text-[11px] text-slate-400">{o.delivery.address}</span>}
             <span className="mt-1 text-sm font-bold text-slate-800">₹{Number(o.total ?? 0).toFixed(0)}</span>
-            {riderName ? (
-              <button
-                type="button"
-                onClick={(e) => { e.stopPropagation(); setAssigningOrder(o); }}
-                className="mt-1 rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white hover:bg-blue-700"
-                title="Reassign rider"
-              >
-                {riderName}
-              </button>
-            ) : (
+            {/* Three states: no rider · named but still here · gone. Naming a rider
+                no longer moves the order, so "named" needs its own look and a Send out. */}
+            {!riderName ? (
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); setAssigningOrder(o); }}
                 className="mt-1 rounded-md border border-blue-400 bg-white px-2 py-0.5 text-[11px] font-bold text-blue-700 hover:bg-blue-50"
               >
                 Assign rider
+              </button>
+            ) : !o.delivery?.dispatchedAt ? (
+              <span className="mt-1 flex w-full flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); setAssigningOrder(o); }}
+                  className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-800 hover:bg-amber-200"
+                  title="Reassign rider"
+                >
+                  {riderName}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); dispatchDelivery(o._id, o.status !== 'ready'); }}
+                  className="rounded-md bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-amber-600"
+                >
+                  Send out
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setAssigningOrder(o); }}
+                className="mt-1 rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white hover:bg-blue-700"
+                title="Reassign rider"
+              >
+                {riderName} · on the way
               </button>
             )}
           </div>
