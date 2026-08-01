@@ -32,6 +32,7 @@ import { sendPushForOrder, getOrderPushContext } from '../services/push.service.
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
+import { dispatchDeliveryOrder } from '../services/deliveryDispatch.service.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { resolveAppliedOffer, recomputeAppliedOffer, resolveOrderCombos, recomputeAutoCombos } from '../services/offer.service.js';
@@ -2612,6 +2613,29 @@ export async function assignRider(req, res, next) {
     }
 
     res.json(order);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Staff-side dispatch (Orders page / SpotMap). `force` sends out before the kitchen is ready. */
+export async function dispatchOrderController(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+
+    const result = await dispatchDeliveryOrder(order, {
+      by: 'staff',
+      userId: req.user?.id || null,
+      force: req.body?.force === true,
+      req,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error, ...(result.code && { code: result.code }) });
+    }
+    res.json(result.order);
   } catch (err) {
     next(err);
   }

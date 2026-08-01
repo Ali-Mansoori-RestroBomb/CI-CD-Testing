@@ -27,6 +27,7 @@ describe('delivery dispatch', () => {
       next();
     };
     app.patch('/o/:restaurantId/orders/:orderId/assign-rider', staff, c.assignRider);
+    app.post('/o/:restaurantId/orders/:orderId/dispatch', staff, c.dispatchOrderController);
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
   beforeEach(async () => {
@@ -278,5 +279,32 @@ describe('delivery dispatch', () => {
       .patch(`/o/${r._id}/orders/${o._id}/assign-rider`)
       .send({ riderId: other._id.toString() });
     assert.equal(res.status, 409);
+  });
+
+  test('staff dispatch endpoint sends a ready order out', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    const o = await seedOrder(r, { status: 'ready', rider });
+
+    const res = await supertest(app).post(`/o/${r._id}/orders/${o._id}/dispatch`).send({});
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.status, 'out_for_delivery');
+    assert.equal((await OrderAudit.find({ orderId: o._id, action: 'dispatch' })).length, 1);
+  });
+
+  test('staff dispatch surfaces not_ready, and force clears it', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    const o = await seedOrder(r, { status: 'preparing', rider });
+
+    const blocked = await supertest(app).post(`/o/${r._id}/orders/${o._id}/dispatch`).send({});
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.code, 'not_ready');
+
+    const forced = await supertest(app).post(`/o/${r._id}/orders/${o._id}/dispatch`).send({ force: true });
+    assert.equal(forced.status, 200, JSON.stringify(forced.body));
+    assert.equal((await Order.findById(o._id).lean()).delivery.dispatchedEarly, true);
   });
 });

@@ -104,6 +104,12 @@ router.patch(
   orderController.assignRider
 );
 router.post(
+  '/:restaurantId/orders/:orderId/dispatch',
+  requireOrdersTableMap,
+  requireActivePlan,
+  orderController.dispatchOrderController
+);
+router.post(
   '/:restaurantId/orders/:orderId/reconcile',
   requireOwnerOrManager,
   requireActivePlan,
