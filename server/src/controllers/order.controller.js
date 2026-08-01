@@ -2336,7 +2336,16 @@ export async function updateOrderStatus(req, res, next) {
     }
     const update = { status };
     // Fetch pre-update state: status (for ring cancel logic) + items (for ETA on preparing).
-    const preUpdateOrder = await Order.findOne({ _id: orderId, restaurantId }).select('status items source').lean();
+    const preUpdateOrder = await Order.findOne({ _id: orderId, restaurantId }).select('status items source orderType').lean();
+    // out_for_delivery is owned by the dispatch service — it needs a rider, the
+    // dispatch timestamps and the customer push. Letting the KDS PATCH straight to it
+    // would recreate the exact bug dispatch exists to fix.
+    if (status === 'out_for_delivery' && preUpdateOrder?.orderType === 'delivery') {
+      return res.status(409).json({
+        error: 'Use dispatch to send a delivery order out',
+        code: 'use_dispatch',
+      });
+    }
     const wasPendingApproval = preUpdateOrder?.status === 'pending_approval';
     const prevStatus = preUpdateOrder?.status ?? null;
     if (status === 'preparing') {

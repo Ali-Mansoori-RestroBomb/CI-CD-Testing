@@ -40,6 +40,7 @@ describe('delivery dispatch', () => {
     };
     app.post('/rider/orders/:orderId/pickup', asRider, rc.riderPickup);
     app.get('/rider/orders', asRider, rc.listMyDeliveries);
+    app.patch('/o/:restaurantId/orders/:orderId/status', staff, c.updateOrderStatus);
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
   beforeEach(async () => {
@@ -373,5 +374,50 @@ describe('delivery dispatch', () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.orders.length, 1);
     assert.equal(res.body.orders[0].status, 'ready');
+  });
+
+  test('a direct status PATCH cannot bypass dispatch', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    const o = await seedOrder(r, { status: 'ready', rider });
+
+    const res = await supertest(app)
+      .patch(`/o/${r._id}/orders/${o._id}/status`)
+      .send({ status: 'out_for_delivery' });
+    assert.equal(res.status, 409);
+    assert.match(res.body.error, /dispatch/i);
+
+    const saved = await Order.findById(o._id).lean();
+    assert.equal(saved.status, 'ready', 'the KDS must not be able to skip dispatch');
+    assert.equal(saved.delivery.dispatchedAt, undefined);
+  });
+
+  test('other status transitions still work', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    const o = await seedOrder(r, { status: 'preparing', rider });
+
+    const res = await supertest(app)
+      .patch(`/o/${r._id}/orders/${o._id}/status`)
+      .send({ status: 'ready' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal((await Order.findById(o._id).lean()).status, 'ready');
+  });
+
+  test('marking a dispatched order delivered still works', async () => {
+    const { default: supertest } = await import('supertest');
+    const { dispatchDeliveryOrder } = await import('../services/deliveryDispatch.service.js');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    const o = await seedOrder(r, { status: 'ready', rider });
+    await dispatchDeliveryOrder(o, { by: 'staff' });
+
+    const res = await supertest(app)
+      .patch(`/o/${r._id}/orders/${o._id}/status`)
+      .send({ status: 'delivered' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal((await Order.findById(o._id).lean()).status, 'delivered');
   });
 });

@@ -60,6 +60,10 @@ export function statusVariant(s) {
 
 export function getNextStatus(current, orderType) {
   const flow = orderType === 'delivery' ? STATUS_FLOW_DELIVERY : STATUS_FLOW;
+  // The kitchen's job ends at `ready` for a delivery run. Sending it out needs a
+  // rider and belongs to dispatch (Orders page / SpotMap / the Fleet app), so the
+  // KDS must not offer ready → out_for_delivery.
+  if (orderType === 'delivery' && current === 'ready') return null;
   const i = flow.indexOf(current);
   return i < flow.length - 1 ? flow[i + 1] : null;
 }
