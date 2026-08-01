@@ -1,6 +1,7 @@
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
+import { dispatchDeliveryOrder } from '../services/deliveryDispatch.service.js';
 
 export async function listMyDeliveries(req, res, next) {
   try {
@@ -8,7 +9,9 @@ export async function listMyDeliveries(req, res, next) {
     const orders = await Order.find({
       restaurantId,
       'delivery.riderId': riderId,
-      status: { $in: ['out_for_delivery', 'delivered'] },
+      // 'ready' included so a rider can see a run BEFORE they pick it up — assignment
+      // no longer dispatches, so without this an assigned order would be invisible.
+      status: { $in: ['ready', 'out_for_delivery', 'delivered'] },
     })
       .sort({ updatedAt: -1 })
       .select(
@@ -37,7 +40,9 @@ export async function getDeliveryDetail(req, res, next) {
       _id: orderId,
       restaurantId,
       'delivery.riderId': riderId,
-      status: { $in: ['out_for_delivery', 'delivered'] },
+      // 'ready' included so a rider can see a run BEFORE they pick it up — assignment
+      // no longer dispatches, so without this an assigned order would be invisible.
+      status: { $in: ['ready', 'out_for_delivery', 'delivered'] },
     })
       .lean();
     if (!order) {
@@ -48,6 +53,34 @@ export async function getDeliveryDetail(req, res, next) {
       ...order,
       restaurantName: restaurant?.name ?? null,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Rider confirms the food is in hand and they are leaving. This is what flips the
+ * order to out_for_delivery — assignment alone no longer does. Only the assigned
+ * rider, and only once the kitchen has marked it ready.
+ */
+export async function riderPickup(req, res, next) {
+  try {
+    const { restaurantId, riderId } = req.user;
+    const { orderId } = req.params;
+    const order = await Order.findOne({
+      _id: orderId,
+      restaurantId,
+      'delivery.riderId': riderId,
+    });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    const result = await dispatchDeliveryOrder(order, { by: 'rider', userId: riderId, req });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error, ...(result.code && { code: result.code }) });
+    }
+    res.json(result.order);
   } catch (err) {
     next(err);
   }

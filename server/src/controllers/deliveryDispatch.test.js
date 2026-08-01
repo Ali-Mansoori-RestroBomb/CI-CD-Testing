@@ -4,7 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 describe('delivery dispatch', () => {
-  let mongod, app, staffId, Restaurant, Order, Rider, OrderAudit;
+  let mongod, app, staffId, currentRiderId, currentRestaurantId, Restaurant, Order, Rider, OrderAudit;
 
   before(async () => {
     staffId = new mongoose.Types.ObjectId();
@@ -28,6 +28,18 @@ describe('delivery dispatch', () => {
     };
     app.patch('/o/:restaurantId/orders/:orderId/assign-rider', staff, c.assignRider);
     app.post('/o/:restaurantId/orders/:orderId/dispatch', staff, c.dispatchOrderController);
+
+    const rc = await import('./riderDelivery.controller.js');
+    const asRider = (req, _res, next) => {
+      req.user = {
+        id: currentRiderId.toString(), riderId: currentRiderId.toString(),
+        restaurantId: currentRestaurantId.toString(), role: 'rider',
+      };
+      req.app.set('io', null);
+      next();
+    };
+    app.post('/rider/orders/:orderId/pickup', asRider, rc.riderPickup);
+    app.get('/rider/orders', asRider, rc.listMyDeliveries);
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
   beforeEach(async () => {
@@ -306,5 +318,60 @@ describe('delivery dispatch', () => {
     const forced = await supertest(app).post(`/o/${r._id}/orders/${o._id}/dispatch`).send({ force: true });
     assert.equal(forced.status, 200, JSON.stringify(forced.body));
     assert.equal((await Order.findById(o._id).lean()).delivery.dispatchedEarly, true);
+  });
+
+  test('rider pickup dispatches a ready order', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    const o = await seedOrder(r, { status: 'ready', rider });
+    currentRiderId = rider._id; currentRestaurantId = r._id;
+
+    const res = await supertest(app).post(`/rider/orders/${o._id}/pickup`).send({});
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+
+    const saved = await Order.findById(o._id).lean();
+    assert.equal(saved.status, 'out_for_delivery');
+    assert.equal(saved.delivery.dispatchedBy, 'rider');
+    assert.equal(String(saved.delivery.dispatchedByUser), String(rider._id));
+    assert.equal(saved.delivery.dispatchedEarly, false);
+  });
+
+  test('rider pickup is refused before the kitchen is ready', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    const o = await seedOrder(r, { status: 'preparing', rider });
+    currentRiderId = rider._id; currentRestaurantId = r._id;
+
+    const res = await supertest(app).post(`/rider/orders/${o._id}/pickup`).send({});
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, 'not_ready');
+  });
+
+  test('a rider cannot pick up an order assigned to someone else', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const ravi = await seedRider(r, 'Ravi');
+    const sunil = await seedRider(r, 'Sunil');
+    const o = await seedOrder(r, { status: 'ready', rider: ravi });
+    currentRiderId = sunil._id; currentRestaurantId = r._id;
+
+    const res = await supertest(app).post(`/rider/orders/${o._id}/pickup`).send({});
+    assert.equal(res.status, 404);
+    assert.equal((await Order.findById(o._id).lean()).status, 'ready');
+  });
+
+  test('the rider list includes assigned-but-not-dispatched orders', async () => {
+    const { default: supertest } = await import('supertest');
+    const r = await seedR();
+    const rider = await seedRider(r);
+    await seedOrder(r, { status: 'ready', rider, num: 'ORD-R1' });
+    currentRiderId = rider._id; currentRestaurantId = r._id;
+
+    const res = await supertest(app).get('/rider/orders');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.orders.length, 1);
+    assert.equal(res.body.orders[0].status, 'ready');
   });
 });

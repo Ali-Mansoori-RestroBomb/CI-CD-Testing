@@ -12,6 +12,7 @@ router.get('/me', requireRiderAuth, riderAuthController.getRiderMe);
 router.post('/logout', requireRiderAuth, riderAuthController.riderLogout);
 router.get('/orders', requireRiderAuth, riderDeliveryController.listMyDeliveries);
 router.get('/orders/:orderId', requireRiderAuth, riderDeliveryController.getDeliveryDetail);
+router.post('/orders/:orderId/pickup', requireRiderAuth, riderDeliveryController.riderPickup);
 router.patch('/orders/:orderId/status', requireRiderAuth, riderDeliveryController.markDelivered);
 
 export default router;
