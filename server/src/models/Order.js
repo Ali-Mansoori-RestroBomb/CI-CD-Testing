@@ -119,6 +119,30 @@ const OrderSchema = new Schema(
       phone: { type: String },
       riderId: { type: Schema.Types.ObjectId, ref: 'Rider' },
       riderName: { type: String },
+      /** Rider named for this run. Naming does NOT dispatch — see delivery.dispatchedAt. */
+      assignedAt: { type: Date },
+      assignedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
+      /**
+       * The moment the food actually left. This — not assignment — flips status to
+       * out_for_delivery and starts the delivery clock. `pickedUpAt` mirrors it.
+       */
+      dispatchedAt: { type: Date },
+      dispatchedBy: { type: String, enum: ['rider', 'staff'] },
+      /** Staff id or Rider id, per dispatchedBy. Not a ref — the collection differs. */
+      dispatchedByUser: { type: Schema.Types.ObjectId },
+      /** Staff sent it out before the kitchen marked it ready. Recorded, not forbidden. */
+      dispatchedEarly: { type: Boolean, default: false },
+      /** Every rider this run has been on, so reassignment keeps a timeline. */
+      riderHistory: {
+        type: [{
+          _id: false,
+          riderId: { type: Schema.Types.ObjectId, ref: 'Rider' },
+          riderName: { type: String },
+          assignedAt: { type: Date },
+          clearedAt: { type: Date },
+        }],
+        default: undefined,
+      },
       pinCode: { type: String },
       customerCoords: [Number],
       locationSource: { type: String, enum: ['gps', 'pincode'] },
