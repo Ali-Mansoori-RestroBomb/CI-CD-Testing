@@ -111,13 +111,15 @@ function getOrderContext(order, labels) {
   return `${labels.table} ${order.tableNumber} · Dine-in`;
 }
 
-function getNextAction(order) {
+export function getNextAction(order) {
   // Kitchen-prep transitions (received→preparing, preparing→ready) are owned by the
   // KDS — intentionally NOT surfaced here. The Orders page keeps front-of-house actions.
   if (order.status === 'ready' && (order.orderType === 'dine_in' || order.orderType === 'counter'))
     return { label: 'Served ✓', next: 'served' };
-  if (order.status === 'ready' && order.orderType === 'delivery' && order.delivery?.riderId)
-    return { label: 'Out for delivery', next: 'out_for_delivery' };
+  // Naming a rider no longer sends the food out — dispatch is its own act.
+  if (order.orderType === 'delivery' && order.delivery?.riderId && !order.delivery?.dispatchedAt
+      && (order.status === 'ready' || order.status === 'preparing'))
+    return { label: 'Send out', kind: 'dispatch', early: order.status === 'preparing' };
   if (order.status === 'out_for_delivery') return { label: 'Delivered ✓', next: 'delivered' };
   return null;
 }
@@ -432,10 +434,18 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   }, [orders, sortOrder]);
 
   const assignRider = (orderId, riderId) => {
-    if (!riderId) return;
+    // riderId === null unassigns; '' is the placeholder option and means "no change".
+    if (riderId === '') return;
     axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/assign-rider`, { riderId })
       .then(() => fetchOrders())
       .catch((err) => setError(err.response?.data?.error || 'Assign failed'));
+  };
+
+  const dispatchOrder = (order, early) => {
+    if (early && !window.confirm("The kitchen hasn't marked this ready. Send it out anyway?")) return;
+    axios.post(`/restaurants/${restaurantId}/orders/${order._id}/dispatch`, early ? { force: true } : {})
+      .then(() => { fetchOrders(); fetchSummary(); })
+      .catch((err) => setError(err.response?.data?.error || 'Dispatch failed'));
   };
 
   const settleOrder = (orderId, payment) => {
@@ -976,7 +986,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                             </span>
                           )}
                           {action && (
-                            <button onClick={() => advanceOrder(order, action.next)}
+                            <button onClick={() => (action.kind === 'dispatch' ? dispatchOrder(order, action.early) : advanceOrder(order, action.next))}
                               className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800">
                               {action.label}
                             </button>
@@ -1008,6 +1018,20 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                               <option value="">Assign rider</option>
                               {riders.map((r) => <option key={r._id} value={r._id}>{r.name}</option>)}
                             </select>
+                          )}
+                          {order.orderType === 'delivery' && order.delivery?.riderId && !order.delivery?.dispatchedAt && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
+                              {order.delivery.riderName}
+                              <button
+                                type="button"
+                                onClick={() => assignRider(order._id, null)}
+                                aria-label={`Unassign ${order.delivery.riderName}`}
+                                className="text-amber-500 hover:text-amber-800">
+                                <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+                                  <path d="M18 6 6 18M6 6l12 12" />
+                                </svg>
+                              </button>
+                            </span>
                           )}
                           <OrderRowMenu order={order} onCancel={cancel.open} />
                         </div>
@@ -1052,7 +1076,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         </span>
                       )}
                       {action && (
-                        <button onClick={() => advanceOrder(order, action.next)}
+                        <button onClick={() => (action.kind === 'dispatch' ? dispatchOrder(order, action.early) : advanceOrder(order, action.next))}
                           className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800 max-md:rounded-xl max-md:bg-gradient-to-b max-md:from-blue-600 max-md:to-blue-700 max-md:px-4 max-md:py-2 max-md:text-[13px] max-md:font-semibold max-md:shadow-[0_4px_12px_-4px_rgba(37,99,235,0.6)]">
                           {action.label}
                         </button>
