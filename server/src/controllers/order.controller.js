@@ -33,6 +33,7 @@ import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { dispatchDeliveryOrder } from '../services/deliveryDispatch.service.js';
+import { notifyRider } from '../services/riderNotify.service.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { resolveAppliedOffer, recomputeAppliedOffer, resolveOrderCombos, recomputeAutoCombos } from '../services/offer.service.js';
@@ -2559,6 +2560,7 @@ export async function assignRider(req, res, next) {
 
     order.delivery = order.delivery || {};
     const previousName = order.delivery.riderName || null;
+    const previousRiderId = order.delivery.riderId || null;
     const now = new Date();
 
     // Close the outgoing rider's history row before writing the new one. Orders that
@@ -2593,6 +2595,8 @@ export async function assignRider(req, res, next) {
         req, order, action: 'unassign_rider',
         changes: [{ field: 'delivery.riderName', from: previousName, to: null }],
       });
+
+      if (previousRiderId) notifyRider(previousRiderId, 'unassigned', { order }).catch(() => {});
     } else {
       const rider = await Rider.findOne({ _id: riderId, restaurantId, isActive: true }).lean();
       if (!rider) {
@@ -2612,6 +2616,12 @@ export async function assignRider(req, res, next) {
         req, order, action: 'assign_rider',
         changes: [{ field: 'delivery.riderName', from: previousName, to: rider.name }],
       });
+
+      notifyRider(rider._id, 'assigned', { order }).catch(() => {});
+      // A reassignment silently strands the previous rider otherwise.
+      if (previousRiderId && String(previousRiderId) !== String(rider._id)) {
+        notifyRider(previousRiderId, 'unassigned', { order }).catch(() => {});
+      }
     }
 
     const io = req.app.get('io');

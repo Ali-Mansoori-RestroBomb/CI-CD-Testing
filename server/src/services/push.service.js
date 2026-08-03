@@ -274,3 +274,10 @@ export async function sendPushForNewOrder(restaurantId, order) {
     }
   }
 }
+
+// ---------- Rider (Fleet app) notifications ----------
+
+/** Web push to one rider's devices. Real implementation lands in Task 3. */
+export async function sendPushToRider(_riderId, _payload) {
+  return;
+}

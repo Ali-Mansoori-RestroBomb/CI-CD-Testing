@@ -9,6 +9,7 @@
  */
 import { getOrderPushContext, sendPushForOrder } from './push.service.js';
 import { recordOrderAudit } from './orderAudit.service.js';
+import { notifyRider } from './riderNotify.service.js';
 
 /** Statuses from which a run may still be sent out. */
 const DISPATCHABLE = ['preparing', 'ready'];
@@ -83,6 +84,12 @@ export async function dispatchDeliveryOrder(order, { by, userId = null, force = 
       .catch((err) => console.error('[push]', err.message));
   } catch (err) {
     console.warn('[dispatch] push context failed (non-fatal):', err?.message);
+  }
+
+  // Staff pressed "Send out" — tell the rider their run is live. A rider who
+  // tapped Picked up themselves already knows.
+  if (by === 'staff') {
+    notifyRider(order.delivery.riderId, 'dispatched', { order }).catch(() => {});
   }
 
   return { ok: true, order };
