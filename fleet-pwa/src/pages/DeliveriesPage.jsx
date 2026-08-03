@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getMyDeliveries, logout } from '../api.js';
 import { useAuth } from '../App.jsx';
+import { useRiderSocket } from '../useRiderSocket.js';
 
 export default function DeliveriesPage() {
   const navigate = useNavigate();
@@ -22,6 +23,17 @@ export default function DeliveriesPage() {
     const id = setInterval(fetchOrders, 15000);
     return () => clearInterval(id);
   }, []);
+
+  // Live: refetch immediately on any event, and flag a new assignment so the
+  // rider notices without having to be reading the screen.
+  const [flash, setFlash] = useState(null);
+  useRiderSocket((ev) => {
+    fetchOrders();
+    if (ev?.kind === 'assigned') {
+      setFlash(ev.tokenNumber != null ? `#${ev.tokenNumber}` : (ev.orderNumber || 'New order'));
+      setTimeout(() => setFlash(null), 6000);
+    }
+  });
 
   const handleLogout = () => {
     logout().then(() => {
@@ -56,6 +68,11 @@ export default function DeliveriesPage() {
       </header>
 
       <main className="p-4">
+        {flash && (
+          <div className="mb-4 rounded-xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-center font-semibold text-amber-800">
+            New delivery assigned — {flash}
+          </div>
+        )}
         {error && (
           <div className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
         )}
