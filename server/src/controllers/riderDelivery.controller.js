@@ -2,6 +2,7 @@ import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
 import { dispatchDeliveryOrder } from '../services/deliveryDispatch.service.js';
+import { saveRiderPushSubscription } from '../services/push.service.js';
 
 export async function listMyDeliveries(req, res, next) {
   try {
@@ -56,6 +57,26 @@ export async function getDeliveryDetail(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+/** Register this device for delivery alerts. */
+export async function saveRiderPush(req, res, next) {
+  try {
+    const { restaurantId, riderId } = req.user;
+    const subscription = req.body?.subscription || req.body;
+    await saveRiderPushSubscription(restaurantId, riderId, subscription);
+    res.status(201).json({ ok: true });
+  } catch (err) {
+    if (/Invalid subscription/.test(err.message)) {
+      return res.status(400).json({ error: 'Invalid subscription' });
+    }
+    next(err);
+  }
+}
+
+/** VAPID public key — the Fleet app has no build-time env of its own. */
+export async function getRiderPushConfig(_req, res) {
+  res.json({ vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '' });
 }
 
 /**

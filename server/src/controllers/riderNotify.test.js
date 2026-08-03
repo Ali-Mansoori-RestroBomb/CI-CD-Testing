@@ -1,4 +1,4 @@
-import { test, describe } from 'node:test';
+import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 describe('rider notifications', () => {
@@ -46,5 +46,41 @@ describe('rider notifications', () => {
     const { notifyRider } = await import('../services/riderNotify.service.js');
     // No io registered and no push configured in the test env — must resolve, not reject.
     await notifyRider('rider-1', 'assigned', { order: { _id: 'o3' } });
+  });
+
+  describe('rider push subscriptions', () => {
+    let mongod, mongoose, RiderPushSubscription;
+    before(async () => {
+      mongoose = (await import('mongoose')).default;
+      const { MongoMemoryServer } = await import('mongodb-memory-server');
+      mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+      await mongoose.connect(mongod.getUri());
+      RiderPushSubscription = (await import('../models/RiderPushSubscription.js')).default;
+      await RiderPushSubscription.init();
+    });
+    after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+
+    test('saving is idempotent per endpoint', async () => {
+      const { saveRiderPushSubscription } = await import('../services/push.service.js');
+      const rid = new mongoose.Types.ObjectId();
+      const riderId = new mongoose.Types.ObjectId();
+      const sub = { endpoint: 'https://push.example/abc', keys: { p256dh: 'p', auth: 'a' } };
+      await saveRiderPushSubscription(rid, riderId, sub);
+      await saveRiderPushSubscription(rid, riderId, sub);
+      assert.equal(await RiderPushSubscription.countDocuments({ riderId }), 1);
+    });
+
+    test('an invalid subscription is rejected', async () => {
+      const { saveRiderPushSubscription } = await import('../services/push.service.js');
+      await assert.rejects(
+        () => saveRiderPushSubscription(new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId(), { endpoint: 'https://e' }),
+        /Invalid subscription/,
+      );
+    });
+
+    test('sendPushToRider is a no-op when push is not configured', async () => {
+      const { sendPushToRider } = await import('../services/push.service.js');
+      await sendPushToRider(new mongoose.Types.ObjectId(), { title: 't', body: 'b' });
+    });
   });
 });

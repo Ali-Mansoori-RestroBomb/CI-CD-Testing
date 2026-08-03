@@ -2,6 +2,7 @@ import webpush from 'web-push';
 import PushSubscriptionModel from '../models/PushSubscription.js';
 import MarketingPushSubscriptionModel from '../models/MarketingPushSubscription.js';
 import OwnerPushSubscriptionModel from '../models/OwnerPushSubscription.js';
+import RiderPushSubscriptionModel from '../models/RiderPushSubscription.js';
 import Table from '../models/Table.js';
 
 const VAPID_PUBLIC = process.env.VAPID_PUBLIC_KEY;
@@ -277,7 +278,48 @@ export async function sendPushForNewOrder(restaurantId, order) {
 
 // ---------- Rider (Fleet app) notifications ----------
 
-/** Web push to one rider's devices. Real implementation lands in Task 3. */
-export async function sendPushToRider(_riderId, _payload) {
-  return;
+export async function saveRiderPushSubscription(restaurantId, riderId, subscription) {
+  if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+    throw new Error('Invalid subscription object');
+  }
+  await RiderPushSubscriptionModel.findOneAndUpdate(
+    { 'subscription.endpoint': subscription.endpoint },
+    {
+      $set: {
+        restaurantId,
+        riderId,
+        subscription: {
+          endpoint: subscription.endpoint,
+          keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
+        },
+      },
+    },
+    { upsert: true, new: true }
+  );
+}
+
+/**
+ * Web push to one rider's devices. No quiet hours: a rider is only assigned a run
+ * during a shift, and a missed assignment is the failure this exists to prevent.
+ */
+export async function sendPushToRider(riderId, { title, body, tag = 'delivery' } = {}) {
+  if (!isPushConfigured() || !riderId) return;
+  const subs = await RiderPushSubscriptionModel.find({ riderId }).lean();
+  if (subs.length === 0) return;
+  const payload = JSON.stringify({ title, body, tag });
+  for (const doc of subs) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: doc.subscription.endpoint, keys: doc.subscription.keys },
+        payload,
+        URGENT_PUSH_OPTIONS
+      );
+    } catch (err) {
+      if (err.statusCode === 410 || err.statusCode === 404) {
+        await RiderPushSubscriptionModel.deleteOne({ _id: doc._id }).catch(() => {});
+      } else {
+        console.error('[push] rider send failed', String(riderId), err.message);
+      }
+    }
+  }
 }
