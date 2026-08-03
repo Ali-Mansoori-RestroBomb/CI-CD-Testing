@@ -1,4 +1,5 @@
 import { verifyToken } from '../services/auth.service.js';
+import { RIDER_COOKIE } from '../services/cookieAuth.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
@@ -36,6 +37,34 @@ export function getSocketEmitter() {
       _io.to(`restaurant:${restaurantId}`).emit(event, payload);
     }
   };
+}
+
+/**
+ * Pull the rider JWT out of a raw Cookie header. Riders authenticate by httpOnly
+ * cookie — the Fleet app never holds the token in JS — so the socket handshake
+ * carries it here rather than in `auth.token` like the staff namespace.
+ */
+export function parseRiderCookie(cookieHeader) {
+  if (!cookieHeader || typeof cookieHeader !== 'string') return null;
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() !== RIDER_COOKIE) continue;
+    const raw = part.slice(eq + 1).trim();
+    if (!raw) return null;
+    try {
+      return decodeURIComponent(raw) || null;
+    } catch {
+      return raw;
+    }
+  }
+  return null;
+}
+
+/** Emit to one rider's room on the /rider namespace. No-op if io isn't registered. */
+export function emitToRider(riderId, event, payload) {
+  if (!_io || !riderId) return;
+  _io.of('/rider').to(`rider:${riderId}`).emit(event, payload);
 }
 
 export function attachOrderSocket(io) {
@@ -214,6 +243,24 @@ export function attachOrderSocket(io) {
     }
 
     socket.disconnect(true);
+  });
+
+  // Rider namespace: authenticated from the httpOnly rider cookie (the Fleet app
+  // has no token in JS). One room per rider so a run only reaches its own rider.
+  const riderNs = io.of('/rider');
+  riderNs.on('connection', (socket) => {
+    const token = parseRiderCookie(socket.handshake.headers?.cookie);
+    if (!token) { socket.disconnect(true); return; }
+    let payload;
+    try {
+      payload = verifyToken(token);
+    } catch {
+      socket.disconnect(true);
+      return;
+    }
+    const riderId = payload?.riderId ?? payload?.id;
+    if (payload?.role !== 'rider' || !riderId) { socket.disconnect(true); return; }
+    socket.join(`rider:${riderId}`);
   });
 
   // Customer namespace: no auth; join by orderId or table for status/session updates
