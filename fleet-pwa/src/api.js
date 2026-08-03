@@ -37,6 +37,23 @@ export function getOrderDetail(orderId) {
   });
 }
 
+export function getPushConfig() {
+  return fetch(`${baseURL}/rider/push-config`, { credentials: 'include' }).then((r) => r.json());
+}
+
+export function savePushSubscription(subscription) {
+  return fetch(`${baseURL}/rider/push-subscription`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ subscription }),
+  }).then(async (r) => {
+    const body = await r.json();
+    if (!r.ok) throw new Error(body?.error || 'Could not enable alerts');
+    return body;
+  });
+}
+
 /** Rider confirms the food is in hand. This is what starts the delivery. */
 export function markPickedUp(orderId) {
   return fetch(`${baseURL}/rider/orders/${orderId}/pickup`, {
