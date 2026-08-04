@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import LogoUpload from './LogoUpload.jsx';
+import { PRINTER_DOTS_58MM, PRINTER_DOTS_80MM } from '../../services/logoRaster.js';
 
 /**
  * MUST mirror the Mongoose defaults on Restaurant.settings.billLayout.
@@ -196,7 +197,13 @@ export default function ReceiptDesigner({ settings = {}, restaurant = {}, logoPr
 
         <fieldset className="rounded-lg border border-gray-200 p-4">
           <legend className="px-1 text-sm font-semibold text-gray-700">Logo</legend>
-          <LogoUpload logoPrint={logoPrint} onSaved={(d) => setLogoPrint(d?.logoPrint ?? null)} />
+          {/* The logo raster must match the paper: 384 dots on 58mm, 576 on 80mm.
+              Re-upload after changing paper width so the bitmap is regenerated. */}
+          <LogoUpload
+            logoPrint={logoPrint}
+            paperDots={settings?.paperWidth === 80 ? PRINTER_DOTS_80MM : PRINTER_DOTS_58MM}
+            onSaved={(d) => setLogoPrint(d?.logoPrint ?? null)}
+          />
         </fieldset>
 
         <fieldset className="rounded-lg border border-gray-200 p-4">

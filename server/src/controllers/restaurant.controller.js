@@ -9,7 +9,7 @@ import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } fro
 import { encryptSecret } from '../services/payment.service.js';
 import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 import { applyAutoAvailability, clearStockDisables } from '../services/stockMutator.service.js';
-import { buildEscPosOrderReceipt, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
+import { buildEscPosOrderReceipt, buildEscPosCalibration, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
 
 const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
@@ -165,6 +165,14 @@ export async function patchMe(req, res, next) {
             ...(Number.isFinite(Number(d.maxAmount)) && { maxAmount: Number(d.maxAmount) }),
             enabled: d.enabled !== false,
           }));
+      }
+      if (incoming.paperWidth !== undefined) {
+        // Only two thermal sizes exist; anything else would produce a broken layout.
+        const w = Number(incoming.paperWidth);
+        if (w !== 58 && w !== 80) {
+          return res.status(400).json({ error: 'paperWidth must be 58 or 80' });
+        }
+        incoming.paperWidth = w;
       }
       if (incoming.billLayout && typeof incoming.billLayout === 'object') {
         const bl = incoming.billLayout; const out = {};
@@ -363,15 +371,18 @@ export async function testPrint(req, res, next) {
       return res.status(400).json({ error: 'Printing is disabled in Settings → Printer' });
     }
 
-    const variant = req.query?.type === 'kot' ? 'kot' : 'receipt';
-    const buf = variant === 'kot'
+    const rawVariant = req.query?.type;
+    const variant = ['kot', 'calibration'].includes(rawVariant) ? rawVariant : 'receipt';
+    const buf = variant === 'calibration'
+      ? buildEscPosCalibration(restaurant)
+      : variant === 'kot'
       ? buildEscPosKOTSample(restaurant)
       : buildEscPosOrderReceipt(
           { orderNumber: 'TEST-0001', items: [{ name: 'Test Item', quantity: 1, price: 100 }], total: 100, createdAt: new Date() },
           restaurant
         );
 
-    const label = variant === 'kot' ? 'Test KOT' : 'Test receipt';
+    const label = variant === 'kot' ? 'Test KOT' : variant === 'calibration' ? 'Paper width check' : 'Test receipt';
     await queuePrintJob(restaurantId, buf, {
       type: variant === 'kot' ? 'kot' : 'receipt',
       printerKey: variant === 'kot' ? 'kot' : 'bill',

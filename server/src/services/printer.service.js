@@ -124,17 +124,31 @@ function bufLine(text) {
   return Buffer.from(`${s}\n`, 'utf8');
 }
 
-// ── Thermal layout helpers (32-char, safe on 2- and 3-inch paper) ──────────────
+// ── Thermal layout helpers ────────────────────────────────────────────────────
+/**
+ * Only two thermal paper sizes exist: 58mm ("2 inch") and 80mm ("3 inch").
+ * Everything printed at 32 columns before `settings.paperWidth` existed, so 32
+ * stays the default and an unset store's receipts are byte-identical to before.
+ */
 const RECEIPT_WIDTH = 32;
-function sepLine() {
-  return bufLine('-'.repeat(RECEIPT_WIDTH));
+const COLS_BY_MM = { 58: 32, 80: 48 };
+/** Printable dots per width — used to size the logo raster (GS v 0). */
+export const PRINTER_DOTS = { 58: 384, 80: 576 };
+
+/** Columns for a store's paper. Unknown/unset falls back to 32, never a broken layout. */
+export function receiptCols(restaurant) {
+  return COLS_BY_MM[restaurant?.settings?.paperWidth] ?? RECEIPT_WIDTH;
+}
+
+function sepLine(cols = RECEIPT_WIDTH) {
+  return bufLine('-'.repeat(cols));
 }
 /** A left label + a right value, right-aligned to the paper width. */
-function rowLine(left, right) {
+function rowLine(left, right, cols = RECEIPT_WIDTH) {
   const l = String(left ?? '');
   const r = String(right ?? '');
-  if (l.length + r.length + 1 > RECEIPT_WIDTH) return bufLine(`${l} ${r}`.trim());
-  return bufLine(l + ' '.repeat(RECEIPT_WIDTH - l.length - r.length) + r);
+  if (l.length + r.length + 1 > cols) return bufLine(`${l} ${r}`.trim());
+  return bufLine(l + ' '.repeat(cols - l.length - r.length) + r);
 }
 /** Word-wrap to the paper width (hard-splits any word longer than the width). */
 function wrapText(text, width = RECEIPT_WIDTH) {
@@ -196,6 +210,7 @@ export function escPosOrderBody(order, restaurant) {
   const o = order?.toObject?.() ?? order;
   const sym = currencyLabel(restaurant);
   const layout = restaurant?.settings?.billLayout || {};
+  const cols = receiptCols(restaurant);
   const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
   const supplierName = layout.businessName || restaurant?.legalName || restaurant?.name || 'Restaurant';
   const money = (n) => `${sym}${Number(n || 0).toFixed(2)}`;
@@ -206,13 +221,13 @@ export function escPosOrderBody(order, restaurant) {
   parts.push(bufAlign(1), bufBold(true), bufDoubleHeight(true), bufLine(supplierName), bufDoubleHeight(false), bufBold(false));
   const address = layout.addressLine
     || [restaurant?.address, restaurant?.addressLine2, [restaurant?.city, restaurant?.state, restaurant?.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-  if (address) for (const l of wrapText(address)) parts.push(bufLine(l));
+  if (address) for (const l of wrapText(address, cols)) parts.push(bufLine(l));
   if (restaurant?.owner?.phone) parts.push(bufLine(`Mob No: ${restaurant.owner.phone}`));
   if (layout.showGSTIN !== false && restaurant?.gstin) parts.push(bufLine(`GST No. ${restaurant.gstin}`));
 
   // ── Meta (left) ──
-  parts.push(bufAlign(0), sepLine());
-  if (layout.showCustomerInfo !== false && o.customerName) parts.push(bufLine(`Name: ${o.customerName}`), sepLine());
+  parts.push(bufAlign(0), sepLine(cols));
+  if (layout.showCustomerInfo !== false && o.customerName) parts.push(bufLine(`Name: ${o.customerName}`), sepLine(cols));
   parts.push(rowLine(
     new Date(o.createdAt || Date.now()).toLocaleString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }),
     orderTypeLabel(o),
@@ -220,10 +235,10 @@ export function escPosOrderBody(order, restaurant) {
   const checkNo = o.checkNumber || o.orderNumber || o._id;
   parts.push(bufLine(`Bill No.: ${checkNo}`));
   if (o.tokenNumber != null) parts.push(bufBold(true), bufLine(`Token No.: ${o.tokenNumber}`), bufBold(false));
-  if (o.orderType === 'delivery' && o.delivery?.address) for (const l of wrapText(`Delivery: ${o.delivery.address}`)) parts.push(bufLine(l));
+  if (o.orderType === 'delivery' && o.delivery?.address) for (const l of wrapText(`Delivery: ${o.delivery.address}`, cols)) parts.push(bufLine(l));
 
   // ── Items ──
-  parts.push(sepLine(), bufBold(true), rowLine('Item', 'Qty Rate    Amt'), bufBold(false), sepLine());
+  parts.push(sepLine(cols), bufBold(true), rowLine('Item', 'Qty Rate    Amt', cols), bufBold(false), sepLine(cols));
   let itemsTotal = 0;
   let totalQty = 0;
   for (const item of o.items || []) {
@@ -234,29 +249,29 @@ export function escPosOrderBody(order, restaurant) {
     itemsTotal += amount;
     totalQty += qty;
     const itemName = item.variantLabel ? `${item.name || 'Item'} (${item.variantLabel})` : (item.name || 'Item');
-    for (const l of wrapText(itemName)) parts.push(bufLine(l));
-    parts.push(rowLine(`  ${qty} x ${rate.toFixed(2)}`, money(amount)));
+    for (const l of wrapText(itemName, cols)) parts.push(bufLine(l));
+    parts.push(rowLine(`  ${qty} x ${rate.toFixed(2)}`, money(amount), cols));
     const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
-    if (mods.length) for (const l of wrapText(mods.join(', '), RECEIPT_WIDTH - 2)) parts.push(bufLine(`  ${l}`));
-    if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, RECEIPT_WIDTH - 2)) parts.push(bufLine(`  ${l}`));
+    if (mods.length) for (const l of wrapText(mods.join(', '), cols - 2)) parts.push(bufLine(`  ${l}`));
+    if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, cols - 2)) parts.push(bufLine(`  ${l}`));
   }
 
   // ── Totals ──
-  parts.push(sepLine());
+  parts.push(sepLine(cols));
   const subtotal = o.subtotal != null ? Number(o.subtotal) : itemsTotal;
-  parts.push(rowLine(`Total Qty: ${totalQty}`, `Sub Total ${money(subtotal)}`));
-  if (Number(o.discountAmount) > 0) parts.push(rowLine(o.manualDiscount?.name || 'Discount', `-${money(o.discountAmount)}`));
-  if (layout.showCharges !== false && Array.isArray(o.charges)) for (const ch of o.charges) parts.push(rowLine(ch.name, money(ch.amount)));
+  parts.push(rowLine(`Total Qty: ${totalQty}`, `Sub Total ${money(subtotal)}`, cols));
+  if (Number(o.discountAmount) > 0) parts.push(rowLine(o.manualDiscount?.name || 'Discount', `-${money(o.discountAmount)}`, cols));
+  if (layout.showCharges !== false && Array.isArray(o.charges)) for (const ch of o.charges) parts.push(rowLine(ch.name, money(ch.amount), cols));
   const gstRate = Number(restaurant?.settings?.gstRatePercent) || 0;
   if (gstRate > 0) {
     const half = gstRate / 2;
     const cgst = Math.round((subtotal * half) / 100 * 100) / 100;
-    parts.push(rowLine(`CGST ${half.toFixed(1)}%`, money(cgst)));
-    parts.push(rowLine(`SGST ${half.toFixed(1)}%`, money(cgst)));
+    parts.push(rowLine(`CGST ${half.toFixed(1)}%`, money(cgst), cols));
+    parts.push(rowLine(`SGST ${half.toFixed(1)}%`, money(cgst), cols));
   }
-  if (Number(o.deliveryCharge) > 0) parts.push(rowLine('Delivery', money(o.deliveryCharge)));
+  if (Number(o.deliveryCharge) > 0) parts.push(rowLine('Delivery', money(o.deliveryCharge), cols));
 
-  parts.push(sepLine(), bufBold(true), bufDoubleHeight(true), rowLine('GRAND TOTAL', money(o.total ?? subtotal)), bufDoubleHeight(false), bufBold(false));
+  parts.push(sepLine(cols), bufBold(true), bufDoubleHeight(true), rowLine('GRAND TOTAL', money(o.total ?? subtotal), cols), bufDoubleHeight(false), bufBold(false));
 
   // ── Payment ──
   // Always state PAID or UNPAID. This used to print only when settled, so an
@@ -270,7 +285,7 @@ export function escPosOrderBody(order, restaurant) {
   parts.push(bufAlign(0));
 
   // ── Footer ──
-  parts.push(sepLine(), bufAlign(1), bufLine(layout.customFooter || 'Thank You Visit Us Again!!!'));
+  parts.push(sepLine(cols), bufAlign(1), bufLine(layout.customFooter || 'Thank You Visit Us Again!!!'));
   const upiId = restaurant?.paymentConfig?.upiId;
   if (layout.showUpiQr !== false && upiId) {
     const upiUri = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(supplierName)}&am=${Number(o.total ?? subtotal).toFixed(2)}&cu=INR`;
@@ -309,21 +324,21 @@ export function buildEscPosTokenSlip(order, restaurant, opts = {}) {
   parts.push(bufLine(restaurant?.name || 'Restaurant'));
   parts.push(bufBold(false));
   parts.push(bufAlign(0));
-  parts.push(sepLine());
+  parts.push(sepLine(cols));
 
   for (const it of lines) {
     const label = `${it.quantity} x ${it.name}${it.variantLabel ? ` (${it.variantLabel})` : ''}`;
-    for (const row of wrapText(label)) parts.push(bufLine(row));
+    for (const row of wrapText(label, cols)) parts.push(bufLine(row));
     for (const m of it.selectedModifiers || []) {
       if (m?.label) parts.push(bufLine(`   + ${m.label}`));
     }
     if (it.instructions) {
-      for (const row of wrapText(`   * ${it.instructions}`)) parts.push(bufLine(row));
+      for (const row of wrapText(`   * ${it.instructions}`, cols)) parts.push(bufLine(row));
     }
   }
 
-  parts.push(sepLine());
-  parts.push(rowLine('Running total', String(Math.round(Number(o.total) || 0))));
+  parts.push(sepLine(cols));
+  parts.push(rowLine('Running total', String(Math.round(Number(o.total, cols) || 0))));
   parts.push(bufLine(''));
   parts.push(bufAlign(1));
   parts.push(bufBold(true));
@@ -365,6 +380,33 @@ export async function printTokenSlip(order, restaurant, opts = {}) {
   }
 }
 
+/**
+ * Calibration slip — how an owner discovers their paper width without knowing
+ * any specs. Prints a 48-character numbered ruler: it fits one line on 80mm and
+ * wraps onto a second line on 58mm. Auto-detection is unreliable on Bluetooth
+ * thermal printers, so this is the honest substitute.
+ */
+export function buildEscPosCalibration(restaurant) {
+  const cols = receiptCols(restaurant);
+  const ruler = '123456789012345678901234567890123456789012345678'; // 48 chars
+  return Buffer.concat([
+    bufInit(),
+    bufAlign(1), bufBold(true), bufLine('PAPER WIDTH CHECK'), bufBold(false), bufAlign(0),
+    bufLine(''),
+    bufLine('Ruler below is 48 characters:'),
+    bufLine(ruler),
+    bufLine(''),
+    bufLine('One line  -> 3 inch (80mm)'),
+    bufLine('Two lines -> 2 inch (58mm)'),
+    bufLine(''),
+    sepLine(cols),
+    bufLine(`Currently set to: ${restaurant?.settings?.paperWidth === 80 ? '3 inch (80mm)' : '2 inch (58mm)'}`),
+    bufLine(`Printing at ${cols} characters per line.`),
+    sepLine(cols),
+    bufCut(),
+  ]);
+}
+
 export function buildEscPosOrderReceipt(order, restaurant) {
   return Buffer.concat([bufInit(), escPosOrderBody(order, restaurant), bufCut()]);
 }
@@ -388,6 +430,7 @@ export function buildEscPosSessionInvoice({
 }) {
   const sym = currencyLabel(restaurant);
   const layout = restaurant?.settings?.billLayout || {};
+  const cols = receiptCols(restaurant);
   const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
   const supplierName = layout.businessName || restaurant?.legalName || restaurant?.name || 'Restaurant';
   const first = orders?.[0] || {};
@@ -400,14 +443,14 @@ export function buildEscPosSessionInvoice({
   parts.push(bufAlign(1), bufBold(true), bufDoubleHeight(true), bufLine(supplierName), bufDoubleHeight(false), bufBold(false));
   const address = layout.addressLine
     || [restaurant?.address, restaurant?.addressLine2, [restaurant?.city, restaurant?.state, restaurant?.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-  if (address) for (const l of wrapText(address)) parts.push(bufLine(l));
+  if (address) for (const l of wrapText(address, cols)) parts.push(bufLine(l));
   if (restaurant?.owner?.phone) parts.push(bufLine(`Mob No: ${restaurant.owner.phone}`));
   if (layout.showGSTIN !== false && restaurant?.gstin) parts.push(bufLine(`GST No. ${restaurant.gstin}`));
 
   // ── Bill meta (left) ──
-  parts.push(bufAlign(0), sepLine());
+  parts.push(bufAlign(0), sepLine(cols));
   if (layout.showCustomerInfo !== false && first.customerName) {
-    parts.push(bufLine(`Name: ${first.customerName}`), sepLine());
+    parts.push(bufLine(`Name: ${first.customerName}`), sepLine(cols));
   }
   parts.push(rowLine(
     new Date().toLocaleString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }),
@@ -418,7 +461,7 @@ export function buildEscPosSessionInvoice({
   if (first.tokenNumber != null) parts.push(bufBold(true), bufLine(`Token No.: ${first.tokenNumber}`), bufBold(false));
 
   // ── Items ──
-  parts.push(sepLine(), bufBold(true), rowLine('Item', 'Qty Rate    Amt'), bufBold(false), sepLine());
+  parts.push(sepLine(cols), bufBold(true), rowLine('Item', 'Qty Rate    Amt', cols), bufBold(false), sepLine(cols));
   let itemsRunningTotal = 0;
   let totalQty = 0;
   for (const order of orders || []) {
@@ -432,28 +475,28 @@ export function buildEscPosSessionInvoice({
       const itemDisplayName = item.variantLabel
         ? `${item.name || 'Item'} (${item.variantLabel})`
         : item.name || 'Item';
-      for (const l of wrapText(itemDisplayName)) parts.push(bufLine(l));
-      parts.push(rowLine(`  ${qty} x ${rate.toFixed(2)}`, money(amount)));
+      for (const l of wrapText(itemDisplayName, cols)) parts.push(bufLine(l));
+      parts.push(rowLine(`  ${qty} x ${rate.toFixed(2)}`, money(amount), cols));
       const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
-      if (mods.length) for (const l of wrapText(mods.join(', '), RECEIPT_WIDTH - 2)) parts.push(bufLine(`  ${l}`));
-      if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, RECEIPT_WIDTH - 2)) parts.push(bufLine(`  ${l}`));
+      if (mods.length) for (const l of wrapText(mods.join(', '), cols - 2)) parts.push(bufLine(`  ${l}`));
+      if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, cols - 2)) parts.push(bufLine(`  ${l}`));
     }
   }
 
-  parts.push(sepLine());
+  parts.push(sepLine(cols));
   const subtotalShown = billSummary
     ? billSummary.rawSubtotal
     : gstBreakdown?.taxableValue ?? itemsRunningTotal;
-  parts.push(rowLine(`Total Qty: ${totalQty}`, `Sub Total ${money(subtotalShown)}`));
+  parts.push(rowLine(`Total Qty: ${totalQty}`, `Sub Total ${money(subtotalShown)}`, cols));
 
   if (billSummary && !billSummary.replacedOfferApplied && billSummary.offerDiscountTotal > 0) {
-    parts.push(rowLine('Offer discount', `-${money(billSummary.offerDiscountTotal)}`));
+    parts.push(rowLine('Offer discount', `-${money(billSummary.offerDiscountTotal)}`, cols));
   }
   if (billSummary && billSummary.manualDiscountAmount > 0) {
-    parts.push(rowLine(billSummary.manualDiscountLabel || 'Discount', `-${money(billSummary.manualDiscountAmount)}`));
+    parts.push(rowLine(billSummary.manualDiscountLabel || 'Discount', `-${money(billSummary.manualDiscountAmount)}`, cols));
   }
   if (billSummary && layout.showCharges !== false && Array.isArray(billSummary.charges)) {
-    for (const ch of billSummary.charges) parts.push(rowLine(ch.name, money(ch.amount)));
+    for (const ch of billSummary.charges) parts.push(rowLine(ch.name, money(ch.amount), cols));
   }
 
   // Only show tax lines when GST is actually applied. When GST is off/removed
@@ -462,16 +505,16 @@ export function buildEscPosSessionInvoice({
     || (gstBreakdown?.cgstPercent ?? 0) > 0
     || (gstBreakdown?.sgstPercent ?? 0) > 0;
   if (hasGst) {
-    parts.push(rowLine(`CGST ${(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%`, money(gstBreakdown.cgstAmount ?? 0)));
-    parts.push(rowLine(`SGST ${(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%`, money(gstBreakdown.sgstAmount ?? 0)));
+    parts.push(rowLine(`CGST ${(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%`, money(gstBreakdown.cgstAmount ?? 0), cols));
+    parts.push(rowLine(`SGST ${(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%`, money(gstBreakdown.sgstAmount ?? 0), cols));
   }
 
   if (layout.showRoundOff !== false && billSummary?.roundOff) {
-    parts.push(rowLine('Round off', money(billSummary.roundOff)));
+    parts.push(rowLine('Round off', money(billSummary.roundOff), cols));
   }
 
   const grandTotal = gstBreakdown?.grandTotal ?? 0;
-  parts.push(sepLine(), bufBold(true), bufDoubleHeight(true), rowLine('GRAND TOTAL', money(grandTotal)), bufDoubleHeight(false), bufBold(false));
+  parts.push(sepLine(cols), bufBold(true), bufDoubleHeight(true), rowLine('GRAND TOTAL', money(grandTotal), cols), bufDoubleHeight(false), bufBold(false));
 
   if (paymentInfo) {
     const methodLabel = {
@@ -481,7 +524,7 @@ export function buildEscPosSessionInvoice({
     const split = Array.isArray(paymentInfo.split) ? paymentInfo.split.filter((r) => r && Number(r.amount) > 0) : [];
     if (split.length > 0) {
       for (const row of split) {
-        parts.push(rowLine(`Paid via ${methodLabel[row.method] || row.method || 'Pay'}`, money(row.amount)));
+        parts.push(rowLine(`Paid via ${methodLabel[row.method] || row.method || 'Pay'}`, money(row.amount), cols));
       }
     } else if (paymentInfo.status === 'paid') {
       parts.push(bufLine(`Paid via ${methodLabel[paymentInfo.method] || paymentInfo.method || '-'}`));
@@ -489,7 +532,7 @@ export function buildEscPosSessionInvoice({
   }
 
   // ── Footer ──
-  parts.push(sepLine(), bufAlign(1));
+  parts.push(sepLine(cols), bufAlign(1));
   parts.push(bufLine(layout.customFooter || 'Thank You Visit Us Again!!!'));
 
   // UPI QR (billLayout-gated) — scannable QR, centered.

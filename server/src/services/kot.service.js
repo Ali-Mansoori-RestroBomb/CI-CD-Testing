@@ -1,4 +1,4 @@
-import { bufDoubleHeight, bufInverse, queuePrintJob } from './printer.service.js';
+import { bufDoubleHeight, bufInverse, queuePrintJob, receiptCols } from './printer.service.js';
 import Order from '../models/Order.js';
 
 const ESC = '\x1B';
@@ -48,6 +48,7 @@ function snapshotFromOrderItems(orderItems) {
  * @returns {Buffer}  ESC/POS bytes ready for sendToPrinter()
  */
 export function buildEscPosKOT(order, restaurant, opts = {}) {
+  const cols = receiptCols(restaurant);
   const o = order?.toObject?.() ?? order;
   const items = opts.items?.length ? opts.items : snapshotFromOrderItems(o.items);
   const restaurantName = restaurant?.name || 'Restaurant';
@@ -87,16 +88,18 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
 
   if (o.staffName) parts.push(bufLine(`Server: ${o.staffName}`));
 
-  parts.push(bufLine('--------------------------------'));
+  parts.push(bufLine('-'.repeat(cols)));
 
   // Items
   let totalCount = 0;
   for (const it of items) {
     totalCount += Number(it.quantity || 0);
-    // Reserve space for `{qty}x ` prefix and the station tag so the line fits 32-col paper (58mm).
+    // Reserve space for the `{qty}x ` prefix and the station tag so the line fits
+    // the paper. Item names are double-HEIGHT only (ESC ! 0x10), not double-width,
+    // so the full column count is available.
     const tag = it.stationName ? `  [${it.stationName.toUpperCase()}]` : '';
     const prefix = `${it.quantity}x `;
-    const nameMax = Math.max(8, 32 - prefix.length - tag.length);
+    const nameMax = Math.max(8, cols - prefix.length - tag.length);
     parts.push(bufDoubleHeight(true));
     const line = `${prefix}${String(it.name || '').slice(0, nameMax)}`;
     parts.push(bufLine(line + tag));
@@ -117,7 +120,7 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
     parts.push(bufLine(''));
   }
 
-  parts.push(bufLine('--------------------------------'));
+  parts.push(bufLine('-'.repeat(cols)));
   parts.push(bufLine(`Total items: ${totalCount}`));
   parts.push(bufLine('================================'));
   parts.push(bufLine(''));

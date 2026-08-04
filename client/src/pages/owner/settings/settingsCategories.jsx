@@ -25,6 +25,7 @@ import DiscountPresetsSettings from '../../../components/owner/DiscountPresetsSe
 import UpiQrSettings from '../../../components/owner/UpiQrSettings.jsx';
 import ReceiptDesigner from '../../../components/owner/ReceiptDesigner.jsx';
 import PrinterModeSelector from '../../../components/owner/PrinterModeSelector.jsx';
+import PaperWidthSelector from '../../../components/owner/PaperWidthSelector.jsx';
 import FastKeysSection from './sections/FastKeysSection.jsx';
 
 import { hasPlanFeature } from '../../../config/plans.js';
@@ -452,6 +453,17 @@ export const SETTINGS_CATEGORIES = [
               refetch();
               notify('success', 'Saved');
             }}
+          />
+        ),
+      },
+      {
+        id: 'paper-width',
+        label: 'Paper size',
+        render: ({ restaurant, refetch, notify }) => (
+          <PaperWidthSelector
+            restaurant={restaurant}
+            notify={notify}
+            onSaved={() => { refetch(); notify('success', 'Paper size saved'); }}
           />
         ),
       },

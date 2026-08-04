@@ -106,6 +106,22 @@ const RestaurantSchema = new Schema(
       currency: { type: String, default: 'INR' },
       timezone: { type: String, default: 'Asia/Kolkata' },
       printerType: { type: String, enum: ['none', 'agent', 'bluetooth', 'browser_print'], default: 'none' },
+      /**
+       * Thermal paper width in mm. Only two sizes exist in the market: 58mm
+       * ("2 inch", 32 characters / 384 dots) and 80mm ("3 inch", 48 / 576).
+       *
+       * Defaults to 58 because that is what every receipt printed before this
+       * setting existed — the layout was hardcoded to 32 columns. An 80mm store
+       * was therefore printing at two-thirds width and wasting a third of its
+       * paper; it was never broken, just cramped.
+       *
+       * Not auto-detected: ESC/POS has status commands, but most Bluetooth
+       * thermal printers either do not implement the width query or the transport
+       * is effectively write-only, so detection would silently guess wrong on
+       * some hardware. The Settings screen offers a calibration test print
+       * instead — a ruler line the owner prints once to see which size they have.
+       */
+      paperWidth: { type: Number, enum: [58, 80], default: 58 },
       printerUrl: { type: String },
       /** Raw ESC/POS over TCP (thermal LAN, port usually 9100) */
       lanPrinterIp: { type: String },
