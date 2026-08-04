@@ -226,15 +226,26 @@ export function escPosOrderBody(order, restaurant) {
   if (layout.showGSTIN !== false && restaurant?.gstin) parts.push(bufLine(`GST No. ${restaurant.gstin}`));
 
   // ── Meta (left) ──
+  // Labelled BILL NO / TABLE NO / DATE block, matching the reference receipt the
+  // clients asked us to reproduce. Bare values were ambiguous on a printed slip.
   parts.push(bufAlign(0), sepLine(cols));
   if (layout.showCustomerInfo !== false && o.customerName) parts.push(bufLine(`Name: ${o.customerName}`), sepLine(cols));
+  const when = new Date(o.createdAt || Date.now());
   parts.push(rowLine(
-    new Date(o.createdAt || Date.now()).toLocaleString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }),
+    when.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' }),
     orderTypeLabel(o),
+    cols,
   ));
   const checkNo = o.checkNumber || o.orderNumber || o._id;
-  parts.push(bufLine(`Bill No.: ${checkNo}`));
-  if (o.tokenNumber != null) parts.push(bufBold(true), bufLine(`Token No.: ${o.tokenNumber}`), bufBold(false));
+  // Token rides on the BILL NO line — on a counter slip the two are read together.
+  parts.push(bufBold(true), bufLine(
+    o.tokenNumber != null ? `BILL NO: ${checkNo} / Token: ${o.tokenNumber}` : `BILL NO: ${checkNo}`
+  ), bufBold(false));
+  if (o.tableNumber != null) parts.push(bufLine(`TABLE NO: ${o.tableNumber}`));
+  parts.push(bufLine(`DATE: ${when.toLocaleString('en-IN', {
+    timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }).replace(/\//g, '-').replace(', ', ' ')}`));
   if (o.orderType === 'delivery' && o.delivery?.address) for (const l of wrapText(`Delivery: ${o.delivery.address}`, cols)) parts.push(bufLine(l));
 
   // ── Items ──
@@ -257,6 +268,9 @@ export function escPosOrderBody(order, restaurant) {
   }
 
   // ── Totals ──
+  parts.push(sepLine(cols));
+  // Recap line — lets staff reconcile the slip at a glance without re-counting.
+  parts.push(bufLine(`ITEMS: ${(o.items || []).filter((it) => !isItemVoided(it)).length}  QTY: ${totalQty}  AMT: ${itemsTotal.toFixed(2)}`));
   parts.push(sepLine(cols));
   const subtotal = o.subtotal != null ? Number(o.subtotal) : itemsTotal;
   parts.push(rowLine(`Total Qty: ${totalQty}`, `Sub Total ${money(subtotal)}`, cols));
@@ -288,8 +302,13 @@ export function escPosOrderBody(order, restaurant) {
   parts.push(sepLine(cols), bufAlign(1), bufLine(layout.customFooter || 'Thank You Visit Us Again!!!'));
   const upiId = restaurant?.paymentConfig?.upiId;
   if (layout.showUpiQr !== false && upiId) {
-    const upiUri = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(supplierName)}&am=${Number(o.total ?? subtotal).toFixed(2)}&cu=INR`;
-    parts.push(bufLine(''), bufQr(upiUri), bufLine('Pay via the QR code.'));
+    const amount = Number(o.total ?? subtotal);
+    const upiUri = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(supplierName)}&am=${amount.toFixed(2)}&cu=INR`;
+    // Label the QR with the amount, and print the UPI id underneath so a customer
+    // whose camera will not focus can still pay by typing it.
+    parts.push(bufLine(''), bufBold(true), bufLine(`SCAN TO PAY ${sym}${amount.toFixed(2)}`), bufBold(false));
+    parts.push(bufQr(upiUri));
+    for (const l of wrapText(`UPI: ${upiId}`, cols)) parts.push(bufLine(l));
   }
   parts.push(bufAlign(0), bufLine(''));
   return Buffer.concat(parts);
