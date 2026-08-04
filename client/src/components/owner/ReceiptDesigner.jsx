@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import LogoUpload from './LogoUpload.jsx';
 
 /**
  * MUST mirror the Mongoose defaults on Restaurant.settings.billLayout.
@@ -26,7 +27,7 @@ const MOCK_ITEMS = [
   { name: 'Croissant', qty: 1, price: 60 },
 ];
 
-function ThermalPreview({ layout, restaurantName }) {
+function ThermalPreview({ layout, restaurantName, logoPrint }) {
   const name = layout.businessName || restaurantName || 'Your Restaurant';
   const subtotal = MOCK_ITEMS.reduce((s, i) => s + i.qty * i.price, 0);
   const total = subtotal;
@@ -38,6 +39,9 @@ function ThermalPreview({ layout, restaurantName }) {
       style={{ fontFamily: 'monospace' }}
     >
       {/* Header */}
+      {layout.showLogo !== false && logoPrint?.dataUrl && (
+        <img src={logoPrint.dataUrl} alt="" className="mx-auto mb-1 max-h-14 max-w-full" />
+      )}
       <p className="text-center font-bold text-gray-900 text-xs uppercase tracking-wide">
         {name}
       </p>
@@ -118,7 +122,8 @@ function ThermalPreview({ layout, restaurantName }) {
   );
 }
 
-export default function ReceiptDesigner({ settings = {}, restaurant = {}, onSave }) {
+export default function ReceiptDesigner({ settings = {}, restaurant = {}, logoPrint: initialLogoPrint = null, onSave }) {
+  const [logoPrint, setLogoPrint] = useState(initialLogoPrint);
   const [layout, setLayout] = useState(() => ({
     ...DEFAULT_BILL_LAYOUT,
     ...(settings.billLayout ?? {}),
@@ -190,6 +195,11 @@ export default function ReceiptDesigner({ settings = {}, restaurant = {}, onSave
         </div>
 
         <fieldset className="rounded-lg border border-gray-200 p-4">
+          <legend className="px-1 text-sm font-semibold text-gray-700">Logo</legend>
+          <LogoUpload logoPrint={logoPrint} onSaved={(d) => setLogoPrint(d?.logoPrint ?? null)} />
+        </fieldset>
+
+        <fieldset className="rounded-lg border border-gray-200 p-4">
           <legend className="px-1 text-sm font-semibold text-gray-700">Sections to include</legend>
           <div className="space-y-3">
             {TOGGLES.map(({ field, label }) => (
@@ -239,7 +249,7 @@ export default function ReceiptDesigner({ settings = {}, restaurant = {}, onSave
         <p className="mb-2 text-xs font-medium text-gray-500 uppercase tracking-wide">
           Live preview
         </p>
-        <ThermalPreview layout={layout} restaurantName={restaurant?.name} />
+        <ThermalPreview logoPrint={logoPrint} layout={layout} restaurantName={restaurant?.name} />
       </div>
     </div>
   );

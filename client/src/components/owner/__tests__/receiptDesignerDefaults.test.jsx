@@ -17,7 +17,7 @@ describe('ReceiptDesigner defaults match the server schema', () => {
     // A store that has never explicitly set billLayout — the common case.
     render(<ReceiptDesigner settings={{}} restaurantName="Sip & Kush" onSave={onSave} />);
 
-    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
 
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     const sent = onSave.mock.calls[0][0];
@@ -34,7 +34,7 @@ describe('ReceiptDesigner defaults match the server schema', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
 
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave.mock.calls[0][0].settings.billLayout.showUpiQr).toBe(false);

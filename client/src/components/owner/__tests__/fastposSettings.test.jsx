@@ -244,7 +244,8 @@ describe('ReceiptDesigner', () => {
     const checkbox = screen.getByLabelText(/show upi qr/i);
     await user.click(checkbox);
 
-    const saveBtn = screen.getByRole('button', { name: /save/i });
+    // /^save$/ — LogoUpload adds a 'Save logo' button to this screen.
+    const saveBtn = screen.getByRole('button', { name: /^save$/i });
     await user.click(saveBtn);
 
     expect(onSave).toHaveBeenCalledWith(

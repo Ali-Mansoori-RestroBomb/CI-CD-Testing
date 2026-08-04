@@ -24,6 +24,7 @@ import { SETTINGS_CATEGORIES, getVisibleCategories } from '../settingsCategories
 
 const CANONICAL_SECTION_IDS = [
   'business-type',
+  'web-address',
   'operating-hours',
   'qsr-counter',
   'table-sessions',

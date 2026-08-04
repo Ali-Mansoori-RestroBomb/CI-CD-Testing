@@ -427,17 +427,6 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
-        id: 'receipt-designer',
-        label: 'Receipt designer',
-        render: ({ restaurant, save }) => (
-          <ReceiptDesigner
-            settings={restaurant?.settings}
-            restaurant={restaurant}
-            onSave={({ settings: billSettings }) => save({ settings: billSettings })}
-          />
-        ),
-      },
-      {
         id: 'keyboard-shortcuts',
         label: 'Keyboard shortcuts',
         render: ({ restaurant, save }) => (
@@ -500,14 +489,28 @@ export const SETTINGS_CATEGORIES = [
     icon: IconBilling,
     sections: [
       {
+        // The ONE place bill design lives — logo, sections, footer, UPI QR.
+        // Previously duplicated under Fast POS, which drifted from this screen
+        // and silently switched the UPI QR off.
+        id: 'receipt-designer',
+        label: 'Receipt designer',
+        render: ({ restaurant, save }) => (
+          <ReceiptDesigner
+            settings={restaurant?.settings}
+            restaurant={restaurant}
+            logoPrint={restaurant?.logoPrint}
+            onSave={({ settings: billSettings }) => save({ settings: billSettings })}
+          />
+        ),
+      },
+      {
         id: 'charges',
-        label: 'Charges & bill layout',
+        label: 'Charges & GST',
         render: ({ restaurant, save }) => (
           <ChargesSettings
             settings={restaurant?.settings}
-            logoPrint={restaurant?.logoPrint}
-            onSave={({ charges, billLayout, gstRatePercent }) =>
-              save({ settings: { charges, billLayout, gstRatePercent } })
+            onSave={({ charges, gstRatePercent }) =>
+              save({ settings: { charges, gstRatePercent } })
             }
           />
         ),
