@@ -9,6 +9,32 @@ export function setPrinterIo(io) {
 }
 
 /**
+ * Mongoose projection listing every `Restaurant` field the ESC/POS builders read.
+ *
+ * **Every bill/KOT/invoice call site MUST load the restaurant with this.** The
+ * builders read these fields defensively (`restaurant?.gstin`), so a narrower
+ * projection does not throw — it silently prints an incomplete bill. That is
+ * exactly how the "UPI QR is missing from the printed bill" bug happened: callers
+ * used `.select('name settings')`, so `paymentConfig.upiId` was always undefined
+ * and the QR block never ran. No error, no log, just a bill with no QR on it.
+ *
+ * `printerProjection.test.js` cross-checks this string against the fields actually
+ * referenced in printer.service.js / kot.service.js, so adding a field to a receipt
+ * without widening this list fails a test instead of a customer's receipt.
+ *
+ * `logo` and `paymentConfig.upiQrImageUrl` are included ahead of the raster-image
+ * work so that feature does not need another sweep of the call sites.
+ */
+export const PRINT_RESTAURANT_FIELDS = [
+  'name', 'legalName', 'gstin',
+  'address', 'addressLine2', 'city', 'state', 'stateCode', 'pincode',
+  'owner.phone',
+  'paymentConfig.upiId', 'paymentConfig.upiQrImageUrl',
+  'logo',
+  'settings',
+].join(' ');
+
+/**
  * Thermal receipt print: LAN ESC/POS (TCP 9100) when settings.printerType === 'lan'.
  *
  * When PRINT_MODE=relay (cloud deployment), print jobs are queued in MongoDB

@@ -13,7 +13,7 @@ import {
   getGatewayOrderStatus,
   getPublicPaymentConfig,
 } from '../services/payment.service.js';
-import { printOrderReceipt } from '../services/printer.service.js';
+import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
@@ -35,7 +35,7 @@ export async function markOrderPaid(order, restaurantId, io, { gatewayPaymentId 
   if (wasPending) {
     if (io) io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
     sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err?.message));
-    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
     await printOrderReceipt(order, restaurant);
     await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
   }
@@ -310,7 +310,7 @@ export async function verifyPayment(req, res, next) {
         sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
 
         // Print receipt
-        const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+        const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
         await printOrderReceipt(order, restaurant);
         await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
       } else {
@@ -454,7 +454,7 @@ export async function gatewayWebhook(req, res, next) {
             io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
           }
           sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
-          const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+          const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
           await printOrderReceipt(order, restaurant);
           await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
         }

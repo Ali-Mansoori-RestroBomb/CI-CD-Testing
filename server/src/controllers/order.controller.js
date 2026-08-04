@@ -23,6 +23,7 @@ import {
   buildEscPosBillReceipt,
   sendEscPosToLan,
   queuePrintJob,
+  PRINT_RESTAURANT_FIELDS,
 } from '../services/printer.service.js';
 import { TENDER_METHODS } from '../utils/paymentTender.js';
 import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
@@ -905,7 +906,10 @@ export async function createManualOrder(req, res, next) {
     // Fetch the FULL restaurant once (superset of the slot/plan/settings fields used below)
     // in parallel with the menu — dedupes what used to be 3 separate Restaurant.findById round-trips.
     const [restaurantForSlot, menuItems] = await Promise.all([
-      Restaurant.findById(restaurantId).select('settings name legalName address addressLine2 city state stateCode pincode gstin flags plan location segment').lean(),
+      // PRINT_RESTAURANT_FIELDS covers everything the ESC/POS bill needs (incl.
+      // owner.phone + paymentConfig.upiId, which this projection used to omit —
+      // so the printed bill silently lost its UPI QR and phone number).
+      Restaurant.findById(restaurantId).select(`${PRINT_RESTAURANT_FIELDS} flags plan location segment`).lean(),
       menuItemIds.length
         ? MenuItem.find({
             _id: { $in: menuItemIds },
@@ -2738,7 +2742,7 @@ export async function printOrderEscpos(req, res, next) {
     }
     const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
     if (!order) return res.status(404).json({ error: 'Order not found' });
-    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
     const settings = restaurant?.settings || {};
     if (!settings.printerType || settings.printerType === 'none') {
       return res.status(400).json({ error: 'Printing is disabled in Settings → Printer' });
@@ -2797,7 +2801,7 @@ export async function getOrderReceiptEscpos(req, res, next) {
     const type = ['bill', 'kot'].includes(rawType) ? rawType : 'order';
     const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
     if (!order) return res.status(404).json({ error: 'Order not found' });
-    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
 
     let buf;
     if (type === 'bill') {

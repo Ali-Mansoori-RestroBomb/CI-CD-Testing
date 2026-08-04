@@ -9,7 +9,7 @@ import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } fro
 import { encryptSecret } from '../services/payment.service.js';
 import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 import { applyAutoAvailability, clearStockDisables } from '../services/stockMutator.service.js';
-import { buildEscPosOrderReceipt, queuePrintJob } from '../services/printer.service.js';
+import { buildEscPosOrderReceipt, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
 
 const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
@@ -356,7 +356,7 @@ export async function testPrint(req, res, next) {
     if (!restaurantId) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
-    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     const settings = restaurant.settings || {};
     if (!settings.printerType || settings.printerType === 'none') {

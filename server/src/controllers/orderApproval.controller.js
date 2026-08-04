@@ -13,7 +13,7 @@
 
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
-import { printOrderReceipt } from '../services/printer.service.js';
+import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { restoreRecipeStock } from '../services/inventory.service.js';
@@ -76,7 +76,7 @@ export async function approveOrder(req, res, next) {
     }
 
     // Replay the deferred work (same block as roomService.approveOrder)
-    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
     const io = req.app.get('io');
     if (io) {
       const payload = order.toObject();
