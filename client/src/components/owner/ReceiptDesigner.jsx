@@ -1,12 +1,21 @@
 import { useState } from 'react';
 
+/**
+ * MUST mirror the Mongoose defaults on Restaurant.settings.billLayout.
+ *
+ * This screen sends the whole layout object on save, so any default that
+ * disagrees with the schema silently rewrites a field the owner never touched.
+ * `showUpiQr` defaulted to false here while the schema defaults it to true —
+ * merely opening this screen and pressing Save switched the UPI QR off for every
+ * store that had not set it explicitly.
+ */
 const DEFAULT_BILL_LAYOUT = {
   showLogo: true,
   showGSTIN: true,
   showCustomerInfo: true,
   showCharges: true,
   showRoundOff: true,
-  showUpiQr: false,
+  showUpiQr: true,
   businessName: '',
   addressLine: '',
   customFooter: '',
