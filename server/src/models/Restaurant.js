@@ -19,6 +19,28 @@ const RestaurantSchema = new Schema(
       otpLockedUntil: { type: Date },
     },
     logo: { type: String },
+    /**
+     * Print-ready derivatives of `logo`, produced in the browser at upload time.
+     *
+     * Thermal printers are 1-bit: no greyscale, no colour. A photo or a coloured
+     * mark dithers into mush at 384 dots, so the owner converts + previews the
+     * monochrome version before saving, and we store exactly what will print.
+     *
+     * Done client-side deliberately — canvas already decodes every image format,
+     * which avoids a native server dependency (sharp/canvas) for one small feature.
+     *
+     * - `dataUrl` — monochrome PNG data URI. Inlined into the browser-print bill so
+     *   there is no network fetch racing `window.print()` (a remote <img> can print
+     *   blank).
+     * - `escpos`  — base64 of the packed 1-bit raster rows fed to ESC/POS `GS v 0`.
+     * - `width`   — dots, always a multiple of 8 (GS v 0 addresses whole bytes).
+     */
+    logoPrint: {
+      dataUrl: { type: String },
+      escpos: { type: String },
+      width: { type: Number },
+      height: { type: Number },
+    },
     city: { type: String },
     address: { type: String },
     addressLine2: { type: String },

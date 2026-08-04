@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import LogoUpload from './LogoUpload.jsx';
 
 const DEFAULT_BILL_LAYOUT = {
   showLogo: true,
@@ -13,7 +14,8 @@ function newCharge() {
   return { name: '', type: 'flat', value: 0, autoApplyTo: 'none' };
 }
 
-export default function ChargesSettings({ settings = {}, onSave }) {
+export default function ChargesSettings({ settings = {}, onSave, logoPrint: initialLogoPrint = null }) {
+  const [logoPrint, setLogoPrint] = useState(initialLogoPrint);
   const [charges, setCharges] = useState(() => settings.charges ?? []);
   const [billLayout, setBillLayout] = useState(() => ({
     ...DEFAULT_BILL_LAYOUT,
@@ -194,6 +196,17 @@ export default function ChargesSettings({ settings = {}, onSave }) {
       {/* Bill layout */}
       <fieldset className="rounded-lg border border-gray-200 p-4">
         <legend className="px-1 text-sm font-semibold text-gray-700">Bill layout</legend>
+
+        {/* Logo lives here rather than in a separate section: "Show logo" is right
+            below it, and that toggle was dead until this existed. */}
+        <div className="mb-4 border-b border-gray-100 pb-4">
+          <p className="mb-2 text-sm font-medium text-gray-700">Logo on the bill</p>
+          <LogoUpload
+            logoPrint={logoPrint}
+            onSaved={(data) => setLogoPrint(data?.logoPrint ?? null)}
+          />
+        </div>
+
         <div className="space-y-3">
           {[
             { field: 'showLogo', label: 'Show logo' },

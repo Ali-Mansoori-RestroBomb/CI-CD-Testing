@@ -22,15 +22,15 @@ export function setPrinterIo(io) {
  * referenced in printer.service.js / kot.service.js, so adding a field to a receipt
  * without widening this list fails a test instead of a customer's receipt.
  *
- * `logo` and `paymentConfig.upiQrImageUrl` are included ahead of the raster-image
- * work so that feature does not need another sweep of the call sites.
+ * `logo` is the display/original image; `logoPrint` holds the browser-generated
+ * 1-bit derivatives actually sent to the printer.
  */
 export const PRINT_RESTAURANT_FIELDS = [
   'name', 'legalName', 'gstin',
   'address', 'addressLine2', 'city', 'state', 'stateCode', 'pincode',
   'owner.phone',
   'paymentConfig.upiId', 'paymentConfig.upiQrImageUrl',
-  'logo',
+  'logo', 'logoPrint',
   'settings',
 ].join(' ');
 
@@ -85,6 +85,39 @@ export function bufQr(data) {
   ]);
 }
 
+/**
+ * GS v 0 — print a 1-bit raster bitmap (used for the restaurant logo).
+ *
+ * `rows` is already packed 1-bit-per-pixel, MSB first, `width / 8` bytes per row —
+ * produced in the browser at upload time (see Restaurant.logoPrint) so the server
+ * needs no image-decoding dependency.
+ *
+ * Returns an EMPTY buffer on anything malformed rather than a partial command:
+ * a truncated GS v 0 makes the printer consume the following receipt text as
+ * pixel data, which garbles the whole bill. No logo beats a shredded receipt.
+ *
+ * @param {Buffer} rows packed rows, length must be exactly (width/8) * height
+ * @param {number} width  dots, must be a multiple of 8
+ * @param {number} height dots
+ */
+export function bufRaster(rows, width, height) {
+  const w = Number(width) | 0;
+  const h = Number(height) | 0;
+  if (!Buffer.isBuffer(rows) || w <= 0 || h <= 0 || w % 8 !== 0) return Buffer.alloc(0);
+
+  const bytesPerRow = w / 8;
+  if (rows.length !== bytesPerRow * h) return Buffer.alloc(0);
+
+  return Buffer.concat([
+    Buffer.from([
+      0x1d, 0x76, 0x30, 0x00,               // GS v 0, m=0 (normal density)
+      bytesPerRow & 0xff, (bytesPerRow >> 8) & 0xff, // xL xH — width in BYTES
+      h & 0xff, (h >> 8) & 0xff,            // yL yH — height in dots
+    ]),
+    rows,
+  ]);
+}
+
 function bufLine(text) {
   const s = String(text ?? '').replace(/[^\x20-\x7E\n\r]/g, '?');
   return Buffer.from(`${s}\n`, 'utf8');
@@ -129,6 +162,25 @@ function bufCut() {
   return Buffer.from(`\n\n\n\n\n${GS}V\x00`, 'binary');
 }
 
+/**
+ * Centred logo bitmap for the top of a bill, or [] when there is nothing to print.
+ * Gated on `billLayout.showLogo` — a toggle that existed in the Receipt Designer
+ * long before anything consumed it.
+ */
+function logoParts(restaurant, layout) {
+  if (layout?.showLogo === false) return [];
+  const lp = restaurant?.logoPrint;
+  if (!lp?.escpos || !lp.width || !lp.height) return [];
+  let raster;
+  try {
+    raster = Buffer.from(lp.escpos, 'base64');
+  } catch (_) {
+    return [];
+  }
+  const buf = bufRaster(raster, lp.width, lp.height);
+  return buf.length ? [bufAlign(1), buf, bufLine('')] : [];
+}
+
 function currencyLabel(restaurant) {
   const c = restaurant?.settings?.currency;
   if (c === 'INR' || !c) return 'Rs.';
@@ -149,6 +201,7 @@ export function escPosOrderBody(order, restaurant) {
   const parts = [];
 
   // ── Header (centered) ──
+  parts.push(...logoParts(restaurant, layout));
   parts.push(bufAlign(1), bufBold(true), bufDoubleHeight(true), bufLine(supplierName), bufDoubleHeight(false), bufBold(false));
   const address = layout.addressLine
     || [restaurant?.address, restaurant?.addressLine2, [restaurant?.city, restaurant?.state, restaurant?.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
@@ -337,6 +390,7 @@ export function buildEscPosSessionInvoice({
   const parts = [bufInit()];
 
   // ── Header (centered) ──
+  parts.push(...logoParts(restaurant, layout));
   parts.push(bufAlign(1), bufBold(true), bufDoubleHeight(true), bufLine(supplierName), bufDoubleHeight(false), bufBold(false));
   const address = layout.addressLine
     || [restaurant?.address, restaurant?.addressLine2, [restaurant?.city, restaurant?.state, restaurant?.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ');

@@ -8,6 +8,24 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { QRCodeSVG } from 'qrcode.react';
 
 /**
+ * Restaurant logo for the top of a printed bill.
+ *
+ * Uses the stored `logoPrint.dataUrl` — the monochrome version generated at upload
+ * time — rather than the remote `logo` URL, for two reasons: the print iframe can
+ * fire window.print() before a remote image finishes loading (blank logo), and the
+ * monochrome copy is what the thermal path prints, so both renderers agree.
+ *
+ * Gated on billLayout.showLogo, matching the ESC/POS builder.
+ */
+export function logoBlockHtml(restaurant) {
+  const r = restaurant || {};
+  if (r.settings?.billLayout?.showLogo === false) return '';
+  const src = r.logoPrint?.dataUrl;
+  if (!src) return '';
+  return `<div class="center" style="margin-bottom:4px"><img src="${escapeHtml(src)}" alt="" style="max-width:100%;height:auto"></div>`;
+}
+
+/**
  * UPI "scan to pay" block, mirroring the ESC/POS bill (printer.service.js).
  *
  * This renderer had NO QR at all, so any store whose print agent was offline fell
@@ -184,6 +202,7 @@ export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
   const methodLabel = { cash: 'Cash', upi: 'UPI', card: 'Card', online: 'Online', manual: 'Manual' };
 
   const body = `
+    ${logoBlockHtml(r)}
     <div class="center bold big">${escapeHtml(name)}</div>
     ${addr ? `<div class="center muted">${escapeHtml(addr)}</div>` : ''}
     ${phone ? `<div class="center muted">Mob No: ${escapeHtml(phone)}</div>` : ''}
@@ -252,6 +271,7 @@ export function printInvoiceViaBrowser(bill, restaurant) {
   const typeLabel = bill.tableNumber != null ? 'DINE IN' : 'COUNTER';
 
   const body = `
+    ${logoBlockHtml(r)}
     <div class="center bold big">${escapeHtml(name)}</div>
     ${addr ? `<div class="center muted">${escapeHtml(addr)}</div>` : ''}
     ${phone ? `<div class="center muted">Mob No: ${escapeHtml(phone)}</div>` : ''}

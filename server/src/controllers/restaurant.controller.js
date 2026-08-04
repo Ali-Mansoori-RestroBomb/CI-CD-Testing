@@ -893,3 +893,88 @@ export async function updateAssistantSettings(req, res, next) {
   } catch (err) { next(err); }
 }
 
+
+/**
+ * PUT /restaurants/me/logo — store the restaurant logo and its print derivatives.
+ *
+ * The browser does the image work (canvas → resize → threshold → pack 1-bit rows)
+ * because canvas already decodes every format the owner might upload, and thermal
+ * output is 1-bit anyway. That keeps a native image dependency (sharp/canvas) out
+ * of the server for one small feature, and lets the owner preview the harsh
+ * monochrome result before committing to it.
+ *
+ * Validation is strict on purpose: `escpos` is handed to a printer via GS v 0, and
+ * a raster whose byte count disagrees with its declared width/height makes the
+ * printer consume the rest of the receipt as pixel data — every bill after it comes
+ * out shredded. Reject here rather than in a shop.
+ *
+ * Sending `{ dataUrl: null }` clears the logo.
+ */
+export async function uploadLogo(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { dataUrl, escpos, width, height } = req.body || {};
+
+    // Clear.
+    if (!dataUrl) {
+      await Restaurant.updateOne(
+        { _id: restaurantId },
+        { $unset: { logo: '', logoPrint: '' } }
+      );
+      return res.json({ logo: null, logoPrint: null });
+    }
+
+    if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/.test(dataUrl)) {
+      return res.status(400).json({ error: 'logo must be a PNG, JPEG or WebP data URL' });
+    }
+
+    const w = Number(width) | 0;
+    const h = Number(height) | 0;
+    if (w <= 0 || h <= 0 || w % 8 !== 0) {
+      return res.status(400).json({ error: 'width must be a positive multiple of 8, height must be positive' });
+    }
+    if (typeof escpos !== 'string' || !escpos) {
+      return res.status(400).json({ error: 'escpos raster is required' });
+    }
+
+    let raster;
+    try {
+      raster = Buffer.from(escpos, 'base64');
+    } catch (_) {
+      return res.status(400).json({ error: 'escpos must be base64' });
+    }
+    const expected = (w / 8) * h;
+    if (raster.length !== expected) {
+      return res.status(400).json({
+        error: `escpos raster is ${raster.length} bytes but ${w}x${h} needs exactly ${expected}`,
+      });
+    }
+
+    // Best-effort upload of the display copy to object storage. The bill itself only
+    // needs logoPrint, so a storage outage must not block saving the logo.
+    let logoUrl = null;
+    try {
+      const { putPublicObject, getObjectStorage } = await import('../services/storage.service.js');
+      if (getObjectStorage().mode !== 'none') {
+        const [, mime, b64] = dataUrl.match(/^data:(image\/[a-z]+);base64,(.+)$/) || [];
+        if (b64) {
+          logoUrl = await putPublicObject({
+            key: `logos/${restaurantId}-${Date.now()}.${mime.split('/')[1]}`,
+            body: Buffer.from(b64, 'base64'),
+            contentType: mime,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('[logo] object-storage upload failed, keeping inline copy only:', err.message);
+    }
+
+    const update = { logoPrint: { dataUrl, escpos, width: w, height: h } };
+    if (logoUrl) update.logo = logoUrl;
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: update });
+
+    res.json({ logo: logoUrl, logoPrint: update.logoPrint });
+  } catch (err) {
+    next(err);
+  }
+}

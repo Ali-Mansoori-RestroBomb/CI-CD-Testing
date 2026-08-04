@@ -505,6 +505,7 @@ export const SETTINGS_CATEGORIES = [
         render: ({ restaurant, save }) => (
           <ChargesSettings
             settings={restaurant?.settings}
+            logoPrint={restaurant?.logoPrint}
             onSave={({ charges, billLayout, gstRatePercent }) =>
               save({ settings: { charges, billLayout, gstRatePercent } })
             }

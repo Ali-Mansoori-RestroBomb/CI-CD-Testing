@@ -18,6 +18,10 @@ router.get('/me/self-order-qr', requireOwnerOrManager, selfOrderQrController.get
 router.get('/me/self-order-qr.pdf', requireOwnerOrManager, selfOrderQrController.getSelfOrderQrPdf);
 router.patch('/me', requireOwnerOrManager, requireActivePlan, restaurantController.patchMe);
 router.post('/me/settings/test-print', requireOwner, requireActivePlan, restaurantController.testPrint);
+// Logo + its print-ready 1-bit derivatives. The client downscales and thresholds
+// the image before sending, so the payload is a ~few-KB monochrome PNG plus its
+// packed raster — comfortably inside the 1MB global JSON limit.
+router.put('/me/logo', requireOwner, restaurantController.uploadLogo);
 router.patch('/me/settings/assistant', requireOwner, restaurantController.updateAssistantSettings);
 router.post('/me/push-subscription', requireOwner, restaurantController.saveOwnerPushSubscriptionHandler);
 router.post('/me/send-marketing-push', requireOwner, requireActivePlan, requirePlanFeature('push'), restaurantController.sendMarketingPush);
