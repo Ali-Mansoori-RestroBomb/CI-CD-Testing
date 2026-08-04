@@ -3,6 +3,45 @@
  * Works with any OS-configured printer. The browser always shows the print UI — silent “print to default” is not allowed on the web.
  */
 
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { QRCodeSVG } from 'qrcode.react';
+
+/**
+ * UPI "scan to pay" block, mirroring the ESC/POS bill (printer.service.js).
+ *
+ * This renderer had NO QR at all, so any store whose print agent was offline fell
+ * back to browser print via printDispatcher and silently got a bill with no QR —
+ * even after the server-side projection fix. Both renderers must agree.
+ *
+ * Rendered as an inline SVG rather than an <img>: the print iframe has no network
+ * round-trip guarantee before window.print() fires, so a remote/async image can
+ * print blank. Inline SVG is in the DOM the moment the markup is written.
+ *
+ * @param {object} restaurant lean restaurant (needs paymentConfig.upiId + settings.billLayout)
+ * @param {number} amount     bill total, encoded into the UPI URI so the payer needn't type it
+ * @returns {string} HTML, or '' when the store has no UPI id or has hidden the QR
+ */
+export function upiQrBlockHtml(restaurant, amount) {
+  const r = restaurant || {};
+  const layout = r.settings?.billLayout || {};
+  const upiId = r.paymentConfig?.upiId;
+  if (layout.showUpiQr === false || !upiId) return '';
+
+  const payee = layout.businessName || r.legalName || r.name || 'Restaurant';
+  const amt = Number(amount) || 0;
+  const upiUri = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(payee)}&am=${amt.toFixed(2)}&cu=INR`;
+  const svg = renderToStaticMarkup(
+    createElement(QRCodeSVG, { value: upiUri, size: 132, level: 'L', includeMargin: false })
+  );
+
+  return `
+    <div class="center" style="margin-top:6px">${escapeHtml(`SCAN TO PAY ${formatMoney(amt, r.settings?.currency || 'INR')}`)}</div>
+    <div class="center" style="margin:4px 0">${svg}</div>
+    <div class="center muted">UPI: ${escapeHtml(upiId)}</div>
+  `;
+}
+
 function escapeHtml(s) {
   if (s == null) return '';
   return String(s)
@@ -165,6 +204,7 @@ export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
     ${paid ? `<div>Paid via ${escapeHtml(methodLabel[order.paymentMethod] || order.paymentMethod || '-')}</div>` : ''}
     <div class="line"></div>
     <div class="center">${escapeHtml(layout.customFooter || 'Thank You Visit Us Again!!!')}</div>
+    ${upiQrBlockHtml(r, total)}
   `;
   openPrintWindow(body);
 }
@@ -233,6 +273,7 @@ export function printInvoiceViaBrowser(bill, restaurant) {
     ${paidAll ? '<div>Paid</div>' : ''}
     <div class="line"></div>
     <div class="center">${escapeHtml(layout.customFooter || 'Thank You Visit Us Again!!!')}</div>
+    ${upiQrBlockHtml(r, gst.grandTotal ?? bd.grandTotal ?? bill.totalSum ?? 0)}
   `;
   openPrintWindow(body);
 }
