@@ -60,6 +60,37 @@ export function upiQrBlockHtml(restaurant, amount) {
   `;
 }
 
+/**
+ * Payment status block. Mirrors server/src/utils/billPaymentState.js — the two
+ * renderers must agree, and this one cannot import from the server.
+ *
+ * Always states PAID or UNPAID. It used to print only when settled, so an unpaid
+ * slip said nothing and a counter could not tell whether money had been taken.
+ */
+const SELF_SERVICE_INTAKE = new Set(['self_qr', 'kiosk', 'qr_dinein', 'online']);
+const COUNTER_TENDERS = new Set(['cash', 'manual', '', null, undefined]);
+const TENDER_LABEL = {
+  cash: 'Cash', upi: 'UPI', card: 'Card', online: 'Online', manual: 'Manual',
+  razorpay: 'Online', cashfree: 'Online', phonepe: 'PhonePe', paytm: 'Paytm',
+};
+
+export function paymentBlockHtml(order) {
+  const o = order || {};
+  const paid = o.payment?.status === 'paid';
+  const method = o.paymentMethod ?? o.payment?.method ?? null;
+  const payAtCounter = !paid && SELF_SERVICE_INTAKE.has(o.intake) && COUNTER_TENDERS.has(method);
+  // Only name a tender once collected — "Cash" on an unpaid bill reads as taken.
+  const label = paid ? (TENDER_LABEL[method] || method || null) : null;
+
+  return `
+    <div class="center" style="margin-top:4px">
+      <span style="display:inline-block;padding:1px 8px;background:#000;color:#fff;font-weight:bold">${paid ? 'PAID' : 'UNPAID'}</span>
+    </div>
+    ${label ? `<div class="center muted">Paid via ${escapeHtml(label)}</div>` : ''}
+    ${payAtCounter ? '<div class="center bold">PAY AT COUNTER</div>' : ''}
+  `;
+}
+
 function escapeHtml(s) {
   if (s == null) return '';
   return String(s)
@@ -198,8 +229,6 @@ export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
   const gstRate = Number(settings.gstRatePercent) || 0;
   const cgst = gstRate > 0 ? Math.round((sub * (gstRate / 2)) / 100 * 100) / 100 : 0;
   const total = order.total ?? (sub - disc + cgst * 2);
-  const paid = order.payment?.status === 'paid';
-  const methodLabel = { cash: 'Cash', upi: 'UPI', card: 'Card', online: 'Online', manual: 'Manual' };
 
   const body = `
     ${logoBlockHtml(r)}
@@ -220,7 +249,7 @@ export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
     ${gstRate > 0 ? `<div class="row"><span>CGST ${(gstRate / 2).toFixed(1)}%</span><span>${formatMoney(cgst, currency)}</span></div><div class="row"><span>SGST ${(gstRate / 2).toFixed(1)}%</span><span>${formatMoney(cgst, currency)}</span></div>` : ''}
     <div class="line"></div>
     <div class="row bold big"><span>GRAND TOTAL</span><span>${formatMoney(total, currency)}</span></div>
-    ${paid ? `<div>Paid via ${escapeHtml(methodLabel[order.paymentMethod] || order.paymentMethod || '-')}</div>` : ''}
+    ${paymentBlockHtml(order)}
     <div class="line"></div>
     <div class="center">${escapeHtml(layout.customFooter || 'Thank You Visit Us Again!!!')}</div>
     ${upiQrBlockHtml(r, total)}
@@ -290,7 +319,7 @@ export function printInvoiceViaBrowser(bill, restaurant) {
     ${(gst.sgstAmount ?? 0) > 0 ? `<div class="row"><span>SGST ${(gst.sgstPercent ?? 0).toFixed(1)}%</span><span>${formatMoney(gst.sgstAmount, currency)}</span></div>` : ''}
     <div class="line"></div>
     <div class="row bold big"><span>GRAND TOTAL</span><span>${formatMoney(gst.grandTotal ?? bd.grandTotal ?? bill.totalSum ?? 0, currency)}</span></div>
-    ${paidAll ? '<div>Paid</div>' : ''}
+    <div class="center" style="margin-top:4px"><span style="display:inline-block;padding:1px 8px;background:#000;color:#fff;font-weight:bold">${paidAll ? 'PAID' : 'UNPAID'}</span></div>
     <div class="line"></div>
     <div class="center">${escapeHtml(layout.customFooter || 'Thank You Visit Us Again!!!')}</div>
     ${upiQrBlockHtml(r, gst.grandTotal ?? bd.grandTotal ?? bill.totalSum ?? 0)}

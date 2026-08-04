@@ -1,6 +1,7 @@
 import net from 'net';
 import PrintJob from '../models/PrintJob.js';
 import { isItemVoided } from './sessionBill.service.js';
+import { billPaymentState } from '../utils/billPaymentState.js';
 
 let _io = null;
 /** Injected from server.js — used to push print jobs to WebSocket print agents (PRINT_MODE=relay). */
@@ -258,10 +259,15 @@ export function escPosOrderBody(order, restaurant) {
   parts.push(sepLine(), bufBold(true), bufDoubleHeight(true), rowLine('GRAND TOTAL', money(o.total ?? subtotal)), bufDoubleHeight(false), bufBold(false));
 
   // ── Payment ──
-  if (o.payment?.status === 'paid') {
-    const methodLabel = { cash: 'Cash', razorpay: 'Online', cashfree: 'Online', phonepe: 'PhonePe', paytm: 'Paytm', manual: 'Manual', upi: 'UPI', card: 'Card', online: 'Online' };
-    parts.push(bufLine(`Paid via ${methodLabel[o.paymentMethod || o.payment?.method] || o.payment?.method || '-'}`));
-  }
+  // Always state PAID or UNPAID. This used to print only when settled, so an
+  // unpaid slip said nothing and a counter could not tell from the paper whether
+  // money had been taken. Inverse (white-on-black) so it survives a glance.
+  const pay = billPaymentState(o);
+  parts.push(bufAlign(1));
+  parts.push(bufBold(true), bufInverse(true), bufLine(` ${pay.statusLabel} `), bufInverse(false), bufBold(false));
+  if (pay.methodLabel) parts.push(bufLine(`Paid via ${pay.methodLabel}`));
+  if (pay.payAtCounter) parts.push(bufBold(true), bufLine('PAY AT COUNTER'), bufBold(false));
+  parts.push(bufAlign(0));
 
   // ── Footer ──
   parts.push(sepLine(), bufAlign(1), bufLine(layout.customFooter || 'Thank You Visit Us Again!!!'));
