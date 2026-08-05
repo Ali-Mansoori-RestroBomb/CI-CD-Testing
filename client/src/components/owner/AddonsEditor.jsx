@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import OptionSizeLinks from './OptionSizeLinks.jsx';
 
 // ---------------------------------------------------------------------------
 // ID generation — crypto.randomUUID when available, index-based fallback
@@ -179,7 +180,7 @@ function OptionRow({ option, groupIndex, optionIndex, onUpdate, onRemove, labelI
 // ---------------------------------------------------------------------------
 // GroupCard — one modifier group
 // ---------------------------------------------------------------------------
-function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, requiredCheckId, preparations }) {
+function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, requiredCheckId, preparations, priceVariants, ingredients }) {
   const isSingle = group.max === 1;
 
   function updateGroup(patch) {
@@ -364,17 +365,27 @@ function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, re
 
       {/* Option rows — Fix 4: use option.id in DOM id suffix for stable for/id linkage */}
       {group.options.map((option, oIdx) => (
-        <OptionRow
-          key={option.id}
-          option={option}
-          groupIndex={groupIndex}
-          optionIndex={oIdx}
-          onUpdate={handleUpdateOption}
-          onRemove={handleRemoveOption}
-          labelId={`${nameInputId}-opt-label-${option.id}`}
-          priceId={`${nameInputId}-opt-price-${option.id}`}
-          preparations={preparations}
-        />
+        <div key={option.id}>
+          <OptionRow
+            option={option}
+            groupIndex={groupIndex}
+            optionIndex={oIdx}
+            onUpdate={handleUpdateOption}
+            onRemove={handleRemoveOption}
+            labelId={`${nameInputId}-opt-label-${option.id}`}
+            priceId={`${nameInputId}-opt-price-${option.id}`}
+            preparations={preparations}
+          />
+          {/* Size scoping + per-size stock (#11) — only for items that have sizes. */}
+          {priceVariants.length > 1 && (
+            <OptionSizeLinks
+              option={option}
+              priceVariants={priceVariants}
+              ingredients={ingredients}
+              onUpdate={(field, val) => handleUpdateOption(groupIndex, oIdx, field, val)}
+            />
+          )}
+        </div>
       ))}
 
       {/* Add option button */}
@@ -418,7 +429,7 @@ function GroupCard({ group, groupIndex, onChange, onRemoveGroup, nameInputId, re
 //   preparations: { _id: string, name: string }[]  — optional; when non-empty each option row
 //                 shows a small "links to prep" select that sets option.preparationId
 // ---------------------------------------------------------------------------
-export default function AddonsEditor({ value = [], onChange, preparations = [] }) {
+export default function AddonsEditor({ value = [], onChange, preparations = [], priceVariants = [], ingredients = [] }) {
   const baseId = useId();
 
   // Fix 1: read directly from value prop — no local snapshot
@@ -510,6 +521,8 @@ export default function AddonsEditor({ value = [], onChange, preparations = [] }
           nameInputId={`${baseId}-g${gIdx}-name`}
           requiredCheckId={`${baseId}-g${gIdx}-req`}
           preparations={preparations}
+          priceVariants={priceVariants}
+          ingredients={ingredients}
         />
       ))}
     </div>

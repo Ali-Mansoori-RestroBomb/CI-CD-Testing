@@ -12,6 +12,7 @@
  */
 import MenuItem from '../models/MenuItem.js';
 import { resolveZonePrice, resolveModifierPriceAdjust } from '../utils/zonePrice.js';
+import { optionAllowedForVariant } from '../utils/variantModifiers.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { getActivePriceOverrides } from './offerPrice.service.js';
 import { validateBuildYourComboLine, isBuildYourComboRequestLine } from './combo.service.js';
@@ -122,6 +123,11 @@ export async function buildOrderItems({
       const chosen = rawModifiers.filter((m) => String(m.modifierGroupId || m.groupId) === String(grp.id));
       for (const ch of chosen) {
         const opt = (grp.options || []).find((o) => String(o.id) === String(ch.optionId || ch.optionId));
+        // A flavour that does not exist in the chosen size (#11). Same refusal as
+        // the main punch path — dropping it silently sends a plain cup to the kitchen.
+        if (opt && !optionAllowedForVariant(opt, line.variantKey)) {
+          throw err(400, `${opt.label || 'That option'} is not available in ${variantRow?.label || 'this size'}`);
+        }
         if (opt) {
           selectedModifiers.push({
             modifierGroupId: grp.id,

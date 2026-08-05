@@ -261,6 +261,25 @@ function normalizeModifierGroups(arr) {
         if (pid && mongoose.Types.ObjectId.isValid(String(pid))) {
           opt.preparationId = pid;
         }
+        // Sizes this option is offered in (#11). Empty = every size, so it is
+        // stored only when the owner actually narrowed it.
+        const vk = (Array.isArray(o?.variantKeys) ? o.variantKeys : [])
+          .map((k) => String(k ?? '').trim())
+          .filter(Boolean);
+        if (vk.length) opt.variantKeys = [...new Set(vk)];
+        // Size-specific stock draw. A row without a real ingredient is dropped
+        // rather than stored half-filled — it would deduct nothing while
+        // looking configured on screen.
+        const vl = (Array.isArray(o?.variantLinks) ? o.variantLinks : [])
+          .filter((l) => l && String(l.variantKey ?? '').trim()
+            && mongoose.Types.ObjectId.isValid(String(l.ingredientId)))
+          .map((l) => ({
+            variantKey: String(l.variantKey).trim(),
+            ingredientId: l.ingredientId,
+            quantity: Number(l.quantity) || 0,
+            unit: String(l.unit ?? '').trim() || 'piece',
+          }));
+        if (vl.length) opt.variantLinks = vl;
         return opt;
       });
     out.push({

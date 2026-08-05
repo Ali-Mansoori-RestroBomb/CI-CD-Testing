@@ -58,6 +58,7 @@ import { reserveRoundNumbering, finalizeFirstCheck } from '../services/checkNumb
 import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
 import { isValidGstin } from '../utils/gstin.js';
+import { optionAllowedForVariant } from '../utils/variantModifiers.js';
 import { isRestaurantOpen } from '../utils/operatingHours.js';
 import { businessWindow } from '../utils/businessWindow.js';
 import {
@@ -399,6 +400,14 @@ export async function createOrder(req, res, next) {
         const chosen = rawModifiers.filter((m) => String(m.modifierGroupId || m.groupId) === String(grp.id));
         for (const ch of chosen) {
           const opt = (grp.options || []).find((o) => String(o.id) === String(ch.optionId || ch.optionId));
+          // A flavour that does not exist in the chosen size (#11). The POS hides
+          // these, so this is a stale screen or a direct API call — refuse rather
+          // than drop it silently, which would send a plain cup to the kitchen.
+          if (opt && !optionAllowedForVariant(opt, line.variantKey)) {
+            return res.status(400).json({
+              error: `${opt.label || 'That option'} is not available in ${variantRow?.label || 'this size'}`,
+            });
+          }
           if (opt) {
             selectedModifiers.push({
               modifierGroupId: grp.id,

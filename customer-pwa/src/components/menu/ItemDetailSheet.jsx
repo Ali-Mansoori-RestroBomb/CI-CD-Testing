@@ -1,4 +1,5 @@
 import { Component, useState, useMemo, useEffect, useRef } from 'react';
+import { modifierGroupsForVariant } from '../../utils/variantModifiers.js';
 import { SPICE_LABELS } from '../../constants/menu.js';
 import { trackUpsell } from '../../api.js';
 
@@ -63,7 +64,28 @@ function ItemDetailSheetInner({
   const [selectedModsByGroup, setSelectedModsByGroup] = useState({});
   const sizeNudgeTrackedRef = useRef(false);
   const itemId = item?._id?.toString?.() ?? item?._id;
-  const modifierGroups = Array.isArray(item?.modifierGroups) ? item.modifierGroups : [];
+  // Narrowed to the chosen size (#11): a Large cup offers only Large flavours.
+  // Options with no variantKeys are size-agnostic, so existing menus are unchanged.
+  const activeVariantKey = selectedVariant?.key ?? item?.priceVariants?.[0]?.key;
+  const modifierGroups = useMemo(
+    () => modifierGroupsForVariant(item, activeVariantKey),
+    [item, activeVariantKey]
+  );
+  // Switching size drops a flavour that does not exist in the new one — left
+  // selected it would be invisible on screen yet still sent with the order.
+  useEffect(() => {
+    setSelectedModsByGroup((prev) => {
+      const next = {};
+      for (const grp of modifierGroups) {
+        const chosen = prev[grp.id];
+        if (chosen != null && (grp.options || []).some((o) => o?.id === chosen)) next[grp.id] = chosen;
+      }
+      const same = Object.keys(next).length === Object.keys(prev).length
+        && Object.keys(next).every((k) => next[k] === prev[k]);
+      return same ? prev : next;
+    });
+  }, [modifierGroups]);
+
   const selectedModifiers = useMemo(() => {
     const out = [];
     modifierGroups.forEach((grp) => {
