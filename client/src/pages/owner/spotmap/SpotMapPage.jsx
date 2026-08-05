@@ -66,6 +66,8 @@ function useFillHeight() {
 
 export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const user = useAuthStore((s) => s.user);
+  // Mirrors requireOwnerOrManager on POST /tables — see SpotGrid (#20).
+  const canAddSpot = ['owner', 'manager'].includes(user?.role);
   const restaurantId = user?.restaurantId;
   const restaurant = useRestaurant();
 
@@ -776,6 +778,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             parkedCount={parked.length}
             onTapSpot={tapSpot}
             onAddSpot={() => setAddSpotOpen(true)}
+            canAddSpot={canAddSpot}
             onOpenParked={() => setParkedOpen(true)}
             onDeleteSpot={handleDeleteSpot}
             highlightTableNumber={highlightTableNumber}

@@ -223,7 +223,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
  *   highlightTableNumber string|number|null — when set, the matching tile gets a
  *                        blue ring + pulse and is scrolled into view
  */
-export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false }) {
+export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false, canAddSpot = true }) {
   const acTables = tables.filter((t) => t.isAc === true);
   const nonAcTables = tables.filter((t) => t.isAc !== true);
   const showSections = acTables.length > 0 && nonAcTables.length > 0;
@@ -253,14 +253,19 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
 
       {/* Action bar */}
       <div className="flex gap-2.5">
-        <button
-          onClick={onAddSpot}
-          aria-label="Add spot"
-          className="flex-1 flex items-center justify-center gap-2 border-2 border-dashed border-slate-300 rounded-xl py-3 text-sm font-extrabold text-slate-600 bg-white hover:bg-slate-50 transition-colors cursor-pointer min-h-[44px]"
-        >
-          <PlusIcon className="w-4 h-4" />
-          Add spot
-        </button>
+        {/* Creating a table is owner/manager only (POST /tables), but the spot map
+            is also visible to supervisor and cashier. Showing them a button that
+            can only 403 is what made this look broken (#20). */}
+        {canAddSpot && (
+          <button
+            onClick={onAddSpot}
+            aria-label="Add spot"
+            className="flex-1 flex items-center justify-center gap-2 border-2 border-dashed border-slate-300 rounded-xl py-3 text-sm font-extrabold text-slate-600 bg-white hover:bg-slate-50 transition-colors cursor-pointer min-h-[44px]"
+          >
+            <PlusIcon className="w-4 h-4" />
+            Add spot
+          </button>
+        )}
         <button
           onClick={onOpenParked}
           aria-label="Parked"

@@ -378,7 +378,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
         role="dialog"
         aria-modal="true"
         aria-label={editingId ? 'Edit menu item' : 'Add menu item'}
-        className="absolute inset-y-0 right-0 flex w-full max-w-xl flex-col bg-white shadow-xl motion-safe:transition-transform"
+        className="absolute inset-y-0 right-0 flex h-[100dvh] w-full max-w-xl flex-col bg-white shadow-xl motion-safe:transition-transform"
       >
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
           <h2 className="text-lg font-semibold text-gray-900">{editingId ? `Edit · ${form.name || 'item'}` : 'Add item'}</h2>
@@ -1101,7 +1101,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
               </div>
             )}
           </div>
-          <div className="flex gap-2 border-t border-gray-200 bg-white px-5 py-3">
+          <div className="flex gap-2 border-t border-gray-200 bg-white px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <Button type="submit">{editingId ? 'Save' : 'Add'}</Button>
             <Button type="button" variant="secondary" onClick={requestClose}>Cancel</Button>
           </div>
