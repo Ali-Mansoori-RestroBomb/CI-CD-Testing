@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef } from 'react';
+import MoveToTableModal from '../../components/owner/MoveToTableModal.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import { orderDisplayNo } from '../../utils/orderNumber.js';
 import { voidOrderItem, approveOrder, rejectOrder } from '../../api/orders.js';
@@ -341,6 +342,7 @@ export default function OrderDetailDrawer({
   printerActions,
 }) {
   const [order,               setOrder]               = useState(initialOrder);
+  const [movingToTable,       setMovingToTable]       = useState(false); // #9 move-to-table picker
   const [voidingItemId,       setVoidingItemId]       = useState(null); // which item is open for voiding
   const [approvalHandled,     setApprovalHandled]     = useState(false); // 409 friendly message
   const [approvalHandledMsg,  setApprovalHandledMsg]  = useState('');
@@ -824,6 +826,18 @@ export default function OrderDetailDrawer({
                 {riders.map((r) => <option key={r._id} value={r._id}>{r.name}</option>)}
               </select>
             )}
+            {/* Takeaway/counter order that has not been settled → offer a table (#9).
+                Hidden once paid: the money is reconciled at the counter. */}
+            {(order.orderType === 'counter' || order.isTakeaway)
+              && order.payment?.status !== 'paid'
+              && !['cancelled', 'rejected'].includes(order.status) && (
+              <button
+                onClick={() => setMovingToTable(true)}
+                className="rounded-full border border-gray-300 bg-white px-5 py-2 text-[13px] font-medium text-gray-700 transition hover:bg-gray-50"
+              >
+                Move to table
+              </button>
+            )}
             {printerActions?.(order)}
             {canCancelOrder(order) && (
               <button
@@ -838,6 +852,15 @@ export default function OrderDetailDrawer({
           )}
         </div>
       </div>
+
+      {movingToTable && (
+        <MoveToTableModal
+          restaurantId={restaurantId}
+          order={order}
+          onClose={() => setMovingToTable(false)}
+          onMoved={(data) => setOrder(data.order)}
+        />
+      )}
 
       {cancel.target && (
         <CancelOrderModal

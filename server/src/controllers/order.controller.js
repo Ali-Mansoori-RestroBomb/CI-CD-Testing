@@ -3734,3 +3734,92 @@ export async function getOrderAudit(req, res, next) {
     return res.json(rows);
   } catch (err) { next(err); }
 }
+
+/**
+ * POST /restaurants/:restaurantId/orders/:orderId/move-to-table
+ * Convert a takeaway / counter order into a dine-in order on a free table (#9, KYC).
+ *
+ * A customer who ordered to take away decides to sit down. Rather than voiding and
+ * re-punching — which loses the token, the kitchen ticket and the elapsed time — the
+ * order is attached to a table and continues as a normal dine-in bill.
+ *
+ * Counter orders deliberately carry no TableSession, so this has to create (or join)
+ * one; that session is what the table map, the bill and the settle sheet all read.
+ *
+ * Deliberately does NOT re-price. Zone pricing can make the same dish cost more in
+ * the AC section, but the customer was already quoted and the food may already be
+ * cooking — silently raising the bill because they sat down would be indefensible.
+ *
+ * Guards: not found → 404 · already dine-in or delivery → 400 · settled or
+ * cancelled → 409 · table missing/inactive → 404 · table occupied → 409
+ */
+export async function moveOrderToTable(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+    const { tableId } = req.body || {};
+
+    if (!tableId || !mongoose.Types.ObjectId.isValid(String(tableId))) {
+      return res.status(400).json({ error: 'tableId is required' });
+    }
+
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+
+    if (order.orderType === 'delivery') {
+      return res.status(400).json({ error: 'Delivery orders cannot be moved to a table' });
+    }
+    if (order.orderType === 'dine_in' && order.sessionId) {
+      return res.status(400).json({ error: 'This order is already on a table' });
+    }
+    if (['cancelled', 'rejected'].includes(order.status)) {
+      return res.status(409).json({ error: 'This order was cancelled' });
+    }
+    // A settled bill must not move — the money is already reconciled against the
+    // counter, and re-opening it on a table would double-count at day close.
+    if (order.payment?.status === 'paid') {
+      return res.status(409).json({ error: 'This bill is already settled' });
+    }
+
+    const table = await Table.findOne({ _id: tableId, restaurantId });
+    if (!table || table.isActive === false) {
+      return res.status(404).json({ error: 'Table not found' });
+    }
+
+    const now = new Date();
+    let session = await TableSession.findOne({ restaurantId, tableId: table._id, endedAt: null });
+    if (session) {
+      // Occupied. Merging into someone else's running bill is not what "move to a
+      // free table" means, and would hand this order's total to another party.
+      return res.status(409).json({ error: `${table.name || 'That table'} is already occupied` });
+    }
+
+    session = await TableSession.create({
+      restaurantId,
+      tableId: table._id,
+      startedAt: now,
+      lastActivityAt: now,
+      ...(order.customerName ? { customerName: order.customerName } : {}),
+      ...(order.customerPhone ? { customerPhone: order.customerPhone } : {}),
+    });
+
+    order.orderType = 'dine_in';
+    order.tableType = 'dine_in';
+    order.isTakeaway = false;
+    order.tableId = table._id;
+    order.tableNumber = table.tableNumber;
+    order.sessionId = session._id;
+    await order.save();
+
+    const io = req.app.get('io');
+    const fresh = order.toObject();
+    // Dashboard + KDS both key off these, and the spot map needs the table to flip
+    // to occupied without a refresh.
+    io?.to(`restaurant:${restaurantId}`).emit('order:updated', fresh);
+    io?.to(`restaurant:${restaurantId}`).emit('table:updated', { tableId: String(table._id) });
+
+    res.json({ ok: true, order: fresh, sessionId: session._id, tableNumber: table.tableNumber });
+  } catch (err) {
+    next(err);
+  }
+}

@@ -134,6 +134,12 @@ router.post(
   requireActivePlan,
   orderController.settleCounterOrder
 );
+router.post(
+  '/:restaurantId/orders/:orderId/move-to-table',
+  // Same permission as taking an order — whoever can seat a guest can move one.
+  requireOwnerOrManager,
+  orderController.moveOrderToTable,
+);
 
 // General Accept / Reject for any pending_approval order (dine-in or room).
 // Broader role gate than requireCaptain: owner / manager / cashier / kitchen / supervisor.

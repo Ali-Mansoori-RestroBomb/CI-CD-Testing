@@ -245,8 +245,15 @@ export async function list(req, res, next) {
     const restaurant = await getRestaurantWithSlug(restaurantId, 'name slug');
     const tables = await Table.find({ restaurantId }).sort({ tableNumber: 1 }).lean();
     const slug = restaurant?.slug;
+    // `hasOpenSession` is the same signal the move-to-table guard uses, so the
+    // free-table picker and the server agree on what "free" means. Additive: one
+    // query over a small collection, and existing consumers can ignore it.
+    const openSessions = await TableSession.find({ restaurantId, endedAt: null })
+      .select('tableId').lean();
+    const occupied = new Set(openSessions.map((s) => String(s.tableId)));
     const tablesWithQrUrl = tables.map((t) => ({
       ...t,
+      hasOpenSession: occupied.has(String(t._id)),
       qrUrl: t.qrToken ? getQrUrlForToken(restaurantId, t.qrToken, slug, t.tableType) : t.qrUrl,
     }));
     res.json(tablesWithQrUrl);
