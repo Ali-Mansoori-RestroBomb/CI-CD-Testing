@@ -1552,7 +1552,16 @@ export default function OrderScreen({
 
                     {/* Info */}
                     <div className="p-2">
-                      <div className="text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-1">
+                      {/* With photos hidden the name becomes the topmost content, so it has to
+                          reserve room for the badges that are absolutely positioned over what
+                          WAS the photo: the fast-key keycap (top-left, keyboard-only so md+
+                          only) and the veg dot / qty badge (top-right). Without this the badge
+                          sits on the text and "Americano" reads as "mericano". */}
+                      <div
+                        className={`text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-1${
+                          showImages ? '' : ` pr-5${idx < 9 ? ' md:pl-7' : ''}`
+                        }`}
+                      >
                         {m.name}
                       </div>
                       <div className="text-[12px] text-slate-500 mt-0.5 flex items-center gap-1 flex-wrap">

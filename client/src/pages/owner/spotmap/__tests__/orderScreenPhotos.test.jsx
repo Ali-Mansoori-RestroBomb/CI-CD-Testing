@@ -79,4 +79,23 @@ describe('OrderScreen photo toggle', () => {
     );
     expect(tiles(container).length).toBe(0);
   });
+
+  it('keeps the name clear of the fast-key and veg badges when photos are off', () => {
+    // The keycap (top-left) and veg dot / qty badge (top-right) are absolutely
+    // positioned to sit over the PHOTO. With the photo gone the name becomes the
+    // topmost content, and without reserved space the badge sits on top of it —
+    // "Americano" rendered as "mericano".
+    const { container } = renderOS(false);
+    const name = [...container.querySelectorAll('div')].find((d) => d.textContent.trim() === 'Cappuccino');
+    expect(name).toBeTruthy();
+    expect(name.className).toMatch(/pl-/);  // clears the fast-key keycap
+    expect(name.className).toMatch(/pr-/);  // clears the veg dot / qty badge
+  });
+
+  it('does not reserve that space when photos are on', () => {
+    const { container } = renderOS(true);
+    const name = [...container.querySelectorAll('div')].find((d) => d.textContent.trim() === 'Cappuccino');
+    expect(name).toBeTruthy();
+    expect(name.className).not.toMatch(/pl-/);
+  });
 });
