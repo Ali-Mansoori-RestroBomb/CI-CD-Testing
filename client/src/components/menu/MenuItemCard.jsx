@@ -36,7 +36,13 @@ export default function MenuItemCard({ item, labels, deleteConfirmId, onEdit, on
       tabIndex={0}
       onClick={openEdit}
       onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEdit(); } }}
-      className={`group flex cursor-pointer flex-col rounded-xl border border-gray-200 bg-white shadow-card transition duration-200 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 motion-safe:hover:-translate-y-0.5 ${
+      className={`group flex cursor-pointer flex-col rounded-xl border border-gray-200 bg-white shadow-card transition duration-200 hover:shadow-card-hover focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 ${
+        // While the menu is open the card must paint above later cards and the
+        // next category section, and must NOT lift on hover: a transform creates a
+        // new stacking context that traps the dropdown inside this card, and the
+        // shift under the cursor is what looked like flicker.
+        menuOpen ? 'relative z-30' : 'motion-safe:hover:-translate-y-0.5'
+      } ${
         on ? '' : 'opacity-70'
       }`}
     >

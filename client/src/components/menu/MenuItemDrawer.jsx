@@ -370,8 +370,10 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
 
   if (!open) return null;
 
+  // z-50: above the mobile bottom nav, which is also fixed at z-40 — at equal
+  // stacking the nav wins on DOM order and covers the Save/Cancel row.
   return (
-    <div className="fixed inset-0 z-40">
+    <div className="fixed inset-0 z-50">
       <div className="absolute inset-0 bg-black/50" onClick={requestClose} aria-hidden="true" />
       <div
         ref={panelRef}
