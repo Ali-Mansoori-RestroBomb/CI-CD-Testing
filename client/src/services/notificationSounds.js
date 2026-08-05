@@ -119,6 +119,11 @@ function getCtx() {
       if (!Ctor) return null;
       _ctx = new Ctor();
     }
+    // Browsers suspend an idle or backgrounded AudioContext. Scheduling
+    // oscillators onto a suspended context is SILENT and throws nothing, so the
+    // "sound off → sound back on" toggle appeared to be one-way: muting worked,
+    // unmuting after any quiet period did not (#24).
+    if (_ctx.state === 'suspended') _ctx.resume?.();
     return _ctx;
   } catch (_) {
     return null;

@@ -146,7 +146,11 @@ export async function register(req, res, next) {
   }
 }
 
-const RESTAURANT_ROLES = ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'];
+// Roles the login screen may send as a hint. 'accountant' was missing, so an
+// accountant's chip silently fell back to 'owner'. The token itself is always
+// issued from staff.role in the DB, so this only affects the hint — but a list
+// that disagrees with the UI is a trap for the next person.
+const RESTAURANT_ROLES = ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
 
 export async function login(req, res, next) {
   try {

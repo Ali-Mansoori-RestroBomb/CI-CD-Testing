@@ -26,6 +26,10 @@ export default function OwnerLogin() {
     { value: 'supervisor', label: 'Supervisor' },
     { value: 'kitchen', label: 'Kitchen' },
     { value: 'cashier', label: 'Cashier' },
+    // Both roles are creatable on the Team page and fully routed in OwnerLayout,
+    // but were missing here — so they could be created and never signed in as (#29).
+    { value: 'captain', label: 'Captain' },
+    { value: 'accountant', label: 'Accountant' },
   ];
 
   useEffect(() => {
@@ -51,6 +55,12 @@ export default function OwnerLogin() {
         navigate('/kitchen', { replace: true });
       } else if (data.user.role === 'cashier') {
         navigate('/tables', { replace: true });
+      } else if (data.user.role === 'captain') {
+        navigate('/captain', { replace: true });
+      } else if (data.user.role === 'accountant') {
+        // OwnerLayout bounces accountants off anything but reports/expenses, so
+        // sending them to /dashboard would just cause an immediate redirect.
+        navigate('/reports/pnl', { replace: true });
       } else if (data.user.role === 'owner') {
         navigate('/dashboard', { replace: true });
       } else {

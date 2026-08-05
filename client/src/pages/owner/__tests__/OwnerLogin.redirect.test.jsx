@@ -122,3 +122,45 @@ describe('OwnerLogin - post-login navigation', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/tables', { replace: true });
   });
 });
+
+// ---------------------------------------------------------------------------
+// #29 — Captain and Accountant could be CREATED on the Team page and were fully
+// routed in OwnerLayout, but neither appeared in the login role chips, so there
+// was no way to actually sign in as one.
+// ---------------------------------------------------------------------------
+describe('OwnerLogin - Captain and Accountant (#29)', () => {
+  beforeEach(() => {
+    mockNavigate.mockClear();
+    mockSetAuth.mockClear();
+  });
+
+  it('offers Captain and Accountant as roles', () => {
+    renderLogin();
+    expect(screen.getByText('Captain')).toBeInTheDocument();
+    expect(screen.getByText('Accountant')).toBeInTheDocument();
+  });
+
+  it('still offers the existing roles', () => {
+    renderLogin();
+    for (const r of ['Owner', 'Manager', 'Supervisor', 'Kitchen', 'Cashier']) {
+      expect(screen.getByText(r)).toBeInTheDocument();
+    }
+  });
+
+  it('sends a captain to /captain, not the owner dashboard', () => {
+    axiosPostImpl = vi.fn(async () => ({ data: { user: { role: 'captain', restaurantId: 'r1' } } }));
+    renderLogin();
+    fillAndSubmit();
+    return waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/captain', { replace: true }));
+  });
+
+  it('sends an accountant to their reports landing', () => {
+    // OwnerLayout bounces accountants off any other page, so landing on
+    // /dashboard would have caused an immediate redirect.
+    axiosPostImpl = vi.fn(async () => ({ data: { user: { role: 'accountant', restaurantId: 'r1' } } }));
+    renderLogin();
+    fillAndSubmit();
+    return waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/reports/pnl', { replace: true }));
+  });
+});
+
