@@ -388,15 +388,16 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             <span
               role="button"
               tabIndex={0}
-              aria-label={`Move ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber} to a table`}
-              title="Move to a table"
+              aria-label={`Transfer ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber} to a table`}
+              title="Transfer to a table"
               onClick={(e) => { e.stopPropagation(); setMovingOrder(o); }}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); setMovingOrder(o); } }}
-              className="absolute top-1 right-1 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-amber-300 bg-white/90 text-amber-700 hover:bg-white hover:text-amber-900"
+              className="absolute top-1 right-1 z-10 flex h-6 items-center gap-1 rounded-full border border-amber-300 bg-white/90 px-2 text-[10px] font-black uppercase tracking-wide text-amber-700 hover:bg-white hover:text-amber-900"
             >
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3 shrink-0" aria-hidden="true">
                 <path d="M3 8h14" /><path d="M6 8v8" /><path d="M14 8v8" /><path d="M10 3v5" />
               </svg>
+              Transfer
             </span>
             {startedAt && (
               <span
