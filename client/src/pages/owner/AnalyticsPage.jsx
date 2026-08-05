@@ -17,6 +17,7 @@ import Movers from './analytics/Movers.jsx';
 import SectionGroup from './analytics/SectionGroup.jsx';
 import SalesOrders from './analytics/SalesOrders.jsx';
 import MenuSection from './analytics/MenuSection.jsx';
+import ZoneSection from './analytics/ZoneSection.jsx';
 import CustomersSection from './analytics/CustomersSection.jsx';
 import OperationsSection from './analytics/OperationsSection.jsx';
 
@@ -30,6 +31,7 @@ export default function AnalyticsPage() {
   const [movers, setMovers] = useState(null);
   const [segments, setSegments] = useState(null);
   const [sizeBreakdown, setSizeBreakdown] = useState([]);
+  const [zones, setZones] = useState(null);
   const [upsellStats, setUpsellStats] = useState(null);
   const [profitability, setProfitability] = useState([]);
   const [purchaseSuggestions, setPurchaseSuggestions] = useState([]);
@@ -73,16 +75,20 @@ export default function AnalyticsPage() {
           axios.get(`/restaurants/${restaurantId}/analytics/dishes`, { params: { from, to, labels: 'true' } }),
           axios.get(`/restaurants/${restaurantId}/analytics/customer-segments`, { params: { from, to } }).catch(() => ({ data: null })),
           cafe ? axios.get(`/restaurants/${restaurantId}/analytics/size-breakdown`, { params: { from, to } }).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+          // Reuses the sales 'zones' report rather than a second implementation of
+          // the AC/Non-AC split. Tolerates failure — analytics must still render.
+          axios.get(`/restaurants/${restaurantId}/reports/sales/zones`, { params: { from, to, format: 'json' } }).catch(() => ({ data: null })),
           axios.get(`/restaurants/${restaurantId}/analytics/upsell`, { params: { from, to } }).catch(() => ({ data: null })),
           axios.get(`/restaurants/${restaurantId}/analytics/profitability`, { params: { from, to } }).catch(() => ({ data: [] })),
           axios.get(`/restaurants/${restaurantId}/analytics/purchase-suggestions`).catch(() => ({ data: [] })),
         ])
-          .then(([overviewRes, dishesRes, segmentsRes, sizeRes, upsellRes, profitRes, suggestRes]) => {
+          .then(([overviewRes, dishesRes, segmentsRes, sizeRes, zonesRes, upsellRes, profitRes, suggestRes]) => {
             setOverview(overviewRes.data);
             setDishes(dishesRes.data?.dishes ?? []);
             setMovers(dishesRes.data?.movers ?? null);
             setSegments(segmentsRes.data);
             setSizeBreakdown(sizeRes?.data ?? []);
+            setZones(zonesRes?.data ?? null);
             setUpsellStats(upsellRes?.data ?? null);
             setProfitability(profitRes?.data ?? []);
             setPurchaseSuggestions(suggestRes?.data ?? []);
@@ -149,6 +155,12 @@ export default function AnalyticsPage() {
           <SectionGroup title="Sales &amp; orders">
             <SalesOrders overview={overview} granularity={granularity} />
           </SectionGroup>
+
+          {zones?.hasAcZone && (
+            <SectionGroup title="AC / Non-AC seating">
+              <ZoneSection zones={zones} />
+            </SectionGroup>
+          )}
 
           <SectionGroup title="Menu">
             <MenuSection dishes={dishes} profitability={profitability} sizeBreakdown={sizeBreakdown} isCafe={isCafe} />

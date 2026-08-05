@@ -10,6 +10,7 @@ const TYPES = [
   { key: 'category', label: 'Categories' },
   { key: 'payments', label: 'Payments' },
   { key: 'channels', label: 'Channels' },
+  { key: 'zones', label: 'AC / Non-AC' },
 ];
 const PRESETS = [
   { key: 'today', label: 'Today' },
@@ -314,6 +315,34 @@ export default function ReportsSalesPage() {
           )}
           {type === 'category' && <CategoryTable categories={data.categories || []} />}
           {type === 'payments' && <Table head={['Method', 'Orders', 'Revenue']} right={[1, 2]} rows={(data.payments || []).map((p) => [p.method.toUpperCase(), p.orders, inr(p.revenue)])} />}
+          {type === 'zones' && (
+            <div className="space-y-3">
+              {!data.hasAcZone && (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                  No tables are marked as AC yet, so everything shows under Non-AC.
+                  Mark your air-conditioned tables in Tables to split this report.
+                </p>
+              )}
+              <Table
+                head={['Zone', 'Bills', 'Revenue', 'Avg bill', 'Share', 'Covers']}
+                right={[1, 2, 3, 4, 5]}
+                rows={(data.byZone || []).map((z) => [
+                  z.label, z.orders, inr(z.revenue), inr(z.avgBill), `${z.sharePct}%`, z.covers,
+                ])}
+              />
+              {!data.coversTracked && (
+                <p className="text-xs text-gray-500">
+                  Covers show 0 because guest counts are not recorded yet — party size
+                  is not captured when a table is seated.
+                </p>
+              )}
+              <p className="text-xs text-gray-500">
+                Counter, takeaway and delivery orders have no table, so they are listed
+                separately rather than counted as Non-AC.
+              </p>
+            </div>
+          )}
+
           {type === 'channels' && (
             <div className="grid gap-4 md:grid-cols-2">
               <div><div className="mb-1 text-sm font-medium text-gray-700">By channel</div>

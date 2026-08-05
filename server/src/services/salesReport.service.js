@@ -10,6 +10,8 @@
  *     charges = Σ charges[].amount, netSales = Σ total
  */
 import mongoose from 'mongoose';
+import Table from '../models/Table.js';
+import { splitByZone } from '../utils/zoneSplit.js';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import MenuItem from '../models/MenuItem.js';
@@ -269,7 +271,53 @@ export async function salesChannels(rid, start, end) {
   };
 }
 
-export const REPORT_TYPES = ['summary', 'trend', 'hourly', 'items', 'category', 'payments', 'channels'];
+/**
+ * Sales split by seating zone — AC vs Non-AC (#1, Bestie Toastie).
+ *
+ * Zone comes from Table.isAc via Order.tableId. Orders with no table (counter,
+ * takeaway, delivery, aggregator) are reported as `unzoned` rather than folded
+ * into Non-AC, which would inflate it and defeat the comparison the owner wants.
+ *
+ * Tables are few, so classify against a fetched id set instead of a $lookup per
+ * order. `covers` uses TableSession.partySize, which is NOT currently captured
+ * anywhere — it will read 0 until guest counts are recorded at the POS.
+ */
+export async function salesZones(rid, start, end) {
+  const tables = await Table.find({ restaurantId: rid }).select('_id isAc').lean();
+  const acIds = new Set(tables.filter((t) => t.isAc).map((t) => String(t._id)));
+  const allIds = new Set(tables.map((t) => String(t._id)));
+
+  const orders = await Order.find(liveMatch(rid, start, end))
+    .select('tableId total tableSessionId checkNumber').lean();
+
+  const sessionIds = [...new Set(orders.map((o) => o.tableSessionId).filter(Boolean).map(String))];
+  const sessions = sessionIds.length
+    ? await TableSession.find({ _id: { $in: sessionIds } }).select('_id partySize').lean()
+    : [];
+  const covers = new Map(sessions.map((x) => [String(x._id), x.partySize]));
+
+  const split = splitByZone(
+    orders.map((o) => ({ ...o, _billKey: o.checkNumber || o.tableSessionId || o._id })),
+    acIds, allIds, covers
+  );
+
+  const LABEL = { ac: 'AC', non_ac: 'Non-AC', unzoned: 'No table (counter / delivery)' };
+  const totalRevenue = Object.values(split).reduce((n, v) => n + v.revenue, 0);
+
+  return {
+    byZone: Object.entries(split).map(([zone, v]) => ({
+      zone,
+      label: LABEL[zone] || zone,
+      ...v,
+      avgBill: v.orders ? round2(v.revenue / v.orders) : 0,
+      sharePct: totalRevenue ? round2((v.revenue / totalRevenue) * 100) : 0,
+    })),
+    hasAcZone: acIds.size > 0,
+    coversTracked: [...covers.values()].some((n) => Number(n) > 0),
+  };
+}
+
+export const REPORT_TYPES = ['summary', 'trend', 'hourly', 'items', 'category', 'payments', 'channels', 'zones'];
 
 export async function runSalesReport(type, rid, start, end, timezone, opts = {}) {
   const oid = rid instanceof mongoose.Types.ObjectId ? rid : new mongoose.Types.ObjectId(rid);
@@ -281,6 +329,7 @@ export async function runSalesReport(type, rid, start, end, timezone, opts = {})
     case 'category': return salesByCategory(oid, start, end);
     case 'payments': return salesPayments(oid, start, end);
     case 'channels': return salesChannels(oid, start, end);
+    case 'zones': return salesZones(oid, start, end);
     default: { const e = new Error(`Unknown report type: ${type}`); e.status = 400; throw e; }
   }
 }

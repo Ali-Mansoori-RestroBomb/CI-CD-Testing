@@ -47,6 +47,10 @@ function toCsv(type, d) {
     case 'payments': return csvRows([['Method', 'Orders', 'Revenue'], ...d.payments.map((p) => [p.method, p.orders, p.revenue])]);
     case 'channels': return csvRows([['Channel', 'Orders', 'Revenue'], ...d.byChannel.map((c) => [c.channel, c.orders, c.revenue]),
       [], ['Source', 'Orders', 'Revenue'], ...d.bySource.map((s) => [s.source, s.orders, s.revenue])]);
+    case 'zones': return csvRows([
+      ['Zone', 'Bills', 'Revenue', 'Avg bill', 'Share %', 'Covers'],
+      ...d.byZone.map((z) => [z.label, z.orders, z.revenue, z.avgBill, z.sharePct, z.covers]),
+    ]);
     default: return '';
   }
 }
