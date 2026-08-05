@@ -17,7 +17,7 @@
 
 import ChargesSettings from '../../../components/owner/ChargesSettings.jsx';
 import KotSettings from '../../../components/owner/KotSettings.jsx';
-import KotCategoryRouting from '../../../components/owner/KotCategoryRouting.jsx';
+import KotStationRouting from '../../../components/owner/KotStationRouting.jsx';
 import LoyaltySettings from '../../../components/owner/LoyaltySettings.jsx';
 import NotificationSettings from '../../../components/owner/NotificationSettings.jsx';
 import OperatingHoursSettings from '../../../components/owner/OperatingHoursSettings.jsx';
@@ -463,7 +463,7 @@ export const SETTINGS_CATEGORIES = [
         id: 'kot-routing',
         label: 'KOT printer routing',
         render: ({ restaurant, refetch, notify }) => (
-          <KotCategoryRouting
+          <KotStationRouting
             restaurant={restaurant}
             onSaved={() => { refetch(); notify('success', 'Routing saved'); }}
           />

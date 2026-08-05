@@ -166,14 +166,6 @@ export async function patchMe(req, res, next) {
             enabled: d.enabled !== false,
           }));
       }
-      if (incoming.kot && typeof incoming.kot === 'object' && incoming.kot.categoryPrinters !== undefined) {
-        const { normaliseKotRouting } = await import('../utils/kotRouting.js');
-        incoming.kot = {
-          ...(current?.settings?.kot || {}),
-          ...incoming.kot,
-          categoryPrinters: normaliseKotRouting(incoming.kot.categoryPrinters),
-        };
-      }
       if (incoming.inventoryLock !== undefined) {
         const il = incoming.inventoryLock || {};
         const out = {};
@@ -330,6 +322,10 @@ export async function patchMe(req, res, next) {
             s.chefCount = Math.max(1, Math.min(20, Number(s.chefCount) || 2));
             s.courseOrders = (Array.isArray(s.courseOrders) ? s.courseOrders : [])
               .map(Number).filter((v) => v >= 1 && v <= 5);
+            // KOT printer for this station (#30). Blank means "main kitchen ticket",
+            // so it is dropped rather than stored as an empty string.
+            const pk = typeof s.printerKey === 'string' ? s.printerKey.trim().slice(0, 40) : '';
+            if (pk) s.printerKey = pk; else delete s.printerKey;
             return true;
           });
           if (k.stations.length === 0) k.stations = undefined;
