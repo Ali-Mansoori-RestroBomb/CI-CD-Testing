@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getAgentStatus, revokeAgent, updateAgent } from '../../api/printAgent.js';
+import { printerRoles } from '../../utils/printerKeys.js';
 
 /**
  * Lists paired print agents for the current restaurant.
@@ -7,8 +8,11 @@ import { getAgentStatus, revokeAgent, updateAgent } from '../../api/printAgent.j
  *
  * Props:
  *   - onPairClick: () => void — open the pair-new-device modal
+ *   - stations: settings.kitchen.stations — one tick-box per station, so a key
+ *     is never typed by hand (a typo fails silently: the device just never
+ *     receives that job)
  */
-export default function PairedDevicesList({ onPairClick }) {
+export default function PairedDevicesList({ onPairClick, stations }) {
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
   const [revokingId, setRevokingId] = useState(null);
@@ -17,24 +21,36 @@ export default function PairedDevicesList({ onPairClick }) {
   // every ticket and station routing has nothing to target.
   const [editingId, setEditingId] = useState(null);
   const [draftLabel, setDraftLabel] = useState('');
-  const [draftKeys, setDraftKeys] = useState('');
+  const [draftKeys, setDraftKeys] = useState([]);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState('');
+
+  const roles = useMemo(() => printerRoles(stations), [stations]);
+  // A device may still carry a key from a hand-typed era or an agent build we do
+  // not know about. Showing the raw key beats hiding it — otherwise ticking a box
+  // would silently drop a printer that is currently working.
+  const rolesFor = (keys) => {
+    const extra = (keys || [])
+      .filter((k) => !roles.some((r) => r.key === k))
+      .map((k) => ({ key: k, label: k, hint: 'Reported by the device' }));
+    return [...roles, ...extra];
+  };
+  const labelForKey = (k) => roles.find((r) => r.key === k)?.label || k;
 
   const startEdit = (a) => {
     setEditingId(a.agentId);
     setDraftLabel(a.deviceLabel || '');
-    setDraftKeys((a.printerKeys || []).join(', '));
+    setDraftKeys([...(a.printerKeys || [])]);
     setEditError('');
   };
+  const toggleKey = (key) => setDraftKeys((prev) =>
+    prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+  );
   const saveEdit = async (agentId) => {
     setSavingEdit(true);
     setEditError('');
     try {
-      await updateAgent(agentId, {
-        deviceLabel: draftLabel,
-        printerKeys: draftKeys.split(',').map((k) => k.trim()).filter(Boolean),
-      });
+      await updateAgent(agentId, { deviceLabel: draftLabel, printerKeys: draftKeys });
       setEditingId(null);
       // Same refresh the revoke handler uses — there is no shared load().
       setStatus(await getAgentStatus());
@@ -138,17 +154,30 @@ export default function PairedDevicesList({ onPairClick }) {
                       aria-label="Device name"
                       className="w-full rounded border border-gray-300 px-2 py-1 text-xs"
                     />
-                    <input
-                      value={draftKeys}
-                      onChange={(e) => setDraftKeys(e.target.value)}
-                      placeholder="bill, kot-tandoor"
-                      aria-label="Printer keys"
-                      className="w-full rounded border border-gray-300 px-2 py-1 text-xs"
-                    />
+                    <fieldset>
+                      <legend className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                        What this device prints
+                      </legend>
+                      <div className="space-y-1 rounded border border-gray-200 p-2">
+                        {rolesFor(a.printerKeys).map((r) => (
+                          <label key={r.key} className="flex items-start gap-2 text-xs text-gray-700">
+                            <input
+                              type="checkbox"
+                              checked={draftKeys.includes(r.key)}
+                              onChange={() => toggleKey(r.key)}
+                              className="mt-0.5 h-4 w-4 accent-orange-500"
+                            />
+                            <span className="min-w-0">
+                              <span className="block font-medium text-gray-800">{r.label}</span>
+                              <span className="block text-[11px] text-gray-500">{r.hint}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
                     <p className="text-[11px] text-gray-500">
-                      Comma-separated. Give each device its own KOT key (e.g.
-                      <span className="font-medium"> kot-tandoor</span>) so stations can
-                      be routed to it. Two devices sharing a key will race for the ticket.
+                      Tick only what this machine should print. Two devices ticking the
+                      same thing will race for the ticket — whichever answers first wins.
                     </p>
                     {editError && <p className="text-xs text-red-600">{editError}</p>}
                     <div className="flex gap-2">
@@ -170,7 +199,9 @@ export default function PairedDevicesList({ onPairClick }) {
                   </div>
                 ) : (
                   <div className="mt-1 flex items-center gap-2 text-xs text-gray-600">
-                    <span>Printers: {(a.printerKeys || []).join(', ') || 'none'}</span>
+                    <span>
+                      Prints: {(a.printerKeys || []).map(labelForKey).join(', ') || 'nothing yet'}
+                    </span>
                     {a.agentId && (
                       <button onClick={() => startEdit(a)} className="text-blue-600 hover:text-blue-700">
                         Edit

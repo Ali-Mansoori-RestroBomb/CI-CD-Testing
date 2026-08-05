@@ -20,7 +20,7 @@ const COURSE_LABELS = {
 export default function KotStationRouting({ restaurant, onSaved }) {
   const saved = restaurant?.settings?.kitchen?.stations || [];
   const [stations, setStations] = useState(() => saved.map((s) => ({ ...s })));
-  const [printerKeys, setPrinterKeys] = useState([]);
+  const [printers, setPrinters] = useState([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -29,9 +29,18 @@ export default function KotStationRouting({ restaurant, onSaved }) {
     (async () => {
       try {
         const status = await getAgentStatus();
-        const keys = [...new Set((status?.agents || []).flatMap((a) => a.printerKeys || []))]
-          .filter((k) => k && k !== 'kot');
-        if (!dead) setPrinterKeys(keys);
+        // Label each option with the device that answers it. A bare key like
+        // "kot-tandoor" tells the owner nothing about which machine will print.
+        const byKey = new Map();
+        for (const a of status?.agents || []) {
+          for (const k of a.printerKeys || []) {
+            if (!k || k === 'kot' || k === 'bill') continue;   // both are the default ticket / receipts
+            if (!byKey.has(k)) byKey.set(k, []);
+            byKey.get(k).push(a.deviceLabel || 'Untitled device');
+          }
+        }
+        const list = [...byKey].map(([key, devices]) => ({ key, devices }));
+        if (!dead) setPrinters(list);
       } catch (_) { /* nothing paired yet — only the main ticket is offered */ }
     })();
     return () => { dead = true; };
@@ -73,10 +82,10 @@ export default function KotStationRouting({ restaurant, onSaved }) {
         on <span className="font-medium">Main kitchen</span> stays on the usual ticket.
       </p>
 
-      {printerKeys.length === 0 && (
+      {printers.length === 0 && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
           No extra printers are paired yet. Pair a second device in Printer settings
-          and give it its own printer key — it will then appear here.
+          and tick which station it prints — it will then appear here.
         </p>
       )}
 
@@ -93,11 +102,19 @@ export default function KotStationRouting({ restaurant, onSaved }) {
               aria-label={`Printer for ${s.name}`}
               value={s.printerKey || ''}
               onChange={(e) => setPrinter(s.name, e.target.value)}
-              disabled={printerKeys.length === 0}
+              disabled={printers.length === 0 && !s.printerKey}
               className="shrink-0 rounded border border-gray-200 bg-white px-2 py-1 text-xs text-gray-700 disabled:opacity-50"
             >
               <option value="">Main kitchen</option>
-              {printerKeys.map((k) => <option key={k} value={k}>{k}</option>)}
+              {printers.map((p) => (
+                <option key={p.key} value={p.key}>{p.devices.join(' + ')}</option>
+              ))}
+              {/* Keep an already-saved printer selectable even when no paired device
+                  currently claims it — otherwise the select would silently fall back
+                  to "Main kitchen" and the next save would wipe the routing. */}
+              {s.printerKey && !printers.some((p) => p.key === s.printerKey) && (
+                <option value={s.printerKey}>{s.printerKey} (device offline)</option>
+              )}
             </select>
           </div>
         ))}
