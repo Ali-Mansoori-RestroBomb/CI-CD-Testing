@@ -22,6 +22,9 @@ export function useNotifications(restaurantId) {
   // Who is signed in on THIS device — used to stay silent for the ID that
   // punched the order while every other session still beeps.
   const currentUserId = useAuthStore((st) => st.user?.id);
+  // Ref so the long-lived re-alert interval never reads a stale user id.
+  const currentUserIdRef = useRef(currentUserId);
+  currentUserIdRef.current = currentUserId;
   const socket = useSocket();
 
   // Store selectors — each selector is stable so the hook re-renders only on change.
@@ -135,7 +138,17 @@ export function useNotifications(restaurantId) {
         const lastAlert = lastAlertRef.current[item._id] ?? 0;
         if (now - lastAlert >= reAlertMinutes * 60_000) {
           lastAlertRef.current[item._id] = now;
-          playTone(typeConfig?.tone ?? 'soft', { volume: typeConfig?.volume ?? 0.7 });
+          // Same rule as the initial alert — do not nag the person who punched
+          // it. Latent while order_punched defaults to no re-alert, but live the
+          // moment an owner sets one.
+          if (shouldPlayAlertTone(item, {
+            userId: currentUserIdRef.current,
+            typeConfig,
+            muteAll: s?.muteAll,
+            deviceMuted: isMuted(),
+          })) {
+            playTone(typeConfig?.tone ?? 'soft', { volume: typeConfig?.volume ?? 0.7 });
+          }
         }
       }
     }, RE_ALERT_INTERVAL_MS);
