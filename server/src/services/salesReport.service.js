@@ -288,16 +288,16 @@ export async function salesZones(rid, start, end) {
   const allIds = new Set(tables.map((t) => String(t._id)));
 
   const orders = await Order.find(liveMatch(rid, start, end))
-    .select('tableId total tableSessionId checkNumber').lean();
+    .select('tableId total sessionId checkNumber').lean();
 
-  const sessionIds = [...new Set(orders.map((o) => o.tableSessionId).filter(Boolean).map(String))];
+  const sessionIds = [...new Set(orders.map((o) => o.sessionId).filter(Boolean).map(String))];
   const sessions = sessionIds.length
     ? await TableSession.find({ _id: { $in: sessionIds } }).select('_id partySize').lean()
     : [];
   const covers = new Map(sessions.map((x) => [String(x._id), x.partySize]));
 
   const split = splitByZone(
-    orders.map((o) => ({ ...o, _billKey: o.checkNumber || o.tableSessionId || o._id })),
+    orders.map((o) => ({ ...o, _billKey: o.checkNumber || o.sessionId || o._id })),
     acIds, allIds, covers
   );
 

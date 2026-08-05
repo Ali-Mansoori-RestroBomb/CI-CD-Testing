@@ -65,9 +65,9 @@ describe('splitByZone', () => {
   test('counts covers once per table session', () => {
     const covers = new Map([['s1', 4], ['s2', 2]]);
     const orders = [
-      { _id: 1, _billKey: 'b1', tableId: 't-ac1', tableSessionId: 's1', total: 300 },
-      { _id: 2, _billKey: 'b1', tableId: 't-ac1', tableSessionId: 's1', total: 200 },
-      { _id: 3, _billKey: 'b2', tableId: 't-open1', tableSessionId: 's2', total: 150 },
+      { _id: 1, _billKey: 'b1', tableId: 't-ac1', sessionId: 's1', total: 300 },
+      { _id: 2, _billKey: 'b1', tableId: 't-ac1', sessionId: 's1', total: 200 },
+      { _id: 3, _billKey: 'b2', tableId: 't-open1', sessionId: 's2', total: 150 },
     ];
     const out = splitByZone(orders, AC, ALL, covers);
     assert.equal(out[ZONE_AC].covers, 4, 'a 4-top ordering twice is still 4 covers');
@@ -75,7 +75,7 @@ describe('splitByZone', () => {
   });
 
   test('a session with no recorded party size contributes 0 covers, not NaN', () => {
-    const orders = [{ _id: 1, tableId: 't-ac1', tableSessionId: 's9', total: 100 }];
+    const orders = [{ _id: 1, tableId: 't-ac1', sessionId: 's9', total: 100 }];
     const out = splitByZone(orders, AC, ALL, new Map());
     assert.equal(out[ZONE_AC].covers, 0);
   });
@@ -93,5 +93,23 @@ describe('splitByZone', () => {
     const out = splitByZone([{ _id: 1, tableId: 't-ac1' }], AC, ALL);
     assert.equal(out[ZONE_AC].revenue, 0);
     assert.equal(out[ZONE_AC].orders, 1);
+  });
+});
+
+describe('field-name guard', () => {
+  test('reads sessionId — the field Order actually has', () => {
+    // Order has `sessionId`, NOT `tableSessionId`. The first implementation read
+    // the latter, so covers could never be counted no matter what was stored and
+    // dine-in rounds fell back to counting per order.
+    const covers = new Map([['s1', 4]]);
+    const withRealField = splitByZone(
+      [{ _id: 1, tableId: 't-ac1', sessionId: 's1', total: 100 }], AC, ALL, covers
+    );
+    assert.equal(withRealField[ZONE_AC].covers, 4);
+
+    const withWrongField = splitByZone(
+      [{ _id: 1, tableId: 't-ac1', tableSessionId: 's1', total: 100 }], AC, ALL, covers
+    );
+    assert.equal(withWrongField[ZONE_AC].covers, 0, 'a stray tableSessionId must NOT be honoured');
   });
 });

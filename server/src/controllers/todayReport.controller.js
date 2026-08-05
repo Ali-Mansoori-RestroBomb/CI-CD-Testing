@@ -373,14 +373,14 @@ export async function getTodaySummary(req, res, next) {
         const acIds = new Set(tables.filter((t) => t.isAc).map((t) => String(t._id)));
         const allIds = new Set(tables.map((t) => String(t._id)));
         const zoneOrders = await Order.find({ ...baseMatch, status: { $in: LIVE_STATUSES } })
-          .select('tableId total tableSessionId checkNumber').lean();
-        const sessionIds = [...new Set(zoneOrders.map((o) => o.tableSessionId).filter(Boolean).map(String))];
+          .select('tableId total sessionId checkNumber').lean();
+        const sessionIds = [...new Set(zoneOrders.map((o) => o.sessionId).filter(Boolean).map(String))];
         const sessions = sessionIds.length
           ? await TableSession.find({ _id: { $in: sessionIds } }).select('_id partySize').lean()
           : [];
         const covers = new Map(sessions.map((x) => [String(x._id), x.partySize]));
         byZone = splitByZone(
-          zoneOrders.map((o) => ({ ...o, _billKey: o.checkNumber || o.tableSessionId || o._id })),
+          zoneOrders.map((o) => ({ ...o, _billKey: o.checkNumber || o.sessionId || o._id })),
           acIds, allIds, covers
         );
       }

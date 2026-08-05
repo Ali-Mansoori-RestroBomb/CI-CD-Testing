@@ -50,10 +50,10 @@ export function zoneOf(order, acTableIds, allTableIds) {
 /**
  * Aggregate orders into zone buckets.
  *
- * @param {object[]} orders        { tableId, total, _billKey?, tableSessionId? }
+ * @param {object[]} orders        { tableId, total, _billKey?, sessionId? }
  * @param {Set<string>} acTableIds
  * @param {Set<string>} allTableIds
- * @param {Map<string, number>} [coversBySession] tableSessionId -> partySize
+ * @param {Map<string, number>} [coversBySession] sessionId -> partySize
  */
 export function splitByZone(orders, acTableIds, allTableIds, coversBySession) {
   const out = emptyZoneSplit();
@@ -73,7 +73,7 @@ export function splitByZone(orders, acTableIds, allTableIds, coversBySession) {
     }
     bucket.revenue += Number(o.total) || 0;
 
-    const sess = o.tableSessionId ? String(o.tableSessionId) : null;
+    const sess = o.sessionId ? String(o.sessionId) : null;
     if (sess && !seenSessions.has(sess)) {
       seenSessions.add(sess);
       bucket.covers += Number(coversBySession?.get(sess)) || 0;
