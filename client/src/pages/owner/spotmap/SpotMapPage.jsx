@@ -31,6 +31,7 @@ import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import AddSpotModal from './AddSpotModal.jsx';
 import ParkedTray from './ParkedTray.jsx';
+import MoveToTableModal from '../../../components/owner/MoveToTableModal.jsx';
 import PendingApprovalBar from './PendingApprovalBar.jsx';
 
 // Fill the viewport from the wrapper's own top down to the bottom edge.
@@ -108,6 +109,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const [riders, setRiders] = useState([]); // active riders (for spot-map assignment)
   const [assigningOrder, setAssigningOrder] = useState(null); // delivery order — rider-picker sheet
   const [settlingOrder, setSettlingOrder] = useState(null); // counter/delivery order — order-mode SettleSheet
+  const [movingOrder, setMovingOrder] = useState(null); // #9 takeaway -> free table, straight from the grid
   const [tokenTab, setTokenTab] = useState(null); // Flash POS: open token — TokenTabSheet
   const [paidToken, setPaidToken] = useState(null); // Flash POS: paid, uncollected — PaidTokenSheet
   const [now, setNow] = useState(Date.now()); // ticks so the elapsed timers climb live
@@ -380,6 +382,22 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
               overdue ? 'snake-border border-red-400' : 'border-amber-300'
             }`}
           >
+            {/* Seat this takeaway order at a free table (#9). On the tile itself so
+                staff act where the token already is. stopPropagation — the tile
+                opens Settle. */}
+            <span
+              role="button"
+              tabIndex={0}
+              aria-label={`Move ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber} to a table`}
+              title="Move to a table"
+              onClick={(e) => { e.stopPropagation(); setMovingOrder(o); }}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); setMovingOrder(o); } }}
+              className="absolute top-1 right-1 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-amber-300 bg-white/90 text-amber-700 hover:bg-white hover:text-amber-900"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
+                <path d="M3 8h14" /><path d="M6 8v8" /><path d="M14 8v8" /><path d="M10 3v5" />
+              </svg>
+            </span>
             {startedAt && (
               <span
                 className={`pointer-events-none absolute bottom-1 right-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none shadow-sm ${
@@ -621,6 +639,19 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
         />
         {tokenTabSheet}
         {paidTokenSheet}
+        {movingOrder && (
+          <MoveToTableModal
+            restaurantId={restaurantId}
+            order={movingOrder}
+            onClose={() => setMovingOrder(null)}
+            onMoved={() => {
+              // The token leaves the takeaway lane and the table flips to occupied.
+              setMovingOrder(null);
+              fetchTakeaway();
+              refresh();
+            }}
+          />
+        )}
         {takeawaySettleSheet}
         {riderPickerModal}
       </div>
@@ -794,7 +825,20 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
       )}
 
       {/* SettleSheet — takeaway/counter order (order mode) */}
-      {takeawaySettleSheet}
+      {movingOrder && (
+          <MoveToTableModal
+            restaurantId={restaurantId}
+            order={movingOrder}
+            onClose={() => setMovingOrder(null)}
+            onMoved={() => {
+              // The token leaves the takeaway lane and the table flips to occupied.
+              setMovingOrder(null);
+              fetchTakeaway();
+              refresh();
+            }}
+          />
+        )}
+        {takeawaySettleSheet}
 
       {/* Rider picker — assign a delivery from the spot map */}
       {riderPickerModal}
