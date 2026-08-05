@@ -23,6 +23,8 @@
  */
 
 import mongoose from 'mongoose';
+import Table from '../models/Table.js';
+import { splitByZone, emptyZoneSplit } from '../utils/zoneSplit.js';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import Restaurant from '../models/Restaurant.js';
@@ -358,6 +360,35 @@ export async function getTodaySummary(req, res, next) {
       tableTimeLimitMinutes: tableLimitMin,
     };
 
+    // ── AC / Non-AC split (#1) ──────────────────────────────────────────────
+    // Tables are few, so classify against a pre-fetched id set rather than a
+    // $lookup per order. Only computed when the outlet actually has an AC zone —
+    // a store with no AC tables gets empty buckets and pays nothing for it.
+    let byZone = emptyZoneSplit();
+    try {
+      const tables = await Table.find({ restaurantId: restaurantObjectId })
+        .select('_id isAc').lean();
+      const hasAcZone = tables.some((t) => t.isAc);
+      if (hasAcZone) {
+        const acIds = new Set(tables.filter((t) => t.isAc).map((t) => String(t._id)));
+        const allIds = new Set(tables.map((t) => String(t._id)));
+        const zoneOrders = await Order.find({ ...baseMatch, status: { $in: LIVE_STATUSES } })
+          .select('tableId total tableSessionId checkNumber').lean();
+        const sessionIds = [...new Set(zoneOrders.map((o) => o.tableSessionId).filter(Boolean).map(String))];
+        const sessions = sessionIds.length
+          ? await TableSession.find({ _id: { $in: sessionIds } }).select('_id partySize').lean()
+          : [];
+        const covers = new Map(sessions.map((x) => [String(x._id), x.partySize]));
+        byZone = splitByZone(
+          zoneOrders.map((o) => ({ ...o, _billKey: o.checkNumber || o.tableSessionId || o._id })),
+          acIds, allIds, covers
+        );
+      }
+    } catch (e) {
+      // A reporting extra must never take down the whole daily report.
+      console.error('[today-summary] zone split failed', e.message);
+    }
+
     res.json({
       date: fromYmd,
       timezone,
@@ -367,6 +398,7 @@ export async function getTodaySummary(req, res, next) {
       pipeline: pipelineCounts,
       byChannel: channelTemplate,
       byPayment: paymentTemplate,
+      byZone,
       byTimeSlot,
       hourly,
       topItems,
