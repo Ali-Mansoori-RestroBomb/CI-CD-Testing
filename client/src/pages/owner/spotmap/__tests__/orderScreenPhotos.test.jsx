@@ -98,4 +98,20 @@ describe('OrderScreen photo toggle', () => {
     expect(name).toBeTruthy();
     expect(name.className).not.toMatch(/pl-/);
   });
+
+  it('gives text-only tiles a floor height so they are not cramped tap targets', () => {
+    const { container } = renderOS(false);
+    const tile = [...container.querySelectorAll('button')].find((b) => b.textContent.includes('Cappuccino'));
+    expect(tile).toBeTruthy();
+    expect(tile.className).toMatch(/min-h-/);
+  });
+
+  it('does not force a floor height when photos are on', () => {
+    // With a 4:3 photo the tile already has plenty of height; a min-height here
+    // would fight the aspect ratio.
+    const { container } = renderOS(true);
+    const tile = [...container.querySelectorAll('button')].find((b) => b.textContent.includes('Cappuccino'));
+    expect(tile).toBeTruthy();
+    expect(tile.className).not.toMatch(/min-h-/);
+  });
 });

@@ -1473,6 +1473,11 @@ export default function OrderScreen({
                     disabled={soldOut}
                     aria-disabled={soldOut}
                     className={`relative text-left bg-white rounded-xl max-md:rounded-2xl overflow-hidden transition-all motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                      // Photos off: the tile would otherwise collapse to two lines of text,
+                      // which is both cramped to look at and a small tap target on a POS.
+                      // A floor height keeps the grid even when names wrap to one vs two lines.
+                      showImages ? '' : 'min-h-[92px] flex flex-col justify-center '
+                    }${
                       soldOut
                         ? 'cursor-not-allowed opacity-60 border border-slate-200'
                         : `cursor-pointer active:scale-[0.98] ${qty
@@ -1551,7 +1556,7 @@ export default function OrderScreen({
                     )}
 
                     {/* Info */}
-                    <div className="p-2">
+                    <div className={showImages ? 'p-2' : 'px-2.5 py-3'}>
                       {/* With photos hidden the name becomes the topmost content, so it has to
                           reserve room for the badges that are absolutely positioned over what
                           WAS the photo: the fast-key keycap (top-left, keyboard-only so md+
