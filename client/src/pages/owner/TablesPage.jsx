@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import AddSpotModal from './spotmap/AddSpotModal.jsx';
 import { Link, useNavigate } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
@@ -35,6 +36,7 @@ export default function TablesPage() {
   const [tables, setTables] = useState([]);
   const [mergedTables, setMergedTables] = useState([]);
   const [mergedTablesLoading, setMergedTablesLoading] = useState(false);
+  const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [createMergedOpen, setCreateMergedOpen] = useState(false);
   const [createMergedTableIds, setCreateMergedTableIds] = useState([]);
   const [createMergedLabel, setCreateMergedLabel] = useState('');
@@ -629,7 +631,11 @@ export default function TablesPage() {
             </Button>
             {!isCashier && (
               <>
-                <Button variant="secondary" as={Link} to="/onboarding">
+                {/* Adds ONE spot here. This used to link to /onboarding, which
+                    dropped a live store into "Set up your cafe — Step 1 of 5".
+                    The empty-state buttons still go there and say "Go to Setup",
+                    which is right when there is nothing set up yet. */}
+                <Button variant="secondary" onClick={() => setAddSpotOpen(true)}>
                   Add {labels.tables?.toLowerCase() || 'tables'}
                 </Button>
                 <Button
@@ -937,6 +943,14 @@ export default function TablesPage() {
             </div>
           )}
         </div>
+      )}
+
+      {addSpotOpen && (
+        <AddSpotModal
+          restaurantId={restaurantId}
+          onClose={() => setAddSpotOpen(false)}
+          onCreated={() => { setAddSpotOpen(false); fetchTables(); }}
+        />
       )}
 
       {createMergedOpen && (
