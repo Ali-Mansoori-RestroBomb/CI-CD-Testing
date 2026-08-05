@@ -1,0 +1,109 @@
+// Category-wise KOT routing end to end (#30).
+//
+// The splitter is unit-tested in utils/kotRouting.test.js. What matters here is
+// that printOrderKOT actually queues ONE JOB PER PRINTER with the right lines —
+// a correct splitter wired to the wrong printerKey would still send every ticket
+// to the same machine, which is the bug this feature exists to remove.
+
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongoServer, Restaurant, Order, MenuItem, PrintJob, printOrderKOT, rid, restaurant;
+
+before(async () => {
+  mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+  await mongoose.connect(mongoServer.getUri());
+  Restaurant = (await import('../models/Restaurant.js')).default;
+  Order = (await import('../models/Order.js')).default;
+  MenuItem = (await import('../models/MenuItem.js')).default;
+  PrintJob = (await import('../models/PrintJob.js')).default;
+  ({ printOrderKOT } = await import('./kot.service.js'));
+});
+after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+
+/** Build a restaurant, two menu items in different categories, and an order of both. */
+async function seed(categoryPrinters) {
+  await Promise.all([Restaurant.deleteMany({}), Order.deleteMany({}), MenuItem.deleteMany({}), PrintJob.deleteMany({})]);
+  const r = await Restaurant.create({
+    name: 'KYC',
+    owner: { name: 'O', email: `o${Date.now()}@x.com`, phone: '9', passwordHash: 'x' },
+    settings: { printerType: 'agent', kot: { enabled: true, ...(categoryPrinters ? { categoryPrinters } : {}) } },
+  });
+  rid = r._id.toString();
+  restaurant = await Restaurant.findById(rid).lean();
+
+  const starter = await MenuItem.create({ restaurantId: rid, name: 'Paneer Tikka', price: 200, category: 'Starters' });
+  const dessert = await MenuItem.create({ restaurantId: rid, name: 'Gulab Jamun', price: 90, category: 'Desserts' });
+
+  const order = await Order.create({
+    restaurantId: rid, orderNumber: 'ORD-1', orderType: 'counter', status: 'received', total: 290,
+    items: [
+      { menuItemId: starter._id, name: 'Paneer Tikka', quantity: 1, price: 200 },
+      { menuItemId: dessert._id, name: 'Gulab Jamun', quantity: 2, price: 45 },
+    ],
+  });
+  return order;
+}
+
+const jobs = () => PrintJob.find({ type: 'kot' }).lean();
+/** Printable text of a queued job. PrintJob stores the ESC/POS bytes base64-encoded. */
+const textOf = (j) => Buffer.from(j.payloadBase64 ?? j.payload ?? '', 'base64')
+  .toString('binary').replace(/\x1b[!aE][\s\S]/g, '').replace(/\x1d[BvV][\s\S]/g, '');
+
+describe('with no routing configured', () => {
+  test('queues exactly ONE job on the default printer', async () => {
+    const order = await seed(null);
+    const res = await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    assert.equal(res.printed, true);
+
+    const all = await jobs();
+    assert.equal(all.length, 1, 'unrouted stores must be completely unaffected');
+    assert.equal(all[0].printerKey, 'kot');
+  });
+});
+
+describe('with categories mapped to printers', () => {
+  test('queues one job PER printer', async () => {
+    const order = await seed({ Starters: 'kot-starters', Desserts: 'kot-dessert' });
+    const res = await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    assert.equal(res.printed, true);
+
+    const all = await jobs();
+    assert.deepEqual(all.map((j) => j.printerKey).sort(), ['kot-dessert', 'kot-starters']);
+  });
+
+  test('each ticket carries only its own lines', async () => {
+    const order = await seed({ Starters: 'kot-starters', Desserts: 'kot-dessert' });
+    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    const all = await jobs();
+
+    const starters = all.find((j) => j.printerKey === 'kot-starters');
+    const dessert = all.find((j) => j.printerKey === 'kot-dessert');
+    assert.match(textOf(starters), /Paneer Tikka/);
+    assert.doesNotMatch(textOf(starters), /Gulab Jamun/, 'starters ticket must not carry the dessert');
+    assert.match(textOf(dessert), /Gulab Jamun/);
+    assert.doesNotMatch(textOf(dessert), /Paneer Tikka/);
+  });
+
+  test('an unmapped category still reaches the default printer', async () => {
+    const order = await seed({ Starters: 'kot-starters' });
+    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    const all = await jobs();
+
+    const keys = all.map((j) => j.printerKey).sort();
+    assert.deepEqual(keys, ['kot', 'kot-starters']);
+    assert.match(textOf(all.find((j) => j.printerKey === 'kot')), /Gulab Jamun/);
+  });
+
+  test('still records ONE audit entry, not one per printer', async () => {
+    // kotPrints is the reprint trail for the ORDER; three physical slips are still
+    // one logical KOT, and counting them separately would break sequence numbers.
+    const order = await seed({ Starters: 'kot-starters', Desserts: 'kot-dessert' });
+    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    const fresh = await Order.findById(order._id).lean();
+    assert.equal(fresh.kotPrints.length, 1);
+    assert.equal(fresh.kotPrints[0].sequence, 1);
+  });
+});

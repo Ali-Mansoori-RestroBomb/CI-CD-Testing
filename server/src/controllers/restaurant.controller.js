@@ -166,6 +166,14 @@ export async function patchMe(req, res, next) {
             enabled: d.enabled !== false,
           }));
       }
+      if (incoming.kot && typeof incoming.kot === 'object' && incoming.kot.categoryPrinters !== undefined) {
+        const { normaliseKotRouting } = await import('../utils/kotRouting.js');
+        incoming.kot = {
+          ...(current?.settings?.kot || {}),
+          ...incoming.kot,
+          categoryPrinters: normaliseKotRouting(incoming.kot.categoryPrinters),
+        };
+      }
       if (incoming.inventoryLock !== undefined) {
         const il = incoming.inventoryLock || {};
         const out = {};

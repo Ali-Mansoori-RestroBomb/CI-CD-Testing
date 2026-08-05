@@ -1,4 +1,6 @@
 import { bufDoubleHeight, bufInverse, queuePrintJob, receiptCols } from './printer.service.js';
+import MenuItem from '../models/MenuItem.js';
+import { splitKotByPrinter, DEFAULT_KOT_PRINTER } from '../utils/kotRouting.js';
 import Order from '../models/Order.js';
 
 const ESC = '\x1B';
@@ -186,24 +188,62 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   // $push with { $add: [{ $size: '$kotPrints' }, 1] }.
   const sequence = opts.sequence ?? (existing.length + 1);
 
-  const buildOpts = { sequence, isReprint, items: opts.items };
-  let buffer;
-  try {
-    buffer = buildEscPosKOT(order, restaurant, buildOpts);
-  } catch (err) {
-    console.error('[kot] build failed:', err.message);
-    return { printed: false, reason: 'build_failed' };
-  }
-
   const restaurantId = restaurant._id || restaurant.id;
   const label = `KOT for ${order.orderNumber || order._id}${isReprint ? ' (reprint)' : ''}`;
 
-  try {
-    await queuePrintJob(restaurantId, buffer, { type: 'kot', printerKey: 'kot', label });
-  } catch (err) {
-    console.error('[kot] print failed:', err.message);
-    return { printed: false, reason: 'print_failed' };
+  // ── Category-wise routing (#30) ───────────────────────────────────────────
+  // Order items do not store their category, so resolve it from the menu in ONE
+  // query. Done at print time rather than denormalised onto the order so this
+  // works on every existing order with no migration.
+  const routing = settings.kot?.categoryPrinters || null;
+  let routedItems = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
+  const hasRouting = routing && Object.values(routing).some(Boolean);
+
+  if (hasRouting) {
+    try {
+      const ids = (order.items || []).map((it) => it.menuItemId).filter(Boolean);
+      if (ids.length) {
+        const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id category').lean();
+        const catById = new Map(menuItems.map((m) => [String(m._id), m.category]));
+        // Snapshots line up with order.items by index (both derive from it).
+        routedItems = routedItems.map((snap, i) => ({
+          ...snap,
+          category: snap.category ?? catById.get(String(order.items?.[i]?.menuItemId)),
+        }));
+      }
+    } catch (err) {
+      // A lookup failure must not stop the kitchen getting its ticket — fall
+      // through with no categories, which routes everything to the default.
+      console.error('[kot] category lookup failed, routing to default:', err.message);
+    }
   }
+
+  const groups = splitKotByPrinter(routedItems, routing);
+  if (!groups.length) return { printed: false, reason: 'no_items' };
+
+  let printedAny = false;
+  for (const group of groups) {
+    let buffer;
+    try {
+      buffer = buildEscPosKOT(order, restaurant, { sequence, isReprint, items: group.items });
+    } catch (err) {
+      console.error('[kot] build failed:', err.message);
+      continue;
+    }
+    try {
+      // One ticket per printer. A failure on the dessert printer must not stop
+      // the main kitchen slip, so each is queued independently.
+      await queuePrintJob(restaurantId, buffer, {
+        type: 'kot',
+        printerKey: group.printerKey,
+        label: groups.length > 1 ? `${label} [${group.printerKey}]` : label,
+      });
+      printedAny = true;
+    } catch (err) {
+      console.error(`[kot] print failed for ${group.printerKey}:`, err.message);
+    }
+  }
+  if (!printedAny) return { printed: false, reason: 'print_failed' };
 
   // Stamp audit. For reprints we still append (audit trail), but the snapshot
   // is whatever was sent — either the explicit replay or a fresh items dump.

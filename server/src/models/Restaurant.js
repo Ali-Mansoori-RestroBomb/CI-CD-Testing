@@ -192,6 +192,18 @@ const RestaurantSchema = new Schema(
       kot: {
         enabled: { type: Boolean, default: true },
         printForTakeaway: { type: Boolean, default: true },
+        /**
+         * Category-wise printer routing (#30): { [category]: printerKey }.
+         *
+         * `printerKey` matches the keys an agent registers in
+         * printAgents[].printerKeys, so this reuses the existing multi-device
+         * plumbing rather than a parallel one.
+         *
+         * Unset or empty = one ticket to the default 'kot' printer, exactly as
+         * before. Categories absent from the map also fall back to it, so a newly
+         * added category can never silently fail to reach the kitchen.
+         */
+        categoryPrinters: { type: Schema.Types.Mixed, default: undefined },
       },
       inventory: {
         // When true, a dish auto-flips to "unavailable" the moment any ingredient in its
