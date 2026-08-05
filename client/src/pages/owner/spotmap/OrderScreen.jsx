@@ -36,6 +36,9 @@ import { isValidPhone, isValidCustomerName } from '../../../utils/phone.js';
 import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { isChannelItem, channelVariant, channelPrice } from '../../../utils/channelPrice.js';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
+import { orderCategories } from '../../../utils/categoryOrder.js';
+import CategoryArranger from './CategoryArranger.jsx';
+import { useRefetchRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
 
@@ -357,20 +360,35 @@ export default function OrderScreen({
     : priceZone === 'non_ac' ? { key: 'non_ac', label: 'Non-AC' }
     : null;
 
-  const categories = useMemo(
-    () => [
-      'favorites',
-      'all',
-      ...Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean))),
-    ],
-    [menu]
+  /** Menu categories only (no 'favorites'/'all') — used by the left rail.
+   *  Alphabetical unless the owner has arranged them (settings.categoryOrder). */
+  const savedOrder = restaurant?.settings?.categoryOrder;
+  const menuCategories = useMemo(
+    () => orderCategories((menu || []).map((m) => m.category), savedOrder),
+    [menu, savedOrder]
   );
 
-  /** Menu categories only (no 'favorites'/'all') — used by the left rail. */
-  const menuCategories = useMemo(
-    () => Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean))),
-    [menu]
+  const categories = useMemo(
+    () => ['favorites', 'all', ...menuCategories],
+    [menuCategories]
   );
+
+  // Category arrange mode (#12). Behind an explicit toggle: the rail scrolls
+  // vertically and a drag is vertical too, so always-on dragging would reorder
+  // the menu whenever a cashier scrolled it mid-service.
+  const [arranging, setArranging] = useState(false);
+  const refetchRestaurant = useRefetchRestaurant();
+  const saveCategoryOrder = async (next) => {
+    try {
+      await axios.patch('/restaurants/me', { settings: { categoryOrder: next } });
+      // The rail reads settings.categoryOrder off the shared restaurant, so it
+      // must be refetched or the new arrangement snaps back until a reload.
+      await refetchRestaurant();
+      setArranging(false);
+    } catch (_) {
+      // Leave arrange mode open so the arrangement is not silently lost.
+    }
+  };
 
   const shown = useMemo(() => {
     // Out-of-stock items stay visible (rendered disabled), not hidden.
@@ -1218,13 +1236,31 @@ export default function OrderScreen({
             </button>
           </div>
 
-          {/* "Categories" divider label */}
-          <div className="px-3 pt-0.5 pb-1.5 text-[10px] font-black text-slate-400 uppercase tracking-wider">
-            Categories
+          {/* "Categories" divider label + arrange toggle */}
+          <div className="flex items-center justify-between px-3 pt-0.5 pb-1.5">
+            <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Categories</span>
+            {menuCategories.length > 1 && !arranging && (
+              <button
+                type="button"
+                onClick={() => setArranging(true)}
+                className="text-[10px] font-black uppercase tracking-wider text-blue-600 hover:text-blue-700 cursor-pointer"
+              >
+                Arrange
+              </button>
+            )}
           </div>
 
+          {arranging && (
+            <CategoryArranger
+              categories={menuCategories}
+              colourFor={(c) => catColour(c, categoryColors)}
+              onCancel={() => setArranging(false)}
+              onSave={saveCategoryOrder}
+            />
+          )}
+
           {/* One row per menu category */}
-          {menuCategories.map((c) => {
+          {!arranging && menuCategories.map((c) => {
             const isActive = cat === c && !q.trim() && view !== 'offers';
             const colour = catColour(c, categoryColors);
             const count = (menu || []).filter((m) => m.category === c).length;

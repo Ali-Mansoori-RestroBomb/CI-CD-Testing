@@ -166,6 +166,18 @@ export async function patchMe(req, res, next) {
             enabled: d.enabled !== false,
           }));
       }
+      if (incoming.categoryOrder !== undefined) {
+        if (!Array.isArray(incoming.categoryOrder)) {
+          return res.status(400).json({ error: 'categoryOrder must be an array of category names' });
+        }
+        // Names only, de-duped, trimmed. Capped so a malformed client cannot
+        // write an unbounded array onto the restaurant document.
+        incoming.categoryOrder = [...new Set(
+          incoming.categoryOrder
+            .filter((c) => typeof c === 'string' && c.trim())
+            .map((c) => c.trim().slice(0, 80))
+        )].slice(0, 200);
+      }
       if (incoming.paperWidth !== undefined) {
         // Only two thermal sizes exist; anything else would produce a broken layout.
         const w = Number(incoming.paperWidth);

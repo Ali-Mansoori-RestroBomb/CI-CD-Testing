@@ -417,6 +417,18 @@ const RestaurantSchema = new Schema(
         addressLine: { type: String, default: '' },
         showUpiQr: { type: Boolean, default: true },
       },
+      /**
+       * Owner's menu-category display order (#12). A list of category NAMES, not
+       * numbers: categories are plain strings on MenuItem with no collection of
+       * their own, so there is nothing to hang a sortOrder off. A name list also
+       * degrades gracefully — rename or delete a category and it drops out of the
+       * ordering instead of leaving a dangling index.
+       *
+       * Unset = alphabetical. Categories missing from the list sort alphabetically
+       * after the arranged ones, so a newly added category appears predictably at
+       * the bottom rather than in an arbitrary slot.
+       */
+      categoryOrder: { type: [String], default: undefined },
       categoryColors: { type: Map, of: String, default: undefined },
       fastKeys: { type: Map, of: String, default: undefined },
       discounts: {
