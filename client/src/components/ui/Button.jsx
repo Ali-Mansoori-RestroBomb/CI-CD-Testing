@@ -7,7 +7,18 @@ function Spinner() {
   );
 }
 
+/**
+ * `as` lets a Button render as something else — in practice react-router's Link,
+ * so a navigation action can look like a button.
+ *
+ * This used to be ignored: Button always rendered a native <button>, so
+ * `<Button as={Link} to="/x">` produced `<button as="[object Object]" to="/x">`
+ * with no click handler at all. It looked right and did nothing. Four buttons on
+ * the Spots page were dead this way, which is what "the Add spot button is not
+ * working" turned out to be.
+ */
 export default function Button({
+  as: Component = 'button',
   type = 'button',
   variant = 'primary',
   size = 'default',
@@ -29,15 +40,20 @@ export default function Button({
     default: 'px-4 py-2 text-sm',
     lg: 'px-5 py-2.5 text-base',
   };
+  const isNativeButton = Component === 'button';
   return (
-    <button
-      type={type}
-      disabled={disabled || loading}
+    <Component
+      // `type` and `disabled` are button-only attributes; on an anchor they are
+      // meaningless and React would warn. A disabled link is styled and made
+      // inert instead, since anchors have no disabled state.
+      {...(isNativeButton
+        ? { type, disabled: disabled || loading }
+        : { 'aria-disabled': disabled || loading || undefined })}
       className={`${base} ${variants[variant]} ${sizes[size]} ${className}`}
       {...props}
     >
       {loading ? <Spinner /> : null}
       {loading ? <span className="sr-only">Loading</span> : children}
-    </button>
+    </Component>
   );
 }
