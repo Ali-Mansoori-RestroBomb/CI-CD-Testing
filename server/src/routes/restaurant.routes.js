@@ -22,6 +22,8 @@ router.post('/me/settings/test-print', requireOwner, requireActivePlan, restaura
 // the image before sending, so the payload is a ~few-KB monochrome PNG plus its
 // packed raster — comfortably inside the 1MB global JSON limit.
 router.put('/me/logo', requireOwner, restaurantController.uploadLogo);
+// Direct QR upload — the field used to demand a hosted URL (#23).
+router.put('/me/upi-qr', requireOwner, restaurantController.uploadUpiQr);
 // Exchange a password for a short-lived inventory unlock grant (#5).
 // Owner OR manager — whoever is allowed to edit stock must be able to unlock it.
 router.post('/me/inventory/unlock', requireOwnerOrManager, restaurantController.unlockInventory);

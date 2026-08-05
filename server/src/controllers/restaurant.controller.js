@@ -1094,3 +1094,53 @@ export async function unlockInventory(req, res, next) {
     next(err);
   }
 }
+
+/**
+ * PUT /restaurants/me/upi-qr — upload the store's own UPI QR image (#23).
+ *
+ * The field used to accept only a URL, which meant an owner had to host the image
+ * somewhere public first. That was reported as a real blocker during Sip & Kush
+ * and Bennepodi setup — nobody running a cafe has a CDN.
+ *
+ * Note this image is for ON-SCREEN display at settle (SettleSheet). The printed
+ * bill generates its own scannable QR from paymentConfig.upiId, so a store that
+ * only wants a QR on the bill does not need to upload anything at all.
+ *
+ * Send { dataUrl: null } to remove.
+ */
+export async function uploadUpiQr(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { dataUrl } = req.body || {};
+
+    if (!dataUrl) {
+      await Restaurant.updateOne({ _id: restaurantId }, { $set: { 'paymentConfig.upiQrImageUrl': '' } });
+      return res.json({ upiQrImageUrl: '' });
+    }
+
+    const m = String(dataUrl).match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/);
+    if (!m) return res.status(400).json({ error: 'QR must be a PNG, JPEG or WebP image' });
+
+    const body = Buffer.from(m[2], 'base64');
+    // A QR is a small graphic; anything larger is a photo pasted by mistake and
+    // would bloat the settle sheet for every cashier on every bill.
+    if (body.length > 2 * 1024 * 1024) {
+      return res.status(400).json({ error: 'QR image must be under 2MB' });
+    }
+
+    const { putPublicObject, getObjectStorage } = await import('../services/storage.service.js');
+    if (getObjectStorage().mode === 'none') {
+      return res.status(503).json({ error: 'Image storage is not configured' });
+    }
+
+    const url = await putPublicObject({
+      key: `upi-qr/${restaurantId}-${Date.now()}.${m[1].split('/')[1]}`,
+      body,
+      contentType: m[1],
+    });
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: { 'paymentConfig.upiQrImageUrl': url } });
+    res.json({ upiQrImageUrl: url });
+  } catch (err) {
+    next(err);
+  }
+}
