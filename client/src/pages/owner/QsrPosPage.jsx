@@ -4,6 +4,7 @@ import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Card from '../../components/ui/Card.jsx';
+import { orderCategories } from '../../utils/categoryOrder.js';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
@@ -124,13 +125,17 @@ export default function QsrPosPage() {
       .finally(() => setSettlingId(null));
   }, [restaurantId, settlingId, fetchIncoming]);
 
+  const categoryOrder = restaurant?.settings?.categoryOrder;
   const categories = useMemo(() => {
     // Include categories that hold only out-of-stock items — those items stay visible
     // (shown as disabled "Out of stock"), so their category must remain navigable.
-    const cats = [...new Set(menuItems.map((i) => i.category))];
+    //
+    // Only the REAL categories are ordered: 'All' is pinned first and 'Combos' is a
+    // synthetic tab pinned last, so neither belongs in the owner's arrangement.
+    const cats = orderCategories(menuItems.map((i) => i.category), categoryOrder);
     const hasCombos = menuItems.some((i) => i.isCombo);
     return ['All', ...cats, ...(hasCombos ? ['Combos'] : [])];
-  }, [menuItems]);
+  }, [menuItems, categoryOrder]);
 
   const filteredItems = useMemo(() => {
     // Keep out-of-stock items in the grid (rendered disabled) instead of hiding them.
