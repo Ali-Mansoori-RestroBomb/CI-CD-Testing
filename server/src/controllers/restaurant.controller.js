@@ -166,6 +166,40 @@ export async function patchMe(req, res, next) {
             enabled: d.enabled !== false,
           }));
       }
+      if (incoming.inventoryLock !== undefined) {
+        const il = incoming.inventoryLock || {};
+        const out = {};
+        if (typeof il.enabled === 'boolean') out.enabled = il.enabled;
+        if (il.mode === 'account' || il.mode === 'pin') out.mode = il.mode;
+        if (il.ttlMinutes !== undefined) {
+          const t = Number(il.ttlMinutes);
+          if (!Number.isFinite(t) || t < 1 || t > 240) {
+            return res.status(400).json({ error: 'ttlMinutes must be between 1 and 240' });
+          }
+          out.ttlMinutes = Math.round(t);
+        }
+        // A PIN arrives in plaintext once and is stored only as a bcrypt hash.
+        // `pin: ''` clears it; the raw value is never persisted or echoed back.
+        if (il.pin !== undefined) {
+          const pin = String(il.pin);
+          if (pin === '') {
+            out.pinHash = null;
+          } else if (!/^\d{4,8}$/.test(pin)) {
+            return res.status(400).json({ error: 'PIN must be 4-8 digits' });
+          } else {
+            const { hashPassword } = await import('../services/auth.service.js');
+            out.pinHash = await hashPassword(pin);
+          }
+        }
+        const currentLock = current?.settings?.inventoryLock || {};
+        const merged = { ...currentLock, ...out };
+        // Refuse to arm PIN mode with no PIN — that would lock inventory behind a
+        // secret nobody has, and only the API could recover it.
+        if (merged.enabled && merged.mode === 'pin' && !merged.pinHash) {
+          return res.status(400).json({ error: 'Set a PIN before enabling PIN mode' });
+        }
+        incoming.inventoryLock = merged;
+      }
       if (incoming.categoryOrder !== undefined) {
         if (!Array.isArray(incoming.categoryOrder)) {
           return res.status(400).json({ error: 'categoryOrder must be an array of category names' });
@@ -997,6 +1031,65 @@ export async function uploadLogo(req, res, next) {
     await Restaurant.updateOne({ _id: restaurantId }, { $set: update });
 
     res.json({ logo: logoUrl, logoPrint: update.logoPrint });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /restaurants/me/inventory/unlock — exchange a password for a short-lived
+ * grant so staff are not retyping it for every line of a stock-take (#5).
+ *
+ * `mode` decides what is checked, answering the open question in the request:
+ *   account — the caller's OWN login password. No new secret to distribute, and
+ *             the audit trail already names them.
+ *   pin     — a shared inventory PIN, for outlets where whoever counts stock has
+ *             no login of their own.
+ *
+ * Failures are deliberately vague ('Incorrect password') and never reveal which
+ * mode is configured or whether a PIN has been set.
+ */
+export async function unlockInventory(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.inventoryLock owner.passwordHash').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    const lock = restaurant.settings?.inventoryLock || {};
+    if (lock.enabled !== true) {
+      // Nothing to unlock — say so rather than minting a pointless grant.
+      return res.json({ locked: false });
+    }
+
+    const supplied = String(req.body?.password ?? '');
+    if (!supplied) return res.status(400).json({ error: 'Password required' });
+
+    const { comparePassword } = await import('../services/auth.service.js');
+    let ok = false;
+
+    if (lock.mode === 'pin') {
+      ok = !!lock.pinHash && await comparePassword(supplied, lock.pinHash);
+    } else {
+      // Account mode — check against whoever is actually calling.
+      if (req.user.role === 'owner') {
+        ok = !!restaurant.owner?.passwordHash && await comparePassword(supplied, restaurant.owner.passwordHash);
+      } else {
+        const Staff = (await import('../models/Staff.js')).default;
+        const staff = await Staff.findById(req.user.id).select('passwordHash').lean();
+        ok = !!staff?.passwordHash && await comparePassword(supplied, staff.passwordHash);
+      }
+    }
+
+    if (!ok) return res.status(401).json({ error: 'Incorrect password' });
+
+    const { issueUnlockGrant } = await import('../services/inventoryLock.service.js');
+    const { token, expiresAt } = issueUnlockGrant({
+      restaurantId: String(restaurantId),
+      userId: String(req.user.id),
+      ttlMinutes: lock.ttlMinutes,
+    });
+    res.json({ locked: true, token, expiresAt });
   } catch (err) {
     next(err);
   }

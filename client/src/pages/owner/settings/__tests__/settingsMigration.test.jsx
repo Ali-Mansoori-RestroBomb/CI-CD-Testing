@@ -40,6 +40,7 @@ const CANONICAL_SECTION_IDS = [
   'keyboard-shortcuts',
   'kot',
   'paper-width',
+  'inventory-lock',
   'printer-mode',
   'kitchen-extras',
   'charges',

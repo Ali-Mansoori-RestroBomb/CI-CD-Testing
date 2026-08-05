@@ -1,4 +1,5 @@
 import express from 'express';
+import { requireInventoryUnlock } from '../middleware/inventoryLock.middleware.js';
 import { requireOwnerOrManager, requireOwner } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
@@ -15,13 +16,13 @@ const requireInventory = requirePlanFeature('inventory');
 // Stock dashboard
 router.get('/:restaurantId/inventory/dashboard', requireOwnerOrManager, requireActivePlan, requireInventory, inv.stockDashboard);
 router.get('/:restaurantId/inventory/stock-report', requireOwnerOrManager, requireActivePlan, requireInventory, inv.stockReport);
-router.post('/:restaurantId/inventory/stock-take', requireOwnerOrManager, requireActivePlan, requireInventory, inv.stockTake);
+router.post('/:restaurantId/inventory/stock-take', requireOwnerOrManager, requireActivePlan, requireInventory, requireInventoryUnlock, inv.stockTake);
 
 // Ingredients
 router.get('/:restaurantId/inventory/ingredients', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listIngredients);
-router.post('/:restaurantId/inventory/ingredients', requireOwnerOrManager, requireActivePlan, requireInventory, inv.createIngredient);
-router.patch('/:restaurantId/inventory/ingredients/:ingredientId', requireOwnerOrManager, requireActivePlan, requireInventory, inv.updateIngredient);
-router.delete('/:restaurantId/inventory/ingredients/:ingredientId', requireOwnerOrManager, requireActivePlan, requireInventory, inv.deleteIngredient);
+router.post('/:restaurantId/inventory/ingredients', requireOwnerOrManager, requireActivePlan, requireInventory, requireInventoryUnlock, inv.createIngredient);
+router.patch('/:restaurantId/inventory/ingredients/:ingredientId', requireOwnerOrManager, requireActivePlan, requireInventory, requireInventoryUnlock, inv.updateIngredient);
+router.delete('/:restaurantId/inventory/ingredients/:ingredientId', requireOwnerOrManager, requireActivePlan, requireInventory, requireInventoryUnlock, inv.deleteIngredient);
 
 // Suggested par (Phase C) — Growth+ gated via brainSuggestedPar.
 const requireSuggestedPar = requirePlanFeature('brainSuggestedPar');
@@ -77,19 +78,19 @@ router.delete(
 
 // Purchase Orders
 router.get('/:restaurantId/inventory/purchase-orders', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listPurchaseOrders);
-router.post('/:restaurantId/inventory/purchase-orders', requireOwnerOrManager, requireActivePlan, requireInventory, inv.createPurchaseOrder);
-router.post('/:restaurantId/inventory/purchase-orders/:poId/receive', requireOwnerOrManager, requireActivePlan, requireInventory, inv.receivePurchaseOrder);
-router.patch('/:restaurantId/inventory/purchase-orders/:poId/status', requireOwnerOrManager, requireActivePlan, requireInventory, inv.updatePOStatus);
+router.post('/:restaurantId/inventory/purchase-orders', requireOwnerOrManager, requireActivePlan, requireInventory, requireInventoryUnlock, inv.createPurchaseOrder);
+router.post('/:restaurantId/inventory/purchase-orders/:poId/receive', requireOwnerOrManager, requireActivePlan, requireInventory, requireInventoryUnlock, inv.receivePurchaseOrder);
+router.patch('/:restaurantId/inventory/purchase-orders/:poId/status', requireOwnerOrManager, requireActivePlan, requireInventory, requireInventoryUnlock, inv.updatePOStatus);
 
 // Quick Purchase (add stock directly as a purchase, no PO)
-router.post('/:restaurantId/inventory/quick-purchase', requireOwnerOrManager, requireActivePlan, requireInventory, inv.quickPurchase);
+router.post('/:restaurantId/inventory/quick-purchase', requireOwnerOrManager, requireActivePlan, requireInventory, requireInventoryUnlock, inv.quickPurchase);
 
 // Make-a-batch (production) — consume components, produce made ingredient
-router.post('/:restaurantId/inventory/items/:id/produce', requireOwnerOrManager, requireActivePlan, requireInventory, inv.produce);
+router.post('/:restaurantId/inventory/items/:id/produce', requireOwnerOrManager, requireActivePlan, requireInventory, requireInventoryUnlock, inv.produce);
 
 // Waste Logs
 router.get('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, inv.listWasteLogs);
-router.post('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, inv.createWasteLog);
+router.post('/:restaurantId/inventory/waste', requireOwnerOrManager, requireActivePlan, requireInventory, requireInventoryUnlock, inv.createWasteLog);
 
 // Packaging Rules
 router.get('/:restaurantId/inventory/packaging-rules', requireOwnerOrManager, requireActivePlan, requireInventory, packagingRule.listPackagingRules);

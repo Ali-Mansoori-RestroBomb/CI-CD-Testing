@@ -26,6 +26,7 @@ import UpiQrSettings from '../../../components/owner/UpiQrSettings.jsx';
 import ReceiptDesigner from '../../../components/owner/ReceiptDesigner.jsx';
 import PrinterModeSelector from '../../../components/owner/PrinterModeSelector.jsx';
 import PaperWidthSelector from '../../../components/owner/PaperWidthSelector.jsx';
+import InventoryLockSettings from '../../../components/owner/InventoryLockSettings.jsx';
 import FastKeysSection from './sections/FastKeysSection.jsx';
 
 import { hasPlanFeature } from '../../../config/plans.js';
@@ -621,7 +622,18 @@ export const SETTINGS_CATEGORIES = [
     label: 'Account & plan',
     icon: IconAccount,
     sections: [
+
       {
+        // Security control, so it lives with the account rather than with
+        // inventory operations. Gated on the inventory plan feature — no point
+        // offering a lock for a module the outlet cannot use.
+        id: 'inventory-lock',
+        label: 'Inventory password',
+        gate: (r) => hasPlanFeature(r, 'inventory'),
+        render: ({ restaurant, refetch, notify }) => (
+          <InventoryLockSettings restaurant={restaurant} notify={notify} onSaved={refetch} />
+        ),
+      },      {
         id: 'current-plan',
         label: 'Current plan',
         render: ({ restaurant, refetch, notify }) => (

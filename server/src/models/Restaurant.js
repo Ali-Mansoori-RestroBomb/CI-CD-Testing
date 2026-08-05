@@ -428,6 +428,29 @@ const RestaurantSchema = new Schema(
        * after the arranged ones, so a newly added category appears predictably at
        * the bottom rather than in an arbitrary slot.
        */
+      /**
+       * Password gate on inventory edits (#5, Radhe Dessert).
+       *
+       * OFF by default — outlets that do not want the friction are unaffected,
+       * and turning it on is an explicit decision.
+       *
+       * `mode` answers the question the request left open:
+       *   account — staff re-enter their OWN login password. No new secret to
+       *             distribute or rotate, and the audit trail already names them.
+       *   pin     — a separate shared inventory PIN, for outlets where the person
+       *             doing stock does not have their own login.
+       *
+       * `pinHash` is bcrypt, never the PIN itself. Enforcement lives in
+       * requireInventoryUnlock middleware; the client prompt is only UX — a
+       * client-side gate would be trivially bypassed by calling the API directly.
+       */
+      inventoryLock: {
+        enabled: { type: Boolean, default: false },
+        mode: { type: String, enum: ['account', 'pin'], default: 'account' },
+        pinHash: { type: String, default: null },
+        /** How long one unlock lasts before staff must re-authenticate. */
+        ttlMinutes: { type: Number, default: 15, min: 1, max: 240 },
+      },
       categoryOrder: { type: [String], default: undefined },
       categoryColors: { type: Map, of: String, default: undefined },
       fastKeys: { type: Map, of: String, default: undefined },

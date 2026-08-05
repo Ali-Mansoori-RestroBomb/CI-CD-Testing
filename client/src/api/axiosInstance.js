@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { installInventoryUnlock } from '../services/inventoryUnlock.js';
 import { useAuthStore } from '../store/authStore.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 import { isCacheableGet, cacheReadResponse, readCache } from '../services/offlineCache.js';
@@ -79,5 +80,10 @@ axiosInstance.interceptors.response.use(
     return Promise.reject(err);
   },
 );
+
+// Inventory password gate (#5): attaches a live unlock grant and, on a 423,
+// prompts once and retries the original request. Installed centrally so every
+// inventory screen is covered and none can be missed.
+installInventoryUnlock(axiosInstance);
 
 export default axiosInstance;

@@ -22,6 +22,9 @@ router.post('/me/settings/test-print', requireOwner, requireActivePlan, restaura
 // the image before sending, so the payload is a ~few-KB monochrome PNG plus its
 // packed raster — comfortably inside the 1MB global JSON limit.
 router.put('/me/logo', requireOwner, restaurantController.uploadLogo);
+// Exchange a password for a short-lived inventory unlock grant (#5).
+// Owner OR manager — whoever is allowed to edit stock must be able to unlock it.
+router.post('/me/inventory/unlock', requireOwnerOrManager, restaurantController.unlockInventory);
 router.patch('/me/settings/assistant', requireOwner, restaurantController.updateAssistantSettings);
 router.post('/me/push-subscription', requireOwner, restaurantController.saveOwnerPushSubscriptionHandler);
 router.post('/me/send-marketing-push', requireOwner, requireActivePlan, requirePlanFeature('push'), restaurantController.sendMarketingPush);
