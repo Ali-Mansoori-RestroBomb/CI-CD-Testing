@@ -211,6 +211,9 @@ export default function OrderScreen({
 
   /* ── derived ───────────────────────────────────────────── */
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
+  // Photo grid vs dense text grid. Defaults OFF, matching the schema default —
+  // this toggle previously only affected /qsr-pos, never the spot-map POS.
+  const showImages = restaurant?.settings?.fastPos?.showImages === true;
   const deliveryAvailable = (restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen') && hasPlanFeature(restaurant, 'delivery');
 
   /** True when the restaurant plan includes the upsell feature. */
@@ -1510,8 +1513,13 @@ export default function OrderScreen({
                       />
                     ) : null}
 
-                    {/* Photo / colour tile — proper aspect ratio so dishes aren't cropped to a sliver */}
+                    {/* Photo / colour tile — proper aspect ratio so dishes aren't cropped to a sliver.
+                        Omitted entirely when settings.fastPos.showImages is off: the point of that
+                        toggle is a denser text-only grid, and the letter placeholder takes exactly as
+                        much room as a photo would. */}
+                    {showImages && (
                     <div
+                      data-testid="menu-tile-media"
                       className="aspect-[4/3] w-full flex items-center justify-center overflow-hidden"
                       style={
                         m.imageUrl
@@ -1540,6 +1548,7 @@ export default function OrderScreen({
                         </span>
                       )}
                     </div>
+                    )}
 
                     {/* Info */}
                     <div className="p-2">
