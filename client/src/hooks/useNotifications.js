@@ -11,12 +11,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNotificationStore } from '../store/notificationStore.js';
 import { playTone, isMuted, setMuted as setSoundMuted } from '../services/notificationSounds.js';
+import { shouldPlayAlertTone } from './notificationAlert.js';
+import { useAuthStore } from '../store/authStore.js';
 import * as notifApi from '../api/notifications.js';
 import { useSocket } from './useSocket.js';
 
 const RE_ALERT_INTERVAL_MS = 30_000;
 
 export function useNotifications(restaurantId) {
+  // Who is signed in on THIS device — used to stay silent for the ID that
+  // punched the order while every other session still beeps.
+  const currentUserId = useAuthStore((st) => st.user?.id);
   const socket = useSocket();
 
   // Store selectors — each selector is stable so the hook re-renders only on change.
@@ -80,8 +85,14 @@ export function useNotifications(restaurantId) {
       // Seed last-alert time so the re-alert timer has a baseline.
       lastAlertRef.current[doc._id] = Date.now();
 
-      // Play tone unless globally muted or the type has sound:false.
-      if (!settings?.muteAll && !isMuted() && typeConfig?.sound !== false) {
+      // Visual alert always; the tone is suppressed on the session whose user
+      // placed the order (they just pressed the button).
+      if (shouldPlayAlertTone(doc, {
+        userId: currentUserId,
+        typeConfig,
+        muteAll: settings?.muteAll,
+        deviceMuted: isMuted(),
+      })) {
         playTone(typeConfig?.tone ?? 'soft', { volume: typeConfig?.volume ?? 0.7 });
       }
     };
@@ -97,7 +108,7 @@ export function useNotifications(restaurantId) {
       socket.off('notification:new', onNew);
       socket.off('notification:updated', onUpdated);
     };
-  }, [socket, restaurantId, settings]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [socket, restaurantId, settings, currentUserId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // -----------------------------------------------------------------------
   // Re-alert timer: every 30s, replay the tone for any unread item that

@@ -783,7 +783,10 @@ export async function createOrder(req, res, next) {
             severity: type === 'pwa_order' ? 'high' : 'info',
             refType: 'order', refId: order._id,
             deepLink: `/orders?focus=${order._id}`,
-            meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+            // Who punched it. Every session shows the alert, but the session signed
+            // in as this user stays silent — they just pressed the button. Absent on
+            // customer-placed orders, which must keep beeping for everyone.
+            meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber, placedByUserId: req.user?.id ?? null },
           });
           await printOrderReceipt(order, restaurant);
           await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
@@ -1402,7 +1405,10 @@ export async function createManualOrder(req, res, next) {
             severity: type === 'pwa_order' ? 'high' : 'info',
             refType: 'order', refId: order._id,
             deepLink: `/orders?focus=${order._id}`,
-            meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber },
+            // Who punched it. Every session shows the alert, but the session signed
+            // in as this user stays silent — they just pressed the button. Absent on
+            // customer-placed orders, which must keep beeping for everyone.
+            meta: { orderNumber: order.orderNumber, tableNumber: order.tableNumber, placedByUserId: req.user?.id ?? null },
           });
         } catch (e) { console.error('[notif] manual order create', e); }
         try {
