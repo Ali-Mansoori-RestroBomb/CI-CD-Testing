@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { orderCategories } from '../utils/categoryOrder.js';
 import MenuItem from '../models/MenuItem.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
@@ -100,7 +101,15 @@ export async function listCategories(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const categories = await MenuItem.distinct('category', { restaurantId });
-    res.json(categories.filter(Boolean).sort());
+    // Honour the owner's arrangement (settings.categoryOrder), falling back to
+    // alphabetical. Serves both /menu/categories (Menu manager) and
+    // /menu/order-categories (Take order), so arranging once in the POS carries
+    // across every restaurant-facing surface.
+    //
+    // Both routes are staff-authenticated; the customer PWA has its own ordering
+    // and is deliberately unaffected.
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.categoryOrder').lean();
+    res.json(orderCategories(categories, restaurant?.settings?.categoryOrder));
   } catch (err) {
     next(err);
   }
