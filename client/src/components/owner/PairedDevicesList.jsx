@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getAgentStatus, revokeAgent } from '../../api/printAgent.js';
+import { getAgentStatus, revokeAgent, updateAgent } from '../../api/printAgent.js';
 
 /**
  * Lists paired print agents for the current restaurant.
@@ -12,6 +12,38 @@ export default function PairedDevicesList({ onPairClick }) {
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
   const [revokingId, setRevokingId] = useState(null);
+  // Inline edit of a device's name + printer keys (#30). Two paired devices both
+  // report ['bill','kot'], so until they are given distinct keys they race for
+  // every ticket and station routing has nothing to target.
+  const [editingId, setEditingId] = useState(null);
+  const [draftLabel, setDraftLabel] = useState('');
+  const [draftKeys, setDraftKeys] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState('');
+
+  const startEdit = (a) => {
+    setEditingId(a.agentId);
+    setDraftLabel(a.deviceLabel || '');
+    setDraftKeys((a.printerKeys || []).join(', '));
+    setEditError('');
+  };
+  const saveEdit = async (agentId) => {
+    setSavingEdit(true);
+    setEditError('');
+    try {
+      await updateAgent(agentId, {
+        deviceLabel: draftLabel,
+        printerKeys: draftKeys.split(',').map((k) => k.trim()).filter(Boolean),
+      });
+      setEditingId(null);
+      // Same refresh the revoke handler uses — there is no shared load().
+      setStatus(await getAgentStatus());
+    } catch (err) {
+      setEditError(err.response?.data?.error || 'Could not save');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -97,9 +129,53 @@ export default function PairedDevicesList({ onPairClick }) {
                     ? `Offline (last seen ${new Date(a.lastSeenAt).toLocaleString('en-IN')})`
                     : 'Never connected'}
                 </div>
-                {a.printerKeys?.length > 0 && (
-                  <div className="text-xs text-gray-600 mt-1">
-                    Printers: {a.printerKeys.join(', ')}
+                {editingId === a.agentId ? (
+                  <div className="mt-2 space-y-2">
+                    <input
+                      value={draftLabel}
+                      onChange={(e) => setDraftLabel(e.target.value)}
+                      placeholder="Device name (e.g. Tandoor counter)"
+                      aria-label="Device name"
+                      className="w-full rounded border border-gray-300 px-2 py-1 text-xs"
+                    />
+                    <input
+                      value={draftKeys}
+                      onChange={(e) => setDraftKeys(e.target.value)}
+                      placeholder="bill, kot-tandoor"
+                      aria-label="Printer keys"
+                      className="w-full rounded border border-gray-300 px-2 py-1 text-xs"
+                    />
+                    <p className="text-[11px] text-gray-500">
+                      Comma-separated. Give each device its own KOT key (e.g.
+                      <span className="font-medium"> kot-tandoor</span>) so stations can
+                      be routed to it. Two devices sharing a key will race for the ticket.
+                    </p>
+                    {editError && <p className="text-xs text-red-600">{editError}</p>}
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => saveEdit(a.agentId)}
+                        disabled={savingEdit}
+                        className="rounded bg-gray-900 px-2 py-1 text-xs font-semibold text-white disabled:opacity-40"
+                      >
+                        {savingEdit ? 'Saving…' : 'Save'}
+                      </button>
+                      <button
+                        onClick={() => setEditingId(null)}
+                        disabled={savingEdit}
+                        className="rounded border border-gray-300 px-2 py-1 text-xs text-gray-600"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-1 flex items-center gap-2 text-xs text-gray-600">
+                    <span>Printers: {(a.printerKeys || []).join(', ') || 'none'}</span>
+                    {a.agentId && (
+                      <button onClick={() => startEdit(a)} className="text-blue-600 hover:text-blue-700">
+                        Edit
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

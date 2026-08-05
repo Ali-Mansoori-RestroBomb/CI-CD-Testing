@@ -27,3 +27,13 @@ export async function revokeAgent(agentId) {
   const { data } = await axios.delete(`/restaurants/me/print-agent/${encodeURIComponent(agentId)}`);
   return data;
 }
+
+/**
+ * Name a paired device and set which printers it drives (#30).
+ * Distinct keys are what let a KOT station resolve to a physical machine —
+ * every agent build reports ['bill','kot'], so unassigned devices all collide.
+ */
+export async function updateAgent(agentId, patch) {
+  const { data } = await axios.patch(`/restaurants/me/print-agent/${agentId}`, patch);
+  return data;
+}

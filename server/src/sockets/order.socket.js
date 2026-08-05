@@ -134,15 +134,21 @@ export function attachOrderSocket(io) {
         const agentToken = socket.data.agentToken;
         try {
           // Try to update the matching printAgents[] entry via positional operator.
+          // Agent-reported keys seed the entry, but never overwrite an owner
+          // assignment — every agent build reports ['bill','kot'], so clobbering
+          // would collapse KOT routing back to a single printer on reconnect.
+          if (Array.isArray(printerKeys)) {
+            await Restaurant.updateOne(
+              { _id: restaurant._id, 'printAgents.token': agentToken, 'printAgents.printerKeysManual': { $ne: true } },
+              { $set: { 'printAgents.$.printerKeys': printerKeys.map(String).slice(0, 32) } }
+            ).catch(() => {});
+          }
           const result = await Restaurant.updateOne(
             { _id: restaurant._id, 'printAgents.token': agentToken },
             {
               $set: {
                 'printAgents.$.agentId': String(agentId).slice(0, 200),
                 'printAgents.$.version': version ? String(version).slice(0, 64) : undefined,
-                'printAgents.$.printerKeys': Array.isArray(printerKeys)
-                  ? printerKeys.map(String).slice(0, 32)
-                  : undefined,
                 'printAgents.$.lastSeenAt': new Date(),
               },
             }

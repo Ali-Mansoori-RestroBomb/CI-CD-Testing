@@ -24,6 +24,8 @@ router.post('/me/settings/test-print', requireOwner, requireActivePlan, restaura
 router.put('/me/logo', requireOwner, restaurantController.uploadLogo);
 // Direct QR upload — the field used to demand a hosted URL (#23).
 router.put('/me/upi-qr', requireOwner, restaurantController.uploadUpiQr);
+// Name a paired print device and assign the printers it drives (#30).
+router.patch('/me/print-agent/:agentId', requireOwner, restaurantController.updatePrintAgent);
 // Exchange a password for a short-lived inventory unlock grant (#5).
 // Owner OR manager — whoever is allowed to edit stock must be able to unlock it.
 router.post('/me/inventory/unlock', requireOwnerOrManager, restaurantController.unlockInventory);

@@ -590,6 +590,13 @@ const RestaurantSchema = new Schema(
         platform: { type: String, enum: ['windows', 'android'] },
         version: { type: String, maxlength: 64 },
         printerKeys: { type: [String], default: undefined },
+        /**
+         * True once the OWNER assigns this device's printer keys from the
+         * dashboard. Agents report their keys on every connect and every build
+         * currently hardcodes ['bill','kot'], so without this flag a reconnect
+         * would wipe the assignment and collapse KOT routing back to one printer.
+         */
+        printerKeysManual: { type: Boolean, default: false },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],
