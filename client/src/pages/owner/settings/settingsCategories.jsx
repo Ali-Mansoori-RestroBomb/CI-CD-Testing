@@ -420,16 +420,6 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
-        id: 'upi-pos',
-        label: 'UPI payment QR',
-        render: ({ restaurant, save }) => (
-          <UpiQrSettings
-            restaurant={restaurant}
-            onSave={({ paymentConfig }) => save({ paymentConfig })}
-          />
-        ),
-      },
-      {
         id: 'keyboard-shortcuts',
         label: 'Keyboard shortcuts',
         render: ({ restaurant, save }) => (
@@ -549,6 +539,21 @@ export const SETTINGS_CATEGORIES = [
             save={save}
             refetch={refetch}
             notify={notify}
+          />
+        ),
+      },
+      {
+        // Moved here from Fast POS. It never belonged there: `upiId` is what the
+        // PRINTED bill turns into a scannable QR, so it applies to every store —
+        // but the Fast POS category is gated on the fastPos plan feature, which
+        // meant a store without Fast POS could not reach its own UPI settings at
+        // all. Sitting next to the gateways is also where an owner looks for it.
+        id: 'upi-pos',
+        label: 'UPI payment QR',
+        render: ({ restaurant, save }) => (
+          <UpiQrSettings
+            restaurant={restaurant}
+            onSave={({ paymentConfig }) => save({ paymentConfig })}
           />
         ),
       },
