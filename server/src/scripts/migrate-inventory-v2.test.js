@@ -544,3 +544,84 @@ describe('migrateLedger', () => {
     assert.equal(rows.reduce((s, r) => s + r.quantity, 0), 2);
   });
 });
+
+describe('runMigration', () => {
+  let LegacyStockLog, RecipeV2, MenuItem, LegacyRecipe;
+
+  before(async () => {
+    LegacyStockLog = (await import('../models/StockLog.js')).default;
+    RecipeV2 = (await import('../models/v2/Recipe.js')).default;
+    MenuItem = (await import('../models/MenuItem.js')).default;
+    LegacyRecipe = (await import('../models/Recipe.js')).default;
+  });
+
+  beforeEach(async () => {
+    await Promise.all([
+      LegacyStockLog.deleteMany({}), RecipeV2.deleteMany({}),
+      MenuItem.deleteMany({}), LegacyRecipe.deleteMany({}),
+    ]);
+  });
+
+  it('(a) a clean outlet migrates and verifies', async () => {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Batter', unit: 'kg', currentStock: 20,
+    });
+    const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Dosa', price: 80 });
+    await LegacyRecipe.create({
+      restaurantId: RID, menuItemId: mi._id,
+      ingredients: [{ ingredientId: legacy._id, quantity: 100, unit: 'g' }],
+    });
+
+    const res = await mig.runMigration(RID);
+    assert.equal(res.ok, true, JSON.stringify(res.verification));
+    assert.equal(res.rolledBack, false);
+    assert.equal(res.verification.checks.ledger.ok, true);
+    assert.equal(res.verification.checks.ruleCount.ok, true);
+    assert.equal(res.verification.checks.ruleCount.expected, 1);
+    assert.equal(res.verification.checks.ruleCount.converted, 1);
+  });
+
+  it('(a2) a dangling ingredient reference does not abort the outlet', async () => {
+    await LegacyIngredient.create({
+      restaurantId: RID, name: 'Batter', unit: 'kg', currentStock: 20,
+    });
+    const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Ghost dosa', price: 80 });
+    await LegacyRecipe.create({
+      restaurantId: RID, menuItemId: mi._id,
+      ingredients: [{ ingredientId: new mongoose.Types.ObjectId(), quantity: 100, unit: 'g' }],
+    });
+
+    const res = await mig.runMigration(RID);
+    assert.equal(res.ok, true, 'one dropped link must not abort the migration');
+    assert.equal(res.verification.checks.ruleCount.dropped, 1);
+    assert.equal(res.verification.checks.ruleCount.converted, 0);
+    assert.equal(res.verification.checks.ruleCount.expected, 1);
+  });
+
+  it('(b) a broken invariant aborts and rolls everything back', async () => {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Ghee', unit: 'kg', currentStock: 5,
+    });
+    await mig.runMigration(RID);
+    // Corrupt v2 stock behind the ledger, then re-run to force a failed verify.
+    await IngredientV2.updateOne({ legacyId: legacy._id }, { $set: { stock: 999 } });
+
+    const res = await mig.runMigration(RID);
+    assert.equal(res.ok, false);
+    assert.equal(res.rolledBack, true);
+    assert.equal(await IngredientV2.countDocuments({ restaurantId: RID }), 0);
+    assert.equal(await StockLogV2.countDocuments({ restaurantId: RID }), 0);
+  });
+
+  it('(c) rollback removes only this restaurant\'s v2 rows', async () => {
+    const otherRid = new mongoose.Types.ObjectId();
+    await LegacyIngredient.create({ restaurantId: RID, name: 'A', unit: 'kg', currentStock: 1 });
+    await LegacyIngredient.create({ restaurantId: otherRid, name: 'B', unit: 'kg', currentStock: 1 });
+    await mig.runMigration(RID);
+    await mig.runMigration(otherRid);
+
+    await mig.rollback(RID);
+    assert.equal(await IngredientV2.countDocuments({ restaurantId: RID }), 0);
+    assert.equal(await IngredientV2.countDocuments({ restaurantId: otherRid }), 1);
+  });
+});

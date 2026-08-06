@@ -3,7 +3,7 @@ import LegacyIngredient from '../models/Ingredient.js';
 import LegacyPreparation from '../models/Preparation.js';
 import IngredientV2 from '../models/v2/Ingredient.js';
 import StockLogV2 from '../models/v2/StockLog.js';
-import { createIngredient, applyStockChange } from '../services/v2/stockLedger.service.js';
+import { createIngredient, applyStockChange, verifyLedgerInvariant } from '../services/v2/stockLedger.service.js';
 import LegacyRecipe from '../models/Recipe.js';
 import MenuItem from '../models/MenuItem.js';
 import PackagingRule from '../models/PackagingRule.js';
@@ -497,4 +497,162 @@ export async function migrateLedger(restaurantId) {
   }
 
   return { copied: toInsert.length, reconciled, negativeOpenings };
+}
+
+/** Count the legacy link rows that SHOULD have produced a recipes_v2 document. */
+async function countLegacyLinks(rid) {
+  const [recipes, menuItems, packaging, made, mixes] = await Promise.all([
+    LegacyRecipe.find({ restaurantId: rid }).select('ingredients').lean(),
+    MenuItem.find({ restaurantId: rid }).select('stockLink modifierGroups').lean(),
+    PackagingRule.countDocuments({ restaurantId: rid, active: true }),
+    LegacyIngredient.countDocuments({
+      restaurantId: rid, 'productionRecipe.components.0': { $exists: true },
+    }),
+    // Preparations with a BOM each become one production-scope rule.
+    LegacyPreparation.countDocuments({
+      restaurantId: rid, 'ingredients.0': { $exists: true },
+    }),
+  ]);
+
+  // Count every CANDIDATE link, including ones that will be flagged or
+  // dropped. The verify equation below accounts for those explicitly, so the
+  // check stays meaningful without a single dangling reference aborting an
+  // outlet that is otherwise fine.
+  const recipeCount = recipes.filter((r) => (r.ingredients || []).length > 0).length;
+
+  // Legacy skips a stockLink whenever the item's recipe has ingredient lines
+  // (inventory.service.js:84), so such a link is never executed and is not a
+  // conversion. migrateRecipes skips it for the same reason; both sides must
+  // agree or the gate aborts a healthy outlet.
+  const itemsWithDeductingRecipe = new Set(
+    recipes.filter((r) => (r.ingredients || []).length > 0).map((r) => String(r.menuItemId)),
+  );
+
+  let stockLinks = 0;
+  const optionLabels = new Set();
+  for (const mi of menuItems) {
+    if (mi.stockLink?.ingredientId && !itemsWithDeductingRecipe.has(String(mi._id))) stockLinks++;
+    for (const g of mi.modifierGroups || []) {
+      for (const o of g.options || []) {
+        // An option converts if it carries EITHER a preparation or an ingredient
+        // link — the legacy engine fires both, and they merge into one rule.
+        if (o.label && (o.ingredientLink?.ingredientId || o.preparationId)) optionLabels.add(o.label);
+      }
+    }
+  }
+  return recipeCount + stockLinks + optionLabels.size + packaging + made + mixes;
+}
+
+/**
+ * The abort gate. Migration is only allowed to stand if BOTH hold:
+ *   1. stock === sum(ledger) for every ingredient
+ *   2. every legacy link is accounted for — converted, flagged for a human,
+ *      or dropped because its ingredient is gone. Nothing vanishes silently.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @param {{ flagged: Array, dropped: Array }} recipesResult - from migrateRecipes
+ */
+export async function verifyMigration(restaurantId, recipesResult = { flagged: [], dropped: [] }) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const ledger = await verifyLedgerInvariant(rid);
+
+  // Reconcile CONVERSIONS, not documents. Several legacy links can merge into
+  // one rule — a dish carrying both a recipe and a packaging rule is ordinary —
+  // so comparing document counts would abort a healthy outlet.
+  const expected = await countLegacyLinks(rid);
+  const converted = recipesResult.converted || 0;
+  const flagged = recipesResult.flagged?.length || 0;
+  const dropped = recipesResult.dropped?.length || 0;
+  const ruleCount = {
+    ok: converted + flagged + dropped === expected,
+    expected, converted, flagged, dropped,
+    // `partial` is deliberately excluded — those rules DID convert; the field
+    // records that one of their lines pointed at a missing ingredient.
+    partial: recipesResult.partial?.length || 0,
+  };
+
+  return { ok: ledger.ok && ruleCount.ok, checks: { ledger, ruleCount } };
+}
+
+/**
+ * Remove every v2 document for one restaurant. Legacy collections are never
+ * touched, so a rolled-back outlet is exactly where it started.
+ *
+ * @param {string|ObjectId} restaurantId
+ */
+export async function rollback(restaurantId) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const [ledger, recipes, ingredients] = await Promise.all([
+    StockLogV2.deleteMany({ restaurantId: rid }),
+    RecipeV2.deleteMany({ restaurantId: rid }),
+    IngredientV2.deleteMany({ restaurantId: rid }),
+  ]);
+  return {
+    removed: {
+      ingredients: ingredients.deletedCount || 0,
+      recipes: recipes.deletedCount || 0,
+      ledger: ledger.deletedCount || 0,
+    },
+  };
+}
+
+/**
+ * Full per-outlet migration. Runs the three copy phases, verifies, and rolls
+ * back entirely on failure. Does NOT flip flags.inventoryV2 — that is a
+ * deliberate manual step after a human reads the report.
+ *
+ * Verification runs BEFORE migrateLedger, not after. migrateLedger's
+ * reconcile step recomputes `opening_balance = stock - history` for every
+ * ingredient on EVERY call — that is its job, so that legacy stock history
+ * plus the opening remainder always equals live stock. Run unconditionally
+ * ahead of the gate, it would silently heal any stock/ledger mismatch before
+ * verifyMigration ever saw it, turning the invariant check into a tautology
+ * that can never abort a corrupted outlet. The invariant already holds right
+ * after migrateIngredients for a healthy run (createIngredient writes the
+ * opening balance itself — see Task 8), so checking here loses nothing for
+ * the happy path while staying a real gate for the corrupted one. On failure
+ * migrateLedger is skipped entirely: rollback deletes every v2 row anyway, so
+ * copying legacy history into rows about to be dropped would be wasted work.
+ *
+ * @param {string|ObjectId} restaurantId
+ */
+export async function runMigration(restaurantId) {
+  const ingredients = await migrateIngredients(restaurantId);
+  const recipes = await migrateRecipes(restaurantId);
+  const verification = await verifyMigration(restaurantId, recipes);
+
+  if (!verification.ok) {
+    await rollback(restaurantId);
+    return { ok: false, ingredients, recipes, ledger: null, verification, rolledBack: true };
+  }
+  const ledger = await migrateLedger(restaurantId);
+  return { ok: true, ingredients, recipes, ledger, verification, rolledBack: false };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const uri = process.env.MONGODB_URI;
+  const restaurantId = process.argv[2];
+  if (!uri) { console.error('MONGODB_URI required'); process.exit(1); }
+  if (!restaurantId) { console.error('Usage: node src/scripts/migrate-inventory-v2.js <restaurantId>'); process.exit(1); }
+
+  await mongoose.connect(uri);
+  const result = await runMigration(restaurantId);
+  console.log(JSON.stringify(result, null, 2));
+  if (result.recipes.flagged.length) {
+    console.log(`\n${result.recipes.flagged.length} link(s) need a human before they can migrate:`);
+    for (const f of result.recipes.flagged) console.log(`  - [${f.reason}] ${f.detail}`);
+  }
+  if (result.recipes.dropped.length) {
+    console.log(`\n${result.recipes.dropped.length} link(s) dropped — their ingredient no longer exists:`);
+    for (const d of result.recipes.dropped) console.log(`  - ${d.detail}`);
+  }
+  if (result.recipes.partial?.length) {
+    console.log(`\n${result.recipes.partial.length} rule(s) converted with a missing line:`);
+    for (const p of result.recipes.partial) console.log(`  - ${p.detail}`);
+  }
+  console.log(result.ok
+    ? '\nMigration verified. Flip flags.inventoryV2 manually when ready.'
+    : '\nMigration FAILED verification and was rolled back. Nothing changed.');
+  await mongoose.disconnect();
+  process.exit(result.ok ? 0 : 1);
 }
