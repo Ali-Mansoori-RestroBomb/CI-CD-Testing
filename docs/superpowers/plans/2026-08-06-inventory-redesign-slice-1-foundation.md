@@ -50,18 +50,28 @@ In `server/package.json`, replace the `"test"` line with these three:
 ```json
     "test": "npm run test:node && npm run test:vitest",
     "test:node": "node --test $(grep -rl \"from 'node:test'\" src --include='*.test.js')",
-    "test:vitest": "vitest run $(grep -rl \"from 'vitest'\" src --include='*.test.js')",
+    "test:vitest": "vitest run $(grep -rL \"from 'node:test'\" src --include='*.test.js')",
 ```
 
-Splitting by file *content* rather than by path is deliberate: all 50 vitest files live in `__tests__` directories, but so do 35 `node:test` files, so no path glob can separate them.
+Two deliberate choices here.
 
-- [ ] **Step 3: Verify both runners select the right files**
+Splitting by file *content* rather than by path: vitest files live in `__tests__` directories, but so do 35 `node:test` files, so no path glob can separate them.
+
+Selecting vitest by **complement** (`grep -L`, capital L — files that do NOT contain the pattern) rather than by grepping for `from 'vitest'`: `server/vitest.config.js` sets `globals: true`, so 13 vitest files call `test`, `expect` and `beforeAll` as bare globals and import nothing at all. A positive grep for `from 'vitest'` cannot see them, and they would silently never run. The complement partitions the set exactly — every file either contains `from 'node:test'` or does not.
+
+- [ ] **Step 3: Verify the selectors partition the suite with no gap**
 
 Run:
 ```bash
-cd server && grep -rl "from 'node:test'" src --include='*.test.js' | wc -l && grep -rl "from 'vitest'" src --include='*.test.js' | wc -l
+cd server && find src -name '*.test.js' | wc -l && grep -rl "from 'node:test'" src --include='*.test.js' | wc -l && grep -rL "from 'node:test'" src --include='*.test.js' | wc -l
 ```
-Expected: `340` and `50` (exact counts may drift as tests are added; the point is both are non-zero and sum to the total).
+Expected: `403`, `340`, `63`. The second and third **must sum exactly to the first** — that equality is the whole point of the check. Counts drift as tests are added; the equality does not.
+
+Then confirm a globals-mode file is now selected:
+```bash
+cd server && grep -rL "from 'node:test'" src --include='*.test.js' | grep ConnectAuditLog
+```
+Expected: one path printed.
 
 - [ ] **Step 4: Run one file through each runner**
 
