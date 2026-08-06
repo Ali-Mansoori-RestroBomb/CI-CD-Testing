@@ -2269,11 +2269,11 @@ the same servableFromLines."
 
 - Every order channel — POS, PWA, kiosk, round-adds, reconcile **and Swiggy/Zomato** — deducts through one entry point that receives the whole order.
 - A deduction failure writes an `InventoryAlert` the owner can see, and rethrows so callers can decide.
-- `MenuItem.isAvailable` has exactly one writer.
+- `MenuItem.isAvailable` has exactly one writer **per outlet** — the legacy per-dish counter for legacy outlets, the rule engine for v2 outlets, never both for the same one. Both legacy mechanisms retire in Slice 7.
 - The inventory page's `maxServable` and the engine's `servable()` are the same function.
 - `flags.inventoryV2` has a writer, and the migration CLI exits cleanly when it refuses.
 - With the flag off — which is every outlet — behaviour is unchanged and the legacy suites are green.
 
 ## Not in this slice
 
-Screens are Slices 3–6. Deleting the legacy collections and dropping the `_v2` suffix is Slice 7. The legacy `deductRecipeStock`/`packaging.service` remain in place, reached through the router, until the last outlet cuts over.
+Screens are Slices 3–6. Slice 7 deletes the legacy collections, the per-dish counter (`deductItemStock` and `startStockResetCron`) and the `_v2` suffix. The legacy `deductRecipeStock` / `packaging.service` / per-dish counter all remain in place, reached through the router, until the last outlet cuts over — deleting any of them before that is a live behaviour change for whoever is still on legacy.
