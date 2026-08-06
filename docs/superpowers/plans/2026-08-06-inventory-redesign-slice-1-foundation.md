@@ -974,6 +974,10 @@ describe('createIngredient', () => {
 
   it('(b) a non-zero opening stock writes one opening_balance purchase row', async () => {
     const ing = await svc.createIngredient(RID, { name: 'Sugar', unit: 'kg', stock: 8 });
+    // The document is created with stock 0 and the opening applied as a delta,
+    // so the returned object must be corrected to reflect it — callers in
+    // Tasks 8-11 read .stock straight off this return value.
+    assert.equal(ing.stock, 8, 'returned document must reflect the applied opening');
     const fresh = await Ingredient.findById(ing._id).lean();
     assert.equal(fresh.stock, 8);
     const rows = await StockLog.find({ ingredientId: ing._id }).lean();
@@ -985,6 +989,7 @@ describe('createIngredient', () => {
 
   it('(c) the invariant holds immediately after creation', async () => {
     const ing = await svc.createIngredient(RID, { name: 'Ghee', unit: 'kg', stock: 3.5 });
+    assert.equal(ing.stock, 3.5, 'returned document must reflect the applied opening');
     const fresh = await Ingredient.findById(ing._id).lean();
     const rows = await StockLog.find({ ingredientId: ing._id }).lean();
     const sum = rows.reduce((s, r) => s + r.quantity, 0);
