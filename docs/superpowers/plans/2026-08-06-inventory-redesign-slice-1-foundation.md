@@ -1430,7 +1430,9 @@ createIngredient so the ledger invariant holds before anything reads."
 
 **Interfaces:**
 - Consumes: `migrateIngredients` (Task 8) — needs `legacyId` to map old ingredient ids to new ones
-- Produces: `migrateRecipes(restaurantId) → Promise<{ created: number, skipped: number, flagged: Array<{ reason: string, ref: string, detail: string }>, dropped: Array<{ reason: string, ref: string, detail: string }> }>`
+- Produces: `migrateRecipes(restaurantId) → Promise<{ created: number, merged: number, skipped: number, converted: number, flagged: Bucket[], dropped: Bucket[], partial: Bucket[] }>` where `Bucket = { reason: string, ref: string, detail: string }`
+
+`converted` is the field Task 11's gate reconciles: it increments once per legacy link in **all three** upsert outcomes (created, merged into a same-run document, or already present from a prior run). Document counts cannot be used — several links legitimately merge into one rule.
 
 `flagged` = a link a human must fix before it can convert. `dropped` = a link whose ingredient no longer exists, so there is nothing to convert. Task 11's count check consumes both, which is what stops one dangling reference from aborting an entire outlet's migration.
 
