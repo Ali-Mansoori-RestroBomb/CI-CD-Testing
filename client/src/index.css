@@ -5,9 +5,18 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    /* #26 — hold the app at one scale on mobile.
+       text-size-adjust: mobile browsers inflate text in blocks they judge too
+       narrow to read. In a dashboard that means one column silently renders at
+       a different size from its neighbour.
+       touch-action: manipulation removes double-tap-to-zoom, so a fast second
+       tap on a POS tile punches the item instead of zooming the page. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
   body {
     @apply antialiased text-gray-900;
+    touch-action: manipulation;
   }
   *:focus-visible {
     @apply outline-none ring-2 ring-primary-500 ring-offset-2;

@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- maximum-scale=1 (#26): Android Chrome remembers a pinched-out zoom per
+         site, so one stray pinch leaves the menu small on every later scan.
+         iOS still honours a deliberate pinch — only the automatic zoom is capped. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#ea580c" />
     <meta name="description" content="Scan the QR at your table to order" />
     <title>RestroBomb Menu</title>
