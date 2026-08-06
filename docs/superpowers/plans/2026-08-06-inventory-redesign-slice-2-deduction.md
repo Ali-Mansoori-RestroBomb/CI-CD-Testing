@@ -1,0 +1,2200 @@
+# Inventory Redesign — Slice 2 (Deduction Correctness) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Make stock deduction true for every sales channel — build a v2 deduction engine that reads `recipes_v2`, writes through `applyStockChange`, fires for aggregator orders and round-adds and reconcile alike, surfaces its own failures, and owns the sold-out flag alone.
+
+**Architecture:** One entry point, `applyOrderStock(order, …)`, takes a whole order and collects every `recipes_v2` scope it touches (item, category, option, bill, order_type). A thin router dispatches to it or to the legacy path based on `Restaurant.flags.inventoryV2`, so no outlet's behaviour changes until it is deliberately cut over. Failures write an `InventoryAlert` instead of vanishing into `console.error`. A single `servable()` is shared by the engine and every read model, so the sold-out flag has exactly one owner.
+
+**Tech Stack:** Node ≥20, ES modules, Mongoose 8, `node:test` + `mongodb-memory-server`.
+
+**Spec:** `docs/superpowers/specs/2026-08-06-inventory-redesign-design.md` §6
+**Depends on:** Slice 1 (`docs/superpowers/plans/2026-08-06-inventory-redesign-slice-1-foundation.md`) — complete, 71/71 green
+**Worktree:** `/Users/dashdub/Documents/SaaS/inventory-redesign` · branch `feat/inventory-redesign`
+
+## Global Constraints
+
+- **ES modules** (`"type": "module"`). `import`/`export`, never `require`.
+- **No live outlet may change behaviour in this slice.** Every new path is gated on `Restaurant.flags.inventoryV2`, which is `false` everywhere. The legacy path must remain byte-identical in behaviour when the flag is off.
+- **`applyStockChange` from `server/src/services/v2/stockLedger.service.js` is the only permitted writer of `Ingredient.stock`.** No `$set`/`$inc` on `stock` in production code.
+- **The invariant:** `Ingredient.stock === Σ(StockLog.quantity)`. Assert it after every stock-mutating operation in every test.
+- **The five ledger `type` names are frozen:** `purchase`, `consumption`, `waste`, `adjustment`, `production`. They are Stock Report column headings.
+- **User-facing vocabulary does not change.** Any operator-visible string uses today's words.
+- **No shortcut signatures.** Every deduction call site passes the full order line — `variantKey`, `variantLabel`, `selectedModifiers`, `comboSelections`. A helper that accepts only `{ menuItemId, quantity }` is how the legacy bugs happened; do not create one.
+- **On this Mac:** prefix every test command with `MONGOMS_ARCH=arm64`, or `mongodb-memory-server` fails with `spawn Unknown system error -88`.
+- **Add commits, never amend.** Never push to `origin/main`.
+
+---
+
+### Task 1: Close the two Slice 1 carry-overs
+
+Two known defects ship from Slice 1. Both are small and both block confident use of the migration CLI, which this slice's cutover script depends on.
+
+**Files:**
+- Modify: `server/src/scripts/migrate-inventory-v2.js` (the CLI guard block at the bottom)
+- Create: `server/src/scripts/set-inventory-v2-flag.js`
+- Test: `server/src/scripts/set-inventory-v2-flag.test.js`
+- Modify: `server/package.json` (scripts block)
+
+**Interfaces:**
+- Consumes: `Restaurant` model, `flags.inventoryV2` (added to the schema in Slice 1)
+- Produces: `setInventoryV2Flag(restaurantId, enabled) → Promise<{ restaurantId, enabled, previous }>`
+
+- [ ] **Step 1: Fix the CLI crash**
+
+In `server/src/scripts/migrate-inventory-v2.js`, the refusal path returns `recipes: null`, but the CLI dereferences `result.recipes.flagged.length` and throws a `TypeError` — so the one guard protecting a live outlet ends in a stack trace instead of a clean exit.
+
+Immediately after the `console.log(JSON.stringify(result, null, 2))` line, insert:
+
+```js
+  if (result.refused) {
+    console.log(`\nREFUSED — nothing was written.\n${result.reason}`);
+    await mongoose.disconnect();
+    process.exit(1);
+  }
+```
+
+Then make the two list blocks null-safe by changing `result.recipes.flagged` to `result.recipes?.flagged` and `result.recipes.dropped` to `result.recipes?.dropped` (the `partial` block already uses `?.`).
+
+Finally, replace the closing summary line so it cannot claim a rollback that did not happen:
+
+```js
+  if (result.ok) {
+    console.log('\nMigration verified. Flip flags.inventoryV2 manually when ready.');
+  } else if (result.rolledBack) {
+    console.log('\nMigration FAILED verification and was rolled back. Nothing changed.');
+  } else {
+    console.log(`\nMigration FAILED verification and was NOT rolled back.\n${result.rollbackSkipped}`);
+  }
+```
+
+- [ ] **Step 2: Write the failing test for the flag writer**
+
+Create `server/src/scripts/set-inventory-v2-flag.test.js`:
+
+```js
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongod, Restaurant, mod;
+
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'setFlagTest' });
+  Restaurant = (await import('../models/Restaurant.js')).default;
+  mod = await import('./set-inventory-v2-flag.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongod.stop();
+});
+
+beforeEach(async () => {
+  await Restaurant.deleteMany({});
+});
+
+describe('setInventoryV2Flag', () => {
+  it('(a) turns the flag on and reports the previous value', async () => {
+    const r = await Restaurant.create({ name: 'Sip & Kush' });
+    const res = await mod.setInventoryV2Flag(r._id, true);
+    assert.equal(res.enabled, true);
+    assert.equal(res.previous, false);
+    const fresh = await Restaurant.findById(r._id).lean();
+    assert.equal(fresh.flags.inventoryV2, true);
+  });
+
+  it('(b) turns it off again', async () => {
+    const r = await Restaurant.create({ name: 'Sip & Kush', flags: { inventoryV2: true } });
+    const res = await mod.setInventoryV2Flag(r._id, false);
+    assert.equal(res.enabled, false);
+    assert.equal(res.previous, true);
+    const fresh = await Restaurant.findById(r._id).lean();
+    assert.equal(fresh.flags.inventoryV2, false);
+  });
+
+  it('(c) throws on an unknown restaurant rather than silently doing nothing', async () => {
+    await assert.rejects(
+      mod.setInventoryV2Flag(new mongoose.Types.ObjectId(), true),
+      /not found/i,
+    );
+  });
+});
+```
+
+- [ ] **Step 3: Run it, confirm it fails**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/scripts/set-inventory-v2-flag.test.js`
+Expected: FAIL — `Cannot find module './set-inventory-v2-flag.js'`.
+
+- [ ] **Step 4: Write the flag writer**
+
+Create `server/src/scripts/set-inventory-v2-flag.js`:
+
+```js
+import mongoose from 'mongoose';
+import Restaurant from '../models/Restaurant.js';
+
+/**
+ * The only writer of `Restaurant.flags.inventoryV2`.
+ *
+ * This flag is load-bearing for safety, not just for feature routing:
+ * migrate-inventory-v2.js refuses to run against an outlet that has it set,
+ * because re-migrating a trading outlet would roll back inventory it is
+ * actively using. So cutover must set this flag BEFORE any v2 traffic
+ * reaches the outlet, and clear it before any deliberate re-migration.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @param {boolean} enabled
+ * @returns {Promise<{ restaurantId: string, enabled: boolean, previous: boolean }>}
+ */
+export async function setInventoryV2Flag(restaurantId, enabled) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const before = await Restaurant.findById(rid).select('flags.inventoryV2').lean();
+  if (!before) throw new Error(`Restaurant ${restaurantId} not found`);
+
+  await Restaurant.updateOne({ _id: rid }, { $set: { 'flags.inventoryV2': !!enabled } });
+
+  return {
+    restaurantId: String(rid),
+    enabled: !!enabled,
+    previous: before.flags?.inventoryV2 === true,
+  };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const uri = process.env.MONGODB_URI;
+  const restaurantId = process.argv[2];
+  const state = process.argv[3];
+  if (!uri) { console.error('MONGODB_URI required'); process.exit(1); }
+  if (!restaurantId || !['on', 'off'].includes(state)) {
+    console.error('Usage: node src/scripts/set-inventory-v2-flag.js <restaurantId> <on|off>');
+    process.exit(1);
+  }
+  await mongoose.connect(uri);
+  const result = await setInventoryV2Flag(restaurantId, state === 'on');
+  console.log(JSON.stringify(result, null, 2));
+  console.log(result.enabled
+    ? '\nOutlet is now on inventory v2. The migration script will refuse to re-run against it.'
+    : '\nOutlet is back on legacy inventory.');
+  await mongoose.disconnect();
+}
+```
+
+- [ ] **Step 5: Run it, confirm 3/3 pass**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/scripts/set-inventory-v2-flag.test.js`
+Expected: PASS — `# pass 3`, `# fail 0`.
+
+- [ ] **Step 6: Confirm the migration CLI still behaves**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/scripts/migrate-inventory-v2.test.js`
+Expected: `# pass 36`, `# fail 0` — the CLI guard block is not covered by tests, so this confirms no collateral damage.
+
+- [ ] **Step 7: Add the npm script and commit**
+
+In `server/package.json`, below `"migrate:inventory-v2"`:
+
+```json
+    "inventory-v2:flag": "node src/scripts/set-inventory-v2-flag.js",
+```
+
+```bash
+git add server/src/scripts/set-inventory-v2-flag.js server/src/scripts/set-inventory-v2-flag.test.js server/src/scripts/migrate-inventory-v2.js server/package.json
+git commit -m "fix(inventory-v2): CLI refusal path, and a writer for flags.inventoryV2
+
+The migration guard refused correctly but the CLI then dereferenced a
+null recipes result and died with a TypeError, skipping disconnect. And
+the flag the guard reads had no writer anywhere in the repo, so it could
+never be set."
+```
+
+---
+
+### Task 2: `servable()` — one owner for the sold-out flag
+
+**Files:**
+- Create: `server/src/services/v2/servable.js`
+- Test: `server/src/services/v2/servable.test.js`
+
+**Interfaces:**
+- Consumes: `IngredientV2`, `RecipeV2` (Slice 1), `toBaseQuantity` from `server/src/utils/unitConvert.js`, `resolveLineQuantity` from `server/src/utils/resolveLineQuantity.js`
+- Produces:
+  - `servableFromLines(lines, ingredientById, variant) → number` — pure, no I/O
+  - `servable(restaurantId, menuItemId, variant) → Promise<number>`
+
+The legacy read model (`unifiedInventory.controller.js:108-110`) computes `maxServable` with raw `ri.quantity`, ignoring unit conversion — off by 1000× on a gram line against a kg ingredient. The engine got it right, the read model did not. One function, used by both, removes the class.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `server/src/services/v2/servable.test.js`:
+
+```js
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongod, IngredientV2, RecipeV2, mod;
+const RID = new mongoose.Types.ObjectId();
+
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'servableTest' });
+  IngredientV2 = (await import('../../models/v2/Ingredient.js')).default;
+  RecipeV2 = (await import('../../models/v2/Recipe.js')).default;
+  mod = await import('./servable.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongod.stop();
+});
+
+beforeEach(async () => {
+  await IngredientV2.deleteMany({});
+  await RecipeV2.deleteMany({});
+});
+
+describe('servableFromLines', () => {
+  it('(a) converts units — 200 g against a 2 kg ingredient yields 10, not 0', async () => {
+    const id = new mongoose.Types.ObjectId();
+    const map = new Map([[String(id), { stock: 2, unit: 'kg', isActive: true }]]);
+    const n = mod.servableFromLines([{ ingredientId: id, qty: 200, unit: 'g' }], map);
+    assert.equal(n, 10, 'this is the 1000x bug the legacy read model has');
+  });
+
+  it('(b) takes the minimum across lines', async () => {
+    const a = new mongoose.Types.ObjectId();
+    const b = new mongoose.Types.ObjectId();
+    const map = new Map([
+      [String(a), { stock: 1, unit: 'kg', isActive: true }],   // 5 portions
+      [String(b), { stock: 0.3, unit: 'kg', isActive: true }], // 3 portions
+    ]);
+    const n = mod.servableFromLines(
+      [{ ingredientId: a, qty: 200, unit: 'g' }, { ingredientId: b, qty: 100, unit: 'g' }],
+      map,
+    );
+    assert.equal(n, 3);
+  });
+
+  it('(c) a missing or inactive ingredient yields 0', async () => {
+    const a = new mongoose.Types.ObjectId();
+    const b = new mongoose.Types.ObjectId();
+    assert.equal(mod.servableFromLines([{ ingredientId: a, qty: 1 }], new Map()), 0);
+    const map = new Map([[String(b), { stock: 99, unit: 'kg', isActive: false }]]);
+    assert.equal(mod.servableFromLines([{ ingredientId: b, qty: 1 }], map), 0);
+  });
+
+  it('(d) resolves a per-variant quantity', async () => {
+    const id = new mongoose.Types.ObjectId();
+    const map = new Map([[String(id), { stock: 1, unit: 'kg', isActive: true }]]);
+    const line = {
+      ingredientId: id, qty: 200, unit: 'g',
+      variants: [{ key: 'half', label: 'Half', qty: 100 }],
+    };
+    assert.equal(mod.servableFromLines([line], map), 5, 'base qty when no variant');
+    assert.equal(mod.servableFromLines([line], map, { variantKey: 'half' }), 10);
+  });
+
+  it('(e) a zero or negative per-unit line is ignored, not treated as sold out', async () => {
+    const a = new mongoose.Types.ObjectId();
+    const b = new mongoose.Types.ObjectId();
+    const map = new Map([
+      [String(a), { stock: 5, unit: 'kg', isActive: true }],
+      [String(b), { stock: 5, unit: 'kg', isActive: true }],
+    ]);
+    // A garbage 0-quantity row must not force the dish sold out.
+    const n = mod.servableFromLines(
+      [{ ingredientId: a, qty: 1, unit: 'kg' }, { ingredientId: b, qty: 0, unit: 'kg' }],
+      map,
+    );
+    assert.equal(n, 5);
+  });
+
+  it('(f) no lines at all yields 0, not Infinity', async () => {
+    assert.equal(mod.servableFromLines([], new Map()), 0);
+  });
+});
+
+describe('servable', () => {
+  it('(g) reads the item-scope rule and its ingredients', async () => {
+    const ing = await IngredientV2.create({
+      restaurantId: RID, name: 'Batter', unit: 'kg', stock: 2,
+    });
+    const menuItemId = new mongoose.Types.ObjectId();
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'item', match: String(menuItemId),
+      lines: [{ ingredientId: ing._id, qty: 200, unit: 'g' }],
+    });
+    assert.equal(await mod.servable(RID, menuItemId), 10);
+  });
+
+  it('(h) an item with no rule is unconstrained, not sold out', async () => {
+    const n = await mod.servable(RID, new mongoose.Types.ObjectId());
+    assert.equal(n, Infinity, 'no recipe means stock does not gate this dish');
+  });
+});
+```
+
+- [ ] **Step 2: Run it, confirm it fails**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/servable.test.js`
+Expected: FAIL — `Cannot find module './servable.js'`.
+
+- [ ] **Step 3: Write it**
+
+Create `server/src/services/v2/servable.js`:
+
+```js
+import mongoose from 'mongoose';
+import IngredientV2 from '../../models/v2/Ingredient.js';
+import RecipeV2 from '../../models/v2/Recipe.js';
+import { toBaseQuantity } from '../../utils/unitConvert.js';
+import { resolveLineQuantity } from '../../utils/resolveLineQuantity.js';
+
+/**
+ * How many portions the given recipe lines can yield from current stock.
+ *
+ * Pure and I/O-free so the engine and every read model can share it. The
+ * legacy read model computed this with the raw line quantity and no unit
+ * conversion — off by 1000x on a gram line against a kg ingredient — while
+ * the engine converted correctly. One function removes that whole class.
+ *
+ * @param {Array<{ ingredientId: any, qty: number, unit?: string, variants?: Array }>} lines
+ * @param {Map<string, { stock: number, unit: string, isActive?: boolean }>} ingredientById
+ * @param {{ variantKey?: string, variantLabel?: string }} [variant]
+ * @returns {number} portions; 0 when blocked, Infinity when nothing constrains it
+ */
+export function servableFromLines(lines, ingredientById, variant = {}) {
+  if (!Array.isArray(lines) || lines.length === 0) return 0;
+
+  let min = Infinity;
+  for (const line of lines) {
+    const ing = ingredientById.get(String(line.ingredientId));
+    if (!ing || ing.isActive === false) return 0;
+
+    // resolveLineQuantity expects `quantity`/`variantQuantities`; v2 lines use
+    // `qty`/`variants`. Adapt rather than duplicating the resolution logic.
+    const raw = resolveLineQuantity(
+      {
+        quantity: line.qty,
+        variantQuantities: (line.variants || []).map((v) => ({
+          variantKey: v.key, variantLabel: v.label, quantity: v.qty,
+        })),
+      },
+      variant,
+    );
+    const perPortion = toBaseQuantity(raw, line.unit, ing.unit);
+    // A zero/negative row is garbage config, not a sold-out signal.
+    if (perPortion <= 0) continue;
+
+    const capacity = Math.floor((Number(ing.stock) || 0) / perPortion);
+    if (capacity < min) min = capacity;
+  }
+  return min;
+}
+
+/**
+ * Portions servable for one menu item, from its item-scope rule.
+ *
+ * Returns Infinity when the item has no rule — an item nobody has given a
+ * recipe is not gated by stock, and must not read as sold out.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @param {string|ObjectId} menuItemId
+ * @param {{ variantKey?: string, variantLabel?: string }} [variant]
+ * @returns {Promise<number>}
+ */
+export async function servable(restaurantId, menuItemId, variant = {}) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const rule = await RecipeV2.findOne({
+    restaurantId: rid, scope: 'item', match: String(menuItemId),
+  }).lean();
+  if (!rule || !(rule.lines || []).length) return Infinity;
+
+  const ids = rule.lines.map((l) => l.ingredientId);
+  const ings = await IngredientV2.find({ _id: { $in: ids }, restaurantId: rid })
+    .select('_id stock unit isActive')
+    .lean();
+  const byId = new Map(ings.map((i) => [String(i._id), i]));
+
+  return servableFromLines(rule.lines, byId, variant);
+}
+```
+
+- [ ] **Step 4: Run it, confirm 8/8 pass**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/servable.test.js`
+Expected: PASS — `# pass 8`, `# fail 0`.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add server/src/services/v2/servable.js server/src/services/v2/servable.test.js
+git commit -m "feat(inventory-v2): one servable() shared by engine and read models
+
+The legacy read model computed maxServable from the raw line quantity
+with no unit conversion — off by 1000x on a gram line against a kg
+ingredient — while the deduction engine converted correctly. Sharing one
+function removes the divergence rather than fixing one side of it."
+```
+
+---
+
+### Task 3: Collect every rule scope an order touches
+
+**Files:**
+- Create: `server/src/services/v2/orderScopes.js`
+- Test: `server/src/services/v2/orderScopes.test.js`
+
+**Interfaces:**
+- Consumes: `RecipeV2`, `MenuItem`
+- Produces: `collectOrderDeltas(order, restaurantId) → Promise<{ deltas: Map<string, number>, scopesHit: Array<{scope, match, lines}>, unresolved: Array<{ reason, detail }> }>` — `deltas` maps ingredientId → total quantity consumed (always positive)
+
+An order touches up to five scopes. The legacy code only ever looked at two, and its round-add and reconcile paths dropped variant and modifier context entirely by passing `{ menuItemId, quantity }` shortcuts.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `server/src/services/v2/orderScopes.test.js`:
+
+```js
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongod, IngredientV2, RecipeV2, MenuItem, mod;
+const RID = new mongoose.Types.ObjectId();
+
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'orderScopesTest' });
+  IngredientV2 = (await import('../../models/v2/Ingredient.js')).default;
+  RecipeV2 = (await import('../../models/v2/Recipe.js')).default;
+  MenuItem = (await import('../../models/MenuItem.js')).default;
+  mod = await import('./orderScopes.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongod.stop();
+});
+
+beforeEach(async () => {
+  await Promise.all([IngredientV2.deleteMany({}), RecipeV2.deleteMany({}), MenuItem.deleteMany({})]);
+});
+
+async function ing(name, unit = 'kg', stock = 100) {
+  return IngredientV2.create({ restaurantId: RID, name, unit, stock });
+}
+
+describe('collectOrderDeltas', () => {
+  it('(a) item scope, scaled by line quantity', async () => {
+    const batter = await ing('Batter');
+    const mi = await MenuItem.create({ restaurantId: RID, name: 'Dosa', price: 90, category: 'Mains' });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'item', match: String(mi._id),
+      lines: [{ ingredientId: batter._id, qty: 100, unit: 'g' }],
+    });
+
+    const { deltas } = await mod.collectOrderDeltas(
+      { orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 3 }] },
+      RID,
+    );
+    assert.equal(deltas.get(String(batter._id)), 0.3, '3 x 100g = 300g = 0.3kg');
+  });
+
+  it('(b) per-variant quantity is honoured', async () => {
+    const batter = await ing('Batter');
+    const mi = await MenuItem.create({ restaurantId: RID, name: 'Dosa', price: 90, category: 'Mains' });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'item', match: String(mi._id),
+      lines: [{
+        ingredientId: batter._id, qty: 100, unit: 'g',
+        variants: [{ key: 'half', label: 'Half', qty: 60 }],
+      }],
+    });
+
+    const { deltas } = await mod.collectOrderDeltas(
+      { orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 1, variantKey: 'half' }] },
+      RID,
+    );
+    assert.equal(deltas.get(String(batter._id)), 0.06, 'the legacy round-add path lost this');
+  });
+
+  it('(c) option scope fires from selectedModifiers', async () => {
+    const cheese = await ing('Cheese');
+    const mi = await MenuItem.create({
+      restaurantId: RID, name: 'Burger', price: 120, category: 'Mains',
+      modifierGroups: [{
+        id: 'g1', name: 'Add-ons',
+        options: [{ id: 'o1', label: 'Extra cheese', price: 30 }],
+      }],
+    });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'option', match: 'Extra cheese',
+      lines: [{ ingredientId: cheese._id, qty: 30, unit: 'g' }],
+    });
+
+    const { deltas } = await mod.collectOrderDeltas(
+      {
+        orderType: 'dine_in',
+        items: [{
+          menuItemId: mi._id, quantity: 2,
+          selectedModifiers: [{ modifierGroupId: 'g1', optionId: 'o1', label: 'Extra cheese' }],
+        }],
+      },
+      RID,
+    );
+    assert.equal(deltas.get(String(cheese._id)), 0.06, '2 x 30g');
+  });
+
+  it('(d) category scope fires once per matching line, keyed by category NAME', async () => {
+    // MenuItem.category is a required String — there is no categoryId field and
+    // no MenuCategory model in this codebase. Category rules key on that string.
+    const leaf = await ing('Banana leaf', 'piece');
+    const mi = await MenuItem.create({
+      restaurantId: RID, name: 'Dosa', price: 90, category: 'S-Indian mains',
+    });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'category', match: 'S-Indian mains',
+      lines: [{ ingredientId: leaf._id, qty: 1, unit: 'piece' }],
+    });
+
+    const { deltas } = await mod.collectOrderDeltas(
+      { orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 4 }] },
+      RID,
+    );
+    assert.equal(deltas.get(String(leaf._id)), 4);
+  });
+
+  it('(e) bill scope fires exactly once per order, whatever the line count', async () => {
+    const tissue = await ing('Tissue', 'piece');
+    const mi = await MenuItem.create({ restaurantId: RID, name: 'Tea', price: 20, category: 'Drinks' });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'bill', match: '',
+      lines: [{ ingredientId: tissue._id, qty: 1, unit: 'piece' }],
+    });
+
+    const { deltas } = await mod.collectOrderDeltas(
+      { orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 7 }, { menuItemId: mi._id, quantity: 3 }] },
+      RID,
+    );
+    assert.equal(deltas.get(String(tissue._id)), 1, 'once per bill, not per line or per unit');
+  });
+
+  it('(f) order_type scope fires once, and only for a matching type', async () => {
+    const bag = await ing('Carry bag', 'piece');
+    const mi = await MenuItem.create({ restaurantId: RID, name: 'Tea', price: 20, category: 'Drinks' });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'order_type', match: 'delivery',
+      lines: [{ ingredientId: bag._id, qty: 1, unit: 'piece' }],
+    });
+
+    const hit = await mod.collectOrderDeltas(
+      { orderType: 'delivery', items: [{ menuItemId: mi._id, quantity: 2 }] }, RID);
+    assert.equal(hit.deltas.get(String(bag._id)), 1);
+
+    const miss = await mod.collectOrderDeltas(
+      { orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 2 }] }, RID);
+    assert.equal(miss.deltas.has(String(bag._id)), false);
+  });
+
+  it('(g) combo selections deduct their components', async () => {
+    const batter = await ing('Batter');
+    const component = await MenuItem.create({ restaurantId: RID, name: 'Dosa', price: 90, category: 'Mains' });
+    const combo = await MenuItem.create({ restaurantId: RID, name: 'Combo', price: 150, category: 'Combos' });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'item', match: String(component._id),
+      lines: [{ ingredientId: batter._id, qty: 100, unit: 'g' }],
+    });
+
+    const { deltas } = await mod.collectOrderDeltas(
+      {
+        orderType: 'dine_in',
+        items: [{ menuItemId: combo._id, quantity: 2, comboSelections: [{ menuItemId: component._id }] }],
+      },
+      RID,
+    );
+    assert.equal(deltas.get(String(batter._id)), 0.2, 'the legacy reconcile path lost this');
+  });
+
+  it('(h) one order hitting several scopes sums them per ingredient', async () => {
+    const shared = await ing('Shared');
+    const mi = await MenuItem.create({
+      restaurantId: RID, name: 'Thing', price: 50, category: 'Mains',
+    });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'item', match: String(mi._id),
+      lines: [{ ingredientId: shared._id, qty: 10, unit: 'g' }],
+    });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'category', match: 'Mains',
+      lines: [{ ingredientId: shared._id, qty: 5, unit: 'g' }],
+    });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'bill', match: '',
+      lines: [{ ingredientId: shared._id, qty: 2, unit: 'g' }],
+    });
+
+    const { deltas } = await mod.collectOrderDeltas(
+      { orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 2 }] }, RID);
+    // item 2x10 + category 2x5 + bill 1x2 = 32g
+    assert.equal(deltas.get(String(shared._id)), 0.032);
+  });
+
+  it('(i) an item with no rule anywhere contributes nothing and is not an error', async () => {
+    const mi = await MenuItem.create({ restaurantId: RID, name: 'Untracked', price: 10, category: 'Misc' });
+    const res = await mod.collectOrderDeltas(
+      { orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 1 }] }, RID);
+    assert.equal(res.deltas.size, 0);
+    assert.equal(res.unresolved.length, 0);
+  });
+
+  it('(j) a line with no menuItemId is reported as unresolved, not silently skipped', async () => {
+    const res = await mod.collectOrderDeltas(
+      { orderType: 'dine_in', items: [{ name: 'Mystery item', quantity: 1 }] }, RID);
+    assert.equal(res.unresolved.length, 1);
+    assert.match(res.unresolved[0].reason, /no_menu_item/);
+  });
+});
+```
+
+- [ ] **Step 2: Run it, confirm it fails**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/orderScopes.test.js`
+Expected: FAIL — `Cannot find module './orderScopes.js'`.
+
+- [ ] **Step 3: Write it**
+
+Create `server/src/services/v2/orderScopes.js`:
+
+```js
+import mongoose from 'mongoose';
+import RecipeV2 from '../../models/v2/Recipe.js';
+import IngredientV2 from '../../models/v2/Ingredient.js';
+import MenuItem from '../../models/MenuItem.js';
+import { toBaseQuantity } from '../../utils/unitConvert.js';
+import { resolveLineQuantity } from '../../utils/resolveLineQuantity.js';
+
+const round6 = (n) => Math.round((Number(n) || 0) * 1e6) / 1e6;
+
+/** Resolve one v2 rule line to a base-unit quantity for the given variant. */
+function lineQuantity(line, ingredientUnit, variant) {
+  const raw = resolveLineQuantity(
+    {
+      quantity: line.qty,
+      variantQuantities: (line.variants || []).map((v) => ({
+        variantKey: v.key, variantLabel: v.label, quantity: v.qty,
+      })),
+    },
+    variant,
+  );
+  return toBaseQuantity(raw, line.unit, ingredientUnit);
+}
+
+/**
+ * Everything one order consumes, across every rule scope it touches.
+ *
+ * An order can hit five scopes: `item` and `category` per line, `option` per
+ * selected modifier, and `bill` and `order_type` once for the whole order.
+ * The legacy engine only ever consulted two of them, and its round-add and
+ * reconcile callers passed `{ menuItemId, quantity }` shortcuts that dropped
+ * variant, modifier and combo context outright. This takes the whole order
+ * and there is no shortcut signature to pass instead.
+ *
+ * @param {{ orderType?: string, items: Array }} order
+ * @param {string|ObjectId} restaurantId
+ * @returns {Promise<{ deltas: Map<string, number>, scopesHit: Array, unresolved: Array }>}
+ *   `deltas` is ingredientId -> positive quantity consumed, in the ingredient's own unit.
+ */
+export async function collectOrderDeltas(order, restaurantId) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const items = Array.isArray(order?.items) ? order.items : [];
+  const deltas = new Map();
+  const scopesHit = [];
+  const unresolved = [];
+
+  // 1. Which menu items does this order reference, directly or via a combo?
+  const menuItemIds = new Set();
+  for (const line of items) {
+    if (line.menuItemId) menuItemIds.add(String(line.menuItemId));
+    else unresolved.push({ reason: 'no_menu_item', detail: `Order line "${line.name || '(unnamed)'}" has no menuItemId, so nothing could be deducted for it` });
+    for (const sel of line.comboSelections || []) {
+      if (sel.menuItemId) menuItemIds.add(String(sel.menuItemId));
+    }
+  }
+
+  // 2. Categories, for category-scope rules. MenuItem.category is a required
+  //    String — this codebase has no categoryId field and no MenuCategory
+  //    model — so category rules key on that name.
+  const menuItems = menuItemIds.size
+    ? await MenuItem.find({ _id: { $in: [...menuItemIds] }, restaurantId: rid })
+        .select('_id category')
+        .lean()
+    : [];
+  const categoryByItem = new Map(menuItems.map((m) => [String(m._id), m.category || null]));
+
+  // 3. Option labels actually selected on this order.
+  const optionLabels = new Set();
+  for (const line of items) {
+    for (const sm of line.selectedModifiers || []) {
+      if (sm.label) optionLabels.add(sm.label);
+    }
+  }
+
+  // 4. Load every rule this order could touch, in one query.
+  const matchClauses = [
+    { scope: 'item', match: { $in: [...menuItemIds] } },
+    { scope: 'category', match: { $in: [...new Set([...categoryByItem.values()].filter(Boolean))] } },
+    { scope: 'option', match: { $in: [...optionLabels] } },
+    { scope: 'bill' },
+  ];
+  if (order?.orderType) matchClauses.push({ scope: 'order_type', match: String(order.orderType) });
+
+  const rules = await RecipeV2.find({ restaurantId: rid, $or: matchClauses }).lean();
+  if (!rules.length) return { deltas, scopesHit, unresolved };
+
+  // 5. Ingredient units, needed to convert every line into base quantities.
+  const ingIds = [...new Set(rules.flatMap((r) => (r.lines || []).map((l) => String(l.ingredientId))))];
+  const ings = await IngredientV2.find({ _id: { $in: ingIds }, restaurantId: rid })
+    .select('_id unit')
+    .lean();
+  const unitById = new Map(ings.map((i) => [String(i._id), i.unit]));
+
+  const ruleFor = (scope, match) =>
+    rules.find((r) => r.scope === scope && String(r.match || '') === String(match || ''));
+
+  const add = (rule, multiplier, variant) => {
+    if (!rule || !(rule.lines || []).length || multiplier <= 0) return;
+    const yieldVal = Number(rule.yield) || 1;
+    for (const line of rule.lines) {
+      const id = String(line.ingredientId);
+      const per = lineQuantity(line, unitById.get(id), variant);
+      if (per <= 0) continue;
+      deltas.set(id, round6((deltas.get(id) || 0) + (per * multiplier) / yieldVal));
+    }
+    scopesHit.push({ scope: rule.scope, match: rule.match, lines: rule.lines.length });
+  };
+
+  // 6. Per line: item scope (plus combo components), category scope, option scope.
+  for (const line of items) {
+    const qty = Number(line.quantity) || 1;
+    const variant = { variantKey: line.variantKey, variantLabel: line.variantLabel };
+
+    if (line.menuItemId) {
+      add(ruleFor('item', String(line.menuItemId)), qty, variant);
+      const cat = categoryByItem.get(String(line.menuItemId));
+      if (cat) add(ruleFor('category', cat), qty, variant);
+    }
+
+    for (const sel of line.comboSelections || []) {
+      if (!sel.menuItemId) continue;
+      add(ruleFor('item', String(sel.menuItemId)), qty, variant);
+      const cat = categoryByItem.get(String(sel.menuItemId));
+      if (cat) add(ruleFor('category', cat), qty, variant);
+    }
+
+    for (const sm of line.selectedModifiers || []) {
+      if (!sm.label) continue;
+      add(ruleFor('option', sm.label), qty, variant);
+    }
+  }
+
+  // 7. Once per order: bill and order_type.
+  add(ruleFor('bill', ''), 1, {});
+  if (order?.orderType) add(ruleFor('order_type', String(order.orderType)), 1, {});
+
+  return { deltas, scopesHit, unresolved };
+}
+```
+
+- [ ] **Step 4: Run it, confirm 10/10 pass**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/orderScopes.test.js`
+Expected: PASS — `# pass 10`, `# fail 0`.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add server/src/services/v2/orderScopes.js server/src/services/v2/orderScopes.test.js
+git commit -m "feat(inventory-v2): collect every rule scope one order touches
+
+Takes the whole order rather than a {menuItemId, quantity} shortcut —
+the shortcut signature is exactly how the legacy round-add and reconcile
+paths came to drop variant, modifier and combo context."
+```
+
+---
+
+### Task 4: `applyOrderStock` / `restoreOrderStock`, with visible failures
+
+**Files:**
+- Create: `server/src/services/v2/orderStock.service.js`
+- Test: `server/src/services/v2/orderStock.service.test.js`
+- Modify: `server/src/models/InventoryAlert.js` (add one enum value)
+
+**Interfaces:**
+- Consumes: `collectOrderDeltas` (Task 3), `applyStockChange` + `verifyLedgerInvariant` (Slice 1)
+- Produces:
+  - `applyOrderStock(order, restaurantId, meta) → Promise<{ applied: number, deltas: object, unresolved: Array, alerted: boolean }>`
+  - `restoreOrderStock(order, restaurantId, meta) → Promise<{ applied: number, … }>`
+  - `meta`: `{ performedBy?, referenceType? }` — `referenceType` defaults to `'order'`
+
+The legacy engine swallowed every error into `console.error` behind a fire-and-forget response, so a failed deduction was invisible forever. And `orderRound.service.js` carries a comment claiming a stock failure "must abort before the items reach the bill" — unreachable, because the function it called could not throw.
+
+- [ ] **Step 1: Add the alert type**
+
+In `server/src/models/InventoryAlert.js`, extend the `alertType` enum to:
+
+```js
+      enum: ['expiring', 'low_stock', 'overstock', 'waste_pattern', 'stock_apply_failed'],
+```
+
+- [ ] **Step 2: Write the failing test**
+
+Create `server/src/services/v2/orderStock.service.test.js`:
+
+```js
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongod, IngredientV2, RecipeV2, StockLogV2, MenuItem, InventoryAlert, ledger, mod;
+const RID = new mongoose.Types.ObjectId();
+
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'orderStockTest' });
+  IngredientV2 = (await import('../../models/v2/Ingredient.js')).default;
+  RecipeV2 = (await import('../../models/v2/Recipe.js')).default;
+  StockLogV2 = (await import('../../models/v2/StockLog.js')).default;
+  MenuItem = (await import('../../models/MenuItem.js')).default;
+  InventoryAlert = (await import('../../models/InventoryAlert.js')).default;
+  ledger = await import('./stockLedger.service.js');
+  mod = await import('./orderStock.service.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongod.stop();
+});
+
+beforeEach(async () => {
+  await Promise.all([
+    IngredientV2.deleteMany({}), RecipeV2.deleteMany({}), StockLogV2.deleteMany({}),
+    MenuItem.deleteMany({}), InventoryAlert.deleteMany({}),
+  ]);
+});
+
+async function seedDosa(stockKg = 5) {
+  const batter = await ledger.createIngredient(RID, { name: 'Batter', unit: 'kg', stock: stockKg });
+  const mi = await MenuItem.create({ restaurantId: RID, name: 'Dosa', price: 90, category: 'Mains' });
+  await RecipeV2.create({
+    restaurantId: RID, scope: 'item', match: String(mi._id),
+    lines: [{ ingredientId: batter._id, qty: 100, unit: 'g' }],
+  });
+  return { batter, mi };
+}
+
+describe('applyOrderStock', () => {
+  it('(a) deducts, writes consumption rows, and preserves the invariant', async () => {
+    const { batter, mi } = await seedDosa(5);
+    const order = { _id: new mongoose.Types.ObjectId(), orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 3 }] };
+
+    const res = await mod.applyOrderStock(order, RID, {});
+    assert.equal(res.applied, 1);
+
+    const fresh = await IngredientV2.findById(batter._id).lean();
+    assert.equal(fresh.stock, 4.7, '5kg minus 300g');
+
+    const rows = await StockLogV2.find({ ingredientId: batter._id, type: 'consumption' }).lean();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].quantity, -0.3);
+    assert.equal(String(rows[0].referenceId), String(order._id));
+
+    const inv = await ledger.verifyLedgerInvariant(RID);
+    assert.equal(inv.ok, true, JSON.stringify(inv.mismatches));
+  });
+
+  it('(b) restore is the exact inverse', async () => {
+    const { batter, mi } = await seedDosa(5);
+    const order = { _id: new mongoose.Types.ObjectId(), orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 3 }] };
+
+    await mod.applyOrderStock(order, RID, {});
+    await mod.restoreOrderStock(order, RID, {});
+
+    const fresh = await IngredientV2.findById(batter._id).lean();
+    assert.equal(fresh.stock, 5);
+    const inv = await ledger.verifyLedgerInvariant(RID);
+    assert.equal(inv.ok, true);
+  });
+
+  it('(c) an order touching nothing is a clean no-op', async () => {
+    const mi = await MenuItem.create({ restaurantId: RID, name: 'Untracked', price: 10, category: 'Misc' });
+    const res = await mod.applyOrderStock(
+      { _id: new mongoose.Types.ObjectId(), orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 1 }] },
+      RID, {},
+    );
+    assert.equal(res.applied, 0);
+    assert.equal(res.alerted, false);
+  });
+
+  it('(d) an unresolvable line raises an alert instead of vanishing', async () => {
+    await seedDosa(5);
+    const res = await mod.applyOrderStock(
+      { _id: new mongoose.Types.ObjectId(), orderType: 'dine_in', items: [{ name: 'Mystery', quantity: 1 }] },
+      RID, {},
+    );
+    assert.equal(res.unresolved.length, 1);
+    assert.equal(res.alerted, true);
+
+    const alerts = await InventoryAlert.find({ restaurantId: RID, alertType: 'stock_apply_failed' }).lean();
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0].suggestedAction, /Mystery/);
+  });
+
+  it('(e) a thrown failure raises an alert AND rethrows — callers decide', async () => {
+    const { mi } = await seedDosa(5);
+    const order = { _id: new mongoose.Types.ObjectId(), orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 1 }] };
+
+    // An invalid referenceType makes applyStockChange throw before writing.
+    await assert.rejects(
+      mod.applyOrderStock(order, RID, { referenceType: 'not_a_real_reference' }),
+      /referenceType/,
+    );
+
+    const alerts = await InventoryAlert.find({ restaurantId: RID, alertType: 'stock_apply_failed' }).lean();
+    assert.equal(alerts.length, 1, 'the failure must be visible to the owner, not just thrown');
+    const inv = await ledger.verifyLedgerInvariant(RID);
+    assert.equal(inv.ok, true, 'a failed apply must leave stock consistent');
+  });
+
+  it('(f) deducting is scoped to one restaurant', async () => {
+    const { batter, mi } = await seedDosa(5);
+    const otherRid = new mongoose.Types.ObjectId();
+    const res = await mod.applyOrderStock(
+      { _id: new mongoose.Types.ObjectId(), orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 1 }] },
+      otherRid, {},
+    );
+    assert.equal(res.applied, 0);
+    const fresh = await IngredientV2.findById(batter._id).lean();
+    assert.equal(fresh.stock, 5);
+  });
+});
+```
+
+- [ ] **Step 3: Run it, confirm it fails**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/orderStock.service.test.js`
+Expected: FAIL — `Cannot find module './orderStock.service.js'`.
+
+- [ ] **Step 4: Write it**
+
+Create `server/src/services/v2/orderStock.service.js`:
+
+```js
+import mongoose from 'mongoose';
+import InventoryAlert from '../../models/InventoryAlert.js';
+import { collectOrderDeltas } from './orderScopes.js';
+import { applyStockChange } from './stockLedger.service.js';
+
+/**
+ * Record a deduction problem where an owner will actually see it.
+ *
+ * The legacy engine swallowed every failure into console.error behind a
+ * fire-and-forget response, so a deduction that never happened was invisible
+ * forever — the stock report simply drifted. An alert row is the difference
+ * between a silent wrong number and a visible one.
+ */
+async function raiseAlert(restaurantId, orderId, detail) {
+  try {
+    await InventoryAlert.create({
+      restaurantId,
+      ingredientId: new mongoose.Types.ObjectId(), // not ingredient-specific
+      ingredientName: 'Order stock',
+      alertType: 'stock_apply_failed',
+      severity: 'critical',
+      details: { orderId: orderId ? String(orderId) : null },
+      suggestedAction: detail,
+    });
+    return true;
+  } catch (err) {
+    // An alert that cannot be written must not mask the original problem.
+    console.error('[orderStock] could not record stock_apply_failed alert:', err.message);
+    return false;
+  }
+}
+
+async function applySigned(order, restaurantId, meta, sign) {
+  const { deltas, unresolved } = await collectOrderDeltas(order, restaurantId);
+
+  let alerted = false;
+  if (unresolved.length) {
+    alerted = await raiseAlert(
+      restaurantId, order?._id,
+      unresolved.map((u) => u.detail).join(' · '),
+    );
+  }
+
+  const changes = [...deltas.entries()]
+    .filter(([, qty]) => qty > 0)
+    .map(([ingredientId, qty]) => ({ ingredientId, delta: sign * qty }));
+
+  if (!changes.length) {
+    return { applied: 0, deltas: Object.fromEntries(deltas), unresolved, alerted };
+  }
+
+  try {
+    const res = await applyStockChange(restaurantId, changes, {
+      type: sign < 0 ? 'consumption' : 'adjustment',
+      referenceType: meta.referenceType || 'order',
+      referenceId: order?._id,
+      performedBy: meta.performedBy,
+      note: meta.note,
+    });
+    return { applied: res.applied, deltas: Object.fromEntries(deltas), unresolved, alerted };
+  } catch (err) {
+    // Raise the alert, then rethrow. Unlike the legacy path this does NOT
+    // swallow — orderRound.service.js carries a comment claiming a stock
+    // failure must abort before the items reach the bill, which was
+    // unreachable because the function it called could never throw.
+    await raiseAlert(restaurantId, order?._id, `Stock could not be applied: ${err.message}`);
+    throw err;
+  }
+}
+
+/**
+ * Deduct everything one order consumes, across every rule scope it touches.
+ *
+ * @param {{ _id?: any, orderType?: string, items: Array }} order - the WHOLE order
+ * @param {string|ObjectId} restaurantId
+ * @param {{ performedBy?: any, referenceType?: string, note?: string }} meta
+ */
+export async function applyOrderStock(order, restaurantId, meta = {}) {
+  return applySigned(order, restaurantId, meta, -1);
+}
+
+/**
+ * Give back everything an order consumed. Exact inverse of applyOrderStock,
+ * computed from the same rules rather than from a stored deduction, so a
+ * recipe edited between order and cancel restores what the rules say today.
+ */
+export async function restoreOrderStock(order, restaurantId, meta = {}) {
+  return applySigned(order, restaurantId, { ...meta, referenceType: meta.referenceType || 'order_cancel' }, +1);
+}
+```
+
+- [ ] **Step 5: Run it, confirm 6/6 pass**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/orderStock.service.test.js`
+Expected: PASS — `# pass 6`, `# fail 0`.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add server/src/services/v2/orderStock.service.js server/src/services/v2/orderStock.service.test.js server/src/models/InventoryAlert.js
+git commit -m "feat(inventory-v2): applyOrderStock, with failures the owner can see
+
+Deduction failures now write an InventoryAlert and rethrow, instead of
+disappearing into console.error behind a fire-and-forget response."
+```
+
+---
+
+### Task 5: The flag-gated router
+
+**Files:**
+- Create: `server/src/services/v2/stockRouter.js`
+- Test: `server/src/services/v2/stockRouter.test.js`
+
+**Interfaces:**
+- Consumes: `applyOrderStock` / `restoreOrderStock` (Task 4), the legacy `deductRecipeStock` / `restoreRecipeStock` / `deductPackaging` / `restorePackaging`
+- Produces:
+  - `routeOrderDeduction(order, restaurantId, meta) → Promise<{ engine: 'v2'|'legacy' }>`
+  - `routeOrderRestore(order, restaurantId, meta) → Promise<{ engine: 'v2'|'legacy' }>`
+  - `isInventoryV2(restaurantId) → Promise<boolean>` (memoised for 30s)
+
+This is the seam that lets every call site be rewritten once, while no outlet's behaviour changes until it is cut over.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `server/src/services/v2/stockRouter.test.js`:
+
+```js
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongod, Restaurant, IngredientV2, RecipeV2, MenuItem, Ingredient, ledger, mod;
+
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'stockRouterTest' });
+  Restaurant = (await import('../../models/Restaurant.js')).default;
+  IngredientV2 = (await import('../../models/v2/Ingredient.js')).default;
+  RecipeV2 = (await import('../../models/v2/Recipe.js')).default;
+  MenuItem = (await import('../../models/MenuItem.js')).default;
+  Ingredient = (await import('../../models/Ingredient.js')).default;
+  ledger = await import('./stockLedger.service.js');
+  mod = await import('./stockRouter.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongod.stop();
+});
+
+beforeEach(async () => {
+  await Promise.all([
+    Restaurant.deleteMany({}), IngredientV2.deleteMany({}), RecipeV2.deleteMany({}),
+    MenuItem.deleteMany({}), Ingredient.deleteMany({}),
+  ]);
+  mod.__clearFlagCache();
+});
+
+async function outlet(v2) {
+  return Restaurant.create({ name: 'Outlet', flags: { inventoryV2: v2 } });
+}
+
+describe('routeOrderDeduction', () => {
+  it('(a) an outlet with the flag off uses the legacy engine and leaves v2 untouched', async () => {
+    const r = await outlet(false);
+    const v2ing = await ledger.createIngredient(r._id, { name: 'Batter', unit: 'kg', stock: 5 });
+    const mi = await MenuItem.create({ restaurantId: r._id, name: 'Dosa', price: 90, category: 'Mains' });
+    await RecipeV2.create({
+      restaurantId: r._id, scope: 'item', match: String(mi._id),
+      lines: [{ ingredientId: v2ing._id, qty: 100, unit: 'g' }],
+    });
+
+    const res = await mod.routeOrderDeduction(
+      { _id: new mongoose.Types.ObjectId(), orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 1 }] },
+      r._id, {},
+    );
+    assert.equal(res.engine, 'legacy');
+    const fresh = await IngredientV2.findById(v2ing._id).lean();
+    assert.equal(fresh.stock, 5, 'v2 stock must not move for a legacy outlet');
+  });
+
+  it('(b) an outlet with the flag on uses the v2 engine', async () => {
+    const r = await outlet(true);
+    const v2ing = await ledger.createIngredient(r._id, { name: 'Batter', unit: 'kg', stock: 5 });
+    const mi = await MenuItem.create({ restaurantId: r._id, name: 'Dosa', price: 90, category: 'Mains' });
+    await RecipeV2.create({
+      restaurantId: r._id, scope: 'item', match: String(mi._id),
+      lines: [{ ingredientId: v2ing._id, qty: 100, unit: 'g' }],
+    });
+
+    const res = await mod.routeOrderDeduction(
+      { _id: new mongoose.Types.ObjectId(), orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 2 }] },
+      r._id, {},
+    );
+    assert.equal(res.engine, 'v2');
+    const fresh = await IngredientV2.findById(v2ing._id).lean();
+    assert.equal(fresh.stock, 4.8);
+  });
+
+  it('(c) an unknown restaurant falls back to legacy rather than throwing', async () => {
+    const res = await mod.routeOrderDeduction(
+      { _id: new mongoose.Types.ObjectId(), orderType: 'dine_in', items: [] },
+      new mongoose.Types.ObjectId(), {},
+    );
+    assert.equal(res.engine, 'legacy');
+  });
+
+  it('(d) the flag lookup is cached, so a punch does not re-query per call', async () => {
+    const r = await outlet(true);
+    assert.equal(await mod.isInventoryV2(r._id), true);
+    // Flip it behind the cache — the cached answer must persist.
+    await Restaurant.updateOne({ _id: r._id }, { $set: { 'flags.inventoryV2': false } });
+    assert.equal(await mod.isInventoryV2(r._id), true, 'still cached');
+    mod.__clearFlagCache();
+    assert.equal(await mod.isInventoryV2(r._id), false, 'fresh after clear');
+  });
+});
+
+describe('routeOrderRestore', () => {
+  it('(e) restore routes by the same flag', async () => {
+    const r = await outlet(true);
+    const v2ing = await ledger.createIngredient(r._id, { name: 'Batter', unit: 'kg', stock: 5 });
+    const mi = await MenuItem.create({ restaurantId: r._id, name: 'Dosa', price: 90, category: 'Mains' });
+    await RecipeV2.create({
+      restaurantId: r._id, scope: 'item', match: String(mi._id),
+      lines: [{ ingredientId: v2ing._id, qty: 100, unit: 'g' }],
+    });
+    const order = { _id: new mongoose.Types.ObjectId(), orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 2 }] };
+
+    await mod.routeOrderDeduction(order, r._id, {});
+    const res = await mod.routeOrderRestore(order, r._id, {});
+    assert.equal(res.engine, 'v2');
+    const fresh = await IngredientV2.findById(v2ing._id).lean();
+    assert.equal(fresh.stock, 5);
+  });
+});
+```
+
+- [ ] **Step 2: Run it, confirm it fails**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/stockRouter.test.js`
+Expected: FAIL — `Cannot find module './stockRouter.js'`.
+
+- [ ] **Step 3: Write it**
+
+Create `server/src/services/v2/stockRouter.js`:
+
+```js
+import Restaurant from '../../models/Restaurant.js';
+import { applyOrderStock, restoreOrderStock } from './orderStock.service.js';
+import { deductRecipeStock, restoreRecipeStock } from '../inventory.service.js';
+import { deductPackaging, restorePackaging } from '../packaging.service.js';
+
+/**
+ * The seam between the legacy deduction engine and the v2 one.
+ *
+ * Every order call site talks to this, so the wiring is rewritten once while
+ * an outlet's behaviour changes only when someone deliberately sets
+ * flags.inventoryV2 for it. With the flag off — which is everywhere, today —
+ * the legacy path runs exactly as before.
+ */
+
+const CACHE_MS = 30_000;
+const flagCache = new Map(); // restaurantId -> { value, at }
+
+/** Test seam: drop the memoised flag answers. */
+export function __clearFlagCache() {
+  flagCache.clear();
+}
+
+/**
+ * Is this outlet on inventory v2? Memoised for 30s — a punch resolves several
+ * stock calls and must not re-query per call.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @returns {Promise<boolean>}
+ */
+export async function isInventoryV2(restaurantId) {
+  const key = String(restaurantId);
+  const hit = flagCache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+
+  let value = false;
+  try {
+    const r = await Restaurant.findById(restaurantId).select('flags.inventoryV2').lean();
+    value = r?.flags?.inventoryV2 === true;
+  } catch (err) {
+    // A lookup failure must not take the punch down; legacy is the safe default.
+    console.error('[stockRouter] flag lookup failed, defaulting to legacy:', err.message);
+    value = false;
+  }
+  flagCache.set(key, { value, at: Date.now() });
+  return value;
+}
+
+/**
+ * Deduct stock for an order through whichever engine this outlet is on.
+ *
+ * @param {object} order - the WHOLE order, so no context is lost
+ * @param {string|ObjectId} restaurantId
+ * @param {{ performedBy?: any, referenceType?: string }} meta
+ * @returns {Promise<{ engine: 'v2'|'legacy' }>}
+ */
+export async function routeOrderDeduction(order, restaurantId, meta = {}) {
+  if (await isInventoryV2(restaurantId)) {
+    await applyOrderStock(order, restaurantId, meta);
+    return { engine: 'v2' };
+  }
+  // Legacy: recipes and packaging are two separate pipelines.
+  await deductRecipeStock(order.items, restaurantId, { orderId: order._id, performedBy: meta.performedBy });
+  await deductPackaging(order, restaurantId, { performedBy: meta.performedBy });
+  return { engine: 'legacy' };
+}
+
+/**
+ * Give stock back for an order through whichever engine this outlet is on.
+ *
+ * @param {object} order - the WHOLE order
+ * @param {string|ObjectId} restaurantId
+ * @param {{ performedBy?: any, referenceType?: string, packaging?: boolean }} meta
+ *   `packaging: false` skips the legacy packaging restore, matching the legacy
+ *   behaviour where a per-item void restores recipe stock but not packaging.
+ * @returns {Promise<{ engine: 'v2'|'legacy' }>}
+ */
+export async function routeOrderRestore(order, restaurantId, meta = {}) {
+  if (await isInventoryV2(restaurantId)) {
+    await restoreOrderStock(order, restaurantId, meta);
+    return { engine: 'v2' };
+  }
+  await restoreRecipeStock(order.items, restaurantId, { orderId: order._id, performedBy: meta.performedBy });
+  if (meta.packaging !== false) {
+    await restorePackaging(order, restaurantId, { performedBy: meta.performedBy });
+  }
+  return { engine: 'legacy' };
+}
+```
+
+- [ ] **Step 4: Run it, confirm 5/5 pass**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/stockRouter.test.js`
+Expected: PASS — `# pass 5`, `# fail 0`.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add server/src/services/v2/stockRouter.js server/src/services/v2/stockRouter.test.js
+git commit -m "feat(inventory-v2): flag-gated router between legacy and v2 engines
+
+Every call site talks to this seam, so the wiring is rewritten once while
+no outlet's behaviour changes until flags.inventoryV2 is set for it."
+```
+
+---
+
+### Task 6: Wire the order lifecycle through the router
+
+**Files:**
+- Modify: `server/src/controllers/order.controller.js` (punch paths ~758 and ~1396; cancel ~3008; void ~3540; decrement ~3633)
+- Modify: `server/src/controllers/orderApproval.controller.js:35-45`
+- Test: `server/src/controllers/v2OrderWiring.test.js`
+
+**Interfaces:**
+- Consumes: `routeOrderDeduction` / `routeOrderRestore` (Task 5)
+- Produces: no new exports — this rewires existing call sites
+
+- [ ] **Step 1: Write the failing test**
+
+Create `server/src/controllers/v2OrderWiring.test.js`. This asserts on the *source*, because the call sites live inside large controllers whose full request path is impractical to stand up here — and the defect being prevented is precisely a call site that still uses a shortcut signature.
+
+```js
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const order = readFileSync(new URL('./order.controller.js', import.meta.url), 'utf8');
+const approval = readFileSync(new URL('./orderApproval.controller.js', import.meta.url), 'utf8');
+const round = readFileSync(new URL('../services/orderRound.service.js', import.meta.url), 'utf8');
+const reconcile = readFileSync(new URL('../services/orderReconcile.service.js', import.meta.url), 'utf8');
+
+describe('order lifecycle is wired through the stock router', () => {
+  it('(a) order.controller no longer calls the legacy engine directly', () => {
+    for (const fn of ['deductRecipeStock(', 'restoreRecipeStock(', 'deductPackaging(', 'restorePackaging(']) {
+      assert.equal(order.includes(fn), false, `order.controller must not call ${fn} directly — route it`);
+    }
+  });
+
+  it('(b) order.controller calls the router', () => {
+    assert.match(order, /routeOrderDeduction\(/);
+    assert.match(order, /routeOrderRestore\(/);
+  });
+
+  it('(c) orderApproval routes its restore', () => {
+    assert.equal(approval.includes('restoreRecipeStock('), false);
+    assert.match(approval, /routeOrderRestore\(/);
+  });
+
+  it('(d) no call site passes a {menuItemId, quantity} shortcut', () => {
+    // This is the exact shape that lost variant, modifier and combo context.
+    const shortcut = /\{\s*menuItemId:[^}]*quantity:[^}]*\}\s*\]/;
+    for (const [name, src] of [['orderRound', round], ['orderReconcile', reconcile]]) {
+      assert.equal(shortcut.test(src), false, `${name} still builds a shortcut order line`);
+    }
+  });
+});
+```
+
+- [ ] **Step 2: Run it, confirm it fails**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/controllers/v2OrderWiring.test.js`
+Expected: FAIL — tests (a), (c) and (d) fail; the legacy calls are still there.
+
+- [ ] **Step 3: Rewire the two punch paths**
+
+In `server/src/controllers/order.controller.js`, replace the import at line 44-46:
+
+```js
+import { routeOrderDeduction, routeOrderRestore } from '../services/v2/stockRouter.js';
+```
+
+(remove the `deductRecipeStock`/`restoreRecipeStock` and `deductPackaging`/`restorePackaging` imports.)
+
+At **both** punch sites, replace the three-call block:
+
+```js
+        await deductItemStock(orderItems, restaurantId, io);
+        await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
+        await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
+```
+
+with:
+
+```js
+        await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
+```
+
+`deductItemStock` is removed entirely here — Task 9 retires it. Passing `order` rather than `orderItems` is the point: the router needs `orderType` for order-type scope and the full lines for variants and modifiers.
+
+- [ ] **Step 4: Rewire cancel, void and decrement**
+
+At the cancel site (~3008), replace the `restoreRecipeStock` + `restorePackaging` pair with:
+
+```js
+    await routeOrderRestore(order, restaurantId, { performedBy: req.user?.id });
+```
+
+At the void site (~3540), replace `restoreRecipeStock([item], …)` with a single-line order that keeps the item's full context:
+
+```js
+      await routeOrderRestore(
+        { _id: order._id, orderType: order.orderType, items: [item] },
+        restaurantId,
+        { performedBy: req.user?.id, packaging: false },
+      );
+```
+
+At the decrement site (~3633), the same shape with a quantity of 1:
+
+```js
+      await routeOrderRestore(
+        { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: 1 }] },
+        restaurantId,
+        { performedBy: req.user?.id, packaging: false },
+      );
+```
+
+`packaging: false` preserves today's behaviour: a per-item void gives back recipe stock but not the bill's packaging, because the bill still exists.
+
+- [ ] **Step 5: Rewire orderApproval**
+
+In `server/src/controllers/orderApproval.controller.js`, replace the two try/catch blocks (lines ~35-45) with one:
+
+```js
+  try {
+    await routeOrderRestore(order, restaurantId, { performedBy: opts.performedBy });
+  } catch (err) {
+    console.error('[orderApproval] stock restore failed (non-fatal):', err.message);
+  }
+```
+
+and update the imports to `import { routeOrderRestore } from '../services/v2/stockRouter.js';`.
+
+- [ ] **Step 6: Run the wiring test and the legacy suites**
+
+Run:
+```bash
+cd server && MONGOMS_ARCH=arm64 node --test \
+  src/controllers/v2OrderWiring.test.js \
+  src/services/recipeDeduction.test.js \
+  src/services/restoreRecipeStock.test.js \
+  src/services/stockMutator.service.test.js
+```
+Expected: wiring 4/4 pass; the legacy suites unchanged and green — with the flag off everywhere, the router runs exactly the legacy path.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add server/src/controllers/order.controller.js server/src/controllers/orderApproval.controller.js server/src/controllers/v2OrderWiring.test.js
+git commit -m "refactor(inventory-v2): route the order lifecycle through the stock router
+
+Punch, cancel, void, decrement and approval-reject all pass the whole
+order now. With flags.inventoryV2 off everywhere this is behaviour-neutral."
+```
+
+---
+
+### Task 7: Rounds and reconcile stop dropping context
+
+**Files:**
+- Modify: `server/src/services/orderRound.service.js:44`
+- Modify: `server/src/services/orderReconcile.service.js:52-72`
+- Test: `server/src/services/v2/roundReconcileContext.test.js`
+
+**Interfaces:**
+- Consumes: `routeOrderDeduction` / `routeOrderRestore`
+- Produces: no new exports
+
+Both files build `{ menuItemId, quantity }` objects, so a round-added Half Dosa deducts a Full Dosa's ingredients, its add-ons deduct nothing, and its packaging is never counted. `orderRound.service.js` also carries a comment promising an abort that could not happen.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `server/src/services/v2/roundReconcileContext.test.js`:
+
+```js
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongod, Restaurant, IngredientV2, RecipeV2, MenuItem, ledger, router;
+
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'roundContextTest' });
+  Restaurant = (await import('../../models/Restaurant.js')).default;
+  IngredientV2 = (await import('../../models/v2/Ingredient.js')).default;
+  RecipeV2 = (await import('../../models/v2/Recipe.js')).default;
+  MenuItem = (await import('../../models/MenuItem.js')).default;
+  ledger = await import('./stockLedger.service.js');
+  router = await import('./stockRouter.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongod.stop();
+});
+
+beforeEach(async () => {
+  await Promise.all([
+    Restaurant.deleteMany({}), IngredientV2.deleteMany({}),
+    RecipeV2.deleteMany({}), MenuItem.deleteMany({}),
+  ]);
+  router.__clearFlagCache();
+});
+
+describe('a round-added line keeps its full context', () => {
+  it('(a) variant, modifier and order-type scopes all fire on a round add', async () => {
+    const r = await Restaurant.create({ name: 'Outlet', flags: { inventoryV2: true } });
+    const batter = await ledger.createIngredient(r._id, { name: 'Batter', unit: 'kg', stock: 10 });
+    const cheese = await ledger.createIngredient(r._id, { name: 'Cheese', unit: 'kg', stock: 10 });
+    const bag = await ledger.createIngredient(r._id, { name: 'Carry bag', unit: 'piece', stock: 100 });
+
+    const mi = await MenuItem.create({
+      restaurantId: r._id, name: 'Dosa', price: 90, category: 'Mains',
+      modifierGroups: [{ id: 'g1', name: 'Add', options: [{ id: 'o1', label: 'Extra cheese', price: 20 }] }],
+    });
+    await RecipeV2.create({
+      restaurantId: r._id, scope: 'item', match: String(mi._id),
+      lines: [{
+        ingredientId: batter._id, qty: 100, unit: 'g',
+        variants: [{ key: 'half', label: 'Half', qty: 60 }],
+      }],
+    });
+    await RecipeV2.create({
+      restaurantId: r._id, scope: 'option', match: 'Extra cheese',
+      lines: [{ ingredientId: cheese._id, qty: 30, unit: 'g' }],
+    });
+    await RecipeV2.create({
+      restaurantId: r._id, scope: 'order_type', match: 'delivery',
+      lines: [{ ingredientId: bag._id, qty: 1, unit: 'piece' }],
+    });
+
+    // The shape a round-add must pass: a whole order, not {menuItemId, quantity}.
+    await router.routeOrderDeduction(
+      {
+        _id: new mongoose.Types.ObjectId(),
+        orderType: 'delivery',
+        items: [{
+          menuItemId: mi._id, quantity: 1, variantKey: 'half',
+          selectedModifiers: [{ modifierGroupId: 'g1', optionId: 'o1', label: 'Extra cheese' }],
+        }],
+      },
+      r._id, {},
+    );
+
+    const [b, c, g] = await Promise.all([
+      IngredientV2.findById(batter._id).lean(),
+      IngredientV2.findById(cheese._id).lean(),
+      IngredientV2.findById(bag._id).lean(),
+    ]);
+    assert.equal(b.stock, 9.94, 'the HALF quantity, not the full one');
+    assert.equal(c.stock, 9.97, 'the add-on deducted at all');
+    assert.equal(g.stock, 99, 'the delivery bag counted');
+
+    const inv = await ledger.verifyLedgerInvariant(r._id);
+    assert.equal(inv.ok, true, JSON.stringify(inv.mismatches));
+  });
+});
+```
+
+- [ ] **Step 2: Run it, confirm it passes already**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/roundReconcileContext.test.js`
+Expected: PASS — this pins the engine's behaviour so the wiring changes below cannot regress it. If it fails, stop: the engine is wrong, not the wiring.
+
+- [ ] **Step 3: Rewire the round-add**
+
+In `server/src/services/orderRound.service.js`, replace the import and the deduction block. The current code maps `newLines` down to `{ menuItemId, quantity }`; pass the lines themselves:
+
+```js
+import { routeOrderDeduction } from './v2/stockRouter.js';
+```
+
+```js
+  // 2. Stock first — a failure here aborts before the items reach the bill.
+  //    routeOrderDeduction throws on failure (the legacy path could not, which
+  //    is why the original version of this comment described something that
+  //    could never happen).
+  await routeOrderDeduction(
+    { _id: order._id, orderType: order.orderType, items: newLines },
+    restaurantId,
+    { referenceType: 'order' },
+  );
+```
+
+- [ ] **Step 4: Rewire reconcile**
+
+In `server/src/services/orderReconcile.service.js`, replace the import with:
+
+```js
+import { routeOrderDeduction, routeOrderRestore } from './v2/stockRouter.js';
+```
+
+Then replace each of the four shortcut calls, keeping the full item object and only overriding `quantity` where a delta is being applied:
+
+```js
+      try {
+        await routeOrderRestore(
+          { _id: order._id, orderType: order.orderType, items: [item] },
+          restaurantId, { referenceType: 'reconcile', packaging: false },
+        );
+      } catch (e) { /* unchanged handling */ }
+```
+
+```js
+        await routeOrderDeduction(
+          { _id: order._id, orderType: order.orderType, items: [{ ...item, quantity: newQty - item.quantity }] },
+          restaurantId, { referenceType: 'reconcile' },
+        );
+```
+
+```js
+        try {
+          await routeOrderRestore(
+            { _id: order._id, orderType: order.orderType, items: [{ ...item, quantity: item.quantity - newQty }] },
+            restaurantId, { referenceType: 'reconcile', packaging: false },
+          );
+        } catch (e) { /* unchanged handling */ }
+```
+
+```js
+    await routeOrderDeduction(
+      { _id: order._id, orderType: order.orderType, items: [resolved] },
+      restaurantId, { referenceType: 'reconcile' },
+    );
+```
+
+- [ ] **Step 5: Run the wiring test plus the legacy suites**
+
+Run:
+```bash
+cd server && MONGOMS_ARCH=arm64 node --test \
+  src/controllers/v2OrderWiring.test.js \
+  src/services/v2/roundReconcileContext.test.js \
+  src/services/recipeDeduction.test.js
+```
+Expected: all green. Wiring test (d) now passes — no shortcut shapes remain.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add server/src/services/orderRound.service.js server/src/services/orderReconcile.service.js server/src/services/v2/roundReconcileContext.test.js
+git commit -m "fix(inventory-v2): rounds and reconcile keep variant and modifier context
+
+Both built {menuItemId, quantity} shortcuts, so a round-added Half Dosa
+deducted a Full Dosa's ingredients, its add-ons deducted nothing, and its
+packaging was never counted. orderRound's comment promising an abort on
+stock failure is now true — the router throws where the legacy path could not."
+```
+
+---
+
+### Task 8: Aggregator orders actually deduct
+
+**Files:**
+- Create: `server/src/services/v2/aggregatorItems.js`
+- Test: `server/src/services/v2/aggregatorItems.test.js`
+- Modify: `server/src/controllers/aggregator.webhook.controller.js` (after `Order.create`, ~line 79)
+
+**Interfaces:**
+- Consumes: `MenuItem.externalIds.{swiggyItemId,zomatoItemId}`, `routeOrderDeduction`
+- Produces: `resolveAggregatorItems(items, restaurantId, vendor) → Promise<{ items: Array, unmapped: Array<{ externalItemId, name }> }>`
+
+Swiggy and Zomato orders deduct **nothing** today. It is not simply a missing call: aggregator lines carry `name`, `quantity`, `price` and `externalItemId` but **no `menuItemId`**, so every deduction path keys off a field that isn't there. They must be resolved through `MenuItem.externalIds` first, and anything unmapped must become a visible alert rather than a silent zero.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `server/src/services/v2/aggregatorItems.test.js`:
+
+```js
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongod, MenuItem, mod;
+const RID = new mongoose.Types.ObjectId();
+
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'aggItemsTest' });
+  MenuItem = (await import('../../models/MenuItem.js')).default;
+  mod = await import('./aggregatorItems.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongod.stop();
+});
+
+beforeEach(async () => { await MenuItem.deleteMany({}); });
+
+describe('resolveAggregatorItems', () => {
+  it('(a) maps a swiggy item id to its menu item', async () => {
+    const mi = await MenuItem.create({
+      restaurantId: RID, name: 'Dosa', price: 90, category: 'Mains',
+      externalIds: { swiggyItemId: 'SW-123' },
+    });
+    const { items, unmapped } = await mod.resolveAggregatorItems(
+      [{ name: 'Dosa', quantity: 2, externalItemId: 'SW-123' }], RID, 'swiggy',
+    );
+    assert.equal(unmapped.length, 0);
+    assert.equal(String(items[0].menuItemId), String(mi._id));
+    assert.equal(items[0].quantity, 2);
+  });
+
+  it('(b) maps zomato through its own field', async () => {
+    const mi = await MenuItem.create({
+      restaurantId: RID, name: 'Idli', price: 60, category: 'Mains',
+      externalIds: { zomatoItemId: 'ZO-9' },
+    });
+    const { items } = await mod.resolveAggregatorItems(
+      [{ name: 'Idli', quantity: 1, externalItemId: 'ZO-9' }], RID, 'zomato',
+    );
+    assert.equal(String(items[0].menuItemId), String(mi._id));
+  });
+
+  it('(c) does NOT cross vendors — a swiggy id must not match a zomato mapping', async () => {
+    await MenuItem.create({
+      restaurantId: RID, name: 'Idli', price: 60, category: 'Mains',
+      externalIds: { zomatoItemId: 'X-1' },
+    });
+    const { items, unmapped } = await mod.resolveAggregatorItems(
+      [{ name: 'Idli', quantity: 1, externalItemId: 'X-1' }], RID, 'swiggy',
+    );
+    assert.equal(items.length, 0);
+    assert.equal(unmapped.length, 1);
+  });
+
+  it('(d) an unmapped item is reported, not silently dropped', async () => {
+    const { items, unmapped } = await mod.resolveAggregatorItems(
+      [{ name: 'Mystery', quantity: 3, externalItemId: 'NOPE' }], RID, 'swiggy',
+    );
+    assert.equal(items.length, 0);
+    assert.equal(unmapped.length, 1);
+    assert.equal(unmapped[0].externalItemId, 'NOPE');
+    assert.equal(unmapped[0].name, 'Mystery');
+  });
+
+  it('(e) a mixed order resolves what it can and reports the rest', async () => {
+    await MenuItem.create({
+      restaurantId: RID, name: 'Dosa', price: 90, category: 'Mains',
+      externalIds: { swiggyItemId: 'SW-1' },
+    });
+    const { items, unmapped } = await mod.resolveAggregatorItems(
+      [
+        { name: 'Dosa', quantity: 1, externalItemId: 'SW-1' },
+        { name: 'Ghost', quantity: 1, externalItemId: 'SW-2' },
+      ],
+      RID, 'swiggy',
+    );
+    assert.equal(items.length, 1);
+    assert.equal(unmapped.length, 1);
+  });
+
+  it('(f) an unknown vendor resolves nothing rather than guessing', async () => {
+    await MenuItem.create({
+      restaurantId: RID, name: 'Dosa', price: 90, category: 'Mains',
+      externalIds: { swiggyItemId: 'SW-1' },
+    });
+    const { items, unmapped } = await mod.resolveAggregatorItems(
+      [{ name: 'Dosa', quantity: 1, externalItemId: 'SW-1' }], RID, 'ubereats',
+    );
+    assert.equal(items.length, 0);
+    assert.equal(unmapped.length, 1);
+  });
+});
+```
+
+- [ ] **Step 2: Run it, confirm it fails**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/aggregatorItems.test.js`
+Expected: FAIL — `Cannot find module './aggregatorItems.js'`.
+
+- [ ] **Step 3: Write it**
+
+Create `server/src/services/v2/aggregatorItems.js`:
+
+```js
+import mongoose from 'mongoose';
+import MenuItem from '../../models/MenuItem.js';
+
+/** Which MenuItem.externalIds field a vendor's ids live in. */
+const VENDOR_FIELD = {
+  swiggy: 'externalIds.swiggyItemId',
+  zomato: 'externalIds.zomatoItemId',
+};
+
+/**
+ * Turn aggregator order lines into lines the deduction engine can use.
+ *
+ * Aggregator lines carry name/quantity/price/externalItemId and NO menuItemId,
+ * so every deduction path — legacy and v2 alike — keys off a field that is not
+ * there and silently deducts nothing. Resolving through MenuItem.externalIds is
+ * what makes Swiggy and Zomato sales visible to inventory at all.
+ *
+ * Vendor mappings are deliberately not interchangeable: a Swiggy id must not
+ * match a Zomato mapping, or one aggregator's catalogue would deduct against
+ * the other's.
+ *
+ * @param {Array<{ name?, quantity?, externalItemId? }>} items
+ * @param {string|ObjectId} restaurantId
+ * @param {string} vendor - 'swiggy' | 'zomato'
+ * @returns {Promise<{ items: Array, unmapped: Array<{ externalItemId, name }> }>}
+ */
+export async function resolveAggregatorItems(items, restaurantId, vendor) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const field = VENDOR_FIELD[String(vendor || '').toLowerCase()];
+  const source = Array.isArray(items) ? items : [];
+
+  if (!field) {
+    return {
+      items: [],
+      unmapped: source.map((i) => ({ externalItemId: i.externalItemId || null, name: i.name || null })),
+    };
+  }
+
+  const ids = [...new Set(source.map((i) => i.externalItemId).filter(Boolean))];
+  const matches = ids.length
+    ? await MenuItem.find({ restaurantId: rid, [field]: { $in: ids } })
+        .select(`_id ${field}`)
+        .lean()
+    : [];
+
+  const byExternal = new Map();
+  for (const m of matches) {
+    const key = field === VENDOR_FIELD.swiggy
+      ? m.externalIds?.swiggyItemId
+      : m.externalIds?.zomatoItemId;
+    if (key) byExternal.set(String(key), m._id);
+  }
+
+  const resolved = [];
+  const unmapped = [];
+  for (const line of source) {
+    const menuItemId = line.externalItemId ? byExternal.get(String(line.externalItemId)) : null;
+    if (!menuItemId) {
+      unmapped.push({ externalItemId: line.externalItemId || null, name: line.name || null });
+      continue;
+    }
+    resolved.push({ ...line, menuItemId, quantity: Number(line.quantity) || 1 });
+  }
+
+  return { items: resolved, unmapped };
+}
+```
+
+- [ ] **Step 4: Run it, confirm 6/6 pass**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/aggregatorItems.test.js`
+Expected: PASS — `# pass 6`, `# fail 0`.
+
+- [ ] **Step 5: Wire it into the webhook**
+
+In `server/src/controllers/aggregator.webhook.controller.js`, add the imports:
+
+```js
+import { resolveAggregatorItems } from '../services/v2/aggregatorItems.js';
+import { routeOrderDeduction } from '../services/v2/stockRouter.js';
+import AggregatorAlert from '../models/AggregatorAlert.js';
+```
+
+Immediately after the `const newOrder = await Order.create({ … })` call, add:
+
+```js
+      // Aggregator sales have never reached inventory: these lines carry an
+      // externalItemId and no menuItemId, so every deduction path keyed off a
+      // field that was not there. Resolve, then deduct through the same router
+      // every other channel uses.
+      try {
+        const { items: resolvedItems, unmapped } = await resolveAggregatorItems(
+          orderItems, restaurantId, vendorLower,
+        );
+        if (resolvedItems.length) {
+          await routeOrderDeduction(
+            { _id: newOrder._id, orderType: 'delivery', items: resolvedItems },
+            restaurantId,
+            { referenceType: 'order' },
+          );
+        }
+        for (const u of unmapped) {
+          await AggregatorAlert.create({
+            restaurantId, type: 'unmapped_item', vendor: vendorLower,
+            message: `"${u.name || 'unnamed item'}" (${u.externalItemId || 'no id'}) is not mapped to a menu item, so its stock was not deducted.`,
+          });
+        }
+      } catch (err) {
+        // Never fail the webhook over stock — the aggregator would retry the
+        // order and we would duplicate it. The alert above is the record.
+        console.error('[aggregator] stock deduction failed:', err.message);
+      }
+```
+
+If `AggregatorAlert`'s required fields differ from the above, adjust to satisfy the schema and note it in your report.
+
+- [ ] **Step 6: Run the aggregator suites**
+
+Run:
+```bash
+cd server && MONGOMS_ARCH=arm64 node --test \
+  src/services/v2/aggregatorItems.test.js \
+  src/controllers/aggregator.webhook.controller.test.js
+```
+Expected: both green. The webhook test is vitest-style in some repos — if `node --test` reports "no test suite", run it via `npx vitest run src/controllers/aggregator.webhook.controller.test.js` instead and say which you used.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add server/src/services/v2/aggregatorItems.js server/src/services/v2/aggregatorItems.test.js server/src/controllers/aggregator.webhook.controller.js
+git commit -m "fix(inventory-v2): Swiggy and Zomato orders finally deduct stock
+
+Aggregator lines carry externalItemId and no menuItemId, so every
+deduction path keyed off a missing field and silently deducted nothing.
+Resolve through MenuItem.externalIds, deduct through the shared router,
+and raise an unmapped_item alert for anything that cannot be resolved."
+```
+
+---
+
+### Task 9: Retire the legacy per-dish counter
+
+**Files:**
+- Modify: `server/src/controllers/order.controller.js` (delete `deductItemStock`, ~lines 154-193)
+- Modify: `server/src/services/cron.service.js:490-505` (`startStockResetCron`)
+- Test: `server/src/services/v2/soldOutOwnership.test.js`
+
+**Interfaces:**
+- Consumes: `servable` (Task 2)
+- Produces: no new exports
+
+Two systems write `MenuItem.isAvailable`. `deductItemStock` force-sets it from a per-dish counter while `recomputeAvailability` sets it from ingredient stock, and the midnight cron sets **every** tracked item back to available regardless of whether its ingredients exist. Whichever ran last wins.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `server/src/services/v2/soldOutOwnership.test.js`:
+
+```js
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const order = readFileSync(new URL('../../controllers/order.controller.js', import.meta.url), 'utf8');
+const cron = readFileSync(new URL('../cron.service.js', import.meta.url), 'utf8');
+
+describe('the sold-out flag has one owner', () => {
+  it('(a) deductItemStock is gone from order.controller', () => {
+    assert.equal(order.includes('function deductItemStock'), false);
+    assert.equal(order.includes('deductItemStock('), false);
+  });
+
+  it('(b) the midnight cron no longer force-sets isAvailable', () => {
+    // It reset stockRemaining AND set isAvailable: true for every tracked item,
+    // resurrecting dishes whose ingredients were exhausted.
+    const resetBlock = cron.slice(cron.indexOf('startStockResetCron'), cron.indexOf('startStockResetCron') + 1200);
+    assert.equal(/isAvailable:\s*true/.test(resetBlock), false,
+      'the daily reset must not resurrect dishes the ingredient engine disabled');
+  });
+});
+```
+
+- [ ] **Step 2: Run it, confirm it fails**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/soldOutOwnership.test.js`
+Expected: FAIL — both assertions.
+
+- [ ] **Step 3: Delete `deductItemStock`**
+
+In `server/src/controllers/order.controller.js`, delete the whole `async function deductItemStock(…) { … }` definition (~lines 154-193). Task 6 already removed its two call sites.
+
+- [ ] **Step 4: Narrow the reset cron**
+
+In `server/src/services/cron.service.js`, change the `startStockResetCron` update so it resets only the counter it owns:
+
+```js
+        const result = await MenuItem.updateMany(
+          { stockTrackingEnabled: true, dailyStock: { $gt: 0 } },
+          // Reset only the per-dish counter. This cron used to set
+          // isAvailable: true for every tracked item, which resurrected dishes
+          // the ingredient engine had disabled for having no stock.
+          // Availability has one owner now: the deduction engine.
+          [{ $set: { stockRemaining: '$dailyStock' } }],
+        );
+```
+
+- [ ] **Step 5: Run it plus the order suites**
+
+Run:
+```bash
+cd server && MONGOMS_ARCH=arm64 node --test \
+  src/services/v2/soldOutOwnership.test.js \
+  src/controllers/v2OrderWiring.test.js \
+  src/services/stockMutator.service.test.js
+```
+Expected: all green.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add server/src/controllers/order.controller.js server/src/services/cron.service.js server/src/services/v2/soldOutOwnership.test.js
+git commit -m "refactor(inventory-v2): one owner for the sold-out flag
+
+deductItemStock force-set MenuItem.isAvailable from a per-dish counter
+while recomputeAvailability set it from ingredient stock — whichever ran
+last won. The midnight cron then set every tracked item back to available
+regardless of whether its ingredients existed."
+```
+
+---
+
+### Task 10: The read model stops disagreeing with the engine
+
+**Files:**
+- Modify: `server/src/controllers/unifiedInventory.controller.js:105-118`
+- Test: `server/src/controllers/unifiedInventoryServable.test.js`
+
+**Interfaces:**
+- Consumes: `servableFromLines` (Task 2)
+- Produces: no new exports
+
+`maxServable` is computed with the raw recipe quantity and no unit conversion, so a 200 g line against a kg ingredient reads `floor(stock/200)` instead of `floor(stock/0.2)` — a factor of 1000. The page contradicts what the engine will actually do.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `server/src/controllers/unifiedInventoryServable.test.js`:
+
+```js
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { servableFromLines } from '../services/v2/servable.js';
+
+describe('unified inventory maxServable uses the shared calculation', () => {
+  it('(a) 200g lines against 2kg of stock yield 10 portions, not 0', () => {
+    const id = 'ing-1';
+    const map = new Map([[id, { stock: 2, unit: 'kg', isActive: true }]]);
+    assert.equal(servableFromLines([{ ingredientId: id, qty: 200, unit: 'g' }], map), 10);
+  });
+
+  it('(b) the controller imports the shared helper rather than inlining the maths', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('./unifiedInventory.controller.js', import.meta.url), 'utf8');
+    assert.match(src, /servableFromLines/, 'must use the shared calculation');
+    assert.equal(
+      /Math\.floor\(\(i\.currentStock \|\| 0\) \/ perUnit\)/.test(src), false,
+      'the inline unit-blind computation must be gone',
+    );
+  });
+});
+```
+
+- [ ] **Step 2: Run it, confirm (b) fails**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/controllers/unifiedInventoryServable.test.js`
+Expected: (a) passes, (b) fails — the controller still inlines the maths.
+
+- [ ] **Step 3: Use the shared helper**
+
+In `server/src/controllers/unifiedInventory.controller.js`, add the import:
+
+```js
+import { servableFromLines } from '../services/v2/servable.js';
+```
+
+Replace the `linked` mapping block so each dish's servable count is computed from the recipe's whole line set with unit conversion, rather than from one line's raw quantity:
+
+```js
+      const linked = perUnitRecipes.map(({ recipe, menuItem }) => {
+        // Shared with the deduction engine. The previous inline version used
+        // the raw line quantity with no unit conversion, so a 200g line against
+        // a kg ingredient read 1000x too low and the page contradicted what the
+        // engine would actually do.
+        const lines = (recipe.ingredients || []).map((x) => ({
+          ingredientId: x.ingredientId, qty: x.quantity, unit: x.unit,
+        }));
+        const byId = new Map(
+          (recipe.ingredients || []).map((x) => {
+            const ref = ingredients.find((z) => String(z._id) === String(x.ingredientId));
+            return [String(x.ingredientId), { stock: ref?.currentStock || 0, unit: ref?.unit, isActive: true }];
+          }),
+        );
+        const n = servableFromLines(lines, byId);
+        return {
+          menuItemId: String(menuItem._id),
+          name: menuItem.name,
+          isAvailable: menuItem.isAvailable,
+          availabilityMode: menuItem.availabilityMode,
+          maxServable: Number.isFinite(n) ? n : null,
+        };
+      });
+```
+
+- [ ] **Step 4: Run it, confirm 2/2 pass**
+
+Run: `cd server && MONGOMS_ARCH=arm64 node --test src/controllers/unifiedInventoryServable.test.js`
+Expected: PASS — `# pass 2`, `# fail 0`.
+
+- [ ] **Step 5: Run the whole v2 suite**
+
+Run:
+```bash
+cd server && MONGOMS_ARCH=arm64 node --test \
+  src/models/v2/Ingredient.test.js src/models/v2/Recipe.test.js src/models/v2/StockLog.test.js \
+  src/services/v2/stockLedger.service.test.js src/services/v2/servable.test.js \
+  src/services/v2/orderScopes.test.js src/services/v2/orderStock.service.test.js \
+  src/services/v2/stockRouter.test.js src/services/v2/roundReconcileContext.test.js \
+  src/services/v2/aggregatorItems.test.js src/services/v2/soldOutOwnership.test.js \
+  src/scripts/migrate-inventory-v2.test.js src/scripts/set-inventory-v2-flag.test.js \
+  src/controllers/v2OrderWiring.test.js src/controllers/unifiedInventoryServable.test.js
+```
+Expected: `# fail 0` across all files.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add server/src/controllers/unifiedInventory.controller.js server/src/controllers/unifiedInventoryServable.test.js
+git commit -m "fix(inventory-v2): the inventory page stops disagreeing with the engine
+
+maxServable used the raw recipe quantity with no unit conversion, so a
+200g line against a kg ingredient read 1000x too low. Both sides now call
+the same servableFromLines."
+```
+
+---
+
+## Done when
+
+- Every order channel — POS, PWA, kiosk, round-adds, reconcile **and Swiggy/Zomato** — deducts through one entry point that receives the whole order.
+- A deduction failure writes an `InventoryAlert` the owner can see, and rethrows so callers can decide.
+- `MenuItem.isAvailable` has exactly one writer.
+- The inventory page's `maxServable` and the engine's `servable()` are the same function.
+- `flags.inventoryV2` has a writer, and the migration CLI exits cleanly when it refuses.
+- With the flag off — which is every outlet — behaviour is unchanged and the legacy suites are green.
+
+## Not in this slice
+
+Screens are Slices 3–6. Deleting the legacy collections and dropping the `_v2` suffix is Slice 7. The legacy `deductRecipeStock`/`packaging.service` remain in place, reached through the router, until the last outlet cuts over.

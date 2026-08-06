@@ -86,7 +86,7 @@ One collection absorbing `Recipe`, `MenuItem.stockLink`, Preparation links, modi
 ```
 Recipe {
   scope: item | option | category | bill | order_type | production
-  match: <menuItemId | optionLabel | categoryId | orderType | ingredientId>
+  match: <menuItemId | optionLabel | categoryName | orderType | ingredientId>
   lines: [ { ingredientId, qty, unit, variants:[{ key, label, qty }] } ]
   yield                          // batch divisor; production scope only
 }
