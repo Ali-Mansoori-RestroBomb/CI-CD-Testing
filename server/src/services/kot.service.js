@@ -196,7 +196,12 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   // covers several courses (e.g. Main Course + Rice/Bread) clubs onto one ticket
   // with no extra mapping. Items carry stationName; courseOrder comes from the
   // menu, resolved in ONE query so this works on existing orders with no migration.
-  const stations = settings.kitchen?.stations || [];
+  //
+  // Gated on flags.kotStationRouting, OFF by default. Without it we ignore any
+  // printerKey sitting on the stations and fall straight through to the single
+  // kitchen ticket — a store that never asked for routing must print exactly what
+  // it printed before, even if a station was mapped to a printer at some point.
+  const stations = restaurant?.flags?.kotStationRouting ? (settings.kitchen?.stations || []) : [];
   let routedItems = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
   const anyRouted = stations.some((st) => st?.printerKey);
 

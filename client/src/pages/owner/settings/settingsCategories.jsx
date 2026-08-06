@@ -452,6 +452,10 @@ export const SETTINGS_CATEGORIES = [
         // Beside the KOT toggles — it is a KOT concern, not a printer-mode one.
         id: 'kot-routing',
         label: 'KOT printer routing',
+        // Per-store opt-in, off by default. Most kitchens run one printer and one
+        // ticket; showing them a routing table invites a mis-set that splits their
+        // slips. The server ignores routing for the same stores (kot.service.js).
+        gate: (r) => r?.flags?.kotStationRouting === true,
         render: ({ restaurant, refetch, notify }) => (
           <KotStationRouting
             restaurant={restaurant}

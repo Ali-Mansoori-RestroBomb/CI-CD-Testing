@@ -47,6 +47,30 @@ describe('settings registry', () => {
   });
 });
 
+describe('KOT printer routing is per-store opt-in', () => {
+  // Most kitchens run one printer and one ticket. Routing is only shown to a store
+  // that has flags.kotStationRouting on; the server ignores it for everyone else.
+  const kitchenSections = (r) =>
+    (getVisibleCategories(r).find((c) => c.id === 'kitchen')?.sections ?? []).map((s) => s.id);
+
+  it('is hidden for a store without the flag', () => {
+    expect(kitchenSections(base)).not.toContain('kot-routing');
+  });
+
+  it('is hidden when the flag is explicitly off', () => {
+    expect(kitchenSections({ ...base, flags: { kotStationRouting: false } })).not.toContain('kot-routing');
+  });
+
+  it('appears for a store that has opted in', () => {
+    expect(kitchenSections({ ...base, flags: { kotStationRouting: true } })).toContain('kot-routing');
+  });
+
+  it('leaves the normal KOT settings visible either way', () => {
+    expect(kitchenSections(base)).toContain('kot');
+    expect(kitchenSections({ ...base, flags: { kotStationRouting: true } })).toContain('kot');
+  });
+});
+
 describe('UPI payment QR lives under Billing & charges', () => {
   // It used to sit under Fast POS. That category is gated on the fastPos plan
   // feature — so a store without Fast POS could not open its own UPI settings,

@@ -23,12 +23,16 @@ before(async () => {
 });
 after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
 
-/** Build a restaurant, two menu items in different categories, and an order of both. */
-async function seed(stations) {
+/**
+ * Build a restaurant, two menu items in different categories, and an order of both.
+ * Routing is per-store opt-in, so a seed that wants it must ask for it — same as prod.
+ */
+async function seed(stations, { routing = true } = {}) {
   await Promise.all([Restaurant.deleteMany({}), Order.deleteMany({}), MenuItem.deleteMany({}), PrintJob.deleteMany({})]);
   const r = await Restaurant.create({
     name: 'KYC',
     owner: { name: 'O', email: `o${Date.now()}@x.com`, phone: '9', passwordHash: 'x' },
+    flags: { kotStationRouting: routing },
     settings: { printerType: 'agent', kot: { enabled: true }, kitchen: stations ? { stations } : {} },
   });
   rid = r._id.toString();
@@ -65,6 +69,28 @@ describe('with no routing configured', () => {
     const all = await jobs();
     assert.equal(all.length, 1, 'unrouted stores must be completely unaffected');
     assert.equal(all[0].printerKey, 'kot');
+  });
+});
+
+describe('with routing NOT enabled for the store', () => {
+  // The gate that keeps every existing kitchen on the ticket it already prints.
+  // Stations mapped to printers must be inert until the store opts in.
+  test('queues ONE default ticket even when stations carry printerKeys', async () => {
+    const order = await seed([TANDOOR, DESSERTS], { routing: false });
+    const res = await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    assert.equal(res.printed, true);
+
+    const all = await jobs();
+    assert.equal(all.length, 1, 'a store without the flag must not have its slips split');
+    assert.equal(all[0].printerKey, 'kot');
+  });
+
+  test('that one ticket carries every line', async () => {
+    const order = await seed([TANDOOR, DESSERTS], { routing: false });
+    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    const [only] = await jobs();
+    assert.match(textOf(only), /Paneer Tikka/);
+    assert.match(textOf(only), /Gulab Jamun/, 'no dish may go missing from the kitchen ticket');
   });
 });
 

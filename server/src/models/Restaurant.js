@@ -670,6 +670,13 @@ const RestaurantSchema = new Schema(
       pickupBoard: { type: Boolean, default: false },
       /** Extended "9 Teas-style" daily cash report: GRAND TOTAL SALE + Float-kept/Cash-to-bank. Per-store opt-in. */
       dailyReportBankOut: { type: Boolean, default: false },
+      /**
+       * Station-wise KOT printer routing (#30). OFF everywhere by default: a store
+       * without this prints the one kitchen ticket it always did, regardless of what
+       * sits in settings.kitchen.stations[].printerKey. Being opt-in per store means
+       * a stray printerKey can never quietly split a live kitchen's slips in two.
+       */
+      kotStationRouting: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
