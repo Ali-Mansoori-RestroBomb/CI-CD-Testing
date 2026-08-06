@@ -426,7 +426,12 @@ export async function migrateRecipes(restaurantId) {
  * Idempotent: rows already carrying `legacyId` are not copied twice.
  *
  * @param {string|ObjectId} restaurantId
- * @returns {Promise<{ copied: number, reconciled: number }>}
+ * @returns {Promise<{ copied: number, reconciled: number, negativeOpenings: number }>}
+ *   `negativeOpenings` counts ingredients whose legacy history claimed more
+ *   movement than their stock figure supported — the resulting opening row is
+ *   negative and written as `adjustment`, not `purchase`. A non-zero count
+ *   means those ingredients' legacy ledger and stock disagreed and an
+ *   operator should look at them.
  */
 export async function migrateLedger(restaurantId) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
@@ -460,6 +465,7 @@ export async function migrateLedger(restaurantId) {
 
   // Reconcile: opening = stock - (everything except the opening row)
   let reconciled = 0;
+  let negativeOpenings = 0;
   const ingredients = await IngredientV2.find({ restaurantId: rid }).select('_id stock').lean();
   for (const ing of ingredients) {
     const rows = await StockLogV2.find({ ingredientId: ing._id }).select('quantity referenceType').lean();
@@ -470,17 +476,25 @@ export async function migrateLedger(restaurantId) {
 
     await StockLogV2.deleteMany({ ingredientId: ing._id, referenceType: 'opening_balance' });
     if (needed !== 0) {
+      // A negative remainder means the legacy history over-explains stock — the
+      // ledger claims more movement than the stock figure supports. That is a
+      // correction, not a receipt: writing it as a `purchase` would put a
+      // negative number in the Stock Report's Purchased column.
+      const isShortfall = needed < 0;
       await StockLogV2.create({
         restaurantId: rid,
         ingredientId: ing._id,
-        type: 'purchase',
+        type: isShortfall ? 'adjustment' : 'purchase',
         quantity: needed,
         referenceType: 'opening_balance',
-        note: 'Opening balance (reconciled at migration)',
+        note: isShortfall
+          ? 'Opening balance (negative: legacy history exceeded stock at migration)'
+          : 'Opening balance (reconciled at migration)',
       });
+      if (isShortfall) negativeOpenings++;
     }
     reconciled++;
   }
 
-  return { copied: toInsert.length, reconciled };
+  return { copied: toInsert.length, reconciled, negativeOpenings };
 }

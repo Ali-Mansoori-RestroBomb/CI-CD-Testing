@@ -516,4 +516,31 @@ describe('migrateLedger', () => {
     const inv = await svc.verifyLedgerInvariant(RID);
     assert.equal(inv.ok, true);
   });
+
+  it('(e) history exceeding stock yields an adjustment, and is reported', async () => {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Overdrawn', unit: 'kg', currentStock: 2,
+    });
+    // History claims a net +9 while stock says 2 — legacy data that disagrees
+    // with itself, which is exactly what this migration has to survive.
+    await LegacyStockLog.create([
+      { restaurantId: RID, ingredientId: legacy._id, type: 'purchase', quantity: 12 },
+      { restaurantId: RID, ingredientId: legacy._id, type: 'consumption', quantity: -3 },
+    ]);
+    await mig.migrateIngredients(RID);
+    const res = await mig.migrateLedger(RID);
+
+    assert.equal(res.negativeOpenings, 1, 'the shortfall must be reported, not silent');
+
+    const v2 = await IngredientV2.findOne({ legacyId: legacy._id }).lean();
+    const rows = await StockLogV2.find({ ingredientId: v2._id }).lean();
+    const opening = rows.find((r) => r.referenceType === 'opening_balance');
+    assert.equal(opening.quantity, -7, 'stock 2 minus history 9');
+    assert.equal(opening.type, 'adjustment', 'a negative opening is a correction, not a purchase');
+
+    // The invariant must still hold — a shortfall is recorded, not swallowed.
+    const inv = await svc.verifyLedgerInvariant(RID);
+    assert.equal(inv.ok, true, JSON.stringify(inv.mismatches));
+    assert.equal(rows.reduce((s, r) => s + r.quantity, 0), 2);
+  });
 });
