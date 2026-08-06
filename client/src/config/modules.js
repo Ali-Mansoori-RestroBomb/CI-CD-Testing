@@ -5,16 +5,28 @@
  * enforces these; this copy exists only to draw the boxes and filter the nav.
  * Keys must stay in step, so both files carry the same list and both are tested.
  *
- * Two levels:
- *   module key        e.g. "orders"        full read + write
- *   module:view       e.g. "orders:view"   reads only
- *   module:action     e.g. "orders:settle" one write power on top of view-only
+ * Three levels:
+ *   module key           e.g. "orders"           everything in the area
+ *   module:feature       e.g. "guests:reviews"   one feature inside it
+ *   module:action        e.g. "orders:settle"    one specific power
  */
 export const MODULES = [
   {
     key: 'orders',
     label: 'Orders & tables',
     hint: 'Take orders, spot map, running tables, kitchen view',
+    segments: [
+      { key: 'orders', label: 'Orders' },
+      { key: 'tables', label: 'Tables & spot map' },
+      { key: 'sessions', label: 'Table sessions' },
+      { key: 'merged-tables', label: 'Merged tables' },
+      { key: 'seating-suggestions', label: 'Seating suggestions' },
+      { key: 'bill-requests', label: 'Bill requests' },
+      { key: 'room-service', label: 'Room service' },
+      { key: 'waitlist', label: 'Waitlist' },
+      { key: 'lucky-bill', label: 'Lucky bill' },
+      { key: 'offline', label: 'Offline sync' },
+    ],
     actions: [
       { key: 'punch', label: 'Take new orders' },
       { key: 'settle', label: 'Settle bills' },
@@ -28,6 +40,13 @@ export const MODULES = [
     key: 'menu',
     label: 'Menu & offers',
     hint: 'Dishes, prices, categories, offers',
+    segments: [
+      { key: 'menu', label: 'Dishes & categories' },
+      { key: 'items', label: 'Items' },
+      { key: 'categories', label: 'Categories' },
+      { key: 'offers', label: 'Offers' },
+      { key: 'banners', label: 'Banners' },
+    ],
     actions: [
       { key: 'availability', label: 'Mark items in / out of stock' },
     ],
@@ -36,6 +55,9 @@ export const MODULES = [
     key: 'inventory',
     label: 'Inventory',
     hint: 'Stock, recipes, purchases, waste',
+    segments: [
+      { key: 'inventory', label: 'Stock, recipes & purchases' },
+    ],
     actions: [
       { key: 'stock', label: 'Record stock counts and waste' },
     ],
@@ -44,12 +66,21 @@ export const MODULES = [
     key: 'reports',
     label: 'Reports & analytics',
     hint: 'Sales reports, analytics, AI insights',
+    segments: [
+      { key: 'reports', label: 'Sales reports' },
+      { key: 'analytics', label: 'Analytics' },
+      { key: 'brain', label: 'AI insights' },
+    ],
     actions: [],
   },
   {
     key: 'cash',
     label: 'Cash & expenses',
     hint: 'Cash register, shifts, expenses',
+    segments: [
+      { key: 'expenses', label: 'Expenses' },
+      { key: 'shifts', label: 'Cash register & shifts' },
+    ],
     actions: [
       { key: 'expense', label: 'Record expenses' },
       { key: 'approve', label: 'Approve / reject / void expenses' },
@@ -59,18 +90,33 @@ export const MODULES = [
     key: 'guests',
     label: 'Guests & marketing',
     hint: 'Customers, reviews, complaints, campaigns',
+    segments: [
+      { key: 'customers', label: 'Customers' },
+      { key: 'reviews', label: 'Reviews' },
+      { key: 'complaints', label: 'Complaints' },
+      { key: 'marketing', label: 'Marketing campaigns' },
+      { key: 'whatsapp', label: 'WhatsApp' },
+      { key: 'riders', label: 'Riders' },
+    ],
     actions: [],
   },
   {
     key: 'team',
     label: 'Team',
     hint: 'Staff logins and roles',
+    segments: [
+      { key: 'staff', label: 'Staff logins' },
+      { key: 'custom-roles', label: 'Custom roles' },
+    ],
     actions: [],
   },
   {
     key: 'settings',
     label: 'Settings',
-    hint: 'Restaurant settings, printers, integrations',
+    hint: 'Restaurant settings, printers, integrations, support',
+    segments: [
+      { key: 'support', label: 'Support tickets' },
+    ],
     actions: [],
   },
 ];
@@ -80,6 +126,7 @@ export const MODULE_KEYS = MODULES.map((m) => m.key);
 export const ALL_PERMISSION_KEYS = MODULES.flatMap((m) => [
   m.key,
   `${m.key}:view`,
+  ...m.segments.map((sg) => `${m.key}:${sg.key}`),
   ...(m.actions || []).map((a) => `${m.key}:${a.key}`),
 ]);
 
@@ -103,13 +150,7 @@ export const MODULE_NAV_PATHS = {
   settings: ['/settings', '/connect/import', '/aggregator', '/support', '/launchpad'],
 };
 
-/**
- * Can a member with these ticks open this nav page?
- *
- * View-only still shows the page — being able to look at Reports without
- * editing anything is the main reason the level exists. The server refuses the
- * writes.
- */
+/** Can a member with these ticks open this nav page? */
 export function canAccessNavPath(permissions, path) {
   if (!Array.isArray(permissions) || permissions.length === 0) return true;
   for (const [mod, paths] of Object.entries(MODULE_NAV_PATHS)) {
@@ -120,13 +161,7 @@ export function canAccessNavPath(permissions, path) {
   return true;   // unmapped path — never hide it
 }
 
-/**
- * What level is set for a module: 'none' | 'choose' | 'full'.
- *
- * "choose" means the owner picked individual capabilities. Being able to OPEN
- * the area is implicit in that — a member who could settle a bill but not load
- * the orders screen would just see a page of 403s.
- */
+/** What level is set for a module: 'none' | 'choose' | 'full'. */
 export function levelFor(permissions, moduleKey) {
   const perms = Array.isArray(permissions) ? permissions : [];
   if (perms.includes(moduleKey)) return 'full';

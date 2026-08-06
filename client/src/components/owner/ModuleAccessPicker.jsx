@@ -35,10 +35,8 @@ export default function ModuleAccessPicker({ value, onChange }) {
     return onChange(rest);
   };
 
-  const toggleAction = (mod, actionKey) => {
-    const key = `${mod.key}:${actionKey}`;
+  const toggleKey = (key) =>
     onChange(picked.includes(key) ? picked.filter((p) => p !== key) : [...picked, key]);
-  };
 
   return (
     <div className="space-y-2">
@@ -73,29 +71,53 @@ export default function ModuleAccessPicker({ value, onChange }) {
             </div>
 
             {level === 'choose' && (
-              <div className="mt-2 border-t border-gray-100 pt-2">
-                <p className="mb-1 text-[11px] text-gray-500">
-                  Can open this area. Tick what they may also do:
-                </p>
-                {(m.actions || []).length === 0 ? (
-                  <p className="text-xs text-gray-500">
-                    Viewing only — this area has no separate actions to grant.
+              <div className="mt-2 space-y-2 border-t border-gray-100 pt-2">
+                {/* The features inside the area. These are the path segments the
+                    routes already use, so a tick maps to real endpoints rather
+                    than a hand-written guess about what it covers. */}
+                <div>
+                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                    Which parts
                   </p>
-                ) : (
                   <div className="grid gap-1 sm:grid-cols-2">
-                    {m.actions.map((a) => (
-                      <label key={a.key} className="flex items-center gap-2 text-xs text-gray-700">
+                    {m.segments.map((sg) => (
+                      <label key={sg.key} className="flex items-center gap-2 text-xs text-gray-700">
                         <input
                           type="checkbox"
-                          checked={picked.includes(`${m.key}:${a.key}`)}
-                          onChange={() => toggleAction(m, a.key)}
+                          checked={picked.includes(`${m.key}:${sg.key}`)}
+                          onChange={() => toggleKey(`${m.key}:${sg.key}`)}
                           className="h-4 w-4 accent-orange-500"
                         />
-                        {a.label}
+                        {sg.label}
                       </label>
                     ))}
                   </div>
+                </div>
+
+                {(m.actions || []).length > 0 && (
+                  <div>
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                      Specific powers
+                    </p>
+                    <div className="grid gap-1 sm:grid-cols-2">
+                      {m.actions.map((a) => (
+                        <label key={a.key} className="flex items-center gap-2 text-xs text-gray-700">
+                          <input
+                            type="checkbox"
+                            checked={picked.includes(`${m.key}:${a.key}`)}
+                            onChange={() => toggleKey(`${m.key}:${a.key}`)}
+                            className="h-4 w-4 accent-orange-500"
+                          />
+                          {a.label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
                 )}
+
+                <p className="text-[11px] text-gray-500">
+                  Nothing ticked means they can open the area read-only.
+                </p>
               </div>
             )}
           </div>

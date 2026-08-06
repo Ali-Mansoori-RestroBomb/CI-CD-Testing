@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { MODULES, moduleForPath } from './modules.js';
+import { MODULES, moduleForPath, featureForPath } from './modules.js';
 
 /**
  * Work out, from the ACTUAL route files, what each built-in role can reach.
@@ -75,10 +75,15 @@ function inlineRoles(tail) {
 
 export function deriveRoleMatrix() {
   const unclassified = [];
+  // Tracked per FEATURE; the module level is rolled up from it afterwards, so
+  // the two can never disagree about the same role.
   const seen = {};
   for (const m of MODULES) {
     seen[m.key] = {};
-    for (const r of BUILT_IN_ROLES) seen[m.key][r] = { read: false, write: false };
+    for (const sg of m.segments) {
+      seen[m.key][sg.key] = {};
+      for (const r of BUILT_IN_ROLES) seen[m.key][sg.key][r] = { read: false, write: false };
+    }
   }
 
   for (const file of readdirSync(ROUTES_DIR).filter((f) => f.endsWith('.js'))) {
@@ -120,10 +125,13 @@ export function deriveRoleMatrix() {
         allowed = allowed === null ? set : new Set([...allowed].filter((r) => set.has(r)));
       }
 
+      const feat = featureForPath(probe);
+      const cell = seen[mod]?.[feat];
+      if (!cell) continue;
       for (const r of BUILT_IN_ROLES) {
         if (!allowed.has(r)) continue;
-        seen[mod][r].read = true;
-        if (verb !== 'get') seen[mod][r].write = true;
+        cell[r].read = true;
+        if (verb !== 'get') cell[r].write = true;
       }
     }
   }
@@ -137,24 +145,32 @@ export function deriveRoleMatrix() {
     );
   }
 
-  const out = {};
+  const level = (c) => (c.write ? 'full' : c.read ? 'choose' : 'none');
+
+  const modules = {};
+  const features = {};
   for (const m of MODULES) {
-    out[m.key] = {};
+    modules[m.key] = {};
+    features[m.key] = {};
+    for (const sg of m.segments) {
+      features[m.key][sg.key] = {};
+      for (const r of BUILT_IN_ROLES) features[m.key][sg.key][r] = level(seen[m.key][sg.key][r]);
+    }
     for (const r of BUILT_IN_ROLES) {
-      const c = seen[m.key][r];
-      out[m.key][r] = c.write ? 'full' : c.read ? 'choose' : 'none';
+      // A module reads 'full' only when the role can write EVERY feature in it;
+      // 'choose' when it reaches some but not all. Claiming full on partial
+      // access is how the panel would over-state what someone can do.
+      const levels = m.segments
+        .map((sg) => features[m.key][sg.key][r])
+        // Segments with no routes at all cannot lower the roll-up.
+        .filter((_, i) => Object.values(seen[m.key][m.segments[i].key]).some((c) => c.read || c.write)
+          || Object.keys(seen[m.key][m.segments[i].key]).length === 0);
+      const active = levels.length ? levels : ['none'];
+      modules[m.key][r] = active.every((l) => l === 'full') ? 'full'
+        : active.some((l) => l !== 'none') ? 'choose' : 'none';
     }
   }
-  return out;
+  return { modules, features };
 }
 
-/** The matrix as the permission keys a member of that role effectively holds. */
-export function permissionsForRole(matrix, role) {
-  const out = [];
-  for (const [modKey, byRole] of Object.entries(matrix)) {
-    const level = byRole[role];
-    if (level === 'full') out.push(modKey);
-    else if (level === 'choose') out.push(`${modKey}:view`);
-  }
-  return out;
-}
+

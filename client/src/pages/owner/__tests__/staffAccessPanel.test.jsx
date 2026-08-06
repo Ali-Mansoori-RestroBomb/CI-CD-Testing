@@ -54,16 +54,41 @@ describe('StaffAccessEditor', () => {
   });
 
   it('PRE-SELECTS what the role can already do, not a row of Nones', () => {
-    // A captain runs orders. Showing None there would claim they can do
-    // nothing, which is simply false — and the owner would believe it.
+    // A captain reaches room service inside Orders — so the area lands on
+    // Choose with that one feature ticked. Showing None would claim they can
+    // do nothing, which is false; showing Full would over-state it.
     render(<PanelInRow />);
-    expect(setLevel('Orders & tables', 'Full').getAttribute('aria-pressed')).toBe('true');
+    expect(setLevel('Orders & tables', 'Choose').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByLabelText(/Room service/i).checked).toBe(true);
+    expect(screen.getByLabelText(/^Tables & spot map$/i).checked).toBe(false);
     expect(screen.getByText(/Matches the captain role/i)).toBeTruthy();
   });
 
   it('shows areas the role genuinely cannot reach as None', () => {
     render(<PanelInRow />);
     expect(setLevel('Inventory', 'None').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('lists the individual features inside an area', () => {
+    // "Guests & marketing" bundles six separate things; one switch for all of
+    // them is not access control.
+    render(<PanelInRow />);
+    fireEvent.click(setLevel('Guests & marketing', 'Choose'));
+    for (const f of [/Customers/, /Reviews/, /Complaints/, /Marketing campaigns/, /WhatsApp/, /Riders/]) {
+      expect(screen.getByLabelText(f)).toBeTruthy();
+    }
+  });
+
+  it('grants one feature without the rest of its area', async () => {
+    const axios = (await import('../../../api/axiosInstance.js')).default;
+    render(<PanelInRow />);
+    fireEvent.click(setLevel('Guests & marketing', 'Choose'));
+    fireEvent.click(screen.getByLabelText(/Reviews/));
+    fireEvent.click(screen.getByRole('button', { name: /save access/i }));
+
+    const sent = axios.patch.mock.calls[0][1].permissions;
+    expect(sent).toContain('guests:reviews');
+    expect(sent).not.toContain('guests:customers');
   });
 
   it('says the access is different once the owner changes something', () => {
@@ -87,7 +112,7 @@ describe('StaffAccessEditor', () => {
     const sent = axios.patch.mock.calls[0][1].permissions;
     expect(sent).toContain('inventory');
     // The role's own access rides along, so saving cannot silently strip it.
-    expect(sent).toContain('orders');
+    expect(sent).toContain('orders:room-service');
   });
 
   it('Choose sends the :view key, so they can at least open the area', async () => {
@@ -100,13 +125,14 @@ describe('StaffAccessEditor', () => {
   });
 
   it('individual powers appear ONLY under Choose', () => {
-    // On Full they would be meaningless; on None, misleading.
+    // On Full they would be meaningless; on None, misleading. A captain starts
+    // on Choose (room service), so check with an area they cannot reach.
     render(<PanelInRow />);
-    expect(screen.queryByLabelText(/Settle bills/i)).toBeNull();
-    fireEvent.click(setLevel('Orders & tables', 'Choose'));
-    expect(screen.getByLabelText(/Settle bills/i)).toBeTruthy();
-    fireEvent.click(setLevel('Orders & tables', 'Full'));
-    expect(screen.queryByLabelText(/Settle bills/i)).toBeNull();
+    expect(screen.queryByLabelText(/Record stock counts/i)).toBeNull();
+    fireEvent.click(setLevel('Inventory', 'Choose'));
+    expect(screen.getByLabelText(/Record stock counts/i)).toBeTruthy();
+    fireEvent.click(setLevel('Inventory', 'Full'));
+    expect(screen.queryByLabelText(/Record stock counts/i)).toBeNull();
   });
 
   it('adds one write power on top of Choose', async () => {

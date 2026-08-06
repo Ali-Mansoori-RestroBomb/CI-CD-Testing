@@ -8,18 +8,18 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import fs from 'node:fs';
-import { ROLE_MATRIX, permissionsForRole } from './roleMatrix.js';
+import { ROLE_MATRIX, FEATURE_MATRIX, permissionsForRole } from './roleMatrix.js';
 import { MODULES } from './modules.js';
 
 /** One representative path segment per module, for probing the live gate. */
-const MODULE_SEGMENT = Object.fromEntries(MODULES.map((m) => [m.key, m.segments[0]]));
+const MODULE_SEGMENT = Object.fromEntries(MODULES.map((m) => [m.key, m.segments[0].key]));
 import { deriveRoleMatrix, BUILT_IN_ROLES } from './deriveRoleMatrix.js';
 import { MODULE_KEYS, canAccessPath } from './modules.js';
 
 describe('roleMatrix', () => {
   test('matches what the route files actually enforce', () => {
     // If this fails, the routes changed: run `npm run gen:role-matrix`.
-    assert.deepEqual(ROLE_MATRIX, deriveRoleMatrix());
+    assert.deepEqual({ modules: ROLE_MATRIX, features: FEATURE_MATRIX }, deriveRoleMatrix());
   });
 
   test('covers every module', () => {
@@ -37,20 +37,24 @@ describe('roleMatrix', () => {
 
   test('a manager is not accidentally locked out of the things they run', () => {
     // A sanity floor: if this ever reads "none", the derivation broke.
-    assert.equal(ROLE_MATRIX.orders.manager, 'full');
+    assert.notEqual(ROLE_MATRIX.orders.manager, 'none');
     assert.equal(ROLE_MATRIX.inventory.manager, 'full');
   });
 
   test('Team is manager-only — the self-service staff routes do not count', () => {
     // /staff/push-subscribe registers the CALLER'S OWN device and /staff/names
     // is a lookup. Counting them made Team read as full-for-everyone.
-    assert.equal(ROLE_MATRIX.team.manager, 'full');
+    // A manager administers staff, but only READS custom roles — writing a
+    // preset is owner-only — so the area rolls up to 'choose', not 'full'.
+    assert.equal(FEATURE_MATRIX.team.staff.manager, 'full');
+    assert.equal(FEATURE_MATRIX.team['custom-roles'].manager, 'choose');
     for (const r of BUILT_IN_ROLES.filter((r) => r !== 'manager')) {
       assert.equal(ROLE_MATRIX.team[r], 'none', `${r} should not administer the team`);
     }
   });
 
   test('a kitchen member cannot reach money or stock', () => {
+    assert.equal(ROLE_MATRIX.cash.kitchen, 'none');
     assert.equal(ROLE_MATRIX.cash.kitchen, 'none');
     assert.equal(ROLE_MATRIX.inventory.kitchen, 'none');
     assert.equal(ROLE_MATRIX.reports.kitchen, 'none');
@@ -60,23 +64,25 @@ describe('roleMatrix', () => {
 describe('permissionsForRole', () => {
   test('turns the matrix into the keys the panel pre-selects', () => {
     const perms = permissionsForRole('cashier');
-    assert.ok(perms.includes('orders'), 'cashier runs orders');
-    assert.ok(perms.includes('cash'), 'cashier runs the drawer');
-    assert.ok(!perms.includes('inventory'), 'cashier has no stock access');
-  });
-
-  test('uses the :view key for read-only areas', () => {
-    assert.ok(permissionsForRole('supervisor').includes('menu:view'));
+    assert.ok(perms.some((p) => p.startsWith('orders')), 'cashier runs orders');
+    assert.ok(perms.some((p) => p.startsWith('cash')), 'cashier runs the drawer');
+    assert.ok(!perms.some((p) => p.startsWith('inventory')), 'cashier has no stock access');
   });
 
   test('the derived set never claims access the gate would refuse', () => {
-    // The panel must not pre-select something that 403s the moment it is saved.
     for (const role of BUILT_IN_ROLES) {
       for (const key of permissionsForRole(role)) {
         const mod = key.split(':')[0];
         assert.notEqual(ROLE_MATRIX[mod][role], 'none', `${role} pre-selected ${key} but has none`);
       }
     }
+  });
+
+  test('grants individual FEATURES when a role reaches only part of an area', () => {
+    // A captain only does room service. Handing them the whole Orders area
+    // would over-grant; showing None would under-report.
+    const perms = permissionsForRole('captain');
+    assert.deepEqual(perms, ['orders:room-service']);
   });
 
   test('saving a role default is a no-op, not a narrowing', () => {
@@ -90,11 +96,11 @@ describe('permissionsForRole', () => {
 
 describe('the under-reporting bug this file exists to prevent', () => {
   test('an accountant has FULL reports — they can add P&L adjustments', () => {
+    assert.equal(FEATURE_MATRIX.reports.reports.accountant, 'full');
     // POST/DELETE /reports/pnl/adjustments are open to accountants via an
     // ALIASED guard array (...adjGate). Reading only literal guard names missed
     // it and scored reports as read-only, so opening the Access panel for an
     // accountant and pressing Save would have stripped that ability silently.
-    assert.equal(ROLE_MATRIX.reports.accountant, 'full');
   });
 
   test('the deriver REFUSES to guess at a route it cannot classify', () => {
@@ -106,25 +112,39 @@ describe('the under-reporting bug this file exists to prevent', () => {
   });
 
   test('offline sync counts as Orders, not Settings', () => {
+    assert.equal(FEATURE_MATRIX.orders.offline.supervisor, 'full');
     // /offline/leases and /offline/replay are order-number work. Under Settings
     // they made supervisors read as "Settings: Full", which is misleading about
     // who can change the restaurant's configuration.
     assert.equal(ROLE_MATRIX.settings.supervisor, 'none');
-    assert.equal(ROLE_MATRIX.orders.supervisor, 'full');
   });
 
-  test('EVERY role default is a no-op when saved — not a narrowing', () => {
+  test('EVERY role default is a no-op when saved — down to each FEATURE', () => {
     // The general form of the accountant bug: whatever the panel pre-selects
-    // must still permit every request that role could already make.
+    // must still permit every request that role could already make. Now checked
+    // feature by feature, not just one probe per area.
     for (const role of BUILT_IN_ROLES) {
       const perms = permissionsForRole(role);
-      for (const [mod, byRole] of Object.entries(ROLE_MATRIX)) {
-        if (byRole[role] === 'none') continue;
-        const probe = `/rid/${MODULE_SEGMENT[mod]}`;
-        assert.equal(canAccessPath(perms, probe, 'GET'), true, `${role} lost read on ${mod}`);
-        if (byRole[role] === 'full') {
-          assert.equal(canAccessPath(perms, probe, 'POST'), true, `${role} lost write on ${mod}`);
+      for (const [mod, byFeature] of Object.entries(FEATURE_MATRIX)) {
+        for (const [feat, byRole] of Object.entries(byFeature)) {
+          if (byRole[role] === 'none') continue;
+          const probe = `/rid/${feat}`;
+          assert.equal(canAccessPath(perms, probe, 'GET'), true, `${role} lost read on ${mod}/${feat}`);
+          if (byRole[role] === 'full') {
+            assert.equal(canAccessPath(perms, probe, 'POST'), true, `${role} lost write on ${mod}/${feat}`);
+          }
         }
+      }
+    }
+  });
+
+  test('a role is never pre-selected for a feature it cannot reach', () => {
+    // The mirror risk: pre-selecting something that 403s the moment it is used.
+    for (const role of BUILT_IN_ROLES) {
+      for (const key of permissionsForRole(role)) {
+        const [mod, feat] = key.split(':');
+        if (!feat) continue;
+        assert.notEqual(FEATURE_MATRIX[mod][feat][role], 'none', `${role} pre-selected ${key}`);
       }
     }
   });

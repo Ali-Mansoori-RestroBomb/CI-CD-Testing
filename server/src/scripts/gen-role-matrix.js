@@ -14,7 +14,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_OUT = path.resolve(HERE, '../config/roleMatrix.js');
 const CLIENT_OUT = path.resolve(HERE, '../../../client/src/config/roleMatrix.js');
 
-const body = JSON.stringify(deriveRoleMatrix(), null, 2).replace(/"([a-z]+)":/g, '$1:');
+const { modules, features } = deriveRoleMatrix();
+const j = (o) => JSON.stringify(o, null, 2).replace(/"([a-z][a-z0-9-]*)":/g, (m, k) => (/^[a-z][a-z0-9]*$/.test(k) ? `${k}:` : m));
 
 const file = `/**
  * What each built-in role can actually reach, per area.
@@ -31,15 +32,29 @@ const file = `/**
  *   choose  reads only
  *   none    cannot reach the area at all
  */
-export const ROLE_MATRIX = ${body};
+export const ROLE_MATRIX = ${j(modules)};
 
-/** The permission keys a member of this role effectively holds today. */
+/** The same, one level down: what each role can reach FEATURE by feature. */
+export const FEATURE_MATRIX = ${j(features)};
+
+/**
+ * The permission keys a member of this role effectively holds today.
+ *
+ * Whole-module key when the role reaches every feature in it; otherwise the
+ * individual feature keys. A feature key cannot over-grant for a built-in role:
+ * permissions only RESTRICT, so the role's own gate still refuses any write it
+ * never allowed.
+ */
 export function permissionsForRole(role) {
   const out = [];
-  for (const [modKey, byRole] of Object.entries(ROLE_MATRIX)) {
-    const level = byRole[role];
-    if (level === 'full') out.push(modKey);
-    else if (level === 'choose') out.push(\`\${modKey}:view\`);
+  for (const [modKey, byFeature] of Object.entries(FEATURE_MATRIX)) {
+    // An unknown role has no entry at all — treat that as 'none', or it reads
+    // as "reaches everything" and the panel would grant a stranger the lot.
+    const levels = Object.entries(byFeature).map(([f, byRole]) => [f, byRole[role] || 'none']);
+    const reachable = levels.filter(([, l]) => l !== 'none');
+    if (!reachable.length) continue;
+    if (ROLE_MATRIX[modKey][role] === 'full') out.push(modKey);
+    else for (const [f] of reachable) out.push(\`\${modKey}:\${f}\`);
   }
   return out;
 }

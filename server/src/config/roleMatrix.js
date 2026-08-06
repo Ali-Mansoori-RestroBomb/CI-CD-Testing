@@ -15,11 +15,11 @@
  */
 export const ROLE_MATRIX = {
   orders: {
-    manager: "full",
-    supervisor: "full",
-    kitchen: "full",
-    cashier: "full",
-    captain: "full",
+    manager: "choose",
+    supervisor: "choose",
+    kitchen: "choose",
+    cashier: "choose",
+    captain: "choose",
     accountant: "none"
   },
   menu: {
@@ -39,31 +39,31 @@ export const ROLE_MATRIX = {
     accountant: "none"
   },
   reports: {
-    manager: "full",
+    manager: "choose",
     supervisor: "none",
     kitchen: "none",
     cashier: "none",
     captain: "none",
-    accountant: "full"
+    accountant: "choose"
   },
   cash: {
     manager: "full",
     supervisor: "none",
     kitchen: "none",
-    cashier: "full",
+    cashier: "choose",
     captain: "none",
-    accountant: "full"
+    accountant: "choose"
   },
   guests: {
     manager: "full",
     supervisor: "choose",
     kitchen: "none",
-    cashier: "full",
+    cashier: "choose",
     captain: "none",
     accountant: "none"
   },
   team: {
-    manager: "full",
+    manager: "choose",
     supervisor: "none",
     kitchen: "none",
     cashier: "none",
@@ -80,13 +80,284 @@ export const ROLE_MATRIX = {
   }
 };
 
-/** The permission keys a member of this role effectively holds today. */
+/** The same, one level down: what each role can reach FEATURE by feature. */
+export const FEATURE_MATRIX = {
+  orders: {
+    orders: {
+      manager: "full",
+      supervisor: "full",
+      kitchen: "full",
+      cashier: "full",
+      captain: "none",
+      accountant: "none"
+    },
+    tables: {
+      manager: "full",
+      supervisor: "full",
+      kitchen: "none",
+      cashier: "full",
+      captain: "none",
+      accountant: "none"
+    },
+    sessions: {
+      manager: "full",
+      supervisor: "full",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    "merged-tables": {
+      manager: "full",
+      supervisor: "choose",
+      kitchen: "none",
+      cashier: "choose",
+      captain: "none",
+      accountant: "none"
+    },
+    "seating-suggestions": {
+      manager: "choose",
+      supervisor: "choose",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    "bill-requests": {
+      manager: "full",
+      supervisor: "full",
+      kitchen: "none",
+      cashier: "full",
+      captain: "none",
+      accountant: "none"
+    },
+    "room-service": {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "full",
+      accountant: "none"
+    },
+    waitlist: {
+      manager: "full",
+      supervisor: "full",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    "lucky-bill": {
+      manager: "choose",
+      supervisor: "choose",
+      kitchen: "none",
+      cashier: "choose",
+      captain: "none",
+      accountant: "none"
+    },
+    offline: {
+      manager: "full",
+      supervisor: "full",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    }
+  },
+  menu: {
+    menu: {
+      manager: "full",
+      supervisor: "choose",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    items: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    categories: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    offers: {
+      manager: "full",
+      supervisor: "choose",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    banners: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    }
+  },
+  inventory: {
+    inventory: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    }
+  },
+  reports: {
+    reports: {
+      manager: "choose",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "full"
+    },
+    analytics: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    brain: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    }
+  },
+  cash: {
+    expenses: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "full",
+      captain: "none",
+      accountant: "full"
+    },
+    shifts: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "choose",
+      captain: "none",
+      accountant: "choose"
+    }
+  },
+  guests: {
+    customers: {
+      manager: "full",
+      supervisor: "choose",
+      kitchen: "none",
+      cashier: "choose",
+      captain: "none",
+      accountant: "none"
+    },
+    reviews: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    complaints: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    marketing: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "full",
+      captain: "none",
+      accountant: "none"
+    },
+    whatsapp: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    riders: {
+      manager: "full",
+      supervisor: "choose",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    }
+  },
+  team: {
+    staff: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    "custom-roles": {
+      manager: "choose",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    }
+  },
+  settings: {
+    support: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    }
+  }
+};
+
+/**
+ * The permission keys a member of this role effectively holds today.
+ *
+ * Whole-module key when the role reaches every feature in it; otherwise the
+ * individual feature keys. A feature key cannot over-grant for a built-in role:
+ * permissions only RESTRICT, so the role's own gate still refuses any write it
+ * never allowed.
+ */
 export function permissionsForRole(role) {
   const out = [];
-  for (const [modKey, byRole] of Object.entries(ROLE_MATRIX)) {
-    const level = byRole[role];
-    if (level === 'full') out.push(modKey);
-    else if (level === 'choose') out.push(`${modKey}:view`);
+  for (const [modKey, byFeature] of Object.entries(FEATURE_MATRIX)) {
+    // An unknown role has no entry at all — treat that as 'none', or it reads
+    // as "reaches everything" and the panel would grant a stranger the lot.
+    const levels = Object.entries(byFeature).map(([f, byRole]) => [f, byRole[role] || 'none']);
+    const reachable = levels.filter(([, l]) => l !== 'none');
+    if (!reachable.length) continue;
+    if (ROLE_MATRIX[modKey][role] === 'full') out.push(modKey);
+    else for (const [f] of reachable) out.push(`${modKey}:${f}`);
   }
   return out;
 }

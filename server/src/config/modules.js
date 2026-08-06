@@ -31,11 +31,18 @@ export const MODULES = [
     key: 'orders',
     label: 'Orders & tables',
     hint: 'Take orders, spot map, running tables, kitchen view',
-    segments: ['orders', 'tables', 'sessions', 'merged-tables', 'seating-suggestions',
-      'bill-requests', 'room-service', 'waitlist', 'lucky-bill',
-      // Order-number leases and offline op replay — order work, not settings.
-      // Grouping it under Settings made supervisors read as "Settings: Full".
-      'offline'],
+    segments: [
+      { key: 'orders', label: 'Orders' },
+      { key: 'tables', label: 'Tables & spot map' },
+      { key: 'sessions', label: 'Table sessions' },
+      { key: 'merged-tables', label: 'Merged tables' },
+      { key: 'seating-suggestions', label: 'Seating suggestions' },
+      { key: 'bill-requests', label: 'Bill requests' },
+      { key: 'room-service', label: 'Room service' },
+      { key: 'waitlist', label: 'Waitlist' },
+      { key: 'lucky-bill', label: 'Lucky bill' },
+      { key: 'offline', label: 'Offline sync' },
+    ],
     actions: [
       { key: 'punch', label: 'Take new orders', match: [['POST', /^\/[^/]+\/orders(\/manual)?$/]] },
       { key: 'settle', label: 'Settle bills', match: [['POST', /^\/[^/]+\/orders\/[^/]+\/settle$/]] },
@@ -55,7 +62,13 @@ export const MODULES = [
     key: 'menu',
     label: 'Menu & offers',
     hint: 'Dishes, prices, categories, offers',
-    segments: ['menu', 'items', 'categories', 'offers', 'banners'],
+    segments: [
+      { key: 'menu', label: 'Dishes & categories' },
+      { key: 'items', label: 'Items' },
+      { key: 'categories', label: 'Categories' },
+      { key: 'offers', label: 'Offers' },
+      { key: 'banners', label: 'Banners' },
+    ],
     actions: [
       { key: 'availability', label: 'Mark items in / out of stock', match: [
         ['POST', /^\/[^/]+\/menu\/items\/[^/]+\/availability(\/reset)?$/],
@@ -66,7 +79,9 @@ export const MODULES = [
     key: 'inventory',
     label: 'Inventory',
     hint: 'Stock, recipes, purchases, waste',
-    segments: ['inventory'],
+    segments: [
+      { key: 'inventory', label: 'Stock, recipes & purchases' },
+    ],
     actions: [
       { key: 'stock', label: 'Record stock counts and waste', match: [
         ['POST', /^\/[^/]+\/inventory\/(daily-stock|waste|stock-take)/],
@@ -78,14 +93,21 @@ export const MODULES = [
     key: 'reports',
     label: 'Reports & analytics',
     hint: 'Sales reports, analytics, AI insights',
-    segments: ['reports', 'analytics', 'brain'],
+    segments: [
+      { key: 'reports', label: 'Sales reports' },
+      { key: 'analytics', label: 'Analytics' },
+      { key: 'brain', label: 'AI insights' },
+    ],
     actions: [],
   },
   {
     key: 'cash',
     label: 'Cash & expenses',
     hint: 'Cash register, shifts, expenses',
-    segments: ['expenses', 'shifts'],
+    segments: [
+      { key: 'expenses', label: 'Expenses' },
+      { key: 'shifts', label: 'Cash register & shifts' },
+    ],
     actions: [
       { key: 'expense', label: 'Record expenses', match: [['POST', /^\/[^/]+\/expenses$/]] },
       { key: 'approve', label: 'Approve / reject / void expenses', match: [
@@ -97,21 +119,33 @@ export const MODULES = [
     key: 'guests',
     label: 'Guests & marketing',
     hint: 'Customers, reviews, complaints, campaigns',
-    segments: ['customers', 'reviews', 'complaints', 'marketing', 'whatsapp', 'riders'],
+    segments: [
+      { key: 'customers', label: 'Customers' },
+      { key: 'reviews', label: 'Reviews' },
+      { key: 'complaints', label: 'Complaints' },
+      { key: 'marketing', label: 'Marketing campaigns' },
+      { key: 'whatsapp', label: 'WhatsApp' },
+      { key: 'riders', label: 'Riders' },
+    ],
     actions: [],
   },
   {
     key: 'team',
     label: 'Team',
     hint: 'Staff logins and roles',
-    segments: ['staff', 'custom-roles'],
+    segments: [
+      { key: 'staff', label: 'Staff logins' },
+      { key: 'custom-roles', label: 'Custom roles' },
+    ],
     actions: [],
   },
   {
     key: 'settings',
     label: 'Settings',
     hint: 'Restaurant settings, printers, integrations, support',
-    segments: ['support'],
+    segments: [
+      { key: 'support', label: 'Support tickets' },
+    ],
     actions: [],
   },
 ];
@@ -122,8 +156,19 @@ export const MODULE_KEYS = MODULES.map((m) => m.key);
 export const ALL_PERMISSION_KEYS = MODULES.flatMap((m) => [
   m.key,
   `${m.key}:view`,
+  // One key per FEATURE inside the area, e.g. "guests:reviews". These are the
+  // path segments the routes already use, so the mapping is structural rather
+  // than a hand-written guess about which routes a tick covers.
+  ...m.segments.map((sg) => `${m.key}:${sg.key}`),
   ...(m.actions || []).map((a) => `${m.key}:${a.key}`),
 ]);
+
+/** Which feature inside its module a path belongs to, e.g. "reviews". */
+export function featureForPath(pathname) {
+  const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
+  if (!parts.length) return null;
+  return parts[0] === 'me' ? 'me' : (parts[1] || null);
+}
 
 /**
  * Segments every signed-in staff member needs regardless of their ticks.
@@ -160,7 +205,7 @@ const ME_BOOTSTRAP = '/me';
 
 const SEGMENT_TO_MODULE = new Map();
 for (const m of MODULES) {
-  for (const seg of m.segments) SEGMENT_TO_MODULE.set(seg, m.key);
+  for (const seg of m.segments) SEGMENT_TO_MODULE.set(seg.key, m.key);
 }
 const MODULE_BY_KEY = new Map(MODULES.map((m) => [m.key, m]));
 
@@ -225,6 +270,10 @@ function grantedFor(permissions, modKey, path, method) {
   if (permissions.includes(modKey)) return true;
 
   const verb = String(method || 'GET').toUpperCase();
+
+  // A single FEATURE inside the area — "Reviews" without the rest of Guests.
+  const feature = featureForPath(path);
+  if (feature && permissions.includes(`${modKey}:${feature}`)) return true;
 
   // Opening the area covers every read in it.
   if (verb === 'GET' && permissions.includes(`${modKey}:view`)) return true;
