@@ -213,4 +213,29 @@ describe('verifyLedgerInvariant', () => {
     const res = await svc.verifyLedgerInvariant(RID);
     assert.equal(res.checked, 1);
   });
+
+  it('(e) catches drift in the other direction — stock below the ledger sum', async () => {
+    const ing = await svc.createIngredient(RID, { name: 'Jaggery', unit: 'kg', stock: 10 });
+    await Ingredient.updateOne({ _id: ing._id }, { $set: { stock: 4 } }); // simulates a bypass
+    const res = await svc.verifyLedgerInvariant(RID);
+    assert.equal(res.ok, false);
+    assert.equal(res.mismatches.length, 1);
+    assert.equal(res.mismatches[0].stock, 4);
+    assert.equal(res.mismatches[0].ledgerSum, 10);
+  });
+
+  it('(f) catches an ingredient created with stock but no ledger row at all', async () => {
+    // Bypasses createIngredient entirely. This is exactly how legacy ingredients
+    // were made, and why reopening a daily register used to wipe stock: the
+    // reopen path recomputed from the ledger, which never held their opening.
+    const ing = await Ingredient.create({
+      restaurantId: RID, name: 'Legacy Rice', unit: 'kg', stock: 25,
+    });
+    const res = await svc.verifyLedgerInvariant(RID);
+    assert.equal(res.ok, false);
+    const hit = res.mismatches.find((m) => m.ingredientId === String(ing._id));
+    assert.ok(hit, 'the ledger-less ingredient must be reported');
+    assert.equal(hit.stock, 25);
+    assert.equal(hit.ledgerSum, 0);
+  });
 });
