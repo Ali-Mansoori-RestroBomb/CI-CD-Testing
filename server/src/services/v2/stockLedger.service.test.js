@@ -145,3 +145,30 @@ describe('applyStockChange', () => {
     assert.equal(await StockLog.countDocuments({ ingredientId: ing._id }), 0);
   });
 });
+
+describe('createIngredient', () => {
+  it('(a) an opening stock of 0 writes no ledger row', async () => {
+    const ing = await svc.createIngredient(RID, { name: 'Salt', unit: 'kg' });
+    assert.equal(ing.stock, 0);
+    assert.equal(await StockLog.countDocuments({ ingredientId: ing._id }), 0);
+  });
+
+  it('(b) a non-zero opening stock writes one opening_balance purchase row', async () => {
+    const ing = await svc.createIngredient(RID, { name: 'Sugar', unit: 'kg', stock: 8 });
+    const fresh = await Ingredient.findById(ing._id).lean();
+    assert.equal(fresh.stock, 8);
+    const rows = await StockLog.find({ ingredientId: ing._id }).lean();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].quantity, 8);
+    assert.equal(rows[0].type, 'purchase');
+    assert.equal(rows[0].referenceType, 'opening_balance');
+  });
+
+  it('(c) the invariant holds immediately after creation', async () => {
+    const ing = await svc.createIngredient(RID, { name: 'Ghee', unit: 'kg', stock: 3.5 });
+    const fresh = await Ingredient.findById(ing._id).lean();
+    const rows = await StockLog.find({ ingredientId: ing._id }).lean();
+    const sum = rows.reduce((s, r) => s + r.quantity, 0);
+    assert.equal(fresh.stock, sum);
+  });
+});

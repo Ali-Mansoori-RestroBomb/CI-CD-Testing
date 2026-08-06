@@ -105,4 +105,34 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
   return { applied: entries.length, entries };
 }
 
+/**
+ * Create an ingredient such that the ledger invariant holds from the first
+ * second. The document is always written with stock 0; any opening balance is
+ * then applied through applyStockChange, which produces the matching row.
+ *
+ * Creating an ingredient with a stock figure and no ledger row is exactly the
+ * defect that makes the legacy register reopen destructive. Do not bypass this.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @param {object} fields - IngredientV2 fields; `stock` is treated as the opening balance
+ * @returns {Promise<import('mongoose').Document>}
+ */
+export async function createIngredient(restaurantId, fields = {}) {
+  const rid = toObjectId(restaurantId);
+  if (!rid) throw new Error('createIngredient: restaurantId is required');
+
+  const opening = round3(fields.stock);
+  const doc = await Ingredient.create({ ...fields, restaurantId: rid, stock: 0 });
+
+  if (opening !== 0) {
+    await applyStockChange(rid, [{ ingredientId: doc._id, delta: opening }], {
+      type: 'purchase',
+      referenceType: 'opening_balance',
+      note: 'Opening balance',
+    });
+    doc.stock = opening;
+  }
+  return doc;
+}
+
 export { LEDGER_TYPES };
