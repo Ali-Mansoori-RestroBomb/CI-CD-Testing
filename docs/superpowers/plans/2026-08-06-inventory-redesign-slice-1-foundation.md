@@ -274,7 +274,7 @@ export default mongoose.model('IngredientV2', IngredientSchema, 'ingredients_v2'
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/models/v2/Ingredient.test.js`
-Expected: PASS — `# pass 5`, `# fail 0`.
+Expected: PASS — `# pass 6`, `# fail 0`.
 
 - [ ] **Step 5: Commit**
 
@@ -1168,7 +1168,7 @@ export async function verifyLedgerInvariant(restaurantId) {
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/stockLedger.service.test.js`
-Expected: PASS — `# pass 16`, `# fail 0` (12 from Tasks 5-6 plus 4 here).
+Expected: PASS — `# pass 18`, `# fail 0` (12 from Tasks 5-6 plus 6 here).
 
 - [ ] **Step 5: Commit**
 
@@ -1408,7 +1408,7 @@ export async function migrateIngredients(restaurantId) {
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/scripts/migrate-inventory-v2.test.js`
-Expected: PASS — `# pass 5`, `# fail 0`.
+Expected: PASS — `# pass 7`, `# fail 0`.
 
 - [ ] **Step 5: Commit**
 
@@ -1592,6 +1592,48 @@ describe('migrateRecipes', () => {
     assert.equal(r.legacySource, 'production_recipe');
   });
 
+  it('(h) a preparation-linked modifier option points at the migrated mix', async () => {
+    const { v2: coconut } = await seedIngredient('Coconut');
+    const prep = await LegacyPreparation.create({
+      restaurantId: RID, name: 'Green chutney', yield: 10, isActive: true,
+      ingredients: [{ ingredientId: coconut.legacyId, quantity: 500, unit: 'g' }],
+    });
+    await mig.migrateIngredients(RID);
+    const mix = await IngredientV2.findOne({ legacyId: prep._id }).lean();
+    await MenuItem.create({
+      restaurantId: RID, name: 'Idli', price: 60,
+      modifierGroups: [{
+        id: 'g1', name: 'Sides',
+        options: [{ id: 'o1', label: 'Extra chutney', price: 15, preparationId: prep._id }],
+      }],
+    });
+
+    await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ scope: 'option', match: 'Extra chutney' }).lean();
+    assert.ok(r, 'a preparation-linked option must produce a rule');
+    assert.equal(String(r.lines[0].ingredientId), String(mix._id), 'points at the migrated mix');
+    assert.equal(r.lines[0].qty, 1);
+    assert.equal(r.legacySource, 'preparation_link');
+  });
+
+  it('(i) a Preparation BOM becomes a production rule for the mix', async () => {
+    const { v2: coconut } = await seedIngredient('Coconut');
+    const prep = await LegacyPreparation.create({
+      restaurantId: RID, name: 'Green chutney', yield: 10, isActive: true,
+      ingredients: [{ ingredientId: coconut.legacyId, quantity: 500, unit: 'g' }],
+    });
+    await mig.migrateIngredients(RID);
+    const mix = await IngredientV2.findOne({ legacyId: prep._id }).lean();
+
+    await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ scope: 'production', match: String(mix._id) }).lean();
+    assert.ok(r, 'a mix without a production rule can never be produced');
+    assert.equal(r.yield, 10);
+    assert.equal(r.lines[0].qty, 500);
+    assert.equal(r.lines[0].unit, 'g');
+    assert.equal(String(r.lines[0].ingredientId), String(coconut._id));
+  });
+
   it('(g) is idempotent', async () => {
     const { v2 } = await seedIngredient('Batter');
     const mi = await MenuItem.create({ restaurantId: RID, name: 'Dosa', price: 80 });
@@ -1731,14 +1773,28 @@ export async function migrateRecipes(restaurantId) {
       for (const o of g.options || []) {
         if (!o.label || seenOptionLabels.has(o.label)) continue;
         const link = o.ingredientLink;
-        if (!link?.ingredientId) continue;
+        const prepId = o.preparationId;
+        if (!link?.ingredientId && !prepId) continue;
         seenOptionLabels.add(o.label);
-        const lines = mapLines(
-          [{ ingredientId: link.ingredientId, quantity: link.quantity, unit: link.unit }],
-          idMap,
-        );
-        if (lines.length) await upsert('option', o.label, lines, 1, 'ingredient_link', null);
-        else dropped.push({ reason: 'ingredient_not_migrated', ref: o.label, detail: `Add-on "${o.label}" points at a missing ingredient` });
+
+        // The legacy engine fires BOTH the preparation BOM and the ingredientLink
+        // when an option carries both (see inventory.service.js:143 and :154), so
+        // the converted rule must hold both kinds of line. v2 permits exactly one
+        // rule per (scope, match), so they merge rather than compete.
+        const sourceLines = [];
+        // A preparation is a made ingredient now, so the option consumes one unit
+        // of the mix itself — the mix's own BOM is a separate production rule.
+        if (prepId) sourceLines.push({ ingredientId: prepId, quantity: 1 });
+        if (link?.ingredientId) {
+          sourceLines.push({ ingredientId: link.ingredientId, quantity: link.quantity, unit: link.unit });
+        }
+
+        const lines = mapLines(sourceLines, idMap);
+        if (lines.length) {
+          await upsert('option', o.label, lines, 1, prepId ? 'preparation_link' : 'ingredient_link', null);
+        } else {
+          dropped.push({ reason: 'ingredient_not_migrated', ref: o.label, detail: `Add-on "${o.label}" points at a missing ingredient or mix` });
+        }
       }
     }
   }
@@ -1789,6 +1845,26 @@ export async function migrateRecipes(restaurantId) {
     await upsert('production', String(newId), lines, m.productionRecipe.batchYield, 'production_recipe', m._id);
   }
 
+  // 5. Preparation BOM → scope: production, keyed by the migrated mix.
+  //    Without this a mix reaches v2 with no components and no batch yield, so
+  //    "make a batch" has nothing to consume and the mix can never be stocked.
+  //    Task 8 migrated each Preparation with legacyId = prep._id, so idMap
+  //    resolves it the same way it resolves an ingredient.
+  for (const prep of await LegacyPreparation.find({ restaurantId: rid }).lean()) {
+    const mixId = idMap.get(String(prep._id));
+    if (!mixId) continue;
+    const lines = mapLines(prep.ingredients || [], idMap);
+    if (!lines.length) {
+      dropped.push({
+        reason: 'ingredient_not_migrated',
+        ref: String(mixId),
+        detail: `Mix "${prep.name}" has no convertible components`,
+      });
+      continue;
+    }
+    await upsert('production', String(mixId), lines, prep.yield, 'production_recipe', prep._id);
+  }
+
   return { created, skipped, flagged, dropped };
 }
 ```
@@ -1796,7 +1872,7 @@ export async function migrateRecipes(restaurantId) {
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/scripts/migrate-inventory-v2.test.js`
-Expected: PASS — `# pass 14`, `# fail 0` (5 from Task 8 plus 9 here).
+Expected: PASS — `# pass 18`, `# fail 0` (7 from Task 8 plus 11 here).
 
 - [ ] **Step 5: Commit**
 
@@ -2149,12 +2225,16 @@ Append:
 ```js
 /** Count the legacy link rows that SHOULD have produced a recipes_v2 document. */
 async function countLegacyLinks(rid) {
-  const [recipes, menuItems, packaging, made] = await Promise.all([
+  const [recipes, menuItems, packaging, made, mixes] = await Promise.all([
     LegacyRecipe.find({ restaurantId: rid }).select('ingredients').lean(),
     MenuItem.find({ restaurantId: rid }).select('stockLink modifierGroups').lean(),
     PackagingRule.countDocuments({ restaurantId: rid, active: true }),
     LegacyIngredient.countDocuments({
       restaurantId: rid, 'productionRecipe.components.0': { $exists: true },
+    }),
+    // Preparations with a BOM each become one production-scope rule.
+    LegacyPreparation.countDocuments({
+      restaurantId: rid, 'ingredients.0': { $exists: true },
     }),
   ]);
 
@@ -2169,11 +2249,13 @@ async function countLegacyLinks(rid) {
     if (mi.stockLink?.ingredientId) stockLinks++;
     for (const g of mi.modifierGroups || []) {
       for (const o of g.options || []) {
-        if (o.label && o.ingredientLink?.ingredientId) optionLabels.add(o.label);
+        // An option converts if it carries EITHER a preparation or an ingredient
+        // link — the legacy engine fires both, and they merge into one rule.
+        if (o.label && (o.ingredientLink?.ingredientId || o.preparationId)) optionLabels.add(o.label);
       }
     }
   }
-  return recipeCount + stockLinks + optionLabels.size + packaging + made;
+  return recipeCount + stockLinks + optionLabels.size + packaging + made + mixes;
 }
 
 /**
@@ -2271,7 +2353,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/scripts/migrate-inventory-v2.test.js`
-Expected: PASS — `# pass 22`, `# fail 0` (5 + 9 + 4 + 4 across the four describes).
+Expected: PASS — `# pass 26`, `# fail 0` (7 + 11 + 4 + 4 across the four describes).
 
 - [ ] **Step 5: Add the npm script**
 
