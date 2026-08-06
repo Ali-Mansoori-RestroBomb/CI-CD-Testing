@@ -13,7 +13,9 @@
     "seed": "node src/scripts/seedAdmin.js",
     "seed:cafe-menu": "node src/scripts/seedCafeMenu.js",
     "seed:expense-categories": "node src/scripts/seed-expense-categories.js",
-    "test": "node --test src/**/*.test.js",
+    "test": "npm run test:node && npm run test:vitest",
+    "test:node": "node --test $(grep -rl \"from 'node:test'\" src --include='*.test.js')",
+    "test:vitest": "vitest run $(grep -rL \"from 'node:test'\" src --include='*.test.js')",
     "preflight": "node src/scripts/preflight.js"
   },
   "engines": {
