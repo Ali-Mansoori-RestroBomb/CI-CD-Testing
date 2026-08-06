@@ -601,32 +601,71 @@ export async function rollback(restaurantId) {
  * back entirely on failure. Does NOT flip flags.inventoryV2 — that is a
  * deliberate manual step after a human reads the report.
  *
- * Verification runs BEFORE migrateLedger, not after. migrateLedger's
- * reconcile step recomputes `opening_balance = stock - history` for every
- * ingredient on EVERY call — that is its job, so that legacy stock history
- * plus the opening remainder always equals live stock. Run unconditionally
- * ahead of the gate, it would silently heal any stock/ledger mismatch before
- * verifyMigration ever saw it, turning the invariant check into a tautology
- * that can never abort a corrupted outlet. The invariant already holds right
- * after migrateIngredients for a healthy run (createIngredient writes the
- * opening balance itself — see Task 8), so checking here loses nothing for
- * the happy path while staying a real gate for the corrupted one. On failure
- * migrateLedger is skipped entirely: rollback deletes every v2 row anyway, so
- * copying legacy history into rows about to be dropped would be wasted work.
+ * Verified at TWO points, not one:
+ *
+ * 1. BEFORE migrateLedger. migrateLedger's reconcile step recomputes
+ *    `opening_balance = stock - history` for every ingredient on EVERY
+ *    call — that is its job, so that legacy stock history plus the opening
+ *    remainder always equals live stock. Run unconditionally ahead of a
+ *    check, it would silently heal any stock/ledger mismatch before that
+ *    check ever saw it, turning the invariant check into a tautology that
+ *    can never abort a corrupted outlet. The invariant already holds right
+ *    after migrateIngredients for a healthy run (createIngredient writes
+ *    the opening balance itself — see Task 8), so checking here loses
+ *    nothing for the happy path while staying a real gate for the
+ *    corrupted one. On failure migrateLedger is skipped entirely: rollback
+ *    deletes every v2 row anyway, so copying legacy history into rows
+ *    about to be dropped would be wasted work.
+ *
+ * 2. AFTER migrateLedger, on the state that actually ships. This cannot
+ *    fail today — migrateLedger's reconciliation guarantees the invariant
+ *    by construction — but "guaranteed by construction" is exactly the
+ *    assumption that made the pre-fix single check (point 1, run AFTER
+ *    migrateLedger) a tautology. A future edit to migrateLedger (batching,
+ *    an early return for `needed === 0`, a partial-loop failure that
+ *    doesn't throw) could silently break that guarantee, and without this
+ *    second check the operator's report would read as validated when
+ *    nothing had actually validated the shipped state. Cheap insurance,
+ *    kept even though it is redundant with point 1 today.
  *
  * @param {string|ObjectId} restaurantId
  */
 export async function runMigration(restaurantId) {
   const ingredients = await migrateIngredients(restaurantId);
   const recipes = await migrateRecipes(restaurantId);
-  const verification = await verifyMigration(restaurantId, recipes);
 
+  // Verify BEFORE migrateLedger. Its reconciliation recomputes every opening
+  // row as (stock - history), which unconditionally restores the invariant —
+  // so a check placed after it could never fail, whatever it was handed.
+  const verification = await verifyMigration(restaurantId, recipes);
   if (!verification.ok) {
     await rollback(restaurantId);
     return { ok: false, ingredients, recipes, ledger: null, verification, rolledBack: true };
   }
+
   const ledger = await migrateLedger(restaurantId);
-  return { ok: true, ingredients, recipes, ledger, verification, rolledBack: false };
+
+  // And verify again AFTER, on the state that actually ships. This cannot fail
+  // today, because migrateLedger's reconciliation guarantees it by construction
+  // — but that same "guaranteed by construction" reasoning is what made the
+  // first check a tautology. This is the insurance against a future edit.
+  const finalLedger = await verifyLedgerInvariant(restaurantId);
+  const checks = { ...verification.checks, finalLedger };
+
+  if (!finalLedger.ok) {
+    await rollback(restaurantId);
+    return {
+      ok: false, ingredients, recipes, ledger,
+      verification: { ok: false, checks },
+      rolledBack: true,
+    };
+  }
+
+  return {
+    ok: true, ingredients, recipes, ledger,
+    verification: { ok: true, checks },
+    rolledBack: false,
+  };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

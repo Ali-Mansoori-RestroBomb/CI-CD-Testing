@@ -624,4 +624,19 @@ describe('runMigration', () => {
     assert.equal(await IngredientV2.countDocuments({ restaurantId: RID }), 0);
     assert.equal(await IngredientV2.countDocuments({ restaurantId: otherRid }), 1);
   });
+
+  it('(d) the state that actually ships is verified after migrateLedger', async () => {
+    await LegacyIngredient.create({
+      restaurantId: RID, name: 'Shipped', unit: 'kg', currentStock: 9,
+    });
+    const res = await mig.runMigration(RID);
+    assert.equal(res.ok, true);
+
+    const fin = res.verification.checks.finalLedger;
+    assert.ok(fin, 'the post-migrateLedger check must be recorded in the report');
+    assert.equal(fin.ok, true);
+    // Without this, a check that short-circuited on zero ingredients would pass
+    // and prove nothing — the gate must have actually audited something.
+    assert.ok(fin.checked >= 1, 'the final check must have audited real ingredients');
+  });
 });
