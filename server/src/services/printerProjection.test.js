@@ -215,6 +215,51 @@ describe('the settled bill honours what the owner configured', () => {
   });
 });
 
+describe('the item table fills 80mm paper', () => {
+  // A stacked "name / 1 x 60.00 … Rs.60.00" pair leaves the right half of a 3 inch
+  // roll blank. Wide paper gets the four columns a printed bill is expected to
+  // have — ITEM, QTY, PRICE, AMOUNT — each right-aligned in its own column.
+  const lines = (restaurant) => invoiceText(restaurant).split('\n').map((l) => l.replace(/[^\x20-\x7e]/g, ''));
+
+  test('prints a four-column header on 80mm', () => {
+    const header = lines(CONFIGURED_STORE).find((l) => /ITEM\s+QTY/.test(l));
+    assert.ok(header, 'no ITEM/QTY/PRICE/AMOUNT header row');
+    assert.match(header, /ITEM\s+QTY\s+PRICE\s+AMOUNT$/);
+    assert.equal(header.length, 48, 'header must reach the paper edge');
+  });
+
+  test('puts each item on ONE row with the numbers in their columns', () => {
+    const row = lines(CONFIGURED_STORE).find((l) => l.startsWith('Hot Filter Kaapi'));
+    assert.ok(row, 'item row missing');
+    assert.match(row, /Hot Filter Kaapi\s+1\s+60\.00\s+60\.00$/, `item row not columnised: "${row}"`);
+    assert.equal(row.length, 48, 'item row must reach the paper edge');
+  });
+
+  test('the AMOUNT column lines up with the header', () => {
+    const all = lines(CONFIGURED_STORE);
+    const header = all.find((l) => /ITEM\s+QTY/.test(l));
+    const row = all.find((l) => l.startsWith('Hot Filter Kaapi'));
+    assert.equal(header.indexOf('AMOUNT') + 'AMOUNT'.length, row.length, 'AMOUNT column is not flush right');
+  });
+
+  test('a long dish name wraps without breaking the columns', () => {
+    const long = { ...INVOICE, restaurant: CONFIGURED_STORE, orders: [{ orderNumber: 'ORD-1', orderType: 'dine_in', items: [{ name: 'Ghee Roast Masala Dosa with Extra Podi and Filter Coffee', quantity: 2, price: 180 }] }] };
+    const rows = stripQrBlocks(buildEscPosSessionInvoice(long).toString('binary'))
+      .replace(/\x1b[!aEM][\s\S]/g, '').replace(/\x1d[BvV][\s\S]/g, '')
+      .split('\n').map((l) => l.replace(/[^\x20-\x7e]/g, ''));
+    const firstRow = rows.find((l) => l.startsWith('Ghee Roast'));
+    assert.match(firstRow, /\s2\s+180\.00\s+360\.00$/, 'numbers must stay on the first line of a wrapped name');
+    assert.ok(rows.some((l) => /Coffee/.test(l) && !/180\.00/.test(l)), 'the rest of the name should continue on a bare line');
+  });
+
+  test('58mm keeps the stacked layout it already prints', () => {
+    const narrow = { ...CONFIGURED_STORE, settings: { ...CONFIGURED_STORE.settings, paperWidth: 58 } };
+    const all = lines(narrow);
+    assert.ok(!all.some((l) => /ITEM\s+QTY\s+PRICE/.test(l)), '58mm has no room for four columns');
+    assert.ok(all.some((l) => /1 x 60\.00\s+Rs\.60\.00/.test(l)), 'narrow paper must keep the two-line item form');
+  });
+});
+
 describe('no print call site hand-writes its own restaurant projection', () => {
   // The constant being right is not enough — it has to actually be USED. This is
   // the check that was missing when the settled bill went its own way.
