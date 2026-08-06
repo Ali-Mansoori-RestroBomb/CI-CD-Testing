@@ -761,6 +761,36 @@ describe('applyStockChange', () => {
     assert.equal(after.stock, 10, 'cross-tenant write must be a no-op');
   });
 
+  it('(h) an invalid referenceType throws BEFORE stock or ledger is touched', async () => {
+    const ing = await makeIngredient(10);
+    await assert.rejects(
+      svc.applyStockChange(
+        RID,
+        [{ ingredientId: ing._id, delta: 5 }],
+        { type: 'purchase', referenceType: 'not_a_real_reference' },
+      ),
+      /referenceType/,
+    );
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.equal(after.stock, 10, 'stock must not move when the ledger row is invalid');
+    assert.equal(await StockLog.countDocuments({ ingredientId: ing._id }), 0);
+  });
+
+  it('(i) an over-long note throws before either write', async () => {
+    const ing = await makeIngredient(10);
+    await assert.rejects(
+      svc.applyStockChange(
+        RID,
+        [{ ingredientId: ing._id, delta: 5 }],
+        { type: 'purchase', note: 'x'.repeat(501) },
+      ),
+      /note/,
+    );
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.equal(after.stock, 10);
+    assert.equal(await StockLog.countDocuments({ ingredientId: ing._id }), 0);
+  });
+
   it('(g) after a mixed batch, stock still equals the ledger sum', async () => {
     const a = await makeIngredient(10);
     const b = await Ingredient.create({ restaurantId: RID, name: 'Rice', unit: 'kg', stock: 2 });
@@ -858,6 +888,33 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
   }
   if (entries.length === 0) return { applied: 0, entries: [] };
 
+  const performedBy = toObjectId(meta.performedBy) || undefined;
+  const rows = entries.map((e) => ({
+    restaurantId: rid,
+    ingredientId: new mongoose.Types.ObjectId(e.ingredientId),
+    type: meta.type,
+    quantity: e.delta,
+    referenceType: meta.referenceType,
+    referenceId: toObjectId(meta.referenceId) || undefined,
+    performedBy,
+    note: meta.note,
+  }));
+
+  // Validate every ledger row BEFORE either collection is touched. bulkWrite's
+  // $inc runs no validators while insertMany does, so without this a bad
+  // referenceType or an overlong note would move stock and then fail to record
+  // it — breaking the one invariant this module exists to hold.
+  for (const row of rows) {
+    const err = new StockLog(row).validateSync();
+    if (err) throw err;
+  }
+
+  // Ledger first, stock second. `stock` is a cache of the ledger, so if the pair
+  // is interrupted the ledger must be the survivor: a stale cache is detectable
+  // by verifyLedgerInvariant and repairable by recomputation, whereas stock with
+  // no ledger row is neither.
+  await StockLog.insertMany(rows, { ordered: true });
+
   await Ingredient.bulkWrite(
     entries.map((e) => ({
       updateOne: {
@@ -866,21 +923,6 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
       },
     })),
     { ordered: false },
-  );
-
-  const performedBy = toObjectId(meta.performedBy) || undefined;
-  await StockLog.insertMany(
-    entries.map((e) => ({
-      restaurantId: rid,
-      ingredientId: new mongoose.Types.ObjectId(e.ingredientId),
-      type: meta.type,
-      quantity: e.delta,
-      referenceType: meta.referenceType,
-      referenceId: toObjectId(meta.referenceId) || undefined,
-      performedBy,
-      note: meta.note,
-    })),
-    { ordered: true },
   );
 
   return { applied: entries.length, entries };
@@ -892,7 +934,7 @@ export { LEDGER_TYPES };
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/stockLedger.service.test.js`
-Expected: PASS — `# pass 7`, `# fail 0`.
+Expected: PASS — `# pass 9`, `# fail 0`.
 
 - [ ] **Step 5: Commit**
 
