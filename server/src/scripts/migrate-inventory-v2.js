@@ -774,21 +774,30 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   await mongoose.connect(uri);
   const result = await runMigration(restaurantId);
   console.log(JSON.stringify(result, null, 2));
-  if (result.recipes.flagged.length) {
+  if (result.refused) {
+    console.log(`\nREFUSED — nothing was written.\n${result.reason}`);
+    await mongoose.disconnect();
+    process.exit(1);
+  }
+  if (result.recipes?.flagged.length) {
     console.log(`\n${result.recipes.flagged.length} link(s) need a human before they can migrate:`);
     for (const f of result.recipes.flagged) console.log(`  - [${f.reason}] ${f.detail}`);
   }
-  if (result.recipes.dropped.length) {
+  if (result.recipes?.dropped.length) {
     console.log(`\n${result.recipes.dropped.length} link(s) dropped — their ingredient no longer exists:`);
     for (const d of result.recipes.dropped) console.log(`  - ${d.detail}`);
   }
-  if (result.recipes.partial?.length) {
+  if (result.recipes?.partial?.length) {
     console.log(`\n${result.recipes.partial.length} rule(s) converted with a missing line:`);
     for (const p of result.recipes.partial) console.log(`  - ${p.detail}`);
   }
-  console.log(result.ok
-    ? '\nMigration verified. Flip flags.inventoryV2 manually when ready.'
-    : '\nMigration FAILED verification and was rolled back. Nothing changed.');
+  if (result.ok) {
+    console.log('\nMigration verified. Flip flags.inventoryV2 manually when ready.');
+  } else if (result.rolledBack) {
+    console.log('\nMigration FAILED verification and was rolled back. Nothing changed.');
+  } else {
+    console.log(`\nMigration FAILED verification and was NOT rolled back.\n${result.rollbackSkipped}`);
+  }
   await mongoose.disconnect();
   process.exit(result.ok ? 0 : 1);
 }
