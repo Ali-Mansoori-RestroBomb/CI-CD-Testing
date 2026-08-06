@@ -10,7 +10,9 @@ const StaffSchema = new Schema(
     name: { type: String },
     role: {
       type: String,
-      enum: ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
+      // 'custom' = a from-scratch preset: no built-in role beneath it, access
+      // comes entirely from the preset's tick list (#28).
+      enum: ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant', 'custom'],
       required: true,
     },
     /**

@@ -57,7 +57,8 @@ export async function create(req, res, next) {
       if (!preset) return res.status(400).json({ error: 'Role preset not found' });
     }
     const effectiveRole = preset ? preset.baseRole : role;
-    if (!allowedRoles.includes(effectiveRole)) {
+    // 'custom' inherits nothing, so it is not gated by the plan's role list.
+    if (effectiveRole !== 'custom' && !allowedRoles.includes(effectiveRole)) {
       return res.status(400).json({
         error: `Role must be one of: ${allowedRoles.join(', ')}. Starter plan allows kitchen and manager only.`,
       });

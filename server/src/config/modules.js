@@ -130,6 +130,16 @@ export const ALL_PERMISSION_KEYS = MODULES.flatMap((m) => [
  */
 const ALWAYS_ALLOWED = new Set(['me']);
 
+/**
+ * Routes under /restaurants/me that a from-scratch role may reach regardless.
+ *
+ * GET /me is the shell's bootstrap on every page — without it the app blanks,
+ * which is exactly the #25 failure. Everything ELSE under /me (settings,
+ * payment config, logo, data export) is governed by the `settings` module in
+ * strict mode; leaving it ungoverned would be a hole in an allow-list.
+ */
+const ME_BOOTSTRAP = '/me';
+
 const SEGMENT_TO_MODULE = new Map();
 for (const m of MODULES) {
   for (const seg of m.segments) SEGMENT_TO_MODULE.set(seg, m.key);
@@ -164,22 +174,41 @@ export function moduleForPath(pathname) {
  * @param {string} method HTTP verb; defaults to GET so a caller that omits it
  *   gets the SAFER read-only answer rather than accidentally permitting writes.
  */
-export function canAccessPath(permissions, pathname, method = 'GET') {
+export function canAccessPath(permissions, pathname, method = 'GET', options = {}) {
+  const { strict = false } = options;
+  const path = String(pathname || '').split('?')[0];
+
+  // A from-scratch role has no built-in role beneath it, so nothing is implied:
+  // the tick list IS the whole grant, and anything unlisted is refused.
+  if (strict) {
+    if (path === ME_BOOTSTRAP && String(method || 'GET').toUpperCase() === 'GET') return true;
+    if (!Array.isArray(permissions) || permissions.length === 0) return false;
+    const seg = path.split('/').filter(Boolean)[0];
+    // /me/settings, /me/payment-config … belong to Settings, not to nobody.
+    const modKey = seg === 'me' ? 'settings' : moduleForPath(path);
+    if (!modKey) return false;                       // unmapped ⇒ denied
+    return grantedFor(permissions, modKey, path, method);
+  }
+
   if (!Array.isArray(permissions) || permissions.length === 0) return true;
 
   const modKey = moduleForPath(pathname);
   if (!modKey) return true;
 
+  return grantedFor(permissions, modKey, path, method);
+}
+
+/** Does this tick list grant this request within the module? */
+function grantedFor(permissions, modKey, path, method) {
   // Full access to the module.
   if (permissions.includes(modKey)) return true;
 
   const verb = String(method || 'GET').toUpperCase();
-  const path = String(pathname || '').split('?')[0];
 
-  // View-only covers every read in the module.
+  // Opening the area covers every read in it.
   if (verb === 'GET' && permissions.includes(`${modKey}:view`)) return true;
 
-  // A specific write power handed back on top of view-only.
+  // A specific write power ticked on top.
   const mod = MODULE_BY_KEY.get(modKey);
   for (const action of mod?.actions || []) {
     if (!permissions.includes(`${modKey}:${action.key}`)) continue;

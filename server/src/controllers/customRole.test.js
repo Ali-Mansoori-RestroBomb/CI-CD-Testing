@@ -242,3 +242,50 @@ describe('listing', () => {
     assert.equal(res.body[0].name, 'Floor Captain');
   });
 });
+
+
+describe('a role built from scratch', () => {
+  test('is accepted with no built-in role beneath it', async () => {
+    const res = mockRes();
+    await ctrl.createCustomRole(req({
+      name: 'Counter Only', baseRole: 'custom', permissions: ['orders'],
+    }), res, (e) => { throw e; });
+
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.baseRole, 'custom');
+  });
+
+  test('is REFUSED with no areas — it would grant nothing at all', async () => {
+    // A from-scratch role is an allow-list; an empty one is a member who can
+    // sign in and do nothing, which is never what the owner meant.
+    const res = mockRes();
+    await ctrl.createCustomRole(req({ name: 'Empty', baseRole: 'custom', permissions: [] }),
+      res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+
+  test('a member on it carries the custom role, not a built-in one', async () => {
+    const role = await CustomRole.create({
+      restaurantId: rid, name: 'Counter Only', baseRole: 'custom', permissions: ['orders'],
+    });
+    const res = mockRes();
+    await staffCtrl.create(req({
+      email: 'scratch@x.com', password: 'password123', customRoleId: role._id.toString(),
+    }), res, (e) => { throw e; });
+
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.role, 'custom');
+  });
+
+  test('a MANAGER may assign one — it inherits nothing, so no peer is minted', async () => {
+    const role = await CustomRole.create({
+      restaurantId: rid, name: 'Scratch', baseRole: 'custom', permissions: ['orders'],
+    });
+    const res = mockRes();
+    await staffCtrl.create(
+      req({ email: 'm@x.com', password: 'password123', customRoleId: role._id.toString() }, {}, 'manager'),
+      res, (e) => { throw e; }
+    );
+    assert.equal(res.statusCode, 201);
+  });
+});

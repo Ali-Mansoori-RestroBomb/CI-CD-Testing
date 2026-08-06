@@ -29,10 +29,16 @@ export default function CustomRoleManager({ restaurantId, roleOptions, onChanged
   };
   useEffect(() => { if (restaurantId) load(); }, [restaurantId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const blank = { name: '', baseRole: roleOptions[0]?.value || 'supervisor', permissions: [] };
+  // From scratch is the default: it is what "create my own role" means, and it
+  // grants nothing until areas are ticked.
+  const blank = { name: '', baseRole: 'custom', permissions: [] };
 
   const save = async () => {
     if (!editing?.name?.trim()) { setError('Give the role a name'); return; }
+    if (editing.baseRole === 'custom' && editing.permissions.length === 0) {
+      setError('A from-scratch role grants nothing until you give it at least one area');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -102,7 +108,7 @@ export default function CustomRoleManager({ restaurantId, roleOptions, onChanged
                   <span className="min-w-0">
                     <span className="block text-sm font-medium text-gray-800">{r.name}</span>
                     <span className="block text-xs text-gray-500">
-                      Based on {r.baseRole} · {r.permissions?.length || 0} area
+                      {r.baseRole === 'custom' ? 'Built from scratch' : `Based on ${r.baseRole}`} · {r.permissions?.length || 0} area
                       {(r.permissions?.length || 0) === 1 ? '' : 's'} set
                       {r.memberCount ? ` · ${r.memberCount} member${r.memberCount === 1 ? '' : 's'}` : ''}
                     </span>
@@ -143,14 +149,25 @@ export default function CustomRoleManager({ restaurantId, roleOptions, onChanged
                 onChange={(e) => setEditing((p) => ({ ...p, baseRole: e.target.value }))}
                 className={field}
               >
-                {roleOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                <option value="custom">Nothing — build from scratch</option>
+                <optgroup label="Start from a built-in role">
+                  {roleOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </optgroup>
               </select>
             </label>
           </div>
-          <p className="text-xs text-gray-500">
-            A custom role narrows a built-in one — it cannot hand out more than
-            the role it is based on. Pick the closest built-in role, then trim below.
-          </p>
+          {editing.baseRole === 'custom' ? (
+            <p className="rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-900">
+              Built from scratch: this role gets <span className="font-semibold">only</span> what
+              you tick below and nothing else. Anything left on None is refused.
+              Owner-only screens stay owner-only.
+            </p>
+          ) : (
+            <p className="text-xs text-gray-500">
+              Starting from a built-in role narrows it — it cannot hand out more than
+              that role already had. Pick the closest one, then trim below.
+            </p>
+          )}
 
           <ModuleAccessPicker
             value={editing.permissions}

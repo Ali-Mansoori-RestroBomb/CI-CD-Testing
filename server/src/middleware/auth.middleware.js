@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { verifyToken } from '../services/auth.service.js';
 import Session from '../models/Session.js';
-import { enforceModulePermissions } from './modulePermissions.middleware.js';
+import { enforceModulePermissions, CUSTOM_ROLE } from './modulePermissions.middleware.js';
 import { clearAuthCookie, AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
 
 export async function authenticate(req, res, next) {
@@ -84,6 +84,21 @@ export function requireRestaurantRole(...roles) {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
     if (!req.user.restaurantId) return res.status(403).json({ error: 'Forbidden' });
+
+    // A from-scratch custom role (#28) has no built-in role beneath it, so there
+    // is nothing here to match. The decision is deferred to
+    // enforceModulePermissions, which for this role runs as a strict ALLOW-LIST:
+    // only what the owner ticked, and unmapped paths are refused.
+    //
+    // The one thing it can never inherit is an owner-only route. Passing those
+    // through would let a ticked module hand out owner powers — the exact
+    // widening this whole design exists to prevent.
+    if (req.user.role === CUSTOM_ROLE) {
+      const ownerOnly = roles.length === 1 && roles[0] === 'owner';
+      if (ownerOnly) return res.status(403).json({ error: 'Forbidden' });
+      return next();
+    }
+
     if (!roles.includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
     next();
   };

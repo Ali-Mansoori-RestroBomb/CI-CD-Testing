@@ -22,7 +22,9 @@ const CustomRoleSchema = new Schema(
     /** The built-in role this preset is built on; sets the ceiling it narrows. */
     baseRole: {
       type: String,
-      enum: ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
+      // 'custom' = built from scratch: nothing is inherited, the permission
+      // list below IS the whole grant and unlisted areas are refused.
+      enum: ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant', 'custom'],
       required: true,
     },
     /** Module permission keys — see src/config/modules.js. */

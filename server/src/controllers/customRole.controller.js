@@ -63,9 +63,16 @@ export async function createCustomRole(req, res, next) {
     if (!clean) return res.status(400).json({ error: 'Role name is required' });
 
     const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
-    const allowed = getAllowedStaffRoles(restaurant);
+    // 'custom' is always available: it inherits nothing, so no plan tier can be
+    // widened by choosing it.
+    const allowed = [...getAllowedStaffRoles(restaurant), 'custom'];
     if (!allowed.includes(baseRole)) {
       return res.status(400).json({ error: `Base role must be one of: ${allowed.join(', ')}` });
+    }
+    if (baseRole === 'custom' && !(sanitizePermissions(permissions) || []).length) {
+      return res.status(400).json({
+        error: 'A from-scratch role grants nothing until you give it at least one area',
+      });
     }
 
     const existing = await CustomRole.findOne({ restaurantId, name: clean });
@@ -104,7 +111,7 @@ export async function updateCustomRole(req, res, next) {
     let rippled = false;
     if (baseRole !== undefined && baseRole !== role.baseRole) {
       const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
-      const allowed = getAllowedStaffRoles(restaurant);
+      const allowed = [...getAllowedStaffRoles(restaurant), 'custom'];
       if (!allowed.includes(baseRole)) {
         return res.status(400).json({ error: `Base role must be one of: ${allowed.join(', ')}` });
       }

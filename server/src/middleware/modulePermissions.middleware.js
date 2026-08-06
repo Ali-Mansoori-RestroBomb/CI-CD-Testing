@@ -3,6 +3,14 @@ import { canAccessPath, moduleForPath } from '../config/modules.js';
 const MOUNT = '/api/v1/restaurants';
 
 /**
+ * The role given to members on a from-scratch custom role (#28).
+ *
+ * It matches no built-in guard, so requireRestaurantRole defers to this
+ * middleware, which then runs as a strict allow-list.
+ */
+export const CUSTOM_ROLE = 'custom';
+
+/**
  * The restaurant-scoped path a request is really addressing.
  *
  * Derived from `originalUrl` rather than `req.path`, whose value depends on how
@@ -29,15 +37,20 @@ export function scopedPath(originalUrl) {
  */
 export function enforceModulePermissions(req, res, next) {
   const perms = req.user?.modulePerms;
+  // A from-scratch role is an ALLOW-LIST: nothing is implied by a built-in role
+  // underneath, so an empty tick list grants nothing and unmapped paths are
+  // refused rather than waved through.
+  const strict = req.user?.role === CUSTOM_ROLE;
+
   // No ticks = the role's usual access. This is what keeps every existing staff
   // member working exactly as before — nothing changes until an owner narrows
-  // someone.
-  if (!Array.isArray(perms) || perms.length === 0) return next();
+  // someone. (Never applies in strict mode.)
+  if (!strict && (!Array.isArray(perms) || perms.length === 0)) return next();
 
   const path = scopedPath(req.originalUrl);
   if (path === null) return next();          // not a restaurant-scoped route
-  // The verb matters: view-only permits GET and nothing else.
-  if (canAccessPath(perms, path, req.method)) return next();
+  // The verb matters: opening an area permits GET and nothing else.
+  if (canAccessPath(perms, path, req.method, { strict })) return next();
 
   return res.status(403).json({
     error: 'Your account does not have access to this area. Ask the owner to enable it.',
