@@ -17,7 +17,8 @@
     "test": "npm run test:node && npm run test:vitest",
     "test:node": "node --test $(grep -rl \"from 'node:test'\" src --include='*.test.js')",
     "test:vitest": "vitest run $(grep -rL \"from 'node:test'\" src --include='*.test.js')",
-    "preflight": "node src/scripts/preflight.js"
+    "preflight": "node src/scripts/preflight.js",
+    "gen:role-matrix": "node src/scripts/gen-role-matrix.js"
   },
   "engines": {
     "node": ">=20"

@@ -185,6 +185,13 @@ const RestaurantSchema = new Schema(
             name: { type: String, required: true },
             courseOrders: { type: [Number], default: [] },
             chefCount: { type: Number, default: 2, min: 1 },
+            /**
+             * KOT printer for this station (#30). Matches a key an agent registers
+             * in printAgents[].printerKeys. Unset = this station's lines print on
+             * the main kitchen ticket, which is also the fallback for any course
+             * no station covers.
+             */
+            printerKey: { type: String, default: undefined },
           }],
           default: undefined,
         },
@@ -192,18 +199,6 @@ const RestaurantSchema = new Schema(
       kot: {
         enabled: { type: Boolean, default: true },
         printForTakeaway: { type: Boolean, default: true },
-        /**
-         * Category-wise printer routing (#30): { [category]: printerKey }.
-         *
-         * `printerKey` matches the keys an agent registers in
-         * printAgents[].printerKeys, so this reuses the existing multi-device
-         * plumbing rather than a parallel one.
-         *
-         * Unset or empty = one ticket to the default 'kot' printer, exactly as
-         * before. Categories absent from the map also fall back to it, so a newly
-         * added category can never silently fail to reach the kitchen.
-         */
-        categoryPrinters: { type: Schema.Types.Mixed, default: undefined },
       },
       inventory: {
         // When true, a dish auto-flips to "unavailable" the moment any ingredient in its
@@ -595,6 +590,13 @@ const RestaurantSchema = new Schema(
         platform: { type: String, enum: ['windows', 'android'] },
         version: { type: String, maxlength: 64 },
         printerKeys: { type: [String], default: undefined },
+        /**
+         * True once the OWNER assigns this device's printer keys from the
+         * dashboard. Agents report their keys on every connect and every build
+         * currently hardcodes ['bill','kot'], so without this flag a reconnect
+         * would wipe the assignment and collapse KOT routing back to one printer.
+         */
+        printerKeysManual: { type: Boolean, default: false },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],
@@ -672,6 +674,13 @@ const RestaurantSchema = new Schema(
        *  reading migrate-inventory-v2.js's report — the migration script itself never sets this.
        *  Its presence is also what migrate-inventory-v2.js's runMigration refuses to re-run against. */
       inventoryV2: { type: Boolean, default: false },
+      /**
+       * Station-wise KOT printer routing (#30). OFF everywhere by default: a store
+       * without this prints the one kitchen ticket it always did, regardless of what
+       * sits in settings.kitchen.stations[].printerKey. Being opt-in per store means
+       * a stray printerKey can never quietly split a live kitchen's slips in two.
+       */
+      kotStationRouting: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.

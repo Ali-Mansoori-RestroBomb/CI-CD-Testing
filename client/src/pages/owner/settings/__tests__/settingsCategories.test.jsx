@@ -46,3 +46,59 @@ describe('settings registry', () => {
     expect(ids).toContain('pwa-approval');
   });
 });
+
+describe('KOT printer routing is per-store opt-in', () => {
+  // Most kitchens run one printer and one ticket. Routing is only shown to a store
+  // that has flags.kotStationRouting on; the server ignores it for everyone else.
+  const kitchenSections = (r) =>
+    (getVisibleCategories(r).find((c) => c.id === 'kitchen')?.sections ?? []).map((s) => s.id);
+
+  it('is hidden for a store without the flag', () => {
+    expect(kitchenSections(base)).not.toContain('kot-routing');
+  });
+
+  it('is hidden when the flag is explicitly off', () => {
+    expect(kitchenSections({ ...base, flags: { kotStationRouting: false } })).not.toContain('kot-routing');
+  });
+
+  it('appears for a store that has opted in', () => {
+    expect(kitchenSections({ ...base, flags: { kotStationRouting: true } })).toContain('kot-routing');
+  });
+
+  it('leaves the normal KOT settings visible either way', () => {
+    expect(kitchenSections(base)).toContain('kot');
+    expect(kitchenSections({ ...base, flags: { kotStationRouting: true } })).toContain('kot');
+  });
+});
+
+describe('UPI payment QR lives under Billing & charges', () => {
+  // It used to sit under Fast POS. That category is gated on the fastPos plan
+  // feature — so a store without Fast POS could not open its own UPI settings,
+  // even though `upiId` is what every printed bill turns into a scannable QR.
+  const noFastPos = { ...base, plan: { tier: 'starter', isActive: true } };
+
+  it('is registered under billing, not fast-pos', () => {
+    const cat = SETTINGS_CATEGORIES.find((c) => c.sections.some((s) => s.id === 'upi-pos'));
+    expect(cat.id).toBe('billing');
+  });
+
+  it('sits beside the payment gateways, where an owner looks for it', () => {
+    const billing = SETTINGS_CATEGORIES.find((c) => c.id === 'billing');
+    const ids = billing.sections.map((s) => s.id);
+    expect(ids.indexOf('upi-pos')).toBe(ids.indexOf('payment-gateway') - 1);
+  });
+
+  it('is reachable by a store that does NOT have Fast POS — the actual bug', () => {
+    const visible = getVisibleCategories(noFastPos);
+    expect(visible.map((c) => c.id)).not.toContain('fast-pos');
+    const billing = visible.find((c) => c.id === 'billing');
+    expect(billing.sections.map((s) => s.id)).toContain('upi-pos');
+  });
+
+  it('is gone from Fast POS for a store that DOES have it — no duplicate', () => {
+    const withFastPos = { ...base, plan: { ...base.plan, featureOverrides: { fastPos: true } } };
+    const fastPos = getVisibleCategories(withFastPos).find((c) => c.id === 'fast-pos');
+    expect(fastPos, 'fast-pos category should be visible with the feature on').toBeTruthy();
+    expect(fastPos.sections.map((s) => s.id)).not.toContain('upi-pos');
+  });
+});

@@ -101,6 +101,17 @@ function seedFromItem(item, mode) {
             priceAdjust: Number(o.priceAdjust) || 0,
             preparationId: o.preparationId ? String(o.preparationId) : '',
             zonePriceAc: o.zonePrices?.find((z) => z.zone === 'ac')?.price ?? '',
+            // Size scoping + per-size stock (#11). Both paths rebuild options
+            // field-by-field, so anything not named here is dropped on save.
+            variantKeys: Array.isArray(o.variantKeys) ? o.variantKeys.map(String) : undefined,
+            variantLinks: Array.isArray(o.variantLinks)
+              ? o.variantLinks.map((l) => ({
+                  variantKey: String(l.variantKey),
+                  ingredientId: l.ingredientId ? String(l.ingredientId) : undefined,
+                  quantity: l.quantity,
+                  unit: l.unit,
+                }))
+              : undefined,
           })),
         }))
       : [],
@@ -129,6 +140,28 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
   const [showVisibility, setShowVisibility] = useState(false);
   const [showKitchen, setShowKitchen] = useState(flags.isRestroLike || flags.isCloudKitchen);
   const editingId = mode === 'edit' ? item?._id : null;
+  // Ingredients for the per-size packet picker (#11). Fetched lazily — only an
+  // item with more than one size can use it, so most drawers never ask.
+  const [addonIngredients, setAddonIngredients] = useState([]);
+
+  // Load ingredients once the drawer is open on a multi-size item. Guarded on
+  // size count so a plain item never pays for a request it cannot use, and
+  // failures stay silent — the panel simply hides the stock rows.
+  useEffect(() => {
+    if (!open) return;
+    if ((form.priceVariants || []).length <= 1) return;
+    if (addonIngredients.length) return;
+    let dead = false;
+    axios
+      .get(`/restaurants/${restaurant._id}/inventory/ingredients`)
+      .then((r) => {
+        const list = Array.isArray(r.data) ? r.data : r.data?.ingredients || [];
+        if (!dead) setAddonIngredients(list);
+      })
+      .catch(() => {});
+    return () => { dead = true; };
+  }, [open, form.priceVariants, restaurant?._id, addonIngredients.length]);
+
   const orderedTemplates = getOrderedTemplates(restaurant?.segment);
 
   // Seed form each time the drawer opens.
@@ -323,6 +356,21 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                 priceAdjust: Number(o.priceAdjust) || 0,
               };
               if (o.preparationId) row.preparationId = o.preparationId;
+              // Size scoping + per-size stock (#11).
+              if (Array.isArray(o.variantKeys) && o.variantKeys.length) {
+                row.variantKeys = o.variantKeys.map(String);
+              }
+              if (Array.isArray(o.variantLinks) && o.variantLinks.length) {
+                row.variantLinks = o.variantLinks
+                  .filter((l) => l?.variantKey && l?.ingredientId)
+                  .map((l) => ({
+                    variantKey: String(l.variantKey),
+                    ingredientId: String(l.ingredientId),
+                    quantity: Number(l.quantity) || 0,
+                    unit: (l.unit || 'piece').trim(),
+                  }));
+                if (!row.variantLinks.length) delete row.variantLinks;
+              }
               const zAc = o.zonePriceAc;
               if (zAc !== '' && zAc != null && !isNaN(Number(zAc))) row.zonePrices = [{ zone: 'ac', price: Number(zAc) }];
               return row;
@@ -827,6 +875,8 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                   value={form.modifierGroups || []}
                   onChange={(g) => patchForm((p) => ({ ...p, modifierGroups: g }))}
                   preparations={preparations}
+                  priceVariants={form.priceVariants || []}
+                  ingredients={addonIngredients}
                 />
 
                 {/* Upsell items — pitched as "Goes well with" in the POS add-on

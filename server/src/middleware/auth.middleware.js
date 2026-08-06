@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { verifyToken } from '../services/auth.service.js';
 import Session from '../models/Session.js';
+import { enforceModulePermissions, CUSTOM_ROLE } from './modulePermissions.middleware.js';
 import { clearAuthCookie, AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
 
 export async function authenticate(req, res, next) {
@@ -43,6 +44,10 @@ export async function authenticate(req, res, next) {
       role: decoded.role,
       restaurantId: decoded.restaurantId || null,
       permissions: decoded.permissions || [],
+      // Staff module ticks (#28). Deliberately a SEPARATE field from
+      // `permissions`, which is the superadmin vocabulary — conflating two
+      // permission namespaces is how subtle auth bugs get made.
+      modulePerms: decoded.modulePerms || [],
       actingAs: decoded.actingAs || null,
       groupId: decoded.groupId || null,
       access: decoded.access || null,
@@ -79,34 +84,49 @@ export function requireRestaurantRole(...roles) {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
     if (!req.user.restaurantId) return res.status(403).json({ error: 'Forbidden' });
+
+    // A from-scratch custom role (#28) has no built-in role beneath it, so there
+    // is nothing here to match. The decision is deferred to
+    // enforceModulePermissions, which for this role runs as a strict ALLOW-LIST:
+    // only what the owner ticked, and unmapped paths are refused.
+    //
+    // The one thing it can never inherit is an owner-only route. Passing those
+    // through would let a ticked module hand out owner powers — the exact
+    // widening this whole design exists to prevent.
+    if (req.user.role === CUSTOM_ROLE) {
+      const ownerOnly = roles.length === 1 && roles[0] === 'owner';
+      if (ownerOnly) return res.status(403).json({ error: 'Forbidden' });
+      return next();
+    }
+
     if (!roles.includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
     next();
   };
 }
 
-export const requireOwnerOrManager = [authenticate, requireRestaurantRole('owner', 'manager')];
+export const requireOwnerOrManager = [authenticate, requireRestaurantRole('owner', 'manager'), enforceModulePermissions];
 /** Owner only, scoped to their restaurant (enforces restaurantId at the middleware layer). */
-export const requireRestaurantOwner = [authenticate, requireRestaurantRole('owner')];
-export const requireOwnerOrAccountant = [authenticate, requireRestaurantRole('owner', 'accountant')];
-export const requireOrdersTableMap = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor')];
-export const requireKitchen = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen')];
+export const requireRestaurantOwner = [authenticate, requireRestaurantRole('owner'), enforceModulePermissions];
+export const requireOwnerOrAccountant = [authenticate, requireRestaurantRole('owner', 'accountant'), enforceModulePermissions];
+export const requireOrdersTableMap = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor'), enforceModulePermissions];
+export const requireKitchen = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen'), enforceModulePermissions];
 /** Web push for staff (incl. captain/cashier for guest call alerts). */
 export const requireStaffPushSubscribe = [
   authenticate,
   requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'captain', 'cashier'),
 ];
 /** Room service approval queue. Captain cannot touch dine-in kitchen orders. */
-export const requireCaptain = [authenticate, requireRestaurantRole('owner', 'manager', 'captain')];
+export const requireCaptain = [authenticate, requireRestaurantRole('owner', 'manager', 'captain'), enforceModulePermissions];
 /** Billing-only: tables list, bill, invoice, close-session, bill-requests. Cashier can use these. */
-export const requireBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier')];
+export const requireBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier'), enforceModulePermissions];
 /** Table map data (active-by-table). Cashier can see table status / asked for bill. */
-export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier')];
+export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier'), enforceModulePermissions];
 /** Financial reports the accountant reviews (GST, shift summaries). P&L uses requireOwnerOrAccountant. Shift *close* stays owner/manager (operational). */
-export const requireReports = [authenticate, requireRestaurantRole('owner', 'manager', 'accountant')];
+export const requireReports = [authenticate, requireRestaurantRole('owner', 'manager', 'accountant'), enforceModulePermissions];
 /** Expense ledger read + record. Cashier records petty cash; accountant reviews/records. Approve / void / settings stay owner(-or-manager). */
-export const requireExpenseAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'accountant')];
+export const requireExpenseAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'accountant'), enforceModulePermissions];
 /** Order list + status transitions: shared by the KDS (kitchen/supervisor) and the QSR counter (cashier collects → advances the order). */
-export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier')];
+export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier'), enforceModulePermissions];
 
 /** Any authenticated user with restaurantId (for GET /me). */
 export function requireRestaurantAuth(req, res, next) {
@@ -114,7 +134,7 @@ export function requireRestaurantAuth(req, res, next) {
   if (!req.user.restaurantId) return res.status(403).json({ error: 'Forbidden' });
   next();
 }
-export const requireRestaurant = [authenticate, requireRestaurantAuth];
+export const requireRestaurant = [authenticate, requireRestaurantAuth, enforceModulePermissions];
 
 /** Call in controllers: ensure req.user can access this restaurant with one of the roles. Returns restaurantId or throws 403. */
 export function assertRestaurantAccess(req, allowedRoles) {

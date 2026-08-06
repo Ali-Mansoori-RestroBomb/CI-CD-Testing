@@ -42,6 +42,30 @@ const ModifierOptionSchema = new Schema(
       },
       default: undefined,
     },
+    /**
+     * Sizes this option is offered in (#11). Empty/absent = every size, so
+     * nothing already configured changes. Keys match `priceVariants[].key`.
+     */
+    variantKeys: { type: [String], default: undefined },
+    /**
+     * Size-specific stock draw: a Large cup empties a Large-Mango packet, not a
+     * Small-Mango one. Takes precedence over `ingredientLink` — see
+     * resolveOptionStockLink in utils/variantModifiers.js for the exact rule.
+     */
+    variantLinks: {
+      type: [
+        new Schema(
+          {
+            variantKey: { type: String, required: true },
+            ingredientId: { type: Schema.Types.ObjectId, ref: 'Ingredient' },
+            quantity: { type: Number },
+            unit: { type: String },
+          },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
   },
   { _id: false }
 );

@@ -3,6 +3,7 @@ import Restaurant from '../models/Restaurant.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import Admin from '../models/Admin.js';
 import Staff from '../models/Staff.js';
+import CustomRole from '../models/CustomRole.js';
 import AuditLog from '../models/AuditLog.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { hashPassword, comparePassword, signToken, generateOtp } from '../services/auth.service.js';
@@ -231,12 +232,25 @@ export async function login(req, res, next) {
     if (staff.isActive === false) {
       return res.status(403).json({ error: 'Account deactivated. Contact your manager.' });
     }
+    // A linked role preset supplies the permissions unless this member has their
+    // own override (#28). Resolved at sign-in, so editing a preset reaches
+    // everyone on it once their (revoked) session forces a fresh login.
+    let modulePerms = staff.permissions?.length ? staff.permissions : undefined;
+    if (!modulePerms && staff.customRoleId) {
+      const preset = await CustomRole.findById(staff.customRoleId).select('permissions').lean();
+      if (preset?.permissions?.length) modulePerms = preset.permissions;
+    }
+
     // Issuer token.role from DB — do not require the UI "Log in as" chip to match (managers often left it on Owner).
     const token = signToken({
       id: staff._id.toString(),
       restaurantId: staff.restaurantId.toString(),
       email: staff.email,
       role: staff.role,
+      // Module ticks ride in the token (#28). Editing them revokes this staff's
+      // sessions, so a narrowed member is re-issued a token on next sign-in
+      // rather than keeping stale access.
+      modulePerms,
     });
     await createSession(token, staff._id, 'Staff', staff.restaurantId, req);
     setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
@@ -246,6 +260,7 @@ export async function login(req, res, next) {
         restaurantId: staff.restaurantId,
         email: staff.email,
         role: staff.role,
+        permissions: modulePerms,
       },
     });
   } catch (err) {

@@ -10,7 +10,19 @@
       the cart bar is unreachable. `dvh` alone cannot fix this: under the default
       resizes-visual the dynamic viewport does not change either.
     -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+    <!--
+      maximum-scale=1: locks the app to one scale (#26 — "the mobile version
+      zooms out unexpectedly"). Two separate causes, one fix:
+        · iOS Safari zooms the page IN whenever you focus an input whose
+          font-size is under 16px, and never zooms back out on blur — so the
+          whole app is left at the wrong scale. 188 controls in this app are
+          styled below 16px. maximum-scale=1 suppresses that automatic zoom
+          while still letting a real pinch gesture through (iOS deliberately
+          overrides the cap for user gestures, so this costs no accessibility).
+        · Android Chrome remembers a pinched-out zoom level per site, so one
+          accidental pinch leaves the app small on every later visit.
+    -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#ea580c" />
     <!-- Manifest link is injected by vite-plugin-pwa (points to /manifest.webmanifest). -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />

@@ -1,6 +1,6 @@
 import { bufDoubleHeight, bufInverse, queuePrintJob, receiptCols } from './printer.service.js';
 import MenuItem from '../models/MenuItem.js';
-import { splitKotByPrinter, DEFAULT_KOT_PRINTER } from '../utils/kotRouting.js';
+import { splitKotByPrinter } from '../utils/kotRouting.js';
 import Order from '../models/Order.js';
 
 const ESC = '\x1B';
@@ -191,34 +191,40 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   const restaurantId = restaurant._id || restaurant.id;
   const label = `KOT for ${order.orderNumber || order._id}${isReprint ? ' (reprint)' : ''}`;
 
-  // ── Category-wise routing (#30) ───────────────────────────────────────────
-  // Order items do not store their category, so resolve it from the menu in ONE
-  // query. Done at print time rather than denormalised onto the order so this
-  // works on every existing order with no migration.
-  const routing = settings.kot?.categoryPrinters || null;
+  // ── Station-wise routing (#30) ────────────────────────────────────────────
+  // Routes on the kitchen stations the owner already defines, so a station that
+  // covers several courses (e.g. Main Course + Rice/Bread) clubs onto one ticket
+  // with no extra mapping. Items carry stationName; courseOrder comes from the
+  // menu, resolved in ONE query so this works on existing orders with no migration.
+  //
+  // Gated on flags.kotStationRouting, OFF by default. Without it we ignore any
+  // printerKey sitting on the stations and fall straight through to the single
+  // kitchen ticket — a store that never asked for routing must print exactly what
+  // it printed before, even if a station was mapped to a printer at some point.
+  const stations = restaurant?.flags?.kotStationRouting ? (settings.kitchen?.stations || []) : [];
   let routedItems = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
-  const hasRouting = routing && Object.values(routing).some(Boolean);
+  const anyRouted = stations.some((st) => st?.printerKey);
 
-  if (hasRouting) {
+  if (anyRouted) {
     try {
       const ids = (order.items || []).map((it) => it.menuItemId).filter(Boolean);
       if (ids.length) {
-        const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id category').lean();
-        const catById = new Map(menuItems.map((m) => [String(m._id), m.category]));
+        const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id courseOrder').lean();
+        const courseById = new Map(menuItems.map((m) => [String(m._id), m.courseOrder]));
         // Snapshots line up with order.items by index (both derive from it).
         routedItems = routedItems.map((snap, i) => ({
           ...snap,
-          category: snap.category ?? catById.get(String(order.items?.[i]?.menuItemId)),
+          courseOrder: snap.courseOrder ?? courseById.get(String(order.items?.[i]?.menuItemId)),
         }));
       }
     } catch (err) {
       // A lookup failure must not stop the kitchen getting its ticket — fall
-      // through with no categories, which routes everything to the default.
-      console.error('[kot] category lookup failed, routing to default:', err.message);
+      // through, which routes everything to the default printer.
+      console.error('[kot] course lookup failed, routing to default:', err.message);
     }
   }
 
-  const groups = splitKotByPrinter(routedItems, routing);
+  const groups = splitKotByPrinter(routedItems, stations);
   if (!groups.length) return { printed: false, reason: 'no_items' };
 
   let printedAny = false;
@@ -231,12 +237,12 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
       continue;
     }
     try {
-      // One ticket per printer. A failure on the dessert printer must not stop
-      // the main kitchen slip, so each is queued independently.
+      // One ticket per printer. A failure on the dessert printer must not stop the
+      // main kitchen slip, so each is queued independently.
       await queuePrintJob(restaurantId, buffer, {
         type: 'kot',
         printerKey: group.printerKey,
-        label: groups.length > 1 ? `${label} [${group.printerKey}]` : label,
+        label: group.stationName ? `${label} [${group.stationName}]` : label,
       });
       printedAny = true;
     } catch (err) {

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useLocation, Navigate } from 'react-router-dom';
+import { useLocation, useNavigate, Navigate } from 'react-router-dom';
 import axios from '../api/axiosInstance.js';
 import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import AppLayout from '../components/ui/AppLayout.jsx';
@@ -23,6 +23,7 @@ import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
 import { loadCustom, buildKeyMap } from '../utils/shortcuts.js';
 import { useAuthStore } from '../store/authStore.js';
 import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
+import { canAccessNavPath } from '../config/modules.js';
 import { getLabels } from '../utils/labels.js';
 
 
@@ -104,11 +105,11 @@ const NAV_GROUPS = [
   ]},
 ];
 
-export function buildSidebarGroups(restaurant, role) {
+export function buildSidebarGroups(restaurant, role, permissions) {
   if (restaurant?.plan?.tier === 'marketing') {
     return MARKETING_NAV_GROUPS.map((group) => ({
       section: group.section,
-      links: group.links.filter((l) => l.roles.includes(role)),
+      links: group.links.filter((l) => l.roles.includes(role)).filter((l) => canAccessNavPath(permissions, l.to)),
     })).filter((g) => g.links.length > 0);
   }
   const isCafe = restaurant?.segment === 'cafe';
@@ -120,6 +121,9 @@ export function buildSidebarGroups(restaurant, role) {
     if (group.segment === 'qsr' && !isQsr) return null;
     const filteredLinks = group.links
       .filter((l) => l.roles.includes(role))
+      // Per-member module ticks (#28). Hiding a link the server will 403 is the
+      // whole point — a visible link that errors reads as a broken product.
+      .filter((l) => canAccessNavPath(permissions, l.to))
       .filter((l) => !l.feature || !restaurant || hasPlanFeature(restaurant, l.feature))
       .filter((l) => !(isCafe && l.hideForCafe))
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
@@ -139,6 +143,46 @@ export function buildSidebarGroups(restaurant, role) {
     };
   }).filter(Boolean);
 }
+
+/**
+ * Every path that appears in the nav for SOME role.
+ *
+ * The access guard below only fires on these. Deep routes (/menu/items/:id,
+ * report sub-pages) are deliberately left alone — guarding a path we cannot
+ * evaluate would lock people out of pages they legitimately reach.
+ */
+export function allNavPaths() {
+  const out = new Set();
+  for (const group of [...NAV_GROUPS, ...MARKETING_NAV_GROUPS]) {
+    for (const l of group.links) {
+      out.add(l.to);
+      if (l.cafeTo) out.add(l.cafeTo);
+    }
+  }
+  return out;
+}
+
+/**
+ * Where this role should land.
+ *
+ * Derived from the SAME nav config that decides what the role can see, so the
+ * two can never disagree. Hardcoding a landing page is what broke supervisors
+ * (#25): login sent every unmatched role to /dashboard, which supervisors have
+ * no access to — the nav hid it and its data calls 403'd (all swallowed), so
+ * they were met with an empty screen.
+ */
+export function landingPathFor(restaurant, role, permissions) {
+  const groups = buildSidebarGroups(restaurant, role, permissions);
+  return groups?.[0]?.links?.[0]?.to || null;
+}
+
+/** Can this role reach this exact nav path? Unknown paths are always allowed. */
+export function canSeePath(restaurant, role, pathname, permissions) {
+  if (!allNavPaths().has(pathname)) return true;
+  const groups = buildSidebarGroups(restaurant, role, permissions);
+  return groups.some((g) => g.links.some((l) => l.to === pathname));
+}
+
 
 /**
  * Per-role mobile bottom-tab ordering. Each entry is a route, or an array of
@@ -168,10 +212,12 @@ const MOBILE_TAB_LABEL = {
  * Resolve up to 4 role-primary bottom-tab destinations from the gated sidebar.
  * Returns [] for kitchen/captain/unknown roles (no bottom bar). Consumed by AppLayout.
  */
-export function buildBottomTabs(restaurant, role) {
+export function buildBottomTabs(restaurant, role, permissions) {
   const primary = MOBILE_PRIMARY[role];
   if (!primary) return [];
-  const groups = buildSidebarGroups(restaurant, role);
+  // Built from the already-filtered sidebar, so the mobile tabs inherit the
+  // member's module ticks (#28) for free.
+  const groups = buildSidebarGroups(restaurant, role, permissions);
   const byRoute = new Map();
   for (const g of groups) for (const l of g.links) byRoute.set(l.to, l);
   const tabs = [];
@@ -187,6 +233,7 @@ export function buildBottomTabs(restaurant, role) {
 export default function OwnerLayout() {
   useWakeLock(); // keep the screen awake across the whole dashboard
   const location = useLocation();
+  const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const [restaurant, setRestaurant] = useState(null);
   const [askOpen, setAskOpen] = useState(false);
@@ -213,9 +260,21 @@ export default function OwnerLayout() {
   }, [refetchRestaurant, location.pathname]);
 
   const role = user?.role || 'owner';
+  const modulePerms = user?.permissions;
 
-  const sidebarGroups = buildSidebarGroups(restaurant, role);
-  const bottomTabs = buildBottomTabs(restaurant, role);
+  // #25: a role that lands on a page it cannot see gets a blank screen — the nav
+  // hides it and every fetch 403s into a swallowed .catch(). Bounce to the first
+  // page this role can actually use. Only nav paths are guarded, so deep links
+  // and sub-routes are untouched.
+  useEffect(() => {
+    if (!restaurant || !role) return;
+    if (canSeePath(restaurant, role, location.pathname, modulePerms)) return;
+    const landing = landingPathFor(restaurant, role, modulePerms);
+    if (landing && landing !== location.pathname) navigate(landing, { replace: true });
+  }, [restaurant, role, modulePerms, location.pathname, navigate]);
+
+  const sidebarGroups = buildSidebarGroups(restaurant, role, modulePerms);
+  const bottomTabs = buildBottomTabs(restaurant, role, modulePerms);
 
   // Navigation shortcuts (g + letter), per-user customizable. Decorate each nav link with the
   // letter it "owns" (conflict-resolved) so the sidebar can show a hint, and drive the chords.

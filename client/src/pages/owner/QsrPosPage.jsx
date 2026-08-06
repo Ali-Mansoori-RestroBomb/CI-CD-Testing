@@ -9,9 +9,27 @@ import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
+import ItemPickerSheet from './spotmap/ItemPickerSheet.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
 
 const INCOMING_ACTIVE = new Set(['received', 'preparing', 'ready', 'pending_approval', 'payment_pending']);
+
+/**
+ * Cart identity for a line built by the item picker.
+ *
+ * The chosen options are PART of the identity: two cups differing only by
+ * flavour are different products, and merging them would punch one flavour
+ * twice while dropping the other — the kitchen makes the wrong thing and stock
+ * comes off the wrong packet. Options are sorted so the same pair picked in a
+ * different order still merges.
+ */
+export function pickedLineKey(line) {
+  const modSig = (line?.selectedModifiers || [])
+    .map((m) => `${m.modifierGroupId}:${m.optionId}`)
+    .sort()
+    .join('|');
+  return `${line?.menuItemId}_${line?.variantKey || ''}_${modSig}`;
+}
 
 /** Active customer-initiated self-order-QR orders, newest first. Staff punches (intake:'pos') are excluded. */
 export function incomingSelfOrders(orders = []) {
@@ -46,6 +64,7 @@ export default function QsrPosPage() {
   const [orderMode, setOrderMode] = useState('spot');
   const [flashTableLabel, setFlashTableLabel] = useState('');
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
+  const [pickerItem, setPickerItem] = useState(null);
   const [billing, setBilling] = useState({ gstin: null, legalName: null, isB2B: false, valid: true });
   const [query, setQuery] = useState('');
 
@@ -168,9 +187,44 @@ export default function QsrPosPage() {
     });
   }, []);
 
+  /**
+   * Add a line built by ItemPickerSheet (size + add-ons).
+   *
+   * The cart key MUST carry the chosen options: two cups differing only by
+   * flavour are different products, and merging them would punch one flavour
+   * twice and drop the other. Options are sorted so the same pair picked in a
+   * different order still merges.
+   */
+  const addPickedLine = useCallback((line) => {
+    const key = pickedLineKey(line);
+    setCart((prev) => {
+      const existing = prev.find((c) => c._cartKey === key);
+      if (existing) {
+        return prev.map((c) => (c._cartKey === key ? { ...c, quantity: c.quantity + line.quantity } : c));
+      }
+      return [...prev, {
+        _cartKey: key,
+        menuItemId: line.menuItemId,
+        name: line.name,
+        // Base (variant) price only — modifierTotal is kept apart, exactly as
+        // the SpotMap cart does, because the server re-resolves add-on prices.
+        price: line.price,
+        modifierTotal: line.modifierTotal || 0,
+        quantity: line.quantity,
+        variantKey: line.variantKey || undefined,
+        variantLabel: line.variantLabel || undefined,
+        selectedModifiers: line.selectedModifiers?.length ? line.selectedModifiers : undefined,
+      }];
+    });
+  }, []);
+
   const handleItemClick = useCallback((item) => {
     if (item.isAvailable === false) return; // out of stock — visible but not orderable
-    if (item.priceVariants?.length > 0) {
+    // Add-ons need the full picker (size-scoped flavours, #11). Items with only
+    // sizes keep the one-tap modal — that speed is the point of Fast POS.
+    if (item.modifierGroups?.length > 0) {
+      setPickerItem(item);
+    } else if (item.priceVariants?.length > 0) {
       setVariantModal(item);
     } else {
       addToCart(item);
@@ -185,7 +239,7 @@ export default function QsrPosPage() {
     }).filter(Boolean));
   }, []);
 
-  const cartTotal = useMemo(() => cart.reduce((s, c) => s + c.price * c.quantity, 0), [cart]);
+  const cartTotal = useMemo(() => cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0), [cart]);
   const cartCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
 
   const checkDeliveryFee = useCallback(async () => {
@@ -239,7 +293,18 @@ export default function QsrPosPage() {
           menuItemId: c.menuItemId,
           quantity: c.quantity,
           variantKey: c.variantKey,
+          // Server contract: variant price ONLY. The server re-resolves
+          // selectedModifiers and adds the add-on total itself.
           price: c.price,
+          // Strip display-only fields (label, priceAdjust) — server resolves them.
+          ...(c.selectedModifiers?.length
+            ? {
+                selectedModifiers: c.selectedModifiers.map((m) => ({
+                  modifierGroupId: m.modifierGroupId,
+                  optionId: m.optionId,
+                })),
+              }
+            : {}),
         })),
         billing: billing.isB2B
           ? { gstin: billing.gstin, legalName: billing.legalName, isB2B: true }
@@ -365,7 +430,10 @@ export default function QsrPosPage() {
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium text-gray-800">{c.name}</p>
               {c.variantLabel && <p className="text-xs text-gray-500">{c.variantLabel}</p>}
-              <p className="text-xs text-gray-500">₹{c.price * c.quantity}</p>
+              {c.selectedModifiers?.length > 0 && (
+                <p className="text-xs text-gray-500">{c.selectedModifiers.map((m) => m.label).join(', ')}</p>
+              )}
+              <p className="text-xs text-gray-500">₹{(c.price + (c.modifierTotal || 0)) * c.quantity}</p>
             </div>
             <div className="flex items-center gap-1">
               <button onClick={() => updateQty(c._cartKey, -1)} className="h-8 w-8 rounded-full bg-gray-200 font-bold text-gray-600">-</button>
@@ -795,6 +863,18 @@ export default function QsrPosPage() {
                 </div>
               </div>
             </div>
+          )}
+
+          {pickerItem && (
+            <ItemPickerSheet
+              item={pickerItem}
+              effectivePrice={pickerItem.price}
+              zoneVariant={null}
+              spotZone={null}
+              globalZoneCfg={null}
+              onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}
+              onClose={() => setPickerItem(null)}
+            />
           )}
 
           {variantModal && (

@@ -17,7 +17,7 @@
 
 import ChargesSettings from '../../../components/owner/ChargesSettings.jsx';
 import KotSettings from '../../../components/owner/KotSettings.jsx';
-import KotCategoryRouting from '../../../components/owner/KotCategoryRouting.jsx';
+import KotStationRouting from '../../../components/owner/KotStationRouting.jsx';
 import LoyaltySettings from '../../../components/owner/LoyaltySettings.jsx';
 import NotificationSettings from '../../../components/owner/NotificationSettings.jsx';
 import OperatingHoursSettings from '../../../components/owner/OperatingHoursSettings.jsx';
@@ -420,16 +420,6 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
-        id: 'upi-pos',
-        label: 'UPI payment QR',
-        render: ({ restaurant, save }) => (
-          <UpiQrSettings
-            restaurant={restaurant}
-            onSave={({ paymentConfig }) => save({ paymentConfig })}
-          />
-        ),
-      },
-      {
         id: 'keyboard-shortcuts',
         label: 'Keyboard shortcuts',
         render: ({ restaurant, save }) => (
@@ -462,8 +452,12 @@ export const SETTINGS_CATEGORIES = [
         // Beside the KOT toggles — it is a KOT concern, not a printer-mode one.
         id: 'kot-routing',
         label: 'KOT printer routing',
+        // Per-store opt-in, off by default. Most kitchens run one printer and one
+        // ticket; showing them a routing table invites a mis-set that splits their
+        // slips. The server ignores routing for the same stores (kot.service.js).
+        gate: (r) => r?.flags?.kotStationRouting === true,
         render: ({ restaurant, refetch, notify }) => (
-          <KotCategoryRouting
+          <KotStationRouting
             restaurant={restaurant}
             onSaved={() => { refetch(); notify('success', 'Routing saved'); }}
           />
@@ -549,6 +543,21 @@ export const SETTINGS_CATEGORIES = [
             save={save}
             refetch={refetch}
             notify={notify}
+          />
+        ),
+      },
+      {
+        // Moved here from Fast POS. It never belonged there: `upiId` is what the
+        // PRINTED bill turns into a scannable QR, so it applies to every store —
+        // but the Fast POS category is gated on the fastPos plan feature, which
+        // meant a store without Fast POS could not reach its own UPI settings at
+        // all. Sitting next to the gateways is also where an owner looks for it.
+        id: 'upi-pos',
+        label: 'UPI payment QR',
+        render: ({ restaurant, save }) => (
+          <UpiQrSettings
+            restaurant={restaurant}
+            onSave={({ paymentConfig }) => save({ paymentConfig })}
           />
         ),
       },

@@ -10,6 +10,7 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconKitchen } from '../../components/icons/index.jsx';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
+import BatchCard from './components/BatchCard.jsx';
 import { kdsCounterDisplay, elapsed } from './kitchenUtils.js';
 import { markItemsServed } from '../../api/orders.js';
 
@@ -222,22 +223,14 @@ export default function CafeView({
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto p-3">
               {stationFilteredBatches.map((batch, i) => (
-                <div key={`b-${i}`} className="rounded-lg border-l-4 border-l-purple-500 border border-purple-200 bg-white px-4 py-3">
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="font-bold text-gray-900">BATCH {batch.name}</span>
-                    <span className="text-xl font-bold text-purple-600">×{batch.totalQty}</span>
-                  </div>
-                  {batch.variantLabel && <p className="text-sm font-bold text-primary-700">{batch.variantLabel}</p>}
-                  <div className="mt-2 space-y-0.5 text-sm text-gray-600">
-                    {batch.entries?.map((e, j) => (
-                      <div key={j} className="flex justify-between">
-                        <span className="font-mono text-sm">{kdsCafeEntryOrderLabel(e, orderMap)}</span>
-                        <span>×{e.quantity}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <Button size="sm" className="mt-3 w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
-                </div>
+                <BatchCard
+                  key={batch.key || `b-${i}`}
+                  compact
+                  batch={batch}
+                  orderMap={orderMap}
+                  onDone={markCafeItemsDone}
+                  entryLabel={(e) => kdsCafeEntryOrderLabel(e, orderMap)}
+                />
               ))}
               {stationFilteredSingles.map((single, i) => (
                 <div key={`s-${i}`} className="rounded-lg border-l-4 border-l-primary-500 border border-primary-200 bg-white px-4 py-3">
@@ -324,24 +317,13 @@ export default function CafeView({
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-gray-500">MAKE NOW</h3>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {stationFilteredBatches.map((batch, i) => (
-                  <Card key={`b-${i}`} className="border-l-4 border-l-purple-500">
-                    <div className="mb-2 flex items-center justify-between">
-                      <div>
-                        <span className="text-lg font-bold text-gray-900">BATCH {batch.name}</span>
-                        {batch.variantLabel && <span className="ml-2 font-bold text-primary-700"> {batch.variantLabel}</span>}
-                      </div>
-                      <span className="text-2xl font-bold text-purple-600">×{batch.totalQty}</span>
-                    </div>
-                    <div className="mb-3 space-y-1">
-                      {batch.entries?.map((e, j) => (
-                        <div key={j} className="flex justify-between text-sm text-gray-600">
-                          <span className="font-mono text-sm">{kdsCafeEntryOrderLabel(e, orderMap)}</span>
-                          <span>×{e.quantity}</span>
-                        </div>
-                      ))}
-                    </div>
-                    <Button size="lg" className="w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
-                  </Card>
+                  <BatchCard
+                    key={batch.key || `b-${i}`}
+                    batch={batch}
+                    orderMap={orderMap}
+                    onDone={markCafeItemsDone}
+                    entryLabel={(e) => kdsCafeEntryOrderLabel(e, orderMap)}
+                  />
                 ))}
                 {stationFilteredSingles.map((single, i) => (
                   <Card key={`s-${i}`} className="border-l-4 border-l-primary-500">

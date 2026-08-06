@@ -8,7 +8,7 @@ import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTableQRPdf, generateWaitlistCounterQRPdf } from '../services/qr.service.js';
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
-import { buildEscPosSessionInvoice, queuePrintJob } from '../services/printer.service.js';
+import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { isValidPhone, isValidCustomerName, normalizePhone } from '../utils/phone.js';
@@ -152,11 +152,14 @@ export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null,
     .select('orderNumber items subtotal total createdAt status payment appliedOffer appliedCombos billing charges roundOff')
     .lean();
 
-  const restaurant = await Restaurant.findById(restaurantId)
-    .select(
-      'name legalName address addressLine2 city state stateCode pincode gstin settings.gstRatePercent settings.printerType settings.printerUrl settings.lanPrinterIp settings.lanPrinterPort settings.currency'
-    )
-    .lean();
+  // MUST be PRINT_RESTAURANT_FIELDS: this restaurant is handed to
+  // buildEscPosSessionInvoice, and the builders read these fields defensively, so a
+  // narrower projection prints a wrong bill instead of throwing. The hand-written
+  // list that used to be here omitted settings.billLayout, settings.paperWidth and
+  // paymentConfig — so the settled bill ignored the Receipt designer's business
+  // name and address, printed 32 columns on a store set to 80mm, and left the UPI
+  // QR off entirely. All three were configured correctly; none of it survived here.
+  const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
   if (!restaurant) return null;
 
   const gstRate = restaurant?.settings?.gstRatePercent;

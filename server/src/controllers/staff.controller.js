@@ -1,4 +1,6 @@
 import Staff from '../models/Staff.js';
+import CustomRole from '../models/CustomRole.js';
+import { sanitizePermissions } from '../config/modules.js';
 import Restaurant from '../models/Restaurant.js';
 import { hashPassword } from '../services/auth.service.js';
 import { getAllowedStaffRoles } from '../config/plans.js';
@@ -44,19 +46,29 @@ export async function create(req, res, next) {
     const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     const allowedRoles = getAllowedStaffRoles(restaurant);
-    const { email, password, name, role } = req.body || {};
+    const { email, password, name, role, permissions, customRoleId } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password required' });
     }
-    if (!allowedRoles.includes(role)) {
+    // A role preset supplies both the base role and the permissions (#28).
+    let preset = null;
+    if (customRoleId) {
+      preset = await CustomRole.findOne({ _id: customRoleId, restaurantId }).lean();
+      if (!preset) return res.status(400).json({ error: 'Role preset not found' });
+    }
+    const effectiveRole = preset ? preset.baseRole : role;
+    // 'custom' inherits nothing, so it is not gated by the plan's role list.
+    if (effectiveRole !== 'custom' && !allowedRoles.includes(effectiveRole)) {
       return res.status(400).json({
         error: `Role must be one of: ${allowedRoles.join(', ')}. Starter plan allows kitchen and manager only.`,
       });
     }
-    if (role === 'manager' && req.user.role !== 'owner') {
+    // The preset's base role is checked too — otherwise a manager could mint a
+    // manager by picking a preset built on one.
+    if (effectiveRole === 'manager' && req.user.role !== 'owner') {
       return res.status(403).json({ error: 'Only owner can create a manager' });
     }
-    if (role === 'accountant' && req.user.role !== 'owner') {
+    if (effectiveRole === 'accountant' && req.user.role !== 'owner') {
       return res.status(403).json({ error: 'Only owner can create an accountant' });
     }
     const existing = await Staff.findOne({ restaurantId, email: email.trim().toLowerCase() });
@@ -71,7 +83,10 @@ export async function create(req, res, next) {
       email: email.trim().toLowerCase(),
       passwordHash,
       name: name ? String(name).trim().slice(0, 200) : undefined,
-      role,
+      role: effectiveRole,
+      customRoleId: preset?._id || null,
+      // Module ticks (#28). Absent = the preset's, or the role's usual access.
+      permissions: sanitizePermissions(permissions),
       createdBy,
       createdByModel,
     });
@@ -165,6 +180,145 @@ export async function reactivateStaff(req, res, next) {
     staff.isActive = true;
     staff.deactivatedAt = null;
     await staff.save();
+
+    const out = staff.toObject();
+    delete out.passwordHash;
+    res.json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+
+/**
+ * PATCH /restaurants/:restaurantId/staff/:staffId/permissions
+ *
+ * Narrow (or restore) what one team member can reach (#28). Owner only —
+ * letting a manager edit access would let them widen their own.
+ *
+ * Existing sessions are revoked so a narrowing bites immediately. Without that
+ * a removed module stays reachable until the token happens to expire, which is
+ * exactly when it matters least.
+ */
+export async function updatePermissions(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { staffId } = req.params;
+    const { permissions } = req.body || {};
+    if (permissions !== null && !Array.isArray(permissions)) {
+      return res.status(400).json({ error: 'permissions must be an array (or null to restore full role access)' });
+    }
+    const clean = permissions === null ? undefined : sanitizePermissions(permissions);
+
+    const staff = await Staff.findOne({ _id: staffId, restaurantId });
+    if (!staff) return res.status(404).json({ error: 'Team member not found' });
+
+    staff.permissions = clean;
+    await staff.save();
+
+    // Force a fresh token on next sign-in — see the note above.
+    await Session.updateMany(
+      { userId: staff._id, userModel: 'Staff', isRevoked: false },
+      { $set: { isRevoked: true, revokedAt: new Date() } }
+    );
+
+    const out = staff.toObject();
+    delete out.passwordHash;
+    res.json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+
+/**
+ * PATCH /restaurants/:restaurantId/staff/:staffId
+ *
+ * Edit a team member: display name, role, and password reset. Email is the
+ * login identity and is deliberately NOT editable — changing it silently would
+ * lock the member out with no way to tell which address now works.
+ *
+ * Role changes revoke sessions: the role is baked into the JWT, so without this
+ * a demoted member would keep their old powers until the token expired.
+ */
+export async function updateStaff(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { staffId } = req.params;
+    const { name, role, password, customRoleId, permissions } = req.body || {};
+
+    const staff = await Staff.findOne({ _id: staffId, restaurantId });
+    if (!staff) return res.status(404).json({ error: 'Team member not found' });
+
+    let roleChanged = false;
+
+    // Switching to (or off) a role preset (#28). null clears the link.
+    if (customRoleId !== undefined) {
+      if (customRoleId) {
+        const preset = await CustomRole.findOne({ _id: customRoleId, restaurantId }).lean();
+        if (!preset) return res.status(400).json({ error: 'Role preset not found' });
+        if ((preset.baseRole === 'manager' || preset.baseRole === 'accountant') && req.user.role !== 'owner') {
+          return res.status(403).json({ error: `Only owner can assign the ${preset.baseRole} role` });
+        }
+        if (String(staff.customRoleId || '') !== String(preset._id)) roleChanged = true;
+        staff.customRoleId = preset._id;
+        staff.role = preset.baseRole;
+        // A preset and a per-member override would fight. The preset wins on
+        // assignment; the override can be re-applied from the Access panel.
+        staff.permissions = undefined;
+      } else if (staff.customRoleId) {
+        staff.customRoleId = null;
+        roleChanged = true;
+      }
+    }
+
+    if (role !== undefined && role !== staff.role && !staff.customRoleId) {
+      const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
+      const allowedRoles = getAllowedStaffRoles(restaurant);
+      if (!allowedRoles.includes(role)) {
+        return res.status(400).json({ error: `Role must be one of: ${allowedRoles.join(', ')}` });
+      }
+      // Same restriction as creation — a manager must not be able to mint
+      // another manager (or an accountant) by editing an existing member.
+      if ((role === 'manager' || role === 'accountant') && req.user.role !== 'owner') {
+        return res.status(403).json({ error: `Only owner can assign the ${role} role` });
+      }
+      staff.role = role;
+      roleChanged = true;
+    }
+
+    if (name !== undefined) staff.name = String(name).trim().slice(0, 200) || undefined;
+
+    // Access edited alongside the role, so Edit is one save rather than two
+    // screens. null clears any override back to the role default.
+    if (permissions !== undefined && !customRoleId) {
+      if (permissions !== null && !Array.isArray(permissions)) {
+        return res.status(400).json({ error: 'permissions must be an array (or null for the role default)' });
+      }
+      const next = permissions === null ? undefined : sanitizePermissions(permissions);
+      const changed = JSON.stringify(staff.permissions || null) !== JSON.stringify(next || null);
+      staff.permissions = next;
+      if (changed) roleChanged = true;   // reuse the revoke path below
+    }
+
+    let passwordChanged = false;
+    if (password) {
+      if (String(password).length < 8) {
+        return res.status(400).json({ error: 'Password must be at least 8 characters' });
+      }
+      staff.passwordHash = await hashPassword(String(password));
+      passwordChanged = true;
+    }
+
+    await staff.save();
+
+    // The role rides in the JWT, so a demotion must invalidate the old token.
+    if (roleChanged || passwordChanged) {
+      await Session.updateMany(
+        { userId: staff._id, userModel: 'Staff', isRevoked: false },
+        { $set: { isRevoked: true, revokedAt: new Date() } }
+      );
+    }
 
     const out = staff.toObject();
     delete out.passwordHash;

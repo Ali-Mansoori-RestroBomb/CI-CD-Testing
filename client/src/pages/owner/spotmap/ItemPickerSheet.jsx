@@ -11,8 +11,9 @@
 //   • Live total updates as user picks options
 //   • Add button disabled (grey/opacity) until required groups satisfied
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { resolveZonePrice , resolveModifierPriceAdjust } from '../../../utils/zonePrice.js';
+import { modifierGroupsForVariant } from '../../../utils/variantModifiers.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────────── */
 function XIcon({ className = 'w-5 h-5' }) {
@@ -72,7 +73,6 @@ function newLineId() {
  */
 export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onAdd, onClose, spotZone, globalZoneCfg, upsellItems = [] }) {
   const priceVariants = Array.isArray(item?.priceVariants) ? item.priceVariants : [];
-  const modifierGroups = Array.isArray(item?.modifierGroups) ? item.modifierGroups : [];
 
   // Zone detection mirrors OrderScreen.isZoneMenuItem: covers both explicit
   // variantType:'zone' and legacy items whose keys are ac/non_ac.
@@ -120,6 +120,33 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
   const resolvedVariantLabel = showVariantPicker
     ? selectedVariant?.label
     : zoneVariant?.label;
+
+  /* ── modifier groups, narrowed to the chosen size (#11) ───────────────── */
+  // A Large cup offers only Large flavours. Options with no variantKeys are
+  // size-agnostic and always shown, so existing menus are unaffected.
+  const modifierGroups = useMemo(
+    () => modifierGroupsForVariant(item, resolvedVariantKey),
+    [item, resolvedVariantKey]
+  );
+
+  // Switching size must drop a flavour that does not exist in the new one.
+  // Left selected it would be invisible on screen yet still punched — and the
+  // server now refuses it, so the counter would see a baffling error.
+  useEffect(() => {
+    setSelectedModsByGroup((prev) => {
+      let changed = false;
+      const next = {};
+      for (const grp of modifierGroups) {
+        const valid = new Set((grp.options || []).map((o) => o.id));
+        const kept = (prev[grp.id] || []).filter((id) => valid.has(id));
+        if (kept.length !== (prev[grp.id] || []).length) changed = true;
+        if (kept.length) next[grp.id] = kept;
+      }
+      // A group dropped entirely for this size also loses its selections.
+      if (Object.keys(prev).length !== Object.keys(next).length) changed = true;
+      return changed ? next : prev;
+    });
+  }, [modifierGroups]);
 
   /* ── modifier list + total ─────────────────────────────────────────────── */
   const { selectedModifiers, modifierTotal } = useMemo(() => {

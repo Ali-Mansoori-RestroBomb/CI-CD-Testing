@@ -166,14 +166,6 @@ export async function patchMe(req, res, next) {
             enabled: d.enabled !== false,
           }));
       }
-      if (incoming.kot && typeof incoming.kot === 'object' && incoming.kot.categoryPrinters !== undefined) {
-        const { normaliseKotRouting } = await import('../utils/kotRouting.js');
-        incoming.kot = {
-          ...(current?.settings?.kot || {}),
-          ...incoming.kot,
-          categoryPrinters: normaliseKotRouting(incoming.kot.categoryPrinters),
-        };
-      }
       if (incoming.inventoryLock !== undefined) {
         const il = incoming.inventoryLock || {};
         const out = {};
@@ -330,6 +322,10 @@ export async function patchMe(req, res, next) {
             s.chefCount = Math.max(1, Math.min(20, Number(s.chefCount) || 2));
             s.courseOrders = (Array.isArray(s.courseOrders) ? s.courseOrders : [])
               .map(Number).filter((v) => v >= 1 && v <= 5);
+            // KOT printer for this station (#30). Blank means "main kitchen ticket",
+            // so it is dropped rather than stored as an empty string.
+            const pk = typeof s.printerKey === 'string' ? s.printerKey.trim().slice(0, 40) : '';
+            if (pk) s.printerKey = pk; else delete s.printerKey;
             return true;
           });
           if (k.stations.length === 0) k.stations = undefined;
@@ -1148,6 +1144,61 @@ export async function uploadUpiQr(req, res, next) {
     });
     await Restaurant.updateOne({ _id: restaurantId }, { $set: { 'paymentConfig.upiQrImageUrl': url } });
     res.json({ upiQrImageUrl: url });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PATCH /restaurants/me/print-agent/:agentId — name a paired device and say which
+ * printers it drives (#30).
+ *
+ * Without this, KOT station routing has nothing to target: agents report their own
+ * printer keys on connect and every build hardcodes ['bill','kot'], so two paired
+ * devices both claim 'kot' and race for the same ticket (first ack wins).
+ *
+ * Assigning distinct keys — say 'kot-tandoor' on one and 'kot-dessert' on the
+ * other — is what makes a station's printerKey resolve to a physical machine.
+ * Setting keys marks the entry manual so a reconnect cannot undo it.
+ */
+export async function updatePrintAgent(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { agentId } = req.params;
+    const { deviceLabel, printerKeys } = req.body || {};
+
+    const set = {};
+    if (typeof deviceLabel === 'string') {
+      set['printAgents.$.deviceLabel'] = deviceLabel.trim().slice(0, 60);
+    }
+    if (printerKeys !== undefined) {
+      if (!Array.isArray(printerKeys)) {
+        return res.status(400).json({ error: 'printerKeys must be an array' });
+      }
+      const keys = [...new Set(
+        printerKeys.map((k) => String(k || '').trim().slice(0, 40)).filter(Boolean)
+      )].slice(0, 32);
+      if (!keys.length) {
+        return res.status(400).json({ error: 'A device needs at least one printer key' });
+      }
+      set['printAgents.$.printerKeys'] = keys;
+      set['printAgents.$.printerKeysManual'] = true;
+    }
+    if (!Object.keys(set).length) {
+      return res.status(400).json({ error: 'Nothing to update' });
+    }
+
+    const result = await Restaurant.updateOne(
+      { _id: restaurantId, 'printAgents.agentId': agentId },
+      { $set: set }
+    );
+    if (!result.matchedCount) return res.status(404).json({ error: 'Device not found' });
+
+    const fresh = await Restaurant.findById(restaurantId).select('printAgents').lean();
+    res.json({ agents: (fresh?.printAgents || []).map((a) => ({
+      agentId: a.agentId, deviceLabel: a.deviceLabel, platform: a.platform,
+      printerKeys: a.printerKeys, printerKeysManual: a.printerKeysManual,
+    })) });
   } catch (err) {
     next(err);
   }

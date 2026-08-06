@@ -33,6 +33,12 @@ export const PRINT_RESTAURANT_FIELDS = [
   'paymentConfig.upiId', 'paymentConfig.upiQrImageUrl',
   'logo', 'logoPrint',
   'settings',
+  // kot.service.js gates station routing on flags.kotStationRouting. Selected as
+  // the whole `flags` object, NOT the subpath: a caller that appends its own
+  // `flags` to this list would then hold both a parent and its child, and Mongoose
+  // rejects that projection outright ("Path collision at flags") — which took the
+  // punch endpoint down in production, since that is where the two meet.
+  'flags',
 ].join(' ');
 
 /**
@@ -150,6 +156,53 @@ function rowLine(left, right, cols = RECEIPT_WIDTH) {
   if (l.length + r.length + 1 > cols) return bufLine(`${l} ${r}`.trim());
   return bufLine(l + ' '.repeat(cols - l.length - r.length) + r);
 }
+/**
+ * ── The item table ───────────────────────────────────────────────────────────
+ *
+ * On 80mm there is room for the four columns a customer expects to read across —
+ * ITEM, QTY, PRICE, AMOUNT — the way every printed restaurant bill sets them out.
+ * Stacking the name on one line and "1 x 60.00 … Rs.60.00" on the next leaves the
+ * right half of a 3 inch roll empty, which is what "take the full space" means.
+ *
+ * 58mm has no such room: 32 columns minus the three numeric columns leaves six
+ * characters for a dish name. So narrow paper keeps the stacked layout it already
+ * prints, unchanged, and only wide paper gets the table.
+ */
+const WIDE_TABLE_MIN_COLS = 40;
+const QTY_W = 5, PRICE_W = 10, AMOUNT_W = 11;
+
+export const usesWideItemTable = (cols) => cols >= WIDE_TABLE_MIN_COLS;
+
+const padR = (s, w) => (String(s).length >= w ? String(s).slice(0, w) : String(s) + ' '.repeat(w - String(s).length));
+const padL = (s, w) => (String(s).length >= w ? String(s).slice(0, w) : ' '.repeat(w - String(s).length) + String(s));
+
+/** Header row of the wide item table. */
+function itemHeaderRow(cols) {
+  const nameW = cols - QTY_W - PRICE_W - AMOUNT_W;
+  return bufLine(padR('ITEM', nameW) + padL('QTY', QTY_W) + padL('PRICE', PRICE_W) + padL('AMOUNT', AMOUNT_W));
+}
+
+/**
+ * One item as buffers. Wide paper gets a single table row (name wrapping onto
+ * bare continuation lines); narrow paper gets the existing two-line form.
+ * Amounts are plain numbers here — the currency symbol lives in the totals, so
+ * the columns stay aligned and the width goes to the dish name.
+ */
+function itemRows(name, qty, rate, amount, cols, money) {
+  if (!usesWideItemTable(cols)) {
+    return [
+      ...wrapText(name, cols).map(bufLine),
+      rowLine(`  ${qty} x ${rate.toFixed(2)}`, money(amount), cols),
+    ];
+  }
+  const nameW = cols - QTY_W - PRICE_W - AMOUNT_W;
+  const [first, ...rest] = wrapText(name, nameW);
+  return [
+    bufLine(padR(first, nameW) + padL(String(qty), QTY_W) + padL(rate.toFixed(2), PRICE_W) + padL(amount.toFixed(2), AMOUNT_W)),
+    ...rest.map((l) => bufLine(l)),
+  ];
+}
+
 /** Word-wrap to the paper width (hard-splits any word longer than the width). */
 function wrapText(text, width = RECEIPT_WIDTH) {
   const out = [];
@@ -249,7 +302,9 @@ export function escPosOrderBody(order, restaurant) {
   if (o.orderType === 'delivery' && o.delivery?.address) for (const l of wrapText(`Delivery: ${o.delivery.address}`, cols)) parts.push(bufLine(l));
 
   // ── Items ──
-  parts.push(sepLine(cols), bufBold(true), rowLine('Item', 'Qty Rate    Amt', cols), bufBold(false), sepLine(cols));
+  parts.push(sepLine(cols), bufBold(true));
+  parts.push(usesWideItemTable(cols) ? itemHeaderRow(cols) : rowLine('Item', 'Qty Rate    Amt', cols));
+  parts.push(bufBold(false), sepLine(cols));
   let itemsTotal = 0;
   let totalQty = 0;
   for (const item of o.items || []) {
@@ -260,8 +315,7 @@ export function escPosOrderBody(order, restaurant) {
     itemsTotal += amount;
     totalQty += qty;
     const itemName = item.variantLabel ? `${item.name || 'Item'} (${item.variantLabel})` : (item.name || 'Item');
-    for (const l of wrapText(itemName, cols)) parts.push(bufLine(l));
-    parts.push(rowLine(`  ${qty} x ${rate.toFixed(2)}`, money(amount), cols));
+    parts.push(...itemRows(itemName, qty, rate, amount, cols, money));
     const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
     if (mods.length) for (const l of wrapText(mods.join(', '), cols - 2)) parts.push(bufLine(`  ${l}`));
     if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, cols - 2)) parts.push(bufLine(`  ${l}`));
@@ -357,7 +411,9 @@ export function buildEscPosTokenSlip(order, restaurant, opts = {}) {
   }
 
   parts.push(sepLine(cols));
-  parts.push(rowLine('Running total', String(Math.round(Number(o.total, cols) || 0))));
+  // `cols` belongs to rowLine — it was inside Number(), where it did nothing and
+  // left this row right-aligned to 32 columns on 80mm paper.
+  parts.push(rowLine('Running total', String(Math.round(Number(o.total) || 0)), cols));
   parts.push(bufLine(''));
   parts.push(bufAlign(1));
   parts.push(bufBold(true));
@@ -471,16 +527,28 @@ export function buildEscPosSessionInvoice({
   if (layout.showCustomerInfo !== false && first.customerName) {
     parts.push(bufLine(`Name: ${first.customerName}`), sepLine(cols));
   }
-  parts.push(rowLine(
-    new Date().toLocaleString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }),
-    orderTypeLabel(first),
-  ));
+  // Labelled BILL NO / TABLE NO / DATE, the same block the single-order receipt
+  // prints. This builder never got that pass, so the bill a customer is handed at
+  // settle read differently from the slip printed at punch.
+  const now = new Date();
   const checkNo = first.checkNumber || first.orderNumber || invoiceNumber;
-  parts.push(bufLine(`Bill No.: ${checkNo}`));
-  if (first.tokenNumber != null) parts.push(bufBold(true), bufLine(`Token No.: ${first.tokenNumber}`), bufBold(false));
+  parts.push(bufBold(true), bufLine(
+    first.tokenNumber != null ? `BILL NO: ${checkNo} / Token: ${first.tokenNumber}` : `BILL NO: ${checkNo}`
+  ), bufBold(false));
+  if (table?.tableNumber != null) parts.push(bufLine(`TABLE NO: ${table.tableNumber}`));
+  parts.push(rowLine(
+    `DATE: ${now.toLocaleString('en-IN', {
+      timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }).replace(/\//g, '-').replace(', ', ' ')}`,
+    orderTypeLabel(first),
+    cols,
+  ));
 
   // ── Items ──
-  parts.push(sepLine(cols), bufBold(true), rowLine('Item', 'Qty Rate    Amt', cols), bufBold(false), sepLine(cols));
+  parts.push(sepLine(cols), bufBold(true));
+  parts.push(usesWideItemTable(cols) ? itemHeaderRow(cols) : rowLine('Item', 'Qty Rate    Amt', cols));
+  parts.push(bufBold(false), sepLine(cols));
   let itemsRunningTotal = 0;
   let totalQty = 0;
   for (const order of orders || []) {
@@ -494,14 +562,17 @@ export function buildEscPosSessionInvoice({
       const itemDisplayName = item.variantLabel
         ? `${item.name || 'Item'} (${item.variantLabel})`
         : item.name || 'Item';
-      for (const l of wrapText(itemDisplayName, cols)) parts.push(bufLine(l));
-      parts.push(rowLine(`  ${qty} x ${rate.toFixed(2)}`, money(amount), cols));
+      parts.push(...itemRows(itemDisplayName, qty, rate, amount, cols, money));
       const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
       if (mods.length) for (const l of wrapText(mods.join(', '), cols - 2)) parts.push(bufLine(`  ${l}`));
       if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, cols - 2)) parts.push(bufLine(`  ${l}`));
     }
   }
 
+  parts.push(sepLine(cols));
+  // Recap line — same as the punch slip, so staff reconcile both the same way.
+  const lineCount = (orders || []).reduce((n, ord) => n + (ord.items || []).filter((it) => !isItemVoided(it)).length, 0);
+  parts.push(bufLine(`ITEMS: ${lineCount}  QTY: ${totalQty}  AMT: ${itemsRunningTotal.toFixed(2)}`));
   parts.push(sepLine(cols));
   const subtotalShown = billSummary
     ? billSummary.rawSubtotal
@@ -557,8 +628,13 @@ export function buildEscPosSessionInvoice({
   // UPI QR (billLayout-gated) — scannable QR, centered.
   const upiId = restaurant?.paymentConfig?.upiId;
   if (layout.showUpiQr !== false && upiId) {
-    const upiUri = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(supplierName)}&am=${Number(grandTotal).toFixed(2)}&cu=INR`;
-    parts.push(bufLine(''), bufQr(upiUri), bufLine('Pay via the QR code.'));
+    const amount = Number(grandTotal);
+    const upiUri = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(supplierName)}&am=${amount.toFixed(2)}&cu=INR`;
+    // Amount above the QR, UPI id below it — a customer whose camera will not
+    // focus can still pay by typing the id, and knows what they are paying.
+    parts.push(bufLine(''), bufBold(true), bufLine(`SCAN TO PAY ${sym}${amount.toFixed(2)}`), bufBold(false));
+    parts.push(bufQr(upiUri));
+    for (const l of wrapText(`UPI: ${upiId}`, cols)) parts.push(bufLine(l));
   }
 
   parts.push(bufLine(''));
