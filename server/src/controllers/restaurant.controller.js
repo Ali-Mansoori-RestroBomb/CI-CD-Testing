@@ -255,8 +255,19 @@ export async function patchMe(req, res, next) {
         delete incoming.fastOrderMode;
       }
       if (incoming.kitchen && typeof incoming.kitchen === 'object') {
+        // Whitelist, merged onto what is already stored. It has to name EVERY key
+        // the Kitchen settings screen sends: this once allowed `mode` alone, so
+        // toggling Smart KOT Rail, editing the auto-fire buffer or building a
+        // station all posted successfully and changed nothing — the incoming value
+        // was dropped and the stored one echoed back. Turning the rail OFF failed
+        // the same way, which is how it was noticed.
+        const k = incoming.kitchen;
         const validKitchen = {};
-        if (['kds', 'kot_only'].includes(incoming.kitchen.mode)) validKitchen.mode = incoming.kitchen.mode;
+        if (['kds', 'kot_only'].includes(k.mode)) validKitchen.mode = k.mode;
+        if (typeof k.railModeEnabled === 'boolean') validKitchen.railModeEnabled = k.railModeEnabled;
+        // Both are range-checked / sanitised further down, once merged.
+        if (k.autoFireBufferMinutes !== undefined) validKitchen.autoFireBufferMinutes = k.autoFireBufferMinutes;
+        if (Array.isArray(k.stations)) validKitchen.stations = k.stations;
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
       }
       if (incoming.inventory && typeof incoming.inventory === 'object') {
