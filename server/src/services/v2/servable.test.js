@@ -1,0 +1,107 @@
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongod, IngredientV2, RecipeV2, mod;
+const RID = new mongoose.Types.ObjectId();
+
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'servableTest' });
+  IngredientV2 = (await import('../../models/v2/Ingredient.js')).default;
+  RecipeV2 = (await import('../../models/v2/Recipe.js')).default;
+  mod = await import('./servable.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongod.stop();
+});
+
+beforeEach(async () => {
+  await IngredientV2.deleteMany({});
+  await RecipeV2.deleteMany({});
+});
+
+describe('servableFromLines', () => {
+  it('(a) converts units — 200 g against a 2 kg ingredient yields 10, not 0', async () => {
+    const id = new mongoose.Types.ObjectId();
+    const map = new Map([[String(id), { stock: 2, unit: 'kg', isActive: true }]]);
+    const n = mod.servableFromLines([{ ingredientId: id, qty: 200, unit: 'g' }], map);
+    assert.equal(n, 10, 'this is the 1000x bug the legacy read model has');
+  });
+
+  it('(b) takes the minimum across lines', async () => {
+    const a = new mongoose.Types.ObjectId();
+    const b = new mongoose.Types.ObjectId();
+    const map = new Map([
+      [String(a), { stock: 1, unit: 'kg', isActive: true }],   // 5 portions
+      [String(b), { stock: 0.3, unit: 'kg', isActive: true }], // 3 portions
+    ]);
+    const n = mod.servableFromLines(
+      [{ ingredientId: a, qty: 200, unit: 'g' }, { ingredientId: b, qty: 100, unit: 'g' }],
+      map,
+    );
+    assert.equal(n, 3);
+  });
+
+  it('(c) a missing or inactive ingredient yields 0', async () => {
+    const a = new mongoose.Types.ObjectId();
+    const b = new mongoose.Types.ObjectId();
+    assert.equal(mod.servableFromLines([{ ingredientId: a, qty: 1 }], new Map()), 0);
+    const map = new Map([[String(b), { stock: 99, unit: 'kg', isActive: false }]]);
+    assert.equal(mod.servableFromLines([{ ingredientId: b, qty: 1 }], map), 0);
+  });
+
+  it('(d) resolves a per-variant quantity', async () => {
+    const id = new mongoose.Types.ObjectId();
+    const map = new Map([[String(id), { stock: 1, unit: 'kg', isActive: true }]]);
+    const line = {
+      ingredientId: id, qty: 200, unit: 'g',
+      variants: [{ key: 'half', label: 'Half', qty: 100 }],
+    };
+    assert.equal(mod.servableFromLines([line], map), 5, 'base qty when no variant');
+    assert.equal(mod.servableFromLines([line], map, { variantKey: 'half' }), 10);
+  });
+
+  it('(e) a zero or negative per-unit line is ignored, not treated as sold out', async () => {
+    const a = new mongoose.Types.ObjectId();
+    const b = new mongoose.Types.ObjectId();
+    const map = new Map([
+      [String(a), { stock: 5, unit: 'kg', isActive: true }],
+      [String(b), { stock: 5, unit: 'kg', isActive: true }],
+    ]);
+    // A garbage 0-quantity row must not force the dish sold out.
+    const n = mod.servableFromLines(
+      [{ ingredientId: a, qty: 1, unit: 'kg' }, { ingredientId: b, qty: 0, unit: 'kg' }],
+      map,
+    );
+    assert.equal(n, 5);
+  });
+
+  it('(f) no lines at all yields 0, not Infinity', async () => {
+    assert.equal(mod.servableFromLines([], new Map()), 0);
+  });
+});
+
+describe('servable', () => {
+  it('(g) reads the item-scope rule and its ingredients', async () => {
+    const ing = await IngredientV2.create({
+      restaurantId: RID, name: 'Batter', unit: 'kg', stock: 2,
+    });
+    const menuItemId = new mongoose.Types.ObjectId();
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'item', match: String(menuItemId),
+      lines: [{ ingredientId: ing._id, qty: 200, unit: 'g' }],
+    });
+    assert.equal(await mod.servable(RID, menuItemId), 10);
+  });
+
+  it('(h) an item with no rule is unconstrained, not sold out', async () => {
+    const n = await mod.servable(RID, new mongoose.Types.ObjectId());
+    assert.equal(n, Infinity, 'no recipe means stock does not gate this dish');
+  });
+});
