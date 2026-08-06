@@ -55,6 +55,6 @@ export function enforceModulePermissions(req, res, next) {
   return res.status(403).json({
     error: 'Your account does not have access to this area. Ask the owner to enable it.',
     code: 'MODULE_FORBIDDEN',
-    module: moduleForPath(path),
+    module: moduleForPath(path, req.method),
   });
 }

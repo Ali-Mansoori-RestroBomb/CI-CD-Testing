@@ -22,11 +22,22 @@ describe('moduleForPath', () => {
     assert.equal(moduleForPath(`/${RID}/analytics/summary`), 'reports');
   });
 
-  test('leaves the restaurant bootstrap ungoverned', () => {
-    // Gating /restaurants/me would blank the whole app — the shell loads it on
-    // every page. That is the exact failure #25 was about.
-    assert.equal(moduleForPath('/me'), null);
-    assert.equal(moduleForPath('/me/settings'), null);
+  test('leaves the GET bootstrap ungoverned, but not writes under /me', () => {
+    // Gating GET /restaurants/me would blank the whole app — the shell loads it
+    // on every page (the exact failure #25 was about). PATCH /me rewrites the
+    // restaurant's settings and must not ride on that exemption.
+    assert.equal(moduleForPath('/me', 'GET'), null);
+    assert.equal(moduleForPath('/me', 'PATCH'), 'settings');
+    assert.equal(moduleForPath('/me/settings', 'PATCH'), 'settings');
+  });
+
+  test('per-user odds and ends stay open, POS layout is read-only', () => {
+    // Writes to these only affect the caller…
+    assert.equal(moduleForPath('/me/push-subscription', 'POST'), null);
+    assert.equal(moduleForPath('/me/dismissed-flags', 'PATCH'), null);
+    // …whereas the POS layout is readable by anyone but configuration to write.
+    assert.equal(moduleForPath('/me/fast-pos-flow', 'GET'), null);
+    assert.equal(moduleForPath('/me/fast-pos-flow', 'PUT'), 'settings');
   });
 
   test('returns null for an unmapped area', () => {

@@ -329,6 +329,38 @@ export const FEATURE_MATRIX = {
     }
   },
   settings: {
+    settings: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    payments: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    printers: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    data: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
     support: {
       manager: "full",
       supervisor: "none",

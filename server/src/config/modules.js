@@ -142,8 +142,12 @@ export const MODULES = [
   {
     key: 'settings',
     label: 'Settings',
-    hint: 'Restaurant settings, printers, integrations, support',
+    hint: 'Restaurant settings, printers, payments, data',
     segments: [
+      { key: 'settings', label: 'Restaurant settings' },
+      { key: 'payments', label: 'Payment details & UPI QR' },
+      { key: 'printers', label: 'Printers & agents' },
+      { key: 'data', label: 'Data export & deletion' },
       { key: 'support', label: 'Support tickets' },
     ],
     actions: [],
@@ -167,7 +171,11 @@ export const ALL_PERMISSION_KEYS = MODULES.flatMap((m) => [
 export function featureForPath(pathname) {
   const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
   if (!parts.length) return null;
-  return parts[0] === 'me' ? 'me' : (parts[1] || null);
+  if (parts[0] === 'me') {
+    const sub = parts[1];
+    return sub ? (ME_FEATURE[sub] || 'settings') : null;
+  }
+  return parts[1] || null;
 }
 
 /**
@@ -203,6 +211,52 @@ const ALWAYS_ALLOWED_PATHS = [
  */
 const ME_BOOTSTRAP = '/me';
 
+/**
+ * /restaurants/me/* is 46 routes — the restaurant's own configuration, plus a
+ * handful of per-user odds and ends. Treating the whole prefix as ungoverned
+ * meant ticks could never restrict payment details, the logo, printer pairing
+ * or a full data export. These maps close that.
+ */
+
+/**
+ * Per-user odds and ends every member needs, whatever their ticks.
+ * Writes here only ever affect the caller.
+ */
+const ME_SELF_SERVICE_ANY_METHOD = new Set([
+  'dismissed-flags',      // per-user UI state
+  'push-subscription',    // registers the CALLER'S OWN device for alerts
+]);
+
+/**
+ * Readable by anyone (the POS needs them to draw itself) but WRITABLE only with
+ * Settings access — changing the ordering flow reconfigures the restaurant, it
+ * is not a personal preference.
+ */
+const ME_SELF_SERVICE_READ_ONLY = new Set([
+  'guided-flow', 'fast-pos-flow', 'ordering-flow',
+  'frequent-items',
+]);
+
+/** Where the rest of /me belongs. Anything unlisted is configuration. */
+const ME_MODULE = {
+  ai: 'reports',
+  'combo-templates': 'menu',
+  'menu-templates': 'menu',
+  inventory: 'inventory',
+  'send-marketing-push': 'guests',
+};
+
+/** …and which FEATURE inside that module, so ticks bite at the same grain. */
+const ME_FEATURE = {
+  'payment-config': 'payments', 'upi-qr': 'payments',
+  'print-agent': 'printers', 'print-agent-token': 'printers', 'connect-agent': 'printers',
+  data: 'data',
+  logo: 'settings', settings: 'settings', onboarding: 'settings',
+  'self-order-qr': 'settings', 'delivery-qr': 'settings',
+  ai: 'brain', 'combo-templates': 'menu', 'menu-templates': 'menu',
+  inventory: 'inventory', 'send-marketing-push': 'marketing',
+};
+
 const SEGMENT_TO_MODULE = new Map();
 for (const m of MODULES) {
   for (const seg of m.segments) SEGMENT_TO_MODULE.set(seg.key, m.key);
@@ -218,13 +272,24 @@ const MODULE_BY_KEY = new Map(MODULES.map((m) => [m.key, m]));
  * staff out of endpoints nobody remembered to map — a far worse outcome for a
  * restaurant mid-service.
  */
-export function moduleForPath(pathname) {
+export function moduleForPath(pathname, method = 'GET') {
   const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
   if (!parts.length) return null;
   // parts[0] is the restaurantId (or "me"); the segment after it names the area.
-  const seg = parts[0] === 'me' ? parts[0] : parts[1];
-  if (!seg || ALWAYS_ALLOWED.has(seg)) return null;
   const clean = String(pathname).split('?')[0];
+  const verb = String(method || 'GET').toUpperCase();
+  if (parts[0] === 'me') {
+    const sub = parts[1];
+    // GET /me is the shell bootstrap every page loads. PATCH /me rewrites the
+    // restaurant's settings and must NOT ride on that exemption.
+    if (!sub) return verb === 'GET' ? null : 'settings';
+    if (ME_SELF_SERVICE_ANY_METHOD.has(sub)) return null;
+    // Readable so the POS can draw itself; writing reconfigures the restaurant.
+    if (ME_SELF_SERVICE_READ_ONLY.has(sub) && verb === 'GET') return null;
+    return ME_MODULE[sub] || 'settings';
+  }
+  const seg = parts[1];
+  if (!seg || ALWAYS_ALLOWED.has(seg)) return null;
   if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(clean))) return null;
   return SEGMENT_TO_MODULE.get(seg) || null;
 }
@@ -249,16 +314,14 @@ export function canAccessPath(permissions, pathname, method = 'GET', options = {
     if (path === ME_BOOTSTRAP && String(method || 'GET').toUpperCase() === 'GET') return true;
     if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(path))) return true;
     if (!Array.isArray(permissions) || permissions.length === 0) return false;
-    const seg = path.split('/').filter(Boolean)[0];
-    // /me/settings, /me/payment-config … belong to Settings, not to nobody.
-    const modKey = seg === 'me' ? 'settings' : moduleForPath(path);
+    const modKey = moduleForPath(path, method);
     if (!modKey) return false;                       // unmapped ⇒ denied
     return grantedFor(permissions, modKey, path, method);
   }
 
   if (!Array.isArray(permissions) || permissions.length === 0) return true;
 
-  const modKey = moduleForPath(pathname);
+  const modKey = moduleForPath(pathname, method);
   if (!modKey) return true;
 
   return grantedFor(permissions, modKey, path, method);

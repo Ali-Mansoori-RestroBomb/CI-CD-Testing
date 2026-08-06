@@ -100,7 +100,7 @@ export function deriveRoleMatrix() {
       // the derived table and the live gate can never disagree — including the
       // self-service exemptions (/staff/push-subscribe, /staff/names).
       const probe = `/rid/${parts.slice(1).join('/')}`;
-      const mod = moduleForPath(probe);
+      const mod = moduleForPath(probe, verb);
       if (!mod) continue;
 
       const guards = Object.keys(GUARD_ROLES).filter((g) => new RegExp(`\\b${g}\\b`).test(tail));

@@ -113,8 +113,12 @@ export const MODULES = [
   {
     key: 'settings',
     label: 'Settings',
-    hint: 'Restaurant settings, printers, integrations, support',
+    hint: 'Restaurant settings, printers, payments, data',
     segments: [
+      { key: 'settings', label: 'Restaurant settings' },
+      { key: 'payments', label: 'Payment details & UPI QR' },
+      { key: 'printers', label: 'Printers & agents' },
+      { key: 'data', label: 'Data export & deletion' },
       { key: 'support', label: 'Support tickets' },
     ],
     actions: [],
