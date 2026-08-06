@@ -167,16 +167,27 @@ function mapLines(sourceLines, idMap) {
  * silently deduct one whole base unit per sale today (toBaseQuantity falls
  * back to factor 1), and migrating them faithfully would carry the bug across.
  *
+ * Three outcomes beyond a clean conversion:
+ * - `flagged`  — a human must fix it before it can convert.
+ * - `dropped`  — the link's ingredient no longer exists, so there is nothing
+ *   to convert. Counted by Task 11's reconciliation gate.
+ * - `partial`  — the rule converted, but at least one of its lines pointed at
+ *   a missing ingredient. Excluded from Task 11's reconciliation because the
+ *   rule itself did convert (it still counts as `created`/`skipped`); recorded
+ *   so the loss is visible in the operator's report rather than silent.
+ *
  * @param {string|ObjectId} restaurantId
  * @returns {Promise<{ created: number, skipped: number,
  *   flagged: Array<{ reason: string, ref: string, detail: string }>,
- *   dropped: Array<{ reason: string, ref: string, detail: string }> }>}
+ *   dropped: Array<{ reason: string, ref: string, detail: string }>,
+ *   partial: Array<{ reason: string, ref: string, detail: string }> }>}
  */
 export async function migrateRecipes(restaurantId) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const idMap = await buildIdMap(rid);
   const flagged = [];
   const dropped = [];
+  const partial = [];
   let created = 0;
   let skipped = 0;
 
@@ -255,8 +266,19 @@ export async function migrateRecipes(restaurantId) {
         }
 
         const lines = mapLines(sourceLines, idMap);
+        const lost = sourceLines.length - lines.length;
         if (lines.length) {
           await upsert('option', o.label, lines, 1, prepId ? 'preparation_link' : 'ingredient_link', null);
+          // The rule converted, so it counts as `actual` in Task 11's gate — but
+          // a line went missing. Record it in `partial` (which the gate ignores)
+          // so the loss surfaces in the operator's report instead of vanishing.
+          if (lost > 0) {
+            partial.push({
+              reason: 'ingredient_not_migrated',
+              ref: o.label,
+              detail: `Add-on "${o.label}" converted, but ${lost} of its ${sourceLines.length} lines point at a missing ingredient or mix`,
+            });
+          }
         } else {
           dropped.push({ reason: 'ingredient_not_migrated', ref: o.label, detail: `Add-on "${o.label}" points at a missing ingredient or mix` });
         }
@@ -330,5 +352,5 @@ export async function migrateRecipes(restaurantId) {
     await upsert('production', String(mixId), lines, prep.yield, 'production_recipe', prep._id);
   }
 
-  return { created, skipped, flagged, dropped };
+  return { created, skipped, flagged, dropped, partial };
 }

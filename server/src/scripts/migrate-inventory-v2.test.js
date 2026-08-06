@@ -357,4 +357,30 @@ describe('migrateRecipes', () => {
     assert.equal(second.created, 0);
     assert.equal(second.skipped, 1);
   });
+
+  it('(j) an option that half-resolves converts, and records the lost line', async () => {
+    const { v2: cheese } = await seedIngredient('Cheese');
+    const orphanPrepId = new mongoose.Types.ObjectId(); // never migrated
+    await MenuItem.create({
+      restaurantId: RID, name: 'Sandwich', price: 100, category: 'Snacks',
+      modifierGroups: [{
+        id: 'g1', name: 'Add-ons',
+        options: [{
+          id: 'o1', label: 'Loaded', price: 40,
+          preparationId: orphanPrepId,
+          ingredientLink: { ingredientId: cheese.legacyId, quantity: 30, unit: 'g' },
+        }],
+      }],
+    });
+
+    const res = await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ scope: 'option', match: 'Loaded' }).lean();
+    assert.ok(r, 'the resolvable half must still convert');
+    assert.equal(r.lines.length, 1);
+    assert.equal(String(r.lines[0].ingredientId), String(cheese._id));
+
+    assert.equal(res.dropped.length, 0, 'a converted rule must not also count as dropped');
+    assert.equal(res.partial.length, 1);
+    assert.match(res.partial[0].detail, /1 of its 2 lines/);
+  });
 });
