@@ -2379,7 +2379,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/scripts/migrate-inventory-v2.test.js`
-Expected: PASS — `# pass 28`, `# fail 0` (8 + 12 + 4 + 4 across the four describes).
+Expected: PASS — `# pass 32`, `# fail 0` (8 + 15 + 5 + 4 across the four describes).
 
 - [ ] **Step 5: Add the npm script**
 
