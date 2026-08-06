@@ -1,0 +1,43 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+/**
+ * StockLog (v2) — the append-only ledger. Sum of `quantity` for an
+ * ingredient IS that ingredient's stock; see stockLedger.service.js.
+ *
+ * The five type names are deliberately unchanged from v1: they are already
+ * printed as Stock Report columns (Purchased · Consumed · Wasted ·
+ * Adjusted · Produced). Renaming them would break a report people read.
+ */
+const StockLogSchema = new Schema(
+  {
+    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
+    ingredientId: { type: Schema.Types.ObjectId, ref: 'IngredientV2', required: true },
+    type: {
+      type: String,
+      enum: ['purchase', 'consumption', 'waste', 'adjustment', 'production'],
+      required: true,
+    },
+    /** Signed. Negative for consumption and waste, positive for purchase and production. */
+    quantity: { type: Number, required: true },
+    unit: { type: String },
+    referenceType: {
+      type: String,
+      enum: [
+        'order', 'order_cancel', 'purchase_order', 'preparation', 'waste_log',
+        'stock_take', 'manual', 'daily_stock', 'expense', 'expense_void',
+        'opening_balance', 'migration',
+      ],
+    },
+    referenceId: { type: Schema.Types.ObjectId },
+    note: { type: String, maxlength: 500 },
+    performedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true },
+);
+
+StockLogSchema.index({ restaurantId: 1, createdAt: -1 });
+StockLogSchema.index({ restaurantId: 1, ingredientId: 1, createdAt: -1 });
+
+export default mongoose.model('StockLogV2', StockLogSchema, 'stocklogs_v2');
