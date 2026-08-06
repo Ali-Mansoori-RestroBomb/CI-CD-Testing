@@ -2,7 +2,8 @@ import mongoose from 'mongoose';
 import LegacyIngredient from '../models/Ingredient.js';
 import LegacyPreparation from '../models/Preparation.js';
 import IngredientV2 from '../models/v2/Ingredient.js';
-import { createIngredient } from '../services/v2/stockLedger.service.js';
+import StockLogV2 from '../models/v2/StockLog.js';
+import { createIngredient, applyStockChange } from '../services/v2/stockLedger.service.js';
 
 /**
  * Seed a count cadence from stock value: expensive stock is counted often,
@@ -25,21 +26,45 @@ function seedCadence(ing) {
  * ledger entry and the invariant holds before anything reads the collection.
  *
  * @param {string|ObjectId} restaurantId
- * @returns {Promise<{ created: number, skipped: number }>}
+ * @returns {Promise<{ created: number, skipped: number, repaired: number }>}
  */
 export async function migrateIngredients(restaurantId) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   let created = 0;
   let skipped = 0;
+  let repaired = 0;
 
+  // A row counts as migrated only if it is COMPLETE. A crash between
+  // createIngredient's document write and its ledger write leaves a row with a
+  // legacyId and zero ledger rows — verifyLedgerInvariant reads 0 === 0 and
+  // passes it, and a plain legacyId check would skip it forever, silently
+  // losing that ingredient's opening balance.
   const existing = await IngredientV2.find({ restaurantId: rid })
-    .select('legacyId')
+    .select('_id legacyId')
     .lean();
-  const done = new Set(existing.map((e) => String(e.legacyId)));
+  const existingByLegacy = new Map(
+    existing.filter((e) => e.legacyId).map((e) => [String(e.legacyId), e]),
+  );
+  const withLedger = new Set(
+    (await StockLogV2.distinct('ingredientId', { restaurantId: rid })).map(String),
+  );
 
   const legacyIngredients = await LegacyIngredient.find({ restaurantId: rid }).lean();
   for (const ing of legacyIngredients) {
-    if (done.has(String(ing._id))) { skipped++; continue; }
+    const prior = existingByLegacy.get(String(ing._id));
+    if (prior) {
+      const opening = Number(ing.currentStock) || 0;
+      if (opening !== 0 && !withLedger.has(String(prior._id))) {
+        await applyStockChange(rid, [{ ingredientId: prior._id, delta: opening }], {
+          type: 'purchase',
+          referenceType: 'opening_balance',
+          note: 'Opening balance (repaired after an interrupted migration)',
+        });
+        repaired++;
+      }
+      skipped++;
+      continue;
+    }
     await createIngredient(rid, {
       name: ing.name,
       unit: ing.unit,
@@ -72,7 +97,9 @@ export async function migrateIngredients(restaurantId) {
   // start at zero and are stocked by their first production batch.
   const preparations = await LegacyPreparation.find({ restaurantId: rid }).lean();
   for (const prep of preparations) {
-    if (done.has(String(prep._id))) { skipped++; continue; }
+    // Preparations always migrate at stock: 0, so there is no opening balance
+    // to lose — a plain skip is correct here, no repair branch needed.
+    if (existingByLegacy.has(String(prep._id))) { skipped++; continue; }
     await createIngredient(rid, {
       name: prep.name,
       unit: 'piece',
@@ -90,5 +117,5 @@ export async function migrateIngredients(restaurantId) {
     created++;
   }
 
-  return { created, skipped };
+  return { created, skipped, repaired };
 }

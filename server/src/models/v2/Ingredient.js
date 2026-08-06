@@ -60,6 +60,6 @@ const IngredientSchema = new Schema(
 
 IngredientSchema.index({ restaurantId: 1, isActive: 1 });
 IngredientSchema.index({ restaurantId: 1, location: 1, name: 1 });
-IngredientSchema.index({ restaurantId: 1, legacyId: 1 }, { sparse: true });
+IngredientSchema.index({ restaurantId: 1, legacyId: 1 }, { unique: true, sparse: true });
 
 export default mongoose.model('IngredientV2', IngredientSchema, 'ingredients_v2');

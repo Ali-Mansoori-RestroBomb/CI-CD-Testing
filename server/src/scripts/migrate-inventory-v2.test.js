@@ -95,4 +95,35 @@ describe('migrateIngredients', () => {
     const res = await mig.migrateIngredients(RID);
     assert.equal(res.created, 0);
   });
+
+  it('(f) repairs a row left ledger-less by an interrupted previous run', async () => {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Interrupted', unit: 'kg', currentStock: 12,
+    });
+    await mig.migrateIngredients(RID);
+    const v2 = await IngredientV2.findOne({ legacyId: legacy._id }).lean();
+
+    // Reproduce the crash window: document written, ledger write never happened.
+    await StockLogV2.deleteMany({ ingredientId: v2._id });
+    await IngredientV2.updateOne({ _id: v2._id }, { $set: { stock: 0 } });
+
+    const res = await mig.migrateIngredients(RID);
+    assert.equal(res.created, 0, 'must not create a duplicate row');
+    assert.equal(res.repaired, 1);
+    const healed = await IngredientV2.findById(v2._id).lean();
+    assert.equal(healed.stock, 12, 'opening balance recovered');
+    const inv = await svc.verifyLedgerInvariant(RID);
+    assert.equal(inv.ok, true, JSON.stringify(inv.mismatches));
+  });
+
+  it('(g) a healthy re-run repairs nothing', async () => {
+    await LegacyIngredient.create({
+      restaurantId: RID, name: 'Healthy', unit: 'kg', currentStock: 7,
+    });
+    await mig.migrateIngredients(RID);
+    const res = await mig.migrateIngredients(RID);
+    assert.equal(res.created, 0);
+    assert.equal(res.skipped, 1);
+    assert.equal(res.repaired, 0, 'a complete row must never be touched again');
+  });
 });
