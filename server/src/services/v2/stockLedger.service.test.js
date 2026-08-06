@@ -114,4 +114,34 @@ describe('applyStockChange', () => {
       assert.equal(ing.stock, seeded + sum);
     }
   });
+
+  it('(h) an invalid referenceType throws BEFORE stock or ledger is touched', async () => {
+    const ing = await makeIngredient(10);
+    await assert.rejects(
+      svc.applyStockChange(
+        RID,
+        [{ ingredientId: ing._id, delta: 5 }],
+        { type: 'purchase', referenceType: 'not_a_real_reference' },
+      ),
+      /referenceType/,
+    );
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.equal(after.stock, 10, 'stock must not move when the ledger row is invalid');
+    assert.equal(await StockLog.countDocuments({ ingredientId: ing._id }), 0);
+  });
+
+  it('(i) an over-long note throws before either write', async () => {
+    const ing = await makeIngredient(10);
+    await assert.rejects(
+      svc.applyStockChange(
+        RID,
+        [{ ingredientId: ing._id, delta: 5 }],
+        { type: 'purchase', note: 'x'.repeat(501) },
+      ),
+      /note/,
+    );
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.equal(after.stock, 10);
+    assert.equal(await StockLog.countDocuments({ ingredientId: ing._id }), 0);
+  });
 });

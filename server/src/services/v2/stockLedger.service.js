@@ -65,6 +65,33 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
   }
   if (entries.length === 0) return { applied: 0, entries: [] };
 
+  const performedBy = toObjectId(meta.performedBy) || undefined;
+  const rows = entries.map((e) => ({
+    restaurantId: rid,
+    ingredientId: new mongoose.Types.ObjectId(e.ingredientId),
+    type: meta.type,
+    quantity: e.delta,
+    referenceType: meta.referenceType,
+    referenceId: toObjectId(meta.referenceId) || undefined,
+    performedBy,
+    note: meta.note,
+  }));
+
+  // Validate every ledger row BEFORE either collection is touched. bulkWrite's
+  // $inc runs no validators while insertMany does, so without this a bad
+  // referenceType or an overlong note would move stock and then fail to record
+  // it — breaking the one invariant this module exists to hold.
+  for (const row of rows) {
+    const err = new StockLog(row).validateSync();
+    if (err) throw err;
+  }
+
+  // Ledger first, stock second. `stock` is a cache of the ledger, so if the pair
+  // is interrupted the ledger must be the survivor: a stale cache is detectable
+  // by verifyLedgerInvariant and repairable by recomputation, whereas stock with
+  // no ledger row is neither.
+  await StockLog.insertMany(rows, { ordered: true });
+
   await Ingredient.bulkWrite(
     entries.map((e) => ({
       updateOne: {
@@ -73,21 +100,6 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
       },
     })),
     { ordered: false },
-  );
-
-  const performedBy = toObjectId(meta.performedBy) || undefined;
-  await StockLog.insertMany(
-    entries.map((e) => ({
-      restaurantId: rid,
-      ingredientId: new mongoose.Types.ObjectId(e.ingredientId),
-      type: meta.type,
-      quantity: e.delta,
-      referenceType: meta.referenceType,
-      referenceId: toObjectId(meta.referenceId) || undefined,
-      performedBy,
-      note: meta.note,
-    })),
-    { ordered: true },
   );
 
   return { applied: entries.length, entries };
