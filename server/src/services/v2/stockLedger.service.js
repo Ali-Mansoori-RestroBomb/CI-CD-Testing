@@ -1,0 +1,96 @@
+import mongoose from 'mongoose';
+import Ingredient from '../../models/v2/Ingredient.js';
+import StockLog from '../../models/v2/StockLog.js';
+
+const LEDGER_TYPES = ['purchase', 'consumption', 'waste', 'adjustment', 'production'];
+
+/** Rounding guard — stock quantities are meaningful to 3 decimal places. */
+const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
+
+function toObjectId(id) {
+  if (!id) return null;
+  if (id instanceof mongoose.Types.ObjectId) return id;
+  if (mongoose.Types.ObjectId.isValid(String(id))) return new mongoose.Types.ObjectId(String(id));
+  return null;
+}
+
+/**
+ * The ONLY function permitted to change Ingredient.stock.
+ *
+ * Every change is expressed as a signed delta and applied with $inc, while a
+ * matching ledger row is inserted in the same call. `set` (used by counts) is
+ * resolved to `target - prior` first, so the invariant
+ *
+ *     Ingredient.stock === sum(StockLog.quantity)
+ *
+ * holds by construction rather than by convention.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @param {Array<{ ingredientId: string|ObjectId, delta?: number, set?: number }>} changes
+ * @param {{ type: string, referenceType?: string, referenceId?: any,
+ *           performedBy?: string|ObjectId, note?: string }} meta
+ * @returns {Promise<{ applied: number, entries: Array<{ ingredientId: string, delta: number }> }>}
+ */
+export async function applyStockChange(restaurantId, changes, meta = {}) {
+  if (!LEDGER_TYPES.includes(meta.type)) {
+    throw new Error(`applyStockChange: type must be one of ${LEDGER_TYPES.join(', ')}`);
+  }
+  const rid = toObjectId(restaurantId);
+  if (!rid || !Array.isArray(changes) || changes.length === 0) {
+    return { applied: 0, entries: [] };
+  }
+
+  // Only ingredients that belong to this restaurant may be touched.
+  const requestedIds = changes.map((c) => toObjectId(c.ingredientId)).filter(Boolean);
+  const owned = await Ingredient.find({ _id: { $in: requestedIds }, restaurantId: rid })
+    .select('_id stock')
+    .lean();
+  const priorById = new Map(owned.map((i) => [String(i._id), Number(i.stock) || 0]));
+
+  // Resolve every change to a signed delta.
+  const entries = [];
+  for (const c of changes) {
+    const id = toObjectId(c.ingredientId);
+    if (!id || !priorById.has(String(id))) continue;
+    let delta;
+    if (c.set !== undefined) {
+      const target = Number(c.set);
+      if (!Number.isFinite(target)) continue;
+      delta = round3(target - priorById.get(String(id)));
+    } else {
+      delta = round3(c.delta);
+    }
+    if (!Number.isFinite(delta) || delta === 0) continue;
+    entries.push({ ingredientId: String(id), delta });
+  }
+  if (entries.length === 0) return { applied: 0, entries: [] };
+
+  await Ingredient.bulkWrite(
+    entries.map((e) => ({
+      updateOne: {
+        filter: { _id: new mongoose.Types.ObjectId(e.ingredientId), restaurantId: rid },
+        update: { $inc: { stock: e.delta } },
+      },
+    })),
+    { ordered: false },
+  );
+
+  const performedBy = toObjectId(meta.performedBy) || undefined;
+  await StockLog.insertMany(
+    entries.map((e) => ({
+      restaurantId: rid,
+      ingredientId: new mongoose.Types.ObjectId(e.ingredientId),
+      type: meta.type,
+      quantity: e.delta,
+      referenceType: meta.referenceType,
+      referenceId: toObjectId(meta.referenceId) || undefined,
+      performedBy,
+      note: meta.note,
+    })),
+    { ordered: true },
+  );
+
+  return { applied: entries.length, entries };
+}
+
+export { LEDGER_TYPES };
