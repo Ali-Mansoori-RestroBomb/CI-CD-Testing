@@ -40,4 +40,13 @@ const StockLogSchema = new Schema(
 StockLogSchema.index({ restaurantId: 1, createdAt: -1 });
 StockLogSchema.index({ restaurantId: 1, ingredientId: 1, createdAt: -1 });
 
+// An ingredient has exactly one opening balance, by definition. Enforcing that
+// here rather than in application logic closes the check-then-act window in the
+// migration's repair path: a concurrent second repair fails on duplicate key
+// before applyStockChange reaches the stock write, so stock cannot double.
+StockLogSchema.index(
+  { ingredientId: 1 },
+  { unique: true, partialFilterExpression: { referenceType: 'opening_balance' } },
+);
+
 export default mongoose.model('StockLogV2', StockLogSchema, 'stocklogs_v2');

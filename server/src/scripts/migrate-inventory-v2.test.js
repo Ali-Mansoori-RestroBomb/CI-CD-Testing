@@ -126,4 +126,26 @@ describe('migrateIngredients', () => {
     assert.equal(res.skipped, 1);
     assert.equal(res.repaired, 0, 'a complete row must never be touched again');
   });
+
+  it('(h) an ingredient can never hold two opening balances', async () => {
+    const ing = await svc.createIngredient(RID, { name: 'Guarded', unit: 'kg', stock: 5 });
+    await StockLogV2.syncIndexes();
+    await assert.rejects(
+      StockLogV2.create({
+        restaurantId: RID, ingredientId: ing._id, type: 'purchase',
+        quantity: 5, referenceType: 'opening_balance',
+      }),
+      (err) => err.code === 11000,
+      'the database must reject a second opening balance',
+    );
+    // Other ledger types stay unconstrained.
+    await StockLogV2.create({
+      restaurantId: RID, ingredientId: ing._id, type: 'consumption',
+      quantity: -1, referenceType: 'order',
+    });
+    await StockLogV2.create({
+      restaurantId: RID, ingredientId: ing._id, type: 'consumption',
+      quantity: -1, referenceType: 'order',
+    });
+  });
 });

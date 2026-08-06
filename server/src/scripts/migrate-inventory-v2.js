@@ -55,12 +55,19 @@ export async function migrateIngredients(restaurantId) {
     if (prior) {
       const opening = Number(ing.currentStock) || 0;
       if (opening !== 0 && !withLedger.has(String(prior._id))) {
-        await applyStockChange(rid, [{ ingredientId: prior._id, delta: opening }], {
-          type: 'purchase',
-          referenceType: 'opening_balance',
-          note: 'Opening balance (repaired after an interrupted migration)',
-        });
-        repaired++;
+        try {
+          await applyStockChange(rid, [{ ingredientId: prior._id, delta: opening }], {
+            type: 'purchase',
+            referenceType: 'opening_balance',
+            note: 'Opening balance (repaired after an interrupted migration)',
+          });
+          repaired++;
+        } catch (err) {
+          // 11000 = another process repaired this row between our read and our
+          // write. The opening balance exists exactly once, which is the goal —
+          // so this is a successful no-op, not a failure.
+          if (err?.code !== 11000) throw err;
+        }
       }
       skipped++;
       continue;

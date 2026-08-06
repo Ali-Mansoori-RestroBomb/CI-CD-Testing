@@ -60,6 +60,16 @@ const IngredientSchema = new Schema(
 
 IngredientSchema.index({ restaurantId: 1, isActive: 1 });
 IngredientSchema.index({ restaurantId: 1, location: 1, name: 1 });
-IngredientSchema.index({ restaurantId: 1, legacyId: 1 }, { unique: true, sparse: true });
+// partialFilterExpression, not sparse: a compound sparse index only excludes a
+// document when ALL of its fields are missing. restaurantId is always present,
+// so a plain `sparse: true` here indexes every organically-created ingredient
+// (legacyId absent) as { restaurantId, legacyId: null } and the second such
+// ingredient in any restaurant fails to insert. The partial filter scopes the
+// constraint to rows that actually carry a legacyId, which is the only case
+// that needs uniqueness.
+IngredientSchema.index(
+  { restaurantId: 1, legacyId: 1 },
+  { unique: true, partialFilterExpression: { legacyId: { $exists: true } } },
+);
 
 export default mongoose.model('IngredientV2', IngredientSchema, 'ingredients_v2');
