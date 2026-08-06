@@ -1872,7 +1872,7 @@ export async function migrateRecipes(restaurantId) {
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/scripts/migrate-inventory-v2.test.js`
-Expected: PASS — `# pass 18`, `# fail 0` (7 from Task 8 plus 11 here).
+Expected: PASS — `# pass 20`, `# fail 0` (8 from Task 8 plus 12 here).
 
 - [ ] **Step 5: Commit**
 
@@ -2347,6 +2347,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`\n${result.recipes.dropped.length} link(s) dropped — their ingredient no longer exists:`);
     for (const d of result.recipes.dropped) console.log(`  - ${d.detail}`);
   }
+  if (result.recipes.partial?.length) {
+    console.log(`\n${result.recipes.partial.length} rule(s) converted with a missing line:`);
+    for (const p of result.recipes.partial) console.log(`  - ${p.detail}`);
+  }
   console.log(result.ok
     ? '\nMigration verified. Flip flags.inventoryV2 manually when ready.'
     : '\nMigration FAILED verification and was rolled back. Nothing changed.');
@@ -2358,7 +2362,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/scripts/migrate-inventory-v2.test.js`
-Expected: PASS — `# pass 26`, `# fail 0` (7 + 11 + 4 + 4 across the four describes).
+Expected: PASS — `# pass 28`, `# fail 0` (8 + 12 + 4 + 4 across the four describes).
 
 - [ ] **Step 5: Add the npm script**
 
