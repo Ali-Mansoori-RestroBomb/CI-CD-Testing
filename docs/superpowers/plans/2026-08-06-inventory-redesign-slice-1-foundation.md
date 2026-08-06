@@ -2162,7 +2162,7 @@ describe('runMigration', () => {
     assert.equal(res.verification.checks.ledger.ok, true);
     assert.equal(res.verification.checks.ruleCount.ok, true);
     assert.equal(res.verification.checks.ruleCount.expected, 1);
-    assert.equal(res.verification.checks.ruleCount.actual, 1);
+    assert.equal(res.verification.checks.ruleCount.converted, 1);
   });
 
   it('(a2) a dangling ingredient reference does not abort the outlet', async () => {
@@ -2178,7 +2178,7 @@ describe('runMigration', () => {
     const res = await mig.runMigration(RID);
     assert.equal(res.ok, true, 'one dropped link must not abort the migration');
     assert.equal(res.verification.checks.ruleCount.dropped, 1);
-    assert.equal(res.verification.checks.ruleCount.actual, 0);
+    assert.equal(res.verification.checks.ruleCount.converted, 0);
     assert.equal(res.verification.checks.ruleCount.expected, 1);
   });
 
@@ -2248,10 +2248,19 @@ async function countLegacyLinks(rid) {
   // check stays meaningful without a single dangling reference aborting an
   // outlet that is otherwise fine.
   const recipeCount = recipes.filter((r) => (r.ingredients || []).length > 0).length;
+
+  // Legacy skips a stockLink whenever the item's recipe has ingredient lines
+  // (inventory.service.js:84), so such a link is never executed and is not a
+  // conversion. migrateRecipes skips it for the same reason; both sides must
+  // agree or the gate aborts a healthy outlet.
+  const itemsWithDeductingRecipe = new Set(
+    recipes.filter((r) => (r.ingredients || []).length > 0).map((r) => String(r.menuItemId)),
+  );
+
   let stockLinks = 0;
   const optionLabels = new Set();
   for (const mi of menuItems) {
-    if (mi.stockLink?.ingredientId) stockLinks++;
+    if (mi.stockLink?.ingredientId && !itemsWithDeductingRecipe.has(String(mi._id))) stockLinks++;
     for (const g of mi.modifierGroups || []) {
       for (const o of g.options || []) {
         // An option converts if it carries EITHER a preparation or an ingredient
@@ -2276,13 +2285,19 @@ export async function verifyMigration(restaurantId, recipesResult = { flagged: [
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const ledger = await verifyLedgerInvariant(rid);
 
+  // Reconcile CONVERSIONS, not documents. Several legacy links can merge into
+  // one rule — a dish carrying both a recipe and a packaging rule is ordinary —
+  // so comparing document counts would abort a healthy outlet.
   const expected = await countLegacyLinks(rid);
-  const actual = await RecipeV2.countDocuments({ restaurantId: rid });
+  const converted = recipesResult.converted || 0;
   const flagged = recipesResult.flagged?.length || 0;
   const dropped = recipesResult.dropped?.length || 0;
   const ruleCount = {
-    ok: actual + flagged + dropped === expected,
-    expected, actual, flagged, dropped,
+    ok: converted + flagged + dropped === expected,
+    expected, converted, flagged, dropped,
+    // `partial` is deliberately excluded — those rules DID convert; the field
+    // records that one of their lines pointed at a missing ingredient.
+    partial: recipesResult.partial?.length || 0,
   };
 
   return { ok: ledger.ok && ruleCount.ok, checks: { ledger, ruleCount } };
