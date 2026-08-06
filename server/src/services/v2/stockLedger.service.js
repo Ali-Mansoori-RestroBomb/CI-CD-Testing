@@ -135,4 +135,47 @@ export async function createIngredient(restaurantId, fields = {}) {
   return doc;
 }
 
+/** Anything smaller than this is float noise, not drift. */
+const INVARIANT_TOLERANCE = 0.001;
+
+/**
+ * Audit: does Ingredient.stock still equal the sum of its ledger rows?
+ *
+ * This is the single check that would have caught the reopen-register
+ * corruption, the missing opening balance, and the aggregator deduction leak.
+ * Call it after every operation in tests, and as a migration abort gate.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @returns {Promise<{ ok: boolean, checked: number,
+ *   mismatches: Array<{ ingredientId: string, name: string, stock: number, ledgerSum: number }> }>}
+ */
+export async function verifyLedgerInvariant(restaurantId) {
+  const rid = toObjectId(restaurantId);
+  if (!rid) return { ok: false, checked: 0, mismatches: [] };
+
+  const ingredients = await Ingredient.find({ restaurantId: rid }).select('_id name stock').lean();
+  if (ingredients.length === 0) return { ok: true, checked: 0, mismatches: [] };
+
+  const sums = await StockLog.aggregate([
+    { $match: { restaurantId: rid } },
+    { $group: { _id: '$ingredientId', total: { $sum: '$quantity' } } },
+  ]);
+  const sumById = new Map(sums.map((s) => [String(s._id), Number(s.total) || 0]));
+
+  const mismatches = [];
+  for (const ing of ingredients) {
+    const stock = Number(ing.stock) || 0;
+    const ledgerSum = sumById.get(String(ing._id)) || 0;
+    if (Math.abs(stock - ledgerSum) > INVARIANT_TOLERANCE) {
+      mismatches.push({
+        ingredientId: String(ing._id),
+        name: ing.name,
+        stock: round3(stock),
+        ledgerSum: round3(ledgerSum),
+      });
+    }
+  }
+  return { ok: mismatches.length === 0, checked: ingredients.length, mismatches };
+}
+
 export { LEDGER_TYPES };

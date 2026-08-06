@@ -155,6 +155,10 @@ describe('createIngredient', () => {
 
   it('(b) a non-zero opening stock writes one opening_balance purchase row', async () => {
     const ing = await svc.createIngredient(RID, { name: 'Sugar', unit: 'kg', stock: 8 });
+    // The document is created with stock 0 and the opening applied as a delta,
+    // so the returned object must be corrected to reflect it — callers in
+    // Tasks 8-11 read .stock straight off this return value.
+    assert.equal(ing.stock, 8, 'returned document must reflect the applied opening');
     const fresh = await Ingredient.findById(ing._id).lean();
     assert.equal(fresh.stock, 8);
     const rows = await StockLog.find({ ingredientId: ing._id }).lean();
@@ -166,9 +170,47 @@ describe('createIngredient', () => {
 
   it('(c) the invariant holds immediately after creation', async () => {
     const ing = await svc.createIngredient(RID, { name: 'Ghee', unit: 'kg', stock: 3.5 });
+    assert.equal(ing.stock, 3.5, 'returned document must reflect the applied opening');
     const fresh = await Ingredient.findById(ing._id).lean();
     const rows = await StockLog.find({ ingredientId: ing._id }).lean();
     const sum = rows.reduce((s, r) => s + r.quantity, 0);
     assert.equal(fresh.stock, sum);
+  });
+});
+
+describe('verifyLedgerInvariant', () => {
+  it('(a) reports ok for ingredients created through the service', async () => {
+    await svc.createIngredient(RID, { name: 'Tea', unit: 'kg', stock: 5 });
+    await svc.createIngredient(RID, { name: 'Coffee', unit: 'kg', stock: 0 });
+    const res = await svc.verifyLedgerInvariant(RID);
+    assert.equal(res.ok, true);
+    assert.equal(res.checked, 2);
+    assert.deepEqual(res.mismatches, []);
+  });
+
+  it('(b) catches an ingredient whose stock was written behind the ledger', async () => {
+    const ing = await svc.createIngredient(RID, { name: 'Cocoa', unit: 'kg', stock: 2 });
+    await Ingredient.updateOne({ _id: ing._id }, { $set: { stock: 99 } }); // simulates a bypass
+    const res = await svc.verifyLedgerInvariant(RID);
+    assert.equal(res.ok, false);
+    assert.equal(res.mismatches.length, 1);
+    assert.equal(res.mismatches[0].stock, 99);
+    assert.equal(res.mismatches[0].ledgerSum, 2);
+    assert.equal(res.mismatches[0].name, 'Cocoa');
+  });
+
+  it('(c) tolerates floating-point noise below 0.001', async () => {
+    const ing = await svc.createIngredient(RID, { name: 'Yeast', unit: 'kg', stock: 1 });
+    await Ingredient.updateOne({ _id: ing._id }, { $set: { stock: 1.0000001 } });
+    const res = await svc.verifyLedgerInvariant(RID);
+    assert.equal(res.ok, true);
+  });
+
+  it('(d) scopes to one restaurant', async () => {
+    const otherRid = new mongoose.Types.ObjectId();
+    await svc.createIngredient(RID, { name: 'Flour', unit: 'kg', stock: 1 });
+    await svc.createIngredient(otherRid, { name: 'Flour', unit: 'kg', stock: 1 });
+    const res = await svc.verifyLedgerInvariant(RID);
+    assert.equal(res.checked, 1);
   });
 });
