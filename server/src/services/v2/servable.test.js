@@ -104,4 +104,15 @@ describe('servable', () => {
     const n = await mod.servable(RID, new mongoose.Types.ObjectId());
     assert.equal(n, Infinity, 'no recipe means stock does not gate this dish');
   });
+
+  it('(i) a rule that exists but has no lines yields 0, not Infinity', async () => {
+    const menuItemId = new mongoose.Types.ObjectId();
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'item', match: String(menuItemId), lines: [],
+    });
+    // Distinct from (h): there IS a rule here. An empty rule can serve nothing,
+    // whereas a missing rule means stock does not gate the dish at all. The
+    // brief's original code collapsed both into Infinity.
+    assert.equal(await mod.servable(RID, menuItemId), 0);
+  });
 });
