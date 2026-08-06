@@ -9,6 +9,7 @@ import MenuItem from '../models/MenuItem.js';
 import PackagingRule from '../models/PackagingRule.js';
 import RecipeV2 from '../models/v2/Recipe.js';
 import LegacyStockLog from '../models/StockLog.js';
+import Restaurant from '../models/Restaurant.js';
 
 /**
  * Seed a count cadence from stock value: expensive stock is counted often,
@@ -259,6 +260,14 @@ export async function migrateRecipes(restaurantId) {
       continue;
     }
     await upsert('item', String(r.menuItemId), lines, r.yield, 'recipe', r._id);
+    const lost = r.ingredients.length - lines.length;
+    if (lost > 0) {
+      partial.push({
+        reason: 'ingredient_not_migrated',
+        ref: String(r.menuItemId),
+        detail: `Recipe converted, but ${lost} of its ${r.ingredients.length} lines point at a missing ingredient`,
+      });
+    }
   }
 
   // 2. MenuItem.stockLink → scope: item (one line) · modifier links → scope: option
@@ -290,17 +299,26 @@ export async function migrateRecipes(restaurantId) {
           detail: `"${mi.name}" links to an ingredient with no entry unit — deducts one whole base unit per sale today. Set a unit before migrating.`,
         });
       } else {
-        const lines = mapLines(
-          [{
-            ingredientId: sl.ingredientId,
-            quantity: sl.quantityPerSale ?? 1,
-            unit: sl.unit,
-            variantQuantities: sl.variantQuantities,
-          }],
-          idMap,
-        );
-        if (lines.length) await upsert('item', String(mi._id), lines, 1, 'stock_link', mi._id);
-        else dropped.push({ reason: 'ingredient_not_migrated', ref: String(mi._id), detail: `"${mi.name}" stock link points at a missing ingredient` });
+        const stockLinkSource = [{
+          ingredientId: sl.ingredientId,
+          quantity: sl.quantityPerSale ?? 1,
+          unit: sl.unit,
+          variantQuantities: sl.variantQuantities,
+        }];
+        const lines = mapLines(stockLinkSource, idMap);
+        if (lines.length) {
+          await upsert('item', String(mi._id), lines, 1, 'stock_link', mi._id);
+          const lost = stockLinkSource.length - lines.length;
+          if (lost > 0) {
+            partial.push({
+              reason: 'ingredient_not_migrated',
+              ref: String(mi._id),
+              detail: `"${mi.name}" stock link converted, but ${lost} of its ${stockLinkSource.length} lines point at a missing ingredient`,
+            });
+          }
+        } else {
+          dropped.push({ reason: 'ingredient_not_migrated', ref: String(mi._id), detail: `"${mi.name}" stock link points at a missing ingredient` });
+        }
       }
     }
 
@@ -369,6 +387,14 @@ export async function migrateRecipes(restaurantId) {
     }
     const scope = pr.scope === 'dish' ? 'item' : pr.scope; // 'bill' | 'order_type' | 'item'
     await upsert(scope, pr.scope === 'bill' ? '' : String(pr.match || ''), lines, 1, 'packaging_rule', pr._id);
+    const lost = (pr.items || []).length - lines.length;
+    if (lost > 0) {
+      partial.push({
+        reason: 'ingredient_not_migrated',
+        ref: String(pr._id),
+        detail: `Packaging rule converted, but ${lost} of its ${(pr.items || []).length} lines point at a missing ingredient`,
+      });
+    }
   }
 
   // 4. Ingredient.productionRecipe → scope: production, keyed by the v2 made ingredient
@@ -389,6 +415,14 @@ export async function migrateRecipes(restaurantId) {
       continue;
     }
     await upsert('production', String(newId), lines, m.productionRecipe.batchYield, 'production_recipe', m._id);
+    const lost = (m.productionRecipe.components || []).length - lines.length;
+    if (lost > 0) {
+      partial.push({
+        reason: 'ingredient_not_migrated',
+        ref: String(newId),
+        detail: `"${m.name}" production recipe converted, but ${lost} of its ${(m.productionRecipe.components || []).length} lines point at a missing ingredient`,
+      });
+    }
   }
 
   // 5. Preparation BOM → scope: production, keyed by the migrated mix.
@@ -410,6 +444,14 @@ export async function migrateRecipes(restaurantId) {
       continue;
     }
     await upsert('production', String(mixId), lines, prep.yield, 'production_recipe', prep._id);
+    const lost = (prep.ingredients || []).length - lines.length;
+    if (lost > 0) {
+      partial.push({
+        reason: 'ingredient_not_migrated',
+        ref: String(mixId),
+        detail: `Mix "${prep.name}" converted, but ${lost} of its ${(prep.ingredients || []).length} lines point at a missing ingredient`,
+      });
+    }
   }
 
   return { created, merged, skipped, converted, flagged, dropped, partial };
@@ -578,6 +620,16 @@ export async function verifyMigration(restaurantId, recipesResult = { flagged: [
  * Remove every v2 document for one restaurant. Legacy collections are never
  * touched, so a rolled-back outlet is exactly where it started.
  *
+ * WARNING: this is an unconditional `deleteMany({ restaurantId })` across
+ * IngredientV2, RecipeV2 and StockLogV2. It does not distinguish rows this
+ * migration created from rows an owner created directly (e.g. an organic
+ * ingredient added after cutover, which never carries a legacyId) — it
+ * deletes ALL of them, regardless of origin. It must never be called against
+ * an outlet that has already cut over to v2 and is trading on it; `runMigration`
+ * guards both of those conditions before ever reaching this function, but a
+ * direct call bypasses those guards entirely, so callers outside
+ * `runMigration` must satisfy themselves first.
+ *
  * @param {string|ObjectId} restaurantId
  */
 export async function rollback(restaurantId) {
@@ -631,6 +683,36 @@ export async function rollback(restaurantId) {
  * @param {string|ObjectId} restaurantId
  */
 export async function runMigration(restaurantId) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+
+  // An outlet already trading on v2 must never be re-migrated. The plan forbids
+  // this script from SETTING flags.inventoryV2; refusing to run when it is
+  // already set is the symmetric half of that rule. Without this, a
+  // verification failure would roll back — deleting inventory the outlet is
+  // actively using, including rows that never came from legacy at all.
+  const restaurant = await Restaurant.findById(rid).select('flags.inventoryV2').lean();
+  if (restaurant?.flags?.inventoryV2 === true) {
+    return {
+      ok: false,
+      refused: true,
+      reason: 'This outlet is already live on inventory v2. Re-migrating would destroy data it is actively using. Disable flags.inventoryV2 first if you genuinely intend to re-migrate.',
+      ingredients: null, recipes: null, ledger: null, verification: null, rolledBack: false,
+    };
+  }
+
+  // A re-run after a partial (pre-cutover) migration is legitimate and
+  // idempotent: every row carrying a legacyId is, by construction, exactly
+  // reproducible from legacy data, so rolling those back and re-migrating
+  // loses nothing. An ORGANIC row — no legacyId, e.g. an ingredient the owner
+  // created directly through the v2 API — is different: it has no legacy
+  // origin, this invocation did not create it and cannot reproduce it, so an
+  // automatic rollback would delete it outright. On failure we only skip
+  // rollback when such rows exist, and hand it to a human instead.
+  const preExisting = await IngredientV2.countDocuments({
+    restaurantId: rid,
+    legacyId: { $exists: false },
+  });
+
   const ingredients = await migrateIngredients(restaurantId);
   const recipes = await migrateRecipes(restaurantId);
 
@@ -639,6 +721,13 @@ export async function runMigration(restaurantId) {
   // so a check placed after it could never fail, whatever it was handed.
   const verification = await verifyMigration(restaurantId, recipes);
   if (!verification.ok) {
+    if (preExisting > 0) {
+      return {
+        ok: false, ingredients, recipes, ledger: null, verification,
+        rolledBack: false,
+        rollbackSkipped: `Verification failed, but ${preExisting} v2 ingredient(s) with no legacy origin already existed before this run. Refusing to roll back automatically — that would delete rows this invocation did not create and cannot reproduce. Investigate, then use rollback() deliberately if appropriate.`,
+      };
+    }
     await rollback(restaurantId);
     return { ok: false, ingredients, recipes, ledger: null, verification, rolledBack: true };
   }
@@ -653,6 +742,14 @@ export async function runMigration(restaurantId) {
   const checks = { ...verification.checks, finalLedger };
 
   if (!finalLedger.ok) {
+    if (preExisting > 0) {
+      return {
+        ok: false, ingredients, recipes, ledger,
+        verification: { ok: false, checks },
+        rolledBack: false,
+        rollbackSkipped: `Verification failed, but ${preExisting} v2 ingredient(s) with no legacy origin already existed before this run. Refusing to roll back automatically — that would delete rows this invocation did not create and cannot reproduce. Investigate, then use rollback() deliberately if appropriate.`,
+      };
+    }
     await rollback(restaurantId);
     return {
       ok: false, ingredients, recipes, ledger,

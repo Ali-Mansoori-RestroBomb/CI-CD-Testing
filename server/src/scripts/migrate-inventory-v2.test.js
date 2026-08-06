@@ -430,6 +430,28 @@ describe('migrateRecipes', () => {
     assert.equal(res.dropped.length, 0, 'a placeholder mix is not a dropped link');
     assert.equal(res.converted, 0);
   });
+
+  it('(n) a recipe that half-resolves converts, and records the lost lines', async () => {
+    const { v2: flour } = await seedIngredient('Flour');
+    const orphanA = new mongoose.Types.ObjectId();
+    const orphanB = new mongoose.Types.ObjectId();
+    const mi = await MenuItem.create({ restaurantId: RID, name: 'Bread', price: 40, category: 'Bakery' });
+    await LegacyRecipe.create({
+      restaurantId: RID, menuItemId: mi._id,
+      ingredients: [
+        { ingredientId: flour.legacyId, quantity: 200, unit: 'g' },
+        { ingredientId: orphanA, quantity: 5, unit: 'g' },
+        { ingredientId: orphanB, quantity: 2, unit: 'g' },
+      ],
+    });
+
+    const res = await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ scope: 'item', match: String(mi._id) }).lean();
+    assert.equal(r.lines.length, 1, 'the resolvable line still converts');
+    assert.equal(res.dropped.length, 0, 'a converted rule must not also count as dropped');
+    assert.equal(res.partial.length, 1);
+    assert.match(res.partial[0].detail, /2 of its 3 lines/);
+  });
 });
 
 describe('migrateLedger', () => {
@@ -638,5 +660,46 @@ describe('runMigration', () => {
     // Without this, a check that short-circuited on zero ingredients would pass
     // and prove nothing — the gate must have actually audited something.
     assert.ok(fin.checked >= 1, 'the final check must have audited real ingredients');
+  });
+
+  it('(o) runMigration refuses outright when the outlet is already live on v2', async () => {
+    const Restaurant = (await import('../models/Restaurant.js')).default;
+    const liveRid = (await Restaurant.create({
+      name: 'Live Outlet',
+      owner: {
+        name: 'Live Owner', email: `live-${Date.now()}@example.com`,
+        phone: '9999999999', passwordHash: 'x',
+      },
+      flags: { inventoryV2: true },
+    }))._id;
+    await LegacyIngredient.create({
+      restaurantId: liveRid, name: 'Rice', unit: 'kg', currentStock: 5,
+    });
+
+    const res = await mig.runMigration(liveRid);
+    assert.equal(res.ok, false);
+    assert.equal(res.refused, true);
+    assert.equal(res.rolledBack, false);
+    assert.equal(await IngredientV2.countDocuments({ restaurantId: liveRid }), 0,
+      'a refused run must not have written anything');
+  });
+
+  it('(p) a failed re-run does NOT delete rows that predate the invocation', async () => {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Ghee', unit: 'kg', currentStock: 5,
+    });
+    await mig.runMigration(RID);
+    // An organic ingredient the owner created after cutover — no legacy origin.
+    await svc.createIngredient(RID, { name: 'Sugar', unit: 'kg', stock: 3 });
+    // Drift the invariant so verification fails on the re-run.
+    await IngredientV2.updateOne({ legacyId: legacy._id }, { $set: { stock: 999 } });
+
+    const before = await IngredientV2.countDocuments({ restaurantId: RID });
+    const res = await mig.runMigration(RID);
+    assert.equal(res.ok, false);
+    assert.equal(res.rolledBack, false, 'must not auto-roll-back over pre-existing rows');
+    assert.ok(res.rollbackSkipped, 'the operator must be told why');
+    assert.equal(await IngredientV2.countDocuments({ restaurantId: RID }), before,
+      'nothing may be deleted');
   });
 });
