@@ -80,4 +80,15 @@ describe('IngredientV2 schema', () => {
     assert.equal(ing.packSize, 9.6);
     assert.equal(ing.packLabel, '9.6 kg sack');
   });
+
+  it('(f) leaves legacyId absent when unset, so the sparse index stays sparse', async () => {
+    const { default: Ingredient } = await import('./Ingredient.js');
+    const ing = await Ingredient.create({
+      restaurantId: new mongoose.Types.ObjectId(),
+      name: 'Cardamom',
+      unit: 'kg',
+    });
+    const raw = await Ingredient.collection.findOne({ _id: ing._id });
+    assert.equal('legacyId' in raw, false, 'legacyId must be absent, not null');
+  });
 });

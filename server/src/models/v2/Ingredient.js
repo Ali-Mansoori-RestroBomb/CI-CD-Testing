@@ -50,7 +50,9 @@ const IngredientSchema = new Schema(
     isActive: { type: Boolean, default: true },
 
     /** _id of the legacy ingredient or preparation this row came from. Migration idempotency. */
-    legacyId: { type: Schema.Types.ObjectId, default: null },
+    // No `default: null` — an explicit BSON null counts as present, which would
+    // neutralise the sparse index below. Unset must mean genuinely absent.
+    legacyId: { type: Schema.Types.ObjectId },
     legacySource: { type: String, enum: ['ingredient', 'preparation', null], default: null },
   },
   { timestamps: true },
