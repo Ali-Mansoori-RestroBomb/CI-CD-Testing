@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import axios from '../../api/axiosInstance.js';
+import ModuleAccessPicker from './ModuleAccessPicker.jsx';
+import { permissionsForRole } from '../../config/roleMatrix.js';
 
 /**
  * Edit a team member (#28 companion): display name, role, password reset.
@@ -22,8 +24,22 @@ export default function StaffEditForm({ restaurantId, member, roleOptions, custo
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  // Picking a role shows what that role can do, already selected. Changing
+  // anything makes it this person's own access rather than the role's.
+  const roleDefault = useMemo(() => permissionsForRole(role), [role]);
+  const [access, setAccess] = useState(() =>
+    (member.permissions || []).length ? [...member.permissions] : permissionsForRole(member.role)
+  );
+  const same = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+  const isRoleDefault = same(access, roleDefault);
+
+  // Switching role resets the grid to that role's access — keeping the old
+  // role's ticks would silently carry access across a demotion.
+  const pickRole = (v) => { setRole(v); setAccess(permissionsForRole(v)); };
+
   const willSignOut = role !== member.role || password.length > 0
-    || String(customRoleId || '') !== String(member.customRoleId || '');
+    || String(customRoleId || '') !== String(member.customRoleId || '')
+    || !same(access, (member.permissions || []).length ? member.permissions : permissionsForRole(member.role));
 
   const save = async () => {
     if (password && password.length < 8) {
@@ -38,6 +54,8 @@ export default function StaffEditForm({ restaurantId, member, roleOptions, custo
         // null clears a preset link; the plain role then applies.
         customRoleId: customRoleId || null,
         ...(customRoleId ? {} : { role }),
+        // null = keep the role's own access; an array = this person's override.
+        ...(customRoleId ? {} : { permissions: isRoleDefault ? null : access }),
         ...(password ? { password } : {}),
       });
       onSaved?.();
@@ -74,7 +92,7 @@ export default function StaffEditForm({ restaurantId, member, roleOptions, custo
             onChange={(e) => {
               const v = e.target.value;
               if (v.startsWith('custom:')) setCustomRoleId(v.slice(7));
-              else { setCustomRoleId(''); setRole(v); }
+              else { setCustomRoleId(''); pickRole(v); }
             }}
             className={field}
           >
@@ -112,6 +130,17 @@ export default function StaffEditForm({ restaurantId, member, roleOptions, custo
         {customRoleId && ' A custom role sets both the base role and the access, so the Access panel is not used.'}
         {willSignOut && ' Saving this signs them out; they must log in again.'}
       </p>
+
+      {!customRoleId && (
+        <div className="mt-3">
+          <p className="mb-1 text-xs font-medium text-gray-600">
+            Access {isRoleDefault
+              ? `— standard for ${role}`
+              : '— customised for this person'}
+          </p>
+          <ModuleAccessPicker value={access} onChange={setAccess} />
+        </div>
+      )}
 
       {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
 

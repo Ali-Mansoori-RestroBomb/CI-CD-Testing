@@ -32,7 +32,10 @@ export const MODULES = [
     label: 'Orders & tables',
     hint: 'Take orders, spot map, running tables, kitchen view',
     segments: ['orders', 'tables', 'sessions', 'merged-tables', 'seating-suggestions',
-      'bill-requests', 'room-service', 'waitlist', 'lucky-bill'],
+      'bill-requests', 'room-service', 'waitlist', 'lucky-bill',
+      // Order-number leases and offline op replay — order work, not settings.
+      // Grouping it under Settings made supervisors read as "Settings: Full".
+      'offline'],
     actions: [
       { key: 'punch', label: 'Take new orders', match: [['POST', /^\/[^/]+\/orders(\/manual)?$/]] },
       { key: 'settle', label: 'Settle bills', match: [['POST', /^\/[^/]+\/orders\/[^/]+\/settle$/]] },
@@ -107,8 +110,8 @@ export const MODULES = [
   {
     key: 'settings',
     label: 'Settings',
-    hint: 'Restaurant settings, printers, integrations',
-    segments: ['support', 'offline'],
+    hint: 'Restaurant settings, printers, integrations, support',
+    segments: ['support'],
     actions: [],
   },
 ];

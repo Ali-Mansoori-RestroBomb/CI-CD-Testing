@@ -50,9 +50,10 @@ describe('StaffEditForm', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Meena N' } });
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
-    // customRoleId: null clears any preset link — a plain role is in effect.
+    // customRoleId: null clears any preset link; permissions: null means
+    // "follow the role", i.e. no override stored.
     expect(axios.patch).toHaveBeenCalledWith('/restaurants/r1/staff/m1',
-      { name: 'Meena N', role: 'captain', customRoleId: null });
+      { name: 'Meena N', role: 'captain', customRoleId: null, permissions: null });
   });
 
   it('omits the password when left blank, rather than sending an empty one', async () => {
@@ -133,5 +134,47 @@ describe('StaffEditForm', () => {
   it('shows no custom group when none exist', () => {
     setup(MEMBER, []);
     expect(screen.queryByRole('option', { name: 'Floor Captain' })).toBeNull();
+  });
+
+  it('shows the role\'s access, already selected', () => {
+    // Picking a role must SHOW what it grants — a blank grid would imply the
+    // member can do nothing, which is what the old panel wrongly implied.
+    setup();
+    expect(screen.getByText(/standard for captain/i)).toBeTruthy();
+  });
+
+  it('reseeds the grid when the role changes', () => {
+    // Keeping the old role's ticks would carry access across a demotion.
+    setup();
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'supervisor' } });
+    expect(screen.getByText(/standard for supervisor/i)).toBeTruthy();
+  });
+
+  it('sends permissions: null when the access is untouched', async () => {
+    // No override stored, so the member simply follows their role.
+    const axios = (await import('../../../api/axiosInstance.js')).default;
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    expect(axios.patch.mock.calls[0][1].permissions).toBeNull();
+  });
+
+  it('sends the array once the owner customises it', async () => {
+    const axios = (await import('../../../api/axiosInstance.js')).default;
+    setup();
+    fireEvent.click(within(
+      screen.getByRole('group', { name: /Inventory access level/i })
+    ).getByRole('button', { name: 'Full' }));
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    const sent = axios.patch.mock.calls[0][1].permissions;
+    expect(Array.isArray(sent)).toBe(true);
+    expect(sent).toContain('inventory');
+    expect(screen.queryByText(/customised for this person/i)).toBeTruthy();
+  });
+
+  it('hides the access grid when a custom role is chosen — the role owns it', () => {
+    setup();
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'custom:cr1' } });
+    expect(screen.queryByRole('group', { name: /Inventory access level/i })).toBeNull();
   });
 });

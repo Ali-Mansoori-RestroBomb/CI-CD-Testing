@@ -1,4 +1,6 @@
 import { verifyToken } from '../services/auth.service.js';
+import { canAccessPath } from '../config/modules.js';
+import { CUSTOM_ROLE } from '../middleware/modulePermissions.middleware.js';
 import { RIDER_COOKIE } from '../services/cookieAuth.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
@@ -37,6 +39,25 @@ export function getSocketEmitter() {
       _io.to(`restaurant:${restaurantId}`).emit(event, payload);
     }
   };
+}
+
+/**
+ * May this staff socket receive live order traffic?
+ *
+ * The staff room carries order:new, order:updated, waitlist:* and print:job.
+ * Until now ANY authenticated staff token joined it, so a member restricted to
+ * Menu still received every order over the websocket — the HTTP layer was
+ * governed and the realtime layer was not.
+ *
+ * Mirrors the HTTP rule exactly, including the strict allow-list a from-scratch
+ * role gets, so the two cannot disagree about the same person.
+ *
+ * @param {{ role?: string, modulePerms?: string[] }} payload decoded JWT
+ */
+export function socketCanReceiveOrders(payload) {
+  const perms = payload?.modulePerms;
+  const strict = payload?.role === CUSTOM_ROLE;
+  return canAccessPath(perms, '/rid/orders', 'GET', { strict });
 }
 
 /**
@@ -88,12 +109,18 @@ export function attachOrderSocket(io) {
         return;
       }
       const rid = String(restaurantId);
-      socket.join(`restaurant:${rid}`);
       socket.data.restaurantId = rid;
       socket.data.role = 'staff';
+      // Only join the live-order room if this member may see orders (#28).
+      // Without this the realtime layer leaks everything the HTTP layer refuses.
+      const maySeeOrders = socketCanReceiveOrders(payload);
+      socket.data.maySeeOrders = maySeeOrders;
+      if (maySeeOrders) socket.join(`restaurant:${rid}`);
 
       socket.on('screen:register', ({ screen } = {}) => {
         if (!screen || typeof screen !== 'string') return;
+        // Screen rooms carry the aggregator ring broadcasts — same gate.
+        if (!socket.data.maySeeOrders) return;
         socket.data.screen = screen;
         socket.join(`screen:${rid}:${screen}`);
       });

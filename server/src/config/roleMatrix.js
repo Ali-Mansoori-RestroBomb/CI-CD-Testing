@@ -44,7 +44,7 @@ export const ROLE_MATRIX = {
     kitchen: "none",
     cashier: "none",
     captain: "none",
-    accountant: "choose"
+    accountant: "full"
   },
   cash: {
     manager: "full",
@@ -58,7 +58,7 @@ export const ROLE_MATRIX = {
     manager: "full",
     supervisor: "choose",
     kitchen: "none",
-    cashier: "choose",
+    cashier: "full",
     captain: "none",
     accountant: "none"
   },

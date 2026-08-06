@@ -245,7 +245,7 @@ export async function updateStaff(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { staffId } = req.params;
-    const { name, role, password, customRoleId } = req.body || {};
+    const { name, role, password, customRoleId, permissions } = req.body || {};
 
     const staff = await Staff.findOne({ _id: staffId, restaurantId });
     if (!staff) return res.status(404).json({ error: 'Team member not found' });
@@ -288,6 +288,18 @@ export async function updateStaff(req, res, next) {
     }
 
     if (name !== undefined) staff.name = String(name).trim().slice(0, 200) || undefined;
+
+    // Access edited alongside the role, so Edit is one save rather than two
+    // screens. null clears any override back to the role default.
+    if (permissions !== undefined && !customRoleId) {
+      if (permissions !== null && !Array.isArray(permissions)) {
+        return res.status(400).json({ error: 'permissions must be an array (or null for the role default)' });
+      }
+      const next = permissions === null ? undefined : sanitizePermissions(permissions);
+      const changed = JSON.stringify(staff.permissions || null) !== JSON.stringify(next || null);
+      staff.permissions = next;
+      if (changed) roleChanged = true;   // reuse the revoke path below
+    }
 
     let passwordChanged = false;
     if (password) {

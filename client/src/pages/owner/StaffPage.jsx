@@ -8,6 +8,8 @@ import Button from '../../components/ui/Button.jsx';
 import StaffAccessEditor from '../../components/owner/StaffAccessEditor.jsx';
 import StaffEditForm from '../../components/owner/StaffEditForm.jsx';
 import CustomRoleManager from '../../components/owner/CustomRoleManager.jsx';
+import ModuleAccessPicker from '../../components/owner/ModuleAccessPicker.jsx';
+import { permissionsForRole } from '../../config/roleMatrix.js';
 import Input from '../../components/ui/Input.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -36,6 +38,10 @@ export default function StaffPage() {
   const [editId, setEditId] = useState(null);
   // Owner-built role presets, offered alongside the built-in roles (#28).
   const [customRoles, setCustomRoles] = useState([]);
+  // Access for the member being added. Seeded from the chosen role, editable
+  // before they exist — otherwise a new hire is over-privileged until someone
+  // remembers to go back and trim them.
+  const [addAccess, setAddAccess] = useState(() => permissionsForRole('manager'));
   const [togglingId, setTogglingId] = useState(null);
 
   const fetchStaff = useCallback(() => {
@@ -61,6 +67,8 @@ export default function StaffPage() {
       .catch(() => {});
   }, [restaurantId]);
   useEffect(() => { fetchCustomRoles(); }, [fetchCustomRoles]);
+
+  const sameAccess = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
   const roleOptions = useMemo(() => {
     const base = [
@@ -94,13 +102,21 @@ export default function StaffPage() {
         // A preset supplies the base role server-side, so only one is sent.
         ...(addRole.startsWith('custom:')
           ? { customRoleId: addRole.slice(7) }
-          : { role: addRole }),
+          : {
+              role: addRole,
+              // Only sent when it differs from the role, so an untouched form
+              // creates an ordinary member with no override at all.
+              ...(sameAccess(addAccess, permissionsForRole(addRole))
+                ? {}
+                : { permissions: addAccess }),
+            }),
       })
       .then(() => {
         setAddEmail('');
         setAddPassword('');
         setAddName('');
         setAddRole('manager');
+        setAddAccess(permissionsForRole('manager'));
         setAddOpen(false);
         fetchStaff();
       })
@@ -187,7 +203,13 @@ export default function StaffPage() {
               <label className="mb-1 block text-sm font-medium text-gray-700">Role</label>
               <select
                 value={addRole}
-                onChange={(e) => setAddRole(e.target.value)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setAddRole(v);
+                  // Reseed from the new role; keeping the old ticks would carry
+                  // access across a role the owner just moved away from.
+                  if (!v.startsWith('custom:')) setAddAccess(permissionsForRole(v));
+                }}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
                 title={roleOptions.find((o) => o.value === addRole)?.title}
               >
@@ -211,6 +233,16 @@ export default function StaffPage() {
               )}
             </div>
           </div>
+          {!addRole.startsWith('custom:') && (
+            <div className="mt-3">
+              <p className="mb-1 text-sm font-medium text-gray-700">
+                Access {sameAccess(addAccess, permissionsForRole(addRole))
+                  ? `— standard for ${addRole}`
+                  : '— customised for this person'}
+              </p>
+              <ModuleAccessPicker value={addAccess} onChange={setAddAccess} />
+            </div>
+          )}
           <Button type="submit" variant="primary" loading={addLoading} className="mt-3">
             Add
           </Button>
