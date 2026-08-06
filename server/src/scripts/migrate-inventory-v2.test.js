@@ -431,3 +431,89 @@ describe('migrateRecipes', () => {
     assert.equal(res.converted, 0);
   });
 });
+
+describe('migrateLedger', () => {
+  let LegacyStockLog;
+
+  before(async () => {
+    LegacyStockLog = (await import('../models/StockLog.js')).default;
+    // Required: mongodb-memory-server does not build indexes eagerly, and
+    // StockLogV2 carries a partial unique index enforcing one opening_balance
+    // row per ingredient. Without this, a regression that inserted before
+    // deleting would slip through these tests unnoticed.
+    await StockLogV2.syncIndexes();
+  });
+
+  beforeEach(async () => {
+    await LegacyStockLog.deleteMany({});
+  });
+
+  it('(a) copies history and keeps the invariant', async () => {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Rice', unit: 'kg', currentStock: 30,
+    });
+    await LegacyStockLog.create([
+      { restaurantId: RID, ingredientId: legacy._id, type: 'purchase', quantity: 50 },
+      { restaurantId: RID, ingredientId: legacy._id, type: 'consumption', quantity: -25 },
+    ]);
+    await mig.migrateIngredients(RID);
+    const res = await mig.migrateLedger(RID);
+
+    assert.equal(res.copied, 2);
+    const inv = await svc.verifyLedgerInvariant(RID);
+    assert.equal(inv.ok, true, JSON.stringify(inv.mismatches));
+
+    const v2 = await IngredientV2.findOne({ legacyId: legacy._id }).lean();
+    assert.equal(v2.stock, 30, 'stock is unchanged by ledger migration');
+  });
+
+  it('(b) rewrites the opening row to absorb the difference', async () => {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Oil', unit: 'litre', currentStock: 10,
+    });
+    // History sums to 4, but live stock is 10 — the 6 difference is the true opening.
+    await LegacyStockLog.create([
+      { restaurantId: RID, ingredientId: legacy._id, type: 'purchase', quantity: 4 },
+    ]);
+    await mig.migrateIngredients(RID);
+    await mig.migrateLedger(RID);
+
+    const v2 = await IngredientV2.findOne({ legacyId: legacy._id }).lean();
+    const rows = await StockLogV2.find({ ingredientId: v2._id }).lean();
+    const opening = rows.find((r) => r.referenceType === 'opening_balance');
+    assert.equal(opening.quantity, 6, 'opening absorbs stock minus history');
+    const sum = rows.reduce((s, r) => s + r.quantity, 0);
+    assert.equal(sum, 10);
+  });
+
+  it('(c) drops the opening row entirely when history already explains stock', async () => {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Salt', unit: 'kg', currentStock: 5,
+    });
+    await LegacyStockLog.create([
+      { restaurantId: RID, ingredientId: legacy._id, type: 'purchase', quantity: 5 },
+    ]);
+    await mig.migrateIngredients(RID);
+    await mig.migrateLedger(RID);
+
+    const v2 = await IngredientV2.findOne({ legacyId: legacy._id }).lean();
+    const rows = await StockLogV2.find({ ingredientId: v2._id }).lean();
+    assert.equal(rows.filter((r) => r.referenceType === 'opening_balance').length, 0);
+    assert.equal(rows.reduce((s, r) => s + r.quantity, 0), 5);
+  });
+
+  it('(d) is idempotent', async () => {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Tea', unit: 'kg', currentStock: 3,
+    });
+    await LegacyStockLog.create([
+      { restaurantId: RID, ingredientId: legacy._id, type: 'purchase', quantity: 3 },
+    ]);
+    await mig.migrateIngredients(RID);
+    await mig.migrateLedger(RID);
+    const second = await mig.migrateLedger(RID);
+    assert.equal(second.copied, 0);
+    const inv = await svc.verifyLedgerInvariant(RID);
+    assert.equal(inv.ok, true);
+  });
+});

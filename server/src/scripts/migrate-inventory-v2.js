@@ -8,6 +8,7 @@ import LegacyRecipe from '../models/Recipe.js';
 import MenuItem from '../models/MenuItem.js';
 import PackagingRule from '../models/PackagingRule.js';
 import RecipeV2 from '../models/v2/Recipe.js';
+import LegacyStockLog from '../models/StockLog.js';
 
 /**
  * Seed a count cadence from stock value: expensive stock is counted often,
@@ -412,4 +413,74 @@ export async function migrateRecipes(restaurantId) {
   }
 
   return { created, merged, skipped, converted, flagged, dropped, partial };
+}
+
+/**
+ * Copy legacy stock history into stocklogs_v2, then rewrite each ingredient's
+ * opening_balance row so that history + opening still equals live stock.
+ *
+ * The legacy ledger does NOT sum to currentStock — ingredients were created
+ * with a stock figure and no row. The opening row absorbs exactly that
+ * difference, which is what makes the invariant true for migrated outlets.
+ *
+ * Idempotent: rows already carrying `legacyId` are not copied twice.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @returns {Promise<{ copied: number, reconciled: number }>}
+ */
+export async function migrateLedger(restaurantId) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const idMap = await buildIdMap(rid);
+
+  const alreadyCopied = await StockLogV2.find({ restaurantId: rid, referenceType: 'migration' })
+    .select('legacyId')
+    .lean();
+  const done = new Set(alreadyCopied.map((r) => String(r.legacyId)));
+
+  const legacyRows = await LegacyStockLog.find({ restaurantId: rid }).lean();
+  const toInsert = [];
+  for (const row of legacyRows) {
+    if (done.has(String(row._id))) continue;
+    const newIngId = idMap.get(String(row.ingredientId));
+    if (!newIngId) continue;
+    toInsert.push({
+      restaurantId: rid,
+      ingredientId: newIngId,
+      type: row.type,
+      quantity: Number(row.quantity) || 0,
+      unit: row.unit,
+      referenceType: 'migration',
+      note: row.note,
+      performedBy: row.performedBy,
+      createdAt: row.createdAt,
+      legacyId: row._id,
+    });
+  }
+  if (toInsert.length) await StockLogV2.insertMany(toInsert, { ordered: false });
+
+  // Reconcile: opening = stock - (everything except the opening row)
+  let reconciled = 0;
+  const ingredients = await IngredientV2.find({ restaurantId: rid }).select('_id stock').lean();
+  for (const ing of ingredients) {
+    const rows = await StockLogV2.find({ ingredientId: ing._id }).select('quantity referenceType').lean();
+    const history = rows
+      .filter((r) => r.referenceType !== 'opening_balance')
+      .reduce((s, r) => s + (Number(r.quantity) || 0), 0);
+    const needed = Math.round(((Number(ing.stock) || 0) - history) * 1000) / 1000;
+
+    await StockLogV2.deleteMany({ ingredientId: ing._id, referenceType: 'opening_balance' });
+    if (needed !== 0) {
+      await StockLogV2.create({
+        restaurantId: rid,
+        ingredientId: ing._id,
+        type: 'purchase',
+        quantity: needed,
+        referenceType: 'opening_balance',
+        note: 'Opening balance (reconciled at migration)',
+      });
+    }
+    reconciled++;
+  }
+
+  return { copied: toInsert.length, reconciled };
 }
