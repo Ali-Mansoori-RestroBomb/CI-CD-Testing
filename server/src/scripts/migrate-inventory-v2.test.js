@@ -149,3 +149,212 @@ describe('migrateIngredients', () => {
     });
   });
 });
+
+describe('migrateRecipes', () => {
+  let LegacyRecipe, MenuItem, PackagingRule, RecipeV2;
+
+  before(async () => {
+    LegacyRecipe = (await import('../models/Recipe.js')).default;
+    MenuItem = (await import('../models/MenuItem.js')).default;
+    PackagingRule = (await import('../models/PackagingRule.js')).default;
+    RecipeV2 = (await import('../models/v2/Recipe.js')).default;
+  });
+
+  beforeEach(async () => {
+    await Promise.all([
+      LegacyRecipe.deleteMany({}), MenuItem.deleteMany({}),
+      PackagingRule.deleteMany({}), RecipeV2.deleteMany({}),
+    ]);
+  });
+
+  async function seedIngredient(name) {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name, unit: 'kg', currentStock: 10,
+    });
+    await mig.migrateIngredients(RID);
+    const v2 = await IngredientV2.findOne({ restaurantId: RID, legacyId: legacy._id }).lean();
+    return { legacy, v2 };
+  }
+
+  it('(a) a legacy Recipe becomes scope: item', async () => {
+    const { v2 } = await seedIngredient('Batter');
+    const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Masala Dosa', price: 90 });
+    await LegacyRecipe.create({
+      restaurantId: RID, menuItemId: mi._id,
+      ingredients: [{ ingredientId: v2.legacyId, quantity: 100, unit: 'g' }],
+      yield: 1,
+    });
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(res.created, 1);
+    const r = await RecipeV2.findOne({ restaurantId: RID, scope: 'item' }).lean();
+    assert.equal(r.match, String(mi._id));
+    assert.equal(r.lines.length, 1);
+    assert.equal(String(r.lines[0].ingredientId), String(v2._id), 'points at the v2 ingredient');
+    assert.equal(r.lines[0].qty, 100);
+    assert.equal(r.lines[0].unit, 'g');
+    assert.equal(r.legacySource, 'recipe');
+  });
+
+  it('(b) a stockLink with a unit becomes a one-line scope: item recipe', async () => {
+    const { v2 } = await seedIngredient('Coke bottle');
+    const mi = await MenuItem.create({
+      restaurantId: RID, category: 'Test', name: 'Coke', price: 40,
+      stockLink: { ingredientId: v2.legacyId, quantityPerSale: 1, unit: 'piece' },
+    });
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(res.created, 1);
+    const r = await RecipeV2.findOne({ scope: 'item', match: String(mi._id) }).lean();
+    assert.equal(r.lines[0].qty, 1);
+    assert.equal(r.lines[0].unit, 'piece');
+    assert.equal(r.legacySource, 'stock_link');
+  });
+
+  it('(c) a stockLink with NO unit is flagged, not migrated', async () => {
+    const { v2 } = await seedIngredient('Loose tea');
+    const mi = await MenuItem.create({
+      restaurantId: RID, category: 'Test', name: 'Chai', price: 20,
+      stockLink: { ingredientId: v2.legacyId, quantityPerSale: 1 },
+    });
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(res.created, 0);
+    assert.equal(res.flagged.length, 1);
+    assert.equal(res.flagged[0].reason, 'stock_link_missing_unit');
+    assert.equal(res.flagged[0].ref, String(mi._id));
+    assert.equal(await RecipeV2.countDocuments({ scope: 'item' }), 0);
+  });
+
+  it('(c2) a conditional PackagingRule is flagged, not migrated', async () => {
+    const { v2 } = await seedIngredient('Waffle box');
+    const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Waffle', price: 150 });
+    await PackagingRule.create({
+      restaurantId: RID, name: 'Waffle box rule', scope: 'dish', match: String(mi._id), active: true,
+      orderTypeMatch: 'dine_in',
+      items: [{ ingredientId: v2.legacyId, quantity: 1 }],
+    });
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(res.created, 0);
+    assert.equal(res.flagged.length, 1);
+    assert.equal(res.flagged[0].reason, 'packaging_rule_conditional');
+    assert.equal(await RecipeV2.countDocuments({}), 0);
+  });
+
+  it('(c3) a link whose ingredient never migrated is dropped, not flagged', async () => {
+    const orphanIngId = new mongoose.Types.ObjectId();
+    const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Ghost', price: 10 });
+    await LegacyRecipe.create({
+      restaurantId: RID, menuItemId: mi._id,
+      ingredients: [{ ingredientId: orphanIngId, quantity: 5, unit: 'g' }],
+    });
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(res.created, 0);
+    assert.equal(res.flagged.length, 0);
+    assert.equal(res.dropped.length, 1);
+    assert.equal(res.dropped[0].reason, 'ingredient_not_migrated');
+  });
+
+  it('(d) a modifier ingredientLink becomes scope: option keyed by label', async () => {
+    const { v2 } = await seedIngredient('Cheese');
+    await MenuItem.create({
+      restaurantId: RID, category: 'Test', name: 'Burger', price: 120,
+      modifierGroups: [{
+        id: 'g1', name: 'Add-ons',
+        options: [{
+          id: 'o1', label: 'Extra cheese', price: 30,
+          ingredientLink: { ingredientId: v2.legacyId, quantity: 30, unit: 'g' },
+        }],
+      }],
+    });
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(res.created, 1);
+    const r = await RecipeV2.findOne({ scope: 'option' }).lean();
+    assert.equal(r.match, 'Extra cheese');
+    assert.equal(r.lines[0].qty, 30);
+    assert.equal(r.legacySource, 'ingredient_link');
+  });
+
+  it('(e) a bill-scoped PackagingRule becomes scope: bill', async () => {
+    const { v2 } = await seedIngredient('Tissue');
+    await PackagingRule.create({
+      restaurantId: RID, name: 'Tissue rule', scope: 'bill', active: true,
+      items: [{ ingredientId: v2.legacyId, quantity: 1 }],
+    });
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(res.created, 1);
+    const r = await RecipeV2.findOne({ scope: 'bill' }).lean();
+    assert.equal(r.match, '');
+    assert.equal(r.lines[0].qty, 1);
+    assert.equal(r.legacySource, 'packaging_rule');
+  });
+
+  it('(f) a productionRecipe becomes scope: production keyed by the made ingredient', async () => {
+    const { v2: component } = await seedIngredient('Coconut');
+    const madeLegacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Chutney', unit: 'kg', currentStock: 0, kind: 'made',
+      productionRecipe: { components: [{ ingredientId: component.legacyId, quantity: 2 }], batchYield: 5 },
+    });
+    await mig.migrateIngredients(RID);
+    const madeV2 = await IngredientV2.findOne({ legacyId: madeLegacy._id }).lean();
+    const res = await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ scope: 'production' }).lean();
+    assert.ok(res.created >= 1);
+    assert.equal(r.match, String(madeV2._id));
+    assert.equal(r.yield, 5);
+    assert.equal(r.lines[0].qty, 2);
+    assert.equal(r.legacySource, 'production_recipe');
+  });
+
+  it('(h) a preparation-linked modifier option points at the migrated mix', async () => {
+    const { v2: coconut } = await seedIngredient('Coconut');
+    const prep = await LegacyPreparation.create({
+      restaurantId: RID, name: 'Green chutney', yield: 10, isActive: true,
+      ingredients: [{ ingredientId: coconut.legacyId, quantity: 500, unit: 'g' }],
+    });
+    await mig.migrateIngredients(RID);
+    const mix = await IngredientV2.findOne({ legacyId: prep._id }).lean();
+    await MenuItem.create({
+      restaurantId: RID, category: 'Test', name: 'Idli', price: 60,
+      modifierGroups: [{
+        id: 'g1', name: 'Sides',
+        options: [{ id: 'o1', label: 'Extra chutney', price: 15, preparationId: prep._id }],
+      }],
+    });
+
+    await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ scope: 'option', match: 'Extra chutney' }).lean();
+    assert.ok(r, 'a preparation-linked option must produce a rule');
+    assert.equal(String(r.lines[0].ingredientId), String(mix._id), 'points at the migrated mix');
+    assert.equal(r.lines[0].qty, 1);
+    assert.equal(r.legacySource, 'preparation_link');
+  });
+
+  it('(i) a Preparation BOM becomes a production rule for the mix', async () => {
+    const { v2: coconut } = await seedIngredient('Coconut');
+    const prep = await LegacyPreparation.create({
+      restaurantId: RID, name: 'Green chutney', yield: 10, isActive: true,
+      ingredients: [{ ingredientId: coconut.legacyId, quantity: 500, unit: 'g' }],
+    });
+    await mig.migrateIngredients(RID);
+    const mix = await IngredientV2.findOne({ legacyId: prep._id }).lean();
+
+    await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ scope: 'production', match: String(mix._id) }).lean();
+    assert.ok(r, 'a mix without a production rule can never be produced');
+    assert.equal(r.yield, 10);
+    assert.equal(r.lines[0].qty, 500);
+    assert.equal(r.lines[0].unit, 'g');
+    assert.equal(String(r.lines[0].ingredientId), String(coconut._id));
+  });
+
+  it('(g) is idempotent', async () => {
+    const { v2 } = await seedIngredient('Batter');
+    const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Dosa', price: 80 });
+    await LegacyRecipe.create({
+      restaurantId: RID, menuItemId: mi._id,
+      ingredients: [{ ingredientId: v2.legacyId, quantity: 100, unit: 'g' }],
+    });
+    await mig.migrateRecipes(RID);
+    const second = await mig.migrateRecipes(RID);
+    assert.equal(second.created, 0);
+    assert.equal(second.skipped, 1);
+  });
+});

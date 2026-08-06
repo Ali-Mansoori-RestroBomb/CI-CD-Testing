@@ -91,4 +91,16 @@ describe('IngredientV2 schema', () => {
     const raw = await Ingredient.collection.findOne({ _id: ing._id });
     assert.equal('legacyId' in raw, false, 'legacyId must be absent, not null');
   });
+
+  it('(g) two ordinary ingredients can coexist in one restaurant', async () => {
+    const { default: Ingredient } = await import('./Ingredient.js');
+    await Ingredient.syncIndexes();
+    const rid = new mongoose.Types.ObjectId();
+    // Neither carries a legacyId. A compound sparse+unique index would index
+    // both as {restaurantId, null} and reject the second — which would break
+    // ordinary ingredient creation for every outlet.
+    await Ingredient.create({ restaurantId: rid, name: 'Salt', unit: 'kg' });
+    await Ingredient.create({ restaurantId: rid, name: 'Pepper', unit: 'kg' });
+    assert.equal(await Ingredient.countDocuments({ restaurantId: rid }), 2);
+  });
 });

@@ -4,6 +4,10 @@ import LegacyPreparation from '../models/Preparation.js';
 import IngredientV2 from '../models/v2/Ingredient.js';
 import StockLogV2 from '../models/v2/StockLog.js';
 import { createIngredient, applyStockChange } from '../services/v2/stockLedger.service.js';
+import LegacyRecipe from '../models/Recipe.js';
+import MenuItem from '../models/MenuItem.js';
+import PackagingRule from '../models/PackagingRule.js';
+import RecipeV2 from '../models/v2/Recipe.js';
 
 /**
  * Seed a count cadence from stock value: expensive stock is counted often,
@@ -125,4 +129,206 @@ export async function migrateIngredients(restaurantId) {
   }
 
   return { created, skipped, repaired };
+}
+
+/** legacy ingredient/preparation _id → v2 ingredient _id */
+async function buildIdMap(rid) {
+  const rows = await IngredientV2.find({ restaurantId: rid }).select('_id legacyId').lean();
+  return new Map(rows.filter((r) => r.legacyId).map((r) => [String(r.legacyId), r._id]));
+}
+
+function mapLines(sourceLines, idMap) {
+  const out = [];
+  for (const l of sourceLines) {
+    const newId = idMap.get(String(l.ingredientId));
+    if (!newId) continue; // ingredient never migrated (deleted or another tenant)
+    out.push({
+      ingredientId: newId,
+      qty: Number(l.quantity) || 0,
+      unit: l.unit,
+      ...(Array.isArray(l.variantQuantities) && l.variantQuantities.length
+        ? {
+            variants: l.variantQuantities.map((v) => ({
+              key: v.variantKey, label: v.variantLabel, qty: Number(v.quantity) || 0,
+            })),
+          }
+        : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Convert all five legacy link types plus productionRecipe into recipes_v2.
+ * Idempotent via the unique (restaurantId, scope, match) index — an existing
+ * document for the same key is counted as skipped, never overwritten.
+ *
+ * A stockLink with no `unit` is FLAGGED rather than migrated: those rows
+ * silently deduct one whole base unit per sale today (toBaseQuantity falls
+ * back to factor 1), and migrating them faithfully would carry the bug across.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @returns {Promise<{ created: number, skipped: number,
+ *   flagged: Array<{ reason: string, ref: string, detail: string }>,
+ *   dropped: Array<{ reason: string, ref: string, detail: string }> }>}
+ */
+export async function migrateRecipes(restaurantId) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const idMap = await buildIdMap(rid);
+  const flagged = [];
+  const dropped = [];
+  let created = 0;
+  let skipped = 0;
+
+  const upsert = async (scope, match, lines, yieldVal, legacySource, legacyId) => {
+    const exists = await RecipeV2.findOne({ restaurantId: rid, scope, match: match || '' }).lean();
+    if (exists) { skipped++; return; }
+    await RecipeV2.create({
+      restaurantId: rid, scope, match: match || '', lines,
+      yield: yieldVal || 1, legacySource, legacyId: legacyId || null,
+    });
+    created++;
+  };
+
+  // 1. Recipes → scope: item
+  for (const r of await LegacyRecipe.find({ restaurantId: rid }).lean()) {
+    if (!(r.ingredients || []).length) continue; // empty shell, nothing to convert
+    const lines = mapLines(r.ingredients, idMap);
+    if (!lines.length) {
+      dropped.push({
+        reason: 'ingredient_not_migrated',
+        ref: String(r.menuItemId),
+        detail: 'Recipe references ingredients that no longer exist',
+      });
+      continue;
+    }
+    await upsert('item', String(r.menuItemId), lines, r.yield, 'recipe', r._id);
+  }
+
+  // 2. MenuItem.stockLink → scope: item (one line) · modifier links → scope: option
+  const menuItems = await MenuItem.find({ restaurantId: rid })
+    .select('_id name stockLink modifierGroups')
+    .lean();
+  const seenOptionLabels = new Set();
+  for (const mi of menuItems) {
+    const sl = mi.stockLink;
+    if (sl?.ingredientId) {
+      if (!sl.unit) {
+        flagged.push({
+          reason: 'stock_link_missing_unit',
+          ref: String(mi._id),
+          detail: `"${mi.name}" links to an ingredient with no entry unit — deducts one whole base unit per sale today. Set a unit before migrating.`,
+        });
+      } else {
+        const lines = mapLines(
+          [{
+            ingredientId: sl.ingredientId,
+            quantity: sl.quantityPerSale ?? 1,
+            unit: sl.unit,
+            variantQuantities: sl.variantQuantities,
+          }],
+          idMap,
+        );
+        if (lines.length) await upsert('item', String(mi._id), lines, 1, 'stock_link', mi._id);
+        else dropped.push({ reason: 'ingredient_not_migrated', ref: String(mi._id), detail: `"${mi.name}" stock link points at a missing ingredient` });
+      }
+    }
+
+    for (const g of mi.modifierGroups || []) {
+      for (const o of g.options || []) {
+        if (!o.label || seenOptionLabels.has(o.label)) continue;
+        const link = o.ingredientLink;
+        const prepId = o.preparationId;
+        if (!link?.ingredientId && !prepId) continue;
+        seenOptionLabels.add(o.label);
+
+        // The legacy engine fires BOTH the preparation BOM and the ingredientLink
+        // when an option carries both (see inventory.service.js:143 and :154), so
+        // the converted rule must hold both kinds of line. v2 permits exactly one
+        // rule per (scope, match), so they merge rather than compete.
+        const sourceLines = [];
+        // A preparation is a made ingredient now, so the option consumes one unit
+        // of the mix itself — the mix's own BOM is a separate production rule.
+        if (prepId) sourceLines.push({ ingredientId: prepId, quantity: 1 });
+        if (link?.ingredientId) {
+          sourceLines.push({ ingredientId: link.ingredientId, quantity: link.quantity, unit: link.unit });
+        }
+
+        const lines = mapLines(sourceLines, idMap);
+        if (lines.length) {
+          await upsert('option', o.label, lines, 1, prepId ? 'preparation_link' : 'ingredient_link', null);
+        } else {
+          dropped.push({ reason: 'ingredient_not_migrated', ref: o.label, detail: `Add-on "${o.label}" points at a missing ingredient or mix` });
+        }
+      }
+    }
+  }
+
+  // 3. PackagingRule → scope bill | order_type | item
+  for (const pr of await PackagingRule.find({ restaurantId: rid, active: true }).lean()) {
+    // A v2 recipe line has no condition field, so a rule that only applies to
+    // one order type or one variant cannot be expressed. Flag rather than
+    // migrate it as unconditional, which would over-deduct on every sale.
+    if (pr.orderTypeMatch || pr.variantMatch) {
+      flagged.push({
+        reason: 'packaging_rule_conditional',
+        ref: String(pr.match || ''),
+        detail: `Packaging rule carries a ${pr.orderTypeMatch ? 'order-type' : 'variant'} condition that v2 recipes cannot express. Re-create it as a scoped rule after cutover.`,
+      });
+      continue;
+    }
+    const lines = mapLines(pr.items || [], idMap);
+    if (!lines.length) {
+      dropped.push({
+        reason: 'ingredient_not_migrated',
+        ref: String(pr._id),
+        detail: 'Packaging rule references ingredients that no longer exist',
+      });
+      continue;
+    }
+    const scope = pr.scope === 'dish' ? 'item' : pr.scope; // 'bill' | 'order_type' | 'item'
+    await upsert(scope, pr.scope === 'bill' ? '' : String(pr.match || ''), lines, 1, 'packaging_rule', pr._id);
+  }
+
+  // 4. Ingredient.productionRecipe → scope: production, keyed by the v2 made ingredient
+  const madeLegacy = await LegacyIngredient.find({
+    restaurantId: rid,
+    'productionRecipe.components.0': { $exists: true },
+  }).lean();
+  for (const m of madeLegacy) {
+    const newId = idMap.get(String(m._id));
+    if (!newId) continue;
+    const lines = mapLines(m.productionRecipe.components || [], idMap);
+    if (!lines.length) {
+      dropped.push({
+        reason: 'ingredient_not_migrated',
+        ref: String(newId),
+        detail: `"${m.name}" production recipe references components that no longer exist`,
+      });
+      continue;
+    }
+    await upsert('production', String(newId), lines, m.productionRecipe.batchYield, 'production_recipe', m._id);
+  }
+
+  // 5. Preparation BOM → scope: production, keyed by the migrated mix.
+  //    Without this a mix reaches v2 with no components and no batch yield, so
+  //    "make a batch" has nothing to consume and the mix can never be stocked.
+  //    Task 8 migrated each Preparation with legacyId = prep._id, so idMap
+  //    resolves it the same way it resolves an ingredient.
+  for (const prep of await LegacyPreparation.find({ restaurantId: rid }).lean()) {
+    const mixId = idMap.get(String(prep._id));
+    if (!mixId) continue;
+    const lines = mapLines(prep.ingredients || [], idMap);
+    if (!lines.length) {
+      dropped.push({
+        reason: 'ingredient_not_migrated',
+        ref: String(mixId),
+        detail: `Mix "${prep.name}" has no convertible components`,
+      });
+      continue;
+    }
+    await upsert('production', String(mixId), lines, prep.yield, 'production_recipe', prep._id);
+  }
+
+  return { created, skipped, flagged, dropped };
 }
