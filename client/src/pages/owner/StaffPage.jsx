@@ -7,6 +7,7 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import Button from '../../components/ui/Button.jsx';
 import StaffAccessEditor from '../../components/owner/StaffAccessEditor.jsx';
 import StaffEditForm from '../../components/owner/StaffEditForm.jsx';
+import CustomRoleManager from '../../components/owner/CustomRoleManager.jsx';
 import Input from '../../components/ui/Input.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -33,6 +34,8 @@ export default function StaffPage() {
   const [accessId, setAccessId] = useState(null);
   // Which member is open for editing (name / role / password).
   const [editId, setEditId] = useState(null);
+  // Owner-built role presets, offered alongside the built-in roles (#28).
+  const [customRoles, setCustomRoles] = useState([]);
   const [togglingId, setTogglingId] = useState(null);
 
   const fetchStaff = useCallback(() => {
@@ -48,6 +51,17 @@ export default function StaffPage() {
     fetchStaff();
   }, [fetchStaff]);
 
+  const fetchCustomRoles = useCallback(() => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/custom-roles`)
+      .then(({ data }) => setCustomRoles(Array.isArray(data) ? data : []))
+      // A restaurant with no presets is the normal case, and a failure here
+      // must not stop the Team page loading.
+      .catch(() => {});
+  }, [restaurantId]);
+  useEffect(() => { fetchCustomRoles(); }, [fetchCustomRoles]);
+
   const roleOptions = useMemo(() => {
     const base = [
       { value: 'manager', label: 'Manager' },
@@ -61,6 +75,7 @@ export default function StaffPage() {
   }, [user?.role, canAddSupervisor, canAddCaptain, canAddAccountant]);
 
   useEffect(() => {
+    if (addRole.startsWith('custom:')) return;
     if (roleOptions.length && !roleOptions.some((o) => o.value === addRole)) {
       setAddRole(roleOptions[0].value);
     }
@@ -76,7 +91,10 @@ export default function StaffPage() {
         email: addEmail.trim(),
         password: addPassword,
         name: addName.trim() || undefined,
-        role: addRole,
+        // A preset supplies the base role server-side, so only one is sent.
+        ...(addRole.startsWith('custom:')
+          ? { customRoleId: addRole.slice(7) }
+          : { role: addRole }),
       })
       .then(() => {
         setAddEmail('');
@@ -173,11 +191,20 @@ export default function StaffPage() {
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
                 title={roleOptions.find((o) => o.value === addRole)?.title}
               >
-                {roleOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value} title={opt.title}>
-                    {opt.label}
-                  </option>
-                ))}
+                <optgroup label="Built-in roles">
+                  {roleOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value} title={opt.title}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+                {customRoles.length > 0 && (
+                  <optgroup label="Custom roles">
+                    {customRoles.map((r) => (
+                      <option key={r._id} value={`custom:${r._id}`}>{r.name}</option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               {addRole === 'captain' && (
                 <p className="mt-1 text-xs text-gray-500">Manages room service approval queue.</p>
@@ -266,6 +293,7 @@ export default function StaffPage() {
                         restaurantId={restaurantId}
                         member={s}
                         roleOptions={roleOptions}
+                        customRoles={customRoles}
                         onSaved={() => { setEditId(null); fetchStaff(); }}
                         onCancel={() => setEditId(null)}
                       />
@@ -288,6 +316,19 @@ export default function StaffPage() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Owner-built role presets (#28). Owner only — a manager who could edit a
+          preset could widen their own access through it, which is why the write
+          endpoints are owner-gated too. */}
+      {user?.role === 'owner' && (
+        <div className="mt-6">
+          <CustomRoleManager
+            restaurantId={restaurantId}
+            roleOptions={roleOptions}
+            onChanged={() => { fetchCustomRoles(); fetchStaff(); }}
+          />
         </div>
       )}
     </div>

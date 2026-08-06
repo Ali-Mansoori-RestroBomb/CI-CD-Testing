@@ -120,10 +120,16 @@ export function canAccessNavPath(permissions, path) {
   return true;   // unmapped path — never hide it
 }
 
-/** What level is set for a module: 'none' | 'view' | 'full'. */
+/**
+ * What level is set for a module: 'none' | 'choose' | 'full'.
+ *
+ * "choose" means the owner picked individual capabilities. Being able to OPEN
+ * the area is implicit in that — a member who could settle a bill but not load
+ * the orders screen would just see a page of 403s.
+ */
 export function levelFor(permissions, moduleKey) {
   const perms = Array.isArray(permissions) ? permissions : [];
   if (perms.includes(moduleKey)) return 'full';
-  if (perms.some((p) => p.startsWith(`${moduleKey}:`))) return 'view';
+  if (perms.some((p) => p.startsWith(`${moduleKey}:`))) return 'choose';
   return 'none';
 }

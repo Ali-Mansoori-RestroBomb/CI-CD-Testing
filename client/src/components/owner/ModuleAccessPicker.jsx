@@ -1,0 +1,106 @@
+import { MODULES, levelFor } from '../../config/modules.js';
+
+/**
+ * The None / Choose / Full grid, shared by the per-member Access panel and the
+ * custom-role builder (#28) so both offer exactly the same powers.
+ *
+ * Under Choose, opening the area is implicit and the ticks add powers on top.
+ * A member who could settle a bill but not load the orders screen would just
+ * see a page of 403s, so "can view" is never something to get wrong.
+ *
+ * Every power offered maps to a route that genuinely exists. A tick that
+ * enforced nothing would be worse than no tick — the owner would believe they
+ * had restricted something they had not.
+ *
+ * @param value    string[] permission keys
+ * @param onChange (next: string[]) => void
+ */
+
+const LEVELS = [
+  { value: 'none', label: 'None' },
+  { value: 'choose', label: 'Choose' },
+  { value: 'full', label: 'Full' },
+];
+
+export default function ModuleAccessPicker({ value, onChange }) {
+  const picked = Array.isArray(value) ? value : [];
+
+  const setLevel = (mod, level) => {
+    // Drop everything for this module, then add back what the level implies.
+    const rest = picked.filter((p) => p !== mod.key && !p.startsWith(`${mod.key}:`));
+    if (level === 'full') return onChange([...rest, mod.key]);
+    // Choose always carries :view — opening the area is the floor for every
+    // other power, and without it the screen loads into a wall of 403s.
+    if (level === 'choose') return onChange([...rest, `${mod.key}:view`]);
+    return onChange(rest);
+  };
+
+  const toggleAction = (mod, actionKey) => {
+    const key = `${mod.key}:${actionKey}`;
+    onChange(picked.includes(key) ? picked.filter((p) => p !== key) : [...picked, key]);
+  };
+
+  return (
+    <div className="space-y-2">
+      {MODULES.map((m) => {
+        const level = levelFor(picked, m.key);
+        return (
+          <div key={m.key} className="rounded-lg border border-gray-200 bg-white p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-gray-800">{m.label}</span>
+                <span className="block text-xs text-gray-500">{m.hint}</span>
+              </span>
+              <div
+                role="group"
+                aria-label={`${m.label} access level`}
+                className="flex shrink-0 overflow-hidden rounded-lg border border-gray-300"
+              >
+                {LEVELS.map((lv) => (
+                  <button
+                    key={lv.value}
+                    type="button"
+                    aria-pressed={level === lv.value}
+                    onClick={() => setLevel(m, lv.value)}
+                    className={`min-h-[34px] px-3 text-xs font-semibold ${
+                      level === lv.value ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    {lv.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {level === 'choose' && (
+              <div className="mt-2 border-t border-gray-100 pt-2">
+                <p className="mb-1 text-[11px] text-gray-500">
+                  Can open this area. Tick what they may also do:
+                </p>
+                {(m.actions || []).length === 0 ? (
+                  <p className="text-xs text-gray-500">
+                    Viewing only — this area has no separate actions to grant.
+                  </p>
+                ) : (
+                  <div className="grid gap-1 sm:grid-cols-2">
+                    {m.actions.map((a) => (
+                      <label key={a.key} className="flex items-center gap-2 text-xs text-gray-700">
+                        <input
+                          type="checkbox"
+                          checked={picked.includes(`${m.key}:${a.key}`)}
+                          onChange={() => toggleAction(m, a.key)}
+                          className="h-4 w-4 accent-orange-500"
+                        />
+                        {a.label}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

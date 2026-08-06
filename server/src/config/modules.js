@@ -101,7 +101,7 @@ export const MODULES = [
     key: 'team',
     label: 'Team',
     hint: 'Staff logins and roles',
-    segments: ['staff'],
+    segments: ['staff', 'custom-roles'],
     actions: [],
   },
   {

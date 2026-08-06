@@ -1,4 +1,5 @@
 import Staff from '../models/Staff.js';
+import CustomRole from '../models/CustomRole.js';
 import { sanitizePermissions } from '../config/modules.js';
 import Restaurant from '../models/Restaurant.js';
 import { hashPassword } from '../services/auth.service.js';
@@ -45,19 +46,28 @@ export async function create(req, res, next) {
     const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     const allowedRoles = getAllowedStaffRoles(restaurant);
-    const { email, password, name, role, permissions } = req.body || {};
+    const { email, password, name, role, permissions, customRoleId } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password required' });
     }
-    if (!allowedRoles.includes(role)) {
+    // A role preset supplies both the base role and the permissions (#28).
+    let preset = null;
+    if (customRoleId) {
+      preset = await CustomRole.findOne({ _id: customRoleId, restaurantId }).lean();
+      if (!preset) return res.status(400).json({ error: 'Role preset not found' });
+    }
+    const effectiveRole = preset ? preset.baseRole : role;
+    if (!allowedRoles.includes(effectiveRole)) {
       return res.status(400).json({
         error: `Role must be one of: ${allowedRoles.join(', ')}. Starter plan allows kitchen and manager only.`,
       });
     }
-    if (role === 'manager' && req.user.role !== 'owner') {
+    // The preset's base role is checked too — otherwise a manager could mint a
+    // manager by picking a preset built on one.
+    if (effectiveRole === 'manager' && req.user.role !== 'owner') {
       return res.status(403).json({ error: 'Only owner can create a manager' });
     }
-    if (role === 'accountant' && req.user.role !== 'owner') {
+    if (effectiveRole === 'accountant' && req.user.role !== 'owner') {
       return res.status(403).json({ error: 'Only owner can create an accountant' });
     }
     const existing = await Staff.findOne({ restaurantId, email: email.trim().toLowerCase() });
@@ -72,8 +82,9 @@ export async function create(req, res, next) {
       email: email.trim().toLowerCase(),
       passwordHash,
       name: name ? String(name).trim().slice(0, 200) : undefined,
-      role,
-      // Module ticks (#28). Absent = the role's usual access.
+      role: effectiveRole,
+      customRoleId: preset?._id || null,
+      // Module ticks (#28). Absent = the preset's, or the role's usual access.
       permissions: sanitizePermissions(permissions),
       createdBy,
       createdByModel,
@@ -233,13 +244,34 @@ export async function updateStaff(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { staffId } = req.params;
-    const { name, role, password } = req.body || {};
+    const { name, role, password, customRoleId } = req.body || {};
 
     const staff = await Staff.findOne({ _id: staffId, restaurantId });
     if (!staff) return res.status(404).json({ error: 'Team member not found' });
 
     let roleChanged = false;
-    if (role !== undefined && role !== staff.role) {
+
+    // Switching to (or off) a role preset (#28). null clears the link.
+    if (customRoleId !== undefined) {
+      if (customRoleId) {
+        const preset = await CustomRole.findOne({ _id: customRoleId, restaurantId }).lean();
+        if (!preset) return res.status(400).json({ error: 'Role preset not found' });
+        if ((preset.baseRole === 'manager' || preset.baseRole === 'accountant') && req.user.role !== 'owner') {
+          return res.status(403).json({ error: `Only owner can assign the ${preset.baseRole} role` });
+        }
+        if (String(staff.customRoleId || '') !== String(preset._id)) roleChanged = true;
+        staff.customRoleId = preset._id;
+        staff.role = preset.baseRole;
+        // A preset and a per-member override would fight. The preset wins on
+        // assignment; the override can be re-applied from the Access panel.
+        staff.permissions = undefined;
+      } else if (staff.customRoleId) {
+        staff.customRoleId = null;
+        roleChanged = true;
+      }
+    }
+
+    if (role !== undefined && role !== staff.role && !staff.customRoleId) {
       const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
       const allowedRoles = getAllowedStaffRoles(restaurant);
       if (!allowedRoles.includes(role)) {

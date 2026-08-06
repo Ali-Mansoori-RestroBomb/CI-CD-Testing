@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 
-/** The level button for one area, e.g. setLevel('Inventory', 'View only'). */
+/** The level button for one area, e.g. setLevel('Inventory', 'Choose'). */
 const setLevel = (area, level) =>
   within(screen.getByRole('group', { name: new RegExp(`${area} access level`, 'i') }))
     .getByRole('button', { name: level });
@@ -45,11 +45,11 @@ describe('StaffAccessEditor', () => {
     expect(screen.getByText(/Access for Meena Nair/)).toBeTruthy();
   });
 
-  it('offers None / View only / Full for each area', () => {
+  it('offers None / Choose / Full for each area', () => {
     render(<PanelInRow />);
     const group = screen.getByRole('group', { name: /Orders & tables access level/i });
     expect(within(group).getByRole('button', { name: 'None' })).toBeTruthy();
-    expect(within(group).getByRole('button', { name: 'View only' })).toBeTruthy();
+    expect(within(group).getByRole('button', { name: 'Choose' })).toBeTruthy();
     expect(within(group).getByRole('button', { name: 'Full' })).toBeTruthy();
   });
 
@@ -76,10 +76,10 @@ describe('StaffAccessEditor', () => {
     );
   });
 
-  it('View only sends the :view key', async () => {
+  it('Choose sends the :view key, so they can at least open the area', async () => {
     const axios = (await import('../../../api/axiosInstance.js')).default;
     render(<PanelInRow />);
-    fireEvent.click(setLevel('Orders & tables', 'View only'));
+    fireEvent.click(setLevel('Orders & tables', 'Choose'));
     fireEvent.click(screen.getByRole('button', { name: /save access/i }));
 
     expect(axios.patch).toHaveBeenCalledWith(
@@ -88,20 +88,20 @@ describe('StaffAccessEditor', () => {
     );
   });
 
-  it('extra write powers appear ONLY on View only', () => {
+  it('individual powers appear ONLY under Choose', () => {
     // On Full they would be meaningless; on None, misleading.
     render(<PanelInRow />);
     expect(screen.queryByLabelText(/Settle bills/i)).toBeNull();
-    fireEvent.click(setLevel('Orders & tables', 'View only'));
+    fireEvent.click(setLevel('Orders & tables', 'Choose'));
     expect(screen.getByLabelText(/Settle bills/i)).toBeTruthy();
     fireEvent.click(setLevel('Orders & tables', 'Full'));
     expect(screen.queryByLabelText(/Settle bills/i)).toBeNull();
   });
 
-  it('hands back one write power on top of view-only', async () => {
+  it('adds one write power on top of Choose', async () => {
     const axios = (await import('../../../api/axiosInstance.js')).default;
     render(<PanelInRow />);
-    fireEvent.click(setLevel('Orders & tables', 'View only'));
+    fireEvent.click(setLevel('Orders & tables', 'Choose'));
     fireEvent.click(screen.getByLabelText(/Settle bills/i));
     fireEvent.click(screen.getByRole('button', { name: /save access/i }));
 
@@ -115,7 +115,7 @@ describe('StaffAccessEditor', () => {
     // Otherwise a stale "orders:settle" would survive with no view access.
     const axios = (await import('../../../api/axiosInstance.js')).default;
     render(<PanelInRow />);
-    fireEvent.click(setLevel('Orders & tables', 'View only'));
+    fireEvent.click(setLevel('Orders & tables', 'Choose'));
     fireEvent.click(screen.getByLabelText(/Settle bills/i));
     fireEvent.click(setLevel('Orders & tables', 'None'));
     fireEvent.click(screen.getByRole('button', { name: /save access/i }));
@@ -151,7 +151,7 @@ describe('StaffAccessEditor', () => {
   it('reflects what the member already has', () => {
     render(<PanelInRow member={{ ...MEMBER, permissions: ['orders', 'menu:view'] }} />);
     expect(setLevel('Orders & tables', 'Full').getAttribute('aria-pressed')).toBe('true');
-    expect(setLevel('Menu & offers', 'View only').getAttribute('aria-pressed')).toBe('true');
+    expect(setLevel('Menu & offers', 'Choose').getAttribute('aria-pressed')).toBe('true');
     expect(setLevel('Inventory', 'None').getAttribute('aria-pressed')).toBe('true');
   });
 });

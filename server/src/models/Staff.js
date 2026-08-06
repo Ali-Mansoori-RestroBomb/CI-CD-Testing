@@ -20,6 +20,12 @@ const StaffSchema = new Schema(
      * Keys come from src/config/modules.js.
      */
     permissions: { type: [String], default: undefined },
+    /**
+     * Linked owner-built role preset (#28). When set, its permissions apply
+     * unless this member has their own `permissions` override. A LINK, not a
+     * copy, so editing the preset moves everyone on it.
+     */
+    customRoleId: { type: Schema.Types.ObjectId, ref: 'CustomRole', default: null },
     createdBy: { type: Schema.Types.ObjectId, refPath: 'createdByModel' },
     createdByModel: { type: String, enum: ['Restaurant', 'Staff'] },
     isActive: { type: Boolean, default: true },

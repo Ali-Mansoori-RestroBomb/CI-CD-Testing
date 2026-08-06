@@ -1,7 +1,7 @@
 // Editing a team member: name, role, password reset.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 
 vi.mock('../../../api/axiosInstance.js', () => ({
   default: { patch: vi.fn(() => Promise.resolve({ data: {} })) },
@@ -16,11 +16,13 @@ const ROLES = [
   { value: 'captain', label: 'Captain' },
 ];
 
-const setup = (member = MEMBER) => {
+const CUSTOM = [{ _id: 'cr1', name: 'Floor Captain', baseRole: 'supervisor' }];
+
+const setup = (member = MEMBER, customRoles = CUSTOM) => {
   const onSaved = vi.fn();
   render(
     <StaffEditForm restaurantId="r1" member={member} roleOptions={ROLES}
-      onSaved={onSaved} onCancel={() => {}} />
+      customRoles={customRoles} onSaved={onSaved} onCancel={() => {}} />
   );
   return { onSaved };
 };
@@ -48,8 +50,9 @@ describe('StaffEditForm', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Meena N' } });
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
+    // customRoleId: null clears any preset link — a plain role is in effect.
     expect(axios.patch).toHaveBeenCalledWith('/restaurants/r1/staff/m1',
-      { name: 'Meena N', role: 'captain' });
+      { name: 'Meena N', role: 'captain', customRoleId: null });
   });
 
   it('omits the password when left blank, rather than sending an empty one', async () => {
@@ -88,5 +91,47 @@ describe('StaffEditForm', () => {
     setup();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'X' } });
     expect(screen.queryByText(/signs them out/i)).toBeNull();
+  });
+
+  it('offers custom roles alongside the built-in ones', () => {
+    setup();
+    const select = screen.getByLabelText('Role');
+    expect(within(select).getByRole('option', { name: 'Floor Captain' })).toBeTruthy();
+    expect(within(select).getByRole('option', { name: 'Manager' })).toBeTruthy();
+  });
+
+  it('picking a custom role sends its id and NOT a plain role', async () => {
+    // The preset dictates the base role server-side; sending both would be
+    // two sources of truth for the same thing.
+    const axios = (await import('../../../api/axiosInstance.js')).default;
+    setup();
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'custom:cr1' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    const body = axios.patch.mock.calls[0][1];
+    expect(body.customRoleId).toBe('cr1');
+    expect(body).not.toHaveProperty('role');
+  });
+
+  it('switching a member OFF a preset clears the link', async () => {
+    const axios = (await import('../../../api/axiosInstance.js')).default;
+    setup({ ...MEMBER, customRoleId: 'cr1' });
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'supervisor' } });
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    const body = axios.patch.mock.calls[0][1];
+    expect(body.customRoleId).toBeNull();
+    expect(body.role).toBe('supervisor');
+  });
+
+  it('warns that moving onto a custom role signs the member out', () => {
+    setup();
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'custom:cr1' } });
+    expect(screen.getByText(/signs them out/i)).toBeTruthy();
+  });
+
+  it('shows no custom group when none exist', () => {
+    setup(MEMBER, []);
+    expect(screen.queryByRole('option', { name: 'Floor Captain' })).toBeNull();
   });
 });
