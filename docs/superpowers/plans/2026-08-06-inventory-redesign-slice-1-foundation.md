@@ -1908,6 +1908,11 @@ describe('migrateLedger', () => {
 
   before(async () => {
     LegacyStockLog = (await import('../models/StockLog.js')).default;
+    // Required: mongodb-memory-server does not build indexes eagerly, and
+    // StockLogV2 carries a partial unique index enforcing one opening_balance
+    // row per ingredient. Without this, a regression that inserted before
+    // deleting would slip through these tests unnoticed.
+    await StockLogV2.syncIndexes();
   });
 
   beforeEach(async () => {
