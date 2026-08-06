@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import axios from '../../api/axiosInstance.js';
 import ModuleAccessPicker from './ModuleAccessPicker.jsx';
+import { permissionsForRole } from '../../config/roleMatrix.js';
 
 /**
  * Per-member module access (#28).
@@ -28,11 +29,20 @@ import ModuleAccessPicker from './ModuleAccessPicker.jsx';
  */
 
 export default function StaffAccessEditor({ restaurantId, member, onSaved, onCancel }) {
-  const [picked, setPicked] = useState(() => [...(member.permissions || [])]);
+  // What this member can do RIGHT NOW. With no override that is whatever their
+  // role grants — shown selected, not as a row of Nones implying they can do
+  // nothing. The role's real access is derived from the route files, so this
+  // screen cannot claim something the server would refuse.
+  const roleDefault = useMemo(() => permissionsForRole(member.role), [member.role]);
+  const hasOverride = (member.permissions || []).length > 0;
+  const [picked, setPicked] = useState(() =>
+    hasOverride ? [...member.permissions] : roleDefault
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const restricted = picked.length > 0;
+  const same = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+  const isRoleDefault = same(picked, roleDefault);
 
 
 
@@ -55,9 +65,9 @@ export default function StaffAccessEditor({ restaurantId, member, onSaved, onCan
         Access for {member.name || member.email}
       </h4>
       <p className="mt-1 text-xs text-gray-500">
-        Leave everything on <span className="font-medium">None</span> to give them
-        their role&rsquo;s normal access. Set any area and they are limited to exactly
-        what you pick here.
+        Showing what a <span className="font-medium">{member.role}</span> can do today
+        {hasOverride ? ', as set for this member' : ''}. Change any area to give this
+        person something different from the rest of their role.
       </p>
 
       <div className="mt-3">
@@ -65,9 +75,9 @@ export default function StaffAccessEditor({ restaurantId, member, onSaved, onCan
       </div>
 
       <p className="mt-2 text-xs text-gray-500">
-        {restricted
-          ? 'Limited access. They will be signed out and must log in again.'
-          : 'Full access for their role.'}
+        {isRoleDefault
+          ? `Matches the ${member.role} role — nothing special set for this person.`
+          : 'Different from their role. Saving signs them out; they must log in again.'}
       </p>
 
       {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
@@ -81,14 +91,14 @@ export default function StaffAccessEditor({ restaurantId, member, onSaved, onCan
         >
           {saving ? 'Saving…' : 'Save access'}
         </button>
-        {(member.permissions || []).length > 0 && (
+        {hasOverride && (
           <button
             type="button"
             onClick={() => save(null)}
             disabled={saving}
             className="min-h-[40px] rounded-lg border border-gray-300 px-4 text-sm text-gray-700 disabled:opacity-40"
           >
-            Restore full access
+            Reset to {member.role} default
           </button>
         )}
         <button

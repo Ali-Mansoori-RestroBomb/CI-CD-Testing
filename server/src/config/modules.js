@@ -131,6 +131,21 @@ export const ALL_PERMISSION_KEYS = MODULES.flatMap((m) => [
 const ALWAYS_ALLOWED = new Set(['me']);
 
 /**
+ * Self-service and lookup routes that sit under a governed segment but are not
+ * that area's business.
+ *
+ * /staff/push-subscribe registers the CALLER'S OWN device for alerts, and
+ * /staff/names is the waiter-name lookup the table map needs. Both live under
+ * `staff`, which made the Team area read as "full access for every role" —
+ * wrong on its face, and under a from-scratch role it would silently break
+ * notifications for anyone without Team ticked.
+ */
+const ALWAYS_ALLOWED_PATHS = [
+  /^\/[^/]+\/staff\/push-(un)?subscribe$/,
+  /^\/[^/]+\/staff\/names$/,
+];
+
+/**
  * Routes under /restaurants/me that a from-scratch role may reach regardless.
  *
  * GET /me is the shell's bootstrap on every page — without it the app blanks,
@@ -161,6 +176,8 @@ export function moduleForPath(pathname) {
   // parts[0] is the restaurantId (or "me"); the segment after it names the area.
   const seg = parts[0] === 'me' ? parts[0] : parts[1];
   if (!seg || ALWAYS_ALLOWED.has(seg)) return null;
+  const clean = String(pathname).split('?')[0];
+  if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(clean))) return null;
   return SEGMENT_TO_MODULE.get(seg) || null;
 }
 
@@ -182,6 +199,7 @@ export function canAccessPath(permissions, pathname, method = 'GET', options = {
   // the tick list IS the whole grant, and anything unlisted is refused.
   if (strict) {
     if (path === ME_BOOTSTRAP && String(method || 'GET').toUpperCase() === 'GET') return true;
+    if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(path))) return true;
     if (!Array.isArray(permissions) || permissions.length === 0) return false;
     const seg = path.split('/').filter(Boolean)[0];
     // /me/settings, /me/payment-config … belong to Settings, not to nobody.

@@ -53,27 +53,41 @@ describe('StaffAccessEditor', () => {
     expect(within(group).getByRole('button', { name: 'Full' })).toBeTruthy();
   });
 
-  it('starts on None everywhere and says the member has full role access', () => {
+  it('PRE-SELECTS what the role can already do, not a row of Nones', () => {
+    // A captain runs orders. Showing None there would claim they can do
+    // nothing, which is simply false — and the owner would believe it.
     render(<PanelInRow />);
-    expect(screen.getByText(/Full access for their role/i)).toBeTruthy();
+    expect(setLevel('Orders & tables', 'Full').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText(/Matches the captain role/i)).toBeTruthy();
+  });
+
+  it('shows areas the role genuinely cannot reach as None', () => {
+    render(<PanelInRow />);
+    expect(setLevel('Inventory', 'None').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('says the access is different once the owner changes something', () => {
+    render(<PanelInRow />);
+    fireEvent.click(setLevel('Inventory', 'Full'));
+    expect(screen.getByText(/Different from their role/i)).toBeTruthy();
   });
 
   it('warns that saving signs the member out', async () => {
     render(<PanelInRow />);
-    fireEvent.click(setLevel('Orders & tables', 'Full'));
-    expect(screen.getByText(/signed out/i)).toBeTruthy();
+    fireEvent.click(setLevel('Inventory', 'Full'));
+    expect(screen.getByText(/signs them out/i)).toBeTruthy();
   });
 
-  it('Full sends the bare module key', async () => {
+  it('sends the role default plus whatever changed', async () => {
     const axios = (await import('../../../api/axiosInstance.js')).default;
     render(<PanelInRow />);
-    fireEvent.click(setLevel('Orders & tables', 'Full'));
+    fireEvent.click(setLevel('Inventory', 'Full'));
     fireEvent.click(screen.getByRole('button', { name: /save access/i }));
 
-    expect(axios.patch).toHaveBeenCalledWith(
-      '/restaurants/r1/staff/m1/permissions',
-      { permissions: ['orders'] }
-    );
+    const sent = axios.patch.mock.calls[0][1].permissions;
+    expect(sent).toContain('inventory');
+    // The role's own access rides along, so saving cannot silently strip it.
+    expect(sent).toContain('orders');
   });
 
   it('Choose sends the :view key, so they can at least open the area', async () => {
@@ -82,10 +96,7 @@ describe('StaffAccessEditor', () => {
     fireEvent.click(setLevel('Orders & tables', 'Choose'));
     fireEvent.click(screen.getByRole('button', { name: /save access/i }));
 
-    expect(axios.patch).toHaveBeenCalledWith(
-      '/restaurants/r1/staff/m1/permissions',
-      { permissions: ['orders:view'] }
-    );
+    expect(axios.patch.mock.calls[0][1].permissions).toContain('orders:view');
   });
 
   it('individual powers appear ONLY under Choose', () => {
@@ -120,19 +131,17 @@ describe('StaffAccessEditor', () => {
     fireEvent.click(setLevel('Orders & tables', 'None'));
     fireEvent.click(screen.getByRole('button', { name: /save access/i }));
 
-    expect(axios.patch).toHaveBeenCalledWith(
-      '/restaurants/r1/staff/m1/permissions',
-      { permissions: [] }
-    );
+    const sent = axios.patch.mock.calls[0][1].permissions;
+    expect(sent.some((p) => p.startsWith('orders'))).toBe(false);
   });
 
-  it('offers "Restore full access" only to an already-restricted member', () => {
+  it('offers a reset only to a member who has an override', () => {
     const { unmount } = render(<PanelInRow />);
-    expect(screen.queryByRole('button', { name: /restore full access/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /reset to/i })).toBeNull();
     unmount();
 
     render(<PanelInRow member={{ ...MEMBER, permissions: ['orders'] }} />);
-    expect(screen.getByRole('button', { name: /restore full access/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /reset to captain default/i })).toBeTruthy();
   });
 
   it('restoring sends null, not an empty array', async () => {
@@ -140,7 +149,7 @@ describe('StaffAccessEditor', () => {
     // "no restriction".
     const axios = (await import('../../../api/axiosInstance.js')).default;
     render(<PanelInRow member={{ ...MEMBER, permissions: ['orders'] }} />);
-    fireEvent.click(screen.getByRole('button', { name: /restore full access/i }));
+    fireEvent.click(screen.getByRole('button', { name: /reset to/i }));
 
     expect(axios.patch).toHaveBeenCalledWith(
       '/restaurants/r1/staff/m1/permissions',
@@ -148,7 +157,7 @@ describe('StaffAccessEditor', () => {
     );
   });
 
-  it('reflects what the member already has', () => {
+  it('an existing override wins over the role default', () => {
     render(<PanelInRow member={{ ...MEMBER, permissions: ['orders', 'menu:view'] }} />);
     expect(setLevel('Orders & tables', 'Full').getAttribute('aria-pressed')).toBe('true');
     expect(setLevel('Menu & offers', 'Choose').getAttribute('aria-pressed')).toBe('true');

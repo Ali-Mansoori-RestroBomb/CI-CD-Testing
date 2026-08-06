@@ -14,7 +14,8 @@
     "seed:cafe-menu": "node src/scripts/seedCafeMenu.js",
     "seed:expense-categories": "node src/scripts/seed-expense-categories.js",
     "test": "node --test src/**/*.test.js",
-    "preflight": "node src/scripts/preflight.js"
+    "preflight": "node src/scripts/preflight.js",
+    "gen:role-matrix": "node src/scripts/gen-role-matrix.js"
   },
   "engines": {
     "node": ">=20"
