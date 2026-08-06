@@ -1,0 +1,137 @@
+import mongoose from 'mongoose';
+import RecipeV2 from '../../models/v2/Recipe.js';
+import IngredientV2 from '../../models/v2/Ingredient.js';
+import MenuItem from '../../models/MenuItem.js';
+import { toBaseQuantity } from '../../utils/unitConvert.js';
+import { resolveLineQuantity } from '../../utils/resolveLineQuantity.js';
+
+const round6 = (n) => Math.round((Number(n) || 0) * 1e6) / 1e6;
+
+/** Resolve one v2 rule line to a base-unit quantity for the given variant. */
+function lineQuantity(line, ingredientUnit, variant) {
+  const raw = resolveLineQuantity(
+    {
+      quantity: line.qty,
+      variantQuantities: (line.variants || []).map((v) => ({
+        variantKey: v.key, variantLabel: v.label, quantity: v.qty,
+      })),
+    },
+    variant,
+  );
+  return toBaseQuantity(raw, line.unit, ingredientUnit);
+}
+
+/**
+ * Everything one order consumes, across every rule scope it touches.
+ *
+ * An order can hit five scopes: `item` and `category` per line, `option` per
+ * selected modifier, and `bill` and `order_type` once for the whole order.
+ * The legacy engine only ever consulted two of them, and its round-add and
+ * reconcile callers passed `{ menuItemId, quantity }` shortcuts that dropped
+ * variant, modifier and combo context outright. This takes the whole order
+ * and there is no shortcut signature to pass instead.
+ *
+ * @param {{ orderType?: string, items: Array }} order
+ * @param {string|ObjectId} restaurantId
+ * @returns {Promise<{ deltas: Map<string, number>, scopesHit: Array, unresolved: Array }>}
+ *   `deltas` is ingredientId -> positive quantity consumed, in the ingredient's own unit.
+ */
+export async function collectOrderDeltas(order, restaurantId) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const items = Array.isArray(order?.items) ? order.items : [];
+  const deltas = new Map();
+  const scopesHit = [];
+  const unresolved = [];
+
+  // 1. Which menu items does this order reference, directly or via a combo?
+  const menuItemIds = new Set();
+  for (const line of items) {
+    if (line.menuItemId) menuItemIds.add(String(line.menuItemId));
+    else unresolved.push({ reason: 'no_menu_item', detail: `Order line "${line.name || '(unnamed)'}" has no menuItemId, so nothing could be deducted for it` });
+    for (const sel of line.comboSelections || []) {
+      if (sel.menuItemId) menuItemIds.add(String(sel.menuItemId));
+    }
+  }
+
+  // 2. Categories, for category-scope rules. MenuItem.category is a required
+  //    String — this codebase has no categoryId field and no MenuCategory
+  //    model — so category rules key on that name.
+  const menuItems = menuItemIds.size
+    ? await MenuItem.find({ _id: { $in: [...menuItemIds] }, restaurantId: rid })
+        .select('_id category')
+        .lean()
+    : [];
+  const categoryByItem = new Map(menuItems.map((m) => [String(m._id), m.category || null]));
+
+  // 3. Option labels actually selected on this order.
+  const optionLabels = new Set();
+  for (const line of items) {
+    for (const sm of line.selectedModifiers || []) {
+      if (sm.label) optionLabels.add(sm.label);
+    }
+  }
+
+  // 4. Load every rule this order could touch, in one query.
+  const matchClauses = [
+    { scope: 'item', match: { $in: [...menuItemIds] } },
+    { scope: 'category', match: { $in: [...new Set([...categoryByItem.values()].filter(Boolean))] } },
+    { scope: 'option', match: { $in: [...optionLabels] } },
+    { scope: 'bill' },
+  ];
+  if (order?.orderType) matchClauses.push({ scope: 'order_type', match: String(order.orderType) });
+
+  const rules = await RecipeV2.find({ restaurantId: rid, $or: matchClauses }).lean();
+  if (!rules.length) return { deltas, scopesHit, unresolved };
+
+  // 5. Ingredient units, needed to convert every line into base quantities.
+  const ingIds = [...new Set(rules.flatMap((r) => (r.lines || []).map((l) => String(l.ingredientId))))];
+  const ings = await IngredientV2.find({ _id: { $in: ingIds }, restaurantId: rid })
+    .select('_id unit')
+    .lean();
+  const unitById = new Map(ings.map((i) => [String(i._id), i.unit]));
+
+  const ruleFor = (scope, match) =>
+    rules.find((r) => r.scope === scope && String(r.match || '') === String(match || ''));
+
+  const add = (rule, multiplier, variant) => {
+    if (!rule || !(rule.lines || []).length || multiplier <= 0) return;
+    const yieldVal = Number(rule.yield) || 1;
+    for (const line of rule.lines) {
+      const id = String(line.ingredientId);
+      const per = lineQuantity(line, unitById.get(id), variant);
+      if (per <= 0) continue;
+      deltas.set(id, round6((deltas.get(id) || 0) + (per * multiplier) / yieldVal));
+    }
+    scopesHit.push({ scope: rule.scope, match: rule.match, lines: rule.lines.length });
+  };
+
+  // 6. Per line: item scope (plus combo components), category scope, option scope.
+  for (const line of items) {
+    const qty = Number(line.quantity) || 1;
+    const variant = { variantKey: line.variantKey, variantLabel: line.variantLabel };
+
+    if (line.menuItemId) {
+      add(ruleFor('item', String(line.menuItemId)), qty, variant);
+      const cat = categoryByItem.get(String(line.menuItemId));
+      if (cat) add(ruleFor('category', cat), qty, variant);
+    }
+
+    for (const sel of line.comboSelections || []) {
+      if (!sel.menuItemId) continue;
+      add(ruleFor('item', String(sel.menuItemId)), qty, variant);
+      const cat = categoryByItem.get(String(sel.menuItemId));
+      if (cat) add(ruleFor('category', cat), qty, variant);
+    }
+
+    for (const sm of line.selectedModifiers || []) {
+      if (!sm.label) continue;
+      add(ruleFor('option', sm.label), qty, variant);
+    }
+  }
+
+  // 7. Once per order: bill and order_type.
+  add(ruleFor('bill', ''), 1, {});
+  if (order?.orderType) add(ruleFor('order_type', String(order.orderType)), 1, {});
+
+  return { deltas, scopesHit, unresolved };
+}
