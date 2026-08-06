@@ -5,6 +5,7 @@ import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Button from '../../components/ui/Button.jsx';
+import StaffAccessEditor from '../../components/owner/StaffAccessEditor.jsx';
 import Input from '../../components/ui/Input.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -27,6 +28,8 @@ export default function StaffPage() {
   const [addRole, setAddRole] = useState('manager');
   const [addLoading, setAddLoading] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
+  // Which member's module access is open for editing (#28).
+  const [accessId, setAccessId] = useState(null);
   const [togglingId, setTogglingId] = useState(null);
 
   const fetchStaff = useCallback(() => {
@@ -227,6 +230,12 @@ export default function StaffPage() {
                         ? 'Updating...'
                         : s.isActive !== false ? 'Deactivate' : 'Reactivate'}
                     </button>
+                    <button
+                      onClick={() => setAccessId(accessId === s._id ? null : s._id)}
+                      className="text-xs text-blue-600 hover:underline"
+                    >
+                      {(s.permissions || []).length > 0 ? `Access (${s.permissions.length})` : 'Access'}
+                    </button>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -235,6 +244,19 @@ export default function StaffPage() {
                     >
                       Remove
                     </Button>
+                  </td>
+                </tr>
+              ))}
+              {/* Access editor opens as a full-width row under the member (#28). */}
+              {staff.filter((s) => s._id === accessId).map((s) => (
+                <tr key={`${s._id}-access`}>
+                  <td colSpan={5} className="px-4 py-3">
+                    <StaffAccessEditor
+                      restaurantId={restaurantId}
+                      member={s}
+                      onSaved={() => { setAccessId(null); fetchStaff(); }}
+                      onCancel={() => setAccessId(null)}
+                    />
                   </td>
                 </tr>
               ))}

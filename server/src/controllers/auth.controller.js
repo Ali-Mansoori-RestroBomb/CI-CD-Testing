@@ -237,6 +237,10 @@ export async function login(req, res, next) {
       restaurantId: staff.restaurantId.toString(),
       email: staff.email,
       role: staff.role,
+      // Module ticks ride in the token (#28). Editing them revokes this staff's
+      // sessions, so a narrowed member is re-issued a token on next sign-in
+      // rather than keeping stale access.
+      modulePerms: staff.permissions?.length ? staff.permissions : undefined,
     });
     await createSession(token, staff._id, 'Staff', staff.restaurantId, req);
     setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
@@ -246,6 +250,7 @@ export async function login(req, res, next) {
         restaurantId: staff.restaurantId,
         email: staff.email,
         role: staff.role,
+        permissions: staff.permissions?.length ? staff.permissions : undefined,
       },
     });
   } catch (err) {

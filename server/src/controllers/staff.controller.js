@@ -1,4 +1,5 @@
 import Staff from '../models/Staff.js';
+import { sanitizePermissions } from '../config/modules.js';
 import Restaurant from '../models/Restaurant.js';
 import { hashPassword } from '../services/auth.service.js';
 import { getAllowedStaffRoles } from '../config/plans.js';
@@ -44,7 +45,7 @@ export async function create(req, res, next) {
     const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     const allowedRoles = getAllowedStaffRoles(restaurant);
-    const { email, password, name, role } = req.body || {};
+    const { email, password, name, role, permissions } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password required' });
     }
@@ -72,6 +73,8 @@ export async function create(req, res, next) {
       passwordHash,
       name: name ? String(name).trim().slice(0, 200) : undefined,
       role,
+      // Module ticks (#28). Absent = the role's usual access.
+      permissions: sanitizePermissions(permissions),
       createdBy,
       createdByModel,
     });
@@ -165,6 +168,47 @@ export async function reactivateStaff(req, res, next) {
     staff.isActive = true;
     staff.deactivatedAt = null;
     await staff.save();
+
+    const out = staff.toObject();
+    delete out.passwordHash;
+    res.json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+
+/**
+ * PATCH /restaurants/:restaurantId/staff/:staffId/permissions
+ *
+ * Narrow (or restore) what one team member can reach (#28). Owner only —
+ * letting a manager edit access would let them widen their own.
+ *
+ * Existing sessions are revoked so a narrowing bites immediately. Without that
+ * a removed module stays reachable until the token happens to expire, which is
+ * exactly when it matters least.
+ */
+export async function updatePermissions(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { staffId } = req.params;
+    const { permissions } = req.body || {};
+    if (permissions !== null && !Array.isArray(permissions)) {
+      return res.status(400).json({ error: 'permissions must be an array (or null to restore full role access)' });
+    }
+    const clean = permissions === null ? undefined : sanitizePermissions(permissions);
+
+    const staff = await Staff.findOne({ _id: staffId, restaurantId });
+    if (!staff) return res.status(404).json({ error: 'Team member not found' });
+
+    staff.permissions = clean;
+    await staff.save();
+
+    // Force a fresh token on next sign-in — see the note above.
+    await Session.updateMany(
+      { userId: staff._id, userModel: 'Staff', isRevoked: false },
+      { $set: { isRevoked: true, revokedAt: new Date() } }
+    );
 
     const out = staff.toObject();
     delete out.passwordHash;

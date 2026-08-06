@@ -13,6 +13,13 @@ const StaffSchema = new Schema(
       enum: ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
       required: true,
     },
+    /**
+     * Per-staff module ticks (#28). Empty/absent = the role's usual access, so
+     * every existing staff member is untouched until an owner narrows them.
+     * Permissions only ever RESTRICT — the role gate on each route still runs.
+     * Keys come from src/config/modules.js.
+     */
+    permissions: { type: [String], default: undefined },
     createdBy: { type: Schema.Types.ObjectId, refPath: 'createdByModel' },
     createdByModel: { type: String, enum: ['Restaurant', 'Staff'] },
     isActive: { type: Boolean, default: true },

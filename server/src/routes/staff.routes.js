@@ -33,6 +33,8 @@ router.delete(
   staffController.pushUnsubscribe
 );
 router.delete('/:restaurantId/staff/:staffId', requireOwnerOrManager, requireActivePlan, staffController.remove);
+// Owner only: a manager who could edit access could widen their own (#28).
+router.patch('/:restaurantId/staff/:staffId/permissions', requireOwner, staffController.updatePermissions);
 router.patch('/:restaurantId/staff/:staffId/deactivate', requireOwner, staffController.deactivateStaff);
 router.patch('/:restaurantId/staff/:staffId/reactivate', requireOwner, staffController.reactivateStaff);
 
