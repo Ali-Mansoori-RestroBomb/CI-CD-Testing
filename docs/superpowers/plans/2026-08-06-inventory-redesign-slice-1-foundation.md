@@ -256,7 +256,9 @@ const IngredientSchema = new Schema(
     isActive: { type: Boolean, default: true },
 
     /** _id of the legacy ingredient or preparation this row came from. Migration idempotency. */
-    legacyId: { type: Schema.Types.ObjectId, default: null },
+    // No `default: null` — an explicit BSON null counts as present, which would
+    // neutralise the sparse index below. Unset must mean genuinely absent.
+    legacyId: { type: Schema.Types.ObjectId },
     legacySource: { type: String, enum: ['ingredient', 'preparation', null], default: null },
   },
   { timestamps: true },
@@ -456,7 +458,9 @@ const RecipeSchema = new Schema(
     /** Batch divisor. Production scope only; 1 elsewhere. */
     yield: { type: Number, default: 1, min: 0.01 },
 
-    legacyId: { type: Schema.Types.ObjectId, default: null },
+    // No `default: null` — an explicit BSON null counts as present, which would
+    // neutralise the sparse index below. Unset must mean genuinely absent.
+    legacyId: { type: Schema.Types.ObjectId },
     legacySource: {
       type: String,
       enum: ['recipe', 'stock_link', 'preparation_link', 'ingredient_link', 'packaging_rule', 'production_recipe', null],
@@ -1950,7 +1954,9 @@ Also add `legacyId` to the StockLog v2 schema in `server/src/models/v2/StockLog.
 
 ```js
     /** _id of the legacy stocklogs row this was copied from. Migration idempotency. */
-    legacyId: { type: Schema.Types.ObjectId, default: null },
+    // No `default: null` — an explicit BSON null counts as present, which would
+    // neutralise the sparse index below. Unset must mean genuinely absent.
+    legacyId: { type: Schema.Types.ObjectId },
 ```
 
 and add the index below the existing ones:
