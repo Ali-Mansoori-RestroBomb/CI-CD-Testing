@@ -199,4 +199,35 @@ describe('collectOrderDeltas', () => {
     assert.equal(res.unresolved.length, 1);
     assert.match(res.unresolved[0].reason, /no_menu_item/);
   });
+
+  it('(k) a zero-quantity line deducts nothing, rather than defaulting to one', async () => {
+    const batter = await ing('Batter');
+    const mi = await MenuItem.create({ restaurantId: RID, name: 'Dosa', price: 90, category: 'Mains' });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'item', match: String(mi._id),
+      lines: [{ ingredientId: batter._id, qty: 100, unit: 'g' }],
+    });
+
+    const { deltas } = await mod.collectOrderDeltas(
+      { orderType: 'dine_in', items: [{ menuItemId: mi._id, quantity: 0 }] },
+      RID,
+    );
+    // `Number(0) || 1` is 1 — the original code deducted a full portion here.
+    assert.equal(deltas.has(String(batter._id)), false);
+  });
+
+  it('(l) a missing quantity still defaults to one', async () => {
+    const batter = await ing('Batter');
+    const mi = await MenuItem.create({ restaurantId: RID, name: 'Dosa', price: 90, category: 'Mains' });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'item', match: String(mi._id),
+      lines: [{ ingredientId: batter._id, qty: 100, unit: 'g' }],
+    });
+
+    const { deltas } = await mod.collectOrderDeltas(
+      { orderType: 'dine_in', items: [{ menuItemId: mi._id }] },
+      RID,
+    );
+    assert.equal(deltas.get(String(batter._id)), 0.1);
+  });
 });

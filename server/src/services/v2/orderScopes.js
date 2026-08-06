@@ -107,7 +107,7 @@ export async function collectOrderDeltas(order, restaurantId) {
 
   // 6. Per line: item scope (plus combo components), category scope, option scope.
   for (const line of items) {
-    const qty = Number(line.quantity) || 1;
+    const qty = Number.isFinite(line.quantity) ? line.quantity : 1;
     const variant = { variantKey: line.variantKey, variantLabel: line.variantLabel };
 
     if (line.menuItemId) {
