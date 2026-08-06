@@ -161,23 +161,41 @@ function mapLines(sourceLines, idMap) {
 /**
  * Convert all five legacy link types plus productionRecipe into recipes_v2.
  * Idempotent via the unique (restaurantId, scope, match) index — an existing
- * document for the same key is counted as skipped, never overwritten.
+ * document for the same key is counted as skipped, never overwritten. Within
+ * a single run, a second construct targeting the same (scope, match) MERGES
+ * its lines into the first instead of losing them — legacy runs recipe
+ * deduction and packaging deduction as separate additive pipelines, so a dish
+ * carrying both a Recipe and a dish-scoped PackagingRule must end up with
+ * both sets of lines in its one v2 rule.
  *
  * A stockLink with no `unit` is FLAGGED rather than migrated: those rows
  * silently deduct one whole base unit per sale today (toBaseQuantity falls
  * back to factor 1), and migrating them faithfully would carry the bug across.
+ * A stockLink on an item whose Recipe already has ingredient lines is neither
+ * flagged nor converted: legacy skips it outright (inventory.service.js:84,
+ * stockLink only fires when the recipe does not deduct), so migrating it would
+ * both double-deduct and mislead an owner into "fixing" a link that never ran.
+ *
+ * `converted` counts legacy links that reached a terminal "represented in v2"
+ * state — created, merged into an existing run's document, or already present
+ * from a previous run — regardless of how many v2 documents that produced.
+ * This is what Task 11's reconciliation gate checks:
+ * `converted + flagged.length + dropped.length === expected`. Comparing
+ * `RecipeV2.countDocuments()` to `expected` instead would be structurally
+ * wrong once merging is possible (N links → 1 document).
  *
  * Three outcomes beyond a clean conversion:
- * - `flagged`  — a human must fix it before it can convert.
+ * - `flagged`  — a human must fix it before it can convert. Counted by
+ *   Task 11's reconciliation gate.
  * - `dropped`  — the link's ingredient no longer exists, so there is nothing
  *   to convert. Counted by Task 11's reconciliation gate.
  * - `partial`  — the rule converted, but at least one of its lines pointed at
  *   a missing ingredient. Excluded from Task 11's reconciliation because the
- *   rule itself did convert (it still counts as `created`/`skipped`); recorded
+ *   rule itself did convert (it still counts toward `converted`); recorded
  *   so the loss is visible in the operator's report rather than silent.
  *
  * @param {string|ObjectId} restaurantId
- * @returns {Promise<{ created: number, skipped: number,
+ * @returns {Promise<{ created: number, merged: number, skipped: number, converted: number,
  *   flagged: Array<{ reason: string, ref: string, detail: string }>,
  *   dropped: Array<{ reason: string, ref: string, detail: string }>,
  *   partial: Array<{ reason: string, ref: string, detail: string }> }>}
@@ -189,16 +207,42 @@ export async function migrateRecipes(restaurantId) {
   const dropped = [];
   const partial = [];
   let created = 0;
+  let merged = 0;
   let skipped = 0;
+  let converted = 0;
+
+  // Keys this run has already created, so a second construct targeting the same
+  // (scope, match) merges its lines instead of silently losing them. Legacy runs
+  // recipe and packaging deduction as separate additive pipelines, so a dish
+  // carrying both must end up with both sets of lines.
+  const createdThisRun = new Map(); // `${scope}|${match}` -> RecipeV2 _id
 
   const upsert = async (scope, match, lines, yieldVal, legacySource, legacyId) => {
+    const key = `${scope}|${match || ''}`;
+
+    const mine = createdThisRun.get(key);
+    if (mine) {
+      await RecipeV2.updateOne({ _id: mine }, { $push: { lines: { $each: lines } } });
+      merged++;
+      converted++;
+      return;
+    }
+
     const exists = await RecipeV2.findOne({ restaurantId: rid, scope, match: match || '' }).lean();
-    if (exists) { skipped++; return; }
-    await RecipeV2.create({
+    if (exists) {
+      // Written by a previous run. Idempotent: never overwrite, never re-merge.
+      skipped++;
+      converted++;
+      return;
+    }
+
+    const doc = await RecipeV2.create({
       restaurantId: rid, scope, match: match || '', lines,
       yield: yieldVal || 1, legacySource, legacyId: legacyId || null,
     });
+    createdThisRun.set(key, doc._id);
     created++;
+    converted++;
   };
 
   // 1. Recipes → scope: item
@@ -220,11 +264,25 @@ export async function migrateRecipes(restaurantId) {
   const menuItems = await MenuItem.find({ restaurantId: rid })
     .select('_id name stockLink modifierGroups')
     .lean();
+
+  // Legacy skips a stockLink whenever the item's recipe has ingredient lines
+  // (inventory.service.js:84). Migrating it would double-deduct, so it is not a
+  // conversion at all — and Task 11's expected count excludes it to match.
+  const itemsWithDeductingRecipe = new Set(
+    (await LegacyRecipe.find({ restaurantId: rid }).select('menuItemId ingredients').lean())
+      .filter((r) => (r.ingredients || []).length > 0)
+      .map((r) => String(r.menuItemId)),
+  );
+
   const seenOptionLabels = new Set();
   for (const mi of menuItems) {
     const sl = mi.stockLink;
     if (sl?.ingredientId) {
-      if (!sl.unit) {
+      if (itemsWithDeductingRecipe.has(String(mi._id))) {
+        // Superseded by the recipe — legacy never executes it. Not converted,
+        // not flagged, not dropped. Flagging it would tell an owner to fix a
+        // link that does nothing.
+      } else if (!sl.unit) {
         flagged.push({
           reason: 'stock_link_missing_unit',
           ref: String(mi._id),
@@ -338,6 +396,7 @@ export async function migrateRecipes(restaurantId) {
   //    Task 8 migrated each Preparation with legacyId = prep._id, so idMap
   //    resolves it the same way it resolves an ingredient.
   for (const prep of await LegacyPreparation.find({ restaurantId: rid }).lean()) {
+    if (!(prep.ingredients || []).length) continue; // no BOM defined yet — nothing to convert
     const mixId = idMap.get(String(prep._id));
     if (!mixId) continue;
     const lines = mapLines(prep.ingredients || [], idMap);
@@ -352,5 +411,5 @@ export async function migrateRecipes(restaurantId) {
     await upsert('production', String(mixId), lines, prep.yield, 'production_recipe', prep._id);
   }
 
-  return { created, skipped, flagged, dropped, partial };
+  return { created, merged, skipped, converted, flagged, dropped, partial };
 }

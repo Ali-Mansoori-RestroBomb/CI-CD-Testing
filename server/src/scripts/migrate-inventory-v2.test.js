@@ -383,4 +383,51 @@ describe('migrateRecipes', () => {
     assert.equal(res.partial.length, 1);
     assert.match(res.partial[0].detail, /1 of its 2 lines/);
   });
+
+  it('(k) a dish with both a recipe and a packaging rule keeps BOTH lines', async () => {
+    const { v2: flour } = await seedIngredient('Flour');
+    const { v2: box } = await seedIngredient('Takeaway box');
+    const mi = await MenuItem.create({ restaurantId: RID, name: 'Cake', price: 200, category: 'Bakery' });
+    await LegacyRecipe.create({
+      restaurantId: RID, menuItemId: mi._id,
+      ingredients: [{ ingredientId: flour.legacyId, quantity: 100, unit: 'g' }],
+    });
+    await PackagingRule.create({
+      restaurantId: RID, name: 'Cake box', scope: 'dish', match: String(mi._id), active: true,
+      items: [{ ingredientId: box.legacyId, quantity: 1 }],
+    });
+
+    const res = await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ scope: 'item', match: String(mi._id) }).lean();
+    assert.equal(r.lines.length, 2, 'the packaging line must not vanish');
+    const ids = r.lines.map((l) => String(l.ingredientId)).sort();
+    assert.deepEqual(ids, [String(flour._id), String(box._id)].sort());
+    assert.equal(res.converted, 2, 'two legacy links converted into one document');
+    assert.equal(res.dropped.length, 0);
+  });
+
+  it('(l) a stockLink superseded by a deducting recipe is not converted, flagged or dropped', async () => {
+    const { v2: batter } = await seedIngredient('Batter');
+    const mi = await MenuItem.create({
+      restaurantId: RID, name: 'Dosa', price: 90, category: 'Mains',
+      stockLink: { ingredientId: batter.legacyId, quantityPerSale: 1 }, // no unit — would flag if counted
+    });
+    await LegacyRecipe.create({
+      restaurantId: RID, menuItemId: mi._id,
+      ingredients: [{ ingredientId: batter.legacyId, quantity: 100, unit: 'g' }],
+    });
+
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(res.converted, 1, 'only the recipe converts');
+    assert.equal(res.flagged.length, 0, 'a link legacy never executes must not be flagged');
+    assert.equal(res.dropped.length, 0);
+  });
+
+  it('(m) a preparation with no BOM yet is not treated as a loss', async () => {
+    await LegacyPreparation.create({ restaurantId: RID, name: 'Empty mix', yield: 1, isActive: true });
+    await mig.migrateIngredients(RID);
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(res.dropped.length, 0, 'a placeholder mix is not a dropped link');
+    assert.equal(res.converted, 0);
+  });
 });
