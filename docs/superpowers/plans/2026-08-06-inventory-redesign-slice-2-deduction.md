@@ -1426,10 +1426,10 @@ Expected: FAIL — tests (a), (c) and (d) fail; the legacy calls are still there
 In `server/src/controllers/order.controller.js`, replace the import at line 44-46:
 
 ```js
-import { routeOrderDeduction, routeOrderRestore } from '../services/v2/stockRouter.js';
+import { routeOrderDeduction, routeOrderRestore, isInventoryV2 } from '../services/v2/stockRouter.js';
 ```
 
-(remove the `deductRecipeStock`/`restoreRecipeStock` and `deductPackaging`/`restorePackaging` imports.)
+(remove the `deductRecipeStock`/`restoreRecipeStock` and `deductPackaging`/`restorePackaging` imports. Keep `deductItemStock` — it is a module-private function in this file and is still needed for legacy outlets.)
 
 At **both** punch sites, replace the three-call block:
 
@@ -1442,10 +1442,20 @@ At **both** punch sites, replace the three-call block:
 with:
 
 ```js
+        // The per-dish counter is the LEGACY sold-out mechanism. It must keep
+        // running for outlets still on legacy — removing it would stop their
+        // dishes selling out, which is a live behaviour change and exactly what
+        // this slice's flag gate exists to prevent. On v2 the rule engine owns
+        // sold-out instead, so running both would be the two-owners bug.
+        if (!(await isInventoryV2(restaurantId))) {
+          await deductItemStock(orderItems, restaurantId, io);
+        }
         await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
 ```
 
-`deductItemStock` is removed entirely here — Task 9 retires it. Passing `order` rather than `orderItems` is the point: the router needs `orderType` for order-type scope and the full lines for variants and modifiers.
+Add `isInventoryV2` to the import from the router.
+
+Passing `order` rather than `orderItems` is the point: the router needs `orderType` for order-type scope and the full lines for variants and modifiers.
 
 - [ ] **Step 4: Rewire cancel, void and decrement**
 
@@ -1982,43 +1992,99 @@ and raise an unmapped_item alert for anything that cannot be resolved."
 
 ---
 
-### Task 9: Retire the legacy per-dish counter
+### Task 9: One owner for sold-out, per outlet
 
 **Files:**
-- Modify: `server/src/controllers/order.controller.js` (delete `deductItemStock`, ~lines 154-193)
-- Modify: `server/src/services/cron.service.js:490-505` (`startStockResetCron`)
 - Test: `server/src/services/v2/soldOutOwnership.test.js`
+- Modify: `server/src/controllers/order.controller.js` (a comment on `deductItemStock` only)
+- Modify: `server/src/services/cron.service.js` (a comment on `startStockResetCron` only)
 
 **Interfaces:**
-- Consumes: `servable` (Task 2)
+- Consumes: `isInventoryV2` (Task 5)
 - Produces: no new exports
 
-Two systems write `MenuItem.isAvailable`. `deductItemStock` force-sets it from a per-dish counter while `recomputeAvailability` sets it from ingredient stock, and the midnight cron sets **every** tracked item back to available regardless of whether its ingredients exist. Whichever ran last wins.
+Two systems write `MenuItem.isAvailable`: `deductItemStock` force-sets it from a per-dish counter, while the ingredient engine sets it from stock. Whichever ran last wins.
+
+**An earlier draft of this task deleted the legacy counter outright. That was wrong, and Task 5's review caught it.** For an outlet still on legacy, that counter *is* the sold-out mechanism, and the midnight cron's `isAvailable: true` reset is what lets a sold-out dish come back tomorrow. Deleting either would stop legacy outlets' dishes selling out, or strand them sold out forever — a live behaviour change, which is precisely what this slice's flag gate exists to prevent.
+
+The two systems are not in conflict *within one outlet* once Task 6's guard is in place: legacy outlets run the counter, v2 outlets run the rule engine, never both. That mutual exclusion is what this task pins. The legacy counter and its cron are deleted in **Slice 7**, once the last outlet has cut over.
 
 - [ ] **Step 1: Write the failing test**
 
 Create `server/src/services/v2/soldOutOwnership.test.js`:
 
 ```js
-import { describe, it } from 'node:test';
+import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
 import { readFileSync } from 'node:fs';
 
-const order = readFileSync(new URL('../../controllers/order.controller.js', import.meta.url), 'utf8');
-const cron = readFileSync(new URL('../cron.service.js', import.meta.url), 'utf8');
+let mongod, Restaurant, router;
 
-describe('the sold-out flag has one owner', () => {
-  it('(a) deductItemStock is gone from order.controller', () => {
-    assert.equal(order.includes('function deductItemStock'), false);
-    assert.equal(order.includes('deductItemStock('), false);
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'soldOutOwnerTest' });
+  Restaurant = (await import('../../models/Restaurant.js')).default;
+  router = await import('./stockRouter.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongod.stop();
+});
+
+beforeEach(async () => {
+  await Restaurant.deleteMany({});
+  router.__clearFlagCache();
+});
+
+function ownerFixture() {
+  return {
+    name: 'Owner',
+    email: `owner-${Date.now()}-${Math.random()}@example.com`,
+    phone: '9999999999',
+    passwordHash: 'x',
+  };
+}
+
+describe('sold-out has exactly one owner per outlet', () => {
+  it('(a) a legacy outlet routes to the legacy engine, so its per-dish counter still governs', async () => {
+    const r = await Restaurant.create({ name: 'Legacy', owner: ownerFixture() });
+    assert.equal(await router.isInventoryV2(r._id), false);
   });
 
-  it('(b) the midnight cron no longer force-sets isAvailable', () => {
-    // It reset stockRemaining AND set isAvailable: true for every tracked item,
-    // resurrecting dishes whose ingredients were exhausted.
-    const resetBlock = cron.slice(cron.indexOf('startStockResetCron'), cron.indexOf('startStockResetCron') + 1200);
-    assert.equal(/isAvailable:\s*true/.test(resetBlock), false,
-      'the daily reset must not resurrect dishes the ingredient engine disabled');
+  it('(b) a v2 outlet routes to the rule engine', async () => {
+    const r = await Restaurant.create({
+      name: 'Cut over', owner: ownerFixture(), flags: { inventoryV2: true },
+    });
+    assert.equal(await router.isInventoryV2(r._id), true);
+  });
+
+  it('(c) the punch path guards the per-dish counter on the flag, so the two never both run', () => {
+    // The two-owners bug is both mechanisms running for ONE outlet. The guard
+    // is what makes them mutually exclusive; without it, a v2 outlet would have
+    // its dishes force-marked sold out by a counter the rule engine knows
+    // nothing about.
+    const src = readFileSync(new URL('../../controllers/order.controller.js', import.meta.url), 'utf8');
+    assert.match(src, /if \(!\(await isInventoryV2\(restaurantId\)\)\) \{\s*await deductItemStock\(/,
+      'deductItemStock must be guarded by the flag, not called unconditionally');
+    assert.equal(
+      /^\s*await deductItemStock\(/m.test(src.replace(/if \(!\(await isInventoryV2\(restaurantId\)\)\) \{\s*await deductItemStock\([^)]*\);\s*\}/g, '')),
+      false,
+      'no unguarded deductItemStock call may remain',
+    );
+  });
+
+  it('(d) the legacy counter and its cron still exist — they retire in Slice 7', () => {
+    const src = readFileSync(new URL('../../controllers/order.controller.js', import.meta.url), 'utf8');
+    const cron = readFileSync(new URL('../cron.service.js', import.meta.url), 'utf8');
+    assert.match(src, /function deductItemStock/,
+      'deleting this now would stop legacy outlets selling dishes out');
+    assert.match(cron, /startStockResetCron/,
+      'removing the reset would strand legacy sold-out dishes sold out forever');
   });
 });
 ```
@@ -2028,23 +2094,36 @@ describe('the sold-out flag has one owner', () => {
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/soldOutOwnership.test.js`
 Expected: FAIL — both assertions.
 
-- [ ] **Step 3: Delete `deductItemStock`**
+- [ ] **Step 3: Document why the legacy counter stays**
 
-In `server/src/controllers/order.controller.js`, delete the whole `async function deductItemStock(…) { … }` definition (~lines 154-193). Task 6 already removed its two call sites.
-
-- [ ] **Step 4: Narrow the reset cron**
-
-In `server/src/services/cron.service.js`, change the `startStockResetCron` update so it resets only the counter it owns:
+Do **not** delete anything. Add a comment above `async function deductItemStock(…)` in `server/src/controllers/order.controller.js`:
 
 ```js
-        const result = await MenuItem.updateMany(
-          { stockTrackingEnabled: true, dailyStock: { $gt: 0 } },
-          // Reset only the per-dish counter. This cron used to set
-          // isAvailable: true for every tracked item, which resurrected dishes
-          // the ingredient engine had disabled for having no stock.
-          // Availability has one owner now: the deduction engine.
-          [{ $set: { stockRemaining: '$dailyStock' } }],
-        );
+/**
+ * LEGACY sold-out mechanism: a per-dish counter (MenuItem.stockRemaining),
+ * decremented per sale and reset nightly by startStockResetCron.
+ *
+ * Still live, and deliberately so. For an outlet not yet on inventory v2 this
+ * IS how dishes sell out; deleting it would silently stop that. Its call site
+ * is guarded by isInventoryV2, so it never runs alongside the v2 rule engine —
+ * the two-owners bug was both mechanisms writing isAvailable for one outlet,
+ * not the existence of two mechanisms across different outlets.
+ *
+ * Retires in Slice 7, once the last outlet has cut over.
+ */
+```
+
+- [ ] **Step 4: Document why the reset cron stays**
+
+Again, change no behaviour. Add a comment above the `updateMany` inside `startStockResetCron` in `server/src/services/cron.service.js`:
+
+```js
+        // Resets the legacy per-dish counter and clears yesterday's sold-out
+        // marks. For a legacy outlet this is what lets a dish that sold out
+        // come back the next day — removing the isAvailable reset would strand
+        // it sold out forever. v2 outlets do not use stockTrackingEnabled, so
+        // this touches none of their dishes.
+        // Retires in Slice 7 with deductItemStock.
 ```
 
 - [ ] **Step 5: Run it plus the order suites**
@@ -2062,7 +2141,7 @@ Expected: all green.
 
 ```bash
 git add server/src/controllers/order.controller.js server/src/services/cron.service.js server/src/services/v2/soldOutOwnership.test.js
-git commit -m "refactor(inventory-v2): one owner for the sold-out flag
+git commit -m "docs(inventory-v2): pin one sold-out owner per outlet
 
 deductItemStock force-set MenuItem.isAvailable from a per-dish counter
 while recomputeAvailability set it from ingredient stock — whichever ran
