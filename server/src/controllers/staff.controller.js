@@ -217,3 +217,68 @@ export async function updatePermissions(req, res, next) {
     next(err);
   }
 }
+
+
+/**
+ * PATCH /restaurants/:restaurantId/staff/:staffId
+ *
+ * Edit a team member: display name, role, and password reset. Email is the
+ * login identity and is deliberately NOT editable — changing it silently would
+ * lock the member out with no way to tell which address now works.
+ *
+ * Role changes revoke sessions: the role is baked into the JWT, so without this
+ * a demoted member would keep their old powers until the token expired.
+ */
+export async function updateStaff(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { staffId } = req.params;
+    const { name, role, password } = req.body || {};
+
+    const staff = await Staff.findOne({ _id: staffId, restaurantId });
+    if (!staff) return res.status(404).json({ error: 'Team member not found' });
+
+    let roleChanged = false;
+    if (role !== undefined && role !== staff.role) {
+      const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
+      const allowedRoles = getAllowedStaffRoles(restaurant);
+      if (!allowedRoles.includes(role)) {
+        return res.status(400).json({ error: `Role must be one of: ${allowedRoles.join(', ')}` });
+      }
+      // Same restriction as creation — a manager must not be able to mint
+      // another manager (or an accountant) by editing an existing member.
+      if ((role === 'manager' || role === 'accountant') && req.user.role !== 'owner') {
+        return res.status(403).json({ error: `Only owner can assign the ${role} role` });
+      }
+      staff.role = role;
+      roleChanged = true;
+    }
+
+    if (name !== undefined) staff.name = String(name).trim().slice(0, 200) || undefined;
+
+    let passwordChanged = false;
+    if (password) {
+      if (String(password).length < 8) {
+        return res.status(400).json({ error: 'Password must be at least 8 characters' });
+      }
+      staff.passwordHash = await hashPassword(String(password));
+      passwordChanged = true;
+    }
+
+    await staff.save();
+
+    // The role rides in the JWT, so a demotion must invalidate the old token.
+    if (roleChanged || passwordChanged) {
+      await Session.updateMany(
+        { userId: staff._id, userModel: 'Staff', isRevoked: false },
+        { $set: { isRevoked: true, revokedAt: new Date() } }
+      );
+    }
+
+    const out = staff.toObject();
+    delete out.passwordHash;
+    res.json(out);
+  } catch (err) {
+    next(err);
+  }
+}

@@ -132,3 +132,81 @@ describe('editing a member\'s ticks', () => {
     assert.equal((await Staff.findById(foreign._id).lean()).permissions, undefined);
   });
 });
+
+
+describe('editing a member', () => {
+  test('renames without touching anything else', async () => {
+    const s = await mkStaff(undefined);
+    await ctrl.updateStaff(req({ name: 'Meena Nair' }, { staffId: s._id.toString() }),
+      mockRes(), (e) => { throw e; });
+    const after = await Staff.findById(s._id).lean();
+    assert.equal(after.name, 'Meena Nair');
+    assert.equal(after.role, 'supervisor');
+  });
+
+  test('changes the role and REVOKES sessions', async () => {
+    // The role is baked into the JWT — without revocation a demoted member
+    // keeps their old powers until the token expires.
+    const s = await mkStaff(undefined);
+    await Session.create({ userId: s._id, userModel: 'Staff', restaurantId: rid, tokenHash: `r${Date.now()}` });
+
+    await ctrl.updateStaff(req({ role: 'cashier' }, { staffId: s._id.toString() }),
+      mockRes(), (e) => { throw e; });
+
+    assert.equal((await Staff.findById(s._id).lean()).role, 'cashier');
+    assert.equal((await Session.findOne({ userId: s._id }).lean()).isRevoked, true);
+  });
+
+  test('a password reset revokes sessions too', async () => {
+    const s = await mkStaff(undefined);
+    const before = (await Staff.findById(s._id).lean()).passwordHash;
+    await Session.create({ userId: s._id, userModel: 'Staff', restaurantId: rid, tokenHash: `p${Date.now()}` });
+
+    await ctrl.updateStaff(req({ password: 'newpassword123' }, { staffId: s._id.toString() }),
+      mockRes(), (e) => { throw e; });
+
+    assert.notEqual((await Staff.findById(s._id).lean()).passwordHash, before);
+    assert.equal((await Session.findOne({ userId: s._id }).lean()).isRevoked, true);
+  });
+
+  test('refuses a short password rather than storing a weak one', async () => {
+    const s = await mkStaff(undefined);
+    const res = mockRes();
+    await ctrl.updateStaff(req({ password: 'short' }, { staffId: s._id.toString() }),
+      res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+
+  test('a MANAGER cannot promote someone to manager', async () => {
+    // Otherwise a manager mints peers by editing rather than creating.
+    const s = await mkStaff(undefined);
+    const res = mockRes();
+    await ctrl.updateStaff(
+      { user: { id: 'x', role: 'manager', restaurantId: rid }, params: { restaurantId: rid, staffId: s._id.toString() }, body: { role: 'manager' } },
+      res, (e) => { throw e; }
+    );
+    assert.equal(res.statusCode, 403);
+    assert.equal((await Staff.findById(s._id).lean()).role, 'supervisor');
+  });
+
+  test('a rename does NOT revoke sessions — no need to sign anyone out', async () => {
+    const s = await mkStaff(undefined);
+    await Session.create({ userId: s._id, userModel: 'Staff', restaurantId: rid, tokenHash: `n${Date.now()}` });
+    await ctrl.updateStaff(req({ name: 'New Name' }, { staffId: s._id.toString() }),
+      mockRes(), (e) => { throw e; });
+    assert.equal((await Session.findOne({ userId: s._id }).lean()).isRevoked, false);
+  });
+
+  test('404s on a member of another restaurant', async () => {
+    const other = await Restaurant.create({
+      name: 'Other', owner: { name: 'X', email: `x2${Date.now()}@x.com`, phone: '9', passwordHash: 'x' },
+    });
+    const foreign = await Staff.create({
+      restaurantId: other._id, email: `f2${Date.now()}@x.com`, passwordHash: 'x', role: 'supervisor',
+    });
+    const res = mockRes();
+    await ctrl.updateStaff(req({ name: 'Hacked' }, { staffId: foreign._id.toString() }),
+      res, (e) => { throw e; });
+    assert.equal(res.statusCode, 404);
+  });
+});

@@ -1,25 +1,54 @@
 import { useState } from 'react';
 import axios from '../../api/axiosInstance.js';
-import { MODULES } from '../../config/modules.js';
+import { MODULES, levelFor } from '../../config/modules.js';
 
 /**
  * Per-member module access (#28).
  *
  * "Full role access" is the default and stays the default — a member with no
- * ticks behaves exactly as they always have. Ticking boxes only ever NARROWS
+ * ticks behaves exactly as they always have. Choosing levels only ever NARROWS
  * them, never widens: their role is still enforced on every request, so a tick
  * cannot hand out something the role never had.
+ *
+ * Three levels per area, plus optional extras:
+ *   None       cannot open it at all
+ *   View only  can look, cannot change anything
+ *   Full       read and write
+ *
+ * On View only, specific write powers can be handed back one at a time
+ * ("can settle bills but not punch new orders"). Every one of those maps to a
+ * real route — a tick that enforced nothing would be worse than no tick, since
+ * the owner would believe they had restricted something they had not.
  *
  * Saving revokes the member's sessions, so a narrowing takes effect on their
  * next sign-in rather than whenever their token happens to expire.
  */
+
+const LEVELS = [
+  { value: 'none', label: 'None' },
+  { value: 'view', label: 'View only' },
+  { value: 'full', label: 'Full' },
+];
+
 export default function StaffAccessEditor({ restaurantId, member, onSaved, onCancel }) {
   const [picked, setPicked] = useState(() => [...(member.permissions || [])]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   const restricted = picked.length > 0;
-  const toggle = (key) => setPicked((p) => (p.includes(key) ? p.filter((k) => k !== key) : [...p, key]));
+
+  const setLevel = (mod, level) => setPicked((prev) => {
+    // Drop everything for this module, then add back what the level implies.
+    const rest = prev.filter((p) => p !== mod.key && !p.startsWith(`${mod.key}:`));
+    if (level === 'full') return [...rest, mod.key];
+    if (level === 'view') return [...rest, `${mod.key}:view`];
+    return rest;
+  });
+
+  const toggleAction = (mod, actionKey) => setPicked((prev) => {
+    const key = `${mod.key}:${actionKey}`;
+    return prev.includes(key) ? prev.filter((p) => p !== key) : [...prev, key];
+  });
 
   const save = async (permissions) => {
     setSaving(true);
@@ -40,30 +69,66 @@ export default function StaffAccessEditor({ restaurantId, member, onSaved, onCan
         Access for {member.name || member.email}
       </h4>
       <p className="mt-1 text-xs text-gray-500">
-        Leave everything unticked to give them their role&rsquo;s normal access.
-        Ticking boxes limits them to just those areas.
+        Leave everything on <span className="font-medium">None</span> to give them
+        their role&rsquo;s normal access. Setting any area limits them to what you choose here.
       </p>
 
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        {MODULES.map((m) => (
-          <label key={m.key} className="flex items-start gap-2 rounded-lg border border-gray-200 bg-white p-2.5">
-            <input
-              type="checkbox"
-              checked={picked.includes(m.key)}
-              onChange={() => toggle(m.key)}
-              className="mt-0.5 h-4 w-4 accent-orange-500"
-            />
-            <span className="min-w-0">
-              <span className="block text-sm font-medium text-gray-800">{m.label}</span>
-              <span className="block text-xs text-gray-500">{m.hint}</span>
-            </span>
-          </label>
-        ))}
+      <div className="mt-3 space-y-2">
+        {MODULES.map((m) => {
+          const level = levelFor(picked, m.key);
+          return (
+            <div key={m.key} className="rounded-lg border border-gray-200 bg-white p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-gray-800">{m.label}</span>
+                  <span className="block text-xs text-gray-500">{m.hint}</span>
+                </span>
+                <div role="group" aria-label={`${m.label} access level`} className="flex shrink-0 overflow-hidden rounded-lg border border-gray-300">
+                  {LEVELS.map((lv) => (
+                    <button
+                      key={lv.value}
+                      type="button"
+                      aria-pressed={level === lv.value}
+                      onClick={() => setLevel(m, lv.value)}
+                      className={`min-h-[34px] px-3 text-xs font-semibold ${
+                        level === lv.value ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
+                      }`}
+                    >
+                      {lv.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Extra write powers, only meaningful on top of View only. */}
+              {level === 'view' && (m.actions || []).length > 0 && (
+                <div className="mt-2 border-t border-gray-100 pt-2">
+                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                    Also allow
+                  </p>
+                  <div className="grid gap-1 sm:grid-cols-2">
+                    {m.actions.map((a) => (
+                      <label key={a.key} className="flex items-center gap-2 text-xs text-gray-700">
+                        <input
+                          type="checkbox"
+                          checked={picked.includes(`${m.key}:${a.key}`)}
+                          onChange={() => toggleAction(m, a.key)}
+                          className="h-4 w-4 accent-orange-500"
+                        />
+                        {a.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <p className="mt-2 text-xs text-gray-500">
         {restricted
-          ? `Limited to ${picked.length} area${picked.length === 1 ? '' : 's'}. They will be signed out and must log in again.`
+          ? 'Limited access. They will be signed out and must log in again.'
           : 'Full access for their role.'}
       </p>
 

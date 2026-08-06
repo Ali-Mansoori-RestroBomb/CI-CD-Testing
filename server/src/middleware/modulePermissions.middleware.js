@@ -36,7 +36,8 @@ export function enforceModulePermissions(req, res, next) {
 
   const path = scopedPath(req.originalUrl);
   if (path === null) return next();          // not a restaurant-scoped route
-  if (canAccessPath(perms, path)) return next();
+  // The verb matters: view-only permits GET and nothing else.
+  if (canAccessPath(perms, path, req.method)) return next();
 
   return res.status(403).json({
     error: 'Your account does not have access to this area. Ask the owner to enable it.',

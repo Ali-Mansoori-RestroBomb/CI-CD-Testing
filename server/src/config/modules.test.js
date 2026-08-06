@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  MODULES, MODULE_KEYS, moduleForPath, canAccessPath, sanitizePermissions,
+  MODULES, MODULE_KEYS, ALL_PERMISSION_KEYS, moduleForPath, canAccessPath, sanitizePermissions,
 } from './modules.js';
 
 const RID = '64ab1234abcd5678ef901234';
@@ -125,5 +125,71 @@ describe('module registry', () => {
       assert.ok(m.hint, `${m.key} has no hint`);
       assert.ok(m.segments.length, `${m.key} governs nothing`);
     }
+  });
+});
+
+
+describe('view-only and specific write powers', () => {
+  test('view-only allows every read in the module and no writes', () => {
+    const perms = ['orders:view'];
+    assert.equal(canAccessPath(perms, `/${RID}/orders`, 'GET'), true);
+    assert.equal(canAccessPath(perms, `/${RID}/orders/summary`, 'GET'), true);
+    assert.equal(canAccessPath(perms, `/${RID}/orders/manual`, 'POST'), false);
+  });
+
+  test('a specific write power is handed back on top of view-only', () => {
+    // "Can see the floor and settle bills, but cannot punch new orders."
+    const perms = ['orders:view', 'orders:settle'];
+    assert.equal(canAccessPath(perms, `/${RID}/orders/abc123/settle`, 'POST'), true);
+    assert.equal(canAccessPath(perms, `/${RID}/orders/manual`, 'POST'), false);
+  });
+
+  test('a write power does NOT leak to other verbs or paths', () => {
+    const perms = ['orders:view', 'orders:settle'];
+    assert.equal(canAccessPath(perms, `/${RID}/orders/abc123/settle`, 'DELETE'), false);
+    assert.equal(canAccessPath(perms, `/${RID}/orders/abc123/status`, 'PATCH'), false);
+  });
+
+  test('full module access still covers everything', () => {
+    assert.equal(canAccessPath(['orders'], `/${RID}/orders/manual`, 'POST'), true);
+    assert.equal(canAccessPath(['orders'], `/${RID}/orders`, 'GET'), true);
+  });
+
+  test('view-only on one module does not open another', () => {
+    assert.equal(canAccessPath(['orders:view'], `/${RID}/inventory`, 'GET'), false);
+  });
+
+  test('an unknown method defaults to the read-only answer', () => {
+    // A caller that forgets to pass the verb must get the SAFER result.
+    assert.equal(canAccessPath(['orders:view'], `/${RID}/orders`), true);
+    assert.equal(canAccessPath(['orders:settle'], `/${RID}/orders/x/settle`), false);
+  });
+
+  test('every declared action matches at least one route shape', () => {
+    // A tick-box that enforces nothing is worse than no tick-box: the owner
+    // would believe they had restricted something they had not.
+    for (const m of MODULES) {
+      for (const a of m.actions || []) {
+        assert.ok(a.match?.length, `${m.key}:${a.key} matches nothing`);
+        assert.ok(a.label, `${m.key}:${a.key} has no label`);
+        for (const [verb, rx] of a.match) {
+          assert.ok(typeof verb === 'string' && rx instanceof RegExp, `${m.key}:${a.key} malformed`);
+        }
+      }
+    }
+  });
+
+  test('sanitize accepts view and action keys', () => {
+    assert.deepEqual(
+      sanitizePermissions(['orders:view', 'orders:settle', 'orders:nonsense']),
+      ['orders:view', 'orders:settle']
+    );
+  });
+
+  test('ALL_PERMISSION_KEYS covers module, view and every action', () => {
+    assert.ok(ALL_PERMISSION_KEYS.includes('orders'));
+    assert.ok(ALL_PERMISSION_KEYS.includes('orders:view'));
+    assert.ok(ALL_PERMISSION_KEYS.includes('orders:settle'));
+    assert.equal(new Set(ALL_PERMISSION_KEYS).size, ALL_PERMISSION_KEYS.length);
   });
 });

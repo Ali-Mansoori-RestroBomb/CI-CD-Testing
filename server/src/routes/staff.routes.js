@@ -33,6 +33,9 @@ router.delete(
   staffController.pushUnsubscribe
 );
 router.delete('/:restaurantId/staff/:staffId', requireOwnerOrManager, requireActivePlan, staffController.remove);
+// Edit name / role / password. Role rules are enforced in the controller, the
+// same way creation does it.
+router.patch('/:restaurantId/staff/:staffId', requireOwnerOrManager, requireActivePlan, staffController.updateStaff);
 // Owner only: a manager who could edit access could widen their own (#28).
 router.patch('/:restaurantId/staff/:staffId/permissions', requireOwner, staffController.updatePermissions);
 router.patch('/:restaurantId/staff/:staffId/deactivate', requireOwner, staffController.deactivateStaff);

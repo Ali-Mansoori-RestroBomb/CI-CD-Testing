@@ -10,11 +10,11 @@ const mockRes = () => ({
   json(b) { this.body = b; return this; },
 });
 /** Run the middleware and report whether it let the request through. */
-const run = (modulePerms, url) => {
+const run = (modulePerms, url, method = 'GET') => {
   const res = mockRes();
   let passed = false;
   enforceModulePermissions(
-    { user: { modulePerms }, originalUrl: url },
+    { user: { modulePerms }, originalUrl: url, method },
     res,
     () => { passed = true; }
   );
@@ -94,5 +94,19 @@ describe('enforceModulePermissions', () => {
     let passed = false;
     enforceModulePermissions({ originalUrl: '/api/v1/restaurants/me' }, res, () => { passed = true; });
     assert.equal(passed, true);
+  });
+});
+
+
+describe('view-only through the middleware', () => {
+  test('reads pass, writes do not', () => {
+    assert.equal(run(['orders:view'], `/api/v1/restaurants/${RID}/orders`, 'GET').passed, true);
+    assert.equal(run(['orders:view'], `/api/v1/restaurants/${RID}/orders/manual`, 'POST').passed, false);
+  });
+
+  test('a granted action passes on its own verb and path', () => {
+    const perms = ['orders:view', 'orders:settle'];
+    assert.equal(run(perms, `/api/v1/restaurants/${RID}/orders/a1/settle`, 'POST').passed, true);
+    assert.equal(run(perms, `/api/v1/restaurants/${RID}/orders/manual`, 'POST').passed, false);
   });
 });

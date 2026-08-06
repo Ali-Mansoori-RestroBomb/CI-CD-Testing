@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Fragment, useState, useEffect, useCallback, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
@@ -6,6 +6,7 @@ import { hasPlanFeature } from '../../config/plans.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Button from '../../components/ui/Button.jsx';
 import StaffAccessEditor from '../../components/owner/StaffAccessEditor.jsx';
+import StaffEditForm from '../../components/owner/StaffEditForm.jsx';
 import Input from '../../components/ui/Input.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -30,6 +31,8 @@ export default function StaffPage() {
   const [deleteId, setDeleteId] = useState(null);
   // Which member's module access is open for editing (#28).
   const [accessId, setAccessId] = useState(null);
+  // Which member is open for editing (name / role / password).
+  const [editId, setEditId] = useState(null);
   const [togglingId, setTogglingId] = useState(null);
 
   const fetchStaff = useCallback(() => {
@@ -204,7 +207,8 @@ export default function StaffPage() {
             </thead>
             <tbody className="divide-y divide-gray-200 bg-white">
               {staff.map((s) => (
-                <tr key={s._id}>
+                <Fragment key={s._id}>
+                <tr>
                   <td className="px-4 py-3 text-sm text-gray-900">{s.name || '—'}</td>
                   <td className="px-4 py-3 text-sm text-gray-600">{s.email}</td>
                   <td className="px-4 py-3 text-sm text-gray-600">{roleLabel(s.role)}</td>
@@ -231,7 +235,13 @@ export default function StaffPage() {
                         : s.isActive !== false ? 'Deactivate' : 'Reactivate'}
                     </button>
                     <button
-                      onClick={() => setAccessId(accessId === s._id ? null : s._id)}
+                      onClick={() => { setEditId(editId === s._id ? null : s._id); setAccessId(null); }}
+                      className="text-xs text-blue-600 hover:underline"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => { setAccessId(accessId === s._id ? null : s._id); setEditId(null); }}
                       className="text-xs text-blue-600 hover:underline"
                     >
                       {(s.permissions || []).length > 0 ? `Access (${s.permissions.length})` : 'Access'}
@@ -246,19 +256,35 @@ export default function StaffPage() {
                     </Button>
                   </td>
                 </tr>
-              ))}
-              {/* Access editor opens as a full-width row under the member (#28). */}
-              {staff.filter((s) => s._id === accessId).map((s) => (
-                <tr key={`${s._id}-access`}>
-                  <td colSpan={5} className="px-4 py-3">
-                    <StaffAccessEditor
-                      restaurantId={restaurantId}
-                      member={s}
-                      onSaved={() => { setAccessId(null); fetchStaff(); }}
-                      onCancel={() => setAccessId(null)}
-                    />
-                  </td>
-                </tr>
+                {/* Directly beneath the member's own row (#28). Rendered after
+                    the whole list instead, it opened at the foot of the table —
+                    off-screen on a long team, which reads as nothing happening. */}
+                {editId === s._id && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-3">
+                      <StaffEditForm
+                        restaurantId={restaurantId}
+                        member={s}
+                        roleOptions={roleOptions}
+                        onSaved={() => { setEditId(null); fetchStaff(); }}
+                        onCancel={() => setEditId(null)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                {accessId === s._id && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-3">
+                      <StaffAccessEditor
+                        restaurantId={restaurantId}
+                        member={s}
+                        onSaved={() => { setAccessId(null); fetchStaff(); }}
+                        onCancel={() => setAccessId(null)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
