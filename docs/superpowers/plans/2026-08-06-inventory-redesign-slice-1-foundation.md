@@ -1791,7 +1791,7 @@ export async function migrateRecipes(restaurantId) {
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/scripts/migrate-inventory-v2.test.js`
-Expected: PASS — `# pass 16`, `# fail 0` (12 from Tasks 5-6 plus 4 here).(5 from Task 8 plus 9 here).
+Expected: PASS — `# pass 14`, `# fail 0` (5 from Task 8 plus 9 here).
 
 - [ ] **Step 5: Commit**
 
