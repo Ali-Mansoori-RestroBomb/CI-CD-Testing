@@ -33,9 +33,12 @@ export const PRINT_RESTAURANT_FIELDS = [
   'paymentConfig.upiId', 'paymentConfig.upiQrImageUrl',
   'logo', 'logoPrint',
   'settings',
-  // kot.service.js gates station routing on this. Without it in the projection the
-  // flag reads undefined at every print call site and routing silently never fires.
-  'flags.kotStationRouting',
+  // kot.service.js gates station routing on flags.kotStationRouting. Selected as
+  // the whole `flags` object, NOT the subpath: a caller that appends its own
+  // `flags` to this list would then hold both a parent and its child, and Mongoose
+  // rejects that projection outright ("Path collision at flags") — which took the
+  // punch endpoint down in production, since that is where the two meet.
+  'flags',
 ].join(' ');
 
 /**

@@ -215,6 +215,27 @@ describe('the settled bill honours what the owner configured', () => {
   });
 });
 
+describe('the projection cannot collide with a caller that adds its own paths', () => {
+  // Mongoose rejects a projection holding both a parent and one of its subpaths
+  // ("Path collision at flags") — it throws at query time, so the endpoint 500s.
+  // PRINT_RESTAURANT_FIELDS listed `flags.kotStationRouting` while the punch path
+  // appends its own ` flags`, and punching died on every store until this was
+  // caught. Selecting whole top-level fields keeps any caller's additions safe.
+  const paths = PRINT_RESTAURANT_FIELDS.split(/\s+/).filter(Boolean);
+
+  test('no selected path is a parent of another', () => {
+    const collisions = paths.filter((p) => paths.some((q) => q !== p && q.startsWith(`${p}.`)));
+    assert.deepEqual(collisions, [], `these paths collide with a subpath in the same projection: ${collisions.join(', ')}`);
+  });
+
+  test('survives a caller appending fields it also needs', () => {
+    // Exactly what order.controller.js does when it punches an order.
+    const combined = `${PRINT_RESTAURANT_FIELDS} flags plan location segment`.split(/\s+/).filter(Boolean);
+    const collisions = combined.filter((p) => combined.some((q) => q !== p && q.startsWith(`${p}.`)));
+    assert.deepEqual(collisions, [], `the punch projection would throw at query time: ${collisions.join(', ')}`);
+  });
+});
+
 describe('the item table fills 80mm paper', () => {
   // A stacked "name / 1 x 60.00 … Rs.60.00" pair leaves the right half of a 3 inch
   // roll blank. Wide paper gets the four columns a printed bill is expected to
