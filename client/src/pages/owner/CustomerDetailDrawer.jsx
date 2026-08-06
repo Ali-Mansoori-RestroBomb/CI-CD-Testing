@@ -147,7 +147,7 @@ function LoyaltySection({ restaurantId, customerId }) {
               value={adjustPoints}
               onChange={(e) => setAdjustPoints(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleAdjust()}
-              className="h-9 w-full rounded-lg bg-black/[0.04] px-3 text-sm tabular-nums text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              className="h-11 w-full rounded-lg bg-black/[0.04] px-3 text-sm tabular-nums text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10 sm:h-9"
             />
           </div>
           <div className="flex gap-2">
@@ -157,13 +157,14 @@ function LoyaltySection({ restaurantId, customerId }) {
               value={adjustNote}
               onChange={(e) => setAdjustNote(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleAdjust()}
-              className="h-9 flex-1 rounded-lg bg-black/[0.04] px-3 text-sm text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              aria-label="Adjustment note"
+              className="h-11 flex-1 rounded-lg bg-black/[0.04] px-3 text-sm text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10 sm:h-9"
             />
             <button
               onClick={handleAdjust}
               disabled={adjusting || !adjustPoints}
               aria-label="Apply"
-              className="h-9 rounded-lg bg-gray-900 px-4 text-[13px] font-medium text-white transition hover:bg-gray-800 disabled:opacity-40"
+              className="h-11 shrink-0 rounded-lg bg-gray-900 px-5 text-[13px] font-medium text-white transition hover:bg-gray-800 disabled:opacity-40 sm:h-9 sm:px-4"
             >
               Apply
             </button>
@@ -236,9 +237,11 @@ export default function CustomerDetailDrawer({ customerId, restaurantId, onClose
   return (
     <div className="fixed inset-0 z-50 flex justify-end" onClick={onClose}>
       <div className="absolute inset-0 bg-black/20 backdrop-blur-sm" />
-      <div className="relative h-full w-full max-w-xl overflow-y-auto bg-white/95 shadow-2xl backdrop-blur-xl" onClick={(e) => e.stopPropagation()}>
+      {/* overscroll-contain: on a phone this panel is the full width, so a flick
+          past the end must not scroll the customer list underneath it. */}
+      <div className="relative h-full w-full max-w-xl overflow-y-auto overscroll-contain bg-white/95 shadow-2xl backdrop-blur-xl" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between bg-white/80 px-6 py-5 backdrop-blur-xl border-b border-gray-100">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-white/80 px-4 py-3 sm:px-6 sm:py-5 backdrop-blur-xl border-b border-gray-100">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-3">
               <h2 className="truncate text-lg font-semibold text-gray-900">{customer?.name || customer?.phone || 'Customer'}</h2>
@@ -250,23 +253,28 @@ export default function CustomerDetailDrawer({ customerId, restaurantId, onClose
             </div>
             {customer?.phone && <p className="mt-0.5 text-[13px] text-gray-400">{customer.phone}</p>}
           </div>
-          <div className="flex items-center gap-2">
+          {/* On a phone this panel is full-width, so there is no backdrop to tap:
+              these are the only way out and the only way to reach the customer.
+              44px on mobile, back to the compact 32px once there is room. */}
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             {customer?.phone && (
               <>
                 <a href={`https://wa.me/${customer.phone}`} target="_blank" rel="noreferrer"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 transition hover:bg-emerald-500/20"
+                  className="flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 transition hover:bg-emerald-500/20"
+                  aria-label="WhatsApp this customer"
                   title="WhatsApp">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z"/><path d="M12 2C6.477 2 2 6.477 2 12c0 1.89.525 3.66 1.438 5.168L2 22l4.832-1.438A9.955 9.955 0 0012 22c5.523 0 10-4.477 10-10S17.523 2 12 2zm0 18a7.96 7.96 0 01-4.106-1.138l-.294-.176-2.872.854.854-2.872-.176-.294A7.963 7.963 0 014 12c0-4.411 3.589-8 8-8s8 3.589 8 8-3.589 8-8 8z"/></svg>
                 </a>
                 <a href={`tel:${customer.phone}`}
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500/10 text-blue-600 transition hover:bg-blue-500/20"
+                  className="flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-full bg-blue-500/10 text-blue-600 transition hover:bg-blue-500/20"
+                  aria-label="Call this customer"
                   title="Call">
                   <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45 12.84 12.84 0 002.81.7A2 2 0 0122 16.92z"/></svg>
                 </a>
               </>
             )}
-            <button onClick={onClose}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.04] text-gray-400 transition hover:bg-black/[0.08] hover:text-gray-600">
+            <button onClick={onClose} aria-label="Close"
+              className="flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-full bg-black/[0.04] text-gray-400 transition hover:bg-black/[0.08] hover:text-gray-600">
               <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="M6 18 18 6M6 6l12 12" /></svg>
             </button>
           </div>
@@ -279,9 +287,11 @@ export default function CustomerDetailDrawer({ customerId, restaurantId, onClose
         ) : !customer ? (
           <div className="p-6 text-center text-gray-400">Customer not found</div>
         ) : (
-          <div className="space-y-5 px-6 pb-6 pt-4">
-            {/* Stats */}
-            <div className="grid grid-cols-4 gap-3">
+          <div className="space-y-5 px-4 pb-8 pt-4 sm:px-6 sm:pb-6" style={{ paddingBottom: 'max(2rem, env(safe-area-inset-bottom))' }}>
+            {/* Stats — 2-up on a phone. Four across leaves each tile ~70px, which
+                is narrower than "Total Spend" and narrower than ₹1,23,456; the
+                label wrapped to three lines and the figure clipped. */}
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
               {[
                 { label: 'Orders', value: stats.totalOrders || 0 },
                 { label: 'Total Spend', value: `₹${(stats.totalSpend || 0).toLocaleString('en-IN')}` },
@@ -290,7 +300,7 @@ export default function CustomerDetailDrawer({ customerId, restaurantId, onClose
               ].map((s) => (
                 <div key={s.label} className="rounded-xl bg-black/[0.02] p-3 text-center">
                   <p className="text-[10px] font-medium uppercase tracking-wider text-gray-400">{s.label}</p>
-                  <p className="mt-1 text-sm font-semibold text-gray-900">{s.value}</p>
+                  <p className="mt-1 text-base font-semibold tabular-nums text-gray-900 sm:text-sm">{s.value}</p>
                 </div>
               ))}
             </div>
@@ -298,20 +308,27 @@ export default function CustomerDetailDrawer({ customerId, restaurantId, onClose
             {/* Tags */}
             <div>
               <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Tags</p>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {(customer.tags || []).map((tag) => (
-                  <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-gray-900/5 px-2.5 py-1 text-[11px] font-medium text-gray-700">
+                  <span key={tag} className="inline-flex items-center gap-0.5 rounded-full bg-gray-900/5 py-1 pl-2.5 pr-0.5 text-[11px] font-medium text-gray-700">
                     {tag}
-                    <button onClick={() => handleRemoveTag(tag)} className="text-gray-400 hover:text-gray-600">×</button>
+                    {/* A bare × glyph is a ~8px target. Deleting a tag by accident
+                        is cheap to undo, but being unable to hit it is not. */}
+                    <button
+                      onClick={() => handleRemoveTag(tag)}
+                      aria-label={`Remove tag ${tag}`}
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-sm leading-none text-gray-400 hover:bg-gray-900/10 hover:text-gray-600"
+                    >×</button>
                   </span>
                 ))}
                 <div className="flex gap-1">
                   <input type="text" placeholder="Add tag…" value={tagInput} onChange={(e) => setTagInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleAddTag()}
-                    className="w-24 rounded-full bg-black/[0.03] px-2.5 py-1 text-[11px] text-gray-600 placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-900/10" />
+                    aria-label="Add tag"
+                    className="min-h-[36px] w-32 rounded-full bg-black/[0.03] px-3 text-[12px] text-gray-600 placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-gray-900/10 sm:w-24 sm:text-[11px]" />
                   {tagInput && (
                     <button onClick={handleAddTag} disabled={saving}
-                      className="rounded-full bg-gray-900 px-2.5 py-1 text-[11px] font-medium text-white">Add</button>
+                      className="min-h-[36px] rounded-full bg-gray-900 px-3 text-[12px] font-medium text-white sm:text-[11px]">Add</button>
                   )}
                 </div>
               </div>
@@ -384,16 +401,19 @@ export default function CustomerDetailDrawer({ customerId, restaurantId, onClose
               <div className="flex gap-2">
                 <input type="text" value={noteBody} onChange={(e) => setNoteBody(e.target.value)} placeholder="Add note…"
                   onKeyDown={(e) => e.key === 'Enter' && handleAddNote()}
-                  className="flex-1 rounded-full bg-black/[0.04] px-4 py-2 text-sm text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
+                  aria-label="Add note"
+                  className="min-h-[44px] flex-1 rounded-full bg-black/[0.04] px-4 text-sm text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
                 <button onClick={handleAddNote} disabled={saving || !noteBody.trim()}
-                  className="rounded-full bg-gray-900 px-4 py-2 text-[13px] font-medium text-white disabled:opacity-50">Add</button>
+                  className="min-h-[44px] shrink-0 rounded-full bg-gray-900 px-5 text-[13px] font-medium text-white disabled:opacity-50">Add</button>
               </div>
             </div>
 
             {/* Contact info */}
             <div className="rounded-2xl bg-black/[0.02] p-4">
               <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Details</p>
-              <div className="grid grid-cols-2 gap-2 text-sm">
+              {/* One column on a phone: "First visit: 12 Aug 2026" does not fit in
+                  half of a 390px screen and was wrapping mid-date. */}
+              <div className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
                 {customer.name && <div><span className="text-gray-400">Name:</span> <span className="text-gray-700">{customer.name}</span></div>}
                 <div><span className="text-gray-400">Phone:</span> <span className="text-gray-700">{customer.phone}</span></div>
                 <div><span className="text-gray-400">First visit:</span> <span className="text-gray-700">{new Date(customer.firstSeenAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span></div>
