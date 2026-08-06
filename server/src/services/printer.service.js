@@ -33,6 +33,9 @@ export const PRINT_RESTAURANT_FIELDS = [
   'paymentConfig.upiId', 'paymentConfig.upiQrImageUrl',
   'logo', 'logoPrint',
   'settings',
+  // kot.service.js gates station routing on this. Without it in the projection the
+  // flag reads undefined at every print call site and routing silently never fires.
+  'flags.kotStationRouting',
 ].join(' ');
 
 /**
@@ -357,7 +360,9 @@ export function buildEscPosTokenSlip(order, restaurant, opts = {}) {
   }
 
   parts.push(sepLine(cols));
-  parts.push(rowLine('Running total', String(Math.round(Number(o.total, cols) || 0))));
+  // `cols` belongs to rowLine — it was inside Number(), where it did nothing and
+  // left this row right-aligned to 32 columns on 80mm paper.
+  parts.push(rowLine('Running total', String(Math.round(Number(o.total) || 0)), cols));
   parts.push(bufLine(''));
   parts.push(bufAlign(1));
   parts.push(bufBold(true));
@@ -474,6 +479,7 @@ export function buildEscPosSessionInvoice({
   parts.push(rowLine(
     new Date().toLocaleString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }),
     orderTypeLabel(first),
+    cols,
   ));
   const checkNo = first.checkNumber || first.orderNumber || invoiceNumber;
   parts.push(bufLine(`Bill No.: ${checkNo}`));
