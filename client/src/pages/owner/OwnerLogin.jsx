@@ -129,27 +129,53 @@ const SERVICE_STAGES = [
 const RAIL_CYCLE_MS = 9000;
 const stageDelay = (i) => (i / (SERVICE_STAGES.length - 1)) * 0.62 * RAIL_CYCLE_MS;
 
-function ServiceRail({ className = '' }) {
-  const rail = 'absolute bottom-2 left-[11px] top-2 w-px';
+/**
+ * @param {'vertical'|'horizontal'} orientation
+ *
+ * Vertical is the desktop form: a tall left column has room to run the stages
+ * down it. Everywhere else the same five stages lay across in a strip, because
+ * a phone's brand band is nowhere near 200px tall and a vertical rail there
+ * pushed the page past the viewport and made it scroll.
+ */
+function ServiceRail({ orientation = 'vertical', className = '' }) {
+  const vertical = orientation === 'vertical';
+  // The track stops at the first and last icon CENTRES, so it never pokes out
+  // past the row.
+  const track = vertical
+    ? 'absolute bottom-2 left-[11px] top-2 w-px'
+    : 'absolute left-7 right-7 top-[11px] h-px';
+
   return (
     // aria-hidden: the greeting beside it already says what shift this is.
     // This is atmosphere, and a screen reader reading "scan order kitchen"
     // on a login form would only be noise.
     <div className={`relative ${className}`} aria-hidden="true">
-      <div className={`${rail} bg-[#FBF4E2]/10`} />
-      {/* The trail. origin-top + scaleY, so it is a transform rather than a
-          height change — no layout work on any frame. Without the animation
-          it simply sits at full length, which is a finished rail, not a
-          broken one. */}
+      <div className={`${track} bg-[#FBF4E2]/10`} />
+      {/* The trail. A scale from one edge, so it is a transform rather than a
+          size change — no layout work on any frame. Without the animation it
+          simply sits at full length, which is a finished rail, not a broken
+          one. */}
       <div
-        className={`${rail} origin-top bg-gradient-to-b from-[#D35224]/0 via-[#D35224]/70 to-[#D35224] motion-safe:animate-rail-fill`}
+        className={`${track} ${
+          vertical
+            ? 'origin-top bg-gradient-to-b motion-safe:animate-rail-fill'
+            : 'origin-left bg-gradient-to-r motion-safe:animate-rail-fill-x'
+        } from-[#D35224]/0 via-[#D35224]/70 to-[#D35224]`}
       />
 
-      <ol className="relative flex h-full flex-col justify-between">
+      <ol
+        className={
+          vertical
+            ? 'relative flex h-full flex-col justify-between'
+            : 'relative flex items-start justify-between'
+        }
+      >
         {SERVICE_STAGES.map((stage, i) => (
           <li
             key={stage.label}
-            className="flex items-center gap-3 opacity-60 motion-safe:animate-station-light"
+            className={`flex opacity-60 motion-safe:animate-station-light ${
+              vertical ? 'items-center gap-3' : 'w-14 flex-col items-center gap-1.5'
+            }`}
             style={{ animationDelay: `${Math.round(stageDelay(i))}ms` }}
           >
             <span className="flex h-[23px] w-[23px] shrink-0 items-center justify-center rounded-full border border-[#FBF4E2]/20 bg-[#111] text-[#D35224]">
@@ -165,7 +191,11 @@ function ServiceRail({ className = '' }) {
                 {stage.path}
               </svg>
             </span>
-            <span className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#FBF4E2]/75">
+            <span
+              className={`font-medium uppercase text-[#FBF4E2]/75 ${
+                vertical ? 'text-[11px] tracking-[0.16em]' : 'text-[9px] tracking-[0.08em]'
+              }`}
+            >
               {stage.label}
             </span>
           </li>
@@ -386,13 +416,17 @@ export default function OwnerLogin() {
   );
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[#111] lg:flex-row">
+    // h-dvh, not min-h-dvh: the page is exactly the viewport and never
+    // scrolls. Anything that will not fit scrolls INSIDE the form column
+    // below, so a short screen or an open keyboard can still reach the
+    // button instead of having it clipped away.
+    <div className="flex h-dvh flex-col overflow-hidden bg-[#111] lg:flex-row">
       {/* ── Brand field ────────────────────────────────────────────────────
           Phone: a compact band, so the keyboard never buries the button.
           Tablet: the whole background, with the card floating on it.
           Desktop: the left 45%.
       */}
-      <div className="relative flex flex-1 flex-col justify-between gap-8 overflow-hidden px-6 pb-10 pt-12 sm:flex-none sm:justify-start sm:gap-0 sm:px-10 sm:pb-8 sm:pt-10 lg:w-[45%] lg:justify-between lg:p-12">
+      <div className="relative flex min-h-0 flex-1 flex-col justify-between gap-8 overflow-hidden px-6 pb-10 pt-12 sm:flex-none sm:justify-start sm:gap-0 sm:px-10 sm:pb-8 sm:pt-10 lg:w-[45%] lg:justify-between lg:p-12">
         <MonogramWash className="pointer-events-none absolute -bottom-24 -left-16 h-[420px] w-[420px] lg:-bottom-40 lg:-left-28 lg:h-[720px] lg:w-[720px]" />
 
         <div className="relative">
@@ -401,9 +435,12 @@ export default function OwnerLogin() {
           <BrandLogo size={124} showWordmark tone="cream" className="hidden lg:block" />
         </div>
 
-        {/* Fills the gap the logo and the greeting used to leave between them,
-            and hides itself when the viewport is too short to hold it. */}
-        <ServiceRail className="my-7 hidden min-h-[200px] flex-1 tall:block" />
+        {/* Fills the gap the logo and the greeting used to leave between them.
+            Desktop runs it down the column; everywhere else it lays across,
+            which is the only version a phone's band has the height for. Both
+            hide below 700px of viewport rather than being crushed. */}
+        <ServiceRail className="my-7 hidden min-h-[200px] flex-1 rail-v:block" />
+        <ServiceRail orientation="horizontal" className="hidden rail-h:block" />
 
         <div className="relative motion-safe:animate-ledger-rise" style={{ animationDelay: '80ms' }}>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#D35224]">
@@ -427,8 +464,12 @@ export default function OwnerLogin() {
           phone and tablet, so the two read as one surface rather than two
           stacked blocks. On desktop it is a plain column.
       */}
-      <div className="relative flex shrink-0 items-start justify-center rounded-t-[28px] bg-gray-50 px-6 pb-8 pt-7 motion-safe:animate-sheet-rise sm:flex-1 sm:items-center sm:rounded-none sm:bg-transparent sm:px-10 sm:py-10 sm:animate-none lg:bg-gray-50 lg:py-12">
-        <div className="w-full max-w-sm sm:max-w-md sm:motion-safe:animate-ledger-rise lg:max-w-sm">
+      {/* max-h-full + overflow-y-auto: the only scroll on this screen, and
+          only when the form genuinely cannot fit. Centring is mx/my-auto
+          rather than items-center because a centred flex child that overflows
+          gets its top clipped with no way to scroll back to it. */}
+      <div className="relative flex max-h-full shrink-0 flex-col overflow-y-auto rounded-t-[28px] bg-gray-50 px-6 pb-8 pt-7 motion-safe:animate-sheet-rise sm:flex-1 sm:rounded-none sm:bg-transparent sm:px-10 sm:py-10 sm:animate-none lg:bg-gray-50 lg:py-12">
+        <div className="mx-auto w-full max-w-sm sm:my-auto sm:max-w-md sm:motion-safe:animate-ledger-rise lg:max-w-sm">
           {/* Tablet only: the form becomes a card floating on the brand
               field, which is how a counter iPad expects to look. */}
           <div className="sm:rounded-3xl sm:bg-white sm:p-9 sm:shadow-[0_24px_60px_-20px_rgba(0,0,0,0.55)] lg:rounded-none lg:bg-transparent lg:p-0 lg:shadow-none">

@@ -3,10 +3,18 @@ export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
-      /* A height breakpoint, not a width one. The login rail needs vertical
-         room specifically, and a phone in landscape is wide and short. */
+      /* Height matters as much as width for the login rail: it needs vertical
+         room specifically, and a phone in landscape is wide and short.
+
+         The two rail screens are written as complete, MUTUALLY EXCLUSIVE
+         queries rather than as `tall:` stacked with `lg:`. Stacked variants
+         land wherever Tailwind's screen ordering puts them, and a custom
+         screen sorts after `lg` — so `tall:block` would have beaten
+         `lg:hidden` and shown both rails at once on a large display. Encoding
+         both constraints in one query removes the ordering question. */
       screens: {
-        tall: { raw: '(min-height: 700px)' },
+        'rail-v': { raw: '(min-width: 1024px) and (min-height: 700px)' },
+        'rail-h': { raw: '(max-width: 1023.98px) and (min-height: 700px)' },
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
@@ -115,6 +123,13 @@ export default {
           '80%': { transform: 'scaleY(1)', opacity: '0' },
           '100%': { transform: 'scaleY(0)', opacity: '0' },
         },
+        /* The same trail, laid across instead of down. */
+        'rail-fill-x': {
+          '0%': { transform: 'scaleX(0)', opacity: '1' },
+          '62%': { transform: 'scaleX(1)', opacity: '1' },
+          '80%': { transform: 'scaleX(1)', opacity: '0' },
+          '100%': { transform: 'scaleX(0)', opacity: '0' },
+        },
         /* A stage lighting as the trail reaches it, settling, then dimming
            back to exactly its starting value so the loop does not jump. */
         'station-light': {
@@ -142,6 +157,7 @@ export default {
         'mark-form': 'mark-form 2.6s ease-out infinite',
         'wash-drift': 'wash-drift 16s ease-in-out infinite',
         'rail-fill': 'rail-fill 9s cubic-bezier(0.4, 0, 0.2, 1) infinite',
+        'rail-fill-x': 'rail-fill-x 9s cubic-bezier(0.4, 0, 0.2, 1) infinite',
         /* backwards, so a staggered stage holds its dim 0% during its delay
            instead of showing bright for a moment on first paint. */
         'station-light': 'station-light 9s ease-out infinite backwards',
