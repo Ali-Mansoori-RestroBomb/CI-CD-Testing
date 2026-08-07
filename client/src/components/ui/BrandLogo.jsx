@@ -8,7 +8,7 @@ const VIEWBOX = { mark: MARK_VIEWBOX, lockup: LOCKUP_VIEWBOX };
 const PATHS = { mark: MARK_PATHS, lockup: LOCKUP_PATHS };
 
 /** Aspect ratio per variant, so `size` can mean height and width follows. */
-const ASPECT = { mark: 136 / 116, lockup: 512 / 248 };
+const ASPECT = { mark: 1, lockup: 512 / 248 };
 
 /**
  * The RestroBomb logo.
