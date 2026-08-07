@@ -118,7 +118,7 @@ export default function OwnerLogin() {
     <>
       <h1 className="text-2xl font-semibold tracking-tight text-gray-900">Log in</h1>
       <p className="mt-1.5 text-sm text-gray-500">
-        Use the email or phone number your account was set up with.
+        Whichever your account was set up with.
       </p>
 
       {resetSuccess && (
@@ -226,17 +226,17 @@ export default function OwnerLogin() {
         </button>
       </form>
 
-      <div className="mt-6 space-y-4 text-sm">
+      <div className="mt-5 space-y-3 text-sm">
         <Link to="/forgot-password" className="inline-block font-medium text-primary-700 hover:underline">
           Forgot password?
         </Link>
         {/* Replaces the old "New restaurant" link. Someone who lands here
             without an account needs to know who makes one, not a dead end. */}
         <p className="border-t border-gray-200 pt-4 text-gray-500">
-          Team logins are created by your restaurant owner on the Team page.
-          To open a new restaurant on RestroBomb,{' '}
+          Team logins come from your restaurant owner. Opening a new
+          restaurant?{' '}
           <a href="mailto:support@restrobomb.com" className="font-medium text-gray-700 hover:underline">
-            talk to us
+            Talk to us
           </a>
           .
         </p>
@@ -251,7 +251,7 @@ export default function OwnerLogin() {
           Tablet: the whole background, with the card floating on it.
           Desktop: the left 45%.
       */}
-      <div className="relative flex shrink-0 flex-col overflow-hidden px-6 pb-10 pt-12 sm:px-10 sm:pb-8 sm:pt-10 lg:w-[45%] lg:justify-between lg:p-12">
+      <div className="relative flex flex-1 flex-col justify-between gap-8 overflow-hidden px-6 pb-10 pt-12 sm:flex-none sm:justify-start sm:gap-0 sm:px-10 sm:pb-8 sm:pt-10 lg:w-[45%] lg:justify-between lg:p-12">
         <MonogramWash className="pointer-events-none absolute -bottom-24 -left-16 h-[420px] w-[420px] lg:-bottom-40 lg:-left-28 lg:h-[720px] lg:w-[720px]" />
 
         <div className="relative">
@@ -260,7 +260,7 @@ export default function OwnerLogin() {
           <BrandLogo size={124} showWordmark tone="cream" className="hidden lg:block" />
         </div>
 
-        <div className="relative mt-8 lg:mt-0">
+        <div className="relative mt-8 motion-safe:animate-ledger-rise lg:mt-0" style={{ animationDelay: '80ms' }}>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#D35224]">
             {moment.greeting}
           </p>
@@ -282,8 +282,8 @@ export default function OwnerLogin() {
           phone and tablet, so the two read as one surface rather than two
           stacked blocks. On desktop it is a plain column.
       */}
-      <div className="relative flex flex-1 items-start justify-center rounded-t-[28px] bg-gray-50 px-6 pb-10 pt-8 sm:items-center sm:rounded-none sm:bg-transparent sm:px-10 sm:py-10 lg:bg-gray-50 lg:py-12">
-        <div className="w-full max-w-sm motion-safe:animate-ledger-rise sm:max-w-md lg:max-w-sm">
+      <div className="relative flex shrink-0 items-start justify-center rounded-t-[28px] bg-gray-50 px-6 pb-8 pt-7 motion-safe:animate-sheet-rise sm:flex-1 sm:items-center sm:rounded-none sm:bg-transparent sm:px-10 sm:py-10 sm:animate-none lg:bg-gray-50 lg:py-12">
+        <div className="w-full max-w-sm sm:max-w-md sm:motion-safe:animate-ledger-rise lg:max-w-sm">
           {/* Tablet only: the form becomes a card floating on the brand
               field, which is how a counter iPad expects to look. */}
           <div className="sm:rounded-3xl sm:bg-white sm:p-9 sm:shadow-[0_24px_60px_-20px_rgba(0,0,0,0.55)] lg:rounded-none lg:bg-transparent lg:p-0 lg:shadow-none">
