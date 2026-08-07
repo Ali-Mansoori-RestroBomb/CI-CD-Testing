@@ -245,13 +245,13 @@ export default function OwnerLogin() {
   );
 
   return (
-    <div className="min-h-dvh bg-[#111] lg:flex">
+    <div className="flex min-h-dvh flex-col bg-[#111] lg:flex-row">
       {/* ── Brand field ────────────────────────────────────────────────────
           Phone: a compact band, so the keyboard never buries the button.
           Tablet: the whole background, with the card floating on it.
           Desktop: the left 45%.
       */}
-      <div className="relative overflow-hidden px-6 pb-10 pt-12 sm:px-10 sm:pb-8 sm:pt-10 lg:flex lg:w-[45%] lg:flex-col lg:justify-between lg:p-12 lg:pb-12">
+      <div className="relative flex shrink-0 flex-col overflow-hidden px-6 pb-10 pt-12 sm:px-10 sm:pb-8 sm:pt-10 lg:w-[45%] lg:justify-between lg:p-12">
         <MonogramWash className="pointer-events-none absolute -bottom-24 -left-16 h-[420px] w-[420px] lg:-bottom-40 lg:-left-28 lg:h-[720px] lg:w-[720px]" />
 
         <div className="relative">
@@ -282,7 +282,7 @@ export default function OwnerLogin() {
           phone and tablet, so the two read as one surface rather than two
           stacked blocks. On desktop it is a plain column.
       */}
-      <div className="relative flex flex-1 items-start justify-center rounded-t-[28px] bg-gray-50 px-6 pb-12 pt-8 sm:items-center sm:rounded-none sm:bg-transparent sm:px-10 sm:pt-4 lg:items-center lg:bg-gray-50 lg:py-12">
+      <div className="relative flex flex-1 items-start justify-center rounded-t-[28px] bg-gray-50 px-6 pb-10 pt-8 sm:items-center sm:rounded-none sm:bg-transparent sm:px-10 sm:py-10 lg:bg-gray-50 lg:py-12">
         <div className="w-full max-w-sm motion-safe:animate-ledger-rise sm:max-w-md lg:max-w-sm">
           {/* Tablet only: the form becomes a card floating on the brand
               field, which is how a counter iPad expects to look. */}
