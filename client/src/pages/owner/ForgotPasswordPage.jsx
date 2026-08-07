@@ -78,7 +78,10 @@ export default function ForgotPasswordPage() {
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
           <div className="flex justify-center"><BrandLogo size={46} showWordmark /></div>
-          <p className="mt-2 text-sm text-gray-500">Restaurant owner – reset password</p>
+          {/* Team members go through this too now — it used to look up only the
+              owner, so everyone else got the "if an account exists" line and no
+              email, forever. */}
+          <p className="mt-2 text-sm text-gray-500">Owner or team member – reset password</p>
         </div>
         <Card className="!rounded-2xl shadow-lg">
           {step === 1 ? (

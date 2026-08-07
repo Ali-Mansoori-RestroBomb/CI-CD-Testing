@@ -32,6 +32,15 @@ const StaffSchema = new Schema(
     createdByModel: { type: String, enum: ['Restaurant', 'Staff'] },
     isActive: { type: Boolean, default: true },
     deactivatedAt: { type: Date, default: null },
+    /**
+     * Self-service password reset, mirroring the owner's fields on Restaurant.
+     * Until these existed a team member who forgot their password had no route
+     * back at all — forgot-password only ever looked at the owner.
+     */
+    otpCode: { type: String },
+    otpExpiresAt: { type: Date },
+    otpAttempts: { type: Number },
+    otpLockedUntil: { type: Date },
   },
   { timestamps: true }
 );

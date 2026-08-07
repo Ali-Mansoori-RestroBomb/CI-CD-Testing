@@ -105,11 +105,33 @@ const NAV_GROUPS = [
   ]},
 ];
 
+/**
+ * The role given to members on a from-scratch role preset (#28).
+ *
+ * It deliberately matches none of the `roles` lists below — there is no
+ * built-in role underneath it. Filtering on it the ordinary way therefore
+ * removed every link and left the member staring at an empty app, so it gets
+ * the allow-list treatment instead: anything not owner-only, gated purely by
+ * their ticks. That mirrors requireRestaurantRole + enforceModulePermissions,
+ * which is what the server will actually let them through.
+ */
+const CUSTOM_ROLE = 'custom';
+
+/** Which links a role may see before its ticks are consulted. */
+function roleAllows(link, role) {
+  return role === CUSTOM_ROLE
+    ? link.roles.some((r) => r !== 'owner')   // owner-only routes are never inherited
+    : link.roles.includes(role);
+}
+
 export function buildSidebarGroups(restaurant, role, permissions) {
+  const strict = role === CUSTOM_ROLE;
   if (restaurant?.plan?.tier === 'marketing') {
     return MARKETING_NAV_GROUPS.map((group) => ({
       section: group.section,
-      links: group.links.filter((l) => l.roles.includes(role)).filter((l) => canAccessNavPath(permissions, l.to)),
+      links: group.links
+        .filter((l) => roleAllows(l, role))
+        .filter((l) => canAccessNavPath(permissions, l.to, { strict })),
     })).filter((g) => g.links.length > 0);
   }
   const isCafe = restaurant?.segment === 'cafe';
@@ -120,10 +142,10 @@ export function buildSidebarGroups(restaurant, role, permissions) {
   return NAV_GROUPS.map((group) => {
     if (group.segment === 'qsr' && !isQsr) return null;
     const filteredLinks = group.links
-      .filter((l) => l.roles.includes(role))
+      .filter((l) => roleAllows(l, role))
       // Per-member module ticks (#28). Hiding a link the server will 403 is the
       // whole point — a visible link that errors reads as a broken product.
-      .filter((l) => canAccessNavPath(permissions, l.to))
+      .filter((l) => canAccessNavPath(permissions, l.to, { strict }))
       .filter((l) => !l.feature || !restaurant || hasPlanFeature(restaurant, l.feature))
       .filter((l) => !(isCafe && l.hideForCafe))
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
@@ -380,7 +402,21 @@ export default function OwnerLayout() {
         restaurantId={restaurant?._id}
         userRole={role}
       />
-      {restaurant && isExpired ? (
+      {/* Nothing this member can open. Reachable when a role preset grants only
+          areas the plan has switched off, and previously it rendered as a blank
+          app with no nav and no explanation — the bounce in the effect above
+          has nowhere to send them. Say what happened instead. */}
+      {restaurant && !isExpired && sidebarGroups.length === 0 ? (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-4">
+          <div className="max-w-md rounded-xl border border-gray-200 bg-white p-6 text-center">
+            <h2 className="text-xl font-semibold text-gray-900">No areas enabled</h2>
+            <p className="mt-2 text-gray-600">
+              Your account does not have access to any part of the dashboard yet. Ask the owner to
+              enable an area for you from the Team page.
+            </p>
+          </div>
+        </div>
+      ) : restaurant && isExpired ? (
         <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-4">
           <div className="max-w-md rounded-xl border border-red-200 bg-red-50 p-6 text-center">
             <h2 className="text-xl font-semibold text-red-900">Plan expired</h2>

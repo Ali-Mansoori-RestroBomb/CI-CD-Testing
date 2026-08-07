@@ -154,15 +154,23 @@ export const MODULE_NAV_PATHS = {
   settings: ['/settings', '/connect/import', '/aggregator', '/support', '/launchpad'],
 };
 
-/** Can a member with these ticks open this nav page? */
-export function canAccessNavPath(permissions, path) {
-  if (!Array.isArray(permissions) || permissions.length === 0) return true;
+/**
+ * Can a member with these ticks open this nav page?
+ *
+ * `strict` mirrors the server's allow-list mode for a from-scratch custom role
+ * (see enforceModulePermissions): with no built-in role underneath, nothing is
+ * implied, so an unmapped path is HIDDEN rather than waved through. Leaving it
+ * open would put links in the sidebar that the server then 403s.
+ */
+export function canAccessNavPath(permissions, path, { strict = false } = {}) {
+  const perms = Array.isArray(permissions) ? permissions : [];
+  if (!strict && perms.length === 0) return true;
   for (const [mod, paths] of Object.entries(MODULE_NAV_PATHS)) {
     if (paths.includes(path)) {
-      return permissions.some((p) => p === mod || p.startsWith(`${mod}:`));
+      return perms.some((p) => p === mod || p.startsWith(`${mod}:`));
     }
   }
-  return true;   // unmapped path — never hide it
+  return !strict;   // unmapped path — never hidden from a built-in role
 }
 
 /** What level is set for a module: 'none' | 'choose' | 'full'. */

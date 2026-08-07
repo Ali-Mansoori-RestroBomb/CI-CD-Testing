@@ -155,7 +155,22 @@ export default function StaffPage() {
     }
   };
 
-  const roleLabel = (r) => (r === 'manager' ? 'Manager' : r === 'supervisor' ? 'Supervisor' : r === 'cashier' ? 'Cashier' : r === 'captain' ? 'Captain' : 'Kitchen');
+  // A lookup rather than a ternary chain: the old chain had no arm for
+  // accountant or custom, so both fell through and were listed as "Kitchen".
+  const ROLE_LABELS = {
+    manager: 'Manager',
+    supervisor: 'Supervisor',
+    cashier: 'Cashier',
+    captain: 'Captain',
+    kitchen: 'Kitchen',
+    accountant: 'Accountant',
+    custom: 'Custom role',
+  };
+  const roleLabel = (r) => ROLE_LABELS[r] || r || '—';
+
+  // Deactivate / reactivate and the Access panel are all owner-only on the
+  // server. Rendering them for a manager only ever produced a 403.
+  const isOwner = user?.role === 'owner';
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -191,7 +206,9 @@ export default function StaffPage() {
               value={addPassword}
               onChange={(e) => setAddPassword(e.target.value)}
               required
-              placeholder="••••••••"
+              minLength={8}
+              autoComplete="new-password"
+              placeholder="At least 8 characters"
             />
             <Input
               label="Name (optional)"
@@ -282,37 +299,48 @@ export default function StaffPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right space-x-2">
-                    <button
-                      onClick={() => handleToggleActive(s)}
-                      disabled={togglingId === s._id}
-                      className={`text-xs ${
-                        s.isActive !== false ? 'text-orange-500' : 'text-blue-500'
-                      } hover:underline disabled:opacity-40`}
-                    >
-                      {togglingId === s._id
-                        ? 'Updating...'
-                        : s.isActive !== false ? 'Deactivate' : 'Reactivate'}
-                    </button>
-                    <button
-                      onClick={() => { setEditId(editId === s._id ? null : s._id); setAccessId(null); }}
-                      className="text-xs text-blue-600 hover:underline"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      onClick={() => { setAccessId(accessId === s._id ? null : s._id); setEditId(null); }}
-                      className="text-xs text-blue-600 hover:underline"
-                    >
-                      {(s.permissions || []).length > 0 ? `Access (${s.permissions.length})` : 'Access'}
-                    </button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      loading={deleteId === s._id}
-                      onClick={() => handleDelete(s._id)}
-                    >
-                      Remove
-                    </Button>
+                    {isOwner && (
+                      <button
+                        onClick={() => handleToggleActive(s)}
+                        disabled={togglingId === s._id}
+                        className={`text-xs ${
+                          s.isActive !== false ? 'text-orange-500' : 'text-blue-500'
+                        } hover:underline disabled:opacity-40`}
+                      >
+                        {togglingId === s._id
+                          ? 'Updating...'
+                          : s.isActive !== false ? 'Deactivate' : 'Reactivate'}
+                      </button>
+                    )}
+                    {/* A manager may not edit or remove a manager or an
+                        accountant — the server refuses, so the button should
+                        not be there to press. */}
+                    {(isOwner || !['manager', 'accountant'].includes(s.role)) && (
+                      <>
+                        <button
+                          onClick={() => { setEditId(editId === s._id ? null : s._id); setAccessId(null); }}
+                          className="text-xs text-blue-600 hover:underline"
+                        >
+                          Edit
+                        </button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          loading={deleteId === s._id}
+                          onClick={() => handleDelete(s._id)}
+                        >
+                          Remove
+                        </Button>
+                      </>
+                    )}
+                    {isOwner && (
+                      <button
+                        onClick={() => { setAccessId(accessId === s._id ? null : s._id); setEditId(null); }}
+                        className="text-xs text-blue-600 hover:underline"
+                      >
+                        {(s.permissions || []).length > 0 ? `Access (${s.permissions.length})` : 'Access'}
+                      </button>
+                    )}
                   </td>
                 </tr>
                 {/* Directly beneath the member's own row (#28). Rendered after

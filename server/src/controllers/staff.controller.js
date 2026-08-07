@@ -7,6 +7,23 @@ import { getAllowedStaffRoles } from '../config/plans.js';
 import { saveOwnerPushSubscription, isPushConfigured, removeOwnerPushSubscriptionsForUser } from '../services/push.service.js';
 import Session from '../models/Session.js';
 
+/**
+ * Roles only an owner may hand out — and, it follows, only an owner may touch.
+ *
+ * A manager is blocked from CREATING a manager or an accountant, but nothing
+ * stopped them editing an existing one: resetting an accountant's password and
+ * signing in as them handed a manager the P&L they were refused at creation.
+ * Deleting one had the same hole. Editing yourself is always allowed.
+ */
+const OWNER_ONLY_ROLES = ['manager', 'accountant'];
+
+function assertSeniorityOver(req, staff, verb) {
+  if (req.user.role === 'owner') return null;
+  if (String(staff._id) === String(req.user.id)) return null;
+  if (!OWNER_ONLY_ROLES.includes(staff.role)) return null;
+  return `Only the owner can ${verb} a ${staff.role}`;
+}
+
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
   if (!restaurantId || req.user.restaurantId?.toString() !== restaurantId) {
@@ -49,6 +66,12 @@ export async function create(req, res, next) {
     const { email, password, name, role, permissions, customRoleId } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password required' });
+    }
+    // The same floor updateStaff enforces. Without it here a member could be
+    // created with a one-character password that they could then never change
+    // to anything equally short — a rule that only applied to edits.
+    if (String(password).length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters' });
     }
     // A role preset supplies both the base role and the permissions (#28).
     let preset = null;
@@ -134,6 +157,8 @@ export async function remove(req, res, next) {
     if (req.user.role !== 'owner' && req.user.id === staffId) {
       return res.status(400).json({ error: 'Cannot delete yourself' });
     }
+    const denied = assertSeniorityOver(req, staff, 'remove');
+    if (denied) return res.status(403).json({ error: denied });
     await Staff.deleteOne({ _id: staffId, restaurantId });
     // `authenticate` only ever checks the Session row — it never re-reads the
     // Staff document — so deleting the record on its own leaves a removed
@@ -259,6 +284,9 @@ export async function updateStaff(req, res, next) {
     const staff = await Staff.findOne({ _id: staffId, restaurantId });
     if (!staff) return res.status(404).json({ error: 'Team member not found' });
 
+    const denied = assertSeniorityOver(req, staff, 'edit');
+    if (denied) return res.status(403).json({ error: denied });
+
     let roleChanged = false;
 
     // Switching to (or off) a role preset (#28). null clears the link.
@@ -279,6 +307,15 @@ export async function updateStaff(req, res, next) {
         staff.customRoleId = null;
         roleChanged = true;
       }
+    }
+
+    // A preset dictates the base role, so a bare `role` alongside one is a
+    // contradiction. Silently ignoring it returned 200 with nothing changed,
+    // which reads as a save that worked.
+    if (role !== undefined && role !== staff.role && staff.customRoleId) {
+      return res.status(400).json({
+        error: 'This member is on a role preset, which sets their role. Move them off it first.',
+      });
     }
 
     if (role !== undefined && role !== staff.role && !staff.customRoleId) {

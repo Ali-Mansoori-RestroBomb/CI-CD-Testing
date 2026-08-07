@@ -6,7 +6,7 @@ import Staff from '../models/Staff.js';
 import CustomRole from '../models/CustomRole.js';
 import AuditLog from '../models/AuditLog.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
-import { hashPassword, comparePassword, signToken, generateOtp } from '../services/auth.service.js';
+import { hashPassword, comparePassword, signToken, generateOtp, DEFAULT_JWT_EXPIRY_MS } from '../services/auth.service.js';
 import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
 import { applySegmentTemplate } from '../config/plans.js';
 import { normalizePhoneForLookup } from '../models/Customer.js';
@@ -20,6 +20,9 @@ function hashOtp(otp) {
 
 /** Dummy bcrypt hash for constant-time comparison when user not found (mitigates timing attacks). */
 const DUMMY_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
+
+/** Shape-check for an id arriving from the client, before it reaches a query. */
+const OBJECT_ID_RE = /^[a-f\d]{24}$/i;
 
 /** Case-insensitive exact match for owner email (stored casing may vary). */
 function ownerEmailRegexExact(emailRaw) {
@@ -158,7 +161,7 @@ export async function register(req, res, next) {
       role: 'owner',
     });
     await createSession(token, restaurant._id, 'Restaurant', restaurant._id, req);
-    setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
+    setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
     res.status(201).json({
       user: {
         id: restaurant._id,
@@ -199,7 +202,10 @@ export async function login(req, res, next) {
     const ownerHash = restaurant?.owner?.passwordHash || DUMMY_HASH;
     const ownerMatch = await comparePassword(password, ownerHash);
     if (restaurant && ownerMatch) {
-      if (roleHint !== 'owner') return res.status(401).json({ error: 'Wrong role for this account' });
+      // The chip is a hint, not a gate. Staff have been issued their token from
+      // the DB role for a while — and the screen says as much — but an owner who
+      // left the tab on "Manager" was still turned away, so the promise on the
+      // page was only half true.
       const token = signToken({
         id: restaurant._id.toString(),
         restaurantId: restaurant._id.toString(),
@@ -214,7 +220,7 @@ export async function login(req, res, next) {
         ).catch(() => {});
       }
       await createSession(token, restaurant._id, 'Restaurant', restaurant._id, req);
-      setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
+      setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
       return res.json({
         user: {
           id: restaurant._id,
@@ -243,7 +249,7 @@ export async function login(req, res, next) {
         });
         RestaurantGroup.updateOne({ _id: group._id }, { $set: { ownerLastLoginAt: new Date() } }).catch(() => {});
         await createSession(token, group._id, 'RestaurantGroup', null, req);
-        setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
+        setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
         return res.json({
           kind: 'group',
           user: { id: group._id, role: 'group_owner', groupId: group._id, email: group.owner.email },
@@ -256,27 +262,56 @@ export async function login(req, res, next) {
     // email alone does not identify the account; the PASSWORD says which branch.
     // Matching whichever document Mongo returned first left every branch but
     // one unreachable, and could drop someone into the wrong tenant entirely.
-    const candidates = await Staff.find({ email: email.trim().toLowerCase() })
+    // A second round-trip carries the branch the member picked (see below).
+    const pickedBranch = OBJECT_ID_RE.test(String(req.body.restaurantId || ''))
+      ? req.body.restaurantId
+      : null;
+    const candidates = await Staff.find({
+      email: email.trim().toLowerCase(),
+      ...(pickedBranch ? { restaurantId: pickedBranch } : {}),
+    })
       .sort({ createdAt: 1 })
       // Bounded so one sign-in can never fan out into an unbounded run of
       // bcrypt comparisons. No real chain comes near this.
       .limit(10);
 
-    let staff = null;
+    const matches = [];
     for (const candidate of candidates) {
-      if (!(await comparePassword(password, candidate.passwordHash))) continue;
-      // An active account wins outright. A deactivated match is remembered only
-      // so the reply can say "deactivated" rather than "wrong password".
-      if (candidate.isActive !== false) { staff = candidate; break; }
-      staff ??= candidate;
+      if (await comparePassword(password, candidate.passwordHash)) matches.push(candidate);
     }
     // Same constant-time cost as a hit, so a miss cannot be timed. (When there
     // ARE candidates the loop above has already paid it.)
     if (!candidates.length) await comparePassword(password, DUMMY_HASH);
-    if (!staff) return res.status(401).json({ error: 'Invalid email or password' });
-    if (staff.isActive === false) {
+    if (!matches.length) return res.status(401).json({ error: 'Invalid email or password' });
+
+    const usable = matches.filter((m) => m.isActive !== false);
+    // Every match is switched off — say so, rather than "wrong password".
+    if (!usable.length) {
       return res.status(403).json({ error: 'Account deactivated. Contact your manager.' });
     }
+
+    // The same credentials open an account at more than one branch, so the
+    // password alone cannot say which one they meant. Ask.
+    //
+    // Nothing about the branches is disclosed until the password has ALREADY
+    // matched, which is what keeps this from becoming a way to discover where
+    // an address holds an account. No token and no cookie are issued here.
+    if (usable.length > 1) {
+      const names = await Restaurant.find({ _id: { $in: usable.map((s) => s.restaurantId) } })
+        .select('name')
+        .lean();
+      const nameById = new Map(names.map((r) => [String(r._id), r.name]));
+      return res.json({
+        needsBranch: true,
+        branches: usable.map((s) => ({
+          restaurantId: String(s.restaurantId),
+          name: nameById.get(String(s.restaurantId)) || 'Branch',
+          role: s.role,
+        })),
+      });
+    }
+
+    const staff = usable[0];
     // A linked role preset supplies the permissions unless this member has their
     // own override (#28). Resolved at sign-in, so editing a preset reaches
     // everyone on it once their (revoked) session forces a fresh login.
@@ -298,7 +333,7 @@ export async function login(req, res, next) {
       modulePerms,
     });
     await createSession(token, staff._id, 'Staff', staff.restaurantId, req);
-    setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
+    setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
     return res.json({
       user: {
         id: staff._id,
@@ -442,8 +477,16 @@ export async function requestPasswordReset(req, res, next) {
     if (!email) {
       return res.status(400).json({ error: 'Email required' });
     }
-    const restaurant = await Restaurant.findOne({ 'owner.email': email }).lean();
-    if (!restaurant) {
+    // Case-insensitive, to match how login resolves an owner. Exact equality
+    // here meant an owner stored as "Foo@x.com" could sign in but never reset.
+    const emailRe = ownerEmailRegexExact(email);
+    const restaurant = await Restaurant.findOne({ 'owner.email': emailRe }).lean();
+    // Team members were never looked up at all, so "Forgot password?" silently
+    // did nothing for everyone but the owner.
+    const staff = restaurant
+      ? []
+      : await Staff.find({ email: email.toLowerCase(), isActive: { $ne: false } }).select('_id');
+    if (!restaurant && !staff.length) {
       return res.status(200).json({ message: FORGOT_PASSWORD_MESSAGE });
     }
     if (!isEmailConfigured()) {
@@ -452,16 +495,30 @@ export async function requestPasswordReset(req, res, next) {
     const otp = generateOtp(6);
     const expiresAt = new Date(Date.now() + OTP_EXPIRY_MS);
     const otpHashed = hashOtp(otp);
-    await Restaurant.findOneAndUpdate(
-      { 'owner.email': email },
-      {
-        $set: {
-          'owner.otpCode': otpHashed,
-          'owner.otpExpiresAt': expiresAt,
-        },
-        $unset: { 'owner.otpAttempts': 1, 'owner.otpLockedUntil': 1 },
-      }
-    );
+    if (restaurant) {
+      await Restaurant.findOneAndUpdate(
+        { 'owner.email': emailRe },
+        {
+          $set: {
+            'owner.otpCode': otpHashed,
+            'owner.otpExpiresAt': expiresAt,
+          },
+          $unset: { 'owner.otpAttempts': 1, 'owner.otpLockedUntil': 1 },
+        }
+      );
+    } else {
+      // One address can hold an account at several branches of a chain. The OTP
+      // proves control of that inbox, so it unlocks all of them together —
+      // anything narrower would need a branch to pick before the code is sent,
+      // which would disclose where the address holds accounts.
+      await Staff.updateMany(
+        { _id: { $in: staff.map((s) => s._id) } },
+        {
+          $set: { otpCode: otpHashed, otpExpiresAt: expiresAt },
+          $unset: { otpAttempts: 1, otpLockedUntil: 1 },
+        }
+      );
+    }
     await sendPasswordResetOtp({ to: email, otp });
     return res.status(200).json({ message: FORGOT_PASSWORD_MESSAGE });
   } catch (err) {
@@ -480,48 +537,88 @@ export async function resetPasswordWithOtp(req, res, next) {
     if (String(newPassword).length < 8) {
       return res.status(400).json({ error: 'Password must be at least 8 characters' });
     }
-    const restaurant = await Restaurant.findOne({ 'owner.email': email });
-    if (!restaurant) {
+    // Case-insensitive, to match login and requestPasswordReset.
+    const emailRe = ownerEmailRegexExact(email);
+    const restaurant = await Restaurant.findOne({ 'owner.email': emailRe });
+    const staff = restaurant
+      ? []
+      : await Staff.find({ email: email.toLowerCase(), isActive: { $ne: false } });
+    if (!restaurant && !staff.length) {
       return res.status(400).json({ error: 'Invalid or expired reset code.' });
     }
     const now = new Date();
-    const lockedUntil = restaurant.owner?.otpLockedUntil;
+    // The owner keeps their OTP under `owner.*`; a team member holds the same
+    // four fields at the top level. One shape covers both from here down.
+    const holder = restaurant ? restaurant.owner : staff[0];
+    const lockedUntil = holder?.otpLockedUntil;
     if (lockedUntil && now < new Date(lockedUntil)) {
       return res.status(429).json({
         error: 'Too many attempts. Try again in 15 minutes.',
       });
     }
-    const storedOtp = restaurant.owner?.otpCode;
-    const expiresAt = restaurant.owner?.otpExpiresAt;
+    const storedOtp = holder?.otpCode;
+    const expiresAt = holder?.otpExpiresAt;
     const inputHash = hashOtp(otp);
     if (!storedOtp || !expiresAt || now > new Date(expiresAt) || inputHash !== storedOtp) {
-      const attempts = (restaurant.owner?.otpAttempts || 0) + 1;
-      const updates =
-        attempts >= 5
-          ? {
-              $set: {
-                'owner.otpAttempts': 0,
-                'owner.otpLockedUntil': new Date(Date.now() + 15 * 60 * 1000),
-              },
-              $unset: { 'owner.otpCode': 1, 'owner.otpExpiresAt': 1 },
-            }
-          : { $set: { 'owner.otpAttempts': attempts } };
-      await Restaurant.findOneAndUpdate({ 'owner.email': email }, updates);
+      const attempts = (holder?.otpAttempts || 0) + 1;
+      const lockOut = attempts >= 5;
+      if (restaurant) {
+        await Restaurant.findOneAndUpdate(
+          { 'owner.email': emailRe },
+          lockOut
+            ? {
+                $set: {
+                  'owner.otpAttempts': 0,
+                  'owner.otpLockedUntil': new Date(Date.now() + 15 * 60 * 1000),
+                },
+                $unset: { 'owner.otpCode': 1, 'owner.otpExpiresAt': 1 },
+              }
+            : { $set: { 'owner.otpAttempts': attempts } }
+        );
+      } else {
+        await Staff.updateMany(
+          { _id: { $in: staff.map((s) => s._id) } },
+          lockOut
+            ? {
+                $set: { otpAttempts: 0, otpLockedUntil: new Date(Date.now() + 15 * 60 * 1000) },
+                $unset: { otpCode: 1, otpExpiresAt: 1 },
+              }
+            : { $set: { otpAttempts: attempts } }
+        );
+      }
       return res.status(401).json({ error: 'Invalid or expired reset code.' });
     }
     const passwordHash = await hashPassword(newPassword);
-    await Restaurant.findOneAndUpdate(
-      { 'owner.email': email },
-      {
-        $set: { 'owner.passwordHash': passwordHash },
-        $unset: {
-          'owner.otpCode': 1,
-          'owner.otpExpiresAt': 1,
-          'owner.otpAttempts': 1,
-          'owner.otpLockedUntil': 1,
-        },
-      }
-    );
+    if (restaurant) {
+      await Restaurant.findOneAndUpdate(
+        { 'owner.email': emailRe },
+        {
+          $set: { 'owner.passwordHash': passwordHash },
+          $unset: {
+            'owner.otpCode': 1,
+            'owner.otpExpiresAt': 1,
+            'owner.otpAttempts': 1,
+            'owner.otpLockedUntil': 1,
+          },
+        }
+      );
+    } else {
+      const ids = staff.map((s) => s._id);
+      await Staff.updateMany(
+        { _id: { $in: ids } },
+        {
+          $set: { passwordHash },
+          $unset: { otpCode: 1, otpExpiresAt: 1, otpAttempts: 1, otpLockedUntil: 1 },
+        }
+      );
+      // The password is in the token's blast radius the moment it changes —
+      // every live session on these accounts has to go, same as an owner-driven
+      // reset from the Team page.
+      await Session.updateMany(
+        { userId: { $in: ids }, userModel: 'Staff', isRevoked: false },
+        { $set: { isRevoked: true, revokedAt: new Date() } }
+      );
+    }
     return res.status(200).json({ message: 'Password reset successfully. You can now log in.' });
   } catch (err) {
     next(err);
