@@ -72,8 +72,8 @@ const MonitorIcon = () => (
 );
 
 const PageFallback = () => (
-  <div className="flex h-full items-center justify-center">
-    <BrandLoader size={48} />
+  <div className="flex h-full min-h-[60vh] items-center justify-center">
+    <BrandLoader size={108} />
   </div>
 );
 

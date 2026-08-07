@@ -75,13 +75,37 @@ export default {
           '72%': { strokeDashoffset: '0', opacity: '1' },
           '100%': { strokeDashoffset: '0', opacity: '0' },
         },
-        /* The loader. Same normalised dash offset as mark-draw, but carried
-           past zero to -1 so the stroke draws on and then off in one pass,
-           which loops without a seam. */
-        'mark-trace': {
-          '0%': { strokeDashoffset: '1' },
-          '55%': { strokeDashoffset: '0' },
-          '100%': { strokeDashoffset: '-1' },
+        /* The loader, drawn like a signature: one contour traces from its
+           start point back to it, the second follows, and only then does the
+           solid mark land. Two keyframe sets rather than one shared set with
+           a delay, because the strokes must clear TOGETHER once the logo has
+           formed — staggered delays would clear them staggered too. */
+        'mark-stroke-a': {
+          '0%': { strokeDashoffset: '1', opacity: '0' },
+          '4%': { opacity: '1' },
+          '40%': { strokeDashoffset: '0', opacity: '1' },
+          '74%': { strokeDashoffset: '0', opacity: '1' },
+          '86%': { strokeDashoffset: '0', opacity: '0' },
+          '100%': { strokeDashoffset: '0', opacity: '0' },
+        },
+        'mark-stroke-b': {
+          '0%': { strokeDashoffset: '1', opacity: '0' },
+          '32%': { strokeDashoffset: '1', opacity: '0' },
+          '36%': { opacity: '1' },
+          '70%': { strokeDashoffset: '0', opacity: '1' },
+          '74%': { strokeDashoffset: '0', opacity: '1' },
+          '86%': { strokeDashoffset: '0', opacity: '0' },
+          '100%': { strokeDashoffset: '0', opacity: '0' },
+        },
+        /* The mark solidifying as the last stroke lands. It rests at 0.12
+           rather than 0, so a frame where no animation runs still shows a
+           logo instead of nothing. */
+        'mark-form': {
+          '0%': { opacity: '0.12' },
+          '62%': { opacity: '0.12' },
+          '78%': { opacity: '1' },
+          '90%': { opacity: '1' },
+          '100%': { opacity: '0.12' },
         },
         /* The service rail: a trail running the length of the line, then
            clearing so the next order can start. */
@@ -113,7 +137,9 @@ export default {
         'ledger-rise': 'ledger-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both',
         'sheet-rise': 'sheet-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both',
         'mark-draw': 'mark-draw 2.2s ease-out both',
-        'mark-trace': 'mark-trace 1.6s ease-in-out infinite',
+        'mark-stroke-a': 'mark-stroke-a 2.6s ease-in-out infinite',
+        'mark-stroke-b': 'mark-stroke-b 2.6s ease-in-out infinite',
+        'mark-form': 'mark-form 2.6s ease-out infinite',
         'wash-drift': 'wash-drift 16s ease-in-out infinite',
         'rail-fill': 'rail-fill 9s cubic-bezier(0.4, 0, 0.2, 1) infinite',
         /* backwards, so a staggered stage holds its dim 0% during its delay
