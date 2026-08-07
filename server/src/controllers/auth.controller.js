@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import Restaurant from '../models/Restaurant.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import Admin from '../models/Admin.js';
-import Staff from '../models/Staff.js';
+import Staff, { normalizeStaffPhone } from '../models/Staff.js';
 import CustomRole from '../models/CustomRole.js';
 import AuditLog from '../models/AuditLog.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
@@ -190,8 +190,12 @@ export async function login(req, res, next) {
     }
     const roleHint = requestedRole && RESTAURANT_ROLES.includes(requestedRole) ? requestedRole : 'owner';
 
+    // One field, either identity. The chip is a hint about which tab the user
+    // clicked, never a gate — it used to suppress the phone lookup unless the
+    // tab happened to say "owner", so an owner on the wrong tab could not sign
+    // in with their number at all.
     let restaurant = await Restaurant.findOne({ 'owner.email': ownerEmailRegexExact(email) });
-    if (!restaurant && roleHint === 'owner') {
+    if (!restaurant) {
       const phoneNorm = normalizePhoneForLookup(email);
       if (phoneNorm) {
         restaurant = await Restaurant.findOne({
@@ -262,14 +266,14 @@ export async function login(req, res, next) {
     // email alone does not identify the account; the PASSWORD says which branch.
     // Matching whichever document Mongo returned first left every branch but
     // one unreachable, and could drop someone into the wrong tenant entirely.
-    // A second round-trip carries the branch the member picked (see below).
-    const pickedBranch = OBJECT_ID_RE.test(String(req.body.restaurantId || ''))
-      ? req.body.restaurantId
-      : null;
-    const candidates = await Staff.find({
-      email: email.trim().toLowerCase(),
-      ...(pickedBranch ? { restaurantId: pickedBranch } : {}),
-    })
+    // A team member signs in with whichever they were given — a phone, an
+    // email, or either if they have both. One field on screen, both matched
+    // here, so nobody has to know which kind of account they were set up with.
+    const typedPhone = normalizeStaffPhone(email);
+    const staffIdentity = [{ email: email.trim().toLowerCase() }];
+    if (typedPhone) staffIdentity.push({ phone: typedPhone });
+
+    const candidates = await Staff.find({ $or: staffIdentity })
       .sort({ createdAt: 1 })
       // Bounded so one sign-in can never fan out into an unbounded run of
       // bcrypt comparisons. No real chain comes near this.
@@ -290,24 +294,16 @@ export async function login(req, res, next) {
       return res.status(403).json({ error: 'Account deactivated. Contact your manager.' });
     }
 
-    // The same credentials open an account at more than one branch, so the
-    // password alone cannot say which one they meant. Ask.
-    //
-    // Nothing about the branches is disclosed until the password has ALREADY
-    // matched, which is what keeps this from becoming a way to discover where
-    // an address holds an account. No token and no cookie are issued here.
+    // Unreachable once the partial unique index on { email } is in place — one
+    // live account per address is the rule now, and moving branches is a
+    // transfer rather than a second account. Kept as a guard because the index
+    // has to be built by a migration: on a database where that has not run yet,
+    // refusing is the only honest answer. Silently taking one would be the
+    // original bug back again, dropping someone into a branch at random.
     if (usable.length > 1) {
-      const names = await Restaurant.find({ _id: { $in: usable.map((s) => s.restaurantId) } })
-        .select('name')
-        .lean();
-      const nameById = new Map(names.map((r) => [String(r._id), r.name]));
-      return res.json({
-        needsBranch: true,
-        branches: usable.map((s) => ({
-          restaurantId: String(s.restaurantId),
-          name: nameById.get(String(s.restaurantId)) || 'Branch',
-          role: s.role,
-        })),
+      return res.status(409).json({
+        error: 'This email has more than one active account. Ask your owner to sort it out.',
+        code: 'STAFF_EMAIL_AMBIGUOUS',
       });
     }
 

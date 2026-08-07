@@ -117,6 +117,26 @@ const NAV_GROUPS = [
  */
 const CUSTOM_ROLE = 'custom';
 
+/**
+ * Roles pinned to one corner of the app — they never get the owner dashboard.
+ *
+ * The value is where they land; what they may OPEN is derived from the sidebar
+ * at render time, not listed here, so the guard cannot drift from the nav.
+ * Supervisor's landing is segment-dependent and is resolved at the call site.
+ */
+const PINNED_LANDING = {
+  kitchen: '/kitchen',
+  captain: '/captain',
+  cashier: '/tables',
+  accountant: '/reports/pnl',
+  supervisor: null,
+};
+
+/** Sub-pages that are reachable but never appear as a nav link of their own. */
+const EXTRA_ALLOWED_PATHS = {
+  accountant: ['/reports/pnl', '/reports/gst', '/reports/shifts', '/reports/expenses'],
+};
+
 /** Which links a role may see before its ticks are consulted. */
 function roleAllows(link, role) {
   return role === CUSTOM_ROLE
@@ -320,26 +340,30 @@ export default function OwnerLayout() {
   // async, so it is false on the first render (restaurant null) and true on the next
   // (restaurant loaded). If any hook ran after these returns, that flip would change
   // the hook count between renders and crash with React #300 ("rendered fewer hooks").
-  if (role === 'kitchen' && location.pathname !== '/kitchen') {
-    return <Navigate to="/kitchen" replace />;
-  }
-  if (role === 'captain' && location.pathname !== '/captain') {
-    return <Navigate to="/captain" replace />;
-  }
-  if (role === 'cashier' && location.pathname !== '/tables' && location.pathname !== '/table-map' && location.pathname !== '/expenses') {
-    return <Navigate to="/tables" replace />;
-  }
-  if (role === 'accountant' && !['/reports', '/reports/pnl', '/reports/gst', '/reports/shifts', '/reports/expenses', '/expenses'].includes(location.pathname)) {
-    return <Navigate to="/reports/pnl" replace />;
-  }
-  // Supervisor is an operational role: POS / order-taking / kitchen only — never the
-  // owner dashboard. Gate on `restaurant` so the landing is segment-correct (cafe/qsr
-  // → Fast POS, else Take order). Allowed pages mirror the supervisor sidebar links.
-  if (role === 'supervisor' && restaurant) {
-    const supervisorPaths = ['/kitchen', '/table-map', '/take-order', '/qsr-pos', '/orders'];
-    if (!supervisorPaths.includes(location.pathname)) {
+  //
+  // These allow-lists used to be written out by hand here, and they drifted from
+  // the nav that decides what each role is actually OFFERED. A cashier is given
+  // Cash Register and Redeem rewards in the sidebar, but this guard permitted
+  // only /tables, /table-map and /expenses — so both links bounced instantly
+  // back to /tables and read as dead buttons. Supervisors had the same dead
+  // Redeem link. Deriving the allow-list from `sidebarGroups` means the two can
+  // no longer disagree, whatever gets added to the nav later.
+  if (restaurant && role in PINNED_LANDING) {
+    const allowed = new Set([
+      ...sidebarGroups.flatMap((g) => g.links.map((l) => l.to)),
+      ...(EXTRA_ALLOWED_PATHS[role] || []),
+    ]);
+    if (!allowed.has(location.pathname)) {
       const cafeOrQsr = restaurant.segment === 'cafe' || restaurant.segment === 'qsr';
-      return <Navigate to={cafeOrQsr ? '/qsr-pos' : '/take-order'} replace />;
+      // Supervisor's landing is segment-dependent (cafe/qsr → Fast POS).
+      const pinned = role === 'supervisor' ? (cafeOrQsr ? '/qsr-pos' : '/take-order') : PINNED_LANDING[role];
+      // Sidebar first; then this role's own page even when the nav hides it —
+      // a captain at a cafe outlet has room service hidden by segment, but that
+      // queue is still the entire point of the role, so it beats a dead end.
+      const target = allowed.has(pinned)
+        ? pinned
+        : (landingPathFor(restaurant, role, modulePerms) || pinned);
+      if (target && target !== location.pathname) return <Navigate to={target} replace />;
     }
   }
 

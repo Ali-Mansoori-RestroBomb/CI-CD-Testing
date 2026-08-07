@@ -1,6 +1,6 @@
-// The P1/P2 tail of the team-login audit: the branch picker, self-service
-// password reset for team members, and the seniority gaps a manager could walk
-// through.
+// The P1/P2 tail of the team-login audit: one live account per email address,
+// moving between branches by transfer, self-service password reset for team
+// members, and the seniority gaps a manager could walk through.
 
 import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,6 +43,9 @@ before(async () => {
   staffCtrl = await import('../staff.controller.js');
   authCtrl = await import('../auth.controller.js');
   ({ hashPassword, comparePassword } = await import('../../services/auth.service.js'));
+  // Build the partial unique index up front — several of these tests exist to
+  // prove it bites, and index creation is otherwise async and racy.
+  await Staff.syncIndexes();
 });
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
@@ -68,88 +71,6 @@ async function mkBranch(name, email = `o${Math.random()}@x.com`) {
     plan: { tier: 'growth', isActive: true },
   });
 }
-
-// ── Branch picker ───────────────────────────────────────────────────────────
-
-describe('same email AND password at two branches', () => {
-  test('asks which branch, issuing no token', async () => {
-    const [a, b] = await Promise.all([mkBranch('9 Teas Andheri'), mkBranch('9 Teas Bandra')]);
-    const shared = await hashPassword('same-pass');
-    await Staff.create({ restaurantId: a._id, email: 'ravi@x.com', role: 'manager', passwordHash: shared });
-    await Staff.create({ restaurantId: b._id, email: 'ravi@x.com', role: 'cashier', passwordHash: shared });
-
-    const res = mkRes();
-    await authCtrl.login(loginReq({ email: 'ravi@x.com', password: 'same-pass' }), res, throwNext);
-
-    assert.equal(res.code, 200);
-    assert.equal(res.body.needsBranch, true);
-    assert.equal(res.body.user, undefined, 'a token was issued before the branch was chosen');
-    assert.equal(res.cookies.length, 0, 'a cookie was set before the branch was chosen');
-    assert.deepEqual(
-      res.body.branches.map((x) => x.name).sort(),
-      ['9 Teas Andheri', '9 Teas Bandra']
-    );
-    assert.deepEqual(res.body.branches.map((x) => x.role).sort(), ['cashier', 'manager']);
-    assert.equal(await Session.countDocuments({}), 0);
-  });
-
-  test('the second round-trip signs into the branch that was picked', async () => {
-    const [a, b] = await Promise.all([mkBranch('Branch A'), mkBranch('Branch B')]);
-    const shared = await hashPassword('same-pass');
-    await Staff.create({ restaurantId: a._id, email: 'ravi@x.com', role: 'manager', passwordHash: shared });
-    await Staff.create({ restaurantId: b._id, email: 'ravi@x.com', role: 'cashier', passwordHash: shared });
-
-    const res = mkRes();
-    await authCtrl.login(
-      loginReq({ email: 'ravi@x.com', password: 'same-pass', restaurantId: b._id.toString() }),
-      res, throwNext
-    );
-
-    assert.equal(res.code, 200);
-    assert.equal(res.body.needsBranch, undefined);
-    assert.equal(String(res.body.user.restaurantId), String(b._id));
-    assert.equal(res.body.user.role, 'cashier');
-    assert.equal(res.cookies.length, 1);
-  });
-
-  test('a wrong password never discloses a branch list', async () => {
-    const [a, b] = await Promise.all([mkBranch('Branch A'), mkBranch('Branch B')]);
-    const shared = await hashPassword('same-pass');
-    await Staff.create({ restaurantId: a._id, email: 'ravi@x.com', role: 'manager', passwordHash: shared });
-    await Staff.create({ restaurantId: b._id, email: 'ravi@x.com', role: 'cashier', passwordHash: shared });
-
-    const res = mkRes();
-    await authCtrl.login(loginReq({ email: 'ravi@x.com', password: 'nope' }), res, throwNext);
-    assert.equal(res.code, 401);
-    assert.equal(res.body.branches, undefined);
-  });
-
-  test('picking a branch the password does not open is refused', async () => {
-    const [a, b] = await Promise.all([mkBranch('Branch A'), mkBranch('Branch B')]);
-    await Staff.create({ restaurantId: a._id, email: 'ravi@x.com', role: 'manager', passwordHash: await hashPassword('a-pass') });
-    await Staff.create({ restaurantId: b._id, email: 'ravi@x.com', role: 'cashier', passwordHash: await hashPassword('b-pass') });
-
-    const res = mkRes();
-    await authCtrl.login(
-      loginReq({ email: 'ravi@x.com', password: 'a-pass', restaurantId: b._id.toString() }),
-      res, throwNext
-    );
-    assert.equal(res.code, 401);
-  });
-
-  test('a deactivated twin does not trigger the picker', async () => {
-    const [a, b] = await Promise.all([mkBranch('Branch A'), mkBranch('Branch B')]);
-    const shared = await hashPassword('same-pass');
-    await Staff.create({ restaurantId: a._id, email: 'ravi@x.com', role: 'manager', passwordHash: shared, isActive: false });
-    await Staff.create({ restaurantId: b._id, email: 'ravi@x.com', role: 'cashier', passwordHash: shared });
-
-    const res = mkRes();
-    await authCtrl.login(loginReq({ email: 'ravi@x.com', password: 'same-pass' }), res, throwNext);
-    assert.equal(res.code, 200);
-    assert.equal(res.body.needsBranch, undefined);
-    assert.equal(String(res.body.user.restaurantId), String(b._id));
-  });
-});
 
 // ── Owner sign-in no longer gated on the role chip ──────────────────────────
 
@@ -198,30 +119,6 @@ describe('forgot password', () => {
     const back = mkRes();
     await authCtrl.login(loginReq({ email: 'cook@x.com', password: 'brand-new-pass' }), back, throwNext);
     assert.equal(back.code, 200);
-  });
-
-  test('unlocks every branch the address holds, since the inbox is the proof', async () => {
-    const [a, b] = await Promise.all([mkBranch('Branch A'), mkBranch('Branch B')]);
-    const [sa, sb] = await Promise.all([
-      Staff.create({ restaurantId: a._id, email: 'both@x.com', role: 'manager', passwordHash: await hashPassword('a-pass') }),
-      Staff.create({ restaurantId: b._id, email: 'both@x.com', role: 'cashier', passwordHash: await hashPassword('b-pass') }),
-    ]);
-
-    await authCtrl.requestPasswordReset(loginReq({ email: 'both@x.com' }), mkRes(), throwNext);
-    const reset = mkRes();
-    await authCtrl.resetPasswordWithOtp(
-      loginReq({ email: 'both@x.com', otp: lastOtp(), newPassword: 'one-new-pass' }), reset, throwNext
-    );
-    assert.equal(reset.code, 200);
-
-    for (const s of [sa, sb]) {
-      const after = await Staff.findById(s._id).lean();
-      assert.equal(await comparePassword('one-new-pass', after.passwordHash), true);
-    }
-    // Identical credentials at both branches now — so the picker takes over.
-    const back = mkRes();
-    await authCtrl.login(loginReq({ email: 'both@x.com', password: 'one-new-pass' }), back, throwNext);
-    assert.equal(back.body.needsBranch, true);
   });
 
   test('rejects a wrong code and does not change the password', async () => {
@@ -380,5 +277,197 @@ describe('editing a member on a role preset', () => {
     assert.equal(res.code, 400);
     assert.match(res.body.error, /role preset/i);
     assert.equal((await Staff.findById(s._id).lean()).role, 'supervisor');
+  });
+});
+
+// ── Identity: phone or email, one live account each ─────────────────────────
+
+describe('a team member signs in with whatever they were given', () => {
+  const asOwner = (rid, body) => ({
+    user: { id: rid, role: 'owner', restaurantId: rid },
+    params: { restaurantId: rid },
+    body,
+  });
+
+  test('a phone-only member is created and can sign in by phone', async () => {
+    const r = await mkBranch('Branch A');
+    const rid = r._id.toString();
+    const res = mkRes();
+    await staffCtrl.create(
+      asOwner(rid, { phone: '+91 98765 43210', password: 'password123', role: 'kitchen', name: 'Ravi' }),
+      res, throwNext
+    );
+    assert.equal(res.code, 201);
+    // Stored canonically, so the same person cannot become two accounts.
+    assert.equal(res.body.phone, '9876543210');
+    assert.equal(res.body.email, undefined);
+
+    for (const typed of ['9876543210', '+91 98765 43210', '098765 43210']) {
+      const back = mkRes();
+      await authCtrl.login(loginReq({ email: typed, password: 'password123' }), back, throwNext);
+      assert.equal(back.code, 200, `could not sign in with "${typed}"`);
+      assert.equal(back.body.user.role, 'kitchen');
+    }
+  });
+
+  test('two phone-only members at one restaurant both save', async () => {
+    // The old {restaurantId, email} unique index indexed both as (rid, null)
+    // and rejected the second.
+    const r = await mkBranch('Branch A');
+    const rid = r._id.toString();
+    for (const phone of ['9000000001', '9000000002']) {
+      const res = mkRes();
+      await staffCtrl.create(asOwner(rid, { phone, password: 'password123', role: 'cashier' }), res, throwNext);
+      assert.equal(res.code, 201);
+    }
+    assert.equal(await Staff.countDocuments({ restaurantId: r._id }), 2);
+  });
+
+  test('neither a phone nor an email is refused', async () => {
+    const r = await mkBranch('Branch A');
+    const res = mkRes();
+    await staffCtrl.create(
+      asOwner(r._id.toString(), { password: 'password123', role: 'kitchen' }), res, throwNext
+    );
+    assert.equal(res.code, 400);
+    assert.match(res.body.error, /phone number or an email/i);
+  });
+
+  test('a phone already live elsewhere is refused, without naming the store', async () => {
+    const [a, b] = await Promise.all([mkBranch('Store A'), mkBranch('Unrelated Store')]);
+    await Staff.create({ restaurantId: b._id, phone: '9876500001', role: 'cashier', passwordHash: 'h' });
+    const res = mkRes();
+    await staffCtrl.create(
+      asOwner(a._id.toString(), { phone: '9876500001', password: 'password123', role: 'cashier' }),
+      res, throwNext
+    );
+    assert.equal(res.code, 409);
+    assert.doesNotMatch(res.body.error, /Unrelated Store/);
+  });
+
+  test('within one chain it names the branch and offers a transfer', async () => {
+    const gid = new mongoose.Types.ObjectId();
+    const [a, b] = await Promise.all([mkBranch('9 Teas Vasai'), mkBranch('9 Teas Virar')]);
+    await Promise.all([
+      Restaurant.updateOne({ _id: a._id }, { $set: { groupId: gid } }),
+      Restaurant.updateOne({ _id: b._id }, { $set: { groupId: gid } }),
+    ]);
+    await Staff.create({ restaurantId: a._id, phone: '9876500002', name: 'Ravi', role: 'manager', passwordHash: 'h' });
+
+    const res = mkRes();
+    await staffCtrl.create(
+      asOwner(b._id.toString(), { phone: '9876500002', password: 'password123', role: 'manager' }),
+      res, throwNext
+    );
+    assert.equal(res.code, 409);
+    assert.equal(res.body.code, 'STAFF_IN_CHAIN');
+    assert.match(res.body.error, /9 Teas Vasai/);
+  });
+
+  test('a deactivated account frees its number for reuse', async () => {
+    const r = await mkBranch('Branch A');
+    const rid = r._id.toString();
+    await Staff.create({
+      restaurantId: r._id, phone: '9876500003', role: 'cashier', passwordHash: 'h', isActive: false,
+    });
+    const res = mkRes();
+    await staffCtrl.create(
+      asOwner(rid, { phone: '9876500003', password: 'password123', role: 'cashier' }), res, throwNext
+    );
+    assert.equal(res.code, 201);
+  });
+});
+
+// ── Transfer between branches ───────────────────────────────────────────────
+
+describe('moving a member to another branch', () => {
+  let gid, a, b, outsider, member;
+
+  beforeEach(async () => {
+    gid = new mongoose.Types.ObjectId();
+    [a, b, outsider] = await Promise.all([mkBranch('Vasai'), mkBranch('Virar'), mkBranch('Someone Else')]);
+    await Promise.all([
+      Restaurant.updateOne({ _id: a._id }, { $set: { groupId: gid } }),
+      Restaurant.updateOne({ _id: b._id }, { $set: { groupId: gid } }),
+    ]);
+    member = await Staff.create({
+      restaurantId: a._id, phone: '9876511111', name: 'Ravi', role: 'manager', passwordHash: 'h',
+    });
+  });
+
+  const asOwnerOf = (r, staffId, body = {}) => ({
+    user: { id: r._id.toString(), role: 'owner', restaurantId: r._id.toString() },
+    params: { restaurantId: r._id.toString(), staffId: staffId?.toString() },
+    body,
+  });
+
+  test('lists only sibling branches', async () => {
+    const res = mkRes();
+    await staffCtrl.transferTargets(asOwnerOf(a), res, throwNext);
+    assert.deepEqual(res.body.map((x) => x.name), ['Virar']);
+  });
+
+  test('a restaurant outside a chain has nowhere to send anyone', async () => {
+    const res = mkRes();
+    await staffCtrl.transferTargets(asOwnerOf(outsider), res, throwNext);
+    assert.deepEqual(res.body, []);
+  });
+
+  test('moves the account and signs them out', async () => {
+    await Session.create({ userId: member._id, userModel: 'Staff', restaurantId: a._id, tokenHash: 'ravi-hash' });
+    const res = mkRes();
+    await staffCtrl.transfer(asOwnerOf(a, member._id, { toRestaurantId: b._id.toString() }), res, throwNext);
+
+    assert.equal(res.code, 200);
+    const after = await Staff.findById(member._id).lean();
+    assert.equal(String(after.restaurantId), String(b._id), 'they did not move');
+    assert.equal((await Session.findOne({ tokenHash: 'ravi-hash' }).lean()).isRevoked, true);
+    // One account still, not two.
+    assert.equal(await Staff.countDocuments({ phone: '9876511111' }), 1);
+  });
+
+  test('refuses a branch outside the chain', async () => {
+    const res = mkRes();
+    await staffCtrl.transfer(asOwnerOf(a, member._id, { toRestaurantId: outsider._id.toString() }), res, throwNext);
+    assert.equal(res.code, 403);
+    assert.equal(String((await Staff.findById(member._id).lean()).restaurantId), String(a._id));
+  });
+
+  test('drops a role preset, which belongs to the branch that built it', async () => {
+    const CustomRole = (await import('../../models/CustomRole.js')).default;
+    const preset = await CustomRole.create({
+      restaurantId: a._id, name: 'Floor lead', baseRole: 'supervisor', permissions: ['orders'],
+    });
+    await Staff.updateOne({ _id: member._id }, { $set: { customRoleId: preset._id, role: 'supervisor' } });
+
+    await staffCtrl.transfer(asOwnerOf(a, member._id, { toRestaurantId: b._id.toString() }), mkRes(), throwNext);
+    const after = await Staff.findById(member._id).lean();
+    assert.equal(after.customRoleId, null, 'carried a preset from the old branch');
+    assert.equal(after.role, 'supervisor', 'lost the base role too');
+  });
+
+  test('refuses when the destination plan does not allow that role', async () => {
+    await Restaurant.updateOne({ _id: b._id }, { $set: { 'plan.tier': 'starter' } });
+    await Staff.updateOne({ _id: member._id }, { $set: { role: 'supervisor' } });
+    const res = mkRes();
+    await staffCtrl.transfer(asOwnerOf(a, member._id, { toRestaurantId: b._id.toString() }), res, throwNext);
+    assert.equal(res.code, 400);
+    assert.match(res.body.error, /does not allow/i);
+  });
+
+  test('a manager cannot transfer a manager', async () => {
+    const mgr = await Staff.create({
+      restaurantId: a._id, phone: '9876522222', role: 'manager', passwordHash: 'h',
+    });
+    const res = mkRes();
+    await staffCtrl.transfer(
+      {
+        user: { id: mgr._id.toString(), role: 'manager', restaurantId: a._id.toString() },
+        params: { restaurantId: a._id.toString(), staffId: member._id.toString() },
+        body: { toRestaurantId: b._id.toString() },
+      },
+      res, throwNext
+    );
+    assert.equal(res.code, 403);
   });
 });

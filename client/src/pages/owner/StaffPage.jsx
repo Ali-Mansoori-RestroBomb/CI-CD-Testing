@@ -7,6 +7,8 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import Button from '../../components/ui/Button.jsx';
 import StaffAccessEditor from '../../components/owner/StaffAccessEditor.jsx';
 import StaffEditForm from '../../components/owner/StaffEditForm.jsx';
+import StaffTransferForm from '../../components/owner/StaffTransferForm.jsx';
+import { listTransferTargets } from '../../api/staff.js';
 import CustomRoleManager from '../../components/owner/CustomRoleManager.jsx';
 import ModuleAccessPicker from '../../components/owner/ModuleAccessPicker.jsx';
 import { permissionsForRole } from '../../config/roleMatrix.js';
@@ -27,6 +29,7 @@ export default function StaffPage() {
   const [error, setError] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [addEmail, setAddEmail] = useState('');
+  const [addPhone, setAddPhone] = useState('');
   const [addPassword, setAddPassword] = useState('');
   const [addName, setAddName] = useState('');
   const [addRole, setAddRole] = useState('manager');
@@ -68,6 +71,18 @@ export default function StaffPage() {
   }, [restaurantId]);
   useEffect(() => { fetchCustomRoles(); }, [fetchCustomRoles]);
 
+  // Sibling branches this member could be moved to. A restaurant outside a
+  // chain gets an empty list, and Transfer never appears — there is nowhere to
+  // move anyone to. Owner-only endpoint, so managers are not asked.
+  const [branches, setBranches] = useState([]);
+  const [transferId, setTransferId] = useState(null);
+  useEffect(() => {
+    if (!restaurantId || user?.role !== 'owner') return;
+    listTransferTargets(restaurantId)
+      .then(({ data }) => setBranches(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  }, [restaurantId, user?.role]);
+
   const sameAccess = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 
   const roleOptions = useMemo(() => {
@@ -96,7 +111,8 @@ export default function StaffPage() {
     setAddLoading(true);
     axios
       .post(`/restaurants/${restaurantId}/staff`, {
-        email: addEmail.trim(),
+        email: addEmail.trim() || undefined,
+        phone: addPhone.trim() || undefined,
         password: addPassword,
         name: addName.trim() || undefined,
         // A preset supplies the base role server-side, so only one is sent.
@@ -113,6 +129,7 @@ export default function StaffPage() {
       })
       .then(() => {
         setAddEmail('');
+        setAddPhone('');
         setAddPassword('');
         setAddName('');
         setAddRole('manager');
@@ -192,13 +209,22 @@ export default function StaffPage() {
         <form onSubmit={handleAdd} className="mb-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <h3 className="mb-3 text-lg font-semibold text-gray-900">New staff member</h3>
           <div className="grid gap-3 sm:grid-cols-2">
+            {/* Either identity is enough. Most floor staff have a phone and no
+                email, and demanding one only made owners invent addresses. */}
+            <Input
+              type="tel"
+              label="Phone"
+              value={addPhone}
+              onChange={(e) => setAddPhone(e.target.value)}
+              inputMode="numeric"
+              placeholder="9876543210"
+            />
             <Input
               type="email"
               label="Email"
               value={addEmail}
               onChange={(e) => setAddEmail(e.target.value)}
-              required
-              placeholder="staff@example.com"
+              placeholder="staff@example.com (optional)"
             />
             <Input
               type="password"
@@ -286,7 +312,10 @@ export default function StaffPage() {
                 <Fragment key={s._id}>
                 <tr>
                   <td className="px-4 py-3 text-sm text-gray-900">{s.name || '—'}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600">{s.email}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600">
+                    {s.phone && <span className="block">{s.phone}</span>}
+                    {s.email && <span className="block text-xs text-gray-400">{s.email}</span>}
+                  </td>
                   <td className="px-4 py-3 text-sm text-gray-600">{roleLabel(s.role)}</td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium ${
@@ -318,11 +347,20 @@ export default function StaffPage() {
                     {(isOwner || !['manager', 'accountant'].includes(s.role)) && (
                       <>
                         <button
-                          onClick={() => { setEditId(editId === s._id ? null : s._id); setAccessId(null); }}
+                          onClick={() => { setEditId(editId === s._id ? null : s._id); setAccessId(null); setTransferId(null); }}
                           className="text-xs text-blue-600 hover:underline"
                         >
                           Edit
                         </button>
+                        {/* Only where there is somewhere to move them to. */}
+                        {branches.length > 0 && (
+                          <button
+                            onClick={() => { setTransferId(transferId === s._id ? null : s._id); setEditId(null); setAccessId(null); }}
+                            className="text-xs text-blue-600 hover:underline"
+                          >
+                            Transfer
+                          </button>
+                        )}
                         <Button
                           variant="ghost"
                           size="sm"
@@ -356,6 +394,24 @@ export default function StaffPage() {
                         customRoles={customRoles}
                         onSaved={() => { setEditId(null); fetchStaff(); }}
                         onCancel={() => setEditId(null)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                {transferId === s._id && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-3">
+                      <StaffTransferForm
+                        restaurantId={restaurantId}
+                        member={s}
+                        branches={branches}
+                        onDone={(branch) => {
+                          setTransferId(null);
+                          setError('');
+                          fetchStaff();
+                          window.alert(`${s.name || s.email} now works at ${branch.name}.`);
+                        }}
+                        onCancel={() => setTransferId(null)}
                       />
                     </td>
                   </tr>

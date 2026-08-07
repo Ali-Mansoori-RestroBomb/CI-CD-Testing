@@ -3,9 +3,9 @@
 // 1. Removing a member must end their live sessions. `authenticate` only ever
 //    checks the Session row, never that the Staff doc still exists, so a
 //    delete that leaves the session alive keeps a fired member signed in.
-// 2. Staff login must resolve to the branch whose password was typed. The
-//    unique index is {restaurantId, email}, so one person legitimately holds an
-//    account at several branches of a chain.
+// 2. One person, one live account. The old {restaurantId, email} index let the
+//    same email exist at several branches, and sign-in could only ever reach
+//    one of them. Moving branches is a transfer now.
 // 3. Registration must keep the email the owner typed — losing it leaves them
 //    with no way back in once the signup token expires.
 
@@ -27,6 +27,9 @@ before(async () => {
   staffCtrl = await import('../staff.controller.js');
   authCtrl = await import('../auth.controller.js');
   ({ hashPassword } = await import('../../services/auth.service.js'));
+  // Several of these prove the unique index bites; building it is otherwise
+  // async and racy.
+  await Staff.syncIndexes();
 });
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
@@ -53,6 +56,23 @@ async function mkBranch(name, email) {
 }
 
 const loginReq = (body) => ({ body, headers: {}, ip: '1.1.1.1' });
+
+/**
+ * Run `fn` against a database that predates the unique index.
+ *
+ * The rows have to go before the index is rebuilt — leaving the duplicates in
+ * place makes the rebuild itself fail, which then strands every later test that
+ * expects the index to be there.
+ */
+async function withoutEmailIndex(fn) {
+  await Staff.collection.dropIndex('email_unique_active');
+  try {
+    await fn();
+  } finally {
+    await Staff.deleteMany({});
+    await Staff.syncIndexes();
+  }
+}
 
 // ── P0 #1 ───────────────────────────────────────────────────────────────────
 
@@ -105,22 +125,54 @@ describe('removing a team member', () => {
 // ── P0 #2 ───────────────────────────────────────────────────────────────────
 
 describe('one email, several branches', () => {
-  test('each branch password signs into that branch', async () => {
+  test('cannot happen at all any more — the second live account is refused', async () => {
+    // This WAS the P0: two live accounts on one email, and sign-in could only
+    // ever reach whichever Mongo returned first. It is now impossible by
+    // construction rather than resolved after the fact.
     const [a, b] = await Promise.all([mkBranch('9 Teas Andheri', 'a@x.com'), mkBranch('9 Teas Bandra', 'b@x.com')]);
     await Staff.create({ restaurantId: a._id, email: 'ravi@x.com', role: 'manager', passwordHash: await hashPassword('andheri-pass') });
-    await Staff.create({ restaurantId: b._id, email: 'ravi@x.com', role: 'cashier', passwordHash: await hashPassword('bandra-pass') });
 
-    const resA = mkRes();
-    await authCtrl.login(loginReq({ email: 'ravi@x.com', password: 'andheri-pass' }), resA, throwNext);
-    assert.equal(resA.code, 200);
-    assert.equal(String(resA.body.user.restaurantId), String(a._id), 'signed into the wrong branch');
-    assert.equal(resA.body.user.role, 'manager');
+    await assert.rejects(
+      Staff.create({ restaurantId: b._id, email: 'ravi@x.com', role: 'cashier', passwordHash: await hashPassword('bandra-pass') }),
+      /duplicate key|E11000/
+    );
 
-    const resB = mkRes();
-    await authCtrl.login(loginReq({ email: 'ravi@x.com', password: 'bandra-pass' }), resB, throwNext);
-    assert.equal(resB.code, 200);
-    assert.equal(String(resB.body.user.restaurantId), String(b._id), 'signed into the wrong branch');
-    assert.equal(resB.body.user.role, 'cashier');
+    const res = mkRes();
+    await authCtrl.login(loginReq({ email: 'ravi@x.com', password: 'andheri-pass' }), res, throwNext);
+    assert.equal(res.code, 200);
+    assert.equal(String(res.body.user.restaurantId), String(a._id));
+  });
+
+  test('the password still decides, on a database where the index has not been built', async () => {
+    // The migration builds that index; until it runs, duplicates can still be
+    // present. Matching the password against each candidate is what keeps a
+    // pre-migration database from dropping someone into a branch at random.
+    await withoutEmailIndex(async () => {
+      const [a, b] = await Promise.all([mkBranch('Old A', 'oa@x.com'), mkBranch('Old B', 'ob@x.com')]);
+      await Staff.create({ restaurantId: a._id, email: 'legacy@x.com', role: 'manager', passwordHash: await hashPassword('a-pass') });
+      await Staff.create({ restaurantId: b._id, email: 'legacy@x.com', role: 'cashier', passwordHash: await hashPassword('b-pass') });
+
+      const resB = mkRes();
+      await authCtrl.login(loginReq({ email: 'legacy@x.com', password: 'b-pass' }), resB, throwNext);
+      assert.equal(resB.code, 200);
+      assert.equal(String(resB.body.user.restaurantId), String(b._id), 'signed into the wrong branch');
+      assert.equal(resB.body.user.role, 'cashier');
+    });
+  });
+
+  test('refuses rather than guessing when one password opens two live accounts', async () => {
+    await withoutEmailIndex(async () => {
+      const [a, b] = await Promise.all([mkBranch('Old A', 'oa2@x.com'), mkBranch('Old B', 'ob2@x.com')]);
+      const shared = await hashPassword('same-pass');
+      await Staff.create({ restaurantId: a._id, email: 'amb@x.com', role: 'manager', passwordHash: shared });
+      await Staff.create({ restaurantId: b._id, email: 'amb@x.com', role: 'cashier', passwordHash: shared });
+
+      const res = mkRes();
+      await authCtrl.login(loginReq({ email: 'amb@x.com', password: 'same-pass' }), res, throwNext);
+      assert.equal(res.code, 409);
+      assert.equal(res.body.code, 'STAFF_EMAIL_AMBIGUOUS');
+      assert.equal(res.body.user, undefined, 'signed someone in on a coin flip');
+    });
   });
 
   test('a deactivated account at one branch does not block an active one at another', async () => {

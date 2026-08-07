@@ -39,27 +39,12 @@ export default function OwnerLogin() {
     }
   }, [location.search, navigate]);
 
-  // The same email + password opens an account at more than one branch of a
-  // chain, so the server asked which one. It sent these only AFTER the password
-  // matched, so showing them discloses nothing a stranger could have obtained.
-  const [branches, setBranches] = useState(null);
-
   const handleSubmit = async (e) => {
     e.preventDefault();
-    signIn();
-  };
-
-  const signIn = async (restaurantId) => {
     setError('');
     setLoading(true);
     try {
-      const { data } = await axios.post('/auth/login', {
-        email, password, role, ...(restaurantId ? { restaurantId } : {}),
-      });
-      if (data.needsBranch) {
-        setBranches(data.branches);
-        return;
-      }
+      const { data } = await axios.post('/auth/login', { email, password, role });
       if (data.kind === 'group') {
         setGroupSession(data.user);
         navigate('/group', { replace: true });
@@ -95,51 +80,6 @@ export default function OwnerLogin() {
           <div className="flex justify-center"><BrandLogo size={46} showWordmark /></div>
           <p className="mt-2 text-sm text-gray-500">Restaurant login</p>
         </div>
-        {branches ? (
-          <Card className="!rounded-2xl shadow-lg">
-            <h2 className="text-xl font-semibold text-gray-900">Which branch?</h2>
-            <p className="mt-1 text-sm text-gray-500">
-              This login works at more than one branch. Pick the one you are signing in to.
-            </p>
-            {error && <Alert variant="error" className="mt-4">{error}</Alert>}
-            <ul className="mt-4 space-y-2">
-              {branches.map((b) => (
-                <li key={b.restaurantId}>
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => signIn(b.restaurantId)}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-300 px-4 py-3 text-left transition hover:border-primary-500 hover:bg-primary-50 disabled:opacity-50"
-                  >
-                    <span>
-                      <span className="block text-sm font-semibold text-gray-900">{b.name}</span>
-                      <span className="block text-xs capitalize text-gray-500">{b.role}</span>
-                    </span>
-                    <svg
-                      className="h-4 w-4 shrink-0 text-gray-400"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M9 18l6-6-6-6" />
-                    </svg>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              onClick={() => { setBranches(null); setError(''); }}
-              className="mt-4 text-sm font-medium text-gray-500 hover:underline"
-            >
-              Use a different account
-            </button>
-          </Card>
-        ) : (
         <Card className="!rounded-2xl shadow-lg">
           <h2 className="mb-4 text-xl font-semibold text-gray-900">Log in</h2>
           <div className="mb-4">
@@ -211,7 +151,6 @@ export default function OwnerLogin() {
             </p>
           </form>
         </Card>
-        )}
       </div>
     </PageLayout>
   );

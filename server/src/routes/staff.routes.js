@@ -29,6 +29,21 @@ router.get(
   requireActivePlan,
   staffController.listNames
 );
+// Moving a member between branches of one chain. Owner only: a manager cannot
+// create staff at another branch, so they must not be able to place one there
+// either. The controller checks both restaurants share a groupId.
+router.get(
+  '/:restaurantId/staff/transfer-targets',
+  requireOwner,
+  requireActivePlan,
+  staffController.transferTargets
+);
+router.post(
+  '/:restaurantId/staff/:staffId/transfer',
+  requireOwner,
+  requireActivePlan,
+  staffController.transfer
+);
 router.post(
   '/:restaurantId/staff/push-subscribe',
   ...requireStaffPushSubscribe,
