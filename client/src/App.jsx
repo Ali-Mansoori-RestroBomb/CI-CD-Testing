@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { useAuthStore } from './store/authStore.js';
+import { PageLoader } from './components/ui/BrandLoader.jsx';
 import OwnerLogin from './pages/owner/OwnerLogin.jsx';
 // Eager: login, layouts, route gates, landing — needed for first paint / to host lazy children.
 import SuperadminLogin from './pages/superadmin/SuperadminLogin.jsx';
@@ -118,15 +119,13 @@ function App() {
 
   if (!ready) {
     return (
-      <div className="flex items-center justify-center h-screen">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
-      </div>
+      <PageLoader full />
     );
   }
 
   return (
     <BrowserRouter>
-      <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-b-2 border-orange-500" /></div>}>
+      <Suspense fallback={<PageLoader full />}>
       <Routes>
         <Route path="/landing" element={<LandingPage />} />
         <Route path="/login" element={<OwnerLogin />} />
@@ -142,17 +141,17 @@ function App() {
         <Route path="/pos" element={<FullScreenPos />} />
         {/* Group owner consolidated dashboard — cookie-based session, outside OwnerLayout */}
         <Route path="/group" element={<GroupLayout />}>
-          <Route index element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupHome /></Suspense>} />
-          <Route path="reports" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupReports /></Suspense>} />
-          <Route path="finance" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupFinance /></Suspense>} />
-          <Route path="offers" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupOffers /></Suspense>} />
-          <Route path="branches" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupBranches /></Suspense>} />
+          <Route index element={<Suspense fallback={<PageLoader />}><GroupHome /></Suspense>} />
+          <Route path="reports" element={<Suspense fallback={<PageLoader />}><GroupReports /></Suspense>} />
+          <Route path="finance" element={<Suspense fallback={<PageLoader />}><GroupFinance /></Suspense>} />
+          <Route path="offers" element={<Suspense fallback={<PageLoader />}><GroupOffers /></Suspense>} />
+          <Route path="branches" element={<Suspense fallback={<PageLoader />}><GroupBranches /></Suspense>} />
         </Route>
         <Route path="/" element={<OwnerLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
-          <Route path="brain" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><BrainPage /></Suspense>} />
-          <Route path="analytics" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><AnalyticsPage /></Suspense>} />
+          <Route path="brain" element={<Suspense fallback={<PageLoader />}><BrainPage /></Suspense>} />
+          <Route path="analytics" element={<Suspense fallback={<PageLoader />}><AnalyticsPage /></Suspense>} />
           <Route path="menu-doctor" element={<MenuDoctor />} />
           <Route path="menu" element={<MenuManager />} />
           <Route path="menu/upsell" element={<UpsellConfig />} />
@@ -250,11 +249,11 @@ function App() {
           <Route path="payments" element={<PaymentsPage />} />
           <Route path="revenue" element={<RevenuePage />} />
           <Route path="admins" element={<AdminManagementPage />} />
-          <Route path="system-health" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><SystemHealthPage /></Suspense>} />
+          <Route path="system-health" element={<Suspense fallback={<PageLoader />}><SystemHealthPage /></Suspense>} />
           <Route path="aggregator/health" element={<DynoHealthPage />} />
-          <Route path="finder-insights" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><FinderInsightsPage /></Suspense>} />
-          <Route path="whatsapp" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><WhatsappAdminPage /></Suspense>} />
-          <Route path="groups" element={<Suspense fallback={<div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" /></div>}><GroupsPage /></Suspense>} />
+          <Route path="finder-insights" element={<Suspense fallback={<PageLoader />}><FinderInsightsPage /></Suspense>} />
+          <Route path="whatsapp" element={<Suspense fallback={<PageLoader />}><WhatsappAdminPage /></Suspense>} />
+          <Route path="groups" element={<Suspense fallback={<PageLoader />}><GroupsPage /></Suspense>} />
         </Route>
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>

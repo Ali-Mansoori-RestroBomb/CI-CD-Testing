@@ -75,6 +75,14 @@ export default {
           '72%': { strokeDashoffset: '0', opacity: '1' },
           '100%': { strokeDashoffset: '0', opacity: '0' },
         },
+        /* The loader. Same normalised dash offset as mark-draw, but carried
+           past zero to -1 so the stroke draws on and then off in one pass,
+           which loops without a seam. */
+        'mark-trace': {
+          '0%': { strokeDashoffset: '1' },
+          '55%': { strokeDashoffset: '0' },
+          '100%': { strokeDashoffset: '-1' },
+        },
         /* The service rail: a trail running the length of the line, then
            clearing so the next order can start. */
         'rail-fill': {
@@ -105,6 +113,7 @@ export default {
         'ledger-rise': 'ledger-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both',
         'sheet-rise': 'sheet-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both',
         'mark-draw': 'mark-draw 2.2s ease-out both',
+        'mark-trace': 'mark-trace 1.6s ease-in-out infinite',
         'wash-drift': 'wash-drift 16s ease-in-out infinite',
         'rail-fill': 'rail-fill 9s cubic-bezier(0.4, 0, 0.2, 1) infinite',
         /* backwards, so a staggered stage holds its dim 0% during its delay

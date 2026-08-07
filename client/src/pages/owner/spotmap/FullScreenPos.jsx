@@ -12,6 +12,7 @@ import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
+import BrandLoader from '../../../components/ui/BrandLoader.jsx';
 import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
 import SpotMapPage from './SpotMapPage.jsx';
 import CashDrawerReminderModal from '../../../components/CashDrawerReminderModal.jsx';
@@ -72,7 +73,7 @@ const MonitorIcon = () => (
 
 const PageFallback = () => (
   <div className="flex h-full items-center justify-center">
-    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
+    <BrandLoader size={48} />
   </div>
 );
 
