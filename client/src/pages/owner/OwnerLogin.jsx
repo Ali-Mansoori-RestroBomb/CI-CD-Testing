@@ -32,9 +32,11 @@ function MonogramWash({ className = '' }) {
         focusable="false"
         preserveAspectRatio="xMidYMid meet"
       >
-        {/* The resting state — and the only state a reduced-motion visitor
-            ever sees, hence the explicit opacity-1 override. */}
-        <g className="opacity-0 motion-safe:animate-wash-fill motion-reduce:opacity-100">
+        {/* The resting state. Deliberately NOT animated: it was briefly faded
+            in by an animation, which meant that any time the animation did not
+            run — a stale stylesheet, a build without the keyframes — the wash
+            vanished entirely. A resting state must never depend on motion. */}
+        <g>
           {MARK_PATHS.map((p, i) => (
             <path
               key={i}
@@ -66,6 +68,109 @@ function MonogramWash({ className = '' }) {
           ))}
         </g>
       </svg>
+    </div>
+  );
+}
+
+/**
+ * One order's life, from the QR code to the settled bill.
+ *
+ * This is what the empty middle of the brand field is for. It is not
+ * decoration: it is the product's actual loop, and it is the fastest way to
+ * tell someone standing at a counter what this thing does. A line runs down
+ * from under the logo, a trail draws along it, and each stage lights as the
+ * trail reaches it — then it starts again, the way service does.
+ *
+ * Five stages, not six: below about 700px of viewport the rail hides itself
+ * entirely rather than crushing them together.
+ */
+const SERVICE_STAGES = [
+  {
+    label: 'Scan',
+    path: (
+      <>
+        <path d="M4 8V5.5A1.5 1.5 0 015.5 4H8M16 4h2.5A1.5 1.5 0 0120 5.5V8M20 16v2.5a1.5 1.5 0 01-1.5 1.5H16M8 20H5.5A1.5 1.5 0 014 18.5V16" />
+        <path d="M4 12h16" />
+      </>
+    ),
+  },
+  {
+    label: 'Order',
+    path: <path d="M5 7h14M5 12h14M5 17h9" />,
+  },
+  {
+    label: 'Kitchen',
+    path: (
+      <path d="M12 3s5 4.5 5 9a5 5 0 01-10 0c0-2 1-3.6 2-4.6 0 1.5.8 2.6 1.8 2.6 1.2 0 1.7-1 1.2-2.6C11.4 5.8 12 3 12 3z" />
+    ),
+  },
+  {
+    label: 'Served',
+    path: (
+      <>
+        <path d="M4 16a8 8 0 0116 0" />
+        <path d="M2 19h20M12 8V6" />
+      </>
+    ),
+  },
+  {
+    label: 'Settled',
+    path: (
+      <>
+        <rect x="2.5" y="6.5" width="19" height="11" rx="2" />
+        <circle cx="12" cy="12" r="2.4" />
+      </>
+    ),
+  },
+];
+
+/* The trail takes 62% of the cycle to run the full rail, so a stage sitting
+   i/(n-1) of the way down lights at that fraction of 62% × 9s. */
+const RAIL_CYCLE_MS = 9000;
+const stageDelay = (i) => (i / (SERVICE_STAGES.length - 1)) * 0.62 * RAIL_CYCLE_MS;
+
+function ServiceRail({ className = '' }) {
+  const rail = 'absolute bottom-2 left-[11px] top-2 w-px';
+  return (
+    // aria-hidden: the greeting beside it already says what shift this is.
+    // This is atmosphere, and a screen reader reading "scan order kitchen"
+    // on a login form would only be noise.
+    <div className={`relative ${className}`} aria-hidden="true">
+      <div className={`${rail} bg-[#FBF4E2]/10`} />
+      {/* The trail. origin-top + scaleY, so it is a transform rather than a
+          height change — no layout work on any frame. Without the animation
+          it simply sits at full length, which is a finished rail, not a
+          broken one. */}
+      <div
+        className={`${rail} origin-top bg-gradient-to-b from-[#D35224]/0 via-[#D35224]/70 to-[#D35224] motion-safe:animate-rail-fill`}
+      />
+
+      <ol className="relative flex h-full flex-col justify-between">
+        {SERVICE_STAGES.map((stage, i) => (
+          <li
+            key={stage.label}
+            className="flex items-center gap-3 opacity-60 motion-safe:animate-station-light"
+            style={{ animationDelay: `${Math.round(stageDelay(i))}ms` }}
+          >
+            <span className="flex h-[23px] w-[23px] shrink-0 items-center justify-center rounded-full border border-[#FBF4E2]/20 bg-[#111] text-[#D35224]">
+              <svg
+                className="h-[13px] w-[13px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                {stage.path}
+              </svg>
+            </span>
+            <span className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#FBF4E2]/75">
+              {stage.label}
+            </span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -296,7 +401,11 @@ export default function OwnerLogin() {
           <BrandLogo size={124} showWordmark tone="cream" className="hidden lg:block" />
         </div>
 
-        <div className="relative mt-8 motion-safe:animate-ledger-rise lg:mt-0" style={{ animationDelay: '80ms' }}>
+        {/* Fills the gap the logo and the greeting used to leave between them,
+            and hides itself when the viewport is too short to hold it. */}
+        <ServiceRail className="my-7 hidden min-h-[200px] flex-1 tall:block" />
+
+        <div className="relative motion-safe:animate-ledger-rise" style={{ animationDelay: '80ms' }}>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#D35224]">
             {moment.greeting}
           </p>

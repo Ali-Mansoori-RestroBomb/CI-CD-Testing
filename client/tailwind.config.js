@@ -3,6 +3,11 @@ export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
+      /* A height breakpoint, not a width one. The login rail needs vertical
+         room specifically, and a phone in landscape is wide and short. */
+      screens: {
+        tall: { raw: '(min-height: 700px)' },
+      },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
         chat: ['"IBM Plex Sans"', 'system-ui', '-apple-system', 'sans-serif'],
@@ -70,10 +75,22 @@ export default {
           '72%': { strokeDashoffset: '0', opacity: '1' },
           '100%': { strokeDashoffset: '0', opacity: '0' },
         },
-        /* The fill arriving underneath as the outline goes. */
-        'wash-fill': {
-          '0%': { opacity: '0' },
-          '100%': { opacity: '1' },
+        /* The service rail: a trail running the length of the line, then
+           clearing so the next order can start. */
+        'rail-fill': {
+          '0%': { transform: 'scaleY(0)', opacity: '1' },
+          '62%': { transform: 'scaleY(1)', opacity: '1' },
+          '80%': { transform: 'scaleY(1)', opacity: '0' },
+          '100%': { transform: 'scaleY(0)', opacity: '0' },
+        },
+        /* A stage lighting as the trail reaches it, settling, then dimming
+           back to exactly its starting value so the loop does not jump. */
+        'station-light': {
+          '0%': { opacity: '0.25' },
+          '4%': { opacity: '1' },
+          '14%': { opacity: '0.62' },
+          '86%': { opacity: '0.62' },
+          '100%': { opacity: '0.25' },
         },
         /* A slow breath, so the field is not dead once everything has landed.
            Transform only, and small enough to register as depth rather than
@@ -88,8 +105,11 @@ export default {
         'ledger-rise': 'ledger-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both',
         'sheet-rise': 'sheet-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both',
         'mark-draw': 'mark-draw 2.2s ease-out both',
-        'wash-fill': 'wash-fill 1s ease-out 1.3s both',
         'wash-drift': 'wash-drift 16s ease-in-out infinite',
+        'rail-fill': 'rail-fill 9s cubic-bezier(0.4, 0, 0.2, 1) infinite',
+        /* backwards, so a staggered stage holds its dim 0% during its delay
+           instead of showing bright for a moment on first paint. */
+        'station-light': 'station-light 9s ease-out infinite backwards',
       },
     },
   },
