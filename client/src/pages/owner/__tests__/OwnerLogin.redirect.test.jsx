@@ -143,3 +143,26 @@ describe('the form itself', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 });
+
+// The service line is the one piece of copy that changes by itself, so it is
+// the one piece that can silently go wrong.
+describe('the service moment', () => {
+  it('names the shift the user is walking into', async () => {
+    const { serviceMoment } = await import('../loginService.js');
+    const at = (h) => serviceMoment(new Date(2026, 0, 1, h, 0, 0)).key;
+    expect(at(7)).toBe('prep');
+    expect(at(13)).toBe('lunch');
+    expect(at(17)).toBe('turnover');
+    expect(at(20)).toBe('dinner');
+    expect(at(2)).toBe('late');
+  });
+
+  it('covers every hour of the day', async () => {
+    const { serviceMoment } = await import('../loginService.js');
+    for (let h = 0; h < 24; h++) {
+      const m = serviceMoment(new Date(2026, 0, 1, h, 30, 0));
+      expect(m.greeting).toBeTruthy();
+      expect(m.line).toBeTruthy();
+    }
+  });
+});
