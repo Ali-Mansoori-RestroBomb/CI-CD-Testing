@@ -23,9 +23,16 @@ describe('buildBottomTabs', () => {
     expect(tabs).toEqual(['/take-order', '/orders', '/kitchen', '/table-map']);
   });
 
-  it('cashier (restro) → Spot map, Tables, Cash Register, Expenses (no /orders — cashier lacks it)', () => {
+  // A counter cashier takes the order and settles it, so the POS leads. Still
+  // no /orders — the order LIST stays with owner/manager/supervisor.
+  it('cashier (restro) → Take order, Spot map, Tables, Cash Register', () => {
     const tabs = buildBottomTabs(restro, 'cashier').map((t) => t.to);
-    expect(tabs).toEqual(['/table-map', '/tables', '/cash-register', '/expenses']);
+    expect(tabs).toEqual(['/take-order', '/table-map', '/tables', '/cash-register']);
+  });
+
+  it('cashier at a cafe gets Fast POS rather than Take order', () => {
+    const cafe = { segment: 'cafe', plan: { tier: 'growth', isActive: true }, settings: {} };
+    expect(buildBottomTabs(cafe, 'cashier').map((t) => t.to)[0]).toBe('/qsr-pos');
   });
 
   it('kitchen and captain get NO bottom tabs (single-screen roles)', () => {

@@ -77,7 +77,7 @@ export default function ForgotPasswordPage() {
     <PageLayout>
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <div className="flex justify-center"><BrandLogo size={46} showWordmark /></div>
+          <div className="flex justify-center"><BrandLogo size={72} showWordmark /></div>
           {/* Team members go through this too now — it used to look up only the
               owner, so everyone else got the "if an account exists" line and no
               email, forever. */}

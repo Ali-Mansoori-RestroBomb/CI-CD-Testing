@@ -7,6 +7,7 @@ import {
   authenticate,
   requireRestaurantRole,
   requireOwnerOrManager,
+  requirePosPunch,
 } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
@@ -50,13 +51,13 @@ router.get(
 );
 router.post(
   '/:restaurantId/orders/manual',
-  requireOrdersTableMap,
+  requirePosPunch,
   requireActivePlan,
   orderController.createManualOrder
 );
 router.post(
   '/:restaurantId/orders/print',
-  requireOrdersTableMap,
+  requirePosPunch,
   requireActivePlan,
   orderController.printOrderEscpos
 );

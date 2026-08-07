@@ -49,9 +49,9 @@ const NAV_GROUPS = [
     { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', cloudLabel: 'KDS', qsrLabel: 'Token Board', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
     { to: '/prep-today', label: "Today's prep", feature: 'inventory', roles: ['owner', 'manager'] },
     { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
-    { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
-    { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier'] },
+    { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier', 'supervisor'] },
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
@@ -65,10 +65,10 @@ const NAV_GROUPS = [
     { to: '/brain', label: 'Brain', feature: 'brainAsk', roles: ['owner', 'manager'] },
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
     { to: '/menu-doctor', label: 'Menu Doctor', feature: 'menuMatrix', roles: ['owner'] },
-    { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager'] },
+    { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager', 'cashier'] },
     { to: '/reports', label: 'Reports', roles: ['owner', 'manager', 'accountant'] },
-    { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier', 'accountant'] },
-    { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner', 'manager'] },
+    { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier', 'supervisor', 'accountant'] },
+    { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner'] },
   ]},
   { section: 'Team', links: [
     { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },
@@ -90,7 +90,7 @@ const NAV_GROUPS = [
     { to: '/marketing-kit/settings', label: 'Kit settings', feature: 'marketingKit', roles: ['owner', 'manager'] },
   ]},
   { section: 'QSR', segment: 'qsr', links: [
-    { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
     { to: '/ordering-flow', label: 'Ordering flow', feature: 'decisionTree', roles: ['owner', 'manager'] },
     { to: '/combo-templates', label: 'Combo templates', feature: 'buildYourCombo', roles: ['owner', 'manager'] },
   ]},
@@ -239,7 +239,7 @@ const MOBILE_PRIMARY = {
   owner:      ['/dashboard', '/orders', ['/qsr-pos', '/take-order'], '/cash-register'],
   manager:    ['/dashboard', '/orders', ['/qsr-pos', '/take-order'], '/cash-register'],
   supervisor: [['/qsr-pos', '/take-order'], '/orders', '/kitchen', '/table-map'],
-  cashier:    ['/table-map', '/tables', '/cash-register', '/expenses'],
+  cashier:    [['/qsr-pos', '/take-order'], '/table-map', '/tables', '/cash-register'],
   accountant: ['/reports', '/expenses'],
 };
 

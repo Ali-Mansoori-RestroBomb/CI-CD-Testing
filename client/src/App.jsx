@@ -131,7 +131,11 @@ function App() {
         <Route path="/landing" element={<LandingPage />} />
         <Route path="/login" element={<OwnerLogin />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/register" element={<QuickIdentity />} />
+        {/* Self-serve signup is closed: restaurants are provisioned by
+            RestroBomb, so this route only ever created accounts nobody
+            supported. Redirected rather than deleted so an old bookmark or a
+            link in an email lands somewhere useful. */}
+        <Route path="/register" element={<Navigate to="/login" replace />} />
         <Route path="/superadmin/login" element={<SuperadminLogin />} />
         <Route path="/superadmin/change-password" element={<ChangePasswordPage />} />
         {/* Chrome-free full-screen POS — outside OwnerLayout, provides its own auth + RestaurantProvider */}

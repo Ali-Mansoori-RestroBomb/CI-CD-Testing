@@ -45,7 +45,7 @@ export default function SuperadminLogin() {
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
           <div className="flex items-center justify-center gap-2">
-            <BrandLogo size={46} showWordmark />
+            <BrandLogo size={72} showWordmark />
             <span className="rounded-md bg-gray-900 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-white">Admin</span>
           </div>
           <p className="mt-2 text-sm text-gray-500">Super admin login</p>

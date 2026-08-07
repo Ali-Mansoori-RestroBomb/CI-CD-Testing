@@ -123,8 +123,33 @@ export const requireBilling = [authenticate, requireRestaurantRole('owner', 'man
 export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier'), enforceModulePermissions];
 /** Financial reports the accountant reviews (GST, shift summaries). P&L uses requireOwnerOrAccountant. Shift *close* stays owner/manager (operational). */
 export const requireReports = [authenticate, requireRestaurantRole('owner', 'manager', 'accountant'), enforceModulePermissions];
-/** Expense ledger read + record. Cashier records petty cash; accountant reviews/records. Approve / void / settings stay owner(-or-manager). */
-export const requireExpenseAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'accountant'), enforceModulePermissions];
+/** Expense ledger read + record. Cashier and supervisor record petty cash; accountant reviews/records. Approve / void / settings stay owner(-or-manager). */
+export const requireExpenseAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'supervisor', 'accountant'), enforceModulePermissions];
+
+/**
+ * Punching an order at a counter, and printing it.
+ *
+ * Cashier is included: at a counter the same person takes the order and settles
+ * it, so Fast POS without them made no sense. Deliberately a NARROW guard
+ * rather than widening requireOrdersTableMap, which also fronts waitlist,
+ * riders and offers across seven route files — none of which a cashier needs.
+ */
+export const requirePosPunch = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier'), enforceModulePermissions];
+
+/** Reading the open drawer and the day's report. */
+export const requireCashDrawerView = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'supervisor'), enforceModulePermissions];
+
+/**
+ * Opening, closing and correcting a shift.
+ *
+ * Supervisor runs a shift on the floor, so view-only would be half a page.
+ * Cashier stays out on purpose — they record against the drawer, they do not
+ * decide when it opens or what it closes at.
+ */
+export const requireCashDrawerOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor'), enforceModulePermissions];
+
+/** Stock, recipes and purchasing. Cashier included — they do the counts. */
+export const requireInventoryAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier'), enforceModulePermissions];
 /** Order list + status transitions: shared by the KDS (kitchen/supervisor) and the QSR counter (cashier collects → advances the order). */
 export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier'), enforceModulePermissions];
 

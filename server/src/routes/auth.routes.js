@@ -31,7 +31,18 @@ const otpLimiter = rateLimit({
 
 const router = express.Router();
 
-router.post('/register', authController.register);
+/**
+ * Self-serve signup is closed.
+ *
+ * Restaurants are provisioned by superadmin (which creates them directly, not
+ * through this controller), so an open register endpoint let anyone mint a
+ * restaurant nobody was supporting. The controller is kept — it is still the
+ * one place that knows how to build a restaurant from an owner's details — so
+ * re-opening this is a one-line change if self-serve ever comes back.
+ */
+router.post('/register', (req, res) =>
+  res.status(403).json({ error: 'New restaurants are set up by RestroBomb. Please contact support.' })
+);
 router.post('/login', loginLimiter, authController.login);
 router.post('/forgot-password', otpLimiter, authController.requestPasswordReset);
 router.post('/reset-password', otpLimiter, authController.resetPasswordWithOtp);

@@ -48,7 +48,7 @@ vi.mock('../../utils/labels.js', () => ({ getLabels: () => ({}) }));
 
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import OwnerLayout from '../OwnerLayout.jsx';
+import OwnerLayout, { buildSidebarGroups } from '../OwnerLayout.jsx';
 
 async function renderAt(role, pathname, segment = 'restro') {
   h.role = role;
@@ -130,5 +130,47 @@ describe('the pin still holds', () => {
   it('keeps kitchen on the KDS', async () => {
     await renderAt('kitchen', '/dashboard');
     expect(redirectedTo()).toBe('/kitchen');
+  });
+});
+
+// Roles gained and lost surfaces once the nav was reconciled with what the
+// server actually permits. Payments is requireOwner (/me/payment-config), so a
+// manager was only ever being offered a 403.
+describe('what each role is offered', () => {
+  const linksFor = async (role, path = '/dashboard') => {
+    await renderAt(role, path);
+    return redirectedTo();
+  };
+
+  it('lets a cashier open Fast POS', async () => {
+    expect(await linksFor('cashier', '/take-order')).toBeNull();
+  });
+
+  it('lets a cashier open Inventory', async () => {
+    expect(await linksFor('cashier', '/inventory')).toBeNull();
+  });
+
+  it('lets a supervisor open the Cash Register', async () => {
+    expect(await linksFor('supervisor', '/cash-register')).toBeNull();
+  });
+
+  it('lets a supervisor open Expenses', async () => {
+    expect(await linksFor('supervisor', '/expenses')).toBeNull();
+  });
+
+  // Managers are not pinned to one corner, so they go through the effect-based
+  // bounce rather than <Navigate>. The sidebar is the thing to assert on.
+  it('no longer offers a manager Payments', () => {
+    const restaurant = { _id: 'r1', segment: 'restro', plan: { tier: 'growth', isActive: true }, settings: {} };
+    const paths = (role) => buildSidebarGroups(restaurant, role).flatMap((g) => g.links.map((l) => l.to));
+    expect(paths('manager')).not.toContain('/payments');
+    expect(paths('owner')).toContain('/payments');
+  });
+
+  it('offers the new surfaces in the sidebar too, not just the guard', () => {
+    const restaurant = { _id: 'r1', segment: 'restro', plan: { tier: 'growth', isActive: true }, settings: {} };
+    const paths = (role) => buildSidebarGroups(restaurant, role).flatMap((g) => g.links.map((l) => l.to));
+    expect(paths('cashier')).toEqual(expect.arrayContaining(['/take-order', '/inventory']));
+    expect(paths('supervisor')).toEqual(expect.arrayContaining(['/cash-register', '/expenses']));
   });
 });
