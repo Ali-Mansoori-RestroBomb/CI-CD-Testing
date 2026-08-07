@@ -135,6 +135,15 @@ export async function remove(req, res, next) {
       return res.status(400).json({ error: 'Cannot delete yourself' });
     }
     await Staff.deleteOne({ _id: staffId, restaurantId });
+    // `authenticate` only ever checks the Session row — it never re-reads the
+    // Staff document — so deleting the record on its own leaves a removed
+    // member signed in until their token expires. Every other write path here
+    // (deactivate, role change, permission change) already revokes; this one
+    // is the reason someone can be fired and still be holding the till.
+    await Session.updateMany(
+      { userId: staff._id, userModel: 'Staff', isRevoked: false },
+      { $set: { isRevoked: true, revokedAt: new Date() } }
+    );
     res.json({ success: true });
   } catch (err) {
     next(err);

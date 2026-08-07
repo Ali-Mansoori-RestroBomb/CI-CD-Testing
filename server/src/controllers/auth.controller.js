@@ -51,12 +51,25 @@ async function createSession(token, userId, userModel, restaurantId, req) {
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const { browser, os, deviceType } = parseDevice(req.headers['user-agent']);
   const ip = req.ip || req.headers['x-forwarded-for']?.split(',')[0]?.trim() || '';
-  await Session.create({ userId, userModel, restaurantId, tokenHash, browser, os, deviceType, ip });
+  // Two sign-ins inside the same second produce a byte-identical JWT — same
+  // payload, same `iat` — so this has to upsert. A plain insert collides on the
+  // unique tokenHash and 500s a login that was otherwise perfectly valid.
+  // Re-issuing the same token IS the same session, so reviving the row is right.
+  await Session.updateOne(
+    { tokenHash },
+    {
+      $set: {
+        userId, userModel, restaurantId, browser, os, deviceType, ip,
+        lastActive: new Date(), isRevoked: false, revokedAt: null,
+      },
+    },
+    { upsert: true }
+  );
 }
 
 export async function register(req, res, next) {
   try {
-    const { ownerName, phone, password, restaurantName, segment } = req.body;
+    const { ownerName, phone, password, restaurantName, segment, email } = req.body;
 
     if (!ownerName || !phone || !password || !restaurantName) {
       return res.status(400).json({
@@ -67,6 +80,17 @@ export async function register(req, res, next) {
     const phoneNorm = normalizePhoneForLookup(phone);
     if (!phoneNorm) {
       return res.status(400).json({ error: 'Valid phone required' });
+    }
+
+    // The signup form has always collected an email; this used to throw it away
+    // and store a phone-derived placeholder instead. The owner was left holding
+    // an address they had never seen, so once the signup token expired they
+    // could sign in with neither the email they typed nor — because the login
+    // field is validated as an email — their phone. The placeholder survives as
+    // the fallback for signups that genuinely supply no email.
+    const emailTyped = String(email ?? '').trim();
+    if (emailTyped && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTyped)) {
+      return res.status(400).json({ error: 'Valid email required' });
     }
 
     const existingPhone = await Restaurant.findOne({
@@ -101,10 +125,12 @@ export async function register(req, res, next) {
       }
     }
 
-    const placeholderEmail = `u${phoneNorm}@placeholder.restrobomb.com`;
-    const emailDup = await Restaurant.findOne({ 'owner.email': ownerEmailRegexExact(placeholderEmail) });
+    const ownerEmail = emailTyped || `u${phoneNorm}@placeholder.restrobomb.com`;
+    const emailDup = await Restaurant.findOne({ 'owner.email': ownerEmailRegexExact(ownerEmail) });
     if (emailDup) {
-      return res.status(409).json({ error: 'Phone number already registered' });
+      return res.status(409).json({
+        error: emailTyped ? 'Email already registered' : 'Phone number already registered',
+      });
     }
 
     const restaurant = await Restaurant.create({
@@ -112,7 +138,7 @@ export async function register(req, res, next) {
       slug,
       owner: {
         name: ownerName,
-        email: placeholderEmail,
+        email: ownerEmail,
         phone: phoneNorm,
         passwordHash,
       },
@@ -225,10 +251,29 @@ export async function login(req, res, next) {
       }
     }
 
-    const staff = await Staff.findOne({ email: email.trim().toLowerCase() });
-    const staffHash = staff?.passwordHash || DUMMY_HASH;
-    const staffMatch = await comparePassword(password, staffHash);
-    if (!staff || !staffMatch) return res.status(401).json({ error: 'Invalid email or password' });
+    // Staff are unique per {restaurantId, email}, not globally — one person
+    // legitimately holds an account at several branches of a chain. So the
+    // email alone does not identify the account; the PASSWORD says which branch.
+    // Matching whichever document Mongo returned first left every branch but
+    // one unreachable, and could drop someone into the wrong tenant entirely.
+    const candidates = await Staff.find({ email: email.trim().toLowerCase() })
+      .sort({ createdAt: 1 })
+      // Bounded so one sign-in can never fan out into an unbounded run of
+      // bcrypt comparisons. No real chain comes near this.
+      .limit(10);
+
+    let staff = null;
+    for (const candidate of candidates) {
+      if (!(await comparePassword(password, candidate.passwordHash))) continue;
+      // An active account wins outright. A deactivated match is remembered only
+      // so the reply can say "deactivated" rather than "wrong password".
+      if (candidate.isActive !== false) { staff = candidate; break; }
+      staff ??= candidate;
+    }
+    // Same constant-time cost as a hit, so a miss cannot be timed. (When there
+    // ARE candidates the loop above has already paid it.)
+    if (!candidates.length) await comparePassword(password, DUMMY_HASH);
+    if (!staff) return res.status(401).json({ error: 'Invalid email or password' });
     if (staff.isActive === false) {
       return res.status(403).json({ error: 'Account deactivated. Contact your manager.' });
     }

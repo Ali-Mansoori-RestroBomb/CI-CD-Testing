@@ -114,14 +114,19 @@ export default function OwnerLogin() {
             {error && (
               <Alert variant="error">{error}</Alert>
             )}
+            {/* Deliberately NOT type="email". The server accepts an owner's
+                phone here, but the browser's own validation refuses to submit
+                anything without an "@" — so owners who signed up by phone could
+                not get past this field at all. */}
             <Input
-              type="email"
-              label="Email"
-              placeholder="you@example.com"
+              type="text"
+              inputMode="email"
+              label="Email or phone"
+              placeholder="you@example.com or 9876543210"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              autoComplete="email"
+              autoComplete="username"
             />
             <Input
               type="password"
