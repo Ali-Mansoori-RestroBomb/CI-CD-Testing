@@ -7,30 +7,66 @@ import { MARK_VIEWBOX, MARK_PATHS, LOGO_CREAM, LOGO_BRAND } from '../../componen
 import { serviceMoment } from './loginService.js';
 
 /**
- * The monogram, blown up and bled off the edge of the brand field.
+ * The monogram, blown up and bled off the edge of the brand field — and drawn
+ * rather than simply switched on.
  *
  * The logo is already vector on the page, so an enormous version of it costs
  * nothing to ship and is unmistakably ours in a way a stock gradient is not.
- * aria-hidden — it carries no meaning the lockup has not already given.
+ * Because it is real geometry it can also be *traced*: the "r" and then the
+ * "b" outline themselves, the soft fill settles in underneath, and the stroke
+ * dissolves. It is the brand mark being made, which is worth the two seconds
+ * in a way a fade would not be.
+ *
+ * aria-hidden — it carries no meaning the lockup has not already given, and
+ * anyone who has asked for less motion gets the finished fill immediately.
  */
 function MonogramWash({ className = '' }) {
   return (
-    <svg
-      viewBox={MARK_VIEWBOX}
-      className={className}
-      aria-hidden="true"
-      focusable="false"
-      preserveAspectRatio="xMidYMid meet"
-    >
-      {MARK_PATHS.map((p, i) => (
-        <path
-          key={i}
-          d={p.d}
-          fill={p.tone === 'cream' ? LOGO_CREAM : LOGO_BRAND}
-          opacity={p.tone === 'cream' ? 0.05 : 0.14}
-        />
-      ))}
-    </svg>
+    <div className={className} aria-hidden="true">
+      {/* origin-center is explicit rather than assumed: transform-origin on an
+          <svg> is not the plain-box 50% 50% everywhere, and off-centre the
+          drift would grow away from a corner instead of breathing. */}
+      <svg
+        viewBox={MARK_VIEWBOX}
+        className="h-full w-full origin-center motion-safe:animate-wash-drift"
+        focusable="false"
+        preserveAspectRatio="xMidYMid meet"
+      >
+        {/* The resting state — and the only state a reduced-motion visitor
+            ever sees, hence the explicit opacity-1 override. */}
+        <g className="opacity-0 motion-safe:animate-wash-fill motion-reduce:opacity-100">
+          {MARK_PATHS.map((p, i) => (
+            <path
+              key={i}
+              d={p.d}
+              fill={p.tone === 'cream' ? LOGO_CREAM : LOGO_BRAND}
+              opacity={p.tone === 'cream' ? 0.05 : 0.14}
+            />
+          ))}
+        </g>
+
+        {/* The outline that draws it. pathLength="1" normalises each contour,
+            so both glyphs trace at the same rate however long they actually
+            are — without it the longer path would visibly lag. */}
+        <g className="motion-reduce:hidden">
+          {MARK_PATHS.map((p, i) => (
+            <path
+              key={i}
+              d={p.d}
+              fill="none"
+              pathLength="1"
+              strokeDasharray="1"
+              strokeWidth="0.7"
+              strokeLinecap="round"
+              stroke={p.tone === 'cream' ? LOGO_CREAM : LOGO_BRAND}
+              strokeOpacity={p.tone === 'cream' ? 0.28 : 0.5}
+              className="opacity-0 motion-safe:animate-mark-draw"
+              style={{ animationDelay: `${260 + i * 300}ms` }}
+            />
+          ))}
+        </g>
+      </svg>
+    </div>
   );
 }
 

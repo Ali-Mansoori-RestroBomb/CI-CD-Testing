@@ -61,11 +61,35 @@ export default {
           '0%': { opacity: '0', transform: 'translateY(28px)' },
           '100%': { opacity: '1', transform: 'translateY(0)' },
         },
+        /* The login monogram tracing itself out, then dissolving into its own
+           fill. Paired with pathLength="1" on the path, so the offset runs
+           0→1 whatever the contour's real length is. */
+        'mark-draw': {
+          '0%': { strokeDashoffset: '1', opacity: '0' },
+          '10%': { opacity: '1' },
+          '72%': { strokeDashoffset: '0', opacity: '1' },
+          '100%': { strokeDashoffset: '0', opacity: '0' },
+        },
+        /* The fill arriving underneath as the outline goes. */
+        'wash-fill': {
+          '0%': { opacity: '0' },
+          '100%': { opacity: '1' },
+        },
+        /* A slow breath, so the field is not dead once everything has landed.
+           Transform only, and small enough to register as depth rather than
+           as movement. */
+        'wash-drift': {
+          '0%, 100%': { transform: 'translate3d(0, 0, 0) scale(1)' },
+          '50%': { transform: 'translate3d(0, -1.2%, 0) scale(1.05)' },
+        },
       },
       animation: {
         'bill-pulse': 'bill-pulse 1.5s ease-in-out infinite',
         'ledger-rise': 'ledger-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both',
         'sheet-rise': 'sheet-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both',
+        'mark-draw': 'mark-draw 2.2s ease-out both',
+        'wash-fill': 'wash-fill 1s ease-out 1.3s both',
+        'wash-drift': 'wash-drift 16s ease-in-out infinite',
       },
     },
   },
