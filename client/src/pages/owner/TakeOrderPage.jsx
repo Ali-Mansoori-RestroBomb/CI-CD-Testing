@@ -11,6 +11,7 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import Input from '../../components/ui/Input.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { channelFor, itemAllowedIn, hiddenHint } from '../../utils/serviceTypes.js';
 import { getLabels } from '../../utils/labels.js';
 import ServingArrangement from '../../components/orders/ServingArrangement.jsx';
 
@@ -56,6 +57,7 @@ export default function TakeOrderPage() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
+  const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
   const restaurantId = user?.restaurantId;
   const labels = getLabels(restaurant?.segment);
 
@@ -226,7 +228,12 @@ export default function TakeOrderPage() {
       .finally(() => setSubmitting(false));
   };
 
+  // This page always posts orderType 'counter'; its unchecked state is labelled
+  // "Counter pickup", which is eat-in for the cafe and QSR segments it serves.
+  const serviceChannel = channelFor({ isTakeaway });
+
   const filteredItems = items.filter((i) => {
+    const matchChannel = !serviceTypesOn || itemAllowedIn(i, serviceChannel);
     const matchSearch =
       !searchQuery.trim() ||
       (i.name && i.name.toLowerCase().includes(searchQuery.trim().toLowerCase())) ||
@@ -236,8 +243,12 @@ export default function TakeOrderPage() {
       !vegFilter ||
       (vegFilter === 'veg' && i.isVeg === true) ||
       (vegFilter === 'nonveg' && i.isVeg === false);
-    return matchSearch && matchCategory && matchVeg;
+    return matchChannel && matchSearch && matchCategory && matchVeg;
   });
+
+  const hiddenCount = serviceTypesOn
+    ? items.filter((i) => !itemAllowedIn(i, serviceChannel)).length
+    : 0;
 
   const itemsByCategory =
     categories.length && !searchQuery.trim()
@@ -436,6 +447,11 @@ export default function TakeOrderPage() {
                   </div>
                 ))}
               </div>
+            )}
+            {/* Names the CURRENT channel, so a missing dish reads as "wrong
+                mode" rather than "someone deleted it". */}
+            {hiddenCount > 0 && (
+              <p className="pt-3 text-xs text-gray-500">{hiddenHint(hiddenCount, serviceChannel)}</p>
             )}
           </div>
 

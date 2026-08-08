@@ -41,6 +41,7 @@ import CategoryArranger from './CategoryArranger.jsx';
 import { useRefetchRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
+import { channelFor, splitByChannel, hiddenHint } from '../../../utils/serviceTypes.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -275,6 +276,11 @@ export default function OrderScreen({
   /** The channel this order is being punched on — drives dine-in vs takeaway pricing.
       Delivery is packed like a takeaway, so it takes the takeaway price. */
   const orderChannel = (isTakeaway || isDelivery) ? 'takeaway' : 'dinein';
+  // Distinct from orderChannel above: that one is two-valued and drives PRICE
+  // (delivery folds into takeaway). This is three-valued and drives whether an
+  // item may be sold at all.
+  const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
+  const serviceChannel = channelFor({ isDelivery, isTakeaway });
 
   /** Zone-correct base price for an item (no offerPrice overlay). */
   const _zoneBase = (item) => {
@@ -390,16 +396,26 @@ export default function OrderScreen({
     }
   };
 
-  const shown = useMemo(() => {
-    // Out-of-stock items stay visible (rendered disabled), not hidden.
+  const [shown, hiddenCount] = useMemo(() => {
+    // Out-of-stock items stay visible (rendered disabled), not hidden. Items the
+    // current channel cannot sell are removed — with the flag off, nothing is.
+    const base = serviceTypesOn
+      ? splitByChannel(menu || [], serviceChannel)
+      : { shown: menu || [], hidden: [] };
+    const pool = base.shown;
+    // Favourites are a SEPARATE array — filtering only `menu` would leave a
+    // hidden item reachable through the Favourites tab.
+    const favs = serviceTypesOn
+      ? splitByChannel(favorites || [], serviceChannel).shown
+      : (favorites || []);
     // Search overrides category
     if (q.trim()) {
-      return (menu || []).filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()));
+      return [pool.filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase())), base.hidden.length];
     }
-    if (cat === 'favorites') return favorites || [];
-    if (cat === 'all') return menu || [];
-    return (menu || []).filter((m) => m.category === cat);
-  }, [cat, q, menu, favorites]);
+    if (cat === 'favorites') return [favs, base.hidden.length];
+    if (cat === 'all') return [pool, base.hidden.length];
+    return [pool.filter((m) => m.category === cat), base.hidden.length];
+  }, [cat, q, menu, favorites, serviceTypesOn, serviceChannel]);
 
   /* ── keyboard fast-keys (E4) ──────────────────────────── */
   useEffect(() => {
@@ -647,7 +663,10 @@ export default function OrderScreen({
     const m = fullItem(item);
     // A takeaway-only dish cannot be sold to a table. Confirm the channel switch first,
     // because it also reprices everything already in the cart.
-    if (m?.takeawayOnly && orderChannel !== 'takeaway') {
+    // With serviceTypes on, a takeaway-only dish is not in the grid to tap at
+    // all. With the flag off we keep the original behaviour exactly — confirm
+    // the channel switch, because it reprices everything already in the cart.
+    if (!serviceTypesOn && m?.takeawayOnly && orderChannel !== 'takeaway') {
       setPendingTakeawayItem(m);
       return;
     }
@@ -1494,6 +1513,13 @@ export default function OrderScreen({
                 <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
                   No items
                 </div>
+              )}
+              {/* order-last because this is a grid child — without it the hint
+                  would be laid out as the first cell instead of below. */}
+              {serviceTypesOn && hiddenCount > 0 && (
+                <p className="order-last col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 pt-2 text-xs text-slate-400">
+                  {hiddenHint(hiddenCount, serviceChannel)}
+                </p>
               )}
               {shown.map((m, idx) => {
                 const qty = qtyOf(m._id);

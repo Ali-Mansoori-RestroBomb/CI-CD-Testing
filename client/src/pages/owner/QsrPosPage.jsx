@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
+import { channelFor, splitByChannel, hiddenHint, blockedNames, blockedMessage } from '../../utils/serviceTypes.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Card from '../../components/ui/Card.jsx';
 import { orderCategories } from '../../utils/categoryOrder.js';
@@ -156,17 +157,46 @@ export default function QsrPosPage() {
     return ['All', ...cats, ...(hasCombos ? ['Combos'] : [])];
   }, [menuItems, categoryOrder]);
 
-  const filteredItems = useMemo(() => {
-    // Keep out-of-stock items in the grid (rendered disabled) instead of hiding them.
-    const all = menuItems;
+  const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
+  const serviceChannel = channelFor({
+    isDelivery: orderMode === 'delivery',
+    // Cafe drives everything off a three-way orderMode; QSR keeps a separate
+    // isTakeaway toggle alongside it.
+    isTakeaway: isCafe ? orderMode === 'takeaway' : isTakeaway,
+  });
+
+  const { filteredItems, hiddenCount } = useMemo(() => {
+    // Out-of-stock items stay in the grid (rendered disabled); items the current
+    // channel cannot sell are removed outright.
+    const base = serviceTypesOn
+      ? splitByChannel(menuItems, serviceChannel)
+      : { shown: menuItems, hidden: [] };
+    const all = base.shown;
     const q = query.trim().toLowerCase();
-    if (q) {
-      return all.filter((i) => i.name?.toLowerCase().includes(q));
-    }
-    if (activeCategory === 'All') return all;
-    if (activeCategory === 'Combos') return all.filter((i) => i.isCombo);
-    return all.filter((i) => i.category === activeCategory);
-  }, [menuItems, activeCategory, query]);
+    let list;
+    if (q) list = all.filter((i) => i.name?.toLowerCase().includes(q));
+    else if (activeCategory === 'All') list = all;
+    else if (activeCategory === 'Combos') list = all.filter((i) => i.isCombo);
+    else list = all.filter((i) => i.category === activeCategory);
+    return { filteredItems: list, hiddenCount: base.hidden.length };
+  }, [menuItems, activeCategory, query, serviceTypesOn, serviceChannel]);
+
+  const menuById = useMemo(
+    () => new Map(menuItems.map((m) => [String(m._id), m])),
+    [menuItems]
+  );
+
+  /**
+   * Refuses a mode change that would strand a punched line in a channel that
+   * cannot sell it. Nothing is removed from the cart — a silent drop changes
+   * the bill without the staff member seeing it.
+   */
+  const trySetChannel = useCallback((next, apply) => {
+    if (!serviceTypesOn) { apply(); return; }
+    const message = blockedMessage(blockedNames(cart, menuById, next), next);
+    if (message) { alert(message); return; }
+    apply();
+  }, [serviceTypesOn, cart, menuById]);
 
   const addToCart = useCallback((item, variantKey, variantLabel, price) => {
     setCart((prev) => {
@@ -456,20 +486,20 @@ export default function QsrPosPage() {
         <>
           <div className="flex gap-2">
             <button
-              onClick={() => setOrderMode('spot')}
+              onClick={() => trySetChannel('dine_in', () => setOrderMode('spot'))}
               className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'spot' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
             >
               {labels.table}
             </button>
             <button
-              onClick={() => { setOrderMode('takeaway'); setSelectedTableId(''); }}
+              onClick={() => trySetChannel('takeaway', () => { setOrderMode('takeaway'); setSelectedTableId(''); })}
               className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'takeaway' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
             >
               Takeaway
             </button>
             {deliveryAvailable && (
               <button
-                onClick={() => { setOrderMode('delivery'); setSelectedTableId(''); }}
+                onClick={() => trySetChannel('delivery', () => { setOrderMode('delivery'); setSelectedTableId(''); })}
                 className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'delivery' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
               >
                 Delivery
@@ -519,20 +549,20 @@ export default function QsrPosPage() {
       ) : (
         <div className="flex gap-2">
           <button
-            onClick={() => { setOrderMode('spot'); setIsTakeaway(false); }}
+            onClick={() => trySetChannel('dine_in', () => { setOrderMode('spot'); setIsTakeaway(false); })}
             className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode !== 'delivery' && !isTakeaway ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
           >
             Eat Here
           </button>
           <button
-            onClick={() => { setOrderMode('spot'); setIsTakeaway(true); }}
+            onClick={() => trySetChannel('takeaway', () => { setOrderMode('spot'); setIsTakeaway(true); })}
             className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode !== 'delivery' && isTakeaway ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
           >
             Takeaway
           </button>
           {deliveryAvailable && (
             <button
-              onClick={() => { setOrderMode('delivery'); setIsTakeaway(false); }}
+              onClick={() => trySetChannel('delivery', () => { setOrderMode('delivery'); setIsTakeaway(false); })}
               className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'delivery' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
             >
               Delivery
@@ -796,6 +826,11 @@ export default function QsrPosPage() {
                     );
                   })}
                 </div>
+              )}
+              {/* Names the CURRENT channel, so staff know where the missing dish
+                  went instead of assuming it was deleted. */}
+              {serviceTypesOn && hiddenCount > 0 && (
+                <p className="px-1 pt-3 text-xs text-gray-500">{hiddenHint(hiddenCount, serviceChannel)}</p>
               )}
             </div>
 
