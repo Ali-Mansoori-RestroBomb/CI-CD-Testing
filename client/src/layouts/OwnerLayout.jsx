@@ -124,7 +124,7 @@ const CUSTOM_ROLE = 'custom';
  * at render time, not listed here, so the guard cannot drift from the nav.
  * Supervisor's landing is segment-dependent and is resolved at the call site.
  */
-const PINNED_LANDING = {
+export const PINNED_LANDING = {
   kitchen: '/kitchen',
   captain: '/captain',
   cashier: '/tables',
@@ -133,7 +133,7 @@ const PINNED_LANDING = {
 };
 
 /** Sub-pages that are reachable but never appear as a nav link of their own. */
-const EXTRA_ALLOWED_PATHS = {
+export const EXTRA_ALLOWED_PATHS = {
   accountant: ['/reports/pnl', '/reports/gst', '/reports/shifts', '/reports/expenses'],
 };
 
@@ -348,6 +348,25 @@ export default function OwnerLayout() {
   // back to /tables and read as dead buttons. Supervisors had the same dead
   // Redeem link. Deriving the allow-list from `sidebarGroups` means the two can
   // no longer disagree, whatever gets added to the nav later.
+  // Everywhere this role can actually land: its sidebar links, its hidden
+  // sub-pages, and its OWN pinned page even when the nav hides that page.
+  //
+  // The last part is why this exists. A captain's only link is Room service,
+  // which is hidden at a cafe or cloud kitchen and gated on the roomService
+  // plan feature — so the sidebar comes back empty, the redirect below
+  // correctly leaves them on /captain, and the "No areas enabled" panel then
+  // rendered straight over the top of the queue that is the entire point of the
+  // role. The two guards were each asking a different question. Now they share
+  // one answer.
+  const pinnedLanding = role === 'supervisor'
+    ? ((restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr') ? '/qsr-pos' : '/take-order')
+    : PINNED_LANDING[role];
+  const reachablePaths = new Set([
+    ...sidebarGroups.flatMap((g) => g.links.map((l) => l.to)),
+    ...(EXTRA_ALLOWED_PATHS[role] || []),
+    ...(pinnedLanding ? [pinnedLanding] : []),
+  ]);
+
   if (restaurant && role in PINNED_LANDING) {
     const allowed = new Set([
       ...sidebarGroups.flatMap((g) => g.links.map((l) => l.to)),
@@ -430,7 +449,7 @@ export default function OwnerLayout() {
           areas the plan has switched off, and previously it rendered as a blank
           app with no nav and no explanation — the bounce in the effect above
           has nowhere to send them. Say what happened instead. */}
-      {restaurant && !isExpired && sidebarGroups.length === 0 ? (
+      {restaurant && !isExpired && reachablePaths.size === 0 ? (
         <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-4">
           <div className="max-w-md rounded-xl border border-gray-200 bg-white p-6 text-center">
             <h2 className="text-xl font-semibold text-gray-900">No areas enabled</h2>
