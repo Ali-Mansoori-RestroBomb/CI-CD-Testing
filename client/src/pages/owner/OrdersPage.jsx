@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { useSocket } from '../../hooks/useSocket.js';
 import { getLabels } from '../../utils/labels.js';
+import { sumMoney } from '../../utils/money.js';
 import { orderDisplayNo } from '../../utils/orderNumber.js';
 import { businessToday } from '../../utils/businessDay.js';
 import { hasPlanFeature } from '../../config/plans.js';
@@ -197,21 +198,16 @@ export function mergeDineInBySession(orders) {
       // Tag each item with its round's order id so the detail drawer can void the correct
       // round-order (the merged bill's own _id is only the first round).
       items: contributing.flatMap((r) => (r.items || []).map((it) => ({ ...it, _orderId: r._id }))),
-      subtotal: contributing.reduce((s, r) => s + (Number(r.subtotal ?? r.total) || 0), 0),
-      total: contributing.reduce((s, r) => s + (Number(r.total) || 0), 0),
-      discountAmount: contributing.reduce(
-        (s, r) => {
-          // discountAmount (set on settle) already includes combos; for punch
-          // orders it's absent, so fall back to the offer + combo amounts.
-          const comboTotal = (r.appliedCombos || [])
-            .reduce((cs, c) => cs + (Number(c.discountAmount) || 0), 0);
-          const amt = r.discountAmount != null
-            ? Number(r.discountAmount) || 0
-            : (Number(r.appliedOffer?.discountAmount) || 0) + comboTotal;
-          return s + amt;
-        },
-        0,
-      ),
+      subtotal: sumMoney(contributing, (r) => r.subtotal ?? r.total),
+      total: sumMoney(contributing, (r) => r.total),
+      discountAmount: sumMoney(contributing, (r) => {
+        // discountAmount (set on settle) already includes combos; for punch
+        // orders it's absent, so fall back to the offer + combo amounts.
+        const comboTotal = sumMoney(r.appliedCombos, (c) => c.discountAmount);
+        return r.discountAmount != null
+          ? Number(r.discountAmount) || 0
+          : (Number(r.appliedOffer?.discountAmount) || 0) + comboTotal;
+      }),
       status: pickGroupStatus(rounds),
     };
   });
