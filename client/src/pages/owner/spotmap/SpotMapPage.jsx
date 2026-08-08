@@ -80,7 +80,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const fastKeys = restaurant?.settings?.fastKeys || {};
   const upiId = restaurant?.paymentConfig?.upiId || null;
 
-  const { tables, menu, favorites, offers, loading, refresh } = useSpotMapData(restaurantId);
+  const { tables, menu, favorites, offers, loading, refresh, refreshTables } = useSpotMapData(restaurantId);
 
   // Live availability: when any item is flipped available/unavailable (toggle, stock, aggregator),
   // re-fetch the menu so the Fast POS grid greys/ungreys it immediately — no stale, no hard-refresh.
@@ -261,8 +261,10 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
     const now = Date.now();
     if (now - lastGridRefreshRef.current < 2000) return;
     lastGridRefreshRef.current = now;
-    refresh();
-  }, [refresh]);
+    // Grid only. This fires on every order event and every 15s; pulling the
+    // whole menu with it is what put the punch behind a queue of large GETs.
+    refreshTables();
+  }, [refreshTables]);
   useEffect(() => {
     if (!socket) return;
     const onOrder = () => { fetchTakeaway(); fetchDelivery(); refreshGridThrottled(); };

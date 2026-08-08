@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { idbAll } from '../../../services/offlineDb.js';
 import { readCache } from '../../../services/offlineCache.js';
@@ -231,6 +231,9 @@ export function useSpotMapData(restaurantId) {
   const [favorites, setFavorites] = useState([]);
   const [offers, setOffers] = useState([]);
   const [loading, setLoading] = useState(true);
+  // The live overlay needs item names, and refreshTables must not re-download
+  // the menu just to read them.
+  const menuRef = useRef([]);
 
   const refresh = useCallback(async () => {
     if (!restaurantId) return;
@@ -246,6 +249,7 @@ export function useSpotMapData(restaurantId) {
       const baseTables = tData?.tables || tData || [];
       setTables(await withOfflineOrders(baseTables, menuItems));
       setMenu(menuItems);
+      menuRef.current = menuItems;
       const fav = Array.isArray(fData) ? fData : [];
       setFavorites(fav.length ? fav : menuItems);
       const offerList = Array.isArray(oData?.offers) ? oData.offers : (Array.isArray(oData) ? oData : []);
@@ -270,7 +274,32 @@ export function useSpotMapData(restaurantId) {
       .finally(() => setLoading(false));
   }, [restaurantId]);
 
+  /**
+   * Just the spot grid — the ONLY thing that changes order-to-order.
+   *
+   * refresh() re-downloads the whole menu, the offers and the favourites every
+   * time. That runs on every order event (2s throttle) and every 15s, and the
+   * menu alone is 124 KB at 9 Teas Cafe and 208 KB at Bestie Toastie. On a busy
+   * counter that is megabytes a minute per tablet, and the punch POST queues
+   * behind it — the browser allows only ~6 connections per host and each
+   * refresh was taking four of them.
+   *
+   * The menu, offers and favourites still load on mount and on any action that
+   * can change them.
+   */
+  const refreshTables = useCallback(async () => {
+    if (!restaurantId) return;
+    const url = `/restaurants/${restaurantId}/orders/active-by-table`;
+    try {
+      const { data } = await axios.get(url);
+      const baseTables = data?.tables || data || [];
+      setTables(await withOfflineOrders(baseTables, menuRef.current));
+    } catch {
+      /* keep the last good grid — a failed poll must not blank the floor */
+    }
+  }, [restaurantId]);
+
   useEffect(() => { refresh(); }, [refresh]);
 
-  return { tables, menu, favorites, offers, loading, refresh };
+  return { tables, menu, favorites, offers, loading, refresh, refreshTables };
 }
