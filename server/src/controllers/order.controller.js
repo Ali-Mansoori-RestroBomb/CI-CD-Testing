@@ -113,6 +113,12 @@ const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'De
  * @param {{ restaurantId: ObjectId, tableId: ObjectId, now: Date, ownerTokenHash?: string }} opts
  * @returns {Promise<mongoose.Document>}
  */
+/**
+ * A punch slower than this gets one log line with its phase breakdown. Set high
+ * enough that a healthy outlet logs nothing at all.
+ */
+const PUNCH_SLOW_MS = Number(process.env.PUNCH_SLOW_MS) || 1500;
+
 export async function upsertOpenSession({ restaurantId, tableId, now = new Date(), ownerTokenHash, customerName, customerPhone } = {}) {
   // Merged seating: if this table is linked into another table's open session
   // (big group, one bill), every punch here belongs to THAT session — never a
@@ -901,6 +907,15 @@ export async function createManualOrder(req, res, next) {
     // create/join a TableSession or mark a dine-in table occupied, even when started from a table.
     const isDelivery = orderTypeBody === 'delivery';
     const isCounter = orderTypeBody === 'counter' || isInternalPunch;
+    // Phase timing for the punch. Staff report "punching late" and there was no
+    // way to tell which phase costs the time — the outlet's latency to the
+    // server and the server's to Atlas are both invisible from a dev machine.
+    // One line per punch, so a slow outlet can be read from the logs instead of
+    // guessed at.
+    const _t0 = Date.now();
+    const _marks = [];
+    const _mark = (name) => _marks.push(`${name}=${Date.now() - _t0}`);
+
     let table;
     if (isCounter || isDelivery) {
       table = await Table.findOne({ restaurantId, tableType: 'counter', isActive: true });
@@ -914,6 +929,7 @@ export async function createManualOrder(req, res, next) {
       }
     }
 
+    _mark('table');
     const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
     // Fetch the FULL restaurant once (superset of the slot/plan/settings fields used below)
     // in parallel with the menu — dedupes what used to be 3 separate Restaurant.findById round-trips.
@@ -1156,6 +1172,7 @@ export async function createManualOrder(req, res, next) {
       order.markModified('payment');
     }
     await order.save();
+    _mark('save');
     await finalizeFirstCheck(session, order); // first round → record the session's check number
 
     // Customer attribution — store/enrich the Customer from this punch so a name + number
@@ -1394,6 +1411,12 @@ export async function createManualOrder(req, res, next) {
 
     const wantsEbill = Boolean(paid && req.body?.sendEbill);
 
+    _mark('print');
+    _mark('total');
+    // Logged only when it is worth knowing; a fast punch needs no line.
+    if (Date.now() - _t0 >= PUNCH_SLOW_MS) {
+      console.warn(`[punch] slow ${order.orderNumber} ${_marks.join(' ')} items=${orderItems.length} type=${order.orderType}`);
+    }
     res.status(201).json(order);
 
     // Deferred, fire-and-forget — must NOT block the punch response. Stock
