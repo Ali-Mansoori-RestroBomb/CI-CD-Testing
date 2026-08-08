@@ -3,6 +3,7 @@ import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
 import { channelFor, splitByChannel, hiddenHint, blockedNames, blockedMessage } from '../../utils/serviceTypes.js';
+import { isChannelItem, channelVariant, channelPrice } from '../../utils/channelPrice.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Card from '../../components/ui/Card.jsx';
 import { orderCategories } from '../../utils/categoryOrder.js';
@@ -187,6 +188,13 @@ export default function QsrPosPage() {
   );
 
   /**
+   * The PRICING channel — two-valued, delivery folds into takeaway because a
+   * delivered dish is packed the same way a collected one is. Distinct from
+   * serviceChannel above, which is three-valued and decides sellability.
+   */
+  const pricingChannel = serviceChannel === 'dine_in' ? 'dinein' : 'takeaway';
+
+  /**
    * Refuses a mode change that would strand a punched line in a channel that
    * cannot sell it. Nothing is removed from the cart — a silent drop changes
    * the bill without the staff member seeing it.
@@ -197,6 +205,27 @@ export default function QsrPosPage() {
     if (message) { alert(message); return; }
     apply();
   }, [serviceTypesOn, cart, menuById]);
+
+  /**
+   * Flipping Dine-in / Takeaway must re-price lines already punched — that is
+   * the whole point of the toggle. Only channel-priced lines move; sizes and
+   * add-ons are left alone.
+   */
+  useEffect(() => {
+    setCart((prev) => {
+      let changed = false;
+      const next = prev.map((line) => {
+        const m = menuById.get(String(line.menuItemId));
+        if (!m || !isChannelItem(m)) return line;
+        const v = channelVariant(m, pricingChannel);
+        const price = channelPrice(m, pricingChannel);
+        if (!v || (line.price === price && line.variantKey === v.key)) return line;
+        changed = true;
+        return { ...line, price, variantKey: v.key, variantLabel: v.label };
+      });
+      return changed ? next : prev;
+    });
+  }, [pricingChannel, menuById]);
 
   const addToCart = useCallback((item, variantKey, variantLabel, price) => {
     setCart((prev) => {
@@ -254,12 +283,18 @@ export default function QsrPosPage() {
     // sizes keep the one-tap modal — that speed is the point of Fast POS.
     if (item.modifierGroups?.length > 0) {
       setPickerItem(item);
+    } else if (isChannelItem(item)) {
+      // Dine-in/takeaway prices are NOT a size choice. They resolve from the
+      // order's own mode — asking staff to pick one on every line is the bug
+      // this replaces, and the toggle above would have no effect on price.
+      const v = channelVariant(item, pricingChannel);
+      addToCart(item, v?.key, v?.label, channelPrice(item, pricingChannel));
     } else if (item.priceVariants?.length > 0) {
       setVariantModal(item);
     } else {
       addToCart(item);
     }
-  }, [addToCart]);
+  }, [addToCart, pricingChannel]);
 
   const updateQty = useCallback((cartKey, delta) => {
     setCart((prev) => prev.map((c) => {
@@ -820,7 +855,9 @@ export default function QsrPosPage() {
                       )}
                       <span className={`mb-0.5 h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-green-500' : 'bg-red-500'}`} />
                       <span className="line-clamp-2 text-sm font-semibold text-gray-800">{item.name}</span>
-                      <span className="mt-1 text-base font-bold text-gray-900">₹{item.price}</span>
+                      <span className="mt-1 text-base font-bold text-gray-900">
+                        ₹{channelPrice(item, pricingChannel) ?? item.price}
+                      </span>
                       <span className="mt-1 hidden text-xs text-gray-400 sm:inline">{idx + 1}</span>
                     </button>
                     );

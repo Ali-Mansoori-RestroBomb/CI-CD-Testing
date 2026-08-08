@@ -422,6 +422,27 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     }
   };
 
+  /**
+   * A store with no delivery should not be asked about it. Delivery then
+   * MIRRORS takeaway rather than being dropped: both mean "packed", so if the
+   * owner enables delivery later, packed dishes are already available and
+   * dine-in-only ones are already excluded — no silent re-configuration.
+   */
+  const deliveryOffered =
+    restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen';
+  const visibleServiceTypes = deliveryOffered ? SERVICE_TYPES : ['dine_in', 'takeaway'];
+
+  const nextServiceTypes = (current, toggled, checked) => {
+    const wanted = new Set(current);
+    if (checked) wanted.add(toggled); else wanted.delete(toggled);
+    if (!deliveryOffered) {
+      if (wanted.has('takeaway')) wanted.add('delivery');
+      else wanted.delete('delivery');
+    }
+    // Rebuilt from SERVICE_TYPES so the stored order is canonical.
+    return SERVICE_TYPES.filter((x) => wanted.has(x));
+  };
+
   if (!open) return null;
 
   // z-50: above the mobile bottom nav, which is also fixed at z-40 — at equal
@@ -980,7 +1001,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                   <div className="col-span-full">
                     <p className="mb-1.5 text-sm font-medium text-gray-700">Available for</p>
                     <div className="flex flex-wrap gap-4">
-                      {SERVICE_TYPES.map((t) => (
+                      {visibleServiceTypes.map((t) => (
                         <label key={t} className="flex cursor-pointer items-center gap-2">
                           <input
                             type="checkbox"
@@ -990,9 +1011,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                                 ...p,
                                 // Rebuilt from SERVICE_TYPES rather than appended, so the
                                 // stored order is canonical and never depends on click order.
-                                serviceTypes: e.target.checked
-                                  ? SERVICE_TYPES.filter((x) => x === t || p.serviceTypes.includes(x))
-                                  : p.serviceTypes.filter((x) => x !== t),
+                                serviceTypes: nextServiceTypes(p.serviceTypes, t, e.target.checked),
                               }))
                             }
                             className="rounded border-gray-300"

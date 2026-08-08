@@ -10,7 +10,7 @@ import MenuItemDrawer from '../MenuItemDrawer.jsx';
 
 const flags = { isCafe: false, isCafeOrQsr: false, isRestroLike: true, isCloudKitchen: false, canInventory: false, canFixedCombo: false };
 const baseProps = {
-  open: true, restaurant: { _id: 'r1', segment: 'restro', settings: {} },
+  open: true, restaurant: { _id: 'r1', segment: 'restro', settings: { deliveryEnabled: true } },
   categories: ['Starters'], items: [], preparations: [], labels: {
     todaysSpecial: 'TS', chefSpecial: 'CS', prepTime: 'Prep', course: 'Course', station: 'Station',
     starters: 'Starters', mainCourse: 'Mains', riceBread: 'Rice/Bread', desserts: 'Desserts', beverages: 'Beverages',
@@ -129,5 +129,58 @@ describe('service type toggles', () => {
     }
     expect(screen.getByRole('button', { name: /^add$/i })).toBeDisabled();
     expect(screen.getByText(/mark it unavailable instead/i)).toBeInTheDocument();
+  });
+
+  // Kill your cravings has settings.deliveryEnabled false — asking its owner
+  // about delivery is noise, and a delivery box they can untick would quietly
+  // configure a channel they do not run.
+  describe('a store that does not offer delivery', () => {
+    const noDelivery = {
+      ...baseProps,
+      restaurant: { _id: 'r2', segment: 'cafe', settings: { deliveryEnabled: false } },
+    };
+
+    it('offers only Dine-in and Takeaway', async () => {
+      render(<MenuItemDrawer {...noDelivery} mode="create" item={null} onClose={noop} onSaved={noop} />);
+      await openVisibility();
+      expect(screen.getByLabelText('Dine-in')).toBeInTheDocument();
+      expect(screen.getByLabelText('Takeaway')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Delivery')).toBeNull();
+    });
+
+    it('still stores an unrestricted item as null', async () => {
+      render(<MenuItemDrawer {...noDelivery} mode="create" item={null} onClose={noop} onSaved={noop} />);
+      await userEvent.type(screen.getByLabelText(/category/i), 'Starters');
+      await userEvent.type(screen.getByLabelText(/^name$/i), 'Pav Bhaji');
+      await userEvent.type(screen.getByLabelText('Price (₹)'), '120');
+      fireEvent.submit(screen.getByRole('button', { name: /^add$/i }).closest('form'));
+      await waitFor(() => expect(axios.post).toHaveBeenCalled());
+      expect(axios.post.mock.calls[0][1].serviceTypes).toBeNull();
+    });
+
+    it('mirrors delivery onto takeaway, so enabling delivery later needs no rework', async () => {
+      // Untick Dine-in: the dish is packed-only, and delivery follows takeaway.
+      render(<MenuItemDrawer {...noDelivery} mode="create" item={null} onClose={noop} onSaved={noop} />);
+      await userEvent.type(screen.getByLabelText(/category/i), 'Starters');
+      await userEvent.type(screen.getByLabelText(/^name$/i), 'Sizzler');
+      await userEvent.type(screen.getByLabelText('Price (₹)'), '580');
+      await openVisibility();
+      await userEvent.click(screen.getByLabelText('Dine-in'));
+      fireEvent.submit(screen.getByRole('button', { name: /^add$/i }).closest('form'));
+      await waitFor(() => expect(axios.post).toHaveBeenCalled());
+      expect(axios.post.mock.calls[0][1].serviceTypes).toEqual(['takeaway', 'delivery']);
+    });
+
+    it('drops delivery with takeaway, so a dine-in-only dish never leaks out', async () => {
+      render(<MenuItemDrawer {...noDelivery} mode="create" item={null} onClose={noop} onSaved={noop} />);
+      await userEvent.type(screen.getByLabelText(/category/i), 'Starters');
+      await userEvent.type(screen.getByLabelText(/^name$/i), 'Thali');
+      await userEvent.type(screen.getByLabelText('Price (₹)'), '200');
+      await openVisibility();
+      await userEvent.click(screen.getByLabelText('Takeaway'));
+      fireEvent.submit(screen.getByRole('button', { name: /^add$/i }).closest('form'));
+      await waitFor(() => expect(axios.post).toHaveBeenCalled());
+      expect(axios.post.mock.calls[0][1].serviceTypes).toEqual(['dine_in']);
+    });
   });
 });
