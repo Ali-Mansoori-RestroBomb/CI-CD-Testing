@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { SERVICE_TYPES } from '../utils/serviceTypes.js';
 
 const { Schema } = mongoose;
 
@@ -146,6 +147,12 @@ const MenuItemSchema = new Schema(
     isLimitedTime: { type: Boolean, default: false },
     limitedUntil: { type: Date, default: undefined },
     availableInSlots: { type: [String], default: undefined },
+    /**
+     * Which channels this item may be sold in. ABSENT MEANS ALL THREE —
+     * `default: undefined` so existing rows are untouched and read as
+     * unrestricted. `takeawayOnly` above is derived from this on save.
+     */
+    serviceTypes: { type: [String], enum: SERVICE_TYPES, default: undefined },
     sortOrder: { type: Number, default: 0 },
     avgRating: { type: Number, default: 0 },
     reviewCount: { type: Number, default: 0 },

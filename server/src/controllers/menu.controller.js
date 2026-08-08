@@ -11,6 +11,7 @@ import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { getOrComputeReport } from '../services/menuIntelligenceReport.service.js';
 import MenuIntelligenceReport from '../models/MenuIntelligenceReport.js';
+import { normalizeServiceTypes, deriveTakeawayOnly } from '../utils/serviceTypes.js';
 
 async function enqueueStockSync(restaurant, item) {
   if (!restaurant?.integrations?.dyno?.enabled) return;
@@ -318,6 +319,9 @@ export async function createItem(req, res, next) {
     }
     const priceVariants = normalizePriceVariants(rawVariants);
     const modifierGroups = normalizeModifierGroups(req.body.modifierGroups);
+    const stCreate = normalizeServiceTypes(req.body.serviceTypes);
+    if (!stCreate.ok) return res.status(400).json({ error: stCreate.error });
+    const serviceTypes = stCreate.action === 'set' ? stCreate.value : undefined;
     const item = await MenuItem.create({
       restaurantId,
       category: String(category).trim(),
@@ -346,7 +350,9 @@ export async function createItem(req, res, next) {
       isManualBestseller: req.body.isManualBestseller === true,
       isTodaysSpecial: req.body.isTodaysSpecial === true,
       isChefSpecial: req.body.isChefSpecial === true,
-      takeawayOnly: req.body.takeawayOnly === true,
+      // Derived, never taken from the request — serviceTypes is the truth.
+      serviceTypes,
+      takeawayOnly: deriveTakeawayOnly(serviceTypes),
       isLimitedTime: req.body.isLimitedTime === true,
       limitedUntil: req.body.limitedUntil ? new Date(req.body.limitedUntil) : undefined,
       availableInSlots: Array.isArray(req.body.availableInSlots) && req.body.availableInSlots.length > 0 ? req.body.availableInSlots : undefined,
@@ -391,7 +397,8 @@ export async function updateItem(req, res, next) {
       'unavailableReason',
       'isTodaysSpecial',
       'isChefSpecial',
-      'takeawayOnly',
+      // takeawayOnly is NOT here — it is derived from serviceTypes below.
+      // Accepting it from the request would let the two disagree.
       'isManualBestseller',
       'isLimitedTime',
       'limitedUntil',
@@ -436,9 +443,25 @@ export async function updateItem(req, res, next) {
     if (filtered.zonePrices !== undefined) {
       filtered.zonePrices = normalizeZonePrices(filtered.zonePrices) ?? [];
     }
+    // serviceTypes is not in `allowed` because it needs three outcomes, not two:
+    // leave alone, clear, or set. The allow-list loop only knows about "present".
+    const stUpdate = normalizeServiceTypes(updates.serviceTypes);
+    if (!stUpdate.ok) return res.status(400).json({ error: stUpdate.error });
+
+    const unset = {};
+    if (stUpdate.action === 'set') {
+      filtered.serviceTypes = stUpdate.value;
+      filtered.takeawayOnly = deriveTakeawayOnly(stUpdate.value);
+    } else if (stUpdate.action === 'clear') {
+      // $unset, not $set: undefined — Mongoose drops an undefined value from
+      // $set, so the old restriction would silently survive.
+      unset.serviceTypes = 1;
+      filtered.takeawayOnly = false;
+    }
+
     const item = await MenuItem.findOneAndUpdate(
       { _id: itemId, restaurantId },
-      { $set: filtered },
+      Object.keys(unset).length ? { $set: filtered, $unset: unset } : { $set: filtered },
       { new: true, runValidators: true }
     );
     if (!item) {

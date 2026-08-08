@@ -677,6 +677,12 @@ const RestaurantSchema = new Schema(
        * a stray printerKey can never quietly split a live kitchen's slips in two.
        */
       kotStationRouting: { type: Boolean, default: false },
+      /**
+       * Per-item dine-in / takeaway / delivery restrictions filter the staff POS
+       * screens. Off means today's behaviour exactly, including SpotMap's
+       * tap-to-flip on a takeaway-only dish.
+       */
+      menuServiceTypes: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
