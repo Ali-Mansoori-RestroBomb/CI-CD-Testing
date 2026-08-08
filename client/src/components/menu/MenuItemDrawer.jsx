@@ -7,6 +7,7 @@ import Skeleton from '../ui/Skeleton.jsx';
 import { resolveZonePrice } from '../../utils/zonePrice.js';
 import AddonsEditor from '../owner/AddonsEditor.jsx';
 import { SPICE_OPTIONS, getOrderedTemplates } from './variantTemplates.js';
+import { SERVICE_TYPES, SERVICE_TYPE_LABELS } from '../../utils/serviceTypes.js';
 
 // Derive a URL-safe slug from a label — used for price-variant keys
 function slugFromLabel(label) {
@@ -35,7 +36,7 @@ const BLANK = {
   unavailableReason: '',
   isTodaysSpecial: false,
   isChefSpecial: false,
-  takeawayOnly: false,
+  serviceTypes: [...SERVICE_TYPES],
   isManualBestseller: false,
   isLimitedTime: false,
   limitedUntil: '',
@@ -84,7 +85,10 @@ function seedFromItem(item, mode) {
     unavailableReason: isEdit ? (item.unavailableReason || '') : '',
     isTodaysSpecial: item.isTodaysSpecial === true,
     isChefSpecial: item.isChefSpecial === true,
-    takeawayOnly: item.takeawayOnly === true,
+    // Absent means all three, so an untouched item shows every box ticked.
+    serviceTypes: Array.isArray(item.serviceTypes) && item.serviceTypes.length > 0
+      ? item.serviceTypes
+      : [...SERVICE_TYPES],
     isManualBestseller: item.isManualBestseller === true,
     isLimitedTime: item.isLimitedTime === true,
     limitedUntil: item.limitedUntil ? (typeof item.limitedUntil === 'string' ? item.limitedUntil.slice(0, 10) : new Date(item.limitedUntil).toISOString().slice(0, 10)) : '',
@@ -338,7 +342,9 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       unavailableReason: form.unavailableReason?.trim()?.slice(0, 100) || undefined,
       isTodaysSpecial: !!form.isTodaysSpecial,
       isChefSpecial: !!form.isChefSpecial,
-      takeawayOnly: !!form.takeawayOnly,
+      // null when everything is ticked, so an unrestricted item keeps NO field
+      // rather than storing a full array — one meaning, one encoding.
+      serviceTypes: form.serviceTypes.length === SERVICE_TYPES.length ? null : form.serviceTypes,
       isManualBestseller: !!form.isManualBestseller,
       isLimitedTime: !!form.isLimitedTime,
       limitedUntil: form.isLimitedTime && form.limitedUntil ? new Date(form.limitedUntil).toISOString() : undefined,
@@ -945,7 +951,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                 <svg className={`h-4 w-4 transition-transform ${showVisibility ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
                 </svg>
-                Specials, slots, sort order
+                Specials, where it&apos;s sold, slots, sort order
               </button>
             </div>
             {showVisibility && (
@@ -969,17 +975,38 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                     />
                     <span className="text-sm font-medium text-gray-700">{labels.chefSpecial}</span>
                   </label>
-                  {/* Packed-only dish: picking it in the POS switches the order to Takeaway
-                      and keeps Dine-in off while it is in the cart. */}
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={!!form.takeawayOnly}
-                      onChange={(e) => patchForm((p) => ({ ...p, takeawayOnly: e.target.checked }))}
-                      className="rounded border-gray-300"
-                    />
-                    <span className="text-sm font-medium text-gray-700">Takeaway only</span>
-                  </label>
+                  {/* Where this item can be sold. All three is the default; an
+                      item with every box ticked stores no restriction at all. */}
+                  <div className="col-span-full">
+                    <p className="mb-1.5 text-sm font-medium text-gray-700">Available for</p>
+                    <div className="flex flex-wrap gap-4">
+                      {SERVICE_TYPES.map((t) => (
+                        <label key={t} className="flex cursor-pointer items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={form.serviceTypes.includes(t)}
+                            onChange={(e) =>
+                              patchForm((p) => ({
+                                ...p,
+                                // Rebuilt from SERVICE_TYPES rather than appended, so the
+                                // stored order is canonical and never depends on click order.
+                                serviceTypes: e.target.checked
+                                  ? SERVICE_TYPES.filter((x) => x === t || p.serviceTypes.includes(x))
+                                  : p.serviceTypes.filter((x) => x !== t),
+                              }))
+                            }
+                            className="rounded border-gray-300"
+                          />
+                          <span className="text-sm text-gray-700">{SERVICE_TYPE_LABELS[t]}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {form.serviceTypes.length === 0 && (
+                      <p className="mt-1.5 text-sm text-danger-700">
+                        Pick at least one. To stop selling this item, mark it unavailable instead.
+                      </p>
+                    )}
+                  </div>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1154,7 +1181,11 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
             )}
           </div>
           <div className="flex gap-2 border-t border-gray-200 bg-white px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-            <Button type="submit">{editingId ? 'Save' : 'Add'}</Button>
+            {/* An item sellable in no channel would exist but be unreachable —
+                the owner already has "unavailable" for taking it off sale. */}
+            <Button type="submit" disabled={form.serviceTypes.length === 0}>
+              {editingId ? 'Save' : 'Add'}
+            </Button>
             <Button type="button" variant="secondary" onClick={requestClose}>Cancel</Button>
           </div>
         </form>
