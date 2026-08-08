@@ -4,6 +4,7 @@ import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
 import { channelFor, splitByChannel, hiddenHint, blockedNames, blockedMessage } from '../../utils/serviceTypes.js';
 import { isChannelItem, channelVariant, channelPrice } from '../../utils/channelPrice.js';
+import { useIsNarrow } from '../../hooks/useIsNarrow.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Card from '../../components/ui/Card.jsx';
 import { orderCategories } from '../../utils/categoryOrder.js';
@@ -158,6 +159,7 @@ export default function QsrPosPage() {
     return ['All', ...cats, ...(hasCombos ? ['Combos'] : [])];
   }, [menuItems, categoryOrder]);
 
+  const isNarrow = useIsNarrow();
   const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
   const serviceChannel = channelFor({
     isDelivery: orderMode === 'delivery',
@@ -511,6 +513,75 @@ export default function QsrPosPage() {
     )
   );
 
+  /**
+   * The order modes, defined once.
+   *
+   * Rendered in two places — a mobile bar at the top of the menu and the cart
+   * footer — so they must come from one list or they will drift. `channel` is the
+   * serviceChannel the guard checks; `apply` is the state change.
+   */
+  const orderModes = isCafe
+    ? [
+        { key: 'spot', label: labels.table, channel: 'dine_in', on: orderMode === 'spot',
+          active: 'bg-primary-600 text-white', apply: () => setOrderMode('spot') },
+        { key: 'takeaway', label: 'Takeaway', channel: 'takeaway', on: orderMode === 'takeaway',
+          active: 'bg-orange-500 text-white', apply: () => { setOrderMode('takeaway'); setSelectedTableId(''); } },
+        ...(deliveryAvailable ? [{ key: 'delivery', label: 'Delivery', channel: 'delivery', on: orderMode === 'delivery',
+          active: 'bg-blue-600 text-white', apply: () => { setOrderMode('delivery'); setSelectedTableId(''); } }] : []),
+      ]
+    : [
+        { key: 'eatin', label: 'Eat Here', channel: 'dine_in', on: orderMode !== 'delivery' && !isTakeaway,
+          active: 'bg-primary-600 text-white', apply: () => { setOrderMode('spot'); setIsTakeaway(false); } },
+        { key: 'takeaway', label: 'Takeaway', channel: 'takeaway', on: orderMode !== 'delivery' && isTakeaway,
+          active: 'bg-orange-500 text-white', apply: () => { setOrderMode('spot'); setIsTakeaway(true); } },
+        ...(deliveryAvailable ? [{ key: 'delivery', label: 'Delivery', channel: 'delivery', on: orderMode === 'delivery',
+          active: 'bg-blue-600 text-white', apply: () => { setOrderMode('delivery'); setIsTakeaway(false); } }] : []),
+      ];
+
+  /**
+   * Mobile-only mode bar, pinned above search and categories.
+   *
+   * On a phone the only copy of this used to live inside the cart sheet — and the
+   * sheet cannot even be opened while the cart is empty ("Cart empty — tap items
+   * to add" is not a button). So the mode could not be chosen until after items
+   * were punched, which is backwards: the mode filters the menu by service type
+   * and, where channel pricing is set up, decides the price of every line.
+   */
+  const modeBar = (
+    <div className="shrink-0 border-b bg-white px-3 py-2">
+      <div className="flex gap-1.5" role="group" aria-label="Order mode">
+        {orderModes.map((m) => (
+          <button
+            key={m.key}
+            type="button"
+            aria-pressed={m.on}
+            onClick={() => trySetChannel(m.channel, m.apply)}
+            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${m.on ? m.active : 'bg-gray-100 text-gray-600'}`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      {isCafe && orderMode === 'spot' && (
+        <label className="mt-2 block">
+          <span className="sr-only">{labels.table}</span>
+          <select
+            value={selectedTableId}
+            onChange={(e) => setSelectedTableId(e.target.value)}
+            className={`w-full rounded-lg border px-3 py-2 text-sm ${selectedTableId ? 'border-gray-200 bg-white text-gray-900' : 'border-orange-300 bg-orange-50 text-orange-800'}`}
+          >
+            <option value="">Choose a {labels.table.toLowerCase()}…</option>
+            {tables.map((t) => {
+              const id = t._id?.toString?.() ?? t._id;
+              const busy = !!(t.activeSession || t.hasActiveSession || t.status === 'occupied');
+              return <option key={id} value={id}>{labels.table} {t.tableNumber}{busy ? ' · running' : ''}</option>;
+            })}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+
   const cartFooter = (
     <div className="space-y-3">
       <div className="flex justify-between text-lg font-bold">
@@ -519,6 +590,8 @@ export default function QsrPosPage() {
       </div>
       {isCafe ? (
         <>
+          {/* Narrow renders these once, above the menu — see modeBar. */}
+          {!isNarrow && (
           <div className="flex gap-2">
             <button
               onClick={() => trySetChannel('dine_in', () => setOrderMode('spot'))}
@@ -541,7 +614,8 @@ export default function QsrPosPage() {
               </button>
             )}
           </div>
-          {orderMode === 'spot' && (
+          )}
+          {!isNarrow && orderMode === 'spot' && (
             <div>
               {tables.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500">
@@ -581,7 +655,7 @@ export default function QsrPosPage() {
             </div>
           )}
         </>
-      ) : (
+      ) : !isNarrow ? (
         <div className="flex gap-2">
           <button
             onClick={() => trySetChannel('dine_in', () => { setOrderMode('spot'); setIsTakeaway(false); })}
@@ -604,7 +678,7 @@ export default function QsrPosPage() {
             </button>
           )}
         </div>
-      )}
+      ) : null}
       {orderMode === 'delivery' && (
         <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
           <input type="text" placeholder="Delivery address" value={delivery.address}
@@ -718,6 +792,7 @@ export default function QsrPosPage() {
               </div>
             </div>
           )}
+          {isNarrow && modeBar}
           {captureCustomer && (
             <div className="shrink-0 border-b bg-white px-3 py-2 sm:px-4">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">

@@ -42,6 +42,7 @@ import { useRefetchRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
 import { channelFor, splitByChannel, hiddenHint } from '../../../utils/serviceTypes.js';
+import { useIsNarrow } from '../../../hooks/useIsNarrow.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -944,6 +945,10 @@ export default function OrderScreen({
   // Add-round mode inherits the token's channel — offering Dine-in/Takeaway/Delivery
   // there would imply the round could go somewhere else. It can't.
   const showToggle = !isAddRound && (fastOrderMode === 'both' || deliveryAvailable);
+  // ONE instance of the toggle, not two hidden by CSS: duplicating it puts two
+  // identical buttons in the DOM, which drift and make every accessibility query
+  // ambiguous.
+  const isNarrow = useIsNarrow();
 
   const pillCls = (on) =>
     `flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
@@ -1167,6 +1172,18 @@ export default function OrderScreen({
             setCustomerName={setCustomerName}
             setCustomerPhone={setCustomerPhone}
           />
+        </div>
+      )}
+
+      {/* ── Order mode — narrow only ──────────────────────────────────────
+          Above the grid, not in the cart. The mode filters the menu by service
+          type and, where channel pricing is configured, decides the price of
+          every line — so it has to be settable BEFORE anything is punched. Its
+          only copy on a phone used to live in the cart sheet, which cannot be
+          opened until the cart has something in it. */}
+      {showToggle && isNarrow && (
+        <div className="px-3.5 pt-2 bg-white border-b border-slate-200 shrink-0">
+          {modeToggle}
         </div>
       )}
 
@@ -1966,7 +1983,7 @@ export default function OrderScreen({
           {/* Footer: toggle + total + action buttons */}
           <div className="px-3.5 pb-3 pt-2 border-t border-slate-100 shrink-0 mt-2">
             {/* Dine-in / Takeaway / Delivery toggle (delivery form lives in the scroll area above) */}
-            {showToggle && modeToggle}
+            {showToggle && !isNarrow && modeToggle}
 
             {/* Total */}
             <div className="flex justify-between items-baseline mb-2.5">
@@ -2270,9 +2287,9 @@ export default function OrderScreen({
               </div>
             )}
 
-            {/* Sheet footer: total + Dine-in/Takeaway/Delivery + action buttons */}
+            {/* Sheet footer: total + action buttons. The mode toggle is NOT here —
+                it sits above the item grid so it can be set before punching. */}
             <div className="px-3.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2 border-t border-slate-100 shrink-0">
-              {showToggle && modeToggle}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
                 <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
