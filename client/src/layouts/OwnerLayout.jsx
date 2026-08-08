@@ -48,9 +48,9 @@ const NAV_GROUPS = [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
     { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', cloudLabel: 'KDS', qsrLabel: 'Token Board', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
     { to: '/prep-today', label: "Today's prep", feature: 'inventory', roles: ['owner', 'manager'] },
-    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
-    { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
-    { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
+    { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
+    { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor', 'captain'] },
     { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier', 'supervisor'] },
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
@@ -90,7 +90,7 @@ const NAV_GROUPS = [
     { to: '/marketing-kit/settings', label: 'Kit settings', feature: 'marketingKit', roles: ['owner', 'manager'] },
   ]},
   { section: 'QSR', segment: 'qsr', links: [
-    { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
+    { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/ordering-flow', label: 'Ordering flow', feature: 'decisionTree', roles: ['owner', 'manager'] },
     { to: '/combo-templates', label: 'Combo templates', feature: 'buildYourCombo', roles: ['owner', 'manager'] },
   ]},

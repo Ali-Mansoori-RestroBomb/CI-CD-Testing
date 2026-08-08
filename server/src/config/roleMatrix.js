@@ -26,15 +26,15 @@ export const ROLE_MATRIX = {
     manager: "full",
     supervisor: "choose",
     kitchen: "none",
-    cashier: "none",
-    captain: "none",
+    cashier: "choose",
+    captain: "choose",
     accountant: "none"
   },
   inventory: {
     manager: "full",
     supervisor: "none",
     kitchen: "none",
-    cashier: "none",
+    cashier: "full",
     captain: "none",
     accountant: "none"
   },
@@ -48,7 +48,7 @@ export const ROLE_MATRIX = {
   },
   cash: {
     manager: "full",
-    supervisor: "none",
+    supervisor: "full",
     kitchen: "none",
     cashier: "choose",
     captain: "none",
@@ -59,7 +59,7 @@ export const ROLE_MATRIX = {
     supervisor: "choose",
     kitchen: "none",
     cashier: "choose",
-    captain: "none",
+    captain: "choose",
     accountant: "none"
   },
   team: {
@@ -88,7 +88,7 @@ export const FEATURE_MATRIX = {
       supervisor: "full",
       kitchen: "full",
       cashier: "full",
-      captain: "none",
+      captain: "full",
       accountant: "none"
     },
     tables: {
@@ -96,7 +96,7 @@ export const FEATURE_MATRIX = {
       supervisor: "full",
       kitchen: "none",
       cashier: "full",
-      captain: "none",
+      captain: "full",
       accountant: "none"
     },
     sessions: {
@@ -104,7 +104,7 @@ export const FEATURE_MATRIX = {
       supervisor: "full",
       kitchen: "none",
       cashier: "none",
-      captain: "none",
+      captain: "full",
       accountant: "none"
     },
     "merged-tables": {
@@ -112,7 +112,7 @@ export const FEATURE_MATRIX = {
       supervisor: "choose",
       kitchen: "none",
       cashier: "choose",
-      captain: "none",
+      captain: "choose",
       accountant: "none"
     },
     "seating-suggestions": {
@@ -120,7 +120,7 @@ export const FEATURE_MATRIX = {
       supervisor: "choose",
       kitchen: "none",
       cashier: "none",
-      captain: "none",
+      captain: "choose",
       accountant: "none"
     },
     "bill-requests": {
@@ -128,7 +128,7 @@ export const FEATURE_MATRIX = {
       supervisor: "full",
       kitchen: "none",
       cashier: "full",
-      captain: "none",
+      captain: "full",
       accountant: "none"
     },
     "room-service": {
@@ -144,7 +144,7 @@ export const FEATURE_MATRIX = {
       supervisor: "full",
       kitchen: "none",
       cashier: "none",
-      captain: "none",
+      captain: "full",
       accountant: "none"
     },
     "lucky-bill": {
@@ -152,7 +152,7 @@ export const FEATURE_MATRIX = {
       supervisor: "choose",
       kitchen: "none",
       cashier: "choose",
-      captain: "none",
+      captain: "choose",
       accountant: "none"
     },
     offline: {
@@ -160,7 +160,7 @@ export const FEATURE_MATRIX = {
       supervisor: "full",
       kitchen: "none",
       cashier: "none",
-      captain: "none",
+      captain: "full",
       accountant: "none"
     }
   },
@@ -169,8 +169,8 @@ export const FEATURE_MATRIX = {
       manager: "full",
       supervisor: "choose",
       kitchen: "none",
-      cashier: "none",
-      captain: "none",
+      cashier: "choose",
+      captain: "choose",
       accountant: "none"
     },
     items: {
@@ -194,7 +194,7 @@ export const FEATURE_MATRIX = {
       supervisor: "choose",
       kitchen: "none",
       cashier: "none",
-      captain: "none",
+      captain: "choose",
       accountant: "none"
     },
     banners: {
@@ -211,7 +211,7 @@ export const FEATURE_MATRIX = {
       manager: "full",
       supervisor: "none",
       kitchen: "none",
-      cashier: "none",
+      cashier: "full",
       captain: "none",
       accountant: "none"
     }
@@ -245,7 +245,7 @@ export const FEATURE_MATRIX = {
   cash: {
     expenses: {
       manager: "full",
-      supervisor: "none",
+      supervisor: "full",
       kitchen: "none",
       cashier: "full",
       captain: "none",
@@ -253,7 +253,7 @@ export const FEATURE_MATRIX = {
     },
     shifts: {
       manager: "full",
-      supervisor: "none",
+      supervisor: "full",
       kitchen: "none",
       cashier: "choose",
       captain: "none",
@@ -266,7 +266,7 @@ export const FEATURE_MATRIX = {
       supervisor: "choose",
       kitchen: "none",
       cashier: "choose",
-      captain: "none",
+      captain: "choose",
       accountant: "none"
     },
     reviews: {
@@ -306,7 +306,7 @@ export const FEATURE_MATRIX = {
       supervisor: "choose",
       kitchen: "none",
       cashier: "none",
-      captain: "none",
+      captain: "choose",
       accountant: "none"
     }
   },

@@ -108,7 +108,7 @@ export const requireOwnerOrManager = [authenticate, requireRestaurantRole('owner
 /** Owner only, scoped to their restaurant (enforces restaurantId at the middleware layer). */
 export const requireRestaurantOwner = [authenticate, requireRestaurantRole('owner'), enforceModulePermissions];
 export const requireOwnerOrAccountant = [authenticate, requireRestaurantRole('owner', 'accountant'), enforceModulePermissions];
-export const requireOrdersTableMap = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor'), enforceModulePermissions];
+export const requireOrdersTableMap = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'captain'), enforceModulePermissions];
 export const requireKitchen = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen'), enforceModulePermissions];
 /** Web push for staff (incl. captain/cashier for guest call alerts). */
 export const requireStaffPushSubscribe = [
@@ -120,7 +120,7 @@ export const requireCaptain = [authenticate, requireRestaurantRole('owner', 'man
 /** Billing-only: tables list, bill, invoice, close-session, bill-requests. Cashier can use these. */
 export const requireBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier'), enforceModulePermissions];
 /** Table map data (active-by-table). Cashier can see table status / asked for bill. */
-export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier'), enforceModulePermissions];
+export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier', 'captain'), enforceModulePermissions];
 /** Financial reports the accountant reviews (GST, shift summaries). P&L uses requireOwnerOrAccountant. Shift *close* stays owner/manager (operational). */
 export const requireReports = [authenticate, requireRestaurantRole('owner', 'manager', 'accountant'), enforceModulePermissions];
 /** Expense ledger read + record. Cashier and supervisor record petty cash; accountant reviews/records. Approve / void / settings stay owner(-or-manager). */
@@ -134,7 +134,7 @@ export const requireExpenseAccess = [authenticate, requireRestaurantRole('owner'
  * rather than widening requireOrdersTableMap, which also fronts waitlist,
  * riders and offers across seven route files — none of which a cashier needs.
  */
-export const requirePosPunch = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier'), enforceModulePermissions];
+export const requirePosPunch = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier', 'captain'), enforceModulePermissions];
 
 /** Reading the open drawer and the day's report. */
 export const requireCashDrawerView = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'supervisor'), enforceModulePermissions];
@@ -151,7 +151,7 @@ export const requireCashDrawerOps = [authenticate, requireRestaurantRole('owner'
 /** Stock, recipes and purchasing. Cashier included — they do the counts. */
 export const requireInventoryAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier'), enforceModulePermissions];
 /** Order list + status transitions: shared by the KDS (kitchen/supervisor) and the QSR counter (cashier collects → advances the order). */
-export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier'), enforceModulePermissions];
+export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'), enforceModulePermissions];
 
 /** Any authenticated user with restaurantId (for GET /me). */
 export function requireRestaurantAuth(req, res, next) {
