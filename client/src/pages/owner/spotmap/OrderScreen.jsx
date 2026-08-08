@@ -171,7 +171,19 @@ export default function OrderScreen({
   // path and no dine-in/takeaway toggle — the tab already decided both.
   const isAddRound = Boolean(target.continueOrderId);
   const addRoundLabel = `Add to token #${target.tokenNumber ?? ''}`.trim();
+
   const [isDelivery, setIsDelivery] = useState(false);
+  /**
+   * Where this order will actually land.
+   *
+   * A spot can be open while the order is set to Takeaway — that punches a
+   * counter token and the order never appears on the spot. Rather than
+   * interrupt a counter with a confirm dialog, the header just stops claiming
+   * the spot, so what you see is what gets punched.
+   */
+  const punchDestination = (isDelivery)
+    ? 'Delivery'
+    : (isTakeaway ? 'Takeaway' : (target.label || (target.tableId ? 'Spot' : 'Counter')));
   const [delivery, setDelivery] = useState({ address: '', landmark: '', pinCode: '', phone: '' });
   const [deliveryFee, setDeliveryFee] = useState('');
   const [deliveryEta, setDeliveryEta] = useState(null);
@@ -825,14 +837,6 @@ export default function OrderScreen({
     if (isDelivery && !internal) {
       if (!delivery.address.trim() || !/^\d{6}$/.test(delivery.pinCode.trim())) { setShowDeliveryModal(true); return; }
       if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { setShowDeliveryModal(true); return; }
-    }
-    // A spot is open but the order is set to Takeaway: this punches a counter
-    // token with NO link to the spot, so the tile stays free and staff report
-    // "it didn't punch". Toggling Takeaway (or pressing `t`) is easy to do by
-    // accident, and nothing said the table was being dropped.
-    if (target?.tableId && isTakeaway && !isDelivery && !internal) {
-      const spot = target.label || 'this spot';
-      if (!window.confirm(`Punch as a takeaway token instead of to ${spot}?\n\nThe order will not appear on ${spot}.`)) return;
     }
     placingRef.current = true;
     setPlacing(true);
@@ -1771,7 +1775,7 @@ export default function OrderScreen({
           className="hidden md:flex w-[340px] shrink-0 bg-white flex-col min-h-0"
         >
           <div className="px-3.5 py-2.5 border-b border-slate-100 text-[14px] font-black text-slate-900 shrink-0">
-            Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
+            Order · {punchDestination}
           </div>
 
           {/* Cart lines */}
@@ -2193,7 +2197,7 @@ export default function OrderScreen({
             {/* Header */}
             <div className="px-4 pt-1.5 pb-2.5 border-b border-slate-100 flex items-center justify-between shrink-0">
               <span className="text-[14px] font-black text-slate-900">
-                Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
+                Order · {punchDestination}
               </span>
               <button
                 onClick={() => setShowCartSheet(false)}
