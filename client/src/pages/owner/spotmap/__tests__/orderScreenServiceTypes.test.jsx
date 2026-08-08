@@ -102,3 +102,52 @@ describe('favourites are resolved against the menu before filtering', () => {
     expect(resolve(orphan)).toHaveLength(1);
   });
 });
+
+/**
+ * The upsell panel reaches the cart WITHOUT going through the filtered grid.
+ *
+ * "Suggest to customer" offered Eggs Benedict — [takeaway, delivery] — with an
+ * Add button while the order was Dine-in. The suggestion list only checked
+ * isAvailable, so hiding the tile was not enough on its own.
+ */
+describe('upsell suggestions respect the channel', () => {
+  const menuById = new Map([
+    ['1', { _id: '1', name: 'Cappuccino', isAvailable: true }],
+    ['2', { _id: '2', name: 'Eggs Benedict', isAvailable: true, serviceTypes: ['takeaway', 'delivery'] }],
+    ['3', { _id: '3', name: 'Sold Out Cake', isAvailable: false }],
+  ]);
+
+  const suggestable = (id, { serviceTypesOn = true, channel = 'dine_in' } = {}) => {
+    const m = menuById.get(String(id));
+    if (m?.isAvailable === false) return false;
+    if (!m) return true;
+    return !serviceTypesOn || itemAllowedIn(m, channel);
+  };
+
+  it('drops a takeaway-only dish from the dine-in suggestions', () => {
+    expect(suggestable('2')).toBe(false);
+  });
+
+  it('offers it once the order is takeaway', () => {
+    expect(suggestable('2', { channel: 'takeaway' })).toBe(true);
+  });
+
+  it('still offers an unrestricted item', () => {
+    expect(suggestable('1')).toBe(true);
+  });
+
+  it('still drops an out-of-stock item, as before', () => {
+    expect(suggestable('3')).toBe(false);
+  });
+
+  it('KEEPS an item that is not in the loaded menu', () => {
+    // Out of service slot, or a pairing resolved elsewhere. Refusing here would
+    // invent a restriction we cannot prove — and it silently thinned the
+    // suggestions when I first wrote this.
+    expect(suggestable('999')).toBe(true);
+  });
+
+  it('offers everything when the flag is off', () => {
+    expect(suggestable('2', { serviceTypesOn: false })).toBe(true);
+  });
+});

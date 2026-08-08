@@ -41,7 +41,7 @@ import CategoryArranger from './CategoryArranger.jsx';
 import { useRefetchRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
-import { channelFor, splitByChannel, hiddenHint } from '../../../utils/serviceTypes.js';
+import { channelFor, splitByChannel, hiddenHint, itemAllowedIn } from '../../../utils/serviceTypes.js';
 import { useIsNarrow } from '../../../hooks/useIsNarrow.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
@@ -248,6 +248,23 @@ export default function OrderScreen({
     return mp;
   }, [menu]);
   // Favorites/recents may arrive without priceVariants — resolve to the full menu item.
+  // Declared above the upsell memo on purpose: that memo runs during this same
+  // render and needs the channel, so leaving these further down would hit the
+  // temporal dead zone.
+  const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
+  const serviceChannel = channelFor({ isDelivery, isTakeaway });
+
+  /** Can this id be offered right now — in stock AND sellable in this channel? */
+  const suggestable = (id) => {
+    const m = menuById.get(String(id));
+    if (m?.isAvailable === false) return false;
+    // Not in the loaded menu (out of service slot, or a pairing resolved
+    // elsewhere): keep it, exactly as before. Refusing here would invent a
+    // restriction we cannot actually prove, and silently thin the suggestions.
+    if (!m) return true;
+    return !serviceTypesOn || itemAllowedIn(m, serviceChannel);
+  };
+
   const upsellSuggestions = useMemo(() => {
     if (!upsellEnabled) return [];
     const cartIds = new Set(cart.map((c) => String(c.menuItemId)));
@@ -259,14 +276,20 @@ export default function OrderScreen({
       for (const id of mi?.upsellItemIds || []) {
         const sid = String(id);
         if (cartIds.has(sid) || curated.some((c) => String(c.menuItemId) === sid)) continue;
-        if (menuById.get(sid)?.isAvailable === false) continue;
+        // Was only an isAvailable check. A takeaway-only dish was therefore
+        // suggested at a table with an Add button next to it — the one path
+        // that reaches the cart without going through the filtered grid.
+        if (!suggestable(sid)) continue;
         curated.push({ menuItemId: sid, curated: true });
       }
     }
     const auto = rawPairings.filter((s) =>
-      !cartIds.has(String(s.menuItemId)) && !curated.some((c) => String(c.menuItemId) === String(s.menuItemId)));
+      !cartIds.has(String(s.menuItemId))
+      && !curated.some((c) => String(c.menuItemId) === String(s.menuItemId))
+      && suggestable(s.menuItemId));
     return [...curated, ...auto].slice(0, 2);
-  }, [rawPairings, cart, upsellEnabled, menuById]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawPairings, cart, upsellEnabled, menuById, serviceTypesOn, serviceChannel]);
 
   const fullItem = (item) => (item?.priceVariants ? item : (item?._id != null && menuById.get(item._id)) || item);
 
@@ -297,8 +320,6 @@ export default function OrderScreen({
   // Distinct from orderChannel above: that one is two-valued and drives PRICE
   // (delivery folds into takeaway). This is three-valued and drives whether an
   // item may be sold at all.
-  const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
-  const serviceChannel = channelFor({ isDelivery, isTakeaway });
 
   /** Zone-correct base price for an item (no offerPrice overlay). */
   const _zoneBase = (item) => {
