@@ -33,13 +33,59 @@ function parseBody(data) {
   return data;
 }
 
+/**
+ * How many times we re-send an op that keeps failing before giving up on it.
+ * A backstop for failures the server did not flag as terminal.
+ */
+export const MAX_ATTEMPTS = 4;
+
+/** An op we have stopped retrying. Kept in IndexedDB, never sent, never trusted by the UI. */
+export const isDeadLettered = (op) => op?.deadLettered === true;
+
 export async function refreshUnsynced() {
   const ops = await idbAll('outbox');
-  useConnectionStore.getState().setUnsyncedCount(ops.length);
+  const stuck = ops.filter(isDeadLettered);
+  // The banner counts only what is still going to sync; stuck ops are reported
+  // separately so they are visible even when the device is back online.
+  useConnectionStore.getState().setUnsyncedCount(ops.length - stuck.length);
+  useConnectionStore.getState().setStuckCount?.(stuck.length);
   return ops.length;
 }
+
 export const allOps = () => idbAll('outbox');
+
+/** Ops still worth sending — excludes the dead-lettered ones. */
+export async function pendingOps() {
+  const ops = await idbAll('outbox');
+  return ops.filter((o) => !isDeadLettered(o));
+}
+
 export async function removeOp(clientOpId) { await idbDel('outbox', clientOpId); await refreshUnsynced(); }
+
+/**
+ * Record a failed replay attempt.
+ *
+ * The op is NOT deleted. Discarding it would throw away a real punch or a real
+ * settle, so a give-up is a dead-letter: it stops being sent and stops being
+ * trusted by the UI, but stays on the device and can still be recovered.
+ */
+export async function markOpFailed(clientOpId, { error, terminal = false } = {}) {
+  const ops = await idbAll('outbox');
+  const op = ops.find((o) => o.clientOpId === clientOpId);
+  if (!op || isDeadLettered(op)) return null;
+  const attempts = (Number(op.attempts) || 0) + 1;
+  const next = {
+    ...op,
+    attempts,
+    lastError: String(error ?? ''),
+    firstFailedAt: op.firstFailedAt || new Date().toISOString(),
+    lastFailedAt: new Date().toISOString(),
+    deadLettered: terminal === true || attempts >= MAX_ATTEMPTS,
+  };
+  await idbSet('outbox', clientOpId, next);
+  await refreshUnsynced();
+  return next;
+}
 
 /**
  * Persist an offline write op + return an optimistic order the UI renders now.

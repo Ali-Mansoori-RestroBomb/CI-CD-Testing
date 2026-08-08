@@ -13,6 +13,17 @@ const schema = new mongoose.Schema({
   resultRefId: { type: mongoose.Schema.Types.ObjectId, default: null }, // created/affected order _id
   resultOrderNumber: { type: String, default: null },
   error: { type: String, default: '' },
+  /**
+   * True when the failure can never succeed on retry (see utils/offlineTerminal.js).
+   * The client dead-letters these instead of retrying them for ever.
+   */
+  terminal: { type: Boolean, default: false },
+  /**
+   * The spot this op targeted. Recorded because without it a stuck bill_done
+   * cannot be traced to the table it is freezing — which is exactly what made
+   * the "dead spot" reports undiagnosable from the server side.
+   */
+  tableId: { type: mongoose.Schema.Types.ObjectId, ref: 'Table', default: null },
   clientTs: { type: Date },
   appliedAt: { type: Date, default: Date.now },
 });

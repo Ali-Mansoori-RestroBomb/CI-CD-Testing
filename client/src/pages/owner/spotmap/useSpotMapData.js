@@ -16,6 +16,9 @@ async function withOfflineOrders(baseTables, menuItems) {
   const settled = new Set();      // tableIds with a queued bill_done → spot is done (Free)
   const transfers = {};           // source tableId → target tableId
   for (const op of ops) {
+    // An op we have given up on must not shape the grid any more. It stays on the
+    // device for recovery, but the server is the truth from here.
+    if (op.deadLettered) continue;
     if (op.opType === 'create_order') {
       const tid = op.payload?.tableId;
       if (!tid) continue;
@@ -32,7 +35,13 @@ async function withOfflineOrders(baseTables, menuItems) {
       if (new Date(op.clientTs) < new Date(cur.startedAt)) cur.startedAt = op.clientTs;
       byTable[tid] = cur;
     } else if (op.opType === 'bill_done' && op.tableId) {
-      settled.add(String(op.tableId));
+      // ONLY while the op has never failed. This override blanks a spot to Free
+      // with a zero total, so it destroys information rather than adding any — and
+      // a bill_done that has already been rejected once ("No open session for this
+      // table") can never apply, yet it was still freezing that spot on every
+      // render, for ever. A create_order overlay below is additive and survives a
+      // transient failure; this one does not get that benefit of the doubt.
+      if (!Number(op.attempts)) settled.add(String(op.tableId));
     } else if (op.opType === 'transfer_session' && op.tableId && op.targetTableId) {
       transfers[String(op.tableId)] = String(op.targetTableId);
     }

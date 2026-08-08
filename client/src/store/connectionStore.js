@@ -24,6 +24,10 @@ export const useConnectionStore = create((set, get) => ({
   unsyncedCount: 0,
   forcedOffline: false, // "Simulate offline (test)" — sticky, ignored by the ping
   setUnsyncedCount: (n) => set({ unsyncedCount: Number(n) || 0 }),
+  /** Ops we have stopped retrying. Surfaced even when online — a silent stuck op
+   *  is what made a frozen spot look like a mystery. */
+  stuckCount: 0,
+  setStuckCount: (n) => set({ stuckCount: Number(n) || 0 }),
   setForcedOffline: (v) => {
     set({ forcedOffline: !!v });
     if (v) get().setOnline(false);

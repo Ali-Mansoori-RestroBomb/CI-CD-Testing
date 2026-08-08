@@ -5,6 +5,7 @@ import Order from '../models/Order.js';
 import NumberLease from '../models/NumberLease.js';
 import DailyCounter from '../models/DailyCounter.js';
 import OfflineOpAudit from '../models/OfflineOpAudit.js';
+import { isTerminalOpError } from '../utils/offlineTerminal.js';
 import { createManualOrder, settleCounterOrder, cancelOrder } from './order.controller.js';
 import { markBillDone, transferSession } from './table.controller.js';
 
@@ -201,8 +202,16 @@ export async function replayOps(req, res, next) {
           ).catch(() => {});
           results.push({ clientOpId, status: 'duplicate', serverId: existing._id, orderNumber: existing.orderNumber });
         } else {
-          await OfflineOpAudit.create({ restaurantId, clientOpId, opType: op.opType, status: 'failed', error: String(err?.message || err), clientTs: op.clientTs }).catch(() => {});
-          results.push({ clientOpId, status: 'failed', error: String(err?.message || err) });
+          // Tell the client whether retrying is pointless. Without this every
+          // failure is retried for ever, and a queued op keeps overriding the
+          // spot map long after it can possibly apply.
+          const terminal = isTerminalOpError(err);
+          const message = String(err?.message || err);
+          await OfflineOpAudit.create({
+            restaurantId, clientOpId, opType: op.opType, status: 'failed',
+            error: message, terminal, tableId: op.tableId || null, clientTs: op.clientTs,
+          }).catch(() => {});
+          results.push({ clientOpId, status: 'failed', error: message, terminal });
         }
       }
     }
