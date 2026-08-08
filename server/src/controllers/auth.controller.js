@@ -195,16 +195,35 @@ export async function login(req, res, next) {
     // tab happened to say "owner", so an owner on the wrong tab could not sign
     // in with their number at all.
     let restaurant = await Restaurant.findOne({ 'owner.email': ownerEmailRegexExact(email) });
-    if (!restaurant) {
+    let ownerMatch = false;
+    if (restaurant) {
+      ownerMatch = await comparePassword(password, restaurant.owner?.passwordHash || DUMMY_HASH);
+    } else {
       const phoneNorm = normalizePhoneForLookup(email);
       if (phoneNorm) {
-        restaurant = await Restaurant.findOne({
+        // A phone is NOT unique across restaurants — owners of two branches
+        // share one number, and prod has three such groups (9 Teas Cafe and
+        // Vasai among them). findOne returned an arbitrary row, so signing in by
+        // number could drop someone into the wrong branch with no sign that it
+        // had happened. Check every candidate and refuse when more than one
+        // answers to the password, exactly as the staff path does.
+        const candidates = await Restaurant.find({
           $or: [{ 'owner.phone': phoneNorm }, { 'owner.phone': email.trim() }],
-        });
+        }).limit(10);
+        const matches = [];
+        for (const c of candidates) {
+          if (await comparePassword(password, c.owner?.passwordHash || DUMMY_HASH)) matches.push(c);
+        }
+        if (matches.length > 1) {
+          return res.status(409).json({
+            error: 'This number is registered to more than one restaurant. Please sign in with your email.',
+            code: 'OWNER_PHONE_AMBIGUOUS',
+          });
+        }
+        if (matches.length === 1) { restaurant = matches[0]; ownerMatch = true; }
+        else if (!candidates.length) await comparePassword(password, DUMMY_HASH); // constant-time miss
       }
     }
-    const ownerHash = restaurant?.owner?.passwordHash || DUMMY_HASH;
-    const ownerMatch = await comparePassword(password, ownerHash);
     if (restaurant && ownerMatch) {
       // The chip is a hint, not a gate. Staff have been issued their token from
       // the DB role for a while — and the screen says as much — but an owner who

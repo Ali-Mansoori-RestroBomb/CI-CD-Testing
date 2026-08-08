@@ -471,3 +471,52 @@ describe('moving a member to another branch', () => {
     assert.equal(res.code, 403);
   });
 });
+
+/**
+ * An owner phone is NOT unique across restaurants.
+ *
+ * Prod has three real groups sharing one owner number — 9 Teas Cafe and 9 Teas
+ * Vasai among them. Owner-by-phone used findOne, so it returned an arbitrary
+ * row: sign in by number with a password both branches accept and you could
+ * land in the wrong branch with nothing to show it had happened. Staff already
+ * refused an ambiguous email; owners now refuse an ambiguous number.
+ */
+test('owner login by a phone shared across branches is refused, not guessed', async () => {
+  const shared = '9987377028';
+  const pass = 'samepass123';
+  const hash = await hashPassword(pass);
+  const mk = (name, email) => Restaurant.create({
+    name,
+    owner: { name, email, phone: shared, passwordHash: hash },
+    plan: { tier: 'growth', isActive: true },
+  });
+  const a = await mk('Branch A', 'brancha@t.com');
+  const b = await mk('Branch B', 'branchb@t.com');
+
+  const res = mkRes();
+  await authCtrl.login(loginReq({ email: shared, password: pass }), res, throwNext);
+  assert.equal(res.code, 409);
+  assert.equal(res.body.code, 'OWNER_PHONE_AMBIGUOUS');
+
+  // The unambiguous route must still work — this cannot lock the owner out.
+  const byEmail = mkRes();
+  await authCtrl.login(loginReq({ email: 'brancha@t.com', password: pass }), byEmail, throwNext);
+  assert.equal(byEmail.code, 200);
+  assert.equal(String(byEmail.body.user.restaurantId), String(a._id));
+
+  await Restaurant.deleteMany({ _id: { $in: [a._id, b._id] } });
+});
+
+test('a phone unique to ONE owner still signs in by number', async () => {
+  const pass = 'onlyone123';
+  const r = await Restaurant.create({
+    name: 'Solo Branch',
+    owner: { name: 'Solo', email: 'solobranch@t.com', phone: '9000000001', passwordHash: await hashPassword(pass) },
+    plan: { tier: 'growth', isActive: true },
+  });
+  const res = mkRes();
+  await authCtrl.login(loginReq({ email: '9000000001', password: pass }), res, throwNext);
+  assert.equal(res.code, 200);
+  assert.equal(String(res.body.user.restaurantId), String(r._id));
+  await Restaurant.deleteOne({ _id: r._id });
+});
