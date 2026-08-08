@@ -13,7 +13,7 @@ Half of this already exists and is live:
 - `MenuItem.takeawayOnly` (Boolean) is on the model, editable in the menu drawer as a "Takeaway only" checkbox, and persisted by `menu.controller.js`.
 - It is enforced in exactly one place — `client/src/pages/owner/spotmap/OrderScreen.jsx:650` — and not by filtering. Tapping a takeaway-only dish raises a confirm and switches the whole order to Takeaway, because a dine-in bill would price and route it wrongly.
 - **Fast POS ignores it entirely.** So does take-order and every customer-facing surface.
-- K-Town runs on this today (`server/src/scripts/kyc-takeaway-only-sizzlers.js`).
+- Kill your cravings runs on this today (`server/src/scripts/kyc-takeaway-only-sizzlers.js`).
 
 Two gaps: there is no "dine-in only", and the one rule that exists is not applied where most orders are punched.
 
@@ -34,7 +34,7 @@ The binding requirement is that nothing currently working changes. Six guarantee
 3. **Flag off is a true no-op.** With `flags.menuServiceTypes` false, every POS surface behaves exactly as it does today, including SpotMap's tap-to-flip. Nothing filters, nothing is hidden, no mode switch is blocked.
 4. **The migration touches only rows with `takeawayOnly: true`.** Dry-run by default, idempotent, and not run against production until explicitly asked for.
 5. **No customer-facing surface changes.** The PWA, kiosk, self-order QR and aggregator paths are not modified.
-6. **Testing happens on Sip & Kush and `restrobomb_test` only.** K-Town is live and holds the only real `takeawayOnly` data; it is read to verify the migration dry run and is not written to.
+6. **Testing happens on Sip & Kush and `restrobomb_test` only.** Kill your cravings is live and holds the only real `takeawayOnly` data; it is read to verify the migration dry run and is not written to.
 
 ## Data model
 
@@ -171,7 +171,7 @@ takeawayOnly: true, serviceTypes absent   →  serviceTypes = ['takeaway','deliv
 everything else                            →  untouched
 ```
 
-Delivery is included because a dish that travels packed to a counter also travels packed on a bike; excluding it would silently remove K-Town's sizzlers from delivery, which is a regression.
+Delivery is included because a dish that travels packed to a counter also travels packed on a bike; excluding it would silently remove Kill your cravings' sizzlers from delivery, which is a regression.
 
 Rows that already have `serviceTypes` are skipped, so a second run is a no-op. Reports counts per restaurant before writing.
 
@@ -187,7 +187,7 @@ Rows that already have `serviceTypes` are skipped, so a second run is a no-op. R
 - `itemAllowedIn` — absent, empty, each channel, each subset
 - Fast POS: grid filters per mode; hint counts and pluralises; flag off shows everything
 - Fast POS: blocked mode switch names one item, and names "and N others" for several
-- `OrderScreen`: filters with the flag on; still flips with the flag off (the K-Town regression test)
+- `OrderScreen`: filters with the flag on; still flips with the flag off (the Kill your cravings regression test)
 - existing `channelPricing.test.jsx` and `channelPrice.test.js` pass unchanged — they assert on `takeawayOnly`, which is the mirror working
 
 ## Rollout
@@ -195,7 +195,7 @@ Rows that already have `serviceTypes` are skipped, so a second run is a no-op. R
 1. Merge with the flag off. Every store behaves as it does today.
 2. Migration dry run against production, output reviewed. No writes.
 3. Enable on Sip & Kush in `restrobomb_test`, verify all three surfaces.
-4. Migration `--apply` on production when asked. K-Town's items gain `serviceTypes`, and with the flag still off their behaviour is unchanged because the mirror is preserved.
+4. Migration `--apply` on production when asked. Kill your cravings's items gain `serviceTypes`, and with the flag still off their behaviour is unchanged because the mirror is preserved.
 5. Enable the flag per store, Sip & Kush first.
 
 Steps 2 and 4 are the only ones that touch production data, and neither runs without an explicit go-ahead.

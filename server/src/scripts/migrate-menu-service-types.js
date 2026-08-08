@@ -3,7 +3,7 @@
  *
  * Delivery is included deliberately. A dish that only travels packed to a
  * counter also travels packed on a bike; converting to ['takeaway'] alone would
- * silently drop K-Town's sizzlers off delivery, which is a regression.
+ * silently drop Kill your cravings' sizzlers off delivery, which is a regression.
  *
  * Dry run by default. Re-runnable: rows that already carry a non-empty
  * serviceTypes are skipped, so a second --apply changes nothing.

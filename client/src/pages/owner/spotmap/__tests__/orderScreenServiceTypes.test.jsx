@@ -30,10 +30,10 @@ describe('OrderScreen with the flag ON', () => {
   });
 });
 
-describe('OrderScreen with the flag OFF — the K-Town regression test', () => {
+describe('OrderScreen with the flag OFF — the Kill your cravings regression test', () => {
   it('keeps takeawayOnly true on the migrated item', () => {
     // The derived mirror is what makes the flag-off path keep working. If the
-    // controller ever stops writing it, K-Town's tap-to-flip silently dies.
+    // controller ever stops writing it, Kill your cravings' tap-to-flip silently dies.
     const sizzler = MENU.find((m) => m.name === 'KYC Special Sizzler');
     expect(sizzler.takeawayOnly).toBe(true);
   });

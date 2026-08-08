@@ -17,7 +17,7 @@
 - **Enum values** are exactly `'dine_in'`, `'takeaway'`, `'delivery'` — snake_case, matching `Order.orderType`.
 - **Do not touch** `channelPrice.js`, the customer PWA, kiosk, self-order QR, or aggregator sync.
 - **Server tests:** run with `MONGOMS_ARCH=arm64` on this Mac, else `mongodb-memory-server` fails with spawn error -88.
-- **Testing DB is `restrobomb_test` and the test store is Sip & Kush.** Never punch or write against another store. K-Town holds the only real `takeawayOnly` data — read only.
+- **Testing DB is `restrobomb_test` and the test store is Sip & Kush.** Never punch or write against another store. Kill your cravings holds the only real `takeawayOnly` data — read only.
 - **No emoji in UI.** Real inline `<svg>` icons; the client has no icon library.
 
 ## File Structure
@@ -434,7 +434,7 @@ Create `server/src/scripts/migrate-menu-service-types.js`:
  *
  * Delivery is included deliberately. A dish that only travels packed to a
  * counter also travels packed on a bike; converting to ['takeaway'] alone would
- * silently drop K-Town's sizzlers off delivery, which is a regression.
+ * silently drop Kill your cravings' sizzlers off delivery, which is a regression.
  *
  * Dry run by default. Re-runnable: rows that already have serviceTypes are
  * skipped, so a second --apply changes nothing.
@@ -1197,10 +1197,10 @@ describe('OrderScreen with the flag ON', () => {
   });
 });
 
-describe('OrderScreen with the flag OFF — the K-Town regression test', () => {
+describe('OrderScreen with the flag OFF — the Kill your cravings regression test', () => {
   it('keeps takeawayOnly true on the migrated item', () => {
     // The mirror is what makes the flag-off path keep working. If this breaks,
-    // K-Town's tap-to-flip silently stops firing.
+    // Kill your cravings' tap-to-flip silently stops firing.
     const sizzler = MENU.find((m) => m.name === 'KYC Special Sizzler');
     expect(sizzler.takeawayOnly).toBe(true);
   });
