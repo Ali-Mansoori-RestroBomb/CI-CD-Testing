@@ -826,6 +826,14 @@ export default function OrderScreen({
       if (!delivery.address.trim() || !/^\d{6}$/.test(delivery.pinCode.trim())) { setShowDeliveryModal(true); return; }
       if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { setShowDeliveryModal(true); return; }
     }
+    // A spot is open but the order is set to Takeaway: this punches a counter
+    // token with NO link to the spot, so the tile stays free and staff report
+    // "it didn't punch". Toggling Takeaway (or pressing `t`) is easy to do by
+    // accident, and nothing said the table was being dropped.
+    if (target?.tableId && isTakeaway && !isDelivery && !internal) {
+      const spot = target.label || 'this spot';
+      if (!window.confirm(`Punch as a takeaway token instead of to ${spot}?\n\nThe order will not appear on ${spot}.`)) return;
+    }
     placingRef.current = true;
     setPlacing(true);
     try {
@@ -923,6 +931,9 @@ export default function OrderScreen({
       setSelectedOfferId(null);
       setShowSettleSheet(false);
       setIsDelivery(false);
+      // Was missing, so one stray toggle silently diverted EVERY later punch on
+      // this screen to counter — including punches onto a spot.
+      setIsTakeaway(fastOrderMode === 'takeaway');
       setDelivery({ address: '', landmark: '', pinCode: '', phone: '' });
       setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
       setShowDeliveryModal(false);

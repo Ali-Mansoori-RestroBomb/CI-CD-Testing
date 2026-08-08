@@ -347,7 +347,13 @@ export default function QsrPosPage() {
 
   const placeOrder = useCallback(async () => {
     if (placing || cart.length === 0) return;
-    if (!billing.valid) return;
+    // Every refusal below SAYS something. A silent return here reads as a dead
+    // button — staff tap Punch, nothing happens, and nothing on screen explains
+    // it. That is the whole "it just doesn't punch" report.
+    if (!billing.valid) {
+      alert('Check the GSTIN and business name, or clear both to punch without an invoice.');
+      return;
+    }
     const cafeSpotMode = isCafe && orderMode === 'spot';
     const isDeliveryMode = orderMode === 'delivery';
     if (cafeSpotMode && !selectedTableId) {
@@ -729,7 +735,10 @@ export default function QsrPosPage() {
       <B2BInvoiceFields value={billing} onChange={setBilling} />
       <button
         onClick={placeOrder}
-        disabled={placing || cart.length === 0 || (isCafe && orderMode === 'spot' && !selectedTableId) || !billing.valid}
+        // Only the two states the staff member can SEE. A missing spot or a
+        // half-typed GSTIN used to disable this silently, which also stopped
+        // placeOrder's own explanation from ever running.
+        disabled={placing || cart.length === 0}
         className="w-full rounded-xl bg-green-600 py-3 text-base font-bold text-white transition hover:bg-green-700 disabled:opacity-50"
       >
         {placing ? 'Placing...' : 'Place Order'}
