@@ -653,7 +653,12 @@ export async function getFrequentItems(req, res, next) {
     const ids = restaurant?.settings?.frequentItemIds || [];
     if (ids.length === 0) return res.json([]);
     const items = await MenuItem.find({ _id: { $in: ids }, restaurantId })
-      .select('_id name price category imageUrl isVeg')
+      // Everything a POS tile needs to be punched correctly, not just drawn.
+      // The old six-field projection made a frequent item look unrestricted and
+      // unpriced-by-channel: serviceTypes was absent, which reads as "sellable
+      // everywhere", so a takeaway-only dish stayed on the strip in Dine-in, and
+      // a channel-priced dish charged its base price whatever the mode.
+      .select('_id name price category imageUrl isVeg serviceTypes priceVariants modifierGroups isAvailable takeawayOnly isCombo')
       .lean();
     res.json(items);
   } catch (err) {

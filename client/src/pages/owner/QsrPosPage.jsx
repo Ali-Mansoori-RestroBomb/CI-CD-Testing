@@ -190,6 +190,25 @@ export default function QsrPosPage() {
   );
 
   /**
+   * Frequent items, swapped for their real menu rows.
+   *
+   * /frequent-items returns a six-field projection — no serviceTypes, no
+   * priceVariants, no modifierGroups. Punching one of these raw objects added it
+   * at the base price with no add-on picker and no channel filtering, so a
+   * takeaway-only dish stayed on the strip in Dine-in and a channel-priced dish
+   * charged the dine-in price whatever the mode.
+   */
+  const frequentFull = useMemo(
+    () => (frequentItems || []).map((f) => menuById.get(String(f._id)) || f),
+    [frequentItems, menuById],
+  );
+
+  const frequentShown = useMemo(
+    () => (serviceTypesOn ? splitByChannel(frequentFull, serviceChannel).shown : frequentFull),
+    [frequentFull, serviceTypesOn, serviceChannel],
+  );
+
+  /**
    * The PRICING channel — two-valued, delivery folds into takeaway because a
    * delivered dish is packed the same way a collected one is. Distinct from
    * serviceChannel above, which is three-valued and decides sellability.
@@ -866,18 +885,18 @@ export default function QsrPosPage() {
             </div>
           </div>
 
-          {showFrequent && frequentItems.length > 0 && (
+          {showFrequent && frequentShown.length > 0 && (
             <div className="shrink-0 border-b bg-yellow-50 px-3 py-2 sm:px-4">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold uppercase text-yellow-700">Frequent</span>
                 <div className="flex gap-2 overflow-x-auto">
-                  {frequentItems.map((item) => (
+                  {frequentShown.map((item) => (
                     <button
                       key={item._id}
                       onClick={() => handleItemClick(item)}
                       className="whitespace-nowrap rounded-lg border border-yellow-200 bg-white px-3 py-1 text-sm font-medium text-gray-800 hover:bg-yellow-100"
                     >
-                      {item.name} · ₹{item.price}
+                      {item.name} · ₹{channelPrice(item, pricingChannel) ?? item.price}
                     </button>
                   ))}
                 </div>

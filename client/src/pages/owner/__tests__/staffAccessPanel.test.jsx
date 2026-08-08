@@ -54,14 +54,23 @@ describe('StaffAccessEditor', () => {
   });
 
   it('PRE-SELECTS what the role can already do, not a row of Nones', () => {
-    // A captain reaches room service inside Orders — so the area lands on
-    // Choose with that one feature ticked. Showing None would claim they can
-    // do nothing, which is false; showing Full would over-state it.
+    // A captain reaches several things inside Orders — the room-service queue,
+    // plus order taking and the spot map since the role was widened on
+    // 2026-08-08. The area lands on Choose with those ticked. Showing None
+    // would claim they can do nothing, which is false.
     render(<PanelInRow />);
     expect(setLevel('Orders & tables', 'Choose').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByLabelText(/Room service/i).checked).toBe(true);
-    expect(screen.getByLabelText(/^Tables & spot map$/i).checked).toBe(false);
+    expect(screen.getByLabelText(/^Tables & spot map$/i).checked).toBe(true);
     expect(screen.getByText(/Matches the captain role/i)).toBeTruthy();
+  });
+
+  it('still shows a feature the captain does NOT have as unticked', () => {
+    // The panel must keep discriminating — widening the role is not the same as
+    // ticking everything, or the pre-selection stops meaning anything.
+    render(<PanelInRow />);
+    fireEvent.click(setLevel('Cash & expenses', 'Choose'));
+    expect(screen.getByLabelText(/^Expenses$/i).checked).toBe(false);
   });
 
   it('shows areas the role genuinely cannot reach as None', () => {
@@ -142,10 +151,13 @@ describe('StaffAccessEditor', () => {
     fireEvent.click(screen.getByLabelText(/Settle bills/i));
     fireEvent.click(screen.getByRole('button', { name: /save access/i }));
 
-    expect(axios.patch).toHaveBeenCalledWith(
-      '/restaurants/r1/staff/m1/permissions',
-      { permissions: ['orders:view', 'orders:settle'] }
-    );
+    // Asserted by membership, not by an exact array: the captain preset now
+    // pre-ticks several order features, and pinning the whole list would make
+    // this test fail every time the role matrix legitimately changes.
+    const sent = axios.patch.mock.calls[0][1].permissions;
+    expect(axios.patch.mock.calls[0][0]).toBe('/restaurants/r1/staff/m1/permissions');
+    expect(sent).toContain('orders:view');
+    expect(sent).toContain('orders:settle');
   });
 
   it('switching a module to None clears its extras', async () => {

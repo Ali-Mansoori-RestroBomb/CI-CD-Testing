@@ -65,3 +65,40 @@ describe('mirror consistency', () => {
     }
   });
 });
+
+/**
+ * Favourites are a SIX-FIELD projection from /frequent-items, not menu rows.
+ *
+ * Filtering them directly did nothing: a missing serviceTypes reads as
+ * "sellable in all three channels", so a takeaway-only dish stayed on the Faves
+ * tab in Dine-in — the grid said one thing and the hint underneath said
+ * "2 items are not available for dine-in".
+ */
+describe('favourites are resolved against the menu before filtering', () => {
+  const MENU_FULL = [
+    { _id: '1', name: 'Pav Bhaji' },
+    { _id: '2', name: 'KYC Special Sizzler', serviceTypes: ['takeaway', 'delivery'] },
+  ];
+  // What the frequent-items endpoint actually returns.
+  const FAVES_THIN = [
+    { _id: '1', name: 'Pav Bhaji', price: 120 },
+    { _id: '2', name: 'KYC Special Sizzler', price: 580 },
+  ];
+  const menuById = new Map(MENU_FULL.map((m) => [m._id, m]));
+  const resolve = (faves) => faves.map((f) => menuById.get(f._id) || f);
+
+  it('does not filter the thin objects — this was the bug', () => {
+    expect(splitByChannel(FAVES_THIN, 'dine_in').shown).toHaveLength(2);
+  });
+
+  it('filters correctly once resolved', () => {
+    const shown = splitByChannel(resolve(FAVES_THIN), 'dine_in').shown;
+    expect(shown.map((i) => i.name)).toEqual(['Pav Bhaji']);
+  });
+
+  it('keeps a favourite that is not in the menu rather than dropping it', () => {
+    // Out of service slot, say. Losing the tile would be worse than showing it.
+    const orphan = [{ _id: '99', name: 'Seasonal', price: 50 }];
+    expect(resolve(orphan)).toHaveLength(1);
+  });
+});

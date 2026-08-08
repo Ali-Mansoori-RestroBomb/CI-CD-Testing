@@ -270,6 +270,23 @@ export default function OrderScreen({
 
   const fullItem = (item) => (item?.priceVariants ? item : (item?._id != null && menuById.get(item._id)) || item);
 
+  /**
+   * Favourites, swapped for their real menu rows.
+   *
+   * /frequent-items returns a six-field projection — no serviceTypes, no
+   * priceVariants, no isAvailable. Filtering those objects therefore did
+   * nothing: a missing serviceTypes reads as "sellable in all three channels",
+   * so a takeaway-only dish stayed on the Faves tab in Dine-in. The prices
+   * shown were the base ones too, ignoring channel pricing.
+   *
+   * Resolving against the menu fixes both at once and cannot rot the next time
+   * a field is added — which is exactly how this broke.
+   */
+  const favoritesFull = useMemo(
+    () => (favorites || []).map((f) => (f?._id != null && menuById.get(f._id)) || f),
+    [favorites, menuById],
+  );
+
   /** Resolve zone price for one row (variant or item) using the new model. */
   const resolveNew = (row, m) =>
     resolveZonePrice(row, { zone: spotZone, mode: m.zonePricingMode, globalZoneCfg });
@@ -407,8 +424,8 @@ export default function OrderScreen({
     // Favourites are a SEPARATE array — filtering only `menu` would leave a
     // hidden item reachable through the Favourites tab.
     const favs = serviceTypesOn
-      ? splitByChannel(favorites || [], serviceChannel).shown
-      : (favorites || []);
+      ? splitByChannel(favoritesFull, serviceChannel).shown
+      : favoritesFull;
     // Search overrides category
     if (q.trim()) {
       return [pool.filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase())), base.hidden.length];
@@ -416,7 +433,7 @@ export default function OrderScreen({
     if (cat === 'favorites') return [favs, base.hidden.length];
     if (cat === 'all') return [pool, base.hidden.length];
     return [pool.filter((m) => m.category === cat), base.hidden.length];
-  }, [cat, q, menu, favorites, serviceTypesOn, serviceChannel]);
+  }, [cat, q, menu, favoritesFull, serviceTypesOn, serviceChannel]);
 
   /* ── keyboard fast-keys (E4) ──────────────────────────── */
   useEffect(() => {
