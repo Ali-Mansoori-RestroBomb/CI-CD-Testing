@@ -16,8 +16,8 @@ import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import MenuItem from '../models/MenuItem.js';
 import { tenderProjectStages } from '../utils/paymentTender.js';
-import { MAX_GST_RATE } from './sessionBill.service.js';
 import Restaurant from '../models/Restaurant.js';
+import { sumGstCollected, GST_ORDER_FIELDS } from './gstCollected.service.js';
 
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
 
@@ -34,84 +34,11 @@ const CHARGES_SUM = { $reduce: { input: { $ifNull: ['$charges', []] }, initialVa
 const DISCOUNT_SUM = { $add: [{ $ifNull: ['$manualDiscount.amount', 0] }, { $ifNull: ['$offer.discountAmount', 0] }] };
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
-/**
- * GST actually collected on one order, derived from what was stored rather than
- * by re-applying today's rate:
- *
- *   discounts = min(subtotal, offer + combos + manual)   (capped, as computeBill does)
- *   taxable   = max(0, subtotal - discounts) + charges
- *   gst       = total - taxable - roundOff - deliveryCharge
- *
- * Deriving it this way reports what the customer really paid in tax. Re-applying
- * the current rate would restate history whenever the owner edits the GST % and
- * would invent tax on bills that predate the rate being set — those correctly
- * come out at zero here.
- *
- * Two guards, because the residual is only as trustworthy as the stored discount
- * fields: nothing is taxed when the taxable base is zero, and the result can never
- * exceed the top GST slab on that base. A live order carrying a 423 discount on a
- * 20 item otherwise reported its whole total as tax, on an outlet that has never
- * charged GST.
- *
- * Mirrors gstCollectedForOrder() in sessionBill.service.js — an aggregation cannot
- * call into JS, so keep the two in step.
- */
-const COMBO_SUM = { $reduce: { input: { $ifNull: ['$appliedCombos', []] }, initialValue: 0, in: { $add: ['$$value', { $ifNull: ['$$this.discountAmount', 0] }] } } };
-const GST_COLLECTED = {
-  $let: {
-    vars: {
-      taxable: {
-        $add: [
-          {
-            $max: [
-              0,
-              {
-                $subtract: [
-                  { $ifNull: ['$subtotal', 0] },
-                  {
-                    $min: [
-                      { $ifNull: ['$subtotal', 0] },
-                      { $add: [{ $ifNull: ['$appliedOffer.discountAmount', 0] }, COMBO_SUM, { $ifNull: ['$manualDiscount.amount', 0] }] },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-          CHARGES_SUM,
-        ],
-      },
-    },
-    in: {
-      $cond: [
-        { $lte: ['$$taxable', 0] },
-        0,
-        {
-          $max: [
-            0,
-            {
-              $min: [
-                {
-                  $subtract: [
-                    { $subtract: [{ $subtract: [{ $ifNull: ['$total', 0] }, '$$taxable'] }, { $ifNull: ['$roundOff', 0] }] },
-                    { $ifNull: ['$deliveryCharge', 0] },
-                  ],
-                },
-                { $divide: [{ $multiply: ['$$taxable', MAX_GST_RATE] }, 100] },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-  },
-};
 
 /** Sales Summary / Day-End (Z). */
 export async function salesSummary(rid, start, end, timezone) {
   // An outlet with no GST rate charges no tax, so none of what it took is tax.
   const gstRatePercent = (await Restaurant.findById(rid).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
-  const chargesTax = Number(gstRatePercent) > 0;
   const [agg] = await Order.aggregate([
     { $match: baseMatch(rid, start, end) },
     {
@@ -125,7 +52,6 @@ export async function salesSummary(rid, start, end, timezone) {
             discounts: { $sum: DISCOUNT_SUM },
             charges: { $sum: CHARGES_SUM },
             roundOff: { $sum: { $ifNull: ['$roundOff', 0] } },
-            gstCollected: { $sum: chargesTax ? GST_COLLECTED : 0 },
             netSales: { $sum: { $ifNull: ['$total', 0] } },
           } },
         ],
@@ -149,6 +75,14 @@ export async function salesSummary(rid, start, end, timezone) {
   const c = agg?.cancelled?.[0] || {};
   const covers = (await TableSession.find({ restaurantId: rid, startedAt: { $gte: start, $lt: end } }).select('partySize').lean())
     .reduce((s, x) => s + (Number.isFinite(x.partySize) ? x.partySize : 0), 0);
+  // Billed, not inferred: dine-in rounds share one session bill, so the tax has to
+  // be computed over the whole bill. Same grouping /reports/gst uses.
+  const gstCollected = Number(gstRatePercent) > 0
+    ? await sumGstCollected(
+        await Order.find(liveMatch(rid, start, end)).select(GST_ORDER_FIELDS).lean(),
+        gstRatePercent,
+      )
+    : 0;
   const payments = { cash: 0, upi: 0, card: 0, online: 0, unpaid: 0 };
   for (const r of agg?.byPayment || []) { const k = r._id === 'manual' ? 'cash' : (r._id || 'unpaid'); payments[k] = (payments[k] || 0) + round2(r.revenue); }
   const channels = {};
@@ -161,7 +95,7 @@ export async function salesSummary(rid, start, end, timezone) {
     discounts: round2(t.discounts),
     charges: round2(t.charges),
     roundOff: round2(t.roundOff),
-    gstCollected: round2(t.gstCollected),
+    gstCollected,
     netSales,
     aov: orders ? round2(netSales / orders) : 0,
     covers,

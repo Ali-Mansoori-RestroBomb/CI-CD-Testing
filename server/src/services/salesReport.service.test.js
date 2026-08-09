@@ -134,7 +134,7 @@ describe('salesReport.service', () => {
 });
 
 describe('salesReport.service — GST collected', () => {
-  let mongod, Restaurant, Order, svc, sessionBill;
+  let mongod, Restaurant, Order, svc, gstSvc;
   let rid, start, end, base;
   before(async () => {
     mongod = await MongoMemoryServer.create();
@@ -142,7 +142,7 @@ describe('salesReport.service — GST collected', () => {
     Restaurant = (await import('../models/Restaurant.js')).default;
     Order = (await import('../models/Order.js')).default;
     svc = await import('./salesReport.service.js');
-    sessionBill = await import('./sessionBill.service.js');
+    gstSvc = await import('./gstCollected.service.js');
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
@@ -155,7 +155,7 @@ describe('salesReport.service — GST collected', () => {
     end = new Date('2026-07-31T00:00:00.000Z');
   });
 
-  test('sums the tax inside each bill, ignoring charges, delivery and round-off', async () => {
+  test('bills each order: charges are taxed, delivery is not', async () => {
     await Order.create([
       // plain: 300 + 5% = 315 → 15 tax
       { restaurantId: rid, orderNumber: 'G-1', orderType: 'counter', status: 'served', paymentMethod: 'cash',
@@ -183,14 +183,18 @@ describe('salesReport.service — GST collected', () => {
     assert.equal(s.gstCollected, 0);
   });
 
-  test('a period before GST was switched on reports zero', async () => {
+  test('re-applies the CURRENT rate, so a pre-GST bill is restated', async () => {
+    // Deliberate trade-off, and the same one /reports/gst already makes: the figure
+    // is billed from the items at today's rate rather than inferred from the stored
+    // total. It reconciles with the bills a CA files from, at the cost of restating
+    // past periods if the owner edits the GST %.
     await Order.create({ restaurantId: rid, orderNumber: 'G-5', orderType: 'counter', status: 'served',
       paymentMethod: 'cash', subtotal: 300, total: 300, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] });
     const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
-    assert.equal(s.gstCollected, 0);
+    assert.equal(s.gstCollected, 15, '5% of 300 — billed, not read off the stored total');
   });
 
-  test('the pipeline agrees with the JS helper the drawer uses', async () => {
+  test('agrees with the biller the drawer uses', async () => {
     const rows = [
       { restaurantId: rid, orderNumber: 'G-6', orderType: 'counter', status: 'served', paymentMethod: 'cash',
         subtotal: 95, total: 99.75, createdAt: base, items: [{ name: 'A', quantity: 1, price: 95 }] },
@@ -198,7 +202,7 @@ describe('salesReport.service — GST collected', () => {
         subtotal: 300, manualDiscount: { amount: 100 }, total: 210, createdAt: base, items: [{ name: 'B', quantity: 1, price: 300 }] },
     ];
     await Order.create(rows);
-    const expected = rows.reduce((sum, o) => sum + sessionBill.gstCollectedForOrder(o, 5), 0);
+    const expected = await gstSvc.sumGstCollected(await Order.find({ restaurantId: rid }).lean(), 5);
     const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
     assert.equal(s.gstCollected, Math.round(expected * 100) / 100);
   });
