@@ -79,14 +79,15 @@ describe('permission matrix', () => {
 describe('Task 7 surface coupling (static file assertions coupled to real route source)', () => {
   const __filename = fileURLToPath(import.meta.url);
   const __dirname = dirname(__filename);
+  // Task 7 flips this single constant; all assertions below derive from it. Change nothing else.
   const currentGuard = 'requireSuperadmin';
 
   test('all 5 whatsapp routes carry requireSuperadmin on their line', () => {
     const filePath = join(__dirname, '../routes/superadmin.whatsapp.routes.js');
     const source = readFileSync(filePath, 'utf8');
 
-    // Assert file imports requireSuperadmin
-    assert.match(source, /import.*requireSuperadmin/, 'file must import requireSuperadmin');
+    // Assert file imports the guard (currentGuard constant)
+    assert.match(source, new RegExp(`import.*${currentGuard}`), `file must import ${currentGuard}`);
 
     // Assert all 5 known routes carry the guard on their definition line.
     // Each route must have requireSuperadmin as a parameter (either inline or via router.use).
@@ -115,16 +116,16 @@ describe('Task 7 surface coupling (static file assertions coupled to real route 
     const filePath = join(__dirname, '../routes/superadmin.aggregator.routes.js');
     const source = readFileSync(filePath, 'utf8');
 
-    // Assert file imports requireSuperadmin
-    assert.match(source, /import.*requireSuperadmin/, 'file must import requireSuperadmin');
+    // Assert file imports the guard (currentGuard constant)
+    assert.match(source, new RegExp(`import.*${currentGuard}`), `file must import ${currentGuard}`);
 
-    // Assert router.use(requireSuperadmin) is present on line 7 (guards all subsequent routes)
+    // Assert router.use(currentGuard) is present on line 7 (guards all subsequent routes)
     const lines = source.split('\n');
     const line7 = lines[6]; // 0-indexed
     assert.match(
       line7,
-      /router\.use\(requireSuperadmin\)/,
-      'Line 7: must have router.use(requireSuperadmin) to guard all routes'
+      new RegExp(`router\\.use\\(${currentGuard}\\)`),
+      `Line 7: must have router.use(${currentGuard}) to guard all routes`
     );
 
     // Assert all 4 known routes exist (they rely on router.use for the guard)
