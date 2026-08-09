@@ -23,29 +23,49 @@ export function orderGstBreakdown(order, gstRatePercent) {
   const subtotal = Number(order.subtotal) || rawSubtotal;
   const discount = Number(order.discountAmount) || Number(order.appliedOffer?.discountAmount) || 0;
   const chargesTotal = (order.charges || []).reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
-  const deliveryCharge = Number(order.deliveryCharge) || 0;
 
-  const taxableValue = round2(Math.max(0, subtotal - discount) + chargesTotal);
+  return gstOnBase({
+    subtotal,
+    discount,
+    chargesTotal,
+    deliveryCharge: Number(order.deliveryCharge) || 0,
+    storedTotal: order.total,
+    gstRatePercent: rate,
+  });
+}
+
+/**
+ * The same split for a surface that holds loose numbers rather than an order doc —
+ * a running spot bill, or a cart that has not been punched yet.
+ *
+ * `storedTotal` is the server's figure when one exists. Pass it and the returned
+ * grandTotal matches the server exactly, with any drift landing in roundOff; omit
+ * it (an unpunched cart) and the total is derived with the server's nearest-rupee
+ * round. Returns null when the outlet has no GST configured.
+ */
+export function gstOnBase({
+  subtotal = 0,
+  discount = 0,
+  chargesTotal = 0,
+  deliveryCharge = 0,
+  storedTotal,
+  gstRatePercent,
+} = {}) {
+  const rate = Number(gstRatePercent) || 0;
+  if (rate <= 0) return null;
+
+  const taxableValue = round2(Math.max(0, (Number(subtotal) || 0) - (Number(discount) || 0)) + (Number(chargesTotal) || 0));
   const half = rate / 2;
   const cgstAmount = round2((taxableValue * half) / 100);
   const sgstAmount = cgstAmount;
   const totalTax = round2(cgstAmount + sgstAmount);
 
-  const total = Number(order.total);
-  // A stored total is the source of truth when present; otherwise derive one.
-  const grandTotal = Number.isFinite(total) ? total : Math.round(taxableValue + totalTax + deliveryCharge);
-  const roundOff = round2(grandTotal - (taxableValue + totalTax + deliveryCharge));
+  const stored = Number(storedTotal);
+  const delivery = Number(deliveryCharge) || 0;
+  const grandTotal = Number.isFinite(stored) ? stored : Math.round(taxableValue + totalTax) + delivery;
+  const roundOff = round2(grandTotal - (taxableValue + totalTax + delivery));
 
-  return {
-    taxableValue,
-    cgstPercent: half,
-    sgstPercent: half,
-    cgstAmount,
-    sgstAmount,
-    totalTax,
-    roundOff,
-    grandTotal,
-  };
+  return { taxableValue, cgstPercent: half, sgstPercent: half, cgstAmount, sgstAmount, totalTax, roundOff, grandTotal };
 }
 
 function round2(n) {

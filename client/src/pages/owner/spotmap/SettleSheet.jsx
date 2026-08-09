@@ -346,6 +346,22 @@ export default function SettleSheet({
   const preOfferTotal = grandTotal + (applyingNewDiscount ? replacedDiscount : 0);
   const payableTotal = Math.max(0, preOfferTotal - previewOfferDiscount - manualDiscountPreview);
 
+  // Cart/order mode has no server breakdown to read, and any discount applied here
+  // moves the total — so back the tax out of the figure actually being charged.
+  // Under exclusive pricing the total is base × (1 + rate/100), so this always
+  // reconciles with the Total shown below, discount or not.
+  const settleGstRate = Number(restaurant?.settings?.gstRatePercent) || 0;
+  const payableGst = !isSession && settleGstRate > 0 && payableTotal > 0
+    ? (() => {
+        const taxable = Math.round((payableTotal / (1 + settleGstRate / 100)) * 100) / 100;
+        return {
+          taxable,
+          totalTax: Math.round((payableTotal - taxable) * 100) / 100,
+          half: settleGstRate / 2,
+        };
+      })()
+    : null;
+
   // Existing customer for this bill (session mode): the session fields first, else the customer
   // captured in Fast POS on the latest ORDER, which the dine-in punch stores on the order (not
   // the session) and the bill surfaces as `orderCustomerHint`. Without this fallback a customer
@@ -1227,7 +1243,8 @@ export default function SettleSheet({
               </div>
             ))}
 
-            {/* GST (session-only) */}
+            {/* GST — session mode reads the server's breakdown; cart/order mode had no
+                tax line at all, so a counter bill never showed what tax it contained. */}
             {isSession && breakdown.totalTax > 0 && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-gray-500">
@@ -1235,6 +1252,20 @@ export default function SettleSheet({
                 </span>
                 <span className="text-xs text-gray-500 tabular-nums">{rupee(breakdown.totalTax)}</span>
               </div>
+            )}
+            {!isSession && payableGst && (
+              <>
+                <div className="flex justify-between py-0.5">
+                  <span className="text-xs text-gray-500">Taxable value</span>
+                  <span className="text-xs text-gray-500 tabular-nums">{rupee(payableGst.taxable)}</span>
+                </div>
+                <div className="flex justify-between py-0.5">
+                  <span className="text-xs text-gray-500">
+                    GST ({payableGst.half}% CGST + {payableGst.half}% SGST)
+                  </span>
+                  <span className="text-xs text-gray-500 tabular-nums">{rupee(payableGst.totalTax)}</span>
+                </div>
+              </>
             )}
 
             {/* Round-off (session-only) */}

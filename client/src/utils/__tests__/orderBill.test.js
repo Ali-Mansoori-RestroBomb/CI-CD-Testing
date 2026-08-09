@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { orderGstBreakdown } from '../orderBill.js';
+import { orderGstBreakdown, gstOnBase } from '../orderBill.js';
 
 const order = (over = {}) => ({
   items: [{ name: 'Coffee', quantity: 1, price: 100 }],
@@ -73,5 +73,44 @@ describe('orderGstBreakdown', () => {
       5,
     );
     expect(b.taxableValue).toBe(100);
+  });
+});
+
+describe('gstOnBase — surfaces holding loose numbers (spot bill, unpunched cart)', () => {
+  it('returns null without a GST rate', () => {
+    expect(gstOnBase({ subtotal: 100, gstRatePercent: 0 })).toBe(null);
+    expect(gstOnBase({ subtotal: 100 })).toBe(null);
+  });
+
+  it('derives the total with the server nearest-rupee round when none is stored', () => {
+    // 300 + 5% = 315 exactly
+    expect(gstOnBase({ subtotal: 300, gstRatePercent: 5 }).grandTotal).toBe(315);
+    // 110 + 5% = 115.50 → 116
+    expect(gstOnBase({ subtotal: 100, chargesTotal: 10, gstRatePercent: 5 }).grandTotal).toBe(116);
+  });
+
+  it('defers to a stored total when the server already decided one', () => {
+    const b = gstOnBase({ subtotal: 300, storedTotal: 315, gstRatePercent: 5 });
+    expect(b.grandTotal).toBe(315);
+    expect(b.roundOff).toBe(0);
+  });
+
+  it('adds delivery outside the taxable base', () => {
+    const b = gstOnBase({ subtotal: 100, deliveryCharge: 40, gstRatePercent: 5 });
+    expect(b.taxableValue).toBe(100);
+    expect(b.totalTax).toBe(5);
+    expect(b.grandTotal).toBe(145);
+  });
+
+  it('taxes the post-discount base', () => {
+    const b = gstOnBase({ subtotal: 300, discount: 100, gstRatePercent: 5 });
+    expect(b.taxableValue).toBe(200);
+    expect(b.grandTotal).toBe(210);
+  });
+
+  it('never taxes a negative base', () => {
+    const b = gstOnBase({ subtotal: 100, discount: 500, gstRatePercent: 5 });
+    expect(b.taxableValue).toBe(0);
+    expect(b.grandTotal).toBe(0);
   });
 });
