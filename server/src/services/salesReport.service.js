@@ -6,7 +6,8 @@
  * Money rules (match todayReport / GST):
  *   - revenue/net counts LIVE (non-cancelled) orders; cancelled is broken out separately
  *   - internal/bogus punches and placeholder/dummy orders are excluded
- *   - itemSales = Σ subtotal, discounts = Σ(manualDiscount.amount + offer.discountAmount),
+ *   - itemSales = Σ subtotal, discounts = Σ discountAmount (the canonical
+ *     money-forgone field — see utils/discountBreakdown.js),
  *     charges = Σ charges[].amount, netSales = Σ total
  */
 import mongoose from 'mongoose';
@@ -31,7 +32,20 @@ const baseMatch = (rid, start, end) => ({
 const liveMatch = (rid, start, end) => ({ ...baseMatch(rid, start, end), status: { $in: LIVE_STATUSES } });
 
 const CHARGES_SUM = { $reduce: { input: { $ifNull: ['$charges', []] }, initialValue: 0, in: { $add: ['$$value', { $ifNull: ['$$this.amount', 0] }] } } };
-const DISCOUNT_SUM = { $add: [{ $ifNull: ['$manualDiscount.amount', 0] }, { $ifNull: ['$offer.discountAmount', 0] }] };
+/**
+ * Money forgone, read from the one field that reconciles to it.
+ *
+ * This used to add `manualDiscount.amount` and `offer.discountAmount` — the second
+ * of which Order does not have (the field is `appliedOffer`), so every offer and
+ * combo discount was missing from the figure, while a stale manualDiscount could
+ * count more than was actually given.
+ *
+ * `discountAmount` is the canonical source used by the Master Register's Discounts
+ * panel and computeDiscountBreakdown: settle writes it, and for dine-in the
+ * session-level discount is already distributed across the session's orders, so it
+ * tallies without double-counting rounds.
+ */
+const DISCOUNT_SUM = { $ifNull: ['$discountAmount', 0] };
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 
