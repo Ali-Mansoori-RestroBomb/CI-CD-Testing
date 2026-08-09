@@ -15,6 +15,7 @@ import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.s
 import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
 import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal } from '../services/sessionBill.service.js';
+import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
 import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
 import {
   printOrderReceipt,
@@ -1201,6 +1202,15 @@ export async function createManualOrder(req, res, next) {
     await order.save();
     _mark('save');
     await finalizeFirstCheck(session, order); // first round → record the session's check number
+
+    // A LATER round joins a bill that already exists, and GST is charged once over
+    // the whole session — so redistribute across every round. Skipped for a first
+    // round (nothing to share with) to keep the common punch off this extra query.
+    if (order.sessionId && roundNumbering && roundNumbering.roundSeq > 1) {
+      await resyncSessionOrderTotals(restaurantId, order.sessionId, restaurant.settings?.gstRatePercent);
+      const fresh = await Order.findById(order._id).select('total discountAmount').lean();
+      if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
+    }
 
     // Customer attribution — store/enrich the Customer from this punch so a name + number
     // entered in Fast POS actually lands on the Customers page (with order count + spend),
@@ -3622,6 +3632,14 @@ export async function voidOrderItem(req, res, next) {
     order.markModified('items');
     await order.save();
 
+    // A voided line changes the whole bill, and a session's rounds share ONE bill —
+    // so re-bill the session and redistribute rather than taxing this round alone.
+    if (order.sessionId) {
+      await resyncSessionOrderTotals(restaurantId, order.sessionId, gstRate);
+      const fresh = await Order.findById(order._id).select('total discountAmount').lean();
+      if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
+    }
+
     await recordOrderAudit({
       req,
       order,
@@ -3715,13 +3733,16 @@ export async function decrementOrderItem(req, res, next) {
       order.cancelReason = 'Removed last item (−)';
     }
 
+    // Read once — the session resync below needs the same rate.
+    const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
+    const decGstRate = restaurantDoc?.settings?.gstRatePercent;
+
     // Recompute subtotal + total (unless the whole round was cancelled).
     if (!cancelledEmpty) {
       // Re-price the stored offer against the remaining live items first.
       await recomputeAppliedOffer(order);
       await recomputeAutoCombos(order);
-      const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
-      const gstRate = restaurantDoc?.settings?.gstRatePercent;
+      const gstRate = decGstRate;
       const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
       const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
       order.subtotal = bill.rawSubtotal;
@@ -3730,6 +3751,13 @@ export async function decrementOrderItem(req, res, next) {
 
     order.markModified('items');
     await order.save();
+
+    // Same rule as a void: the session's rounds share one bill.
+    if (order.sessionId) {
+      await resyncSessionOrderTotals(restaurantId, order.sessionId, decGstRate);
+      const fresh = await Order.findById(order._id).select('total discountAmount').lean();
+      if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
+    }
 
     await recordOrderAudit({
       req,

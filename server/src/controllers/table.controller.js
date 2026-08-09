@@ -26,6 +26,7 @@ import {
   isItemVoided,
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
+import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
 import { isValidGstin } from '../utils/gstin.js';
 import {
   resolveCustomer as loyaltyResolveCustomer,
@@ -1072,7 +1073,9 @@ export async function markBillDone(req, res, next) {
     // read order.total / order.discountAmount, not the session. The session-level
     // discount is distributed across rounds proportional to raw subtotal so the parts
     // sum exactly to the session grandTotal (correct for flat/capped discounts).
-    if (sessionDoc.discountAmount > 0 && orders.length) {
+    // Always redistribute, discount or not: the rounds' own totals are taxed per
+    // round and must be replaced by their share of this ONE bill.
+    if (orders.length) {
       const perOrder = distributeSessionTotals(orders, grandTotal, sessionDoc.discountAmount);
       const manualLabel = (billForSession.manualDiscountAmount || 0) > 0
         ? (sessionDoc.manualDiscount?.presetName
@@ -1739,6 +1742,11 @@ export async function patchBillItems(req, res, next) {
     order.total = adjustedBill.grandTotal;
 
     await order.save();
+
+    // The edited round is part of one session bill, so re-bill the whole session
+    // and redistribute — taxing each round on its own drifts from what the
+    // customer is actually charged.
+    await resyncSessionOrderTotals(restaurantId, session._id, restaurantForBill?.settings?.gstRatePercent);
 
     const io = req.app.get('io');
     await emitBillOrderUpdated(io, restaurantId, order);
