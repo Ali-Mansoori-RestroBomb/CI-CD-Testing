@@ -80,18 +80,27 @@ describe('Task 7 surface coupling (static file assertions coupled to real route 
   const __filename = fileURLToPath(import.meta.url);
   const __dirname = dirname(__filename);
   // Task 7 flips this single constant; all assertions below derive from it. Change nothing else.
-  const currentGuard = 'requireSuperadmin';
+  // Pre-Task-7 this was the bare identifier 'requireSuperadmin'. requirePermission returns an
+  // array ([authenticate, gate]), so call sites spread it — the call shape, not just the name,
+  // changed. currentGuardName is derived from currentGuard rather than hand-duplicated, so the
+  // guard is still declared in exactly one place.
+  const currentGuard = "...requirePermission('platform_health')";
+  const currentGuardName = currentGuard.replace(/^\.\.\./, '').replace(/\(.*$/, '');
 
-  test('all 5 whatsapp routes carry requireSuperadmin on their line', () => {
+  function escapeForRegex(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  const currentGuardPattern = escapeForRegex(currentGuard);
+
+  test("all 5 whatsapp routes carry ...requirePermission('platform_health') on their line", () => {
     const filePath = join(__dirname, '../routes/superadmin.whatsapp.routes.js');
     const source = readFileSync(filePath, 'utf8');
 
-    // Assert file imports the guard (currentGuard constant)
-    assert.match(source, new RegExp(`import.*${currentGuard}`), `file must import ${currentGuard}`);
+    // Assert file imports the guard (derived from the currentGuard constant)
+    assert.match(source, new RegExp(`import.*${currentGuardName}`), `file must import ${currentGuardName}`);
 
     // Assert all 5 known routes carry the guard on their definition line.
-    // Each route must have requireSuperadmin as a parameter (either inline or via router.use).
-    // File format: router.METHOD('/path', requireSuperadmin, controller);
+    // File format: router.METHOD('/path', ...requirePermission('platform_health'), controller);
     const routePatterns = [
       { method: 'post', path: '/whatsapp/platform/link', lineNum: 8 },
       { method: 'get', path: '/whatsapp/platform/qr', lineNum: 9 },
@@ -106,25 +115,25 @@ describe('Task 7 surface coupling (static file assertions coupled to real route 
       const routeLine = lines[lineIdx];
       assert.match(
         routeLine,
-        new RegExp(`router\\.${route.method}\\s*\\([^)]*${route.path}[^)]*${currentGuard}`),
+        new RegExp(`router\\.${route.method}\\s*\\([^)]*${route.path}[^)]*${currentGuardPattern}`),
         `Line ${route.lineNum}: must have router.${route.method}('${route.path}', ${currentGuard}, ...)`
       );
     }
   });
 
-  test('aggregator routes are guarded by router.use(requireSuperadmin), all 4 routes present', () => {
+  test("aggregator routes are guarded by router.use(...requirePermission('platform_health')), all 4 routes present", () => {
     const filePath = join(__dirname, '../routes/superadmin.aggregator.routes.js');
     const source = readFileSync(filePath, 'utf8');
 
-    // Assert file imports the guard (currentGuard constant)
-    assert.match(source, new RegExp(`import.*${currentGuard}`), `file must import ${currentGuard}`);
+    // Assert file imports the guard (derived from the currentGuard constant)
+    assert.match(source, new RegExp(`import.*${currentGuardName}`), `file must import ${currentGuardName}`);
 
     // Assert router.use(currentGuard) is present on line 7 (guards all subsequent routes)
     const lines = source.split('\n');
     const line7 = lines[6]; // 0-indexed
     assert.match(
       line7,
-      new RegExp(`router\\.use\\(${currentGuard}\\)`),
+      new RegExp(`router\\.use\\(${currentGuardPattern}\\)`),
       `Line 7: must have router.use(${currentGuard}) to guard all routes`
     );
 
