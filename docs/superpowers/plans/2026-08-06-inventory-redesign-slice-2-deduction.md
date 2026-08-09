@@ -1542,24 +1542,22 @@ order now. With flags.inventoryV2 off everywhere this is behaviour-neutral."
 
 Both files build `{ menuItemId, quantity }` objects, so a round-added Half Dosa deducts a Full Dosa's ingredients, its add-ons deduct nothing, and its packaging is never counted. `orderRound.service.js` also carries a comment promising an abort that could not happen.
 
-This task also inherits the source assertion moved out of Task 6 — that task does
-not modify either file, so the assertion could not go green there. Add it to the
-test file below:
+**The source assertion moved out of Task 6 is DROPPED, not inherited.** Two reasons,
+both established by evidence rather than taste:
 
-```js
-import { readFileSync } from 'node:fs';
+1. Its regex ends `\}\s*\]`, which matches `orderReconcile.service.js:52` (`…}], restaurantId`)
+   but NOT `orderRound.service.js:45`, which ends `})`. It would have passed
+   vacuously for half the task.
+2. Task 6's review replayed that style of assertion against nine mutations of the
+   real source and six survived, including a guard-polarity flip. Source-text
+   assertions here do not earn their place.
 
-describe('no call site builds a shortcut order line', () => {
-  it('(z) neither round nor reconcile passes {menuItemId, quantity}', () => {
-    // This is the exact shape that lost variant, modifier and combo context.
-    const shortcut = /\{\s*menuItemId:[^}]*quantity:[^}]*\}\s*\]/;
-    for (const f of ['../orderRound.service.js', '../orderReconcile.service.js']) {
-      const src = readFileSync(new URL(f, import.meta.url), 'utf8');
-      assert.equal(shortcut.test(src), false, `${f} still builds a shortcut order line`);
-    }
-  });
-});
-```
+Test the behaviour instead — see Step 1.
+
+**The Step 1 test below pins the ENGINE, and passes before and after this task.**
+That is deliberate (it proves the engine is not the thing that is broken), but it
+is NOT sufficient: it does not touch `addRoundToOrder` or `reconcileOrder`, so it
+cannot fail if the rewiring is wrong or absent. Step 1b adds the test that can.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1659,6 +1657,24 @@ describe('a round-added line keeps its full context', () => {
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/services/v2/roundReconcileContext.test.js`
 Expected: PASS — this pins the engine's behaviour so the wiring changes below cannot regress it. If it fails, stop: the engine is wrong, not the wiring.
 
+- [ ] **Step 1b: Write the test that actually fails**
+
+In the same file, add cases that drive the REAL `addRoundToOrder` and
+`reconcileOrder` with `flags.inventoryV2: true`, against the same variant /
+add-on / order-type fixtures:
+
+- a round-added **Half** Dosa deducts the half quantity, not the full one
+- its add-on deducts at all
+- a reconcile qty increase deducts the delta **with the line's variant honoured**
+- a reconcile removal restores what that variant actually consumed
+
+These fail before Steps 3–4 and pass after. Run them and paste the real failure
+output before implementing — the engine test in Step 1 cannot substitute for this,
+because it never calls either service.
+
+Both services take a hydrated Order doc, so build the fixture with
+`Order.create(...)` and pass the doc, not a plain object.
+
 - [ ] **Step 3: Rewire the round-add**
 
 In `server/src/services/orderRound.service.js`, replace the import and the deduction block. The current code maps `newLines` down to `{ menuItemId, quantity }`; pass the lines themselves:
@@ -1669,9 +1685,12 @@ import { routeOrderDeduction } from './v2/stockRouter.js';
 
 ```js
   // 2. Stock first — a failure here aborts before the items reach the bill.
-  //    routeOrderDeduction throws on failure (the legacy path could not, which
-  //    is why the original version of this comment described something that
-  //    could never happen).
+  //    True ON V2 ONLY: applyOrderStock rethrows. The legacy path still cannot
+  //    throw, so for an outlet that has not been cut over this abort remains
+  //    aspirational — which is what the original version of this comment
+  //    claimed unconditionally, and why it was wrong. Do not restate it
+  //    unconditionally here. This is the ONE call site in the slice that must
+  //    NOT catch; punch and cancel deliberately do.
   await routeOrderDeduction(
     { _id: order._id, orderType: order.orderType, items: newLines },
     restaurantId,
@@ -1687,7 +1706,16 @@ In `server/src/services/orderReconcile.service.js`, replace the import with:
 import { routeOrderDeduction, routeOrderRestore } from './v2/stockRouter.js';
 ```
 
-Then replace each of the four shortcut calls, keeping the full item object and only overriding `quantity` where a delta is being applied:
+Then replace each of the four shortcut calls, keeping the full item object and only overriding `quantity` where a delta is being applied.
+
+**`item` here is a Mongoose subdocument, so `{ ...item }` DOES NOT WORK.** Verified
+empirically: spreading one yields `["__parentArray","__index","$__parent","$__","_doc"]`
+— no `menuItemId`, no `variantKey`, nothing the engine reads. It would silently
+deduct zero and every assertion about "context preserved" would still pass, because
+the context would be absent rather than wrong. Use `item.toObject()` before
+spreading, exactly as the decrement site in `order.controller.js` already does.
+Passing the bare `[item]` with no spread is fine — property access works on a
+subdocument; only the spread is broken.
 
 ```js
       try {
@@ -1700,7 +1728,7 @@ Then replace each of the four shortcut calls, keeping the full item object and o
 
 ```js
         await routeOrderDeduction(
-          { _id: order._id, orderType: order.orderType, items: [{ ...item, quantity: newQty - item.quantity }] },
+          { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: newQty - item.quantity }] },
           restaurantId, { referenceType: 'reconcile' },
         );
 ```
@@ -1708,7 +1736,7 @@ Then replace each of the four shortcut calls, keeping the full item object and o
 ```js
         try {
           await routeOrderRestore(
-            { _id: order._id, orderType: order.orderType, items: [{ ...item, quantity: item.quantity - newQty }] },
+            { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: item.quantity - newQty }] },
             restaurantId, { referenceType: 'reconcile', packaging: false },
           );
         } catch (e) { /* unchanged handling */ }
@@ -1730,7 +1758,7 @@ cd server && MONGOMS_ARCH=arm64 node --test \
   src/services/v2/roundReconcileContext.test.js \
   src/services/recipeDeduction.test.js
 ```
-Expected: all green. Wiring test (d) now passes — no shortcut shapes remain.
+Expected: all green — including the Step 1b cases, which failed before Steps 3-4.
 
 - [ ] **Step 6: Commit**
 
