@@ -398,7 +398,7 @@ describe('superadmin dashboard response shape', () => {
   test('needsAttention is capped at 15', async () => {
     for (let i = 0; i < 20; i += 1) {
       await makeRestaurant({
-        name: `Overdue Bulk ${i}`,
+        name: `Overdue Bulk ${String(i).padStart(2, '0')}`,
         segment: 'cafe',
         paymentStatus: 'overdue',
         plan: { tier: 'starter', isActive: true, billingInterval: 'monthly', customMonthlyPrice: 1 },
@@ -407,7 +407,106 @@ describe('superadmin dashboard response shape', () => {
     const res = await supertest(app).get('/dashboard/root').expect(200);
     assert.equal(res.body.needsAttention.length, 15);
     assert.ok(res.body.needsAttention.every((a) => a.type === 'overdue'));
+    // Overdue is the first source, so it fills the cap on its own — and which 15 is
+    // decided by an explicit name sort, not by collection traversal.
+    assert.deepEqual(
+      res.body.needsAttention.map((a) => a.name),
+      Array.from({ length: 15 }, (_, i) => `Overdue Bulk ${String(i).padStart(2, '0')}`)
+    );
     assert.equal(res.body.pendingPayments, 21);
+  });
+
+  /**
+   * Cap-overflow composition for the sources whose candidate list is bounded in the
+   * DB. Each fixture deliberately makes insertion order, _id order and name order all
+   * different, so a test that passes can only be reading an explicit sort — a planner
+   * or index change that flips the traversal changes membership, and fails here.
+   */
+  describe('needsAttention ordering under cap overflow', () => {
+    const NAMES = Array.from({ length: 22 }, (_, i) => `Inact ${String(i + 1).padStart(2, '0')}`);
+    const EXPECTED = NAMES.slice(0, 15);
+
+    /**
+     * Create `names` such that:
+     *   - insertion (natural) order is odds-then-evens
+     *   - ascending _id order is the REVERSE of name order
+     *   - name order is neither
+     */
+    async function seedScrambled(names, props) {
+      // Driver ObjectIds increase monotonically, so handing them out back-to-front
+      // makes _id order the reverse of name order.
+      const ids = names.map(() => new mongoose.Types.ObjectId());
+      const idFor = new Map(names.map((n, i) => [n, ids[names.length - 1 - i]]));
+      const insertOrder = [
+        ...names.filter((_, i) => i % 2 === 1),
+        ...names.filter((_, i) => i % 2 === 0),
+      ];
+      for (const name of insertOrder) {
+        await makeRestaurant({ _id: idFor.get(name), name, ...props });
+      }
+      return idFor;
+    }
+
+    beforeEach(async () => {
+      // These cases own the whole platform — the shared fixture's overdue store would
+      // otherwise fill the cap before the source under test is reached.
+      await Promise.all([
+        Restaurant.deleteMany({}),
+        Order.deleteMany({}),
+        Complaint.deleteMany({}),
+        AuditLog.deleteMany({}),
+      ]);
+    });
+
+    test('inactive: the returned 15 are name-ordered, not traversal-ordered', async () => {
+      await seedScrambled(NAMES, {
+        segment: 'cafe',
+        plan: { tier: 'growth', isActive: true, billingInterval: 'monthly', customMonthlyPrice: 10 },
+      });
+      // One active store that HAS traded — keeps $nin non-empty, which is what pushes
+      // the planner onto an _id index scan rather than a collection scan.
+      const traded = await makeRestaurant({
+        name: 'Zzz Traded',
+        segment: 'cafe',
+        plan: { tier: 'growth', isActive: true, billingInterval: 'monthly', customMonthlyPrice: 10 },
+      });
+      await addOrder(traded._id, new Date(Date.now() - 2 * DAY));
+
+      const res = await supertest(app).get('/dashboard/root').expect(200);
+      assert.equal(res.body.needsAttention.length, 15);
+      assert.ok(res.body.needsAttention.every((a) => a.type === 'inactive'));
+      assert.deepEqual(res.body.needsAttention.map((a) => a.name), EXPECTED);
+      assert.ok(
+        !res.body.needsAttention.some((a) => a.name === 'Zzz Traded'),
+        'a store that traded this week is not inactive'
+      );
+    });
+
+    test('overdue: the returned 15 are name-ordered, not traversal-ordered', async () => {
+      await seedScrambled(NAMES, {
+        segment: 'cafe',
+        paymentStatus: 'overdue',
+        plan: { tier: 'growth', isActive: true, billingInterval: 'monthly', customMonthlyPrice: 10 },
+      });
+      const res = await supertest(app).get('/dashboard/root').expect(200);
+      assert.equal(res.body.needsAttention.length, 15);
+      assert.ok(res.body.needsAttention.every((a) => a.type === 'overdue'));
+      assert.deepEqual(res.body.needsAttention.map((a) => a.name), EXPECTED);
+    });
+
+    test('low health: the returned 15 are name-ordered, not traversal-ordered', async () => {
+      // Suspended so they cannot also register as "inactive", isolating the low-health source.
+      await seedScrambled(NAMES, {
+        segment: 'cafe',
+        healthScore: 12,
+        isSuspended: false,
+        plan: { tier: 'growth', isActive: false },
+      });
+      const res = await supertest(app).get('/dashboard/support').expect(200);
+      assert.equal(res.body.needsAttention.length, 15);
+      assert.ok(res.body.needsAttention.every((a) => a.type === 'low_health'));
+      assert.deepEqual(res.body.needsAttention.map((a) => a.name), EXPECTED);
+    });
   });
 
   // -------------------------------------------------------- recentActivity ---

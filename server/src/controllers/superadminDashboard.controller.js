@@ -25,6 +25,17 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const ATTENTION_LIMIT = 15; // needsAttention is sliced to this, so no source needs more
 
 /**
+ * Every needsAttention source is capped in the DB, so its traversal order decides
+ * *which* stores an operator sees, not merely the sequence they appear in. The JS
+ * this replaced took whatever order the collection scan happened to yield, which is
+ * not a contract anyone can restore — so each source now sorts by name explicitly.
+ * Stable across index changes, planner choices (COLLSCAN vs IXSCAN) and _id shape,
+ * and predictable for a human reading down the list.
+ * Deliberate improvement over the old arbitrary order, not a parity break.
+ */
+const byNameCapped = [{ $sort: { name: 1 } }, { $limit: ATTENTION_LIMIT }];
+
+/**
  * "Active" = a live plan that is not suspended.
  * Written with the bare field path / `$not` rather than `$eq: true` so that the
  * truthiness rules match the JS this replaced (missing, null, false and 0 are all
@@ -100,10 +111,11 @@ export async function getDashboard(req, res, next) {
         // Alphabetical keeps the chart from reshuffling between identical requests.
         { $sort: { revenue: -1, segment: 1 } },
       ];
+      // $project before $sort so the top-15 sort only carries { _id, name }.
       facetSpec.overdueStores = [
         { $match: { paymentStatus: 'overdue' } },
-        { $limit: ATTENTION_LIMIT },
         { $project: { name: 1 } },
+        ...byNameCapped,
       ];
     }
 
@@ -137,8 +149,8 @@ export async function getDashboard(req, res, next) {
             },
           },
         },
-        { $limit: ATTENTION_LIMIT },
         { $project: { name: 1, healthScore: 1 } },
+        ...byNameCapped,
       ];
       // The order queries scope themselves to these ids so test-store orders stay
       // out of the counts. Ids only — not documents — and it keeps those counts on
@@ -224,6 +236,9 @@ export async function getDashboard(req, res, next) {
 
     // Inactive restaurants (active, but no orders in 7 days — root + support).
     // Bounded to ATTENTION_LIMIT in the DB rather than diffing the full active list here.
+    // The explicit sort matters (see byNameCapped): the $nin on _id makes the planner
+    // pick an _id IXSCAN, so without it the cap would silently select a different set
+    // of stores than the old collection-order scan did.
     if (seesOps) {
       const inactive = await Restaurant.find({
         ...testFilter,
@@ -231,6 +246,7 @@ export async function getDashboard(req, res, next) {
         _id: { $nin: recentOrderRestaurants },
       })
         .select('name')
+        .sort({ name: 1 })
         .limit(ATTENTION_LIMIT)
         .lean();
       for (const r of inactive) {
