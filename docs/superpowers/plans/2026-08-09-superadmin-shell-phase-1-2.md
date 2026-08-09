@@ -413,20 +413,26 @@ import {
  * `mobileRank`: lower sorts first; absent means "never a phone tab". Tabs are
  * derived per role by filtering on permission then taking the top N, so support
  * and sales get different tabs from one list with no per-role arrays to drift.
+ *
+ * The ranks are a SINGLE GLOBAL ORDERING and must stay unique across the whole
+ * registry. Assigning them per-group is the obvious mistake: Support and Growth
+ * both starting at 5 reads fine for support and sales (neither role spans both
+ * groups) while silently crowding Command Center and Restaurants out of root's
+ * four slots entirely, because root is the only role that sees both.
  */
 export const SUPERADMIN_NAV = [
   { to: '/superadmin', label: 'Command Center', icon: IconDashboard, group: 'Overview', permission: 'dashboard', mobileRank: 10 },
 
-  { to: '/superadmin/restaurants', label: 'Restaurants', icon: IconShoppingBag, group: 'Stores', permission: 'restaurants', mobileRank: 20 },
+  { to: '/superadmin/restaurants', label: 'Restaurants', icon: IconShoppingBag, group: 'Stores', permission: 'restaurants', mobileRank: 40 },
   { to: '/superadmin/groups', label: 'Chains', icon: IconLayers, group: 'Stores', permission: 'restaurants' },
   { to: '/superadmin/marketing-kits/leads', label: 'Kit Upsell Leads', icon: IconUpsell, group: 'Stores', permission: 'restaurants' },
 
-  { to: '/superadmin/support', label: 'Support Queue', icon: IconSupport, group: 'Support', permission: 'support_queue', mobileRank: 5 },
-  { to: '/superadmin/complaints', label: 'Complaints', icon: IconComplaints, group: 'Support', permission: 'complaints', mobileRank: 15 },
-  { to: '/superadmin/alerts', label: 'Alerts', icon: IconNotifications, group: 'Support', permission: 'alerts', mobileRank: 6 },
+  { to: '/superadmin/support', label: 'Support Queue', icon: IconSupport, group: 'Support', permission: 'support_queue', mobileRank: 20 },
+  { to: '/superadmin/complaints', label: 'Complaints', icon: IconComplaints, group: 'Support', permission: 'complaints', mobileRank: 70 },
+  { to: '/superadmin/alerts', label: 'Alerts', icon: IconNotifications, group: 'Support', permission: 'alerts', mobileRank: 30 },
 
-  { to: '/superadmin/pipeline', label: 'Pipeline', icon: IconRoute, group: 'Growth', permission: 'leads', mobileRank: 5 },
-  { to: '/superadmin/leads', label: 'Leads', icon: IconTeam, group: 'Growth', permission: 'leads', mobileRank: 6 },
+  { to: '/superadmin/pipeline', label: 'Pipeline', icon: IconRoute, group: 'Growth', permission: 'leads', mobileRank: 50 },
+  { to: '/superadmin/leads', label: 'Leads', icon: IconTeam, group: 'Growth', permission: 'leads', mobileRank: 60 },
 
   { to: '/superadmin/payments', label: 'Payments', icon: IconCreditCard, group: 'Money', permission: 'payments' },
   { to: '/superadmin/revenue', label: 'Revenue', icon: IconChart, group: 'Money', permission: 'revenue' },
@@ -479,18 +485,43 @@ export function mobileTabsForUser(user, max = 4) {
     .map(({ to, label, icon }) => ({ to, label, icon }));
 }
 
-/** Whether this user may reach a path — used by the route guard. */
+/**
+ * Whether this user may reach a path — used by the route guard.
+ *
+ * Longest-prefix, not exact match, and the difference is load-bearing: several
+ * real routes are not nav destinations and so are absent from the registry
+ * (`restaurants/:id`, `restaurants/new`, `marketing-kits/new`). An exact match
+ * returns false for those for EVERY user including root, and a Phase 3 guard
+ * built on it would lock admins out of restaurant detail. A child path inherits
+ * its nearest ancestor's permission instead. Same idiom as `deriveTitle` in
+ * `components/mobile/MobileAppBar.jsx`.
+ *
+ * The bare `/superadmin` entry matches its own path ONLY, never as a prefix
+ * ancestor. Letting it act as an ancestor makes the guard fail open: every
+ * unmapped `/superadmin/*` path would resolve to it and be granted on
+ * `dashboard` alone, which support and sales both hold. A route wired into
+ * App.jsx but missed in this registry — exactly the drift the registry exists
+ * to prevent — would then default to reachable. Denying unmapped paths is the
+ * feature: registry omission fails loudly instead of silently.
+ */
 export function canAccess(user, path) {
-  const entry = SUPERADMIN_NAV.find((e) => e.to === path);
-  if (!entry) return false;
-  return hasPermission(user, entry.permission);
+  let best = null;
+  for (const e of SUPERADMIN_NAV) {
+    const isRoot = e.to === '/superadmin';
+    const matches = isRoot ? path === e.to : (path === e.to || path.startsWith(e.to + '/'));
+    if (matches) {
+      if (!best || e.to.length > best.to.length) best = e;
+    }
+  }
+  if (!best) return false;
+  return hasPermission(user, best.permission);
 }
 ```
 
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd client && npx vitest run src/config/superadminNav.test.js`
-Expected: PASS — 11 tests.
+Expected: PASS — 10 tests.
 
 - [ ] **Step 5: Commit**
 
