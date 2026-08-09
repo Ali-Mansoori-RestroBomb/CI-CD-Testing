@@ -3591,12 +3591,12 @@ export async function voidOrderItem(req, res, next) {
 
     // 8. Restore recipe stock (best-effort)
     try {
-      // packaging: false — a per-item void gives back recipe stock but not the
-      // bill's packaging, because the bill itself still exists.
+      // partial: true — a per-item void gives back recipe stock but not the
+      // bill's packaging or its bill-scope rules, because the bill still exists.
       await routeOrderRestore(
         { _id: order._id, orderType: order.orderType, items: [item] },
         restaurantId,
-        { performedBy: req.user?.id, packaging: false },
+        { performedBy: req.user?.id, partial: true },
       );
     } catch (stockErr) {
       // Non-fatal: log but do not block the void
@@ -3690,7 +3690,7 @@ export async function decrementOrderItem(req, res, next) {
       await routeOrderRestore(
         { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: 1 }] },
         restaurantId,
-        { performedBy: req.user?.id, packaging: false },
+        { performedBy: req.user?.id, partial: true },
       );
     } catch (stockErr) {
       console.warn('[decrementOrderItem] stock restore failed (non-fatal):', stockErr?.message);

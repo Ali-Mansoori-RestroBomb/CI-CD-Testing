@@ -33,10 +33,18 @@ function lineQuantity(line, ingredientUnit, variant) {
  *
  * @param {{ orderType?: string, items: Array }} order
  * @param {string|ObjectId} restaurantId
+ * @param {{ includeOrderScopes?: boolean }} [opts]
+ *   `includeOrderScopes: false` leaves the two once-per-order scopes — `bill` and
+ *   `order_type` — out. Pass it whenever `order` is only PART of a bill: a Flash
+ *   POS round, an Edit-panel qty change, a per-item void. "One bag per bill" means
+ *   one bag per bill, so a token that runs to four rounds must buy one bag, not
+ *   four, and dropping a line must not hand back a bag the still-open bill is
+ *   using. Only a whole-order call — a punch, or a full cancel — owns them.
  * @returns {Promise<{ deltas: Map<string, number>, scopesHit: Array, unresolved: Array }>}
  *   `deltas` is ingredientId -> positive quantity consumed, in the ingredient's own unit.
  */
-export async function collectOrderDeltas(order, restaurantId) {
+export async function collectOrderDeltas(order, restaurantId, opts = {}) {
+  const includeOrderScopes = opts.includeOrderScopes !== false;
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const items = Array.isArray(order?.items) ? order.items : [];
   const deltas = new Map();
@@ -76,9 +84,11 @@ export async function collectOrderDeltas(order, restaurantId) {
     { scope: 'item', match: { $in: [...menuItemIds] } },
     { scope: 'category', match: { $in: [...new Set([...categoryByItem.values()].filter(Boolean))] } },
     { scope: 'option', match: { $in: [...optionLabels] } },
-    { scope: 'bill' },
   ];
-  if (order?.orderType) matchClauses.push({ scope: 'order_type', match: String(order.orderType) });
+  if (includeOrderScopes) {
+    matchClauses.push({ scope: 'bill' });
+    if (order?.orderType) matchClauses.push({ scope: 'order_type', match: String(order.orderType) });
+  }
 
   const rules = await RecipeV2.find({ restaurantId: rid, $or: matchClauses }).lean();
   if (!rules.length) return { deltas, scopesHit, unresolved };
@@ -129,9 +139,12 @@ export async function collectOrderDeltas(order, restaurantId) {
     }
   }
 
-  // 7. Once per order: bill and order_type.
-  add(ruleFor('bill', ''), 1, {});
-  if (order?.orderType) add(ruleFor('order_type', String(order.orderType)), 1, {});
+  // 7. Once per ORDER: bill and order_type. Skipped when this call covers only
+  //    part of a bill — see `includeOrderScopes` above.
+  if (includeOrderScopes) {
+    add(ruleFor('bill', ''), 1, {});
+    if (order?.orderType) add(ruleFor('order_type', String(order.orderType)), 1, {});
+  }
 
   return { deltas, scopesHit, unresolved };
 }

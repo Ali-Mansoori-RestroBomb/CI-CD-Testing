@@ -52,7 +52,7 @@ export async function reconcileOrder(order, restaurant, payload) {
       try {
         await routeOrderRestore(
           { _id: order._id, orderType: order.orderType, items: [item] },
-          restaurantId, { referenceType: 'reconcile', packaging: false },
+          restaurantId, { referenceType: 'reconcile', partial: true },
         );
       } catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
       continue;
@@ -64,13 +64,13 @@ export async function reconcileOrder(order, restaurant, payload) {
     if (newQty > item.quantity) {
       await routeOrderDeduction(
         { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: newQty - item.quantity }] },
-        restaurantId, { referenceType: 'reconcile', packaging: false },
+        restaurantId, { referenceType: 'reconcile', partial: true },
       );
     } else if (newQty < item.quantity) {
       try {
         await routeOrderRestore(
           { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: item.quantity - newQty }] },
-          restaurantId, { referenceType: 'reconcile', packaging: false },
+          restaurantId, { referenceType: 'reconcile', partial: true },
         );
       } catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
     }
@@ -80,11 +80,11 @@ export async function reconcileOrder(order, restaurant, payload) {
   // 2. Added lines (no _id).
   for (const line of desired.filter((l) => !l._id)) {
     const resolved = await resolveLine(restaurantId, line);
-    // packaging: false — editing a bill must not hand out a second box. See
-    // routeOrderDeduction; legacy-only, the v2 rules decide for themselves.
+    // partial: true — this line joins a bill that already paid for its box and
+    // its bill-scope rules at punch. See routeOrderDeduction.
     await routeOrderDeduction(
       { _id: order._id, orderType: order.orderType, items: [resolved] },
-      restaurantId, { referenceType: 'reconcile', packaging: false },
+      restaurantId, { referenceType: 'reconcile', partial: true },
     );
     order.items.push(resolved);
     addedItems.push(order.items[order.items.length - 1]);

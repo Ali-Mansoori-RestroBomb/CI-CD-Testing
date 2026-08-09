@@ -45,14 +45,16 @@ export async function addRoundToOrder(order, restaurant, { items } = {}) {
   //    throw, so for an outlet that has not been cut over this abort remains
   //    aspirational — which is what the original version of this comment
   //    claimed unconditionally, and why it was wrong. Do not restate it
-  //    unconditionally here. This is the ONE call site in the slice that must
-  //    NOT catch; punch and cancel deliberately do.
-  //    packaging: false — a round joins a bill that already paid for its
-  //    packaging at punch. Legacy-only; the v2 rules decide for themselves.
+  //    unconditionally here. This is one of the three deduction call sites in
+  //    the slice that deliberately do NOT catch — the other two are the qty-bump
+  //    and added-line deductions in orderReconcile.service.js. Punch and cancel
+  //    do catch, because there the order is already committed.
+  //    partial: true — a round joins a bill that already paid for its packaging
+  //    and its bill-scope rules at punch, so neither engine charges them again.
   await routeOrderDeduction(
     { _id: order._id, orderType: order.orderType, items: newLines },
     restaurantId,
-    { referenceType: 'order', packaging: false },
+    { referenceType: 'order', partial: true },
   );
 
   // 3. Append, each line stamped with the round it arrived in.

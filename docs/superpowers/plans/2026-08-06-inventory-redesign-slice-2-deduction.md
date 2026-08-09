@@ -1466,7 +1466,7 @@ At the void site (~3540), replace `restoreRecipeStock([item], …)` with a singl
       await routeOrderRestore(
         { _id: order._id, orderType: order.orderType, items: [item] },
         restaurantId,
-        { performedBy: req.user?.id, packaging: false },
+        { performedBy: req.user?.id, partial: true },
       );
 ```
 
@@ -1476,11 +1476,11 @@ At the decrement site (~3633), the same shape with a quantity of 1:
       await routeOrderRestore(
         { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: 1 }] },
         restaurantId,
-        { performedBy: req.user?.id, packaging: false },
+        { performedBy: req.user?.id, partial: true },
       );
 ```
 
-`packaging: false` preserves today's behaviour: a per-item void gives back recipe stock but not the bill's packaging, because the bill still exists.
+`partial: true` preserves today's behaviour: a per-item void gives back recipe stock but not the bill's packaging, because the bill still exists. It carries the same meaning on v2, where it also holds back the `bill` and `order_type` rule scopes — handing one bag back per voided line is the same double count as buying one per round, in reverse. Task 7 documents the flag in full.
 
 - [ ] **Step 5: Rewire orderApproval**
 
@@ -1534,11 +1534,28 @@ order now. With flags.inventoryV2 off everywhere this is behaviour-neutral."
 **Files:**
 - Modify: `server/src/services/orderRound.service.js:44`
 - Modify: `server/src/services/orderReconcile.service.js:52-72`
+- Modify: `server/src/models/v2/StockLog.js` — `referenceType` needs a `reconcile` value **before** Step 4 tags any row with it. `applyStockChange` validates every row before writing, so the missing enum value is not a mislabelled row: it is a `ValidationError` thrown out of `reconcileOrder`, losing the edit. Additive; no existing row or test depends on the old list.
+- Modify: `server/src/services/v2/stockRouter.js` — both router functions need the `partial` option Step 3 and Step 4 pass (see below).
 - Test: `server/src/services/v2/roundReconcileContext.test.js`
 
 **Interfaces:**
 - Consumes: `routeOrderDeduction` / `routeOrderRestore`
 - Produces: no new exports
+
+**Every call site in this task is PARTIAL, and must say so.** A round, a qty bump, an
+added line, a dropped line — each covers part of a bill that already exists. Without
+`partial: true`:
+
+- a **legacy** outlet deducts bill-scope packaging it never deducted before, once per
+  round and once per edit — a new side effect on every live outlet;
+- a **v2** outlet fires the `bill` and `order_type` rule scopes on every call. Measured:
+  one token through a punch, two rounds and one reconcile bump consumed **four** bags and
+  **four** tissues where the rules say one per bill. Restore mirrors it — a dropped line
+  or a void hands a whole bill's bag back while the bill is still open.
+
+`partial: true` is one flag governing both engines: legacy skips its packaging pipeline,
+v2 passes `includeOrderScopes: false` down to `collectOrderDeltas`. Only a whole-order
+call — a punch, or a full cancel — passes no flag.
 
 Both files build `{ menuItemId, quantity }` objects, so a round-added Half Dosa deducts a Full Dosa's ingredients, its add-ons deduct nothing, and its packaging is never counted. `orderRound.service.js` also carries a comment promising an abort that could not happen.
 
@@ -1689,12 +1706,16 @@ import { routeOrderDeduction } from './v2/stockRouter.js';
   //    throw, so for an outlet that has not been cut over this abort remains
   //    aspirational — which is what the original version of this comment
   //    claimed unconditionally, and why it was wrong. Do not restate it
-  //    unconditionally here. This is the ONE call site in the slice that must
-  //    NOT catch; punch and cancel deliberately do.
+  //    unconditionally here. This is one of the three deduction call sites in
+  //    the slice that deliberately do NOT catch — the other two are the qty-bump
+  //    and added-line deductions in orderReconcile.service.js. Punch and cancel
+  //    do catch, because there the order is already committed.
+  //    partial: true — a round joins a bill that already paid for its packaging
+  //    and its bill-scope rules at punch, so neither engine charges them again.
   await routeOrderDeduction(
     { _id: order._id, orderType: order.orderType, items: newLines },
     restaurantId,
-    { referenceType: 'order' },
+    { referenceType: 'order', partial: true },
   );
 ```
 
@@ -1721,7 +1742,7 @@ subdocument; only the spread is broken.
       try {
         await routeOrderRestore(
           { _id: order._id, orderType: order.orderType, items: [item] },
-          restaurantId, { referenceType: 'reconcile', packaging: false },
+          restaurantId, { referenceType: 'reconcile', partial: true },
         );
       } catch (e) { /* unchanged handling */ }
 ```
@@ -1729,7 +1750,7 @@ subdocument; only the spread is broken.
 ```js
         await routeOrderDeduction(
           { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: newQty - item.quantity }] },
-          restaurantId, { referenceType: 'reconcile' },
+          restaurantId, { referenceType: 'reconcile', partial: true },
         );
 ```
 
@@ -1737,7 +1758,7 @@ subdocument; only the spread is broken.
         try {
           await routeOrderRestore(
             { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: item.quantity - newQty }] },
-            restaurantId, { referenceType: 'reconcile', packaging: false },
+            restaurantId, { referenceType: 'reconcile', partial: true },
           );
         } catch (e) { /* unchanged handling */ }
 ```
@@ -1745,7 +1766,7 @@ subdocument; only the spread is broken.
 ```js
     await routeOrderDeduction(
       { _id: order._id, orderType: order.orderType, items: [resolved] },
-      restaurantId, { referenceType: 'reconcile' },
+      restaurantId, { referenceType: 'reconcile', partial: true },
     );
 ```
 
@@ -1771,6 +1792,28 @@ deducted a Full Dosa's ingredients, its add-ons deducted nothing, and its
 packaging was never counted. orderRound's comment promising an abort on
 stock failure is now true — the router throws where the legacy path could not."
 ```
+
+**Cutover notes — known and deliberately NOT fixed in this task.** Both are real,
+both are out of scope for a wiring change, and both need to reach whoever cuts an
+outlet over:
+
+1. **A v2 reconcile can half-apply and then 500.** The two deduction calls in
+   `orderReconcile.service.js` (the qty bump and the added line) are uncaught, and on
+   v2 the engine rethrows. So a failure part-way through a multi-line edit leaves
+   stock moved for the lines already processed while the bill itself is unchanged —
+   and an operator retry re-applies those deltas on top. Legacy is immune only
+   because its engine could never throw. This is a transactionality question
+   (compensating writes, or an idempotency key on the edit), not a wiring one; it
+   belongs with the ledger work, not here. The restore calls are already caught, so
+   only the deduction direction is exposed.
+
+2. **An Edit-panel *added* line can never carry `selectedModifiers`.** `resolveLine`
+   returns exactly `{ menuItemId, name, price, quantity, variantKey }`, so add-ons on
+   a newly added line deduct nothing — even on v2, even though the engine handles
+   option scope correctly. Pre-existing and unchanged by this task; the variant does
+   survive, which is what Step 1b asserts. `client/src/pages/owner/OrderReconcilePanel.jsx`
+   sends exactly those five fields, so the two must stay in sync: widening
+   `resolveLine` alone buys nothing until the panel sends modifiers too.
 
 ---
 

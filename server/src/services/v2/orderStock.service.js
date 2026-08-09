@@ -31,7 +31,9 @@ async function raiseAlert(restaurantId, orderId, detail) {
 }
 
 async function applySigned(order, restaurantId, meta, sign) {
-  const { deltas, unresolved } = await collectOrderDeltas(order, restaurantId);
+  const { deltas, unresolved } = await collectOrderDeltas(order, restaurantId, {
+    includeOrderScopes: meta.includeOrderScopes !== false,
+  });
 
   let alerted = false;
   if (unresolved.length) {
@@ -73,7 +75,9 @@ async function applySigned(order, restaurantId, meta, sign) {
  *
  * @param {{ _id?: any, orderType?: string, items: Array }} order - the WHOLE order
  * @param {string|ObjectId} restaurantId
- * @param {{ performedBy?: any, referenceType?: string, note?: string }} meta
+ * @param {{ performedBy?: any, referenceType?: string, note?: string, includeOrderScopes?: boolean }} meta
+ *   `includeOrderScopes: false` when `order` is only part of a bill — see
+ *   `collectOrderDeltas`. `stockRouter` sets it from its `partial` option.
  */
 export async function applyOrderStock(order, restaurantId, meta = {}) {
   return applySigned(order, restaurantId, meta, -1);
@@ -83,6 +87,10 @@ export async function applyOrderStock(order, restaurantId, meta = {}) {
  * Give back everything an order consumed. Exact inverse of applyOrderStock,
  * computed from the same rules rather than from a stored deduction, so a
  * recipe edited between order and cancel restores what the rules say today.
+ *
+ * Takes the same `includeOrderScopes` as applyOrderStock, and for the same
+ * reason: a per-line void or removal is part of a bill that still exists, so it
+ * must not hand back that bill's once-per-order rules.
  */
 export async function restoreOrderStock(order, restaurantId, meta = {}) {
   return applySigned(order, restaurantId, { ...meta, referenceType: meta.referenceType || 'order_cancel' }, +1);
