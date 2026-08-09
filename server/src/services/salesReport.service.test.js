@@ -148,7 +148,7 @@ describe('salesReport.service — GST collected', () => {
 
   beforeEach(async () => {
     await Promise.all([Restaurant.deleteMany({}), Order.deleteMany({})]);
-    const r = await Restaurant.create({ name: 'GST Cafe', owner: { name: 'O', email: 'g@x.c', phone: '1', passwordHash: 'h' }, segment: 'cafe' });
+    const r = await Restaurant.create({ name: 'GST Cafe', owner: { name: 'O', email: 'g@x.c', phone: '1', passwordHash: 'h' }, segment: 'cafe', settings: { gstRatePercent: 5 } });
     rid = r._id;
     base = new Date('2026-07-05T06:00:00.000Z');
     start = new Date('2026-07-01T00:00:00.000Z');
@@ -175,6 +175,14 @@ describe('salesReport.service — GST collected', () => {
     assert.equal(s.gstCollected, 25.5, '15 + 5.50 + 5');
   });
 
+  test('an outlet with no GST rate reports zero', async () => {
+    await Restaurant.updateOne({ _id: rid }, { $set: { 'settings.gstRatePercent': 0 } });
+    await Order.create({ restaurantId: rid, orderNumber: 'G-9', orderType: 'counter', status: 'served',
+      paymentMethod: 'cash', subtotal: 300, total: 315, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] });
+    const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
+    assert.equal(s.gstCollected, 0);
+  });
+
   test('a period before GST was switched on reports zero', async () => {
     await Order.create({ restaurantId: rid, orderNumber: 'G-5', orderType: 'counter', status: 'served',
       paymentMethod: 'cash', subtotal: 300, total: 300, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] });
@@ -190,7 +198,7 @@ describe('salesReport.service — GST collected', () => {
         subtotal: 300, manualDiscount: { amount: 100 }, total: 210, createdAt: base, items: [{ name: 'B', quantity: 1, price: 300 }] },
     ];
     await Order.create(rows);
-    const expected = rows.reduce((sum, o) => sum + sessionBill.gstCollectedForOrder(o), 0);
+    const expected = rows.reduce((sum, o) => sum + sessionBill.gstCollectedForOrder(o, 5), 0);
     const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
     assert.equal(s.gstCollected, Math.round(expected * 100) / 100);
   });

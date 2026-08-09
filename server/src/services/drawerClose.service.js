@@ -37,6 +37,8 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     'internal.isInternal': { $ne: true },
   }).lean();
 
+  const gstRatePercent = (await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
+
   let cashExpected = 0;
   let cardTotal = 0;
   let upiTotal = 0;
@@ -56,7 +58,7 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     totalRevenue += amount;
     // Revenue on this report is GST-inclusive; surface how much of it is tax so
     // the drawer can be reconciled against what is owed to the government.
-    gstCollected += gstCollectedForOrder(order);
+    gstCollected += gstCollectedForOrder(order, gstRatePercent);
     // Split-aware (must match getCurrentShift's live drawer math): a split bill's ₹ lands in
     // each method it was paid with, so only its CASH portion raises the expected drawer.
     // manual folds into cash; online/unpaid bucket into onlineTotal (as the old default did).

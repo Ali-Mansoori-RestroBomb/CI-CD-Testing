@@ -11,6 +11,9 @@
 
 import { computeBill } from '../shared/billingMath.js';
 
+/** Highest GST slab in India — the ceiling any derived tax figure must respect. */
+export const MAX_GST_RATE = 28;
+
 export const MANUAL_DISCOUNT_REASONS = [
   'complaint',
   'regular_customer',
@@ -297,13 +300,29 @@ export function sanitizeOrdersForCustomer(orders) {
  * The Mongo pipeline equivalent lives in salesReport.service.js (GST_COLLECTED) —
  * an aggregation cannot call into here. Keep the two in step.
  */
-export function gstCollectedForOrder(order) {
+export function gstCollectedForOrder(order, gstRatePercent) {
   if (!order) return 0;
-  const discounts = (Number(order.manualDiscount?.amount) || 0) + (Number(order.offer?.discountAmount) || 0);
+  // No rate configured → the outlet charges no tax, so nothing it took is tax.
+  // Without this an inconsistent legacy row reported its whole total as GST on a
+  // store that has never charged any.
+  if (!(Number(gstRatePercent) > 0)) return 0;
+  const subtotal = Number(order.subtotal) || 0;
+  const offer = Number(order.appliedOffer?.discountAmount) || 0;
+  const combos = (order.appliedCombos || []).reduce((s, c) => s + (Number(c?.discountAmount) || 0), 0);
+  const manual = Number(order.manualDiscount?.amount) || 0;
+  // Cap at the item subtotal exactly as computeBill does — a stale manualDiscount
+  // bigger than the order itself must not drag the taxable base below zero.
+  const discounts = Math.min(subtotal, offer + combos + manual);
   const chargesTotal = (order.charges || []).reduce((s, c) => s + (Number(c?.amount) || 0), 0);
-  const taxable = Math.max(0, (Number(order.subtotal) || 0) - discounts) + chargesTotal;
-  const gst = (Number(order.total) || 0) - taxable - (Number(order.roundOff) || 0) - (Number(order.deliveryCharge) || 0);
-  return Math.max(0, Math.round(gst * 100) / 100);
+  const taxable = Math.max(0, subtotal - discounts) + chargesTotal;
+  if (taxable <= 0) return 0; // nothing to tax → any residual is a data mismatch
+
+  const residual = (Number(order.total) || 0) - taxable - (Number(order.roundOff) || 0) - (Number(order.deliveryCharge) || 0);
+  // A residual larger than the top GST slab on this base is not tax — it means the
+  // stored discount fields don't explain the stored total. One live order carried a
+  // ₹423 discount on a ₹20 item, which reported its whole ₹15 total as tax on an
+  // outlet that has never charged GST.
+  return Math.max(0, Math.round(Math.min(residual, (taxable * MAX_GST_RATE) / 100) * 100) / 100);
 }
 
 /**

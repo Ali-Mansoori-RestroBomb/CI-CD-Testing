@@ -273,6 +273,7 @@ export async function getCurrentShift(req, res, next) {
         receivedAt: { $gte: from, $lte: to },
       }).select('totalAmount supplierId receivedAt').populate('supplierId', 'name').lean(),
     ]);
+    const gstRatePercent = (await Restaurant.findById(rid).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
     let cashSales = 0, upi = 0, card = 0, online = 0, unpaid = 0, revenue = 0, count = 0, gstCollected = 0;
     const saleEntries = [];
     for (const o of orders) {
@@ -281,7 +282,7 @@ export async function getCurrentShift(req, res, next) {
       revenue += amt; count += 1;
       // Sales here are GST-inclusive; track the tax portion so the drawer shows
       // how much of the take belongs to the government, not the business.
-      gstCollected += gstCollectedForOrder(o);
+      gstCollected += gstCollectedForOrder(o, gstRatePercent);
       // No payment method yet = order still cooking / table open → UNPAID, not online.
       const isUnpaid = !o.paymentMethod && !isSplitTender(o);
       // Split-aware: distribute the bill's ₹ across the methods it was actually paid with,
