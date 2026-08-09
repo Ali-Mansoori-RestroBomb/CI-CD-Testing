@@ -157,8 +157,12 @@ if (isMain) {
     console.error('Usage: node src/scripts/backfill-order-gst.js --restaurant <id> [--from YYYY-MM-DD] [--apply]');
     process.exit(1);
   }
-  const uri = process.env.MONGODB_URI;
-  if (!uri) { console.error('MONGODB_URI missing'); process.exit(1); }
+  // House convention: MONGODB_URI is prod; opt in to the dev/test DB explicitly.
+  const uri = process.env.USE_DEV_DB === '1' ? process.env.MONGODB_URI_DEV : process.env.MONGODB_URI;
+  if (!uri) {
+    console.error('No MongoDB URI. Set MONGODB_URI (or MONGODB_URI_DEV with USE_DEV_DB=1).');
+    process.exit(1);
+  }
   mongoose
     .connect(uri)
     .then(() => backfill({
