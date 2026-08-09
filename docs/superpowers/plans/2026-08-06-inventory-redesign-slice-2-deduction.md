@@ -456,7 +456,7 @@ function removes the divergence rather than fixing one side of it."
 
 **Interfaces:**
 - Consumes: `RecipeV2`, `MenuItem`
-- Produces: `collectOrderDeltas(order, restaurantId) → Promise<{ deltas: Map<string, number>, scopesHit: Array<{scope, match, lines}>, unresolved: Array<{ reason, detail }> }>` — `deltas` maps ingredientId → total quantity consumed (always positive)
+- Produces: `collectOrderDeltas(order, restaurantId, { includeOrderScopes = true }) → Promise<{ deltas: Map<string, number>, scopesHit: Array<{scope, match, lines}>, unresolved: Array<{ reason, detail }> }>` — `deltas` maps ingredientId → total quantity consumed (always positive)
 
 An order touches up to five scopes. The legacy code only ever looked at two, and its round-add and reconcile paths dropped variant and modifier context entirely by passing `{ menuItemId, quantity }` shortcuts.
 
@@ -714,10 +714,19 @@ function lineQuantity(line, ingredientUnit, variant) {
  *
  * @param {{ orderType?: string, items: Array }} order
  * @param {string|ObjectId} restaurantId
+ * @param {{ includeOrderScopes?: boolean }} [opts]
+ *   `includeOrderScopes: false` leaves the two once-per-order scopes — `bill` and
+ *   `order_type` — out. Pass it whenever `order` is only PART of a bill: a Flash
+ *   POS round, an Edit-panel qty change, a per-item void. "One bag per bill" means
+ *   one bag per bill, so a token that runs to four rounds must buy one bag, not
+ *   four, and dropping a line must not hand back a bag the still-open bill is
+ *   using. Only a whole-order call — a punch, or a full cancel — owns them.
+ *   `stockRouter` sets it from its `partial` option (Task 5).
  * @returns {Promise<{ deltas: Map<string, number>, scopesHit: Array, unresolved: Array }>}
  *   `deltas` is ingredientId -> positive quantity consumed, in the ingredient's own unit.
  */
-export async function collectOrderDeltas(order, restaurantId) {
+export async function collectOrderDeltas(order, restaurantId, opts = {}) {
+  const includeOrderScopes = opts.includeOrderScopes !== false;
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const items = Array.isArray(order?.items) ? order.items : [];
   const deltas = new Map();
@@ -810,9 +819,12 @@ export async function collectOrderDeltas(order, restaurantId) {
     }
   }
 
-  // 7. Once per order: bill and order_type.
-  add(ruleFor('bill', ''), 1, {});
-  if (order?.orderType) add(ruleFor('order_type', String(order.orderType)), 1, {});
+  // 7. Once per ORDER: bill and order_type. Skipped when this call covers only
+  //    part of a bill — see `includeOrderScopes` above.
+  if (includeOrderScopes) {
+    add(ruleFor('bill', ''), 1, {});
+    if (order?.orderType) add(ruleFor('order_type', String(order.orderType)), 1, {});
+  }
 
   return { deltas, scopesHit, unresolved };
 }
@@ -1039,7 +1051,9 @@ async function raiseAlert(restaurantId, orderId, detail) {
 }
 
 async function applySigned(order, restaurantId, meta, sign) {
-  const { deltas, unresolved } = await collectOrderDeltas(order, restaurantId);
+  const { deltas, unresolved } = await collectOrderDeltas(order, restaurantId, {
+    includeOrderScopes: meta.includeOrderScopes !== false,
+  });
 
   let alerted = false;
   if (unresolved.length) {
@@ -1310,17 +1324,24 @@ export async function isInventoryV2(restaurantId) {
  *
  * @param {object} order - the WHOLE order, so no context is lost
  * @param {string|ObjectId} restaurantId
- * @param {{ performedBy?: any, referenceType?: string }} meta
+ * @param {{ performedBy?: any, referenceType?: string, partial?: boolean }} meta
+ *   `partial: true` says `order` covers only PART of a bill — a Flash POS round,
+ *   an Edit-panel qty bump, an added line. Both engines then leave the
+ *   once-per-bill work alone: legacy skips its packaging pipeline, and v2 skips
+ *   the `bill` and `order_type` rule scopes. Tasks 6 and 7 pass it at seven call
+ *   sites; the punch and the full cancel pass nothing, because they own the bill.
  * @returns {Promise<{ engine: 'v2'|'legacy' }>}
  */
 export async function routeOrderDeduction(order, restaurantId, meta = {}) {
   if (await isInventoryV2(restaurantId)) {
-    await applyOrderStock(order, restaurantId, meta);
+    await applyOrderStock(order, restaurantId, { ...meta, includeOrderScopes: meta.partial !== true });
     return { engine: 'v2' };
   }
   // Legacy: recipes and packaging are two separate pipelines.
   await deductRecipeStock(order.items, restaurantId, { orderId: order._id, performedBy: meta.performedBy });
-  await deductPackaging(order, restaurantId, { performedBy: meta.performedBy });
+  if (meta.partial !== true) {
+    await deductPackaging(order, restaurantId, { performedBy: meta.performedBy });
+  }
   return { engine: 'legacy' };
 }
 
@@ -1329,23 +1350,30 @@ export async function routeOrderDeduction(order, restaurantId, meta = {}) {
  *
  * @param {object} order - the WHOLE order
  * @param {string|ObjectId} restaurantId
- * @param {{ performedBy?: any, referenceType?: string, packaging?: boolean }} meta
- *   `packaging: false` skips the legacy packaging restore, matching the legacy
- *   behaviour where a per-item void restores recipe stock but not packaging.
+ * @param {{ performedBy?: any, referenceType?: string, partial?: boolean }} meta
+ *   `partial: true` — same meaning, in reverse: a per-item void or a dropped line
+ *   leaves the bill in place, so neither the legacy packaging restore nor the v2
+ *   `bill`/`order_type` scopes are given back. Only a cancel restores everything.
  * @returns {Promise<{ engine: 'v2'|'legacy' }>}
  */
 export async function routeOrderRestore(order, restaurantId, meta = {}) {
   if (await isInventoryV2(restaurantId)) {
-    await restoreOrderStock(order, restaurantId, meta);
+    await restoreOrderStock(order, restaurantId, { ...meta, includeOrderScopes: meta.partial !== true });
     return { engine: 'v2' };
   }
   await restoreRecipeStock(order.items, restaurantId, { orderId: order._id, performedBy: meta.performedBy });
-  if (meta.packaging !== false) {
+  if (meta.partial !== true) {
     await restorePackaging(order, restaurantId, { performedBy: meta.performedBy });
   }
   return { engine: 'legacy' };
 }
 ```
+
+`collectOrderDeltas` takes the matching `includeOrderScopes` option (Task 3) and
+guards its once-per-order block on it. Building the router without `partial` is
+not a cosmetic omission: the seven call sites in Tasks 6 and 7 would still pass
+the flag, it would be ignored, and every round and every edit would charge a
+whole bill's packaging and bill-scope rules again.
 
 - [ ] **Step 4: Run it, confirm 5/5 pass**
 
