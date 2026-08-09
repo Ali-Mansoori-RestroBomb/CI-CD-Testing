@@ -3384,6 +3384,24 @@ export async function settleCounterOrder(req, res, next) {
     // Top-level paymentMethod field supports cash/upi/card/online/manual.
     order.paymentMethod = primaryMethod;
     order.markModified('payment');
+
+    // Settling a takeaway or delivery order is the moment the customer takes the
+    // food, so close it — otherwise it sits on the pickup board until someone
+    // taps Done, which is how a paid order ends up still 'received' hours later.
+    //
+    // A DIRECT counter punch is deliberately excluded: at a prepay counter the
+    // bill is settled seconds after punching, before the food exists, so closing
+    // there would pull the card off the board mid-cook. Dine-in is untouched —
+    // markBillDone already serves the whole session.
+    const TERMINAL_STATUSES = ['served', 'delivered', 'cancelled', 'rejected'];
+    const closesOnSettle =
+      restaurant?.flags?.settleClosesOrder === true &&
+      (order.orderType === 'delivery' || (order.orderType === 'counter' && order.isTakeaway === true));
+    if (closesOnSettle && !TERMINAL_STATUSES.includes(order.status)) {
+      order.status = order.orderType === 'delivery' ? 'delivered' : 'served';
+      order.servedAt = order.servedAt || new Date();
+    }
+
     await order.save();
 
     await recordOrderAudit({

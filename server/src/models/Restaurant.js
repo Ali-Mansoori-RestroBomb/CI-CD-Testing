@@ -683,6 +683,15 @@ const RestaurantSchema = new Schema(
        * tap-to-flip on a takeaway-only dish.
        */
       menuServiceTypes: { type: Boolean, default: false },
+      /**
+       * Settling a takeaway or delivery order also closes it, so it leaves the
+       * kitchen/pickup board instead of waiting for a Done tap that staff often
+       * forget. OFF by default because it is only true where the money is taken
+       * at pickup: at a prepay counter the bill is settled before the food is
+       * made, and closing there would empty the board mid-cook. Direct counter
+       * punches are never closed this way; dine-in is closed by markBillDone.
+       */
+      settleClosesOrder: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
