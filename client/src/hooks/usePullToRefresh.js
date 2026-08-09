@@ -54,6 +54,13 @@ export default function usePullToRefresh(onRefresh, { scrollRef } = {}) {
 
     const onStart = (e) => {
       if (phase.current === 'refreshing') return;
+      // Listeners are document-wide (see above), so a scrollRef consumer needs its own
+      // containment check to stay scoped to its container — otherwise any drag
+      // anywhere on the page (a sibling cart sidebar, a filter chip row, ...) arms the
+      // gesture as long as the ref'd container happens to be scrolled to top. Page-scroll
+      // mode (no scrollRef) has no container to scope to, so it is intentionally exempt.
+      const container = scrollRef?.current;
+      if (container && !container.contains(e.target)) return;
       if ((scroller()?.scrollTop || 0) > 0) return;
       const t = e.touches[0];
       if (!t) return;

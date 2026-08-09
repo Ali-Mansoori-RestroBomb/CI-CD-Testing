@@ -92,26 +92,37 @@ describe('usePullToRefresh', () => {
   });
 });
 
-// A container passed via opts.scrollRef, attached to the document so real touch
-// bubbling (and our document-bound listeners) can reach it.
-function makeScrollable(scrollTop = 0) {
-  const el = document.createElement('div');
-  Object.defineProperty(el, 'scrollTop', { value: scrollTop, writable: true, configurable: true });
-  document.body.appendChild(el);
-  return el;
-}
-
 describe('usePullToRefresh — scrollRef container', () => {
+  // Elements created via attach()/makeScrollable() below are tracked here and removed
+  // in afterEach, not inline at the end of each test — an assertion that throws before
+  // an inline `el.remove()` would otherwise leak the element into document.body for
+  // every later test in the file.
+  const attached = [];
+  function attach(el) {
+    document.body.appendChild(el);
+    attached.push(el);
+    return el;
+  }
+  // A container passed via opts.scrollRef, attached to the document so real touch
+  // bubbling (and our document-bound listeners) can reach it.
+  function makeScrollable(scrollTop = 0) {
+    const el = document.createElement('div');
+    Object.defineProperty(el, 'scrollTop', { value: scrollTop, writable: true, configurable: true });
+    return attach(el);
+  }
+  afterEach(() => { attached.forEach((el) => el.remove()); attached.length = 0; });
+
   it('pulls past the threshold on a provided container and refreshes', async () => {
     const container = makeScrollable(0);
     const scrollRef = { current: container };
     const onRefresh = vi.fn().mockResolvedValue(undefined);
     const { result } = renderHook(() => usePullToRefresh(onRefresh, { scrollRef }));
-    act(() => { fire(document, 'touchstart', 0, 0); fire(document, 'touchmove', 0, 300); });
+    // touchstart must originate inside the container now that onStart checks
+    // containment; touchmove/touchend have no such check and stay on document.
+    act(() => { fire(container, 'touchstart', 0, 0); fire(document, 'touchmove', 0, 300); });
     expect(result.current.state).toBe('armed');
     act(() => { fire(document, 'touchend', 0, 300); });
     await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
-    container.remove();
   });
 
   it('does not fire when the provided container is already scrolled down', () => {
@@ -119,9 +130,23 @@ describe('usePullToRefresh — scrollRef container', () => {
     const scrollRef = { current: container };
     const onRefresh = vi.fn();
     renderHook(() => usePullToRefresh(onRefresh, { scrollRef }));
-    act(() => { fire(document, 'touchstart', 0, 0); fire(document, 'touchmove', 0, 300); fire(document, 'touchend', 0, 300); });
+    act(() => { fire(container, 'touchstart', 0, 0); fire(document, 'touchmove', 0, 300); fire(document, 'touchend', 0, 300); });
     expect(onRefresh).not.toHaveBeenCalled();
-    container.remove();
+  });
+
+  it('does not arm when the touchstart target is outside the container', () => {
+    // The concrete failure from the round-1 fix: SpotMapPage/QsrPosPage sit beside
+    // sibling UI (category rail, filter chips, cart sidebar) that is not a descendant
+    // of the scroll container. A drag starting there must not arm the gesture just
+    // because the container itself happens to be scrolled to top.
+    const container = makeScrollable(0);
+    const cartSidebar = attach(document.createElement('div'));
+    const scrollRef = { current: container };
+    const onRefresh = vi.fn();
+    const { result } = renderHook(() => usePullToRefresh(onRefresh, { scrollRef }));
+    act(() => { fire(cartSidebar, 'touchstart', 0, 0); fire(document, 'touchmove', 0, 300); fire(document, 'touchend', 0, 300); });
+    expect(result.current.state).toBe('idle');
+    expect(onRefresh).not.toHaveBeenCalled();
   });
 
   it('keeps working once the container mounts after the first render (regression)', async () => {
@@ -149,12 +174,12 @@ describe('usePullToRefresh — scrollRef container', () => {
     scrollRef.current = list;
     rerender();
 
-    act(() => { fire(document, 'touchstart', 0, 0); fire(document, 'touchmove', 0, 300); });
+    // touchstart now fires on `list` — it must both (a) be read fresh via scroller()
+    // (round-1 fix) and (b) pass the containment check against the *current* container,
+    // not the stale `skeleton` (round-2 fix).
+    act(() => { fire(list, 'touchstart', 0, 0); fire(document, 'touchmove', 0, 300); });
     expect(result.current.state).toBe('armed');
     act(() => { fire(document, 'touchend', 0, 300); });
     await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
-
-    skeleton.remove();
-    list.remove();
   });
 });
