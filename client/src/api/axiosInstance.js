@@ -13,7 +13,23 @@ const axiosInstance = axios.create({
   withCredentials: true,
 });
 
-const isNetworkError = (err) => !err.response; // no HTTP response = offline / unreachable
+/**
+ * Did this request fail because the server was unreachable?
+ *
+ * "No HTTP response" alone is not enough. A request WE cancelled has no response
+ * either, and the POS cancels routinely — a screen unmounts, the user moves
+ * between views mid-flight. Treating those as an outage flipped the offline
+ * banner constantly and queued a duplicate of a write the server may well have
+ * already applied. Our own synthetic offline rejection is excluded too: the
+ * request interceptor has already dealt with it.
+ */
+const CANCELLED = new Set(['ERR_CANCELED', 'ERR_OFFLINE']);
+export const isNetworkError = (err) => {
+  if (!err || err.response) return false;
+  if (CANCELLED.has(err.code)) return false;
+  if (err.name === 'CanceledError' || err.name === 'AbortError') return false;
+  return true;
+};
 
 /**
  * Endpoints where a 401 is an ANSWER, not an expired session.
@@ -79,8 +95,12 @@ axiosInstance.interceptors.response.use(
     // Offline safety net: a queueable write that hit a network error (e.g. wifi dropped
     // before the health-ping flipped us offline) → queue it instead of losing the order.
     if (isNetworkError(err) && matchQueueable(cfg) && !cfg._skipOfflineQueue && !cfg._offlineReplay) {
-      useConnectionStore.getState().setOnline(false);
+      // Queue first — losing an order is the unrecoverable outcome, so that happens
+      // regardless. But do NOT declare the app offline off this one request: report
+      // it as a strike and let the health ping decide, or a single reset connection
+      // blanks the banner across every tab on the counter.
       const optimistic = await queueWrite(cfg);
+      useConnectionStore.getState().noteNetworkFailure();
       return queuedResponse(cfg, optimistic);
     }
 
