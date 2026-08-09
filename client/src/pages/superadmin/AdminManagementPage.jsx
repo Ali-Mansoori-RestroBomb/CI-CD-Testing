@@ -34,6 +34,10 @@ const PERMISSIONS = [
   { key: 'support_queue', label: 'Support Queue', desc: 'Access support tickets' },
   { key: 'payments', label: 'Payments', desc: 'Record and manage payments' },
   { key: 'revenue', label: 'Revenue', desc: 'View revenue reports' },
+  { key: 'finder_analytics', label: 'Finder Insights', desc: 'View finder analytics and demand data' },
+  { key: 'platform_health', label: 'Platform Health', desc: 'System health, aggregator health, WhatsApp' },
+  { key: 'audit_log', label: 'Audit Log', desc: 'View the admin audit trail' },
+  { key: 'business_metrics', label: 'Business Metrics', desc: 'Platform-wide usage and revenue metrics' },
   { key: 'admin_management', label: 'Admin Management', desc: 'Create and manage admins' },
 ];
 
