@@ -2053,9 +2053,12 @@ In `server/src/controllers/aggregator.webhook.controller.js`, add the imports:
 
 ```js
 import { resolveAggregatorItems } from '../services/v2/aggregatorItems.js';
-import { routeOrderDeduction } from '../services/v2/stockRouter.js';
-import AggregatorAlert from '../models/AggregatorAlert.js';
+import { routeOrderDeduction, routeOrderRestore } from '../services/v2/stockRouter.js';
 ```
+
+**Do NOT add an `AggregatorAlert` import — it is already there at line 13.** A second
+`import AggregatorAlert` in the same module is a duplicate declaration: a SyntaxError
+that stops the server booting.
 
 Immediately after the `const newOrder = await Order.create({ … })` call, add:
 
@@ -2077,8 +2080,15 @@ Immediately after the `const newOrder = await Order.create({ … })` call, add:
         }
         for (const u of unmapped) {
           await AggregatorAlert.create({
-            restaurantId, type: 'unmapped_item', vendor: vendorLower,
-            message: `"${u.name || 'unnamed item'}" (${u.externalItemId || 'no id'}) is not mapped to a menu item, so its stock was not deducted.`,
+            restaurantId,
+            orderId: newOrder._id,
+            type: 'unmapped_item',
+            payload: {
+              vendor: vendorLower,
+              externalItemId: u.externalItemId,
+              name: u.name,
+              reason: 'not mapped to a menu item, so its stock was not deducted',
+            },
           });
         }
       } catch (err) {
@@ -2088,7 +2098,49 @@ Immediately after the `const newOrder = await Order.create({ … })` call, add:
       }
 ```
 
-If `AggregatorAlert`'s required fields differ from the above, adjust to satisfy the schema and note it in your report.
+`AggregatorAlert` has exactly `restaurantId · orderId · type · payload · dismissedAt`
+— **no `vendor` and no `message`.** Mongoose runs strict by default, so those two
+would have been dropped without an error and the operator would have seen a bare
+`unmapped_item` naming nothing. Everything descriptive goes in `payload`.
+`'unmapped_item'` is in the type enum; do not add a new enum value.
+
+- [ ] **Step 5b: A rejected aggregator order must give the stock back**
+
+Deducting on create without this is a one-way ratchet: every Swiggy rejection
+silently eats its ingredients, and stock only ever falls.
+
+`reportOrderStatus` in the same file sets `order.status = 'cancelled'` inline when
+`statusCode === 6` (~line 202). It does not go through `cancelOrder`, so none of
+Task 6's restore wiring reaches it. Restore there, resolving the lines the same way:
+
+```js
+  } else if (statusCode === 6) {
+    order.status = 'cancelled';
+    // A rejection has to unwind the deduction made when the order arrived, or
+    // aggregator stock only ever falls. This is NOT cancelOrder — that handler
+    // is never reached on this path.
+    try {
+      const { items: resolvedItems } = await resolveAggregatorItems(
+        order.items, restaurantId, order.externalVendor,
+      );
+      if (resolvedItems.length) {
+        await routeOrderRestore(
+          { _id: order._id, orderType: order.orderType, items: resolvedItems },
+          restaurantId, { referenceType: 'order_cancel' },
+        );
+      }
+    } catch (err) {
+      console.error('[aggregator] stock restore on reject failed:', err.message);
+    }
+  }
+```
+
+Test it: an order that deducted on arrival and is then rejected leaves stock exactly
+where it started. Assert on the round trip, not on either half alone.
+
+Note the asymmetry with `pending_approval`: an aggregator order deducts the moment it
+arrives, before any operator accepts it. That matches how a dine-in punch behaves and
+is what makes the reject restore necessary.
 
 - [ ] **Step 6: Run the aggregator suites**
 
