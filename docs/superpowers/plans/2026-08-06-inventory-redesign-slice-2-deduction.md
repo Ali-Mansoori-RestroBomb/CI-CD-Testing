@@ -1386,8 +1386,6 @@ import { readFileSync } from 'node:fs';
 
 const order = readFileSync(new URL('./order.controller.js', import.meta.url), 'utf8');
 const approval = readFileSync(new URL('./orderApproval.controller.js', import.meta.url), 'utf8');
-const round = readFileSync(new URL('../services/orderRound.service.js', import.meta.url), 'utf8');
-const reconcile = readFileSync(new URL('../services/orderReconcile.service.js', import.meta.url), 'utf8');
 
 describe('order lifecycle is wired through the stock router', () => {
   it('(a) order.controller no longer calls the legacy engine directly', () => {
@@ -1405,21 +1403,18 @@ describe('order lifecycle is wired through the stock router', () => {
     assert.equal(approval.includes('restoreRecipeStock('), false);
     assert.match(approval, /routeOrderRestore\(/);
   });
-
-  it('(d) no call site passes a {menuItemId, quantity} shortcut', () => {
-    // This is the exact shape that lost variant, modifier and combo context.
-    const shortcut = /\{\s*menuItemId:[^}]*quantity:[^}]*\}\s*\]/;
-    for (const [name, src] of [['orderRound', round], ['orderReconcile', reconcile]]) {
-      assert.equal(shortcut.test(src), false, `${name} still builds a shortcut order line`);
-    }
-  });
 });
 ```
+
+The `{ menuItemId, quantity }` shortcut assertion lives in **Task 7**, which owns
+`orderRound.service.js` and `orderReconcile.service.js`. Asserting it here would
+be unreachable — this task does not modify either file.
 
 - [ ] **Step 2: Run it, confirm it fails**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/controllers/v2OrderWiring.test.js`
-Expected: FAIL — tests (a), (c) and (d) fail; the legacy calls are still there.
+Expected: FAIL — tests (a) and (c) fail; the legacy calls are still there. Test
+(b) also fails, since the router is not imported yet.
 
 - [ ] **Step 3: Rewire the two punch paths**
 
@@ -1489,7 +1484,12 @@ At the decrement site (~3633), the same shape with a quantity of 1:
 
 - [ ] **Step 5: Rewire orderApproval**
 
-In `server/src/controllers/orderApproval.controller.js`, replace the two try/catch blocks (lines ~35-45) with one:
+In `server/src/controllers/orderApproval.controller.js`, replace the two try/catch
+blocks (lines ~35-45) inside its exported `restoreOrderStock` helper with one.
+
+**Keep that export's name and signature.** It is a different function from the v2
+service's `restoreOrderStock`, and `roomService.controller.js:10` imports it —
+rewiring the body routes room service too, which is intended.
 
 ```js
   try {
@@ -1511,7 +1511,11 @@ cd server && MONGOMS_ARCH=arm64 node --test \
   src/services/restoreRecipeStock.test.js \
   src/services/stockMutator.service.test.js
 ```
-Expected: wiring 4/4 pass; the legacy suites unchanged and green — with the flag off everywhere, the router runs exactly the legacy path.
+Expected: wiring 3/3 pass; the legacy suites unchanged and green — with the flag off everywhere, the router runs exactly the legacy path.
+
+Also update the two `console.warn` strings at the void and decrement sites, which
+still name `restoreRecipeStock`. They are prose, not calls, so test (a) passes
+either way — but they would now name a function the file no longer calls.
 
 - [ ] **Step 7: Commit**
 
@@ -1537,6 +1541,25 @@ order now. With flags.inventoryV2 off everywhere this is behaviour-neutral."
 - Produces: no new exports
 
 Both files build `{ menuItemId, quantity }` objects, so a round-added Half Dosa deducts a Full Dosa's ingredients, its add-ons deduct nothing, and its packaging is never counted. `orderRound.service.js` also carries a comment promising an abort that could not happen.
+
+This task also inherits the source assertion moved out of Task 6 — that task does
+not modify either file, so the assertion could not go green there. Add it to the
+test file below:
+
+```js
+import { readFileSync } from 'node:fs';
+
+describe('no call site builds a shortcut order line', () => {
+  it('(z) neither round nor reconcile passes {menuItemId, quantity}', () => {
+    // This is the exact shape that lost variant, modifier and combo context.
+    const shortcut = /\{\s*menuItemId:[^}]*quantity:[^}]*\}\s*\]/;
+    for (const f of ['../orderRound.service.js', '../orderReconcile.service.js']) {
+      const src = readFileSync(new URL(f, import.meta.url), 'utf8');
+      assert.equal(shortcut.test(src), false, `${f} still builds a shortcut order line`);
+    }
+  });
+});
+```
 
 - [ ] **Step 1: Write the failing test**
 
