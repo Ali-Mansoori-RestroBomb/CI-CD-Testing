@@ -647,6 +647,9 @@ export async function createOrder(req, res, next) {
       settings.gstRatePercent,
     );
     const total = creationBill.grandTotal + deliveryCharge;
+    // Same canonical field as the punch above — offers, combos and any loyalty
+    // redemption (which rides in as the manual discount) are all money forgone.
+    const creationDiscount = Math.round(((creationBill.offerDiscountTotal || 0) + (creationBill.manualDiscountAmount || 0)) * 100) / 100;
 
     const isPwaApprovalOrder =
       restaurant.settings?.pwaOrderApproval === true &&
@@ -682,6 +685,7 @@ export async function createOrder(req, res, next) {
       subtotal,
       deliveryCharge,
       total,
+      discountAmount: creationDiscount,
       ...(appliedOffer && { appliedOffer }),
       ...(appliedCombos && appliedCombos.length > 0 && { appliedCombos }),
       status: initialStatus,
@@ -1120,6 +1124,10 @@ export async function createManualOrder(req, res, next) {
     );
     const roundOff = punchBill.roundOff;
     const finalTotal = punchBill.grandTotal + deliveryFee;
+    // discountAmount is the canonical "money forgone" field every report reads
+    // (see utils/discountBreakdown.js). Settle wrote it; creation did not, so an
+    // order discounted by a combo at punch looked undiscounted until it settled.
+    const punchDiscount = Math.round(((punchBill.offerDiscountTotal || 0) + (punchBill.manualDiscountAmount || 0)) * 100) / 100;
 
     const orderData = {
       restaurantId,
@@ -1136,7 +1144,8 @@ export async function createManualOrder(req, res, next) {
       deliveryCharge: deliveryFee,
       ...(deliveryPayload ? { delivery: deliveryPayload } : {}),
       total: finalTotal,
-      ...(isInternalPunch ? { total: 0, subtotal: 0, paymentMethod: null } : {}),
+      discountAmount: punchDiscount,
+      ...(isInternalPunch ? { total: 0, subtotal: 0, discountAmount: 0, paymentMethod: null } : {}),
       charges: orderCharges,
       roundOff,
       ...(manualAppliedOffer && { appliedOffer: manualAppliedOffer }),

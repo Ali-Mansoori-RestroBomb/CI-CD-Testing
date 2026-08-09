@@ -43,6 +43,24 @@ export function incomingSelfOrders(orders = []) {
     .sort((a, b) => (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0));
 }
 
+/**
+ * Fold ONE socket-delivered order into the incoming strip.
+ *
+ * The strip used to re-fetch all 50 counter orders on every `order:new` and
+ * `order:updated` — so during service each punch cost every open POS another
+ * ~11 KB round trip, which is what made the page feel slow on mobile data. The
+ * socket already carries the whole order, so apply it in place instead.
+ *
+ * An order that no longer belongs (settled, served, cancelled, or a staff punch)
+ * is dropped rather than left behind.
+ */
+export function mergeIncomingOrder(list = [], order) {
+  if (!order?._id) return list;
+  const rest = list.filter((o) => String(o._id) !== String(order._id));
+  const belongs = order.intake === 'self_qr' && INCOMING_ACTIVE.has(order.status);
+  return incomingSelfOrders(belongs ? [...rest, order] : rest);
+}
+
 export default function QsrPosPage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
@@ -94,8 +112,14 @@ export default function QsrPosPage() {
       .finally(() => setGateLoading(false));
   }, [restaurantId]);
 
+  // Fires on restaurantId, NOT on the loaded restaurant: these used to wait for
+  // /restaurants/me, which put the two biggest payloads (the 41 KB menu) a full
+  // round trip behind the plan gate — 300-800ms of dead time on mobile data before
+  // the menu even started downloading. The gate only decides what renders, so the
+  // fetches can run alongside it. A store that then fails the gate has wasted one
+  // request and shows the upgrade screen, same as before.
   useEffect(() => {
-    if (!restaurantId || !restaurant || !hasPlanFeature(restaurant, 'fastPos')) return;
+    if (!restaurantId) return;
     // /menu/order-items (requireOrdersTableMap) — supervisor-accessible, unlike the
     // owner-only /menu/items. Fast POS must load for supervisors too.
     axios.get(`/restaurants/${restaurantId}/menu/order-items`).then(({ data }) => {
@@ -104,7 +128,7 @@ export default function QsrPosPage() {
     axios.get('/restaurants/me/frequent-items').then(({ data }) => {
       setFrequentItems(data || []);
     }).catch(() => {});
-  }, [restaurantId, restaurant]);
+  }, [restaurantId]);
 
   const fetchTables = useCallback(() => {
     if (!restaurantId || !isCafe) return;
@@ -130,12 +154,16 @@ export default function QsrPosPage() {
 
   useEffect(() => {
     if (!socket || !restaurantId) return;
-    const refresh = () => fetchIncoming();
-    socket.on('order:new', refresh);
-    socket.on('order:updated', refresh);
+    const apply = (order) => setIncomingOrders((list) => mergeIncomingOrder(list, order));
+    // Re-sync on (re)connect only. Applying events in place means a dropped event
+    // would otherwise leave the strip stale — and a POS on mobile data drops them.
+    socket.on('order:new', apply);
+    socket.on('order:updated', apply);
+    socket.on('connect', fetchIncoming);
     return () => {
-      socket.off('order:new', refresh);
-      socket.off('order:updated', refresh);
+      socket.off('order:new', apply);
+      socket.off('order:updated', apply);
+      socket.off('connect', fetchIncoming);
     };
   }, [socket, restaurantId, fetchIncoming]);
 

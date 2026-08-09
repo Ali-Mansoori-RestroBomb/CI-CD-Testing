@@ -29,7 +29,7 @@ describe('salesReport.service', () => {
     await Order.create([
       { restaurantId: rid, orderNumber: 'ORD-0001', orderType: 'dine_in', source: 'direct', status: 'served', paymentMethod: 'cash', subtotal: 200, total: 210, charges: [{ name: 'Service', amount: 10 }], createdAt: base,
         items: [{ menuItemId: latte._id, name: 'Latte', quantity: 2, price: 100, variantLabel: 'Hot', selectedModifiers: [{ label: 'Oat milk', priceAdjust: 10 }] }] },
-      { restaurantId: rid, orderNumber: 'ORD-0002', orderType: 'delivery', source: 'swiggy', status: 'delivered', paymentMethod: 'online', subtotal: 100, total: 90, manualDiscount: { amount: 10 }, createdAt: base,
+      { restaurantId: rid, orderNumber: 'ORD-0002', orderType: 'delivery', source: 'swiggy', status: 'delivered', paymentMethod: 'online', subtotal: 100, total: 90, manualDiscount: { amount: 10 }, discountAmount: 10, createdAt: base,
         items: [{ menuItemId: latte._id, name: 'Latte', quantity: 1, price: 100, variantLabel: 'Iced' }] },
       { restaurantId: rid, orderNumber: 'ORD-0003', orderType: 'counter', source: 'direct', status: 'served', paymentMethod: 'upi', subtotal: 40, total: 40, createdAt: base,
         items: [{ menuItemId: samosa._id, name: 'Samosa', quantity: 2, price: 20 }] },
@@ -42,7 +42,7 @@ describe('salesReport.service', () => {
     assert.equal(s.orders, 3);
     assert.equal(s.netSales, 340);      // 210 + 90 + 40
     assert.equal(s.itemSales, 340);     // 200 + 100 + 40
-    assert.equal(s.discounts, 10);      // manualDiscount 10
+    assert.equal(s.discounts, 10);      // discountAmount — the canonical field
     assert.equal(s.charges, 10);        // service charge
     assert.equal(s.cancelled, 1);
     assert.equal(s.cancelledAmount, 500);
@@ -134,7 +134,7 @@ describe('salesReport.service', () => {
 });
 
 describe('salesReport.service — GST collected', () => {
-  let mongod, Restaurant, Order, svc, sessionBill;
+  let mongod, Restaurant, Order, svc, gstSvc;
   let rid, start, end, base;
   before(async () => {
     mongod = await MongoMemoryServer.create();
@@ -142,20 +142,20 @@ describe('salesReport.service — GST collected', () => {
     Restaurant = (await import('../models/Restaurant.js')).default;
     Order = (await import('../models/Order.js')).default;
     svc = await import('./salesReport.service.js');
-    sessionBill = await import('./sessionBill.service.js');
+    gstSvc = await import('./gstCollected.service.js');
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
   beforeEach(async () => {
     await Promise.all([Restaurant.deleteMany({}), Order.deleteMany({})]);
-    const r = await Restaurant.create({ name: 'GST Cafe', owner: { name: 'O', email: 'g@x.c', phone: '1', passwordHash: 'h' }, segment: 'cafe' });
+    const r = await Restaurant.create({ name: 'GST Cafe', owner: { name: 'O', email: 'g@x.c', phone: '1', passwordHash: 'h' }, segment: 'cafe', settings: { gstRatePercent: 5 } });
     rid = r._id;
     base = new Date('2026-07-05T06:00:00.000Z');
     start = new Date('2026-07-01T00:00:00.000Z');
     end = new Date('2026-07-31T00:00:00.000Z');
   });
 
-  test('sums the tax inside each bill, ignoring charges, delivery and round-off', async () => {
+  test('bills each order: charges are taxed, delivery is not', async () => {
     await Order.create([
       // plain: 300 + 5% = 315 → 15 tax
       { restaurantId: rid, orderNumber: 'G-1', orderType: 'counter', status: 'served', paymentMethod: 'cash',
@@ -175,14 +175,26 @@ describe('salesReport.service — GST collected', () => {
     assert.equal(s.gstCollected, 25.5, '15 + 5.50 + 5');
   });
 
-  test('a period before GST was switched on reports zero', async () => {
-    await Order.create({ restaurantId: rid, orderNumber: 'G-5', orderType: 'counter', status: 'served',
-      paymentMethod: 'cash', subtotal: 300, total: 300, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] });
+  test('an outlet with no GST rate reports zero', async () => {
+    await Restaurant.updateOne({ _id: rid }, { $set: { 'settings.gstRatePercent': 0 } });
+    await Order.create({ restaurantId: rid, orderNumber: 'G-9', orderType: 'counter', status: 'served',
+      paymentMethod: 'cash', subtotal: 300, total: 315, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] });
     const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
     assert.equal(s.gstCollected, 0);
   });
 
-  test('the pipeline agrees with the JS helper the drawer uses', async () => {
+  test('re-applies the CURRENT rate, so a pre-GST bill is restated', async () => {
+    // Deliberate trade-off, and the same one /reports/gst already makes: the figure
+    // is billed from the items at today's rate rather than inferred from the stored
+    // total. It reconciles with the bills a CA files from, at the cost of restating
+    // past periods if the owner edits the GST %.
+    await Order.create({ restaurantId: rid, orderNumber: 'G-5', orderType: 'counter', status: 'served',
+      paymentMethod: 'cash', subtotal: 300, total: 300, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] });
+    const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
+    assert.equal(s.gstCollected, 15, '5% of 300 — billed, not read off the stored total');
+  });
+
+  test('agrees with the biller the drawer uses', async () => {
     const rows = [
       { restaurantId: rid, orderNumber: 'G-6', orderType: 'counter', status: 'served', paymentMethod: 'cash',
         subtotal: 95, total: 99.75, createdAt: base, items: [{ name: 'A', quantity: 1, price: 95 }] },
@@ -190,8 +202,50 @@ describe('salesReport.service — GST collected', () => {
         subtotal: 300, manualDiscount: { amount: 100 }, total: 210, createdAt: base, items: [{ name: 'B', quantity: 1, price: 300 }] },
     ];
     await Order.create(rows);
-    const expected = rows.reduce((sum, o) => sum + sessionBill.gstCollectedForOrder(o), 0);
+    const expected = await gstSvc.sumGstCollected(await Order.find({ restaurantId: rid }).lean(), 5);
     const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
     assert.equal(s.gstCollected, Math.round(expected * 100) / 100);
+  });
+});
+
+describe('salesReport.service — discounts read the canonical field', () => {
+  let mongod, Restaurant, Order, svc, rid, start, end, base;
+  before(async () => {
+    mongod = await MongoMemoryServer.create();
+    await mongoose.connect(mongod.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Order = (await import('../models/Order.js')).default;
+    svc = await import('./salesReport.service.js');
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+  beforeEach(async () => {
+    await Promise.all([Restaurant.deleteMany({}), Order.deleteMany({})]);
+    const r = await Restaurant.create({ name: 'D', owner: { name: 'O', email: 'd@x.c', phone: '1', passwordHash: 'h' }, segment: 'cafe' });
+    rid = r._id;
+    base = new Date('2026-07-05T06:00:00.000Z');
+    start = new Date('2026-07-01T00:00:00.000Z');
+    end = new Date('2026-07-31T00:00:00.000Z');
+  });
+
+  test('counts offer and combo discounts, which the old field name missed entirely', async () => {
+    await Order.create([
+      { restaurantId: rid, orderNumber: 'X-1', orderType: 'counter', status: 'served', subtotal: 200,
+        total: 150, discountAmount: 50, appliedOffer: { discountAmount: 50 }, createdAt: base,
+        items: [{ name: 'A', quantity: 1, price: 200 }] },
+      { restaurantId: rid, orderNumber: 'X-2', orderType: 'counter', status: 'served', subtotal: 200,
+        total: 170, discountAmount: 30, appliedCombos: [{ discountAmount: 30 }], createdAt: base,
+        items: [{ name: 'B', quantity: 1, price: 200 }] },
+    ]);
+    const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
+    assert.equal(s.discounts, 80, 'offer 50 + combo 30 — both were reported as 0 before');
+  });
+
+  test('a stale manualDiscount bigger than the bill cannot inflate the figure', async () => {
+    // The live Shreenath row: ₹423 manualDiscount on a ₹20 item that gave ₹5 off.
+    await Order.create({ restaurantId: rid, orderNumber: 'X-3', orderType: 'counter', status: 'served',
+      subtotal: 20, total: 15, discountAmount: 5, manualDiscount: { amount: 423 }, createdAt: base,
+      items: [{ name: 'C', quantity: 1, price: 20 }] });
+    const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
+    assert.equal(s.discounts, 5, 'what was actually forgone, not the stale field');
   });
 });
