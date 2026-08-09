@@ -1725,9 +1725,18 @@ export async function patchBillItems(req, res, next) {
 
     const sessionDoc = await TableSession.findById(session._id).lean();
     const replaced = sessionDoc?.manualDiscount?.replacedOffer === true;
-    const { subtotal, total } = recomputeOrderMoneyFields(order, replaced);
-    order.subtotal = subtotal;
-    order.total = total;
+    // Re-bill through the tax-aware engine. This used to call
+    // recomputeOrderMoneyFields, which is pre-GST by definition — so voiding or
+    // editing a single line on a dine-in bill silently stripped the tax back out
+    // of order.total and the bill dropped from ₹315 to ₹300.
+    const restaurantForBill = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const adjustedBill = computeSessionBill(
+      replaced ? {} : (order.manualDiscount ? { manualDiscount: order.manualDiscount } : {}),
+      [order.toObject ? order.toObject() : order],
+      restaurantForBill?.settings?.gstRatePercent,
+    );
+    order.subtotal = adjustedBill.rawSubtotal;
+    order.total = adjustedBill.grandTotal;
 
     await order.save();
 
@@ -1744,8 +1753,7 @@ export async function patchBillItems(req, res, next) {
     })
       .select('orderNumber items subtotal total createdAt status appliedOffer appliedCombos _id')
       .lean();
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
-    const billBreakdown = computeSessionBill(sessionDoc, ordersAll, restaurant?.settings?.gstRatePercent);
+    const billBreakdown = computeSessionBill(sessionDoc, ordersAll, restaurantForBill?.settings?.gstRatePercent);
 
     res.json({
       success: true,
