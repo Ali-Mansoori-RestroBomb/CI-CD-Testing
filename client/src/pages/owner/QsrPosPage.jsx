@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
+import usePullToRefresh from '../../hooks/usePullToRefresh.js';
+import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import { channelFor, splitByChannel, hiddenHint, blockedNames, blockedMessage } from '../../utils/serviceTypes.js';
 import { isChannelItem, channelVariant, channelPrice } from '../../utils/channelPrice.js';
 import { useIsNarrow } from '../../hooks/useIsNarrow.js';
@@ -166,6 +168,12 @@ export default function QsrPosPage() {
       socket.off('connect', fetchIncoming);
     };
   }, [socket, restaurantId, fetchIncoming]);
+
+  // Pull-to-refresh: FullScreenPos renders `fixed inset-0 overflow-hidden`, so the
+  // gesture must scope to the item-grid container, not the page.
+  const posScrollRef = useRef(null);
+  const refreshPos = useCallback(() => Promise.all([fetchTables(), fetchIncoming()]), [fetchTables, fetchIncoming]);
+  const pull = usePullToRefresh(refreshPos, { scrollRef: posScrollRef });
 
   const settleIncoming = useCallback((orderId) => {
     if (!restaurantId || settlingId) return;
@@ -975,7 +983,8 @@ export default function QsrPosPage() {
           )}
 
           <div className="flex min-h-0 flex-1">
-            <div className="flex-1 overflow-y-auto p-3 pb-24 sm:p-4 md:pb-4">
+            <div ref={posScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-3 pb-24 sm:p-4 md:pb-4">
+              <PullIndicator state={pull.state} distance={pull.distance} />
               {filteredItems.length === 0 ? (
                 <p className="mt-8 text-center text-sm text-gray-400">
                   {query ? `No items match "${query}"` : 'No items in this category'}
