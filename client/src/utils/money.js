@@ -20,6 +20,19 @@ export function money(n) {
 }
 
 /**
+ * Format an amount that must show its paise — tax lines, taxable values,
+ * round-off.
+ *
+ * The POS surfaces format money with `₹${Math.round(n)}`, which is right for an
+ * item price (always whole rupees) and wrong for a tax line: CGST of ₹7.50
+ * rendered as "₹8" twice under a ₹300 subtotal reads as a ₹316 bill against a
+ * ₹315 total. Use this wherever a sub-rupee amount is real.
+ */
+export function rupees2(n) {
+  return `₹${money(n).toFixed(2)}`;
+}
+
+/**
  * Sum amounts and round ONCE at the end.
  *
  * @param {Array} rows

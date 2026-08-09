@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { orderGstBreakdown, gstOnBase } from '../orderBill.js';
+import { rupees2 } from '../money.js';
 
 const order = (over = {}) => ({
   items: [{ name: 'Coffee', quantity: 1, price: 100 }],
@@ -112,5 +113,37 @@ describe('gstOnBase — surfaces holding loose numbers (spot bill, unpunched car
     const b = gstOnBase({ subtotal: 100, discount: 500, gstRatePercent: 5 });
     expect(b.taxableValue).toBe(0);
     expect(b.grandTotal).toBe(0);
+  });
+});
+
+describe('rupees2 — sub-rupee amounts must not be rounded away', () => {
+  it('renders paise so tax lines reconcile with the total', () => {
+    // ₹300 subtotal at 5%: two ₹7.50 halves. Rendered as "₹8" twice the bill
+    // reads as ₹316 against a ₹315 total — the reported bug.
+    expect(rupees2(7.5)).toBe('₹7.50');
+    expect(rupees2(2.75)).toBe('₹2.75');
+    expect(rupees2(0.5)).toBe('₹0.50');
+    expect(rupees2(315)).toBe('₹315.00');
+  });
+
+  it('is defensive about junk', () => {
+    expect(rupees2(undefined)).toBe('₹0.00');
+    expect(rupees2('12.345')).toBe('₹12.35');
+  });
+
+  it('a 5% bill on ₹300 shows halves that sum to the total', () => {
+    const b = gstOnBase({ subtotal: 300, gstRatePercent: 5 });
+    expect(rupees2(b.cgstAmount)).toBe('₹7.50');
+    expect(rupees2(b.sgstAmount)).toBe('₹7.50');
+    expect(b.roundOff).toBe(0);
+    expect(b.taxableValue + b.cgstAmount + b.sgstAmount + b.roundOff).toBe(b.grandTotal);
+  });
+
+  it('exposes a round-off that closes the gap when the total is not whole', () => {
+    // 110 taxable at 5% = 115.50 → rounded to 116, so round-off is +0.50
+    const b = gstOnBase({ subtotal: 100, chargesTotal: 10, gstRatePercent: 5 });
+    expect(b.totalTax).toBe(5.5);
+    expect(b.roundOff).toBe(0.5);
+    expect(b.taxableValue + b.cgstAmount + b.sgstAmount + b.roundOff).toBe(b.grandTotal);
   });
 });

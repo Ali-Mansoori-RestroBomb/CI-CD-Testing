@@ -6,6 +6,7 @@ import { transferTableSession, previewTableTransfer } from '../../../api/spotmap
 import { removeOp } from '../../../services/offlineOutbox.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { gstOnBase } from '../../../utils/orderBill.js';
+import { rupees2 } from '../../../utils/money.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -613,21 +614,28 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
               <p className="pt-1 text-xs text-red-600 font-semibold" role="alert">{addError}</p>
             )}
 
-            {/* Tax split, then grand total */}
+            {/* Tax split, then grand total. Amounts here are formatted to paise:
+                a ₹7.50 CGST shown as "₹8" twice makes a ₹315 bill read as ₹316. */}
             {gst && (
               <div className="space-y-0.5 pt-2 text-[13px] text-gray-500">
                 <div className="flex justify-between">
                   <span>Subtotal</span>
-                  <span className="tabular-nums">{rupee(gst.taxableValue)}</span>
+                  <span className="tabular-nums">{rupees2(gst.taxableValue)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>CGST @ {gst.cgstPercent.toFixed(1)}%</span>
-                  <span className="tabular-nums">{rupee(gst.cgstAmount)}</span>
+                  <span className="tabular-nums">{rupees2(gst.cgstAmount)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>SGST @ {gst.sgstPercent.toFixed(1)}%</span>
-                  <span className="tabular-nums">{rupee(gst.sgstAmount)}</span>
+                  <span className="tabular-nums">{rupees2(gst.sgstAmount)}</span>
                 </div>
+                {gst.roundOff !== 0 && (
+                  <div className="flex justify-between">
+                    <span>Round off</span>
+                    <span className="tabular-nums">{gst.roundOff > 0 ? '+' : ''}{gst.roundOff.toFixed(2)}</span>
+                  </div>
+                )}
               </div>
             )}
             <div className="flex justify-between items-center pt-2 pb-1">

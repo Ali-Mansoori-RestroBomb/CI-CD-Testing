@@ -98,7 +98,7 @@ export default function CartScreen({
   // Server is the source of truth; this mirrors previewRedeem to drive the UI.
   const redeem = loyalty ? redeemPreview(loyalty.points, subtotal, loyalty.perPoint, loyalty.min) : { points: 0, amount: 0 };
   const redeemAmount = redeemOn ? redeem.amount : 0;
-  const { rate, cgstAmount: cgst, grandTotal } = kioskBillTotals({
+  const { rate, cgstAmount: cgst, roundOff, grandTotal } = kioskBillTotals({
     subtotal, redeemAmount, tip, gstRatePercent,
   });
   const [openNotes, setOpenNotes] = useState(() => new Set());
@@ -286,6 +286,12 @@ export default function CartScreen({
                   <span>SGST @ {(rate / 2).toFixed(1)}%</span>
                   <span className="tabular-nums">₹{cgst.toFixed(2)}</span>
                 </div>
+                {roundOff !== 0 && (
+                  <div className="flex items-center justify-between text-sm text-stone-500">
+                    <span>Round off</span>
+                    <span className="tabular-nums">{roundOff > 0 ? '+' : ''}{roundOff.toFixed(2)}</span>
+                  </div>
+                )}
               </>
             )}
             {tip > 0 && (

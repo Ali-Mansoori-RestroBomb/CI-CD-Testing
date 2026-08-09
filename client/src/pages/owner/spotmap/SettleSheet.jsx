@@ -38,6 +38,7 @@ import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import axios from '../../../api/axiosInstance.js';
 import { evaluateOffers } from './offerEligibility.js';
+import { rupees2 } from '../../../utils/money.js';
 import { isValidPhone } from '../../../utils/phone.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { dispatchPrint } from '../../../services/printDispatcher.js';
@@ -1239,7 +1240,7 @@ export default function SettleSheet({
             {isSession && (breakdown.charges ?? []).map((c, i) => (
               <div key={i} className="flex justify-between py-0.5">
                 <span className="text-xs text-gray-600">{c.name}</span>
-                <span className="text-xs text-gray-600 tabular-nums">+{rupee(c.amount)}</span>
+                <span className="text-xs text-gray-600 tabular-nums">+{rupees2(c.amount)}</span>
               </div>
             ))}
 
@@ -1250,20 +1251,20 @@ export default function SettleSheet({
                 <span className="text-xs text-gray-500">
                   GST ({breakdown.cgstPercent}% CGST + {breakdown.sgstPercent}% SGST)
                 </span>
-                <span className="text-xs text-gray-500 tabular-nums">{rupee(breakdown.totalTax)}</span>
+                <span className="text-xs text-gray-500 tabular-nums">{rupees2(breakdown.totalTax)}</span>
               </div>
             )}
             {!isSession && payableGst && (
               <>
                 <div className="flex justify-between py-0.5">
                   <span className="text-xs text-gray-500">Taxable value</span>
-                  <span className="text-xs text-gray-500 tabular-nums">{rupee(payableGst.taxable)}</span>
+                  <span className="text-xs text-gray-500 tabular-nums">{rupees2(payableGst.taxable)}</span>
                 </div>
                 <div className="flex justify-between py-0.5">
                   <span className="text-xs text-gray-500">
                     GST ({payableGst.half}% CGST + {payableGst.half}% SGST)
                   </span>
-                  <span className="text-xs text-gray-500 tabular-nums">{rupee(payableGst.totalTax)}</span>
+                  <span className="text-xs text-gray-500 tabular-nums">{rupees2(payableGst.totalTax)}</span>
                 </div>
               </>
             )}
@@ -1273,7 +1274,7 @@ export default function SettleSheet({
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-gray-400">Round-off</span>
                 <span className="text-xs text-gray-400 tabular-nums">
-                  {breakdown.roundOff > 0 ? '+' : ''}{breakdown.roundOff}
+                  {breakdown.roundOff > 0 ? '+' : ''}{Number(breakdown.roundOff).toFixed(2)}
                 </span>
               </div>
             )}

@@ -13,13 +13,17 @@ export function kioskBillTotals({ subtotal = 0, redeemAmount = 0, tip = 0, gstRa
   const taxable = Math.max(0, (Number(subtotal) || 0) - (Number(redeemAmount) || 0));
   const cgst = rate > 0 ? round2((taxable * (rate / 2)) / 100) : 0;
   const totalTax = round2(cgst * 2);
+  const rounded = Math.round(taxable + totalTax);
   return {
     rate,
     taxable,
     cgstAmount: cgst,
     sgstAmount: cgst,
     totalTax,
-    grandTotal: Math.round(taxable + totalTax) + (Number(tip) || 0),
+    // Exposed so the cart can show the rupee rounding as its own line instead of
+    // leaving the customer to wonder why the parts do not sum to the total.
+    roundOff: round2(rounded - (taxable + totalTax)),
+    grandTotal: rounded + (Number(tip) || 0),
   };
 }
 

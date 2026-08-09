@@ -14,6 +14,8 @@ import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 import ItemPickerSheet from './spotmap/ItemPickerSheet.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
+import { gstOnBase } from '../../utils/orderBill.js';
+import { rupees2 } from '../../utils/money.js';
 
 const INCOMING_ACTIVE = new Set(['received', 'preparing', 'ready', 'pending_approval', 'payment_pending']);
 
@@ -330,13 +332,12 @@ export default function QsrPosPage() {
   // The punch now stores a GST-inclusive total, so the counter has to quote one too —
   // a cart that says ₹100 while the bill prints ₹105 is how staff lose trust in the POS.
   // Mirrors the server's nearest-rupee round on the grand total.
-  const cartGst = useMemo(() => {
-    const rate = Number(restaurant?.settings?.gstRatePercent) || 0;
-    if (rate <= 0 || cartTotal <= 0) return null;
-    const halfRate = rate / 2;
-    const cgst = Math.round((cartTotal * halfRate) / 100 * 100) / 100;
-    return { halfRate, cgst, sgst: cgst, grandTotal: Math.round(cartTotal + cgst * 2) };
-  }, [cartTotal, restaurant?.settings?.gstRatePercent]);
+  const cartGst = useMemo(
+    () => (cartTotal > 0
+      ? gstOnBase({ subtotal: cartTotal, gstRatePercent: restaurant?.settings?.gstRatePercent })
+      : null),
+    [cartTotal, restaurant?.settings?.gstRatePercent],
+  );
 
   const checkDeliveryFee = useCallback(async () => {
     const pin = delivery.pinCode.trim();
@@ -623,16 +624,22 @@ export default function QsrPosPage() {
         <div className="space-y-0.5 text-[13px] text-gray-500">
           <div className="flex justify-between">
             <span>Subtotal</span>
-            <span className="tabular-nums">₹{cartTotal}</span>
+            <span className="tabular-nums">{rupees2(cartGst.taxableValue)}</span>
           </div>
           <div className="flex justify-between">
-            <span>CGST @ {cartGst.halfRate.toFixed(1)}%</span>
-            <span className="tabular-nums">₹{cartGst.cgst.toFixed(2)}</span>
+            <span>CGST @ {cartGst.cgstPercent.toFixed(1)}%</span>
+            <span className="tabular-nums">{rupees2(cartGst.cgstAmount)}</span>
           </div>
           <div className="flex justify-between">
-            <span>SGST @ {cartGst.halfRate.toFixed(1)}%</span>
-            <span className="tabular-nums">₹{cartGst.sgst.toFixed(2)}</span>
+            <span>SGST @ {cartGst.sgstPercent.toFixed(1)}%</span>
+            <span className="tabular-nums">{rupees2(cartGst.sgstAmount)}</span>
           </div>
+          {cartGst.roundOff !== 0 && (
+            <div className="flex justify-between">
+              <span>Round off</span>
+              <span className="tabular-nums">{cartGst.roundOff > 0 ? '+' : ''}{cartGst.roundOff.toFixed(2)}</span>
+            </div>
+          )}
         </div>
       )}
       <div className="flex justify-between text-lg font-bold">

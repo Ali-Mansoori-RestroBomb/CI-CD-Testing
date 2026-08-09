@@ -38,6 +38,7 @@ import { isChannelItem, channelVariant, channelPrice } from '../../../utils/chan
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { orderCategories } from '../../../utils/categoryOrder.js';
 import { gstOnBase } from '../../../utils/orderBill.js';
+import { rupees2 } from '../../../utils/money.js';
 import CategoryArranger from './CategoryArranger.jsx';
 import { useRefetchRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
@@ -2054,16 +2055,22 @@ export default function OrderScreen({
               <div className="mb-1.5 space-y-0.5 text-[12px] text-slate-500">
                 <div className="flex justify-between">
                   <span>Subtotal</span>
-                  <span className="tabular-nums">{rupee(cartGst.taxableValue)}</span>
+                  <span className="tabular-nums">{rupees2(cartGst.taxableValue)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>CGST @ {cartGst.cgstPercent.toFixed(1)}%</span>
-                  <span className="tabular-nums">{rupee(cartGst.cgstAmount)}</span>
+                  <span className="tabular-nums">{rupees2(cartGst.cgstAmount)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>SGST @ {cartGst.sgstPercent.toFixed(1)}%</span>
-                  <span className="tabular-nums">{rupee(cartGst.sgstAmount)}</span>
+                  <span className="tabular-nums">{rupees2(cartGst.sgstAmount)}</span>
                 </div>
+                {cartGst.roundOff !== 0 && (
+                  <div className="flex justify-between">
+                    <span>Round off</span>
+                    <span className="tabular-nums">{cartGst.roundOff > 0 ? '+' : ''}{cartGst.roundOff.toFixed(2)}</span>
+                  </div>
+                )}
               </div>
             )}
             <div className="flex justify-between items-baseline mb-2.5">
@@ -2372,18 +2379,24 @@ export default function OrderScreen({
             <div className="px-3.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2 border-t border-slate-100 shrink-0">
               {cartGst && (
                 <div className="mb-1.5 space-y-0.5 text-[12px] text-slate-500">
-                  <div className="flex justify-between">
+                <div className="flex justify-between">
                     <span>Subtotal</span>
-                    <span className="tabular-nums">{rupee(cartGst.taxableValue)}</span>
+                    <span className="tabular-nums">{rupees2(cartGst.taxableValue)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span>CGST @ {cartGst.cgstPercent.toFixed(1)}%</span>
-                    <span className="tabular-nums">{rupee(cartGst.cgstAmount)}</span>
+                    <span className="tabular-nums">{rupees2(cartGst.cgstAmount)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span>SGST @ {cartGst.sgstPercent.toFixed(1)}%</span>
-                    <span className="tabular-nums">{rupee(cartGst.sgstAmount)}</span>
+                    <span className="tabular-nums">{rupees2(cartGst.sgstAmount)}</span>
                   </div>
+                  {cartGst.roundOff !== 0 && (
+                    <div className="flex justify-between">
+                      <span>Round off</span>
+                      <span className="tabular-nums">{cartGst.roundOff > 0 ? '+' : ''}{cartGst.roundOff.toFixed(2)}</span>
+                    </div>
+                  )}
                 </div>
               )}
               <div className="flex justify-between items-baseline mb-2.5">
