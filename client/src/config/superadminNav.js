@@ -90,17 +90,21 @@ export function mobileTabsForUser(user, max = 4) {
 /**
  * Whether this user may reach a path — used by the route guard.
  *
- * Uses longest-prefix matching: `/superadmin/restaurants/123` and
- * `/superadmin/restaurants/new` both inherit permissions from the
- * `/superadmin/restaurants` entry. Unknown paths like `/superadmin/nonsense`
- * fall through to the `/superadmin` base entry (dashboard permission), making
- * them accessible to root but not other roles — reasonable for typo'd URLs.
+ * Uses longest-prefix matching for specific entries: `/superadmin/restaurants/123`
+ * and `/superadmin/restaurants/new` both inherit permissions from the
+ * `/superadmin/restaurants` entry. The `/superadmin` root entry matches only its
+ * exact path, never as an ancestor — this is the feature: unmapped paths are
+ * denied, and a new route must be added to the registry to become reachable.
+ * Registry omission fails loudly (false) rather than silently (fallback to dashboard).
  */
 export function canAccess(user, path) {
   // Find all matching entries: exact match or path starts with entry + '/'
-  const matches = SUPERADMIN_NAV.filter(
-    (e) => path === e.to || path.startsWith(e.to + '/')
-  );
+  // Special case: the `/superadmin` root entry only matches exactly, not as ancestor
+  const matches = SUPERADMIN_NAV.filter((e) => {
+    if (path === e.to) return true; // Exact match always works
+    if (e.to === '/superadmin') return false; // Root entry never matches as ancestor
+    return path.startsWith(e.to + '/'); // Other entries match as prefix
+  });
   // No matches at all
   if (matches.length === 0) return false;
   // Longest prefix wins (sort by to length descending, take first)

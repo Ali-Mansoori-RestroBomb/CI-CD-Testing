@@ -71,12 +71,14 @@ describe('superadmin nav registry', () => {
     expect(canAccess(sales, '/superadmin/payments/anything')).toBe(false);
   });
 
-  it('falls back to /superadmin base entry for unknown paths', () => {
-    // `/superadmin/nonsense` has no direct entry, so it matches the `/superadmin`
-    // base entry and requires 'dashboard' permission — accessible to root only.
-    expect(canAccess(root, '/superadmin/nonsense')).toBe(true);
-    expect(canAccess(support, '/superadmin/nonsense')).toBe(true); // support has 'dashboard'
-    expect(canAccess(sales, '/superadmin/nonsense')).toBe(true); // sales has 'dashboard'
+  it('denies unmapped paths; registry omission fails loudly', () => {
+    // `/superadmin/nonsense` has no registry entry and the root entry `/superadmin`
+    // matches only exactly, not as ancestor. Unmapped paths are denied to prevent
+    // silent registry drift (accidental omission would silently grant access instead
+    // of blocking). A new route must be added to the registry to become reachable.
+    expect(canAccess(root, '/superadmin/nonsense')).toBe(false);
+    expect(canAccess(support, '/superadmin/nonsense')).toBe(false);
+    expect(canAccess(sales, '/superadmin/nonsense')).toBe(false);
   });
 
   it('shows root four mobile tabs including the dashboard', () => {
