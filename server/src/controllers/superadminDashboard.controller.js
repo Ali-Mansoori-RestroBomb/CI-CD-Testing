@@ -4,149 +4,270 @@ import Order from '../models/Order.js';
 import Complaint from '../models/Complaint.js';
 import AuditLog from '../models/AuditLog.js';
 
+/**
+ * Superadmin dashboard.
+ *
+ * This used to pull every restaurant document into Node and derive the buckets,
+ * MRR and segment revenue with JS `filter`/`for` passes — cost grew linearly with
+ * the tenant count on a page every admin loads. The same numbers now come from a
+ * single `$facet` aggregation (the idiom todayReport.controller.js established),
+ * so the per-restaurant work happens in the DB and Node only receives the rollups.
+ *
+ * The response shape and every value are unchanged — `superadminDashboard.parity.test.js`
+ * was written against the old implementation and pins the contract.
+ *
+ * Role gating (unchanged): root sees financials + order counts; support sees order
+ * counts but no money; sales sees expiring trials only. Facets the caller's role
+ * cannot see are not added to the pipeline at all, so no role pays for another's data.
+ */
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ATTENTION_LIMIT = 15; // needsAttention is sliced to this, so no source needs more
+
+/**
+ * "Active" = a live plan that is not suspended.
+ * Written with the bare field path / `$not` rather than `$eq: true` so that the
+ * truthiness rules match the JS this replaced (missing, null, false and 0 are all
+ * falsy in both) instead of demanding an exact boolean.
+ */
+const ACTIVE_EXPR = { $and: ['$plan.isActive', { $not: ['$isSuspended'] }] };
+
+/** "Trial" = no live plan, a trial end date on file, not suspended. */
+const TRIAL_EXPR = {
+  $and: [{ $not: ['$plan.isActive'] }, '$plan.trialEndsAt', { $not: ['$isSuspended'] }],
+};
+
 export async function getDashboard(req, res, next) {
   try {
     const includeTest = req.query.includeTestStores === 'true';
     const testFilter = includeTest ? {} : { isTestStore: { $ne: true } };
     const role = req.user.role;
+    const isRoot = role === 'root';
+    const seesOps = role === 'root' || role === 'support'; // order + support signals
+    const seesTrials = role === 'root' || role === 'sales';
 
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const yesterdayStart = new Date(todayStart - 24 * 60 * 60 * 1000);
-    const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
-    const thirtyDaysAgo = new Date(now - 30 * 24 * 60 * 60 * 1000);
+    const yesterdayStart = new Date(todayStart - DAY_MS);
+    const sevenDaysAgo = new Date(now - 7 * DAY_MS);
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const sevenDaysAhead = new Date(now.getTime() + 7 * DAY_MS);
 
-    // --- Key metrics ---
-    const restaurants = await Restaurant.find(testFilter)
-      .select('name plan segment isSuspended paymentStatus healthScore createdAt ownerLastLoginAt')
-      .lean();
+    // --- One pass over restaurants, in the DB ---------------------------------
+    const facetSpec = {
+      // Bucket counts. total is deliberately NOT a document count: a store with an
+      // inactive plan, no trialEndsAt and no suspension belongs to no bucket and has
+      // always been excluded from totalRestaurants.
+      counts: [
+        {
+          $group: {
+            _id: null,
+            active: { $sum: { $cond: [ACTIVE_EXPR, 1, 0] } },
+            trials: { $sum: { $cond: [TRIAL_EXPR, 1, 0] } },
+            suspended: { $sum: { $cond: ['$isSuspended', 1, 0] } },
+            overdue: { $sum: { $cond: [{ $eq: ['$paymentStatus', 'overdue'] }, 1, 0] } },
+            newThisMonth: { $sum: { $cond: [{ $gte: ['$createdAt', monthStart] }, 1, 0] } },
+          },
+        },
+      ],
+    };
 
-    const active = restaurants.filter((r) => r.plan?.isActive && !r.isSuspended);
-    const trials = restaurants.filter((r) => !r.plan?.isActive && r.plan?.trialEndsAt && !r.isSuspended);
-    const suspended = restaurants.filter((r) => r.isSuspended);
-
-    const totalRestaurants = active.length + trials.length + suspended.length;
-    const newThisMonth = restaurants.filter(
-      (r) => new Date(r.createdAt) >= new Date(now.getFullYear(), now.getMonth(), 1)
-    ).length;
-
-    // MRR (root only)
-    let mrr = 0;
-    let pendingPayments = 0;
-    if (role === 'root') {
-      for (const r of active) {
-        const price = r.plan?.customMonthlyPrice ?? 0;
-        if (r.plan?.billingInterval === 'yearly') mrr += price / 12;
-        else mrr += price;
-      }
-      pendingPayments = restaurants.filter((r) => r.paymentStatus === 'overdue').length;
+    if (isRoot) {
+      // revenue = the raw monthly price (what the segment chart has always shown).
+      // mrr = the same money normalised, yearly plans divided by 12. They differ on
+      // purpose; summing `mrr` here reproduces the old whole-platform MRR exactly.
+      const price = { $ifNull: ['$plan.customMonthlyPrice', 0] };
+      facetSpec.revenueBySegment = [
+        { $match: { $expr: ACTIVE_EXPR } },
+        {
+          $group: {
+            _id: { $ifNull: ['$segment', 'other'] },
+            revenue: { $sum: price },
+            mrr: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$plan.billingInterval', 'yearly'] },
+                  { $divide: [price, 12] },
+                  price,
+                ],
+              },
+            },
+          },
+        },
+        { $project: { _id: 0, segment: '$_id', revenue: 1, mrr: 1 } },
+        // Segment is a tiebreaker only: $sort makes no stability promise on equal keys,
+        // and the JS sort this replaced fell back to scan order, which is not reproducible.
+        // Alphabetical keeps the chart from reshuffling between identical requests.
+        { $sort: { revenue: -1, segment: 1 } },
+      ];
+      facetSpec.overdueStores = [
+        { $match: { paymentStatus: 'overdue' } },
+        { $limit: ATTENTION_LIMIT },
+        { $project: { name: 1 } },
+      ];
     }
 
-    // Orders today (root, support)
+    if (seesTrials) {
+      facetSpec.expiringTrials = [
+        {
+          $match: {
+            $expr: {
+              $and: [
+                TRIAL_EXPR,
+                { $gt: ['$plan.trialEndsAt', now] },
+                { $lte: ['$plan.trialEndsAt', sevenDaysAhead] },
+              ],
+            },
+          },
+        },
+        { $project: { name: 1, trialEndsAt: '$plan.trialEndsAt' } },
+      ];
+    }
+
+    if (seesOps) {
+      facetSpec.lowHealth = [
+        {
+          $match: {
+            $expr: {
+              $and: [
+                { $ne: ['$healthScore', null] }, // also drops the field-missing case
+                { $lt: ['$healthScore', 40] },
+                { $not: ['$isSuspended'] },
+              ],
+            },
+          },
+        },
+        { $limit: ATTENTION_LIMIT },
+        { $project: { name: 1, healthScore: 1 } },
+      ];
+      // The order queries scope themselves to these ids so test-store orders stay
+      // out of the counts. Ids only — not documents — and it keeps those counts on
+      // the { restaurantId, createdAt } index instead of forcing a collection scan.
+      facetSpec.ids = [{ $group: { _id: null, ids: { $push: '$_id' } } }];
+    }
+
+    // The complaint queue and the audit trail depend on nothing above → same round trip.
+    const [facets, escalated, recentActivity] = await Promise.all([
+      Restaurant.aggregate([{ $match: testFilter }, { $facet: facetSpec }]).then(
+        (rows) => rows[0] || {}
+      ),
+      seesOps
+        ? Complaint.find({ status: 'escalated' })
+            .populate('restaurantId', 'name')
+            .select('category restaurantId createdAt')
+            .sort({ createdAt: -1 })
+            .limit(10)
+            .lean()
+        : [],
+      AuditLog.find()
+        .sort({ timestamp: -1 })
+        .limit(20)
+        .select('adminName action targetLabel timestamp category')
+        .lean(),
+    ]);
+
+    const counts = facets.counts?.[0] || {};
+    const activeCount = counts.active || 0;
+    const trialCount = counts.trials || 0;
+    const suspendedCount = counts.suspended || 0;
+    const totalRestaurants = activeCount + trialCount + suspendedCount;
+    const newThisMonth = counts.newThisMonth || 0;
+    const restaurantIds = facets.ids?.[0]?.ids || [];
+
+    // MRR + revenue by segment (root only)
+    let mrr = 0;
+    let pendingPayments = 0;
+    let revenueBySegment = [];
+    if (isRoot) {
+      const segments = facets.revenueBySegment || [];
+      mrr = segments.reduce((sum, s) => sum + (s.mrr || 0), 0);
+      revenueBySegment = segments.map(({ segment, revenue }) => ({ segment, revenue }));
+      pendingPayments = counts.overdue || 0;
+    }
+
+    // Orders today / yesterday + who has traded this week (root, support)
     let ordersToday = 0;
     let ordersYesterday = 0;
-    if (role === 'root' || role === 'support') {
-      const restaurantIds = restaurants.map((r) => r._id);
-      [ordersToday, ordersYesterday] = await Promise.all([
+    let recentOrderRestaurants = [];
+    if (seesOps) {
+      [ordersToday, ordersYesterday, recentOrderRestaurants] = await Promise.all([
         Order.countDocuments({ restaurantId: { $in: restaurantIds }, createdAt: { $gte: todayStart } }),
         Order.countDocuments({
           restaurantId: { $in: restaurantIds },
           createdAt: { $gte: yesterdayStart, $lt: todayStart },
         }),
+        Order.distinct('restaurantId', {
+          restaurantId: { $in: restaurantIds },
+          createdAt: { $gte: sevenDaysAgo },
+        }),
       ]);
     }
 
     // Trials expiring in 7 days
-    const expiringTrials = trials
-      .filter((r) => {
-        if (!r.plan?.trialEndsAt) return false;
-        const trialEnd = new Date(r.plan.trialEndsAt);
-        return trialEnd > now && trialEnd <= new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-      })
-      .map((r) => ({
-        _id: r._id,
-        name: r.name,
-        daysLeft: Math.ceil((new Date(r.plan.trialEndsAt) - now) / (24 * 60 * 60 * 1000)),
-      }));
+    const expiringTrials = (facets.expiringTrials || []).map((r) => ({
+      _id: r._id,
+      name: r.name,
+      daysLeft: Math.ceil((new Date(r.trialEndsAt) - now) / DAY_MS),
+    }));
 
     // --- Needs attention ---
+    // Order matters: the list is sliced to 15, so overdue crowds out inactive, and so
+    // on. Each source is capped at the same 15 because none can contribute more.
     const needsAttention = [];
 
     // Overdue payments (root)
-    if (role === 'root') {
-      restaurants
-        .filter((r) => r.paymentStatus === 'overdue')
-        .forEach((r) => needsAttention.push({ type: 'overdue', name: r.name, _id: r._id }));
+    if (isRoot) {
+      for (const r of facets.overdueStores || []) {
+        needsAttention.push({ type: 'overdue', name: r.name, _id: r._id });
+      }
     }
 
-    // Inactive restaurants (7 days no orders, root + support)
-    if (role === 'root' || role === 'support') {
-      const restaurantIds = restaurants.map((r) => r._id);
-      const recentOrderRestaurants = await Order.distinct('restaurantId', {
-        restaurantId: { $in: restaurantIds },
-        createdAt: { $gte: sevenDaysAgo },
-      });
-      const recentSet = new Set(recentOrderRestaurants.map((id) => id.toString()));
-      active
-        .filter((r) => !recentSet.has(r._id.toString()))
-        .forEach((r) => needsAttention.push({ type: 'inactive', name: r.name, _id: r._id }));
+    // Inactive restaurants (active, but no orders in 7 days — root + support).
+    // Bounded to ATTENTION_LIMIT in the DB rather than diffing the full active list here.
+    if (seesOps) {
+      const inactive = await Restaurant.find({
+        ...testFilter,
+        $expr: ACTIVE_EXPR,
+        _id: { $nin: recentOrderRestaurants },
+      })
+        .select('name')
+        .limit(ATTENTION_LIMIT)
+        .lean();
+      for (const r of inactive) {
+        needsAttention.push({ type: 'inactive', name: r.name, _id: r._id });
+      }
     }
 
     // Escalated complaints (root + support)
-    if (role === 'root' || role === 'support') {
-      const escalated = await Complaint.find({ status: 'escalated' })
-        .populate('restaurantId', 'name')
-        .select('category restaurantId createdAt')
-        .sort({ createdAt: -1 })
-        .limit(10)
-        .lean();
-      escalated.forEach((c) =>
-        needsAttention.push({
-          type: 'escalated_complaint',
-          name: c.restaurantId?.name || 'Unknown',
-          _id: c.restaurantId?._id,
-          category: c.category,
-          complaintId: c._id,
-        })
-      );
+    for (const c of escalated) {
+      needsAttention.push({
+        type: 'escalated_complaint',
+        name: c.restaurantId?.name || 'Unknown',
+        _id: c.restaurantId?._id,
+        category: c.category,
+        complaintId: c._id,
+      });
     }
 
     // Low health score (root + support)
-    if (role === 'root' || role === 'support') {
-      restaurants
-        .filter((r) => r.healthScore != null && r.healthScore < 40 && !r.isSuspended)
-        .forEach((r) =>
-          needsAttention.push({ type: 'low_health', name: r.name, _id: r._id, healthScore: r.healthScore })
-        );
-    }
-
-    // --- Recent activity ---
-    const recentActivity = await AuditLog.find()
-      .sort({ timestamp: -1 })
-      .limit(20)
-      .select('adminName action targetLabel timestamp category')
-      .lean();
-
-    // --- Revenue by segment (root only) ---
-    let revenueBySegment = [];
-    if (role === 'root') {
-      const segmentMap = {};
-      for (const r of active) {
-        const seg = r.segment || 'other';
-        segmentMap[seg] = (segmentMap[seg] || 0) + (r.plan?.customMonthlyPrice ?? 0);
+    if (seesOps) {
+      for (const r of facets.lowHealth || []) {
+        needsAttention.push({
+          type: 'low_health',
+          name: r.name,
+          _id: r._id,
+          healthScore: r.healthScore,
+        });
       }
-      revenueBySegment = Object.entries(segmentMap)
-        .map(([segment, revenue]) => ({ segment, revenue }))
-        .sort((a, b) => b.revenue - a.revenue);
     }
 
     // --- Build response based on role ---
     const data = {
       totalRestaurants,
       newThisMonth,
-      activeTrials: trials.length,
-      expiringTrials: role === 'root' || role === 'sales' ? expiringTrials : [],
-      needsAttention: needsAttention.slice(0, 15),
+      activeTrials: trialCount,
+      expiringTrials: seesTrials ? expiringTrials : [],
+      needsAttention: needsAttention.slice(0, ATTENTION_LIMIT),
       recentActivity,
     };
 
