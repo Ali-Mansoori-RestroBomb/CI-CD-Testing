@@ -12,6 +12,7 @@ import * as alertController from '../controllers/alert.controller.js';
 import * as superadminPaymentController from '../controllers/superadminPayment.controller.js';
 import * as leadController from '../controllers/lead.controller.js';
 import { getSystemHealth } from '../controllers/systemHealth.controller.js';
+import { globalSearch } from '../controllers/superadminSearch.controller.js';
 import * as finderInsights from '../controllers/finderInsights.controller.js';
 import * as groupAdmin from '../controllers/groupAdmin.controller.js';
 import * as marketingKitAdmin from '../controllers/marketingKit.superadmin.controller.js';
@@ -77,6 +78,7 @@ router.get('/finder/push/stats',         ...requirePermission('finder_analytics'
 router.post('/finder/push/broadcast',    ...requirePermission('finder_analytics'), finderInsights.pushBroadcast);
 
 router.get('/system-health', ...requirePermission('platform_health'), getSystemHealth);
+router.get('/search', ...requirePermission('dashboard'), globalSearch);
 router.patch('/admins/me/password', ...requirePermission('dashboard'), changeAdminPassword);
 router.use('/admins', adminManagementRouter);
 
