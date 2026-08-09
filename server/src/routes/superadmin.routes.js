@@ -76,7 +76,7 @@ router.get('/finder/area-trend',         ...requirePermission('finder_analytics'
 router.get('/finder/push/stats',         ...requirePermission('finder_analytics'), finderInsights.pushStats);
 router.post('/finder/push/broadcast',    ...requirePermission('finder_analytics'), finderInsights.pushBroadcast);
 
-router.get('/system-health', ...requirePermission('dashboard'), getSystemHealth);
+router.get('/system-health', ...requirePermission('platform_health'), getSystemHealth);
 router.patch('/admins/me/password', ...requirePermission('dashboard'), changeAdminPassword);
 router.use('/admins', adminManagementRouter);
 
