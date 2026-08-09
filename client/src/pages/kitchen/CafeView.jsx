@@ -11,7 +11,8 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconKitchen } from '../../components/icons/index.jsx';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
 import BatchCard from './components/BatchCard.jsx';
-import { kdsCounterDisplay, elapsed } from './kitchenUtils.js';
+import OrderAge from './components/OrderAge.jsx';
+import { kdsCounterDisplay } from './kitchenUtils.js';
 import { markItemsServed } from '../../api/orders.js';
 
 export function ServeItemButton({ restaurantId, orderId, itemIndex, served, onServed }) {
@@ -198,7 +199,7 @@ export default function CafeView({
                     <KdsOrderHeadline order={q.order} primaryClassName="font-mono text-lg font-bold text-gray-800" />
                     {q.order?.isTakeaway && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TA</span>}
                   </div>
-                  <p className="mt-1 text-xs text-gray-500">{elapsed(q.order?.createdAt)} ago</p>
+                  <OrderAge createdAt={q.order?.createdAt} />
                   {q.items && (
                     <ul className="mt-2 space-y-0.5 text-sm text-gray-600">
                       {q.items.slice(0, 3).map((item, j) => <li key={j}>×{item.quantity} {item.name}</li>)}
@@ -238,6 +239,7 @@ export default function CafeView({
                     <KdsOrderHeadline order={single.order} primaryClassName="font-mono text-lg font-bold text-gray-900" />
                     {single.order?.isTakeaway && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TA</span>}
                   </div>
+                  <OrderAge createdAt={single.order?.createdAt} className="mb-2 mt-0" />
                   <ul className="space-y-1 text-sm text-gray-800">
                     {single.items?.map((item, j) => (
                       <li key={j} className="flex items-center justify-between gap-2">
@@ -287,6 +289,8 @@ export default function CafeView({
                     {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `${labels.table} ${order.tableNumber}`}
                     {order.isTakeaway && ' · Takeaway'}
                   </p>
+                  {/* Food is already made here — a long wait means nobody collected it. */}
+                  <OrderAge createdAt={order.createdAt} warnAfterMin={15} />
                   {spotServe ? (
                     <>
                       {order.items.map((it, i) => (
@@ -377,7 +381,7 @@ export default function CafeView({
                       <KdsOrderHeadline order={q.order} primaryClassName="font-mono text-sm font-semibold text-gray-700" />
                       {q.order?.isTakeaway && <span className="text-xs text-amber-600">TA</span>}
                     </div>
-                    <p className="mt-1 text-xs text-gray-500">{elapsed(q.order?.createdAt)} ago</p>
+                    <OrderAge createdAt={q.order?.createdAt} />
                   </div>
                 ))}
               </div>
@@ -398,6 +402,7 @@ export default function CafeView({
                       {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `${labels.table} ${order.tableNumber}`}
                       {order.isTakeaway && ' · TA'}
                     </p>
+                    <OrderAge createdAt={order.createdAt} warnAfterMin={15} />
                     {spotServe ? (
                       <>
                         {order.items.map((it, i) => (
