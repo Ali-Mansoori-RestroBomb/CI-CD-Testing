@@ -6,9 +6,11 @@
  * no changes: settling a token tab is settling one counter order, exactly as it
  * always was.
  */
+import Order from '../models/Order.js';
 import { buildOrderItems } from './orderItems.service.js';
 import { deductRecipeStock } from './inventory.service.js';
 import { computeSessionBill } from './sessionBill.service.js';
+import { resyncSessionOrderTotals } from './sessionTotals.service.js';
 import { resolveOrderCombos } from './offer.service.js';
 import { buildWaveProgress } from '../utils/waveProgress.js';
 
@@ -98,5 +100,15 @@ export async function addRoundToOrder(order, restaurant, { items } = {}) {
   }
 
   await order.save();
+
+  // A round belongs to a session's single bill, so the tax is charged once over
+  // every round — not once per round, which drifts by up to a rupee per round.
+  // Redistribute the session total across its rounds and re-read this one.
+  if (order.sessionId) {
+    await resyncSessionOrderTotals(order.restaurantId, order.sessionId, restaurant?.settings?.gstRatePercent);
+    const fresh = await Order.findById(order._id).select('total discountAmount').lean();
+    if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
+  }
+
   return { order, addedItems, roundSeq };
 }

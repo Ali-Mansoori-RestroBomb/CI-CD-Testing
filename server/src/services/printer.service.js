@@ -1,6 +1,6 @@
 import net from 'net';
 import PrintJob from '../models/PrintJob.js';
-import { isItemVoided } from './sessionBill.service.js';
+import { isItemVoided, computeSessionBill } from './sessionBill.service.js';
 import { billPaymentState } from '../utils/billPaymentState.js';
 
 let _io = null;
@@ -326,20 +326,30 @@ export function escPosOrderBody(order, restaurant) {
   // Recap line — lets staff reconcile the slip at a glance without re-counting.
   parts.push(bufLine(`ITEMS: ${(o.items || []).filter((it) => !isItemVoided(it)).length}  QTY: ${totalQty}  AMT: ${itemsTotal.toFixed(2)}`));
   parts.push(sepLine(cols));
-  const subtotal = o.subtotal != null ? Number(o.subtotal) : itemsTotal;
+  // Every money line below comes from ONE pass of the shared bill engine, the same
+  // one settle uses. It used to compute CGST/SGST here off the raw subtotal —
+  // ignoring discounts and charges — and then print order.total as the grand total,
+  // so a slip with any discount (or any order not yet re-billed) showed tax lines
+  // that did not add up to the total printed beneath them.
+  const slipBill = computeSessionBill(
+    o.manualDiscount ? { manualDiscount: o.manualDiscount } : {},
+    [o],
+    restaurant?.settings?.gstRatePercent,
+  );
+  const subtotal = slipBill.rawSubtotal;
+  const billDiscount = slipBill.offerDiscountTotal + slipBill.manualDiscountAmount;
   parts.push(rowLine(`Total Qty: ${totalQty}`, `Sub Total ${money(subtotal)}`, cols));
-  if (Number(o.discountAmount) > 0) parts.push(rowLine(o.manualDiscount?.name || 'Discount', `-${money(o.discountAmount)}`, cols));
+  if (billDiscount > 0) parts.push(rowLine(slipBill.manualDiscountLabel || 'Discount', `-${money(billDiscount)}`, cols));
   if (layout.showCharges !== false && Array.isArray(o.charges)) for (const ch of o.charges) parts.push(rowLine(ch.name, money(ch.amount), cols));
-  const gstRate = Number(restaurant?.settings?.gstRatePercent) || 0;
-  if (gstRate > 0) {
-    const half = gstRate / 2;
-    const cgst = Math.round((subtotal * half) / 100 * 100) / 100;
-    parts.push(rowLine(`CGST ${half.toFixed(1)}%`, money(cgst), cols));
-    parts.push(rowLine(`SGST ${half.toFixed(1)}%`, money(cgst), cols));
+  if (slipBill.totalTax > 0) {
+    parts.push(rowLine(`CGST ${slipBill.cgstPercent.toFixed(1)}%`, money(slipBill.cgstAmount), cols));
+    parts.push(rowLine(`SGST ${slipBill.sgstPercent.toFixed(1)}%`, money(slipBill.sgstAmount), cols));
   }
+  if (slipBill.roundOff !== 0) parts.push(rowLine('Round off', money(slipBill.roundOff), cols));
   if (Number(o.deliveryCharge) > 0) parts.push(rowLine('Delivery', money(o.deliveryCharge), cols));
 
-  parts.push(sepLine(cols), bufBold(true), bufDoubleHeight(true), rowLine('GRAND TOTAL', money(o.total ?? subtotal), cols), bufDoubleHeight(false), bufBold(false));
+  const slipGrandTotal = slipBill.grandTotal + (Number(o.deliveryCharge) || 0);
+  parts.push(sepLine(cols), bufBold(true), bufDoubleHeight(true), rowLine('GRAND TOTAL', money(slipGrandTotal), cols), bufDoubleHeight(false), bufBold(false));
 
   // ── Payment ──
   // Always state PAID or UNPAID. This used to print only when settled, so an
@@ -356,7 +366,8 @@ export function escPosOrderBody(order, restaurant) {
   parts.push(sepLine(cols), bufAlign(1), bufLine(layout.customFooter || 'Thank You Visit Us Again!!!'));
   const upiId = restaurant?.paymentConfig?.upiId;
   if (layout.showUpiQr !== false && upiId) {
-    const amount = Number(o.total ?? subtotal);
+    // Scan-to-pay must ask for the amount printed above it, not the stored total.
+    const amount = slipGrandTotal;
     const upiUri = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(supplierName)}&am=${amount.toFixed(2)}&cu=INR`;
     // Label the QR with the amount, and print the UPI id underneath so a customer
     // whose camera will not focus can still pay by typing it.

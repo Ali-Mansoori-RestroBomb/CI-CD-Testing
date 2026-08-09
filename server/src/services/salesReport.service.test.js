@@ -132,3 +132,66 @@ describe('salesReport.service', () => {
     });
   });
 });
+
+describe('salesReport.service — GST collected', () => {
+  let mongod, Restaurant, Order, svc, sessionBill;
+  let rid, start, end, base;
+  before(async () => {
+    mongod = await MongoMemoryServer.create();
+    await mongoose.connect(mongod.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Order = (await import('../models/Order.js')).default;
+    svc = await import('./salesReport.service.js');
+    sessionBill = await import('./sessionBill.service.js');
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+
+  beforeEach(async () => {
+    await Promise.all([Restaurant.deleteMany({}), Order.deleteMany({})]);
+    const r = await Restaurant.create({ name: 'GST Cafe', owner: { name: 'O', email: 'g@x.c', phone: '1', passwordHash: 'h' }, segment: 'cafe' });
+    rid = r._id;
+    base = new Date('2026-07-05T06:00:00.000Z');
+    start = new Date('2026-07-01T00:00:00.000Z');
+    end = new Date('2026-07-31T00:00:00.000Z');
+  });
+
+  test('sums the tax inside each bill, ignoring charges, delivery and round-off', async () => {
+    await Order.create([
+      // plain: 300 + 5% = 315 → 15 tax
+      { restaurantId: rid, orderNumber: 'G-1', orderType: 'counter', status: 'served', paymentMethod: 'cash',
+        subtotal: 300, total: 315, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] },
+      // charge inside the base: taxable 110 → 5.50 tax, 0.50 round-off, total 116
+      { restaurantId: rid, orderNumber: 'G-2', orderType: 'counter', status: 'served', paymentMethod: 'cash',
+        subtotal: 100, charges: [{ name: 'Container', amount: 10 }], roundOff: 0.5, total: 116, createdAt: base,
+        items: [{ name: 'B', quantity: 1, price: 100 }] },
+      // delivery outside the base: taxable 100 → 5 tax, +40 delivery = 145
+      { restaurantId: rid, orderNumber: 'G-3', orderType: 'delivery', status: 'delivered', paymentMethod: 'online',
+        subtotal: 100, deliveryCharge: 40, total: 145, createdAt: base, items: [{ name: 'C', quantity: 1, price: 100 }] },
+      // cancelled — must not contribute
+      { restaurantId: rid, orderNumber: 'G-4', orderType: 'counter', status: 'cancelled',
+        subtotal: 500, total: 525, createdAt: base, items: [{ name: 'D', quantity: 1, price: 500 }] },
+    ]);
+    const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
+    assert.equal(s.gstCollected, 25.5, '15 + 5.50 + 5');
+  });
+
+  test('a period before GST was switched on reports zero', async () => {
+    await Order.create({ restaurantId: rid, orderNumber: 'G-5', orderType: 'counter', status: 'served',
+      paymentMethod: 'cash', subtotal: 300, total: 300, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] });
+    const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
+    assert.equal(s.gstCollected, 0);
+  });
+
+  test('the pipeline agrees with the JS helper the drawer uses', async () => {
+    const rows = [
+      { restaurantId: rid, orderNumber: 'G-6', orderType: 'counter', status: 'served', paymentMethod: 'cash',
+        subtotal: 95, total: 99.75, createdAt: base, items: [{ name: 'A', quantity: 1, price: 95 }] },
+      { restaurantId: rid, orderNumber: 'G-7', orderType: 'counter', status: 'served', paymentMethod: 'cash',
+        subtotal: 300, manualDiscount: { amount: 100 }, total: 210, createdAt: base, items: [{ name: 'B', quantity: 1, price: 300 }] },
+    ];
+    await Order.create(rows);
+    const expected = rows.reduce((sum, o) => sum + sessionBill.gstCollectedForOrder(o), 0);
+    const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
+    assert.equal(s.gstCollected, Math.round(expected * 100) / 100);
+  });
+});

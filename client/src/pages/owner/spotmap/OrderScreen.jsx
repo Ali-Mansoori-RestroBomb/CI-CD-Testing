@@ -37,6 +37,8 @@ import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { isChannelItem, channelVariant, channelPrice } from '../../../utils/channelPrice.js';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { orderCategories } from '../../../utils/categoryOrder.js';
+import { gstOnBase } from '../../../utils/orderBill.js';
+import { rupees2 } from '../../../utils/money.js';
 import CategoryArranger from './CategoryArranger.jsx';
 import { useRefetchRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
@@ -791,6 +793,16 @@ export default function OrderScreen({
   const comboDiscount = autoCombo.totalDiscount || 0;
 
   const netTotal = Math.max(0, total - offerDiscount - comboDiscount) + (isDelivery ? (Number(deliveryFee) || 0) : 0);
+  // The punch stores a GST-inclusive total, so the cart has to quote one. Mirrors the
+  // server: tax on (items − discounts + charges), nearest-rupee round, delivery on top.
+  const cartGst = gstOnBase({
+    subtotal: itemsTotal,
+    discount: offerDiscount + comboDiscount,
+    chargesTotal,
+    deliveryCharge: isDelivery ? (Number(deliveryFee) || 0) : 0,
+    gstRatePercent: restaurant?.settings?.gstRatePercent,
+  });
+  const payableTotal = cartGst ? cartGst.grandTotal : netTotal;
 
   function addPresetCharge(p) {
     const amount =
@@ -2038,10 +2050,32 @@ export default function OrderScreen({
             {/* Dine-in / Takeaway / Delivery toggle (delivery form lives in the scroll area above) */}
             {showToggle && !isNarrow && modeToggle}
 
-            {/* Total */}
+            {/* Tax split, then total */}
+            {cartGst && (
+              <div className="mb-1.5 space-y-0.5 text-[12px] text-slate-500">
+                <div className="flex justify-between">
+                  <span>Subtotal</span>
+                  <span className="tabular-nums">{rupees2(cartGst.taxableValue)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>CGST @ {cartGst.cgstPercent.toFixed(1)}%</span>
+                  <span className="tabular-nums">{rupees2(cartGst.cgstAmount)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>SGST @ {cartGst.sgstPercent.toFixed(1)}%</span>
+                  <span className="tabular-nums">{rupees2(cartGst.sgstAmount)}</span>
+                </div>
+                {cartGst.roundOff !== 0 && (
+                  <div className="flex justify-between">
+                    <span>Round off</span>
+                    <span className="tabular-nums">{cartGst.roundOff > 0 ? '+' : ''}{cartGst.roundOff.toFixed(2)}</span>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex justify-between items-baseline mb-2.5">
               <span className="text-[13px] text-slate-500 font-medium">Total</span>
-              <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
+              <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(payableTotal)}</span>
             </div>
 
             {isAddRound ? (
@@ -2171,7 +2205,7 @@ export default function OrderScreen({
             <span className="flex-none rounded-[10px] bg-white/20 px-2.5 py-1 text-[13px] font-black tabular-nums">{cart.length}</span>
           )}
           <span className="flex-1 min-w-0 text-left">
-            <b className="block text-[17px] font-black tabular-nums leading-none">{rupee(netTotal)}</b>
+            <b className="block text-[17px] font-black tabular-nums leading-none">{rupee(payableTotal)}</b>
             <span className="text-[11px] text-white/60">{target.label ? `${target.label} · ` : ''}{cart.length} item{cart.length !== 1 ? 's' : ''}</span>
           </span>
           <span className="flex-none flex items-center gap-1.5 rounded-[13px] bg-white text-blue-700 h-[42px] px-4 text-[14px] font-black">
@@ -2343,9 +2377,31 @@ export default function OrderScreen({
             {/* Sheet footer: total + action buttons. The mode toggle is NOT here —
                 it sits above the item grid so it can be set before punching. */}
             <div className="px-3.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2 border-t border-slate-100 shrink-0">
+              {cartGst && (
+                <div className="mb-1.5 space-y-0.5 text-[12px] text-slate-500">
+                <div className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span className="tabular-nums">{rupees2(cartGst.taxableValue)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>CGST @ {cartGst.cgstPercent.toFixed(1)}%</span>
+                    <span className="tabular-nums">{rupees2(cartGst.cgstAmount)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>SGST @ {cartGst.sgstPercent.toFixed(1)}%</span>
+                    <span className="tabular-nums">{rupees2(cartGst.sgstAmount)}</span>
+                  </div>
+                  {cartGst.roundOff !== 0 && (
+                    <div className="flex justify-between">
+                      <span>Round off</span>
+                      <span className="tabular-nums">{cartGst.roundOff > 0 ? '+' : ''}{cartGst.roundOff.toFixed(2)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
-                <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
+                <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(payableTotal)}</span>
               </div>
               {isAddRound ? (
                 /* ── Flash POS add-round footer (sheet): one action, no payment ── */
@@ -2464,7 +2520,12 @@ export default function OrderScreen({
           restaurantId={restaurantId}
           table={{ tableId: null, tableNumber: target.label || 'Counter' }}
           lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
-          total={Math.max(0, total - comboDiscount)}
+          total={gstOnBase({
+            subtotal: itemsTotal,
+            discount: comboDiscount,
+            chargesTotal,
+            gstRatePercent: restaurant?.settings?.gstRatePercent,
+          })?.grandTotal ?? Math.max(0, total - comboDiscount)}
           appliedCombos={autoCombo.appliedCombos}
           discounts={discounts}
           upiId={upiId}

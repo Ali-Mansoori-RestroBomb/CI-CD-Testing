@@ -180,6 +180,19 @@ export default function CashRegisterPage() {
             <span className="tabular-nums text-2xl font-black text-white">{money(current.inAllTotal)}</span>
           </div>
 
+          {/* GST collected — part of the take above, not on top of it. Shown so the
+              drawer can be read against what is owed rather than kept. Hidden when
+              the outlet runs without GST. */}
+          {current.gstCollected > 0 && (
+            <div className="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-5 py-3">
+              <div>
+                <p className="text-sm font-semibold text-amber-900">GST collected</p>
+                <p className="text-xs text-amber-700">Included in the total above — set aside for filing, not profit.</p>
+              </div>
+              <span className="tabular-nums text-xl font-black text-amber-900">{money(current.gstCollected)}</span>
+            </div>
+          )}
+
           <EntriesList entries={current.entries} creditPOs={current.creditPOs} onChanged={refresh} rid={rid} canOperate={canOperate} />
         </div>
       )}

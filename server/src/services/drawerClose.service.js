@@ -18,6 +18,7 @@ import Expense from '../models/Expense.js';
 import Restaurant from '../models/Restaurant.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { orderTenderBuckets } from '../utils/paymentTender.js';
+import { gstCollectedForOrder } from './sessionBill.service.js';
 
 /** Most recent business-day start at or before `now` (server-local, like openShift). */
 export function businessDayStartFor(now, offsetMin) {
@@ -41,6 +42,7 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
   let upiTotal = 0;
   let onlineTotal = 0;
   let totalRevenue = 0;
+  let gstCollected = 0;
   let cancelledOrders = 0;
   let cancelledAmount = 0;
 
@@ -52,6 +54,9 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     }
     const amount = order.total || 0;
     totalRevenue += amount;
+    // Revenue on this report is GST-inclusive; surface how much of it is tax so
+    // the drawer can be reconciled against what is owed to the government.
+    gstCollected += gstCollectedForOrder(order);
     // Split-aware (must match getCurrentShift's live drawer math): a split bill's ₹ lands in
     // each method it was paid with, so only its CASH portion raises the expected drawer.
     // manual folds into cash; online/unpaid bucket into onlineTotal (as the old default did).
@@ -136,6 +141,7 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     },
     totalOrders: orders.filter((o) => o.status !== 'cancelled').length,
     totalRevenue,
+    gstCollected: Math.round(gstCollected * 100) / 100,
     cancelledOrders,
     cancelledAmount,
     openTokenTabs,
