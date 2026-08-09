@@ -283,6 +283,30 @@ export function sanitizeOrdersForCustomer(orders) {
 }
 
 /**
+ * GST actually collected on one order, derived from what was stored:
+ *
+ *   taxable = max(0, subtotal − discounts) + charges     (mirrors computeBill)
+ *   gst     = total − taxable − roundOff − deliveryCharge
+ *
+ * Reports what the customer really paid in tax rather than re-applying today's
+ * rate, which would restate history whenever the owner edits the GST % and would
+ * invent tax on bills that predate the rate being set (those come out at zero).
+ * Clamped at 0 so a legacy total below its own taxable base cannot subtract from
+ * a period's collected tax.
+ *
+ * The Mongo pipeline equivalent lives in salesReport.service.js (GST_COLLECTED) —
+ * an aggregation cannot call into here. Keep the two in step.
+ */
+export function gstCollectedForOrder(order) {
+  if (!order) return 0;
+  const discounts = (Number(order.manualDiscount?.amount) || 0) + (Number(order.offer?.discountAmount) || 0);
+  const chargesTotal = (order.charges || []).reduce((s, c) => s + (Number(c?.amount) || 0), 0);
+  const taxable = Math.max(0, (Number(order.subtotal) || 0) - discounts) + chargesTotal;
+  const gst = (Number(order.total) || 0) - taxable - (Number(order.roundOff) || 0) - (Number(order.deliveryCharge) || 0);
+  return Math.max(0, Math.round(gst * 100) / 100);
+}
+
+/**
  * Recalculate order.subtotal and order.total after item edits (pre-GST; offers applied at order level).
  */
 export function recomputeOrderMoneyFields(order, sessionReplacedOffer = false) {

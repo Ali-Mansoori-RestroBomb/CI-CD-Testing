@@ -15,7 +15,7 @@ function toCsv(type, d) {
     case 'summary': {
       const rows = [['Metric', 'Value'],
         ['Orders', d.orders], ['Item sales', d.itemSales], ['Discounts', d.discounts],
-        ['Charges', d.charges], ['Round-off', d.roundOff], ['Net sales', d.netSales],
+        ['Charges', d.charges], ['GST collected', d.gstCollected], ['Round-off', d.roundOff], ['Net sales', d.netSales],
         ['AOV', d.aov], ['Covers', d.covers], ['Cancelled', d.cancelled], ['Cancelled amount', d.cancelledAmount],
         [], ['Payment', 'Revenue'], ...Object.entries(d.byPayment).map(([k, v]) => [k, v]),
         [], ['Channel', 'Orders', 'Revenue'], ...Object.entries(d.byChannel).map(([k, v]) => [k, v.orders, v.revenue])];

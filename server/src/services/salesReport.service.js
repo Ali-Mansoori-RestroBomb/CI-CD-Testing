@@ -32,6 +32,43 @@ const CHARGES_SUM = { $reduce: { input: { $ifNull: ['$charges', []] }, initialVa
 const DISCOUNT_SUM = { $add: [{ $ifNull: ['$manualDiscount.amount', 0] }, { $ifNull: ['$offer.discountAmount', 0] }] };
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
+/**
+ * GST actually collected on one order, derived from what was stored rather than
+ * by re-applying today's rate:
+ *
+ *   taxable = max(0, subtotal − discounts) + charges     (mirrors computeBill)
+ *   gst     = total − taxable − roundOff − deliveryCharge
+ *
+ * Deriving it this way reports what the customer really paid in tax. Re-applying
+ * the current rate would restate history whenever the owner edits the GST % and
+ * would invent tax on bills that predate the rate being set — those correctly
+ * come out at zero here. Clamped at 0 so a legacy total below its own taxable
+ * base cannot subtract from the period's collected tax.
+ */
+const GST_COLLECTED = {
+  $let: {
+    vars: {
+      taxable: {
+        $add: [
+          { $max: [0, { $subtract: [{ $ifNull: ['$subtotal', 0] }, DISCOUNT_SUM] }] },
+          CHARGES_SUM,
+        ],
+      },
+    },
+    in: {
+      $max: [
+        0,
+        {
+          $subtract: [
+            { $subtract: [{ $subtract: [{ $ifNull: ['$total', 0] }, '$$taxable'] }, { $ifNull: ['$roundOff', 0] }] },
+            { $ifNull: ['$deliveryCharge', 0] },
+          ],
+        },
+      ],
+    },
+  },
+};
+
 /** Sales Summary / Day-End (Z). */
 export async function salesSummary(rid, start, end, timezone) {
   const [agg] = await Order.aggregate([
@@ -47,6 +84,7 @@ export async function salesSummary(rid, start, end, timezone) {
             discounts: { $sum: DISCOUNT_SUM },
             charges: { $sum: CHARGES_SUM },
             roundOff: { $sum: { $ifNull: ['$roundOff', 0] } },
+            gstCollected: { $sum: GST_COLLECTED },
             netSales: { $sum: { $ifNull: ['$total', 0] } },
           } },
         ],
@@ -82,6 +120,7 @@ export async function salesSummary(rid, start, end, timezone) {
     discounts: round2(t.discounts),
     charges: round2(t.charges),
     roundOff: round2(t.roundOff),
+    gstCollected: round2(t.gstCollected),
     netSales,
     aov: orders ? round2(netSales / orders) : 0,
     covers,
@@ -89,7 +128,7 @@ export async function salesSummary(rid, start, end, timezone) {
     cancelledAmount: round2(c.amount),
     byPayment: payments,
     byChannel: channels,
-    note: 'Net = total collected. Taxes are broken out in the GST report.',
+    note: 'Net = total collected, GST included. The GST report breaks it down per bill.',
   };
 }
 
