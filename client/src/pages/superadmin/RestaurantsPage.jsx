@@ -51,6 +51,8 @@ const SEGMENT_OPTIONS = [
   ...Object.entries(SEGMENT_META).map(([value, { label }]) => ({ value, label })),
 ];
 
+const PAGE_SIZE = 50;
+
 const TIER_COLORS = {
   starter: 'text-gray-500',
   growth: 'text-blue-600',
@@ -254,6 +256,7 @@ function FilterPill({ label, value, options, onChange }) {
 export default function RestaurantsPage() {
   const [restaurants, setRestaurants] = useState([]);
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
@@ -265,7 +268,7 @@ export default function RestaurantsPage() {
   const [searchInput, setSearchInput] = useState('');
 
   const fetchRestaurants = () => {
-    const params = {};
+    const params = { page, limit: PAGE_SIZE };
     if (filters.segment) params.segment = filters.segment;
     if (filters.status) params.status = filters.status;
     if (filters.tier) params.tier = filters.tier;
@@ -282,9 +285,25 @@ export default function RestaurantsPage() {
       .finally(() => setLoading(false));
   };
 
+  // A filter (or a committed search term, which lands in filters.search) can strand the
+  // user on a page number that no longer has any rows — snap back to page 1 whenever the
+  // filter set changes, and skip fetching with the about-to-be-stale page in that render
+  // (the follow-up render, once page settles at 1, fetches once with the right params).
+  const prevFiltersRef = useRef(filters);
   useEffect(() => {
+    if (prevFiltersRef.current !== filters) {
+      prevFiltersRef.current = filters;
+      if (page !== 1) {
+        setPage(1);
+        return;
+      }
+    }
     fetchRestaurants();
-  }, [filters]);
+  }, [filters, page]);
+
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const rangeStart = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const rangeEnd = total === 0 ? 0 : Math.min(page * PAGE_SIZE, total);
 
   const handleSearchChange = (val) => {
     setSearchInput(val);
@@ -622,6 +641,36 @@ export default function RestaurantsPage() {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Pagination */}
+      {!loading && total > 0 && (
+        <div className="flex items-center justify-between px-1">
+          <p className="text-[13px] text-gray-400">
+            Showing {rangeStart}–{rangeEnd} of {total}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1}
+              className="flex h-8 items-center rounded-full bg-black/[0.04] px-3.5 text-[13px] font-medium text-gray-600 transition hover:bg-black/[0.06] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-black/[0.04]"
+            >
+              Prev
+            </button>
+            <span className="text-[13px] text-gray-400">
+              Page {page} of {lastPage}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
+              disabled={page >= lastPage}
+              className="flex h-8 items-center rounded-full bg-black/[0.04] px-3.5 text-[13px] font-medium text-gray-600 transition hover:bg-black/[0.06] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-black/[0.04]"
+            >
+              Next
+            </button>
           </div>
         </div>
       )}

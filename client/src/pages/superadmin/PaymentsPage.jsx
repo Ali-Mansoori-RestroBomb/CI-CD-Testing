@@ -96,7 +96,9 @@ export default function PaymentsPage() {
 
   useEffect(() => { fetchPayments(); }, [fetchPayments]);
   useEffect(() => {
-    api.get('/superadmin/restaurants').then(({ data: r }) => setRestaurants(r)).catch(() => {});
+    // limit: 200 is the pagination contract's max — this dropdown wants "every restaurant",
+    // and there is no search/typeahead UI here to narrow it further.
+    api.get('/superadmin/restaurants', { params: { limit: 200 } }).then(({ data: r }) => setRestaurants(r.items)).catch(() => {});
   }, []);
 
   const handleRecord = async (form) => {

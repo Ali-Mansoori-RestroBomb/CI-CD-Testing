@@ -141,6 +141,13 @@ export async function listRestaurants(req, res, next) {
       ];
     }
 
+    // healthScore is a plain Number field (default null); $lt/$gte on it already exclude
+    // both null and missing values in MongoDB, matching the `!= null` guard the old
+    // post-query JS filter used to enforce — verified empirically against mongodb-memory-server.
+    if (healthRange === 'red') filter.healthScore = { $lt: 40 };
+    else if (healthRange === 'yellow') filter.healthScore = { $gte: 40, $lt: 70 };
+    else if (healthRange === 'green') filter.healthScore = { $gte: 70 };
+
     const { page, limit, skip, sort } = parsePagination(req.query);
 
     const [total, restaurants] = await Promise.all([
@@ -175,7 +182,7 @@ export async function listRestaurants(req, res, next) {
     const orderByRest = Object.fromEntries(orderCounts.map((o) => [o._id.toString(), o.count]));
     const lastOrderByRest = Object.fromEntries(lastOrderDates.map((o) => [o._id.toString(), o.lastOrder]));
 
-    let out = restaurants.map((r) => {
+    const out = restaurants.map((r) => {
       const rid = r._id.toString();
       const orders = orderByRest[rid] || 0;
       const complaints = complaintByRest[rid] || 0;
@@ -188,11 +195,6 @@ export async function listRestaurants(req, res, next) {
         lastOrderAt: lastOrderByRest[rid] || null,
       };
     });
-
-    // Health range filter (applied post-query since healthScore can be null)
-    if (healthRange === 'red') out = out.filter((r) => r.healthScore != null && r.healthScore < 40);
-    else if (healthRange === 'yellow') out = out.filter((r) => r.healthScore != null && r.healthScore >= 40 && r.healthScore < 70);
-    else if (healthRange === 'green') out = out.filter((r) => r.healthScore != null && r.healthScore >= 70);
 
     res.json(paginated(out, total, { page, limit }));
   } catch (err) {
