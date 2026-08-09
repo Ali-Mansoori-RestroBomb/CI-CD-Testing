@@ -25,7 +25,7 @@ const ROLE_META = {
   },
 };
 
-const PERMISSIONS = [
+export const PERMISSIONS = [
   { key: 'dashboard', label: 'Dashboard', desc: 'View superadmin dashboard' },
   { key: 'leads', label: 'Leads & Pipeline', desc: 'Manage leads, pipeline, follow-ups' },
   { key: 'restaurants', label: 'Restaurants', desc: 'View and manage restaurants' },
