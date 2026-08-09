@@ -88,6 +88,47 @@ describe('parsePagination', () => {
     assert.deepEqual(parsePagination({ sort: null }).sort, { createdAt: -1 });
   });
 
+  test('accepts sort field of exactly 64 characters', () => {
+    const sixtyFourCharSort = 'a'.repeat(64);
+    assert.deepEqual(parsePagination({ sort: sixtyFourCharSort }).sort, { [sixtyFourCharSort]: 1 });
+  });
+
+  test('handles non-string page (array)', () => {
+    const p = parsePagination({ page: [] });
+    assert.equal(p.page, 1);
+    assert.equal(p.limit, 50);
+  });
+
+  test('handles non-string page (object)', () => {
+    const p = parsePagination({ page: { $gt: 1 } });
+    assert.equal(p.page, 1);
+    assert.equal(p.limit, 50);
+  });
+
+  test('handles non-string page (null)', () => {
+    const p = parsePagination({ page: null });
+    assert.equal(p.page, 1);
+    assert.equal(p.limit, 50);
+  });
+
+  test('handles non-string limit (array)', () => {
+    const p = parsePagination({ limit: [] });
+    assert.equal(p.page, 1);
+    assert.equal(p.limit, 50);
+  });
+
+  test('handles non-string limit (object)', () => {
+    const p = parsePagination({ limit: { $lte: 100 } });
+    assert.equal(p.page, 1);
+    assert.equal(p.limit, 50);
+  });
+
+  test('handles non-string limit (null)', () => {
+    const p = parsePagination({ limit: null });
+    assert.equal(p.page, 1);
+    assert.equal(p.limit, 50);
+  });
+
   test('handles null query gracefully', () => {
     const p = parsePagination(null);
     assert.equal(p.page, 1);
