@@ -26,6 +26,16 @@ const ComboSelectionSchema = new Schema(
 
 const OrderItemSchema = new Schema({
   menuItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
+  /**
+   * The aggregator's own id for this line (Swiggy `item_id` / Zomato `itemId`).
+   * Aggregator lines arrive with this and no `menuItemId`; the webhook already
+   * set it on every Swiggy/Zomato order line, but strict mode dropped it here,
+   * so a stored aggregator order identified its dishes by nothing at all. That
+   * is what a rejection needs to give the right stock back — it must resolve
+   * the same lines the arrival deducted, and there was no field left to do it
+   * with. Absent on every non-aggregator channel.
+   */
+  externalItemId: { type: String },
   name: { type: String },
   price: { type: Number },
   quantity: { type: Number, required: true },

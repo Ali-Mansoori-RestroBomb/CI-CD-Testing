@@ -17,6 +17,8 @@ import DynoCatalog from '../models/DynoCatalog.js';
 import Restaurant from '../models/Restaurant.js';
 import * as swiggyAdapter from '../adapters/swiggyAdapter.js';
 import * as zomatoAdapter from '../adapters/zomatoAdapter.js';
+import { resolveAggregatorItems } from '../services/v2/aggregatorItems.js';
+import { routeOrderDeduction, routeOrderRestore } from '../services/v2/stockRouter.js';
 
 export function healthcheck(req, res) {
   res.json({ status: 200, message: 'Server is up and running' });
@@ -94,6 +96,46 @@ export async function receiveOrders(req, res) {
         delivery: normalized.deliveryAddress ? { address: normalized.deliveryAddress } : undefined,
         orderType: 'delivery',
       });
+
+      // Aggregator sales have never reached inventory: these lines carry an
+      // externalItemId and no menuItemId, so every deduction path keyed off a
+      // field that was not there. Resolve, then deduct through the same router
+      // every other channel uses. No `partial` — this is a WHOLE bill, so the
+      // once-per-bill scopes fire exactly once, as they do for a punch.
+      try {
+        const { items: resolvedItems, unmapped } = await resolveAggregatorItems(
+          orderItems, restaurantId, vendorLower,
+        );
+        if (resolvedItems.length) {
+          await routeOrderDeduction(
+            { _id: newOrder._id, orderType: 'delivery', items: resolvedItems },
+            restaurantId,
+            { referenceType: 'order' },
+          );
+        }
+        for (const u of unmapped) {
+          // AggregatorAlert has exactly restaurantId · orderId · type · payload ·
+          // dismissedAt — no `vendor` and no `message`. Mongoose is strict by
+          // default, so anything descriptive placed outside `payload` would be
+          // dropped without an error and the operator would see a bare
+          // `unmapped_item` naming nothing.
+          await AggregatorAlert.create({
+            restaurantId,
+            orderId: newOrder._id,
+            type: 'unmapped_item',
+            payload: {
+              vendor: vendorLower,
+              externalItemId: u.externalItemId,
+              name: u.name,
+              reason: 'not mapped to a menu item, so its stock was not deducted',
+            },
+          });
+        }
+      } catch (err) {
+        // Never fail the webhook over stock — the aggregator would retry the
+        // order and we would duplicate it. The alert above is the record.
+        console.error('[aggregator] stock deduction failed:', err.message);
+      }
 
       // Emit socket event for ring (manual-accept path)
       if (!autoAccept) {
@@ -199,7 +241,26 @@ export async function reportOrderStatus(req, res) {
   else if (statusCode === 4) {
     order.status = 'ready';
     order.readyAt = new Date();
-  } else if (statusCode === 6) order.status = 'cancelled';
+  } else if (statusCode === 6) {
+    order.status = 'cancelled';
+    // A rejection has to unwind the deduction made when the order arrived, or
+    // aggregator stock only ever falls. This is NOT cancelOrder — that handler
+    // is never reached on this path, so none of the order-lifecycle restore
+    // wiring applies here.
+    try {
+      const { items: resolvedItems } = await resolveAggregatorItems(
+        order.items, restaurantId, order.externalVendor,
+      );
+      if (resolvedItems.length) {
+        await routeOrderRestore(
+          { _id: order._id, orderType: order.orderType, items: resolvedItems },
+          restaurantId, { referenceType: 'order_cancel' },
+        );
+      }
+    } catch (err) {
+      console.error('[aggregator] stock restore on reject failed:', err.message);
+    }
+  }
 
   await order.save();
 

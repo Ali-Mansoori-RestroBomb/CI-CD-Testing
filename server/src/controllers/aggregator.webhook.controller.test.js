@@ -1,4 +1,4 @@
-import { test, before, after, beforeEach, describe } from 'node:test';
+import { test, before, after, beforeEach, describe, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import mongoose from 'mongoose';
@@ -286,6 +286,324 @@ describe('POST /orders/:orderId/status', () => {
     assert.match(res.body.message, /no-op|already/i);
     const alerts = await AggregatorAlert.find({});
     assert.equal(alerts.length, 0);
+  });
+});
+
+// ── Slice 2 Task 8: aggregator orders reach inventory ───────────────────────
+//
+// Aggregator lines carry externalItemId and no menuItemId, so until now every
+// deduction path keyed off a field that was not there and Swiggy/Zomato sales
+// deducted nothing at all — on either engine. These tests assert the money
+// question: does the ingredient count actually move, and does a rejection put
+// it back exactly where it was.
+
+describe('aggregator stock deduction', () => {
+  let Ingredient, Recipe, MenuItem, IngredientV2, RecipeV2, clearFlagCache;
+
+  before(async () => {
+    Ingredient = (await import('../models/Ingredient.js')).default;
+    Recipe = (await import('../models/Recipe.js')).default;
+    MenuItem = (await import('../models/MenuItem.js')).default;
+    IngredientV2 = (await import('../models/v2/Ingredient.js')).default;
+    RecipeV2 = (await import('../models/v2/Recipe.js')).default;
+    clearFlagCache = (await import('../services/v2/stockRouter.js')).__clearFlagCache;
+  });
+
+  beforeEach(async () => {
+    await Promise.all([
+      Order.deleteMany({}), Restaurant.deleteMany({}), AggregatorAlert.deleteMany({}),
+      Ingredient.deleteMany({}), Recipe.deleteMany({}), MenuItem.deleteMany({}),
+      IngredientV2.deleteMany({}), RecipeV2.deleteMany({}),
+    ]);
+    clearFlagCache();
+  });
+
+  function swiggyOrder(orderId, items) {
+    return {
+      vendor: 'Swiggy', orderId, resId: 'res-1', status: 'NEW',
+      data: {
+        order_id: orderId,
+        customer: { name: 'Alice', phone: '9999900000', address: 'Addr' },
+        items, subtotal: 100, delivery_charge: 0, total: 100,
+        placed_at: '2026-08-09T10:00:00Z',
+      },
+    };
+  }
+
+  /** Legacy engine (flag off — every live Dyno outlet today): recipe on MenuItem. */
+  async function seedLegacy(restaurantId, { swiggyItemId = 'sw-it-1', perDish = 4, opening = 20 } = {}) {
+    const ing = await Ingredient.create({
+      restaurantId, name: 'Potato', unit: 'kg', currentStock: opening, minimumStock: 0,
+    });
+    const item = await MenuItem.create({
+      restaurantId, name: 'Vada Pav', price: 40, category: 'Snacks',
+      externalIds: { swiggyItemId },
+    });
+    await Recipe.create({
+      restaurantId, menuItemId: item._id,
+      ingredients: [{ ingredientId: ing._id, quantity: perDish, unit: 'kg' }],
+    });
+    return { ing, item };
+  }
+
+  /** v2 engine (flag on): item-scope rule in recipes_v2. */
+  async function seedV2(restaurantId, { swiggyItemId = 'sw-it-1', perDish = 4, opening = 20 } = {}) {
+    const ing = await IngredientV2.create({
+      restaurantId, name: 'Potato', unit: 'kg', stock: opening,
+    });
+    const item = await MenuItem.create({
+      restaurantId, name: 'Vada Pav', price: 40, category: 'Snacks',
+      externalIds: { swiggyItemId },
+    });
+    await RecipeV2.create({
+      restaurantId, scope: 'item', match: String(item._id),
+      lines: [{ ingredientId: ing._id, qty: perDish, unit: 'kg' }],
+    });
+    return { ing, item };
+  }
+
+  const line = (id, qty) => ({ item_id: id, name: 'Vada Pav', quantity: qty, unit_price: 40, modifiers: [] });
+
+  test('legacy engine: a Swiggy order deducts its recipe from stock', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    const { ing } = await seedLegacy(restaurant._id, { perDish: 4, opening: 20 });
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [swiggyOrder('SW-DEDUCT', [line('sw-it-1', 3)])] });
+
+    const after = await Ingredient.findById(ing._id);
+    assert.equal(after.currentStock, 8); // 20 - (4 × 3)
+  });
+
+  test('v2 engine: the same order deducts through the v2 rules', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    restaurant.flags = { ...(restaurant.flags || {}), inventoryV2: true };
+    await restaurant.save();
+    clearFlagCache();
+    const { ing } = await seedV2(restaurant._id, { perDish: 4, opening: 20 });
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [swiggyOrder('SW-V2', [line('sw-it-1', 3)])] });
+
+    const after = await IngredientV2.findById(ing._id);
+    assert.equal(after.stock, 8); // 20 - (4 × 3)
+  });
+
+  test('an unmapped line raises unmapped_item naming the item, and deducts nothing', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    const { ing } = await seedLegacy(restaurant._id, { swiggyItemId: 'sw-mapped', opening: 20 });
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({
+        orders: [swiggyOrder('SW-UNMAPPED', [
+          { item_id: 'sw-ghost', name: 'Ghost Dish', quantity: 2, unit_price: 50, modifiers: [] },
+        ])],
+      });
+
+    const order = await Order.findOne({ externalOrderId: 'SW-UNMAPPED' });
+    assert.ok(order, 'the order is still created — stock must never cost us the order');
+
+    const alert = await AggregatorAlert.findOne({ restaurantId: restaurant._id, type: 'unmapped_item' });
+    assert.ok(alert, 'operator gets an alert rather than a silent zero');
+    assert.equal(String(alert.orderId), String(order._id));
+    // AggregatorAlert has no vendor/message field — everything descriptive must
+    // live in payload or Mongoose strict mode drops it and the alert says nothing.
+    assert.equal(alert.payload.externalItemId, 'sw-ghost');
+    assert.equal(alert.payload.name, 'Ghost Dish');
+    assert.equal(alert.payload.vendor, 'swiggy');
+
+    const after = await Ingredient.findById(ing._id);
+    assert.equal(after.currentStock, 20);
+  });
+
+  test('a mixed order deducts what it can and alerts only for the rest', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    const { ing } = await seedLegacy(restaurant._id, { swiggyItemId: 'sw-it-1', perDish: 4, opening: 20 });
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({
+        orders: [swiggyOrder('SW-MIXED', [
+          line('sw-it-1', 2),
+          { item_id: 'sw-ghost', name: 'Ghost Dish', quantity: 1, unit_price: 50, modifiers: [] },
+        ])],
+      });
+
+    const after = await Ingredient.findById(ing._id);
+    assert.equal(after.currentStock, 12); // 20 - (4 × 2); the ghost deducts nothing
+    const alerts = await AggregatorAlert.find({ type: 'unmapped_item' });
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].payload.externalItemId, 'sw-ghost');
+  });
+
+  test('legacy engine: a rejected order gives the stock back — full round trip', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    const { ing } = await seedLegacy(restaurant._id, { perDish: 4, opening: 20 });
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [swiggyOrder('SW-REJECT', [line('sw-it-1', 3)])] });
+
+    const midpoint = (await Ingredient.findById(ing._id)).currentStock;
+    assert.equal(midpoint, 8, 'it must actually have fallen, or "restored" proves nothing');
+
+    // Operator rejects: Accept/Ready/Reject park a target code that Dyno polls,
+    // then Dyno reports back 6. That path sets status inline and never reaches
+    // cancelOrder, so the restore has to live here.
+    const order = await Order.findOne({ externalOrderId: 'SW-REJECT' });
+    order.dynoStatusCode = 5;
+    order.dynoStatusUpdatedAt = new Date();
+    await order.save();
+
+    const res = await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders/SW-REJECT/status`)
+      .send({ statusCode: 6, statusResponse: { ok: true } });
+    assert.equal(res.status, 200);
+
+    const reloaded = await Order.findById(order._id);
+    assert.equal(reloaded.status, 'cancelled');
+    const after = await Ingredient.findById(ing._id);
+    assert.equal(after.currentStock, 20, 'a rejection must leave stock exactly where it started');
+  });
+
+  test('v2 engine: a rejected order gives the stock back — full round trip', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    restaurant.flags = { ...(restaurant.flags || {}), inventoryV2: true };
+    await restaurant.save();
+    clearFlagCache();
+    const { ing } = await seedV2(restaurant._id, { perDish: 4, opening: 20 });
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [swiggyOrder('SW-V2-REJECT', [line('sw-it-1', 3)])] });
+
+    assert.equal((await IngredientV2.findById(ing._id)).stock, 8);
+
+    const order = await Order.findOne({ externalOrderId: 'SW-V2-REJECT' });
+    order.dynoStatusCode = 5;
+    order.dynoStatusUpdatedAt = new Date();
+    await order.save();
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders/SW-V2-REJECT/status`)
+      .send({ statusCode: 6, statusResponse: {} });
+
+    assert.equal((await IngredientV2.findById(ing._id)).stock, 20);
+  });
+
+  test('v2: an aggregator order is a WHOLE bill — the once-per-bill scopes fire exactly once', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    restaurant.flags = { ...(restaurant.flags || {}), inventoryV2: true };
+    await restaurant.save();
+    clearFlagCache();
+    await seedV2(restaurant._id, { perDish: 4, opening: 20 });
+    // One bag per bill, and one delivery sticker per delivery order. If the
+    // webhook passed `partial` these would never fire at all; if it somehow
+    // fired per line they would fire twice for a two-line order.
+    const bag = await IngredientV2.create({
+      restaurantId: restaurant._id, name: 'Carry bag', unit: 'pc', stock: 100, isPackaging: true,
+    });
+    await RecipeV2.create({
+      restaurantId: restaurant._id, scope: 'bill', match: '',
+      lines: [{ ingredientId: bag._id, qty: 1, unit: 'pc' }],
+    });
+    const sticker = await IngredientV2.create({
+      restaurantId: restaurant._id, name: 'Delivery sticker', unit: 'pc', stock: 100,
+    });
+    await RecipeV2.create({
+      restaurantId: restaurant._id, scope: 'order_type', match: 'delivery',
+      lines: [{ ingredientId: sticker._id, qty: 1, unit: 'pc' }],
+    });
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({
+        orders: [swiggyOrder('SW-BILL', [
+          line('sw-it-1', 1),
+          { item_id: 'sw-it-1', name: 'Vada Pav', quantity: 1, unit_price: 40, modifiers: [] },
+        ])],
+      });
+
+    assert.equal((await IngredientV2.findById(bag._id)).stock, 99, 'one bag per bill, not per line');
+    assert.equal((await IngredientV2.findById(sticker._id)).stock, 99);
+
+    // …and a rejection hands both back, once.
+    const order = await Order.findOne({ externalOrderId: 'SW-BILL' });
+    order.dynoStatusCode = 5;
+    order.dynoStatusUpdatedAt = new Date();
+    await order.save();
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders/SW-BILL/status`)
+      .send({ statusCode: 6, statusResponse: {} });
+
+    assert.equal((await IngredientV2.findById(bag._id)).stock, 100);
+    assert.equal((await IngredientV2.findById(sticker._id)).stock, 100);
+  });
+
+  test('accepting (5→6 is the only restoring transition): 1→2 leaves stock alone', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant({ autoAccept: true });
+    const { ing } = await seedLegacy(restaurant._id, { perDish: 4, opening: 20 });
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [swiggyOrder('SW-ACCEPT', [line('sw-it-1', 1)])] });
+    assert.equal((await Ingredient.findById(ing._id)).currentStock, 16);
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders/SW-ACCEPT/status`)
+      .send({ statusCode: 2, statusResponse: {} });
+
+    assert.equal((await Ingredient.findById(ing._id)).currentStock, 16,
+      'an acceptance must not double-deduct nor give anything back');
+  });
+
+  test('a duplicate webhook for the same order does not deduct twice', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    const { ing } = await seedLegacy(restaurant._id, { perDish: 4, opening: 20 });
+
+    const body = { orders: [swiggyOrder('SW-DUPE', [line('sw-it-1', 2)])] };
+    await supertest(app).post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`).send(body);
+    await supertest(app).post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`).send(body);
+
+    assert.equal((await Ingredient.findById(ing._id)).currentStock, 12); // one deduction, not two
+  });
+
+  test('a stock failure never fails the webhook — the aggregator must not retry the order', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    restaurant.flags = { ...(restaurant.flags || {}), inventoryV2: true };
+    await restaurant.save();
+    clearFlagCache();
+    await seedV2(restaurant._id, { perDish: 4, opening: 20 });
+
+    // A database blip mid-deduction is the exact failure this must survive.
+    // If it escaped, the aggregator would see an error, retry, and we would
+    // duplicate the order — a far worse outcome than a stock number being off.
+    mock.method(RecipeV2, 'find', () => { throw new Error('simulated db failure'); });
+    try {
+      const res = await supertest(app)
+        .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+        .send({ orders: [swiggyOrder('SW-SAFE', [line('sw-it-1', 1)])] });
+
+      assert.equal(res.status, 200);
+      assert.equal(res.body[0].status, 200);
+      assert.match(res.body[0].message, /Inserted Successfully/);
+    } finally {
+      mock.restoreAll();
+    }
+    assert.ok(await Order.findOne({ externalOrderId: 'SW-SAFE' }));
   });
 });
 
