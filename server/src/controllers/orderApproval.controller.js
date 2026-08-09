@@ -16,8 +16,7 @@ import Restaurant from '../models/Restaurant.js';
 import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
-import { restoreRecipeStock } from '../services/inventory.service.js';
-import { restorePackaging } from '../services/packaging.service.js';
+import { routeOrderRestore } from '../services/v2/stockRouter.js';
 
 // ── Shared restore helper ────────────────────────────────────────────────────
 
@@ -32,17 +31,9 @@ import { restorePackaging } from '../services/packaging.service.js';
  */
 export async function restoreOrderStock(order, restaurantId, opts = {}) {
   try {
-    await restoreRecipeStock(order.items, restaurantId, {
-      orderId: order._id,
-      performedBy: opts.performedBy,
-    });
+    await routeOrderRestore(order, restaurantId, { performedBy: opts.performedBy });
   } catch (err) {
-    console.error('[orderApproval] restoreRecipeStock failed (non-fatal):', err.message);
-  }
-  try {
-    await restorePackaging(order, restaurantId, { performedBy: opts.performedBy });
-  } catch (err) {
-    console.error('[orderApproval] restorePackaging failed (non-fatal):', err.message);
+    console.error('[orderApproval] stock restore failed (non-fatal):', err.message);
   }
 }
 

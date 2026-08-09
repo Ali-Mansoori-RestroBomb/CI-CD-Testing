@@ -41,9 +41,8 @@ import { resolveAppliedOffer, recomputeAppliedOffer, resolveOrderCombos, recompu
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
-import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
+import { routeOrderDeduction, routeOrderRestore, isInventoryV2 } from '../services/v2/stockRouter.js';
 import { computeInternalValues } from '../utils/internalPunch.js';
-import { deductPackaging, restorePackaging } from '../services/packaging.service.js';
 import { comparePassword } from '../services/auth.service.js';
 import { reconcileOrder } from '../services/orderReconcile.service.js';
 import { buildOrderItems } from '../services/orderItems.service.js';
@@ -764,9 +763,15 @@ export async function createOrder(req, res, next) {
         for (const c of appliedCombos || []) {
           Offer.updateOne({ _id: c.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
         }
-        await deductItemStock(orderItems, restaurantId, io);
-        await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
-        await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
+        // The per-dish counter is the LEGACY sold-out mechanism. It must keep
+        // running for outlets still on legacy — removing it would stop their
+        // dishes selling out, which is a live behaviour change and exactly what
+        // this slice's flag gate exists to prevent. On v2 the rule engine owns
+        // sold-out instead, so running both would be the two-owners bug.
+        if (!(await isInventoryV2(restaurantId))) {
+          await deductItemStock(orderItems, restaurantId, io);
+        }
+        await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
         if (order.customerId) {
           await Customer.updateOne(
             { _id: order.customerId },
@@ -1402,9 +1407,15 @@ export async function createManualOrder(req, res, next) {
     // never awaits it.
     res.punchSideEffects = (async () => {
       try {
-        await deductItemStock(orderItems, restaurantId, io);
-        await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
-        await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
+        // The per-dish counter is the LEGACY sold-out mechanism. It must keep
+        // running for outlets still on legacy — removing it would stop their
+        // dishes selling out, which is a live behaviour change and exactly what
+        // this slice's flag gate exists to prevent. On v2 the rule engine owns
+        // sold-out instead, so running both would be the two-owners bug.
+        if (!(await isInventoryV2(restaurantId))) {
+          await deductItemStock(orderItems, restaurantId, io);
+        }
+        await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
         try {
           const type = orderNotificationType(order);
           await createNotification(io, {
@@ -3014,11 +3025,7 @@ export async function cancelOrder(req, res, next) {
     });
 
     // 6. Restore ingredient stock (best-effort; no-op if no Recipe exists)
-    await restoreRecipeStock(order.items, restaurantId, {
-      orderId: order._id,
-      performedBy: req.user.id,
-    });
-    await restorePackaging(order, restaurantId, { performedBy: req.user?.id });
+    await routeOrderRestore(order, restaurantId, { performedBy: req.user?.id });
 
     // 7. Emit socket update (safe — io may be null in tests)
     const io = req.app.get('io');
@@ -3546,13 +3553,16 @@ export async function voidOrderItem(req, res, next) {
 
     // 8. Restore recipe stock (best-effort)
     try {
-      await restoreRecipeStock([item], restaurantId, {
-        orderId: order._id,
-        performedBy: req.user.id,
-      });
+      // packaging: false — a per-item void gives back recipe stock but not the
+      // bill's packaging, because the bill itself still exists.
+      await routeOrderRestore(
+        { _id: order._id, orderType: order.orderType, items: [item] },
+        restaurantId,
+        { performedBy: req.user?.id, packaging: false },
+      );
     } catch (stockErr) {
       // Non-fatal: log but do not block the void
-      console.warn('[voidOrderItem] restoreRecipeStock failed (non-fatal):', stockErr?.message);
+      console.warn('[voidOrderItem] stock restore failed (non-fatal):', stockErr?.message);
     }
 
     // 9. Recompute subtotal + total via computeSessionBill
@@ -3639,12 +3649,13 @@ export async function decrementOrderItem(req, res, next) {
 
     // Restore exactly one unit of recipe stock (best-effort — never blocks the edit).
     try {
-      await restoreRecipeStock([{ ...item.toObject(), quantity: 1 }], restaurantId, {
-        orderId: order._id,
-        performedBy: req.user.id,
-      });
+      await routeOrderRestore(
+        { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: 1 }] },
+        restaurantId,
+        { performedBy: req.user?.id, packaging: false },
+      );
     } catch (stockErr) {
-      console.warn('[decrementOrderItem] restoreRecipeStock failed (non-fatal):', stockErr?.message);
+      console.warn('[decrementOrderItem] stock restore failed (non-fatal):', stockErr?.message);
     }
 
     let removedItem = false;
