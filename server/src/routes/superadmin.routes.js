@@ -78,7 +78,13 @@ router.get('/finder/push/stats',         ...requirePermission('finder_analytics'
 router.post('/finder/push/broadcast',    ...requirePermission('finder_analytics'), finderInsights.pushBroadcast);
 
 router.get('/system-health', ...requirePermission('platform_health'), getSystemHealth);
-router.get('/search', ...requirePermission('dashboard'), globalSearch);
+// requirePermission passes on ANY listed key (auth.middleware.js `perms.some(...)`), so
+// this widens who may CALL search to every role that owns at least one searchable
+// category — without widening what anyone GETS: per-category filtering inside
+// globalSearch still decides that. Without this, an admin granted e.g. only
+// `support_queue` (no `dashboard`) would get a blanket 403 and could not search the
+// one category they actually own.
+router.get('/search', ...requirePermission('dashboard', 'restaurants', 'support_queue', 'leads'), globalSearch);
 router.patch('/admins/me/password', ...requirePermission('dashboard'), changeAdminPassword);
 router.use('/admins', adminManagementRouter);
 

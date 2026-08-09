@@ -1,23 +1,45 @@
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'x'.repeat(40);
+
 import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
+function tokenFor(role, permissions) {
+  return jwt.sign({ id: '000000000000000000000001', role, permissions }, process.env.JWT_SECRET);
+}
+
 describe('superadmin global search', () => {
-  let mongoServer, app, Restaurant, supertest;
+  let mongoServer, app, routedApp, Restaurant, Order, SupportTicket, Lead, supertest;
 
   before(async () => {
     mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 120000 } });
     await mongoose.connect(mongoServer.getUri());
     Restaurant = (await import('../models/Restaurant.js')).default;
+    Order = (await import('../models/Order.js')).default;
+    SupportTicket = (await import('../models/SupportTicket.js')).default;
+    Lead = (await import('../models/Lead.js')).default;
     ({ default: supertest } = await import('supertest'));
     const { globalSearch } = await import('./superadminSearch.controller.js');
+
+    // Direct-mount harness: injects req.user straight from the URL/query, bypassing
+    // authenticate() and the route's requirePermission gate. Used for the controller's
+    // own per-category filtering and query-shape behaviour, which don't depend on the
+    // gate at all.
     app = express();
     app.get('/search/:role', (req, res, next) => {
       req.user = { role: req.params.role, permissions: req.query.perms ? req.query.perms.split(',') : [] };
       next();
     }, globalSearch);
+
+    // Real-router harness: mounts the actual superadmin.routes.js router, so the gate
+    // tests exercise the real authenticate() + requirePermission(...) chain — including
+    // the exact permission list on the /search line — not a stub.
+    const superadminRouter = (await import('../routes/superadmin.routes.js')).default;
+    routedApp = express();
+    routedApp.use('/superadmin', superadminRouter);
   });
 
   after(async () => {
@@ -61,5 +83,154 @@ describe('superadmin global search', () => {
     const res = await supertest(app).get('/search/sales?q=Kebabji&perms=restaurants').expect(200);
     assert.ok(Array.isArray(res.body.restaurants));
     assert.deepEqual(res.body.tickets, []);
+  });
+
+  test('restaurant results include the phone field that was searched', async () => {
+    const res = await supertest(app).get('/search/root?q=Kebabji').expect(200);
+    assert.ok(res.body.restaurants[0].owner?.phone, 'owner.phone must be projected, not just matched on');
+  });
+
+  describe('Finding 1 — non-string q does not crash', () => {
+    test('an object-shaped q (e.g. ?q[$ne]=) returns empty groups, not a 500', async () => {
+      const res = await supertest(app).get('/search/root?q[$ne]=').expect(200);
+      assert.deepEqual(res.body, { restaurants: [], orders: [], tickets: [], leads: [] });
+    });
+
+    test('an array-valued q (repeated ?q=a&q=b) returns empty groups, not a 500', async () => {
+      const res = await supertest(app).get('/search/root?q=a&q=b').expect(200);
+      assert.deepEqual(res.body, { restaurants: [], orders: [], tickets: [], leads: [] });
+    });
+  });
+
+  describe('Finding 2 — tickets searchable by restaurant name and by id', () => {
+    let restaurant, otherRestaurant;
+
+    beforeEach(async () => {
+      await SupportTicket.deleteMany({});
+      restaurant = await Restaurant.create({
+        name: 'Zeta Diner', slug: 'zeta-diner-' + Date.now(), orderType: 'delivery',
+        owner: { name: 'O', email: `zeta-${Date.now()}@x.com`, phone: '1111111111', passwordHash: 'h' },
+        plan: { tier: 'starter', isActive: true },
+      });
+      otherRestaurant = await Restaurant.create({
+        name: 'Unrelated Cafe', slug: 'unrelated-' + Date.now(), orderType: 'delivery',
+        owner: { name: 'O', email: `unrel-${Date.now()}@x.com`, phone: '2222222222', passwordHash: 'h' },
+        plan: { tier: 'starter', isActive: true },
+      });
+    });
+
+    test('a ticket is found by its restaurant name even though its subject does not match', async () => {
+      const ticket = await SupportTicket.create({
+        restaurantId: restaurant._id,
+        raisedBy: 'owner@zeta.com',
+        category: 'other',
+        subject: 'Completely unrelated subject line',
+        description: 'd',
+      });
+      await SupportTicket.create({
+        restaurantId: otherRestaurant._id,
+        raisedBy: 'owner@unrelated.com',
+        category: 'other',
+        subject: 'Also unrelated',
+        description: 'd',
+      });
+
+      const res = await supertest(app).get('/search/root?q=Zeta+Diner').expect(200);
+      assert.equal(res.body.tickets.length, 1);
+      assert.equal(String(res.body.tickets[0]._id), String(ticket._id));
+    });
+
+    test('a ticket is found by its own _id', async () => {
+      const ticket = await SupportTicket.create({
+        restaurantId: restaurant._id,
+        raisedBy: 'owner@zeta.com',
+        category: 'other',
+        subject: 'Nothing searchable here',
+        description: 'd',
+      });
+
+      const res = await supertest(app).get('/search/root?q=' + ticket._id.toString()).expect(200);
+      assert.equal(res.body.tickets.length, 1);
+      assert.equal(String(res.body.tickets[0]._id), String(ticket._id));
+    });
+
+    test('a non-ObjectId term never reaches an _id match (no CastError, just no id-based hit)', async () => {
+      await SupportTicket.create({
+        restaurantId: restaurant._id,
+        raisedBy: 'owner@zeta.com',
+        category: 'other',
+        subject: 'not matching either',
+        description: 'd',
+      });
+      const res = await supertest(app).get('/search/root?q=not-an-object-id').expect(200);
+      assert.deepEqual(res.body.tickets, []);
+    });
+
+    test('orders are also matchable by a valid ObjectId, in addition to orderNumber', async () => {
+      const order = await Order.create({
+        restaurantId: restaurant._id,
+        orderNumber: 'ORD-9999',
+        orderType: 'delivery',
+        total: 100,
+        status: 'received',
+      });
+      const res = await supertest(app).get('/search/root?q=' + order._id.toString()).expect(200);
+      assert.equal(res.body.orders.length, 1);
+      assert.equal(String(res.body.orders[0]._id), String(order._id));
+    });
+
+    test('a support_queue-only caller (no restaurants permission) still resolves ticket-by-restaurant-name, without the restaurants category itself appearing', async () => {
+      const ticket = await SupportTicket.create({
+        restaurantId: restaurant._id,
+        raisedBy: 'owner@zeta.com',
+        category: 'other',
+        subject: 'irrelevant subject',
+        description: 'd',
+      });
+      const res = await supertest(app).get('/search/support?q=Zeta+Diner&perms=support_queue').expect(200);
+      assert.equal(res.body.tickets.length, 1);
+      assert.equal(String(res.body.tickets[0]._id), String(ticket._id));
+      assert.deepEqual(res.body.restaurants, [], 'restaurants category must stay empty without the restaurants permission');
+    });
+  });
+
+  describe('Finding 3 — the outer route gate does not lock out an entitled admin', () => {
+    test('an admin with only support_queue (no dashboard) can call /superadmin/search and gets 200', async () => {
+      const token = tokenFor('support', ['support_queue']);
+      const res = await supertest(routedApp)
+        .get('/superadmin/search?q=Kebabji')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      assert.deepEqual(res.body.restaurants, [], 'no restaurants permission -> empty, not a leak');
+      assert.ok(Array.isArray(res.body.tickets));
+    });
+
+    test('an admin with only leads (no dashboard, no support_queue) can call /superadmin/search and gets leads only', async () => {
+      const token = tokenFor('sales', ['leads']);
+      const res = await supertest(routedApp)
+        .get('/superadmin/search?q=Kebabji')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      assert.ok(Array.isArray(res.body.leads));
+      assert.deepEqual(res.body.restaurants, []);
+      assert.deepEqual(res.body.tickets, []);
+    });
+
+    test('an admin with none of the four search-relevant permissions is still refused (403)', async () => {
+      const token = tokenFor('support', ['alerts']);
+      await supertest(routedApp)
+        .get('/superadmin/search?q=Kebabji')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+    });
+
+    test('root reaches /superadmin/search and sees restaurants', async () => {
+      const token = tokenFor('root', []);
+      const res = await supertest(routedApp)
+        .get('/superadmin/search?q=Kebabji')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      assert.ok(res.body.restaurants.length > 0);
+    });
   });
 });
