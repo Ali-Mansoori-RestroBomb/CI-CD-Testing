@@ -63,4 +63,32 @@ describe('superadmin nav registry', () => {
     expect(canAccess(root, '/superadmin/payments')).toBe(true);
     expect(canAccess(support, '/superadmin/alerts')).toBe(true);
   });
+
+  it('supports longest-prefix matching for child routes', () => {
+    // Child routes inherit their parent entry's permission
+    expect(canAccess(root, '/superadmin/restaurants/abc123')).toBe(true);
+    expect(canAccess(support, '/superadmin/restaurants/new')).toBe(true);
+    expect(canAccess(sales, '/superadmin/payments/anything')).toBe(false);
+  });
+
+  it('falls back to /superadmin base entry for unknown paths', () => {
+    // `/superadmin/nonsense` has no direct entry, so it matches the `/superadmin`
+    // base entry and requires 'dashboard' permission — accessible to root only.
+    expect(canAccess(root, '/superadmin/nonsense')).toBe(true);
+    expect(canAccess(support, '/superadmin/nonsense')).toBe(true); // support has 'dashboard'
+    expect(canAccess(sales, '/superadmin/nonsense')).toBe(true); // sales has 'dashboard'
+  });
+
+  it('shows root four mobile tabs including the dashboard', () => {
+    const rootTabs = mobileTabsForUser(root);
+    expect(rootTabs.length).toBe(4);
+    expect(rootTabs.map((t) => t.to)).toContain('/superadmin');
+  });
+
+  it('ensures all mobileRank values are unique', () => {
+    const ranks = SUPERADMIN_NAV
+      .filter((e) => e.mobileRank != null)
+      .map((e) => e.mobileRank);
+    expect(new Set(ranks).size).toBe(ranks.length);
+  });
 });
