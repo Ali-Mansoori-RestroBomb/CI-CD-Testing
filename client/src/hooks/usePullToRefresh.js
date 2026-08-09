@@ -30,8 +30,18 @@ export default function usePullToRefresh(onRefresh, { scrollRef } = {}) {
   useEffect(() => {
     if (!installed) return undefined;
 
-    // No scrollRef means the page scrolls (dashboard screens); bind the document.
-    const target = scrollRef?.current || document;
+    // Listeners always bind to the document, never to scrollRef.current directly.
+    // scrollRef is a plain ref: mutating .current does not re-run this effect (deps
+    // can't see it change), so caching the resolved element as the listener target
+    // goes stale the moment a screen mounts its scroll container after this effect's
+    // first run (e.g. behind a loading state) — the listener stays bound to whatever
+    // was current at mount (often `document` via this same fallback, sometimes a
+    // since-replaced node) while the scrollTop gate below moves on. Binding to
+    // `document` unconditionally removes that split: touch events bubble to the
+    // document regardless of which element they started on, so there is exactly one
+    // resolution path left. `scroller()` still re-reads scrollRef.current on every
+    // call, so the scrollTop gate always reflects whichever element is current now.
+    const target = document;
     const scroller = () => scrollRef?.current || document.scrollingElement || document.documentElement;
 
     const settle = () => {
