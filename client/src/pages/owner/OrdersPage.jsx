@@ -17,6 +17,8 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
+import usePullToRefresh from '../../hooks/usePullToRefresh.js';
+import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import { dispatchPrint } from '../../services/printDispatcher.js';
 import OrderDetailDrawer from './OrderDetailDrawer.jsx';
 import KotReprintMenu from '../../components/owner/KotReprintMenu.jsx';
@@ -350,6 +352,8 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       .finally(() => setLoading(false));
   }, [restaurantId, statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
 
+  const pull = usePullToRefresh(fetchOrders);
+
   // Whole-order cancel (shared hook — settled-password gate + inventory restore).
   const cancel = useCancelOrder({ restaurantId, onCancelled: () => fetchOrders() });
 
@@ -587,6 +591,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
 
   return (
     <div className="px-0 py-0 md:min-h-screen md:px-8 md:py-8 lg:px-12 lg:py-10">
+      <PullIndicator state={pull.state} distance={pull.distance} />
       {/* Header — on mobile the app bar already shows the page title + the layout gives the
           gutter, so the big <h1> and its column collapse (max-md:hidden); search goes full-width. */}
       <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-end md:justify-between md:gap-0">

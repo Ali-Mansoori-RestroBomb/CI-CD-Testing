@@ -8,6 +8,8 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import Button from '../../components/ui/Button.jsx';
+import usePullToRefresh from '../../hooks/usePullToRefresh.js';
+import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import useKitchenOrders from './hooks/useKitchenOrders.js';
 import useKitchenActions from './hooks/useKitchenActions.js';
 import RailView from './RailView.jsx';
@@ -47,6 +49,10 @@ export default function KitchenDisplay() {
 
   const { orders, cafeMakeNext, loading, error, setError, tick, stockMap, fetchOrders } =
     useKitchenOrders({ restaurantId, railMode, activeStation, socket });
+
+  // Installed tills have no browser refresh; the board is also the screen most hurt
+  // by a dropped socket event on mobile data.
+  const pull = usePullToRefresh(fetchOrders);
 
   const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } =
     useKitchenActions({ restaurantId, fetchOrders, setError });
@@ -107,6 +113,7 @@ export default function KitchenDisplay() {
   if (railMode) {
     return (
       <>
+        <PullIndicator state={pull.state} distance={pull.distance} />
         <RailView
           orders={orders} loading={loading} error={error}
           labels={labels} stations={stations} activeStation={activeStation}
@@ -125,6 +132,7 @@ export default function KitchenDisplay() {
   if (counterMode && cafeMakeNext) {
     return (
       <>
+        <PullIndicator state={pull.state} distance={pull.distance} />
         <CafeView
           orders={orders} cafeMakeNext={cafeMakeNext} loading={loading} error={error}
           labels={labels} counterMode={counterMode}
@@ -149,6 +157,7 @@ export default function KitchenDisplay() {
 
   return (
     <div className="mx-auto max-w-6xl">
+      <PullIndicator state={pull.state} distance={pull.distance} />
       <PageHeader title={labels.kitchen} description="Active orders — do #1 first" />
       {error && <Alert variant="error" className="mb-6">{error}</Alert>}
       {!loading && orders.length > 0 && (
