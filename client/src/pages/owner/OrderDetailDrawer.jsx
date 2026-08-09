@@ -8,6 +8,8 @@ import CancelOrderModal from '../../components/owner/CancelOrderModal.jsx';
 import { useCancelOrder, canCancelOrder } from '../../components/owner/useCancelOrder.js';
 import OrderReconcilePanel from './OrderReconcilePanel.jsx';
 import OrderHistoryList from './OrderHistoryList.jsx';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { orderGstBreakdown } from '../../utils/orderBill.js';
 
 const STATUS_COLORS = {
   pending_approval: 'warning',
@@ -351,6 +353,12 @@ export default function OrderDetailDrawer({
 
   const restaurantId = useAuthStore((s) => s.user?.restaurantId);
   const role         = useAuthStore((s) => s.user?.role);
+  const restaurant   = useRestaurant();
+  // Tax rows for the Payment block. Null when the outlet runs without GST.
+  const gstBreakdown = useMemo(
+    () => orderGstBreakdown(order, restaurant?.settings?.gstRatePercent),
+    [order, restaurant?.settings?.gstRatePercent],
+  );
   const canReconcile = (role === 'owner' || role === 'manager') && order?.status !== 'cancelled';
   const canViewHistory = role === 'owner' || role === 'manager';
   // Whole-order cancel flow (shared hook — settled-password gate + inventory restore).
@@ -689,6 +697,38 @@ export default function OrderDetailDrawer({
                   </div>
                 );
               })()}
+              {/* Extra charges (container, packaging, service) — taxed, so they belong
+                  above the GST rows, not folded silently into the total. */}
+              {(order.charges || []).map((c, i) => (
+                <div key={`${c.name}-${i}`} className="flex justify-between">
+                  <span className="text-gray-400">{c.name}</span>
+                  <span className="text-gray-700">₹{c.amount}</span>
+                </div>
+              ))}
+              {gstBreakdown && (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">Taxable value</span>
+                    <span className="text-gray-700">₹{gstBreakdown.taxableValue.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">CGST @ {gstBreakdown.cgstPercent.toFixed(1)}%</span>
+                    <span className="text-gray-700">₹{gstBreakdown.cgstAmount.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">SGST @ {gstBreakdown.sgstPercent.toFixed(1)}%</span>
+                    <span className="text-gray-700">₹{gstBreakdown.sgstAmount.toFixed(2)}</span>
+                  </div>
+                  {gstBreakdown.roundOff !== 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-gray-400">Round off</span>
+                      <span className="text-gray-700">
+                        {gstBreakdown.roundOff > 0 ? '+' : ''}{gstBreakdown.roundOff.toFixed(2)}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="flex justify-between border-t border-gray-200 pt-1 font-semibold">
                 <span className="text-gray-900">Total</span>
                 <span className="text-gray-900">₹{order.total}</span>

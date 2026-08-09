@@ -628,7 +628,24 @@ export async function createOrder(req, res, next) {
       }
     }
 
-    const total = subtotalAfterDiscount - loyaltyRedeemAmount + deliveryCharge;
+    // Same rule as the counter punch: bill through computeSessionBill so order.total
+    // is GST-inclusive from creation. Customer-placed orders (PWA, self-order QR,
+    // kiosk) are frequently paid without ever passing through settle, so this was the
+    // only chance to apply tax — a kiosk order used to be charged, and reported, net.
+    // Loyalty redemption rides in as a flat manual discount so it reduces the taxable
+    // base exactly as it does at settle. Delivery fee stays outside the taxable base.
+    const creationBill = computeSessionBill(
+      loyaltyRedeemAmount > 0
+        ? { manualDiscount: { discountType: 'fixed', value: loyaltyRedeemAmount } }
+        : {},
+      [{
+        items: orderItems,
+        ...(appliedOffer ? { appliedOffer } : {}),
+        ...(appliedCombos?.length ? { appliedCombos } : {}),
+      }],
+      settings.gstRatePercent,
+    );
+    const total = creationBill.grandTotal + deliveryCharge;
 
     const isPwaApprovalOrder =
       restaurant.settings?.pwaOrderApproval === true &&
@@ -1054,17 +1071,12 @@ export async function createManualOrder(req, res, next) {
           .map((c) => ({ name: c.name.trim(), amount: Number(c.amount), source: 'adhoc' }))
       : [];
     const orderCharges = [...presetCharges, ...adhocCharges];
-    const chargesTotal = orderCharges.reduce((s, c) => s + c.amount, 0);
-    const exactTotal = subtotal + chargesTotal;
-    const roundedTotal = Math.round(exactTotal);
-    const roundOff = Math.round((roundedTotal - exactTotal) * 100) / 100;
 
     // Offer resolution — BEFORE order is created so 400 aborts cleanly.
     let manualAppliedOffer = undefined;
-    let offerDiscountAmount = 0;
     if (offerIdBody || (offerCodeBody && String(offerCodeBody).trim())) {
       try {
-        ({ appliedOffer: manualAppliedOffer, discountAmount: offerDiscountAmount } = await resolveAppliedOffer({
+        ({ appliedOffer: manualAppliedOffer } = await resolveAppliedOffer({
           restaurantId,
           offerId: offerIdBody,
           offerCode: offerCodeBody,
@@ -1082,16 +1094,31 @@ export async function createManualOrder(req, res, next) {
       }
     }
     // Auto-combos: stackable, computed from the cart (independent of the single
-    // manual appliedOffer slot). If this order is paid below, computeSessionBill
-    // re-derives grandTotal from appliedCombos (Task 4) and overwrites total —
-    // so this finalTotal adjustment only governs the unpaid-punch case.
-    const { appliedCombos: manualAppliedCombos, totalDiscount: comboDiscount2 } =
+    // manual appliedOffer slot).
+    const { appliedCombos: manualAppliedCombos } =
       await resolveOrderCombos(
         restaurantId,
         orderItems.map((i) => ({ menuItemId: i.menuItemId, price: i.price, quantity: i.quantity })),
         manualAppliedOffer?.offerId || null,
       );
-    const finalTotal = Math.max(0, roundedTotal - offerDiscountAmount - comboDiscount2) + deliveryFee;
+    // Bill the punch through the SAME engine settle/void/add-round already use, so
+    // order.total carries GST from the moment the order exists. It used to be stored
+    // pre-tax and only became GST-inclusive if something later re-billed it — so the
+    // Orders page, the summary revenue and every analytics rollup (all of which read
+    // order.total) showed a pre-tax figure while the printed slip showed CGST/SGST.
+    // Delivery fee stays outside the taxable base, exactly as before.
+    const punchBill = computeSessionBill(
+      {},
+      [{
+        items: orderItems,
+        charges: orderCharges,
+        ...(manualAppliedOffer ? { appliedOffer: manualAppliedOffer } : {}),
+        ...(manualAppliedCombos?.length ? { appliedCombos: manualAppliedCombos } : {}),
+      }],
+      restaurant.settings?.gstRatePercent,
+    );
+    const roundOff = punchBill.roundOff;
+    const finalTotal = punchBill.grandTotal + deliveryFee;
 
     const orderData = {
       restaurantId,

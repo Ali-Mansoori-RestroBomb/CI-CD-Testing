@@ -327,6 +327,16 @@ export default function QsrPosPage() {
 
   const cartTotal = useMemo(() => cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0), [cart]);
   const cartCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
+  // The punch now stores a GST-inclusive total, so the counter has to quote one too —
+  // a cart that says ₹100 while the bill prints ₹105 is how staff lose trust in the POS.
+  // Mirrors the server's nearest-rupee round on the grand total.
+  const cartGst = useMemo(() => {
+    const rate = Number(restaurant?.settings?.gstRatePercent) || 0;
+    if (rate <= 0 || cartTotal <= 0) return null;
+    const halfRate = rate / 2;
+    const cgst = Math.round((cartTotal * halfRate) / 100 * 100) / 100;
+    return { halfRate, cgst, sgst: cgst, grandTotal: Math.round(cartTotal + cgst * 2) };
+  }, [cartTotal, restaurant?.settings?.gstRatePercent]);
 
   const checkDeliveryFee = useCallback(async () => {
     const pin = delivery.pinCode.trim();
@@ -609,9 +619,25 @@ export default function QsrPosPage() {
 
   const cartFooter = (
     <div className="space-y-3">
+      {cartGst && (
+        <div className="space-y-0.5 text-[13px] text-gray-500">
+          <div className="flex justify-between">
+            <span>Subtotal</span>
+            <span className="tabular-nums">₹{cartTotal}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>CGST @ {cartGst.halfRate.toFixed(1)}%</span>
+            <span className="tabular-nums">₹{cartGst.cgst.toFixed(2)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>SGST @ {cartGst.halfRate.toFixed(1)}%</span>
+            <span className="tabular-nums">₹{cartGst.sgst.toFixed(2)}</span>
+          </div>
+        </div>
+      )}
       <div className="flex justify-between text-lg font-bold">
         <span>Total</span>
-        <span>₹{cartTotal}</span>
+        <span>₹{cartGst ? cartGst.grandTotal : cartTotal}</span>
       </div>
       {isCafe ? (
         <>
@@ -996,8 +1022,12 @@ export default function QsrPosPage() {
                 onClick={() => setCartSheetOpen(true)}
                 className="flex w-full items-center justify-between px-4 py-3"
               >
-                <span className="text-base font-semibold text-gray-800">
-                  🛒 {cartCount} {cartCount === 1 ? 'item' : 'items'} · ₹{cartTotal}
+                <span className="inline-flex items-center gap-1.5 text-base font-semibold text-gray-800">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="9" cy="21" r="1" /><circle cx="20" cy="21" r="1" />
+                    <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
+                  </svg>
+                  {cartCount} {cartCount === 1 ? 'item' : 'items'} · ₹{cartGst ? cartGst.grandTotal : cartTotal}
                 </span>
                 <span className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-bold text-white">
                   View cart

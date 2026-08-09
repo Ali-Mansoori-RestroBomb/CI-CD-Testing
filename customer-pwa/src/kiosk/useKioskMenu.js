@@ -35,6 +35,9 @@ function groupByCategory(items) {
 export function useKioskMenu(restaurantId, tableToken) {
   const [categories, setCategories] = useState([]);
   const [itemsByCategory, setItemsByCategory] = useState({});
+  // The outlet's GST %, carried on the same menu payload. The kiosk has to quote a
+  // tax-inclusive total because that is what the server now bills the order at.
+  const [gstRatePercent, setGstRatePercent] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -42,6 +45,7 @@ export function useKioskMenu(restaurantId, tableToken) {
     if (!restaurantId) {
       setCategories([]);
       setItemsByCategory({});
+      setGstRatePercent(0);
       setLoading(false);
       return;
     }
@@ -54,12 +58,14 @@ export function useKioskMenu(restaurantId, tableToken) {
         const grouped = groupByCategory(data?.items);
         setCategories(grouped.categories);
         setItemsByCategory(grouped.itemsByCategory);
+        setGstRatePercent(Number(data?.gstRatePercent) || 0);
       })
       .catch((err) => {
         if (cancelled) return;
         setError(err);
         setCategories([]);
         setItemsByCategory({});
+        setGstRatePercent(0);
       })
       .finally(() => {
         if (cancelled) return;
@@ -73,5 +79,5 @@ export function useKioskMenu(restaurantId, tableToken) {
     // the hook's interface for future use / call-site symmetry.
   }, [restaurantId, tableToken]);
 
-  return { categories, itemsByCategory, loading, error };
+  return { categories, itemsByCategory, gstRatePercent, loading, error };
 }

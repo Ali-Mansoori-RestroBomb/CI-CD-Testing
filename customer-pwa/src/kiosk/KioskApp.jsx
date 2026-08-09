@@ -36,6 +36,7 @@ import UsualSheet from './screens/UsualSheet.jsx';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
+import { kioskBillTotals } from './kioskTotals.js';
 import ExitPinOverlay from './ExitPinOverlay.jsx';
 import './kiosk-theme.css';
 import AttractScreen from './screens/AttractScreen.jsx';
@@ -163,6 +164,18 @@ export default function KioskApp({ mode = 'tablet' }) {
     });
     return map;
   }, [menu.itemsByCategory]);
+
+  // What the customer actually owes — GST-inclusive, matching the total the server
+  // stores on the order. The payment screens used to quote cart.total (pre-tax), so
+  // with GST configured they asked for less than the bill came to.
+  const payableTotal = useMemo(() => {
+    const redeemAmount = redeemOn && loyalty
+      ? redeemPreview(loyalty.points, cart.total, loyalty.perPoint, loyalty.min).amount
+      : 0;
+    return kioskBillTotals({
+      subtotal: cart.total, redeemAmount, tip, gstRatePercent: menu.gstRatePercent,
+    }).grandTotal;
+  }, [cart.total, redeemOn, loyalty, tip, menu.gstRatePercent]);
 
   // Guards PaymentScreen's auto-invoked onCounter/onSelfPay against firing
   // twice (e.g. React StrictMode's double effect-mount). Reset synchronously
@@ -793,6 +806,7 @@ export default function KioskApp({ mode = 'tablet' }) {
           redeemOn={redeemOn}
           onToggleRedeem={setRedeemOn}
           onIdentify={() => { setUsualMsg(''); setUsualPrompt(true); }}
+          gstRatePercent={menu.gstRatePercent}
         />
       );
       break;
@@ -821,7 +835,7 @@ export default function KioskApp({ mode = 'tablet' }) {
         <SelfPayQr
           qrDataUrl={selfPay.qrDataUrl}
           qrValue={selfPay.qrValue}
-          amount={cart.total || placedOrder?.total || 0}
+          amount={payableTotal || placedOrder?.total || 0}
           timeoutSeconds={SELF_PAY_TIMEOUT_SECONDS}
           isPaid={selfPay.paid}
           onPaid={handleSelfPayConfirmed}
@@ -830,7 +844,7 @@ export default function KioskApp({ mode = 'tablet' }) {
       ) : (
         <PaymentScreen
           paymentMode={config?.paymentMode}
-          total={cart.total}
+          total={payableTotal}
           onCounter={handleCounterPay}
           onSelfPay={handleSelfPay}
         />

@@ -13,6 +13,7 @@ import KioskHeader from './KioskHeader.jsx';
 import KioskDoodles from './KioskDoodles.jsx';
 import UpsellStrip from './UpsellStrip.jsx';
 import { redeemPreview } from '../kioskMode.js';
+import { kioskBillTotals } from '../kioskTotals.js';
 
 const TIP_PRESETS = [20, 50, 80];
 
@@ -90,13 +91,16 @@ export default function CartScreen({
   redeemOn = false,
   onToggleRedeem,
   onIdentify,
+  gstRatePercent = 0,
 }) {
   const items = cart?.items || [];
   const subtotal = cart?.total ?? 0;
   // Server is the source of truth; this mirrors previewRedeem to drive the UI.
   const redeem = loyalty ? redeemPreview(loyalty.points, subtotal, loyalty.perPoint, loyalty.min) : { points: 0, amount: 0 };
   const redeemAmount = redeemOn ? redeem.amount : 0;
-  const grandTotal = subtotal - redeemAmount + (tip || 0);
+  const { rate, cgstAmount: cgst, grandTotal } = kioskBillTotals({
+    subtotal, redeemAmount, tip, gstRatePercent,
+  });
   const [openNotes, setOpenNotes] = useState(() => new Set());
 
   const toggleNote = (lineId) =>
@@ -271,6 +275,18 @@ export default function CartScreen({
                 <span>Loyalty ({redeem.points} pts)</span>
                 <span className="tabular-nums">−₹{redeemAmount}</span>
               </div>
+            )}
+            {rate > 0 && (
+              <>
+                <div className="flex items-center justify-between text-sm text-stone-500">
+                  <span>CGST @ {(rate / 2).toFixed(1)}%</span>
+                  <span className="tabular-nums">₹{cgst.toFixed(2)}</span>
+                </div>
+                <div className="flex items-center justify-between text-sm text-stone-500">
+                  <span>SGST @ {(rate / 2).toFixed(1)}%</span>
+                  <span className="tabular-nums">₹{cgst.toFixed(2)}</span>
+                </div>
+              </>
             )}
             {tip > 0 && (
               <div className="flex items-center justify-between text-sm text-stone-500">
