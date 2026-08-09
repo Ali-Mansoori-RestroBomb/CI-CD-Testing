@@ -519,7 +519,7 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
       <main className={`flex-1 overflow-auto transition-[padding] duration-200 ease-in-out motion-reduce:transition-none ${sidebarCollapsed ? 'md:pl-16' : 'md:pl-64'}`}>
         {/* Mobile top app bar (md:hidden) — brand + page title + actions. Replaces the
             old in-content "Menu" button; navigation is the bottom bar + More sheet. */}
-        <MobileAppBar brandName={brandName} sidebarGroups={sidebarGroups} actions={mobileActions} />
+        <MobileAppBar brandName={brandName} sidebarGroups={sidebarGroups} sidebarLinks={sidebarLinks} actions={mobileActions} />
         {/* Spacer occupies the fixed MobileAppBar's height (h-14) so content still starts
             below it. Mobile-only — the bar is md:hidden and fixed, so it's out of flow. */}
         <div className="h-14 md:hidden" aria-hidden="true" />
