@@ -151,7 +151,7 @@ function loadSectionState(groups) {
  * component can be upgraded; this satisfies the spec requirement.
  */
 function renderNavLink(link, onClose, collapsed) {
-  const Icon = ICON_MAP[link.to];
+  const Icon = link.icon || ICON_MAP[link.to];
   if (collapsed) {
     return (
       <NavLink
