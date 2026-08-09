@@ -31,9 +31,20 @@ async function raiseAlert(restaurantId, orderId, detail) {
 }
 
 async function applySigned(order, restaurantId, meta, sign) {
-  const { deltas, unresolved } = await collectOrderDeltas(order, restaurantId, {
-    includeOrderScopes: meta.includeOrderScopes !== false,
-  });
+  let collected;
+  try {
+    collected = await collectOrderDeltas(order, restaurantId, {
+      includeOrderScopes: meta.includeOrderScopes !== false,
+    });
+  } catch (err) {
+    // The collect phase used to sit outside this try, so a database blip while
+    // reading recipes threw straight past raiseAlert: nothing was deducted AND
+    // nothing was recorded. A failure that leaves no trace is the one failure
+    // mode this engine exists to end.
+    await raiseAlert(restaurantId, order?._id, `Stock could not be calculated: ${err.message}`);
+    throw err;
+  }
+  const { deltas, unresolved } = collected;
 
   let alerted = false;
   if (unresolved.length) {

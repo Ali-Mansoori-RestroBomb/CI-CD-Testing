@@ -2164,6 +2164,62 @@ Resolve through MenuItem.externalIds, deduct through the shared router,
 and raise an unmapped_item alert for anything that cannot be resolved."
 ```
 
+**Deviations from the plan as written, both deliberate:**
+
+1. **`OrderItemSchema` gained `externalItemId`.** The webhook already set it on
+   every aggregator line, but strict mode dropped it, so a stored aggregator
+   order identified its dishes by nothing at all and Step 5b's re-resolve found
+   zero lines every time.
+
+2. **The resolved `menuItemId` is persisted on the line too, at arrival.** Step
+   5b re-resolved at reject time, which only ever fixed the Dyno 5→6 path.
+   Every *other* death path — `cancelOrder`, the drawer's Reject
+   (`orderApproval.rejectOrder`), room-service reject — hands raw `order.items`
+   to `routeOrderRestore`, so with no `menuItemId` on the line nothing
+   item-level came back. That is the common path, not an edge case: orders land
+   as `pending_approval` unless the outlet opted into `settings.aggregator.autoAccept`
+   (default off), and `OrderDetailDrawer.jsx` offers Approve/Reject on any
+   `pending_approval` order with no source check. Persisting the id at arrival
+   is also what `aggregatorSync.ingestOne` has always done, and it does not push
+   aggregator sales into any new read model — `todaySummary`'s `topItems` already
+   groups them as `{ menuItemId: null, name }`, and the id merges those rows
+   rather than creating them. Step 5b's re-resolve is gone as a result: the Dyno
+   6 path is now an ordinary whole-order restore.
+
+**Cutover notes — known and deliberately NOT fixed in this task:**
+
+1. **Dyno `0 → 6` is still refused.** `VALID_TRANSITIONS` has no entry for code
+   0, so a customer who cancels on Swiggy *before* the operator accepts gets a
+   `sync_failed` alert and the order sits at `pending_approval` forever with its
+   stock still deducted. Changing the accepted transition set is a Dyno contract
+   question, not an inventory one, and it belongs with whoever confirms the 5/6
+   placeholder codes with Dyno. The leak is recoverable in the meantime: the
+   drawer's Reject on that `pending_approval` order now restores the stock.
+
+2. **A restore recomputes from today's mappings.** Editing a dish's
+   `externalIds` (or its recipe) between arrival and rejection over- or
+   under-restores, because `restoreOrderStock` is the rules' inverse rather than
+   a replay of the stored deduction. Inherent to the engine's design and
+   documented on `restoreOrderStock` itself; it is not aggregator-specific.
+
+3. **`aggregatorSync.service.test.js` is a pre-existing flake.** It sleeps a
+   hard-coded 20 ms waiting on a fire-and-forget call; it fails roughly 1 run in
+   3 at HEAD and 1 in 6 at `af61b5c7`, i.e. before this slice touched anything.
+   Not caused here, not fixed here.
+
+4. **`stockAppliedAt` is written and read only on the aggregator paths.**
+   Aggregator orders never deducted anything before this slice, so an aggregator
+   order carrying no marker provably consumed nothing and must not be
+   "restored". Every other channel has deducted at punch for years and its
+   in-flight orders carry no marker, so gating those on it would stop restoring
+   stock that really was taken. Widening the gate needs a backfill first.
+
+5. **`updateOrderStatus` still has no terminal-status guard.** It accepts a PATCH
+   to `cancelled` on an already-rejected order, which is how the double-restore
+   was reachable in the first place. The `stockRestoredAt` claim makes the stock
+   consequence harmless, but the status churn itself (and the `dynoStatusCode = 5`
+   it parks on a dead order) is untouched.
+
 ---
 
 ### Task 9: One owner for sold-out, per outlet

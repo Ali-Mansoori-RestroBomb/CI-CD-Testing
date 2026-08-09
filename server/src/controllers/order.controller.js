@@ -42,6 +42,7 @@ import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { routeOrderDeduction, routeOrderRestore, isInventoryV2 } from '../services/v2/stockRouter.js';
+import { claimWholeOrderRestore } from '../services/v2/orderStockClaim.js';
 import { computeInternalValues } from '../utils/internalPunch.js';
 import { comparePassword } from '../services/auth.service.js';
 import { reconcileOrder } from '../services/orderReconcile.service.js';
@@ -3059,8 +3060,17 @@ export async function cancelOrder(req, res, next) {
     //    caller decides — orderRound.service.js must NOT catch, because there
     //    the items have not reached the bill yet. Legacy is a no-op when the
     //    order has no Recipe.
+    //
+    //    Claimed, once per bill: a bill can die more than once. The drawer's
+    //    Reject restores it, this cancel is still accepted afterwards, and on an
+    //    aggregator order Dyno then reports 6 — three restores of one bill,
+    //    which walked a carry bag from 100 up to 101. The per-item void and
+    //    decrement restores below are NOT claimed: they restore many times for
+    //    one order by design, and guarding them would silence all but the first.
     try {
-      await routeOrderRestore(order, restaurantId, { performedBy: req.user?.id });
+      if (await claimWholeOrderRestore(order)) {
+        await routeOrderRestore(order, restaurantId, { performedBy: req.user?.id });
+      }
     } catch (stockErr) {
       console.error('[cancelOrder] stock restore failed (order already cancelled):', stockErr?.message);
     }

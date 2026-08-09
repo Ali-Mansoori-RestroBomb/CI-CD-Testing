@@ -447,6 +447,45 @@ describe('void — voidOrderItem', () => {
     assert.equal(await v2Stock(o.batterV2._id), 5, 'v2 stock comes back');
     assert.equal(await legacyStock(o.batter._id), 5, 'legacy stock stays put');
   });
+
+  it('(n) two voids on ONE order both restore — the whole-order claim must not reach here', async () => {
+    // A whole-order restore (cancel / reject / Dyno 6) is claimed once per bill,
+    // because a bill can die more than once. A per-item void is the opposite: one
+    // bill legitimately restores many times, once per line. Applying the claim
+    // here would silence every void after the first and leave the stock short.
+    const o = await seedOutlet({ v2: true });
+    const io = recordingIo();
+    const punchReq = mockReq({
+      restaurantId: o.rest._id, io,
+      body: {
+        orderType: 'counter',
+        items: [
+          { menuItemId: String(o.dosa._id), quantity: 1, price: 90, instructions: 'no chutney' },
+          { menuItemId: String(o.dosa._id), quantity: 1, price: 90, instructions: 'extra crisp' },
+        ],
+      },
+    });
+    const punched = await drive(createManualOrder, punchReq, mockRes());
+    assert.equal(punched.statusCode, 201, `punch failed: ${JSON.stringify(punched.body)}`);
+    await punched.punchSideEffects;
+    assert.equal(await v2Stock(o.batterV2._id), 4.8, 'two dosas out');
+
+    const order = await Order.findById(punched.body._id);
+    assert.equal(order.items.length, 2, 'two separate lines, so two independent voids');
+
+    for (const item of order.items) {
+      const res = await drive(voidOrderItem, mockReq({
+        restaurantId: o.rest._id, io,
+        params: { orderId: String(order._id), itemId: String(item._id) },
+        body: { reason: 'cancelled' },
+      }), mockRes());
+      assert.equal(res.statusCode, 200);
+    }
+
+    // Rounded: two 0.1 kg restores off 4.8 land on 4.999999999999999 in float.
+    assert.equal(Math.round((await v2Stock(o.batterV2._id)) * 1e6) / 1e6, 5,
+      'both voids restore — the second is not swallowed by a once-per-bill claim');
+  });
 });
 
 // ── approval reject ────────────────────────────────────────────────────────
