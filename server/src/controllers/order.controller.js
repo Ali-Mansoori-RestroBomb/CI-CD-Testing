@@ -768,10 +768,23 @@ export async function createOrder(req, res, next) {
         // dishes selling out, which is a live behaviour change and exactly what
         // this slice's flag gate exists to prevent. On v2 the rule engine owns
         // sold-out instead, so running both would be the two-owners bug.
-        if (!(await isInventoryV2(restaurantId))) {
-          await deductItemStock(orderItems, restaurantId, io);
+        //
+        // Non-fatal AT THIS CALL SITE by design. The v2 engine rethrows on
+        // purpose, but here the order is already saved and the 201 already
+        // sent, so letting the throw escape would cost this punch its receipt,
+        // its KOT and its customer stats below. Catching hides nothing:
+        // applyOrderStock writes a stock_apply_failed InventoryAlert BEFORE it
+        // rethrows, so the durable record exists by the time we get here. The
+        // decision belongs to each caller — orderRound.service.js must NOT
+        // catch, because there the items have not reached the bill yet.
+        try {
+          if (!(await isInventoryV2(restaurantId))) {
+            await deductItemStock(orderItems, restaurantId, io);
+          }
+          await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
+        } catch (stockErr) {
+          console.error('[punch] stock deduction failed (order already placed):', stockErr?.message);
         }
-        await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
         if (order.customerId) {
           await Customer.updateOne(
             { _id: order.customerId },
@@ -1412,10 +1425,22 @@ export async function createManualOrder(req, res, next) {
         // dishes selling out, which is a live behaviour change and exactly what
         // this slice's flag gate exists to prevent. On v2 the rule engine owns
         // sold-out instead, so running both would be the two-owners bug.
-        if (!(await isInventoryV2(restaurantId))) {
-          await deductItemStock(orderItems, restaurantId, io);
+        //
+        // Non-fatal AT THIS CALL SITE by design — same reasoning as createOrder:
+        // the order is saved and the 201 is out, so a stock failure must not
+        // swallow the notification, the ETA refine and the e-bill below. (This
+        // punch prints its KOT and bill before responding, so those are already
+        // safe.) applyOrderStock raises a stock_apply_failed InventoryAlert
+        // before it rethrows, so nothing is hidden by catching; callers that
+        // must abort on a stock failure (orderRound.service.js) do not catch.
+        try {
+          if (!(await isInventoryV2(restaurantId))) {
+            await deductItemStock(orderItems, restaurantId, io);
+          }
+          await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
+        } catch (stockErr) {
+          console.error('[punch] manual stock deduction failed (order already placed):', stockErr?.message);
         }
-        await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
         try {
           const type = orderNotificationType(order);
           await createNotification(io, {
@@ -3024,8 +3049,21 @@ export async function cancelOrder(req, res, next) {
       note: order.cancelReason || '',
     });
 
-    // 6. Restore ingredient stock (best-effort; no-op if no Recipe exists)
-    await routeOrderRestore(order, restaurantId, { performedBy: req.user?.id });
+    // 6. Restore ingredient stock. Non-fatal AT THIS CALL SITE by design: the
+    //    order is already saved as 'cancelled' above, so letting the v2 engine's
+    //    deliberate rethrow escape would 500 a cancel that already happened —
+    //    skipping the socket emit (7) and the session close / spot free (8),
+    //    which leaves the table occupied forever. Catching hides nothing:
+    //    applyOrderStock writes a stock_apply_failed InventoryAlert BEFORE it
+    //    rethrows, so the durable record exists by the time we get here. Each
+    //    caller decides — orderRound.service.js must NOT catch, because there
+    //    the items have not reached the bill yet. Legacy is a no-op when the
+    //    order has no Recipe.
+    try {
+      await routeOrderRestore(order, restaurantId, { performedBy: req.user?.id });
+    } catch (stockErr) {
+      console.error('[cancelOrder] stock restore failed (order already cancelled):', stockErr?.message);
+    }
 
     // 7. Emit socket update (safe — io may be null in tests)
     const io = req.app.get('io');

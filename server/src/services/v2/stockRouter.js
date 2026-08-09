@@ -51,6 +51,8 @@ export async function isInventoryV2(restaurantId) {
  * @param {object} order - the WHOLE order, so no context is lost
  * @param {string|ObjectId} restaurantId
  * @param {{ performedBy?: any, referenceType?: string }} meta
+ *   `referenceType` is honoured by the v2 engine only — the legacy pipelines
+ *   hard-code their own ledger reference and take no such option.
  * @returns {Promise<{ engine: 'v2'|'legacy' }>}
  */
 export async function routeOrderDeduction(order, restaurantId, meta = {}) {
@@ -72,6 +74,8 @@ export async function routeOrderDeduction(order, restaurantId, meta = {}) {
  * @param {{ performedBy?: any, referenceType?: string, packaging?: boolean }} meta
  *   `packaging: false` skips the legacy packaging restore, matching the legacy
  *   behaviour where a per-item void restores recipe stock but not packaging.
+ *   `referenceType` is honoured by the v2 engine only — the legacy pipelines
+ *   hard-code their own ledger reference and take no such option.
  * @returns {Promise<{ engine: 'v2'|'legacy' }>}
  */
 export async function routeOrderRestore(order, restaurantId, meta = {}) {
