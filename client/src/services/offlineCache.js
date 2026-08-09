@@ -8,6 +8,9 @@ const READ_PATTERNS = [
   /\/frequent-items/,
   /\/offers(\?|$)/,
   /\/tables\/[^/]+\/bill(\?|$)/, // running-order sheet items (last-known when offline)
+  // Fast POS in cafe spot mode has to put the order somewhere. Without this a cold
+  // start with no signal loaded the menu but no spots, so nothing could be punched.
+  /\/tables\/for-order(\?|$)/,
 ];
 
 export function isCacheableGet(url) {
