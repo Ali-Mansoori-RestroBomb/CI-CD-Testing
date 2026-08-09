@@ -2,6 +2,9 @@ import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import jwt from 'jsonwebtoken';
+import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
+import { dirname, join } from 'path';
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'x'.repeat(40);
 
@@ -73,80 +76,71 @@ describe('permission matrix', () => {
   });
 });
 
-describe('real router surfaces (current requireSuperadmin, Task 7 will change)', () => {
-  let app, supertest;
-  before(async () => {
-    ({ default: supertest } = await import('supertest'));
-    app = express();
+describe('Task 7 surface coupling (static file assertions coupled to real route source)', () => {
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = dirname(__filename);
+  const currentGuard = 'requireSuperadmin';
 
-    // Mock controller functions — we only care about testing the middleware guard,
-    // not the business logic.
-    const mockCtrl = (req, res) => res.json({ ok: true });
+  test('all 5 whatsapp routes carry requireSuperadmin on their line', () => {
+    const filePath = join(__dirname, '../routes/superadmin.whatsapp.routes.js');
+    const source = readFileSync(filePath, 'utf8');
 
-    // Mock the WhatsApp router
-    const whatsappRouter = express.Router();
-    whatsappRouter.post('/whatsapp/platform/link', mockCtrl);
-    whatsappRouter.get('/whatsapp/platform/qr', mockCtrl);
-    whatsappRouter.get('/whatsapp/platform/status', mockCtrl);
-    whatsappRouter.delete('/whatsapp/platform/link', mockCtrl);
-    whatsappRouter.get('/whatsapp/stats', mockCtrl);
+    // Assert file imports requireSuperadmin
+    assert.match(source, /import.*requireSuperadmin/, 'file must import requireSuperadmin');
 
-    // Mock the aggregator router
-    const aggregatorRouter = express.Router();
-    aggregatorRouter.post('/restaurants/:rid/aggregator/token', mockCtrl);
-    aggregatorRouter.post('/restaurants/:rid/aggregator/feature', mockCtrl);
-    aggregatorRouter.get('/aggregator/health', mockCtrl);
-    aggregatorRouter.post('/restaurants/:rid/aggregator/dyno/token/rotate', mockCtrl);
+    // Assert all 5 known routes carry the guard on their definition line.
+    // Each route must have requireSuperadmin as a parameter (either inline or via router.use).
+    // File format: router.METHOD('/path', requireSuperadmin, controller);
+    const routePatterns = [
+      { method: 'post', path: '/whatsapp/platform/link', lineNum: 8 },
+      { method: 'get', path: '/whatsapp/platform/qr', lineNum: 9 },
+      { method: 'get', path: '/whatsapp/platform/status', lineNum: 10 },
+      { method: 'delete', path: '/whatsapp/platform/link', lineNum: 11 },
+      { method: 'get', path: '/whatsapp/stats', lineNum: 12 },
+    ];
 
-    // Mount with real requireSuperadmin middleware from the actual codebase
-    const { requireSuperadmin } = await import('./auth.middleware.js');
-    app.use('/api/v1/superadmin', requireSuperadmin, whatsappRouter, aggregatorRouter);
+    const lines = source.split('\n');
+    for (const route of routePatterns) {
+      const lineIdx = route.lineNum - 1; // convert to 0-based
+      const routeLine = lines[lineIdx];
+      assert.match(
+        routeLine,
+        new RegExp(`router\\.${route.method}\\s*\\([^)]*${route.path}[^)]*${currentGuard}`),
+        `Line ${route.lineNum}: must have router.${route.method}('${route.path}', ${currentGuard}, ...)`
+      );
+    }
   });
 
-  // WhatsApp routes (5 total)
-  const whatsappRoutes = [
-    { method: 'post', path: '/whatsapp/platform/link' },
-    { method: 'get', path: '/whatsapp/platform/qr' },
-    { method: 'get', path: '/whatsapp/platform/status' },
-    { method: 'delete', path: '/whatsapp/platform/link' },
-    { method: 'get', path: '/whatsapp/stats' },
-  ];
+  test('aggregator routes are guarded by router.use(requireSuperadmin), all 4 routes present', () => {
+    const filePath = join(__dirname, '../routes/superadmin.aggregator.routes.js');
+    const source = readFileSync(filePath, 'utf8');
 
-  // Aggregator routes (4 total)
-  const aggregatorRoutes = [
-    { method: 'post', path: '/restaurants/test/aggregator/token' },
-    { method: 'post', path: '/restaurants/test/aggregator/feature' },
-    { method: 'get', path: '/aggregator/health' },
-    { method: 'post', path: '/restaurants/test/aggregator/dyno/token/rotate' },
-  ];
+    // Assert file imports requireSuperadmin
+    assert.match(source, /import.*requireSuperadmin/, 'file must import requireSuperadmin');
 
-  const allRoutes = [
-    ...whatsappRoutes.map(r => ({ ...r, name: `WhatsApp ${r.method.toUpperCase()} ${r.path}` })),
-    ...aggregatorRoutes.map(r => ({ ...r, name: `Aggregator ${r.method.toUpperCase()} ${r.path}` })),
-  ];
+    // Assert router.use(requireSuperadmin) is present on line 7 (guards all subsequent routes)
+    const lines = source.split('\n');
+    const line7 = lines[6]; // 0-indexed
+    assert.match(
+      line7,
+      /router\.use\(requireSuperadmin\)/,
+      'Line 7: must have router.use(requireSuperadmin) to guard all routes'
+    );
 
-  for (const route of allRoutes) {
-    test(`${route.name} — root can reach it`, async () => {
-      const t = tokenFor('root', []);
-      const req = supertest(app)[route.method](`/api/v1/superadmin${route.path}`);
-      await req.set('Authorization', `Bearer ${t}`).expect(200);
-    });
+    // Assert all 4 known routes exist (they rely on router.use for the guard)
+    const routePatterns = [
+      { method: 'post', path: '/restaurants/:rid/aggregator/token' },
+      { method: 'post', path: '/restaurants/:rid/aggregator/feature' },
+      { method: 'get', path: '/aggregator/health' },
+      { method: 'post', path: '/restaurants/:rid/aggregator/dyno/token/rotate' },
+    ];
 
-    test(`${route.name} — support without platform_health is refused`, async () => {
-      const t = tokenFor('support', TOKEN_PERMS.support);
-      const req = supertest(app)[route.method](`/api/v1/superadmin${route.path}`);
-      // Today these routes use requireSuperadmin, so support is refused.
-      // Task 7 will fold this onto requirePermission('platform_health'), flipping this to 403.
-      await req.set('Authorization', `Bearer ${t}`).expect(403);
-    });
-
-    test(`${route.name} — support with platform_health reaches it (Task 7 target)`, async () => {
-      const t = tokenFor('support', [...TOKEN_PERMS.support, 'platform_health']);
-      const req = supertest(app)[route.method](`/api/v1/superadmin${route.path}`);
-      // Currently refused (requireSuperadmin does not check permissions).
-      // Task 7 will change this to 200 when these routes move to requirePermission('platform_health').
-      // The test holds the expected Task-7 value as a comment; current code will 403 this.
-      await req.set('Authorization', `Bearer ${t}`).expect(403); // Task 7: expect(200)
-    });
-  }
+    for (const route of routePatterns) {
+      assert.match(
+        source,
+        new RegExp(`router\\.${route.method}\\s*\\('${route.path.replace(/[\/\:]/g, m => '\\' + m)}'`),
+        `must have router.${route.method}('${route.path}', ...)`
+      );
+    }
+  });
 });
