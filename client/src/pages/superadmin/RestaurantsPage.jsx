@@ -253,6 +253,7 @@ function FilterPill({ label, value, options, onChange }) {
 
 export default function RestaurantsPage() {
   const [restaurants, setRestaurants] = useState([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
@@ -273,7 +274,10 @@ export default function RestaurantsPage() {
     if (filters.includeTestStores) params.includeTestStores = 'true';
     axios
       .get('/superadmin/restaurants', { params })
-      .then(({ data }) => setRestaurants(data))
+      .then(({ data }) => {
+        setRestaurants(data.items);
+        setTotal(data.total);
+      })
       .catch(() => setError('Failed to load restaurants'))
       .finally(() => setLoading(false));
   };
@@ -434,7 +438,7 @@ export default function RestaurantsPage() {
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">Restaurants</h1>
           <p className="mt-1 text-[15px] text-gray-400">
-            {loading ? 'Loading...' : `${restaurants.length} restaurant${restaurants.length !== 1 ? 's' : ''}`}
+            {loading ? 'Loading...' : `${total} restaurant${total !== 1 ? 's' : ''}`}
             {activeFilterCount > 0 && <span className="ml-1.5 text-primary-500">{activeFilterCount} filter{activeFilterCount > 1 ? 's' : ''}</span>}
           </p>
         </div>

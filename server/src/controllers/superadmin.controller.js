@@ -8,6 +8,7 @@ import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/e
 import { PLAN_FEATURES, applySegmentTemplate, isPlanTemplateAllowedForSegment } from '../config/plans.js';
 import { generateDynoToken } from '../utils/dynoToken.js';
 import { deriveServiceModel, serviceModelForMode, SERVICE_MODEL_MODES } from '../utils/serviceModel.js';
+import { parsePagination, paginated } from '../utils/pagination.js';
 
 const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
 const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom', 'marketing'];
@@ -140,12 +141,19 @@ export async function listRestaurants(req, res, next) {
       ];
     }
 
-    const restaurants = await Restaurant.find(filter)
-      .select('name slug owner.name owner.email owner.phone city segment plan isTestStore isSuspended suspendedAt warningCount lastWarningAt healthScore paymentStatus ownerLastLoginAt createdAt')
-      .sort({ createdAt: -1 })
-      .lean();
+    const { page, limit, skip, sort } = parsePagination(req.query);
 
-    // Complaint + order counts for complaint score
+    const [total, restaurants] = await Promise.all([
+      Restaurant.countDocuments(filter),
+      Restaurant.find(filter)
+        .select('name slug owner.name owner.email owner.phone city segment plan isTestStore isSuspended suspendedAt warningCount lastWarningAt healthScore paymentStatus ownerLastLoginAt createdAt')
+        .sort(sort)
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
+
+    // Complaint + order counts for complaint score — bounded to this page's ids
     const ids = restaurants.map((r) => r._id);
     const [complaintCounts, orderCounts, lastOrderDates] = await Promise.all([
       Complaint.aggregate([
@@ -186,7 +194,7 @@ export async function listRestaurants(req, res, next) {
     else if (healthRange === 'yellow') out = out.filter((r) => r.healthScore != null && r.healthScore >= 40 && r.healthScore < 70);
     else if (healthRange === 'green') out = out.filter((r) => r.healthScore != null && r.healthScore >= 70);
 
-    res.json(out);
+    res.json(paginated(out, total, { page, limit }));
   } catch (err) {
     next(err);
   }
