@@ -50,7 +50,14 @@ export async function isInventoryV2(restaurantId) {
  *
  * @param {object} order - the WHOLE order, so no context is lost
  * @param {string|ObjectId} restaurantId
- * @param {{ performedBy?: any, referenceType?: string }} meta
+ * @param {{ performedBy?: any, referenceType?: string, packaging?: boolean }} meta
+ *   `packaging: false` skips the legacy packaging pipeline, for callers that
+ *   deduct only PART of a bill — a Flash POS round, or an Edit-panel qty bump.
+ *   The legacy engine only ever ran packaging at punch, and a bill-scope rule
+ *   means one box per BILL, so charging another box per round or per edit would
+ *   be both a new side effect and a double count. Mirrors the same option on
+ *   routeOrderRestore. Legacy-only, like that one: the v2 engine computes bill
+ *   and order_type scopes from the rules and takes no such opt-out.
  *   `referenceType` is honoured by the v2 engine only — the legacy pipelines
  *   hard-code their own ledger reference and take no such option.
  * @returns {Promise<{ engine: 'v2'|'legacy' }>}
@@ -62,7 +69,9 @@ export async function routeOrderDeduction(order, restaurantId, meta = {}) {
   }
   // Legacy: recipes and packaging are two separate pipelines.
   await deductRecipeStock(order.items, restaurantId, { orderId: order._id, performedBy: meta.performedBy });
-  await deductPackaging(order, restaurantId, { performedBy: meta.performedBy });
+  if (meta.packaging !== false) {
+    await deductPackaging(order, restaurantId, { performedBy: meta.performedBy });
+  }
   return { engine: 'legacy' };
 }
 

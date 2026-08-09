@@ -7,7 +7,7 @@
  * always was.
  */
 import { buildOrderItems } from './orderItems.service.js';
-import { deductRecipeStock } from './inventory.service.js';
+import { routeOrderDeduction } from './v2/stockRouter.js';
 import { computeSessionBill } from './sessionBill.service.js';
 import { resolveOrderCombos } from './offer.service.js';
 import { buildWaveProgress } from '../utils/waveProgress.js';
@@ -40,11 +40,19 @@ export async function addRoundToOrder(order, restaurant, { items } = {}) {
     zone: null, // counter/takeaway is always base zone
   });
 
-  // 2. Stock first — a failure here must abort before the items reach the bill.
-  await deductRecipeStock(
-    newLines.map((i) => ({ menuItemId: i.menuItemId, quantity: i.quantity })),
+  // 2. Stock first — a failure here aborts before the items reach the bill.
+  //    True ON V2 ONLY: applyOrderStock rethrows. The legacy path still cannot
+  //    throw, so for an outlet that has not been cut over this abort remains
+  //    aspirational — which is what the original version of this comment
+  //    claimed unconditionally, and why it was wrong. Do not restate it
+  //    unconditionally here. This is the ONE call site in the slice that must
+  //    NOT catch; punch and cancel deliberately do.
+  //    packaging: false — a round joins a bill that already paid for its
+  //    packaging at punch. Legacy-only; the v2 rules decide for themselves.
+  await routeOrderDeduction(
+    { _id: order._id, orderType: order.orderType, items: newLines },
     restaurantId,
-    { orderId: order._id, referenceType: 'order' },
+    { referenceType: 'order', packaging: false },
   );
 
   // 3. Append, each line stamped with the round it arrived in.

@@ -1,5 +1,5 @@
 import MenuItem from '../models/MenuItem.js';
-import { deductRecipeStock, restoreRecipeStock } from './inventory.service.js';
+import { routeOrderDeduction, routeOrderRestore } from './v2/stockRouter.js';
 import { computeSessionBill } from './sessionBill.service.js';
 import { diffFields } from './orderAudit.service.js';
 
@@ -49,8 +49,12 @@ export async function reconcileOrder(order, restaurant, payload) {
       const originalQty = item.quantity;
       item.billAdjustment = { ...(item.billAdjustment || {}), voided: true, reason: 'other', reasonNote: 'reconcile_remove', originalQty: item.quantity, originalPrice: item.price };
       itemChanges.push({ field: 'removed', from: `${item.name}×${originalQty}`, to: null });
-      try { await restoreRecipeStock([{ menuItemId: item.menuItemId, quantity: item.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' }); }
-      catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
+      try {
+        await routeOrderRestore(
+          { _id: order._id, orderType: order.orderType, items: [item] },
+          restaurantId, { referenceType: 'reconcile', packaging: false },
+        );
+      } catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
       continue;
     }
     const newQty = Math.max(1, Number(want.quantity) || item.quantity);
@@ -58,10 +62,17 @@ export async function reconcileOrder(order, restaurant, payload) {
       itemChanges.push({ field: 'qty', from: `${item.name} ${item.quantity}`, to: `${item.name} ${newQty}` });
     }
     if (newQty > item.quantity) {
-      await deductRecipeStock([{ menuItemId: item.menuItemId, quantity: newQty - item.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' });
+      await routeOrderDeduction(
+        { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: newQty - item.quantity }] },
+        restaurantId, { referenceType: 'reconcile', packaging: false },
+      );
     } else if (newQty < item.quantity) {
-      try { await restoreRecipeStock([{ menuItemId: item.menuItemId, quantity: item.quantity - newQty }], restaurantId, { orderId: order._id, referenceType: 'reconcile' }); }
-      catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
+      try {
+        await routeOrderRestore(
+          { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: item.quantity - newQty }] },
+          restaurantId, { referenceType: 'reconcile', packaging: false },
+        );
+      } catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
     }
     item.quantity = newQty;
   }
@@ -69,7 +80,12 @@ export async function reconcileOrder(order, restaurant, payload) {
   // 2. Added lines (no _id).
   for (const line of desired.filter((l) => !l._id)) {
     const resolved = await resolveLine(restaurantId, line);
-    await deductRecipeStock([{ menuItemId: resolved.menuItemId, quantity: resolved.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' });
+    // packaging: false — editing a bill must not hand out a second box. See
+    // routeOrderDeduction; legacy-only, the v2 rules decide for themselves.
+    await routeOrderDeduction(
+      { _id: order._id, orderType: order.orderType, items: [resolved] },
+      restaurantId, { referenceType: 'reconcile', packaging: false },
+    );
     order.items.push(resolved);
     addedItems.push(order.items[order.items.length - 1]);
   }

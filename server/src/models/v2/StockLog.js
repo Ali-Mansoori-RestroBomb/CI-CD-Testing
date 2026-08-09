@@ -25,9 +25,15 @@ const StockLogSchema = new Schema(
     referenceType: {
       type: String,
       enum: [
-        'order', 'order_cancel', 'purchase_order', 'preparation', 'waste_log',
-        'stock_take', 'manual', 'daily_stock', 'expense', 'expense_void',
-        'opening_balance', 'migration',
+        // `reconcile` is an Edit-panel correction to an order that was already
+        // punched: a qty change or an added/removed line. It is deliberately
+        // separate from `order` so a stock report can tell "what was sold" from
+        // "what was corrected afterwards" — and because applyStockChange
+        // validates every row before writing, a value missing from this list is
+        // not a mislabelled row but a thrown ValidationError that loses the edit.
+        'order', 'order_cancel', 'reconcile', 'purchase_order', 'preparation',
+        'waste_log', 'stock_take', 'manual', 'daily_stock', 'expense',
+        'expense_void', 'opening_balance', 'migration',
       ],
     },
     referenceId: { type: Schema.Types.ObjectId },
