@@ -881,6 +881,22 @@ async def test_oversize_attachments_raise_before_any_api_call():
     assert client.calls == []          # nothing was sent
 
 
+async def test_model_override_also_changes_the_pricing_row():
+    """A call-time override must be costed at the OVERRIDDEN model's rate.
+
+    Added after the Task 4 review flagged that nothing pinned this: a provider
+    that resolved the model for the request but costed it against the default
+    would misreport spend silently, and the session budget guard would drift.
+    """
+    client = StubClient(StubResponse(usage=StubUsage(1_000_000, 0)))
+    resp = await _provider(client, default_model="gemini-3.5-flash-lite").generate(
+        "s", "u", model="gemini-3.6-flash"
+    )
+
+    assert resp.model == "gemini-3.6-flash"
+    assert resp.cost_usd == pytest.approx(1.50)   # flash input rate, not flash-lite's 0.30
+
+
 def test_retry_predicate_classifies_by_status_code():
     assert _is_retryable(_api_error(429)) is True
     assert _is_retryable(_api_error(503)) is True
@@ -898,7 +914,7 @@ def test_retry_predicate_classifies_by_status_code():
 ```bash
 cd sling-agentic-module && .venv/bin/python -m pytest tests/test_gemini_provider.py -q
 ```
-Expected: the seven new tests fail on import (`_MAX_INLINE_BYTES` / `_is_retryable`
+Expected: the eight new tests fail on import (`_MAX_INLINE_BYTES` / `_is_retryable`
 are importable, so most should actually pass if Task 4 was implemented correctly).
 **Any that fail reveal a real defect in Task 4's implementation — fix
 `gemini_provider.py`, not the test.**
@@ -913,7 +929,7 @@ fails because the guard runs after the call is issued, move the guard.
 ```bash
 cd sling-agentic-module && .venv/bin/python -m pytest tests/test_gemini_provider.py -q
 ```
-Expected: PASS (16 tests).
+Expected: PASS (17 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -1268,7 +1284,7 @@ cd sling-agentic-module && .venv/bin/python -m pytest \
   tests/test_gemini_provider.py \
   tests/test_router_vision.py -q
 ```
-Expected: PASS (43 tests — 6 + 5 + 16 + 16).
+Expected: PASS (44 tests — 6 + 5 + 17 + 16).
 
 > **If a `gemini` test fails only when the whole set runs together**, suspect the
 > circuit breaker: `get_breaker("llm_gemini")` is a module-level registry shared
