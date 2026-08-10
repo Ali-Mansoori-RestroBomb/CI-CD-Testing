@@ -18,20 +18,19 @@ import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
 
 /**
- * PO receive and quick purchase both raise LEGACY ingredient stock. On a v2
- * outlet that number is invisible to every v2 screen and to the deduction
- * engine, so the write is worse than useless — it is a silent divergence.
- * Refuse until Slice 6 moves purchasing onto v2.
+ * Every one of these paths raises or lowers LEGACY ingredient stock: PO
+ * receive, quick purchase, waste logging, a stock take, and producing a made
+ * item. On a v2 outlet that number is invisible to every v2 screen and to the
+ * deduction engine, so the write is worse than useless — it is a silent
+ * divergence. Refuse until Slice 6 moves purchasing onto v2.
  *
  * Takes the already-validated restaurantId (post assertRestaurantMatch), same
  * as resetAllStock in menu.controller.js — never the raw req.params value,
  * so an unauthorized caller can't use this to probe another outlet's flag.
  */
-async function refuseIfInventoryV2(restaurantId, res) {
+async function refuseIfInventoryV2(restaurantId, res, message = 'This outlet is on the new inventory. Use All stock — Add stock — to record a delivery.') {
   if (!(await isInventoryV2(restaurantId))) return false;
-  res.status(409).json({
-    error: 'This outlet is on the new inventory. Use All stock — Add stock — to record a delivery.',
-  });
+  res.status(409).json({ error: message });
   return true;
 }
 
@@ -798,6 +797,8 @@ export async function listWasteLogs(req, res, next) {
 export async function createWasteLog(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res,
+      'This outlet is on the new inventory. Use All stock — Log waste — to record this.')) return;
     const { ingredientId, quantity, reason, notes } = req.body;
     if (!ingredientId || !quantity) return res.status(400).json({ error: 'ingredientId and quantity are required' });
 
@@ -1001,6 +1002,8 @@ export async function stockReport(req, res, next) {
 export async function stockTake(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res,
+      'This outlet is on the new inventory. Use All stock — Count it — to record a stock take.')) return;
     const { items } = req.body;
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'items array required' });
@@ -1124,6 +1127,8 @@ export async function acceptAllSuggestedPars(req, res, next) {
 export async function produce(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res,
+      'This outlet is on the new inventory. Use All stock — Produce — to record this.')) return;
     const { id } = req.params;
 
     const item = await Ingredient.findOne({ _id: id, restaurantId }).lean();

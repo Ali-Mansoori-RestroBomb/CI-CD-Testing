@@ -8,6 +8,7 @@ import { updateIngredientStock } from '../services/stockMutator.service.js';
 import { putPublicObject } from '../services/storage.service.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
 const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -21,6 +22,31 @@ function assertAccess(req) {
     throw err;
   }
   return restaurantId;
+}
+
+/**
+ * A stock-purchase expense line raises LEGACY ingredient stock the same way
+ * quickPurchase and receivePurchaseOrder do (inventory.controller.js). On a
+ * v2 outlet that number is invisible to every v2 screen and to the deduction
+ * engine, so the write is worse than useless — it is a silent divergence.
+ * Mirrors refuseIfInventoryV2 in inventory.controller.js; kept as its own
+ * copy here rather than imported to avoid a controller-to-controller import.
+ *
+ * Only called on the branch that is actually about to touch stock (an
+ * expense with inventoryItems on create, or voiding one that has them) — a
+ * plain expense with no stock lines has nothing to do with the inventory
+ * redesign and must keep working on every outlet.
+ *
+ * Takes the already-validated restaurantId (post assertAccess), never the
+ * raw req.params value, so an unauthorized caller can't use this to probe
+ * another outlet's flag.
+ */
+async function refuseIfInventoryV2(restaurantId, res) {
+  if (!(await isInventoryV2(restaurantId))) return false;
+  res.status(409).json({
+    error: 'This outlet is on the new inventory. Use All stock — Add stock — to record a delivery.',
+  });
+  return true;
 }
 
 /** Safely coerce a value to ObjectId or null (avoids Mongoose cast errors for test-injected string ids). */
@@ -40,6 +66,7 @@ export async function createExpense(req, res, next) {
     // Optional stock-purchase lines: each is also added to inventory. Amount = sum of lines.
     let inventoryItems = null;
     if (Array.isArray(b.inventoryItems) && b.inventoryItems.length) {
+      if (await refuseIfInventoryV2(restaurantId, res)) return;
       if (type !== 'expense') return res.status(400).json({ error: 'Stock purchases must be type "expense"' });
       const cleaned = [];
       for (const it of b.inventoryItems) {
@@ -208,6 +235,19 @@ export async function voidExpense(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
     const reason = String(req.body?.reason || '').trim();
+
+    // A stock-purchase expense's void reverses the stock it added below. Must
+    // know that BEFORE the void write lands, not after, so a v2 outlet can be
+    // refused without half-voiding the expense (voided but never reversed).
+    const target = await Expense.findOne(
+      { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
+      { inventoryItems: 1 },
+    ).lean();
+    if (!target) return res.status(404).json({ error: 'Expense not found or already voided' });
+    if (Array.isArray(target.inventoryItems) && target.inventoryItems.length) {
+      if (await refuseIfInventoryV2(restaurantId, res)) return;
+    }
+
     const updated = await Expense.findOneAndUpdate(
       { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
       { $set: { voided: { isVoided: true, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), reason } } },

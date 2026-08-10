@@ -72,6 +72,9 @@ const CASES = [
   ['reopenDailyStock', () => dailyStock.reopenDailyStock, { user: { role: 'owner' } }],
   ['receivePurchaseOrder', () => inv.receivePurchaseOrder, {}],
   ['quickPurchase', () => inv.quickPurchase, {}],
+  ['createWasteLog', () => inv.createWasteLog, {}],
+  ['stockTake', () => inv.stockTake, {}],
+  ['produce', () => inv.produce, { params: { id: String(new mongoose.Types.ObjectId()) } }],
 ];
 
 describe('legacy inbound writers on a v2 outlet', () => {
@@ -155,6 +158,37 @@ describe('legacy inbound writers on a v2 outlet', () => {
       assert.notEqual(res.statusCode, 409, `${name} must not reveal the outlet's v2 status to an unauthorized caller`);
     });
   }
+
+  it('(legacy outlet) createWasteLog reaches its own validation — proof the guard let real work happen', async () => {
+    const r = await Restaurant.create({ name: 'Legacy Outlet 5', owner: ownerFixture(), flags: {} });
+    const res = mockRes();
+    let nextErr = null;
+    await inv.createWasteLog(reqFor(r._id), res, (e) => { nextErr = e; });
+    assert.equal(nextErr, null, 'handler should not have errored past the guard');
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /ingredientId and quantity are required/i);
+  });
+
+  it('(legacy outlet) stockTake reaches its own validation — proof the guard let real work happen', async () => {
+    const r = await Restaurant.create({ name: 'Legacy Outlet 6', owner: ownerFixture(), flags: {} });
+    const res = mockRes();
+    let nextErr = null;
+    await inv.stockTake(reqFor(r._id), res, (e) => { nextErr = e; });
+    assert.equal(nextErr, null, 'handler should not have errored past the guard');
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /items array required/i);
+  });
+
+  it('(legacy outlet) produce reaches its own 404 — proof the guard let real work happen', async () => {
+    const r = await Restaurant.create({ name: 'Legacy Outlet 7', owner: ownerFixture(), flags: {} });
+    const res = mockRes();
+    let nextErr = null;
+    const req = reqFor(r._id, { params: { id: String(new mongoose.Types.ObjectId()) } });
+    await inv.produce(req, res, (e) => { nextErr = e; });
+    assert.equal(nextErr, null, 'handler should not have errored past the guard');
+    assert.equal(res.statusCode, 404);
+    assert.match(res.body.error, /ingredient not found/i);
+  });
 
   it('(reopenDailyStock) a non-owner is rejected with 403 before the v2 flag is ever checked', async () => {
     // reopenDailyStock has a second pre-existing check beyond assertRestaurantMatch
