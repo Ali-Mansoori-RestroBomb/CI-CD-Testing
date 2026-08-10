@@ -57,6 +57,30 @@ describe('superadmin list endpoints share one pagination envelope', () => {
       assert.ok('daysInStage' in lead);
       assert.ok('nextFollowUp' in lead);
     });
+
+    test('leads default to stage-entry-first ordering, not createdAt', async () => {
+      await Lead.deleteMany({});
+      // Insertion order (== createdAt order) is: A, B, C. stageEnteredAt deliberately
+      // contradicts that — C is created last but staged earliest, so a createdAt-only sort
+      // and a stageEnteredAt sort disagree on where it lands, proving which one is in effect.
+      await Lead.create({ name: 'A: old stage, mid create', restaurantName: 'A', phone: '0', stageEnteredAt: new Date('2026-01-01') });
+      await Lead.create({ name: 'B: new stage, mid create', restaurantName: 'B', phone: '0', stageEnteredAt: new Date('2026-03-01') });
+      await Lead.create({ name: 'C: newest create, oldest stage', restaurantName: 'C', phone: '0', stageEnteredAt: new Date('2025-06-01') });
+
+      const res = await supertest(app).get('/leads').expect(200);
+      const names = res.body.items.map((l) => l.name);
+      assert.deepEqual(names, [
+        'B: new stage, mid create',
+        'A: old stage, mid create',
+        'C: newest create, oldest stage',
+      ]);
+    });
+
+    test('an explicit ?sort= overrides the stage-entry-first default', async () => {
+      const res = await supertest(app).get('/leads?sort=name&limit=7').expect(200);
+      const names = res.body.items.map((l) => l.name);
+      assert.deepEqual(names, [...names].sort());
+    });
   });
 
   describe('payments', () => {

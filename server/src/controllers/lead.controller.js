@@ -11,10 +11,16 @@ export async function listLeads(req, res, next) {
     if (source) filter.source = source;
 
     const { page, limit, skip, sort } = parsePagination(req.query);
+    // parsePagination always returns a sort (defaulting to { createdAt: -1 }), so its output
+    // alone can't distinguish "caller asked for createdAt" from "caller asked for nothing" —
+    // check req.query.sort directly. The default stays stage-entry-first: a lead that just
+    // moved into a Kanban column should outrank one that's been parked there for weeks, which
+    // is exactly the freshness signal a rep scans a column for. An explicit ?sort= still wins.
+    const effectiveSort = req.query.sort ? sort : { stageEnteredAt: -1, createdAt: -1 };
 
     const [total, leads] = await Promise.all([
       Lead.countDocuments(filter),
-      Lead.find(filter).sort(sort).skip(skip).limit(limit).lean(),
+      Lead.find(filter).sort(effectiveSort).skip(skip).limit(limit).lean(),
     ]);
 
     // Enrich with computed fields

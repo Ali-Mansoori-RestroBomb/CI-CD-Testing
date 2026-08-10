@@ -205,11 +205,17 @@ export default function PipelinePage() {
       // The Kanban groups the full matching set into stage columns client-side — it can't show
       // "leads 51-100" the way a table can, so pull every page (200 at a time) rather than
       // paginating the board itself.
+      const seenIds = new Set(items.map((it) => it._id));
       let page = 2;
       while (items.length < l.total) {
         const { data: more } = await api.get('/superadmin/leads', { params: { ...params, page } });
-        if (more.items.length === 0) break;
-        items = items.concat(more.items);
+        const freshItems = more.items.filter((it) => !seenIds.has(it._id));
+        // Guards parsePagination's MAX_PAGE=1000 clamp: past local page 1000 every request
+        // returns the same slice, which would otherwise loop forever re-concatenating
+        // duplicates. Stop as soon as a page adds nothing new.
+        if (freshItems.length === 0) break;
+        freshItems.forEach((it) => seenIds.add(it._id));
+        items = items.concat(freshItems);
         page += 1;
       }
       setLeads(items);
