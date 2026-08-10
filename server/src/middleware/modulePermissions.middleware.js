@@ -21,7 +21,20 @@ export const CUSTOM_ROLE = 'custom';
  *   request is not restaurant-scoped at all.
  */
 export function scopedPath(originalUrl) {
-  const url = String(originalUrl || '').split('?')[0];
+  // Lowercased before ANY comparison.
+  //
+  // Express routes case-insensitively by default, so
+  // `/api/v1/RESTAURANTS/<rid>/expenses` reaches the same handler as the
+  // lowercase form — but a case-sensitive prefix check here returned null for
+  // it, and null means "not restaurant-scoped", which this layer treats as
+  // "not ours to gate". A staff member restricted to `orders` reached
+  // /expenses by upper-casing one path segment, bypassing the whole of #28.
+  //
+  // Lowercasing the entire path is safe because the result is used ONLY for
+  // permission decisions, never to route and never to query: module and
+  // segment keys are lowercase, restaurant ids are lowercase hex, and every
+  // action regex matches ids with `[^/]+` rather than by value.
+  const url = String(originalUrl || '').split('?')[0].toLowerCase();
   if (!url.startsWith(MOUNT)) return null;
   return url.slice(MOUNT.length) || '/';
 }
