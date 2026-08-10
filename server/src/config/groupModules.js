@@ -109,13 +109,38 @@ const ALWAYS_ALLOWED = [
 ];
 
 /**
+ * The chain owner's alone — never grantable to an executive by any tick.
+ *
+ * Managing members is deliberately NOT a permission. If it were, a CFO holding
+ * it could create a second account for themselves on the CEO preset, which is
+ * a straight escalation and precisely the bug class this feature has already
+ * produced twice. Owner-only is the only shape that cannot be turned into
+ * self-promotion.
+ *
+ * The pure group owner never reaches this check at all — enforceGroupPermissions
+ * returns early for anyone who is not a chain member — so listing a path here
+ * means "executives refused, owner unaffected".
+ */
+const OWNER_ONLY = [
+  /^\/group\/members(\/|$)/,
+];
+
+/**
+ * Mapped so the drift guard is satisfied, absent from ALL_GROUP_PERMISSION_KEYS
+ * so it can never be ticked. Governed in fact, ungrantable by construction.
+ */
+export const OWNER_ONLY_MODULE = 'chain-owner';
+
+/**
  * Which module governs this path, or null if none does.
  *
  * Unlike modules.js, null here means REFUSED (see the file header).
  */
 export function groupModuleForPath(pathname) {
-  const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
+  const path = String(pathname || '').split('?')[0];
+  const parts = path.split('/').filter(Boolean);
   if (parts[0] !== 'group' || !parts[1]) return null;
+  if (OWNER_ONLY.some((rx) => rx.test(path))) return OWNER_ONLY_MODULE;
   const area = parts[1];
   if (area === 'summary') return 'overview';
   if (MODULE_BY_KEY.has(area)) return area;
@@ -135,6 +160,8 @@ function groupFeatureForPath(pathname) {
 export function canAccessGroupPath(permissions, pathname, method = 'GET') {
   const path = String(pathname || '').split('?')[0];
   if (ALWAYS_ALLOWED.some((rx) => rx.test(path))) return true;
+  // Before the tick check, not after: no list of ticks can ever open these.
+  if (OWNER_ONLY.some((rx) => rx.test(path))) return false;
   if (!Array.isArray(permissions) || permissions.length === 0) return false;
 
   const modKey = groupModuleForPath(path);

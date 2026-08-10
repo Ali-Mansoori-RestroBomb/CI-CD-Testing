@@ -28,6 +28,28 @@ function isChainMember(user) {
   return user?.role === GROUP_MEMBER_ROLE || Boolean(user?.groupMemberId);
 }
 
+/**
+ * Belt-and-braces gate for the chain owner's own routes.
+ *
+ * `canAccessGroupPath` already refuses executives on OWNER_ONLY paths, so this
+ * is a second, independent check rather than the only one. Managing who holds
+ * the CFO seat is the one power where a single gate is not enough: getting it
+ * wrong lets an executive promote themselves.
+ *
+ * Rejects on `groupMemberId` as well as `role`, because an executive inside a
+ * branch carries their BRANCH role — checking only the role is exactly how a
+ * branch token escaped the chain gate earlier on this branch.
+ */
+export function requireChainOwner(req, res, next) {
+  const u = req.user;
+  const isExecutive = u?.role === GROUP_MEMBER_ROLE || Boolean(u?.groupMemberId);
+  if (u?.groupId && !isExecutive) return next();
+  return res.status(403).json({
+    error: 'Only the chain owner can manage chain members.',
+    code: 'CHAIN_OWNER_ONLY',
+  });
+}
+
 export function enforceGroupPermissions(req, res, next) {
   if (!isChainMember(req.user)) return next();
 
