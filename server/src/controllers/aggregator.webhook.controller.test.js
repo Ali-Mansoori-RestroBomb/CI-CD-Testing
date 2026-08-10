@@ -298,7 +298,7 @@ describe('POST /orders/:orderId/status', () => {
 // it back exactly where it was.
 
 describe('aggregator stock deduction', () => {
-  let Ingredient, Recipe, MenuItem, IngredientV2, RecipeV2, clearFlagCache;
+  let Ingredient, Recipe, MenuItem, IngredientV2, RecipeV2, StockLogV2, InventoryAlert, clearFlagCache;
 
   before(async () => {
     Ingredient = (await import('../models/Ingredient.js')).default;
@@ -306,6 +306,8 @@ describe('aggregator stock deduction', () => {
     MenuItem = (await import('../models/MenuItem.js')).default;
     IngredientV2 = (await import('../models/v2/Ingredient.js')).default;
     RecipeV2 = (await import('../models/v2/Recipe.js')).default;
+    StockLogV2 = (await import('../models/v2/StockLog.js')).default;
+    InventoryAlert = (await import('../models/InventoryAlert.js')).default;
     clearFlagCache = (await import('../services/v2/stockRouter.js')).__clearFlagCache;
   });
 
@@ -314,6 +316,7 @@ describe('aggregator stock deduction', () => {
       Order.deleteMany({}), Restaurant.deleteMany({}), AggregatorAlert.deleteMany({}),
       Ingredient.deleteMany({}), Recipe.deleteMany({}), MenuItem.deleteMany({}),
       IngredientV2.deleteMany({}), RecipeV2.deleteMany({}),
+      StockLogV2.deleteMany({}), InventoryAlert.deleteMany({}),
     ]);
     clearFlagCache();
   });
@@ -829,6 +832,129 @@ describe('aggregator stock deduction', () => {
       alerts.map((a) => a.payload.externalItemId).sort(),
       ['sw-ghost', 'sw-ghost-2'],
     );
+  });
+
+  // ── A failed restore must not spend the bill's one restore ─────────────────
+
+  test('a restore that fails hands the claim back, so the real cancel still restores', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    restaurant.flags = { ...(restaurant.flags || {}), inventoryV2: true };
+    await restaurant.save();
+    clearFlagCache();
+    const { ing } = await seedV2(restaurant._id, { perDish: 4, opening: 20 });
+    const { restoreOrderStock } = await import('./orderApproval.controller.js');
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [swiggyOrder('SW-FAILED-RESTORE', [line('sw-it-1', 2)])] });
+    assert.equal((await IngredientV2.findById(ing._id)).stock, 12, 'the deduction has to have happened');
+
+    // A transient write failure part-way through the restore. The ledger is
+    // written first, so failing there means nothing moved at all — and the claim
+    // was stamped before any of it ran.
+    const order = await Order.findOne({ externalOrderId: 'SW-FAILED-RESTORE' });
+    mock.method(StockLogV2, 'insertMany', () => { throw new Error('simulated write failure'); });
+    try {
+      await restoreOrderStock(order, restaurant._id, {});
+    } finally {
+      mock.restoreAll();
+    }
+    assert.equal((await IngredientV2.findById(ing._id)).stock, 12, 'nothing was given back');
+    assert.equal(
+      (await Order.findById(order._id)).stockRestoredAt ?? null, null,
+      'and the claim must be back on the shelf — spec §6 calls a failure retryable',
+    );
+
+    // The operator cancels for real a moment later.
+    const fresh = await Order.findById(order._id);
+    await restoreOrderStock(fresh, restaurant._id, {});
+
+    assert.equal((await IngredientV2.findById(ing._id)).stock, 20,
+      'the 8 kg the bill took is owed back; a consumed claim strands it forever');
+  });
+
+  test('the retry is still a claim: two survivors of a failed restore give back once', async () => {
+    // Releasing must not trade the double-restore protection away. After a failed
+    // attempt the claim is winnable again — by exactly one caller.
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    restaurant.flags = { ...(restaurant.flags || {}), inventoryV2: true };
+    await restaurant.save();
+    clearFlagCache();
+    const { ing } = await seedV2(restaurant._id, { perDish: 4, opening: 20 });
+    const { restoreOrderStock } = await import('./orderApproval.controller.js');
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({ orders: [swiggyOrder('SW-RETRY-ONCE', [line('sw-it-1', 2)])] });
+
+    const order = await Order.findOne({ externalOrderId: 'SW-RETRY-ONCE' });
+    mock.method(StockLogV2, 'insertMany', () => { throw new Error('simulated write failure'); });
+    try {
+      await restoreOrderStock(order, restaurant._id, {});
+    } finally {
+      mock.restoreAll();
+    }
+
+    await restoreOrderStock(await Order.findById(order._id), restaurant._id, {});
+    await restoreOrderStock(await Order.findById(order._id), restaurant._id, {});
+
+    assert.equal((await IngredientV2.findById(ing._id)).stock, 20, 'once, not twice — 28 would be the old bug');
+  });
+
+  // ── An unmapped line is not a restore failure ──────────────────────────────
+
+  test('rejecting a bill with an unmapped line raises no stock_apply_failed alert', async () => {
+    // The arrival deducts `resolution.items`, so the unmapped line never reaches
+    // the engine going out. Coming back in it did, and the engine read "no
+    // menuItemId" as an order whose stock could not be calculated: a critical
+    // InventoryAlert on every rejection, with nothing having failed. The gap is
+    // real and IS reported — as an unmapped_item AggregatorAlert, once.
+    const { default: supertest } = await import('supertest');
+    const { restaurant, token } = await makeRestaurant();
+    restaurant.flags = { ...(restaurant.flags || {}), inventoryV2: true };
+    await restaurant.save();
+    clearFlagCache();
+    const { ing } = await seedV2(restaurant._id, { perDish: 4, opening: 20 });
+    const { restoreOrderStock } = await import('./orderApproval.controller.js');
+
+    await supertest(app)
+      .post(`/api/v1/webhooks/aggregator/dyno/${token}/orders`)
+      .send({
+        orders: [swiggyOrder('SW-GHOST-REJECT', [
+          line('sw-it-1', 2),
+          { item_id: 'sw-ghost', name: 'Ghost Dish', quantity: 1, unit_price: 50, modifiers: [] },
+        ])],
+      });
+    assert.equal(await InventoryAlert.countDocuments({ alertType: 'stock_apply_failed' }), 0,
+      'the deduction side is already quiet — the asymmetry is the whole finding');
+
+    await restoreOrderStock(await Order.findOne({ externalOrderId: 'SW-GHOST-REJECT' }), restaurant._id, {});
+
+    assert.equal(await InventoryAlert.countDocuments({ alertType: 'stock_apply_failed' }), 0,
+      'nothing failed: the unmapped line was never deducted, so restoring nothing is exact');
+    assert.equal((await IngredientV2.findById(ing._id)).stock, 20, 'and the mapped line still comes back');
+    assert.equal(await AggregatorAlert.countDocuments({ type: 'unmapped_item' }), 1,
+      'the gap itself is still reported, once, where an operator can act on it');
+  });
+
+  test('a punch that cannot be calculated still alerts — only the restore side went quiet', async () => {
+    // The narrowing is one-directional. Stock going OUT with a line nobody can
+    // account for is exactly the failure this engine exists to make visible.
+    const { applyOrderStock } = await import('../services/v2/orderStock.service.js');
+    const { restaurant } = await makeRestaurant();
+    const { ing } = await seedV2(restaurant._id, { perDish: 4, opening: 20 });
+
+    await applyOrderStock(
+      { _id: new mongoose.Types.ObjectId(), orderType: 'delivery', items: [{ name: 'Ghost', quantity: 1 }] },
+      restaurant._id,
+      {},
+    );
+
+    assert.equal(await InventoryAlert.countDocuments({ alertType: 'stock_apply_failed' }), 1,
+      'a deduction that could not be calculated must still be visible');
+    assert.equal((await IngredientV2.findById(ing._id)).stock, 20);
   });
 });
 

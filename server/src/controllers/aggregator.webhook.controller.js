@@ -19,7 +19,7 @@ import * as swiggyAdapter from '../adapters/swiggyAdapter.js';
 import * as zomatoAdapter from '../adapters/zomatoAdapter.js';
 import { resolveAggregatorItems } from '../services/v2/aggregatorItems.js';
 import { routeOrderDeduction, routeOrderRestore } from '../services/v2/stockRouter.js';
-import { claimWholeOrderRestore } from '../services/v2/orderStockClaim.js';
+import { withWholeOrderRestoreClaim } from '../services/v2/orderStockClaim.js';
 
 export function healthcheck(req, res) {
   res.json({ status: 200, message: 'Server is up and running' });
@@ -331,11 +331,18 @@ export async function reportOrderStatus(req, res) {
     // Claimed, because this is not the only way this bill can die: the drawer's
     // Reject restores it, a status PATCH to `cancelled` is still accepted on the
     // rejected order and parks dynoStatusCode = 5, and then Dyno reports 6 here.
-    // Unclaimed, a carry bag went 100 → 99 → 100 → 101.
+    // Unclaimed, a carry bag went 100 → 99 → 100 → 101. The claim is released
+    // again if the restore throws, so a transient failure does not spend the one
+    // restore this bill is owed.
+    //
+    // The whole order goes in, unmapped lines and all. An unmapped line carries
+    // no menuItemId, so it was never deducted and there is nothing to give back
+    // — and `restoreOrderStock` no longer reads that as a failure, on this path
+    // or on the drawer's Reject or an ordinary cancel. The gap itself is already
+    // reported, once per dish per day, as an `unmapped_item` AggregatorAlert.
     try {
-      if (await claimWholeOrderRestore(order)) {
-        await routeOrderRestore(order, restaurantId, { referenceType: 'order_cancel' });
-      }
+      await withWholeOrderRestoreClaim(order, () =>
+        routeOrderRestore(order, restaurantId, { referenceType: 'order_cancel' }));
     } catch (err) {
       console.error('[aggregator] stock restore on reject failed:', err.message);
     }

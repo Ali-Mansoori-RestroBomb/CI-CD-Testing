@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Restaurant, MenuItem, cronSvc, menuCtl, router;
+let mongod, Restaurant, MenuItem, Ingredient, Recipe, StockLog, cronSvc, menuCtl, router, mutator;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
@@ -12,9 +12,13 @@ before(async () => {
   await mongoose.connect(mongod.getUri(), { dbName: 'soldOutOwnerTest' });
   Restaurant = (await import('../../models/Restaurant.js')).default;
   MenuItem = (await import('../../models/MenuItem.js')).default;
+  Ingredient = (await import('../../models/Ingredient.js')).default;
+  Recipe = (await import('../../models/Recipe.js')).default;
+  StockLog = (await import('../../models/StockLog.js')).default;
   cronSvc = await import('../cron.service.js');
   menuCtl = await import('../../controllers/menu.controller.js');
   router = await import('./stockRouter.js');
+  mutator = await import('../stockMutator.service.js');
 });
 
 after(async () => {
@@ -23,7 +27,10 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  await Promise.all([Restaurant.deleteMany({}), MenuItem.deleteMany({})]);
+  await Promise.all([
+    Restaurant.deleteMany({}), MenuItem.deleteMany({}),
+    Ingredient.deleteMany({}), Recipe.deleteMany({}), StockLog.deleteMany({}),
+  ]);
   router.__clearFlagCache();
 });
 
@@ -99,6 +106,48 @@ async function soldOutDish(restaurantId, name, overrides = {}) {
 }
 
 const reload = (id) => MenuItem.findById(id).lean();
+
+/**
+ * An outlet with the auto-disable switch ON — the shape the cutover CLI recommends
+ * (Precondition 3), and the only shape in which the legacy availability writer
+ * actually persists anything. With it off, legacy runs in shadow and the second-writer
+ * bug is invisible; with it on, both writers are live on one field.
+ */
+async function autoDisableOutlet(name, flags) {
+  return Restaurant.create({
+    name,
+    owner: ownerFixture(),
+    ...(flags ? { flags } : {}),
+    settings: { inventory: { autoDisableOnZeroStock: true } },
+  });
+}
+
+/**
+ * A dish the LEGACY engine can still make — a legacy Recipe over a legacy Ingredient.
+ * A migrated outlet keeps both: migrate-inventory-v2.js copies into recipes_v2 and
+ * ingredients_v2 and deletes nothing, so every legacy inbound write path still finds
+ * a full legacy picture to recompute from.
+ */
+async function legacyRecipeDish(restaurantId, { stock, isAvailable, unavailableReason = null }) {
+  const ing = await Ingredient.create({
+    restaurantId, name: 'Batter', unit: 'kg', currentStock: stock, isActive: true,
+  });
+  const dish = await MenuItem.create({
+    restaurantId,
+    name: 'Dosa',
+    price: 60,
+    category: 'Mains',
+    isAvailable,
+    unavailableReason,
+    availabilityMode: 'auto',
+  });
+  await Recipe.create({
+    restaurantId,
+    menuItemId: dish._id,
+    ingredients: [{ ingredientId: ing._id, quantity: 0.1, unit: 'kg' }],
+  });
+  return { ing, dish };
+}
 
 // These are BEHAVIOURAL: they seed real documents, run the real reset body and
 // read the documents back. Nothing here asserts on file contents — a source
@@ -261,5 +310,133 @@ describe('sold-out has exactly one owner per outlet', () => {
     assert.equal(after.isAvailable, true);
     assert.equal(after.stockRemaining, 10);
     assert.equal(after.unavailableReason ?? null, null);
+  });
+
+  // ── The third writer: legacy recomputeAvailability ────────────────────────
+  //
+  // The cron and the manual reset were only two of legacy's routes to this field.
+  // `recomputeAvailability` in stockMutator.service.js is the third, and every legacy
+  // inbound write path still reaches it: PO receive, quick purchase, the daily
+  // register, a stock take, a waste entry, an expense with stock lines, and the
+  // brain's internal write-back all call `updateIngredientStock`, which calls it
+  // unconditionally. It sits behind the SAME two auto-disable switches as the v2
+  // writer, so on an outlet configured the way the cutover CLI recommends both were
+  // live on one field. These drive the real mutator against real documents.
+
+  it('(l) a legacy waste entry does not put a v2 dish back on the menu', async () => {
+    // The direction that sells food the kitchen cannot make. v2 has darkened the
+    // dish; legacy still sees 5 kg of batter, because the migration copied rather
+    // than moved. One gram of waste is enough to make legacy recompute — and its
+    // answer, 49 portions, disagrees with the engine that owns the flag.
+    const v2 = await autoDisableOutlet('Cut over', { inventoryV2: true });
+    const { ing, dish } = await legacyRecipeDish(v2._id, {
+      stock: 5, isAvailable: false, unavailableReason: 'sold_out',
+    });
+
+    const result = await mutator.updateIngredientStock(
+      v2._id, [{ ingredientId: ing._id, delta: -0.001 }], { source: 'waste_log' },
+    );
+
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, false, 'legacy must not revive a dish the rule engine sold out');
+    assert.equal(after.unavailableReason, 'sold_out');
+    assert.deepEqual(result.affectedMenuItemIds, [], 'and must announce nothing, or the PWA renders legacy\'s answer');
+  });
+
+  it('(m) a legacy stock take does not darken a dish the v2 engine can still make', async () => {
+    // The other direction: a lost sale rather than an oversell, and just as much a
+    // second owner. Counting the legacy ingredient down to zero says nothing about
+    // what ingredients_v2 holds.
+    const v2 = await autoDisableOutlet('Cut over', { inventoryV2: true });
+    const { ing, dish } = await legacyRecipeDish(v2._id, { stock: 5, isAvailable: true });
+
+    const result = await mutator.updateIngredientStock(
+      v2._id, [{ ingredientId: ing._id, set: 0 }], { source: 'stock_take' },
+    );
+
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, true, 'legacy must not sell out a dish the rule engine says is makeable');
+    assert.deepEqual(result.affectedMenuItemIds, []);
+  });
+
+  it('(n) the legacy stock write itself still happens on a v2 outlet', async () => {
+    // Only availability is withheld. Legacy Ingredient.currentStock and its StockLog
+    // are still what the legacy inventory screens read and write, and those screens
+    // are Slice 3/4 — breaking them here would break the outlet, not protect it.
+    const v2 = await autoDisableOutlet('Cut over', { inventoryV2: true });
+    const { ing } = await legacyRecipeDish(v2._id, { stock: 5, isAvailable: true });
+
+    await mutator.updateIngredientStock(
+      v2._id, [{ ingredientId: ing._id, delta: -0.001 }], { source: 'waste_log' },
+    );
+
+    const fresh = await Ingredient.findById(ing._id).lean();
+    assert.equal(fresh.currentStock, 4.999, 'the legacy stock number still moves');
+    const logs = await StockLog.find({ ingredientId: ing._id }).lean();
+    assert.equal(logs.length, 1, 'and the legacy ledger row is still written');
+    assert.equal(logs[0].type, 'waste');
+  });
+
+  it('(o) the same waste entry still revives the dish on a legacy outlet', async () => {
+    // The other half, and the polarity check the guard needs: a legacy outlet's
+    // availability is still legacy's to decide, and the return contract callers key
+    // off — { affectedMenuItemIds, changes } — must still be populated for it.
+    const legacy = await autoDisableOutlet('Legacy');
+    const { ing, dish } = await legacyRecipeDish(legacy._id, {
+      stock: 5, isAvailable: false, unavailableReason: 'sold_out',
+    });
+
+    const result = await mutator.updateIngredientStock(
+      legacy._id, [{ ingredientId: ing._id, delta: -0.001 }], { source: 'waste_log' },
+    );
+
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, true, 'legacy outlet: this is still how a restocked dish comes back');
+    assert.deepEqual(result.affectedMenuItemIds, [String(dish._id)]);
+    assert.deepEqual(result.changes, [
+      { menuItemId: String(dish._id), isAvailable: true, reason: 'stock' },
+    ]);
+  });
+
+  it('(p) the same stock take still darkens the dish on a legacy outlet', async () => {
+    const legacy = await autoDisableOutlet('Legacy');
+    const { ing, dish } = await legacyRecipeDish(legacy._id, { stock: 5, isAvailable: true });
+
+    const result = await mutator.updateIngredientStock(
+      legacy._id, [{ ingredientId: ing._id, set: 0 }], { source: 'stock_take' },
+    );
+
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, false, 'legacy outlet: emptying the store still sells the dish out');
+    assert.deepEqual(result.affectedMenuItemIds, [String(dish._id)]);
+  });
+
+  it('(q) turning auto-disable on sweeps the v2 rules, not the legacy ones', async () => {
+    // The transition the guard would otherwise silently break. applyAutoAvailability is
+    // the turn-ON twin of the switch the v2 writer gates its writes behind, so on a
+    // cut-over outlet it has to ask the v2 rules. Legacy holds 5 kg of batter and would
+    // put this dish on sale; ingredients_v2 holds none, and that is the answer that
+    // counts.
+    const v2 = await autoDisableOutlet('Cut over', { inventoryV2: true });
+    const { dish } = await legacyRecipeDish(v2._id, {
+      stock: 5, isAvailable: true, unavailableReason: null,
+    });
+    const IngredientV2 = (await import('../../models/v2/Ingredient.js')).default;
+    const RecipeV2 = (await import('../../models/v2/Recipe.js')).default;
+    const v2Ing = await IngredientV2.create({
+      restaurantId: v2._id, name: 'Batter', unit: 'kg', stock: 0,
+    });
+    await RecipeV2.create({
+      restaurantId: v2._id,
+      scope: 'item',
+      match: String(dish._id),
+      lines: [{ ingredientId: v2Ing._id, qty: 0.1, unit: 'kg' }],
+    });
+
+    await mutator.applyAutoAvailability(v2._id);
+
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, false, 'the v2 rules say there is no batter, and they own the flag');
+    assert.equal(after.unavailableReason, 'sold_out');
   });
 });

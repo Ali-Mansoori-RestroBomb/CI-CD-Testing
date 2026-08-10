@@ -17,7 +17,7 @@ import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { routeOrderRestore } from '../services/v2/stockRouter.js';
-import { claimWholeOrderRestore } from '../services/v2/orderStockClaim.js';
+import { withWholeOrderRestoreClaim } from '../services/v2/orderStockClaim.js';
 
 // ── Shared restore helper ────────────────────────────────────────────────────
 
@@ -32,14 +32,17 @@ import { claimWholeOrderRestore } from '../services/v2/orderStockClaim.js';
  * the whole bill back again. Per-item voids and decrements do NOT come through
  * here and are deliberately unguarded.
  *
+ * The claim is released again if the restore throws, so a transient failure does
+ * not spend the one restore this bill is owed — see `withWholeOrderRestoreClaim`.
+ *
  * @param {import('mongoose').Document} order  - hydrated Order doc (has .items)
  * @param {string|import('mongoose').Types.ObjectId} restaurantId
  * @param {{ performedBy?: string }} opts
  */
 export async function restoreOrderStock(order, restaurantId, opts = {}) {
   try {
-    if (!(await claimWholeOrderRestore(order))) return;
-    await routeOrderRestore(order, restaurantId, { performedBy: opts.performedBy });
+    await withWholeOrderRestoreClaim(order, () =>
+      routeOrderRestore(order, restaurantId, { performedBy: opts.performedBy }));
   } catch (err) {
     console.error('[orderApproval] stock restore failed (non-fatal):', err.message);
   }

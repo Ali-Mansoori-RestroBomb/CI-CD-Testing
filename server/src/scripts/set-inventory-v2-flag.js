@@ -3,7 +3,8 @@ import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import { __clearFlagCache } from '../services/v2/inventoryFlag.js';
 import { recomputeWholeMenuV2 } from '../services/v2/recomputeAvailability.js';
-import { emitAvailabilityChange } from '../services/stockMutator.service.js';
+import { applyAutoAvailability, emitAvailabilityChange } from '../services/stockMutator.service.js';
+import { getIO } from '../sockets/io.js';
 
 /**
  * The only writer of `Restaurant.flags.inventoryV2`.
@@ -20,13 +21,29 @@ import { emitAvailabilityChange } from '../services/stockMutator.service.js';
  * and then recomputes the whole menu from v2 rules (`recomputeWholeMenuV2`) so
  * the clear does not leave a genuinely-empty dish back on sale.
  *
+ * Turning it OFF does the SAME TWO STEPS in the other engine's terms, and has
+ * to: spec §10 lists "reversible by flag" as the migration's mitigation, and it
+ * was not. A dish the v2 engine had darkened stayed dark after a rollback with
+ * nobody left to revive it — the midnight cron only refills dishes carrying
+ * `stockTrackingEnabled` and a `dailyStock`, which a recipe-driven outlet does
+ * not have, and legacy's incremental recompute only fires when an ingredient
+ * moves, which never happens for a dish nobody can order. So a rollback clears
+ * v2's sold-out marks and then re-derives from the legacy recipes
+ * (`applyAutoAvailability`, legacy's own turn-on sweep). Both directions sit
+ * behind the same auto-disable switches, so an outlet that never opted into
+ * auto-darkening gets a shadow pass and no menu change, in either direction.
+ *
  * @param {string|ObjectId} restaurantId
  * @param {boolean} enabled
  * @param {{ acceptNoSoldOut?: boolean }} [opts]
  *   `acceptNoSoldOut` is the operator saying, on purpose, that this outlet may
  *   cut over with no sold-out mechanism at all. See `assertSoldOutSurvives`.
  * @returns {Promise<{ restaurantId: string, enabled: boolean, previous: boolean,
- *   clearedSoldOut: number, recomputed: number, refused?: true, reason?: string }>}
+ *   clearedSoldOut: number, recomputed: number, announced: boolean,
+ *   refused?: true, reason?: string }>}
+ *   `announced` is false when there was no socket server in this process to
+ *   announce on — which is the case for every CLI run. See the note where the
+ *   CLI prints its result.
  */
 export async function setInventoryV2Flag(restaurantId, enabled, opts = {}) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
@@ -42,7 +59,8 @@ export async function setInventoryV2Flag(restaurantId, enabled, opts = {}) {
     if (refusal) {
       return {
         restaurantId: String(rid), enabled: false, previous,
-        clearedSoldOut: 0, recomputed: 0, refused: true, reason: refusal,
+        clearedSoldOut: 0, recomputed: 0, announced: false,
+        refused: true, reason: refusal,
       };
     }
   }
@@ -55,14 +73,27 @@ export async function setInventoryV2Flag(restaurantId, enabled, opts = {}) {
   // legacy still owns — a stale `false` here would silently no-op the recompute.
   __clearFlagCache();
 
-  const clearedSoldOut = enabled ? await clearStaleSoldOut(rid) : 0;
+  // A rollback only has something to undo if the outlet was actually on v2. An
+  // `off` re-run against an outlet that is already off must change nothing —
+  // sweeping there would clear sold-out marks the LEGACY per-dish counter had
+  // made, on an outlet that never left legacy.
+  const changingHands = enabled || previous;
+
+  const clearedSoldOut = changingHands ? await clearStaleSoldOut(rid) : 0;
   // Clear, THEN recompute. The clear is deliberately indiscriminate — it cannot
   // tell yesterday's stale mark from a dish that really is out — so on its own it
   // puts genuinely-empty dishes back on sale and leaves them there: the
   // incremental recompute only fires for ingredients that move, and nothing moves
   // for a dish nobody can order. Legacy pairs its own turn-on with exactly this
-  // full sweep (applyAutoAvailability).
-  const recomputed = enabled ? (await recomputeWholeMenuV2(rid)).affectedMenuItemIds.length : 0;
+  // full sweep (applyAutoAvailability), which is also what the rollback below
+  // uses — by then the flag is off and the cache cleared, so it takes the legacy
+  // branch and reads legacy recipes against legacy stock.
+  let recomputed = 0;
+  if (enabled) {
+    recomputed = (await recomputeWholeMenuV2(rid)).affectedMenuItemIds.length;
+  } else if (changingHands) {
+    recomputed = (await applyAutoAvailability(rid)).affectedMenuItemIds.length;
+  }
 
   return {
     restaurantId: String(rid),
@@ -70,6 +101,8 @@ export async function setInventoryV2Flag(restaurantId, enabled, opts = {}) {
     previous,
     clearedSoldOut,
     recomputed,
+    // Whether the menu change above actually reached anyone. See the CLI block.
+    announced: !!getIO(),
   };
 }
 
@@ -132,17 +165,26 @@ async function assertSoldOutSurvives(rid, restaurant, opts) {
  * midnight cron that used to revive it skips v2 outlets now (Task 9), and the v2
  * engine only re-evaluates a dish when one of its ingredients moves — which, for
  * a dish nobody can order, never happens. So the mark has to be cleared in the
- * same operation that sets the flag — and then re-derived, which the caller does.
+ * same operation that changes the flag — and then re-derived, which the caller does.
  *
  * Two things are deliberately left alone, because both are the owner speaking
  * rather than the counter: an explicit `unavailableReason: 'manual'`, and
  * anything in `availabilityMode: 'manual'` — the same hold the recompute itself
  * refuses to override. Only `sold_out` on an auto-mode dish is the counter's.
  *
- * It announces what it changed, for the same reason every other writer of this
- * field does (legacy `clearStockDisables` included): a PWA, KDS or dashboard that
- * is already open renders pre-cutover availability until something tells it
- * otherwise, and nothing else will.
+ * Symmetric: a ROLLBACK runs the same sweep, because the marks needing clearing
+ * are then v2's and legacy has no mechanism that would ever revive them (see
+ * `setInventoryV2Flag`). The caller re-derives afterwards in whichever engine now
+ * owns the field.
+ *
+ * It attempts to announce what it changed, for the same reason every other writer
+ * of this field does (legacy `clearStockDisables` included): a PWA, KDS or
+ * dashboard that is already open renders pre-cutover availability until something
+ * tells it otherwise. Under `npm run inventory-v2:flag` that attempt is a no-op —
+ * `emitAvailabilityChange` resolves the socket server through `getIO()`, and
+ * `setIO` is called from exactly one place, `server.js`, so a one-shot script
+ * process has none. The caller reports that as `announced: false` and the CLI
+ * prints what to do instead; do not read this call as a delivery guarantee.
  */
 async function clearStaleSoldOut(rid) {
   const stale = await MenuItem.find({
@@ -181,7 +223,34 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.exit(1);
   }
   console.log(result.enabled
-    ? `\nOutlet is now on inventory v2. The migration script will refuse to re-run against it.\n${result.clearedSoldOut} dish(es) carrying a stale "sold out" mark from the legacy counter were put back on the menu; manual holds were left alone.\nThe whole menu was then re-derived from the v2 rules: ${result.recomputed} dish(es) changed.\n\nNote: each server process caches this flag for up to 30 seconds, so a PM2 cluster keeps routing to the legacy engine for that long. Cut over during a quiet minute, or restart the workers.`
-    : '\nOutlet is back on legacy inventory. Nothing on the menu was changed — the midnight reset owns availability again.');
+    ? `\nOutlet is now on inventory v2. The migration script will refuse to re-run against it.\n${result.clearedSoldOut} dish(es) carrying a stale "sold out" mark from the legacy counter were put back on the menu; manual holds were left alone.\nThe whole menu was then re-derived from the v2 rules: ${result.recomputed} dish(es) changed.`
+    : `\nOutlet is back on legacy inventory — availability belongs to the legacy engine and the midnight reset again.\n${result.clearedSoldOut} dish(es) carrying a "sold out" mark the rule engine had made were put back on the menu; manual holds were left alone.\nThe whole menu was then re-derived from the legacy recipes: ${result.recomputed} dish(es) changed.`);
+
+  // The one thing this script CANNOT do, said plainly rather than left to be
+  // discovered. Every writer of MenuItem.isAvailable announces itself on
+  // `menu:availability_changed`, and the sweep above tried to — but
+  // `emitAvailabilityChange` resolves the server through `getIO()`, and `setIO`
+  // is called from exactly one place, `server.js`. A CLI process is not that
+  // process, so the emit is a no-op every single time this is run the documented
+  // way, while the plan treats the announcement as load-bearing.
+  //
+  // Not worth building: this process has no clients attached to it — they are
+  // attached to the API workers — so "making the CLI announce" means either
+  // standing up a socket server nobody is connected to, or adding a Redis
+  // emitter and a hard Redis dependency to a script that today needs only
+  // MONGODB_URI. The operator already has to restart the workers for the 30s
+  // flag cache, and a restart is a STRONGER refresh than the event: it drops
+  // every socket, so every PWA, KDS and dashboard reconnects and refetches.
+  if (!result.announced) {
+    console.log(
+      '\nNo `menu:availability_changed` event was sent — a CLI process has no socket server,'
+      + '\nso every PWA, KDS and dashboard currently open is still rendering the availability it'
+      + '\nhad before this ran. Each API worker also caches this flag for up to 30 seconds and'
+      + '\nkeeps routing punches to the old engine until it expires.'
+      + '\n\nRestart the API workers now (`pm2 reload <app>`). That clears both: the flag cache,'
+      + '\nand every open client, which reconnects and refetches the menu.'
+      + '\nCut over during a quiet minute.',
+    );
+  }
   await mongoose.disconnect();
 }

@@ -113,7 +113,8 @@ export async function recomputeAvailabilityV2(restaurantId, ingredientIds) {
   if (!ingOids.length) return empty();
 
   // A fixed number of queries, whatever the size of the blast radius: four here,
-  // plus one for the combos and one for their own rules, plus a conditional top-up.
+  // plus, when the outlet has combos in range, one for those combos, one for the
+  // combos holding them, and one for their own rules, plus a conditional top-up.
   // Never one per dish and never one per combo — one servable() call per affected
   // dish would be a round-trip per dish, inside a punch.
   //
@@ -154,7 +155,8 @@ export async function recomputeAvailabilityV2(restaurantId, ingredientIds) {
   // re-judged; `_id` catches a combo whose OWN rule was, and without it that combo
   // is absent from `combos` entirely — the combo pass never runs for it and the leaf
   // pass revives it on its own rule alone while a component is still dark.
-  const [ings, combos] = await Promise.all([
+  const COMBO_FIELDS = '_id isAvailable availabilityMode manualUnavailableUntil unavailableReason comboItems';
+  const [ings, ruledCombos] = await Promise.all([
     IngredientV2.find({ _id: { $in: allIngIds }, restaurantId: rid })
       .select('_id stock unit isActive')
       .lean(),
@@ -166,15 +168,50 @@ export async function recomputeAvailabilityV2(restaurantId, ingredientIds) {
         { 'comboItems.menuItemId': { $in: menuItemIds } },
       ],
     })
-      .select('_id isAvailable availabilityMode manualUnavailableUntil unavailableReason comboItems')
+      .select(COMBO_FIELDS)
       .lean(),
   ]);
   const ingredientById = new Map(ings.map((i) => [String(i._id), i]));
+  const combos = ruledCombos;
   const comboIds = new Set(combos.map((c) => String(c._id)));
 
-  // The components come back in the SAME find as the ruled dishes — their ids are
-  // known by now — so the combo pass never costs a second menu round-trip, and
-  // never one per component. The combos' own rules ride along in that round-trip.
+  // One more level UP: the combos that hold the combos found above.
+  //
+  // The query before this one reaches a combo from a dish whose rules moved — its
+  // own, or a component's — which is exactly one step from the leaf. The two-round
+  // feedback below then resolves one level of combo-inside-combo, and that machinery
+  // was unreachable for the case it was built for: with a leaf inside an inner combo
+  // inside an outer one, only the leaf and the inner were candidates, so the leaf
+  // sold out, both darkened, and the outer stayed on sale with its only component
+  // dark. The code half-supported nesting while the comment claimed it did not.
+  //
+  // Exactly one extra hop, matching exactly the one extra round of judgement. A combo
+  // holding a combo holding a combo is still out of scope in both — the candidate set
+  // stops here and round two would read the middle one's round-one verdict, which is
+  // itself computed from a published flag. Keeping the two limits equal is what makes
+  // "one level deep" a statement about the engine rather than about one of its halves.
+  // Skipped entirely when this outlet has no combos in the blast radius, so the common
+  // case pays nothing.
+  if (comboIds.size) {
+    const comboOids = [...comboIds].map(toObjectId).filter(Boolean);
+    const holders = await MenuItem.find({
+      restaurantId: rid,
+      isCombo: true,
+      'comboItems.menuItemId': { $in: comboOids },
+      _id: { $nin: comboOids },
+    })
+      .select(COMBO_FIELDS)
+      .lean();
+    for (const h of holders) {
+      combos.push(h);
+      comboIds.add(String(h._id));
+    }
+  }
+
+  // The components — of both levels of combo, since `combos` now holds both — come
+  // back in the SAME find as the ruled dishes, their ids being known by now. So the
+  // combo pass costs a fixed number of menu round-trips and never one per component.
+  // The combos' own rules ride along in this one.
   const componentIds = [
     ...new Set(combos.flatMap((c) => (c.comboItems || []).map((ci) => String(ci.menuItemId)))),
   ];
@@ -333,7 +370,10 @@ export async function recomputeAvailabilityV2(restaurantId, ingredientIds) {
     // components that are themselves combos, because a combo THIS pass just darkened
     // must not be read back at its pre-flip flag by the combo holding it. Exactly two
     // rounds is what keeps it one level deep and what makes a self-referential combo
-    // or an A-holds-B-holds-A pair terminate instead of spinning.
+    // or an A-holds-B-holds-A pair terminate instead of spinning. The candidate query
+    // above reaches exactly one level up for the same reason — a third level is
+    // outside both halves, and the two limits have to agree or the code supports a
+    // depth its comments deny.
     const settled = new Map(componentServable);
     for (const combo of live) {
       settled.set(String(combo._id), judge(combo, componentServable) ? Infinity : 0);

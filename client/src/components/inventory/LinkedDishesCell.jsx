@@ -35,13 +35,20 @@ function statusTone(d) {
  * four Halves, or two Fulls, and an operator who reads it as four Fulls is two
  * short. So a sized dish never shows the number on its own; it shows the size the
  * count is in. A dish with no sizes has nothing to qualify.
+ *
+ * The unit is spelled out. This read `{maxServable} svg` — the literal three
+ * letters, so the cell said "4 svg" on screen. It is the one abbreviation on the
+ * page and it abbreviates the only word that makes the number mean anything;
+ * `maxServable` counts portions the kitchen can still serve, so the word is
+ * "servings". Pre-existing, and this slice carried it through when the expression
+ * moved into a component, which is as good as writing it.
  */
 function StatusLabel({ dish }) {
   if (!dish.isAvailable) return <><PauseIcon /><span>sold out</span></>;
   if (dish.maxServable == null) return '—';
   return (
     <>
-      {dish.maxServable} svg
+      {dish.maxServable} {dish.maxServable === 1 ? 'serving' : 'servings'}
       {dish.maxServableVariant ? (
         <span className="opacity-70">· {dish.maxServableVariant}</span>
       ) : null}

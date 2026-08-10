@@ -337,10 +337,16 @@ describe('the v2 engine resolves combos from their components', () => {
     );
   });
 
-  it('(m) a combo inside a combo terminates instead of recursing', async () => {
-    // One level deep, as legacy. The inner combo resolves from its own component;
-    // the outer one is NOT expanded through it — it would need a cycle guard and a
-    // resolution order, and neither engine has ever had them.
+  it('(m) a combo holding a combo is re-judged, and terminates instead of recursing', async () => {
+    // REWRITTEN. This used to assert the outer combo was left ON. That was the
+    // documented "one level deep" limit — but only half of the engine observed it.
+    // The two-round feedback below exists precisely for combo-in-combo, and the
+    // candidate query reached only one step from the leaf, so the outer combo was
+    // never a candidate: the leaf sold out, the leaf and the inner combo darkened,
+    // and the outer stayed on sale with its only component dark. Orderable, and
+    // nothing would have healed it. The candidate query now reaches one level up,
+    // which is the same one level the judgement propagates — see (m2) for where the
+    // limit now actually is.
     const r = await cutOverOutlet();
     const espresso = await dish(r._id, 'Espresso');
     const inner = await comboOf(r._id, 'Inner', [espresso]);
@@ -354,9 +360,58 @@ describe('the v2 engine resolves combos from their components', () => {
     assert.equal(res.applied, 1, 'the stock write completed — no hang, no throw');
     assert.equal((await reload(inner._id)).isAvailable, false, 'one level deep resolves');
     assert.equal(
-      (await reload(outer._id)).isAvailable, true,
-      'the second level is out of scope and must be left alone, not recursed into',
+      (await reload(outer._id)).isAvailable, false,
+      'and so does the combo holding it — selling it would sell a dish that is gone',
     );
+  });
+
+  it('(m2) three levels of combo stop at two, without recursing', async () => {
+    // Where the limit actually is now, pinned so it cannot drift silently. The
+    // candidate query reaches one level up from the combos it found, and the
+    // judgement propagates one level; a combo holding a combo holding a combo is
+    // outside both. Left alone is the honest outcome — the alternative is a
+    // recursion that needs a cycle guard and a resolution order this engine has
+    // never had.
+    const r = await cutOverOutlet();
+    const espresso = await dish(r._id, 'Espresso');
+    const inner = await comboOf(r._id, 'Inner', [espresso]);
+    const middle = await comboOf(r._id, 'Middle', [inner]);
+    const outermost = await comboOf(r._id, 'Outermost', [middle]);
+    const ing = await beans(r._id, 0.018);
+    await itemRule(r._id, espresso._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
+
+    const res = await move(r._id, ing._id, -0.018);
+    await flushEmits();
+
+    assert.equal(res.applied, 1, 'the stock write completed — no hang, no throw');
+    assert.equal((await reload(inner._id)).isAvailable, false);
+    assert.equal((await reload(middle._id)).isAvailable, false, 'two levels resolve');
+    assert.equal(
+      (await reload(outermost._id)).isAvailable, true,
+      'the third is out of scope in both halves, and stays that way',
+    );
+  });
+
+  it('(m3) a self-referential combo terminates', async () => {
+    // The reason the depth is two fixed rounds rather than a recursion. A combo
+    // that lists itself, and an A-holds-B-holds-A pair, are both reachable through
+    // the widened candidate query; neither may spin.
+    const r = await cutOverOutlet();
+    const espresso = await dish(r._id, 'Espresso');
+    const a = await comboOf(r._id, 'A', [espresso]);
+    const b = await comboOf(r._id, 'B', [a]);
+    await MenuItem.updateOne({ _id: a._id }, {
+      $set: { comboItems: [{ menuItemId: espresso._id, quantity: 1 }, { menuItemId: b._id, quantity: 1 }] },
+    });
+    const ing = await beans(r._id, 0.018);
+    await itemRule(r._id, espresso._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
+
+    const res = await move(r._id, ing._id, -0.018);
+    await flushEmits();
+
+    assert.equal(res.applied, 1, 'the cycle terminated — no hang, no stack overflow');
+    assert.equal((await reload(a._id)).isAvailable, false, 'the espresso is gone, so A is');
+    assert.equal((await reload(b._id)).isAvailable, false, 'and B holds A');
   });
 
   it('(n) a combo flip is announced with reason "combo"', async () => {
@@ -432,8 +487,10 @@ describe('the v2 engine resolves combos from their components', () => {
 
   it('(q) resolving many combos costs a constant number of queries', async () => {
     // Task 11 pinned the recompute at four queries whatever the blast radius. The
-    // combo pass adds two, and only two: one MenuItem.find for the combos, and one
-    // RecipeV2.find for their own item-scope rules. The second has to be a real
+    // combo pass adds three, and only three: one MenuItem.find for the combos, one
+    // more for the combos holding THOSE (see (m)/(m2) — without it the outer combo
+    // is never a candidate and stays on sale over a dark component), and one
+    // RecipeV2.find for their own item-scope rules. The last has to be a real
     // read — a combo with no rule and a combo whose rule nobody re-evaluated are
     // different answers, and only the database tells them apart (see (r)).
     //
@@ -470,7 +527,7 @@ describe('the v2 engine resolves combos from their components', () => {
 
     await grow(0, 6);
     const six = await measure();
-    assert.deepEqual(six.queries, { rules: 2, ingredients: 1, menu: 2 });
+    assert.deepEqual(six.queries, { rules: 2, ingredients: 1, menu: 3 });
     assert.equal(six.res.changes.length, 12, 'six dishes and six combos all went dark');
 
     await grow(6, 12);

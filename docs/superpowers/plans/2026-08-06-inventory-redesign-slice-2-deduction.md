@@ -26,12 +26,18 @@
 
 ---
 
-## Cutover preconditions for `flags.inventoryV2` — SATISFIED by Task 11
+## Cutover preconditions for `flags.inventoryV2` — ONE IS STILL OPEN
 
-Three gates. The two that previously blocked setting `flags.inventoryV2` on any outlet
-are closed; the third is enforced by the cutover script itself and requires a decision
-from whoever runs it. Kept as a record of what they were and what closed them, because
-anyone reviewing a cutover needs to know these were checked rather than forgotten.
+**STOP. Precondition 4 below is not satisfied and cannot be satisfied in this slice.
+No outlet may have `flags.inventoryV2` set until Slice 3 or 4 has shipped.** Nothing on
+the v2 side can put stock *in*, so a cut-over outlet's `IngredientV2.stock` only ever
+falls, and the number cannot be corrected through any screen the product exposes.
+
+Four gates. Two of the three that previously blocked setting `flags.inventoryV2` are
+closed; the third is enforced by the cutover script itself and requires a decision from
+whoever runs it. The fourth was found by the whole-slice review and is the one that now
+blocks. Kept as a record of what each was and what closed it, because anyone reviewing a
+cutover needs to know these were checked rather than forgotten.
 
 ### Precondition 1 — something on the v2 side must own `isAvailable` — CLOSED
 
@@ -63,6 +69,25 @@ Two guards worth knowing about at cutover time:
   migrating a trading outlet would have rewritten the menu it was selling from.
 - It resolves `item` scope only. See "Known limits" below.
 
+**And the legacy writer had to be stood down too — the whole-slice review found a third
+one.** Tasks 6 and 9 covered the per-dish counter on the punch path, the midnight cron
+and `menu.controller.resetAllStock`. Nobody covered legacy `recomputeAvailability` in
+`stockMutator.service.js`, which every legacy inbound write path still reaches, because
+the migration COPIES rather than deletes and a migrated outlet keeps its legacy `Recipe`
+and `Ingredient` rows. It sits behind the *same* two auto-disable switches as the v2
+writer, so on an outlet configured the way the CLI recommends (Precondition 3) both were
+live on one field: a legacy **waste entry of one gram** put a dish back on the menu that
+v2 has no stock for, and a legacy **stock take to zero** darkened a dish v2 can still
+make. It now returns `{ affectedMenuItemIds: [], changes: [] }` for a v2 outlet, checked
+at the persistence point where the restaurant document is read anyway — so it costs no
+extra query, adds no new failure mode to a function reached from ~15 call sites, and is
+the one line that could ever make the second writer visible. Its turn-ON twin,
+`applyAutoAvailability`, sweeps the **v2** rules on a v2 outlet rather than becoming a
+silent no-op; the turn-OFF twin `clearStockDisables` is correct on both engines
+unchanged. `soldOutOwnership.test.js` (l)–(q) drive the real mutator against real
+documents in both directions, so the suite's title — "sold-out has exactly one owner per
+outlet" — is now true rather than aspirational.
+
 ### Precondition 2 — cutover must clear stale sold-out marks — CLOSED
 
 **Was:** `set-inventory-v2-flag.js` set the flag and nothing else, so an outlet cut over
@@ -73,8 +98,19 @@ last legacy service would keep that dish dark permanently.
 revives `isAvailable: false` + `unavailableReason: 'sold_out'` across that outlet's menu
 and reports the count as `clearedSoldOut`. It leaves alone both an explicit
 `unavailableReason: 'manual'` and anything in `availabilityMode: 'manual'` — the same
-hold the recompute itself refuses to override. Turning the flag **off** clears nothing;
-the midnight cron owns the field again from that moment.
+hold the recompute itself refuses to override.
+
+**Turning the flag OFF now does the same two steps in the other engine's terms.** It used
+to do nothing but write the flag, on the reasoning that the midnight cron takes the field
+back — which is false for the outlet shape that matters. The cron only refills dishes
+carrying `stockTrackingEnabled` and a `dailyStock`, and a recipe-driven outlet has
+neither, so a dish v2 had darkened stayed dark after a rollback with nobody left to
+revive it. Since spec §10 offers "reversible by flag" as the mitigation for a bad
+migration, that made the CLI's "Nothing on the menu was changed" a defect written down as
+a guarantee. A rollback now clears v2's `sold_out` marks and re-derives from the legacy
+recipes via legacy's own `applyAutoAvailability`. It is skipped entirely when the outlet
+was not on v2 to begin with, so an `off` re-run cannot clear sold-outs the legacy
+per-dish counter made this service.
 
 **Clear, then re-derive.** The sweep on its own is only half a cutover: it cannot tell
 yesterday's stale mark from a dish that genuinely has no ingredients, so it puts the
@@ -82,10 +118,26 @@ second kind back on sale and leaves it there — the incremental recompute only 
 an ingredient moves, and nothing moves for a dish nobody can order. `setInventoryV2Flag`
 therefore follows the sweep with `recomputeWholeMenuV2(rid)` (the v2 counterpart of
 legacy's `applyAutoAvailability`, which legacy runs on exactly the same transition) and
-reports the count as `recomputed`. The sweep also **announces itself** on
-`menu:availability_changed`, as legacy's `clearStockDisables` does: every PWA, KDS and
-dashboard already open would otherwise keep rendering pre-cutover availability until it
-happened to refetch.
+reports the count as `recomputed`.
+
+**The announcement is the half this script cannot deliver, and the plan used to claim it
+could.** The sweep calls `emitAvailabilityChange` as legacy's `clearStockDisables` does,
+but that resolves the server through `getIO()` and `setIO` is called from exactly one
+place — `server.js`. Run the documented way (`npm run inventory-v2:flag`) there is no
+socket server in the process, so **the emit is a no-op every single time**, and every PWA,
+KDS and dashboard already open keeps rendering pre-cutover availability.
+
+Decided: **say so, do not build it.** A CLI process has no clients attached to it — they
+are attached to the API workers — so "make the CLI announce" means either standing up a
+socket server nobody is connected to, or adding `@socket.io/redis-emitter` and a hard
+Redis dependency to a script that today needs only `MONGODB_URI` (and Redis is optional
+in this deployment, present only in cluster mode). Meanwhile the operator **already has
+to restart the workers** for the 30s flag cache below, and a restart is a *stronger*
+refresh than the event: it drops every socket, so every client reconnects and refetches
+the menu. `setInventoryV2Flag` therefore returns `announced` — true only when there really
+was a socket server — and the CLI prints the concrete remedy (`pm2 reload`) when there was
+not, instead of implying an announcement went out. Pinned by `(w)`/`(x)` in
+`set-inventory-v2-flag.test.js`.
 
 Ordering that is load-bearing: `__clearFlagCache()` runs **between** the flag write and
 the sweep. `recomputeAvailabilityV2` refuses to touch a menu it believes legacy still
@@ -122,6 +174,39 @@ re-run with `--accept-no-sold-out` to take the loss deliberately. An outlet with
 auto-disable already on, or with no tracked dishes at all, is never prompted: nothing is
 being removed in either case. Turning the flag **off** is never blocked.
 
+### Precondition 4 — stock must be able to go IN — **OPEN. THIS BLOCKS CUTOVER.**
+
+**The trap:** `applyStockChange` — the only writer of `IngredientV2.stock` — has exactly
+two production callers: the order engine, which is always negative on a sale, and the
+one-shot migration. Every *inbound* path in the product — roughly fifteen call sites of
+`updateIngredientStock`: PO receive, quick purchase, the daily register, a stock take, a
+waste entry, an expense with stock lines, a preparation, the brain's internal write-back
+— writes the **legacy** `Ingredient.currentStock`, and nothing mirrors them across. So on
+a cut-over outlet `IngredientV2.stock` is **monotonically decreasing**.
+
+Reproduced: 1 kg of batter, punch 10 dosas → v2 stock 0 and the dish sold out. The owner
+restocks 5 kg through the only write path the product exposes → legacy `currentStock`
+goes 1 → 6, `IngredientV2.stock` is **still 0**, and the dish stays dark. The ledger
+invariant (`stock === Σ StockLog.quantity`) still holds perfectly; it is the number that
+is wrong, and there is no screen that can correct it.
+
+**Second face of the same root — the read model.** Task 10 made the inventory page and
+the engine share `servableAnyVariantDetail`, which is true and was worth doing, but
+`unifiedInventory.controller.js` still reads legacy `Ingredient` and legacy `Recipe`. On
+a v2 outlet the page and the engine therefore share a *function* and answer from
+*different stores*: the page prints what legacy thinks and the menu shows what v2 thinks.
+Whoever builds Slice 3 has to move both halves — the inbound writers **and** this read —
+or the page will simply disagree in a new way.
+
+**Not built here, deliberately.** The inbound writers *are* the stock screens, and the
+stock screens are Slices 3, 4 and 6. Building a mirror inside `updateIngredientStock`
+now would be a second write path to `IngredientV2.stock` — the exact thing
+`applyStockChange` exists to prevent — and it would be thrown away in Slice 3.
+
+**Closes when:** the stock screens write through `applyStockChange`, and
+`/inventory/unified` reads `IngredientV2`/`RecipeV2` for a v2 outlet. Until then
+`set-inventory-v2-flag.js` may be run only against a test outlet.
+
 ### Cutover note — the 30s flag cache is per-process
 
 `isInventoryV2` memoises for 30s in module scope. Under PM2 cluster each worker holds its
@@ -133,8 +218,8 @@ after; the CLI prints this reminder.
 
 ### Known limits to weigh before turning the flag on
 
-None of these blocks cutover. The first is now closed; the other two are real,
-deliberate, and unchanged.
+None of these blocks cutover (Precondition 4 above does). The first is now closed; the
+other two are real, deliberate, and unchanged.
 
 - ~~**Combos never sell out.**~~ **CLOSED by Task 12.** `comboServable()` now resolves a
   combo from its components and `recomputeAvailabilityV2` runs a combo pass after the
@@ -144,6 +229,14 @@ deliberate, and unchanged.
   `isAvailable` from the database *before* its own `bulkWrite` and so always sees
   pre-flip values. The one case legacy did get right (a *sibling* already dark) is
   preserved. Cutover is now an improvement on combos, not a regression.
+
+  **Depth is two levels, and both halves of the engine now agree on that.** The
+  whole-slice review found the candidate query reaching only one step from the leaf
+  while the judgement propagated one level further, so a leaf inside an inner combo
+  inside an outer one left the outer on sale over a dark component. The combos query is
+  followed by one more `MenuItem.find` for the combos holding those combos; a third
+  level is outside both halves and is left alone. `comboServable.test.js` (m)/(m2)/(m3)
+  pin the boundary and that a cycle terminates.
 - **Only `item` scope gates a dish.** `category`, `option`, `bill` and `order_type`
   rules deduct but never darken. That is deliberate: `bill`/`order_type` are per-order
   packaging (running out of bags must not dark the whole menu), `option` is a modifier
@@ -2683,7 +2776,7 @@ the same servableFromLines."
 
 - Every order channel — POS, PWA, kiosk, round-adds, reconcile **and Swiggy/Zomato** — deducts through one entry point that receives the whole order.
 - A deduction failure writes an `InventoryAlert` the owner can see, and rethrows so callers can decide.
-- `MenuItem.isAvailable` has **at most** one writer per outlet — the legacy per-dish counter for legacy outlets, and for v2 outlets nobody, because the legacy writers now stand down for them and no v2 writer has been built. "At most one" is what this slice can deliver and is enough for it, since the flag is off everywhere; giving v2 outlets their one writer is Precondition 1 of the cutover gates at the top of this plan. Both legacy mechanisms retire in Slice 7.
+- `MenuItem.isAvailable` has **exactly one** writer per outlet — the legacy mechanisms for a legacy outlet, and `services/v2/recomputeAvailability.js` for a v2 one. All three legacy routes to the field (the per-dish counter on the punch path, the midnight cron plus `resetAllStock`, and `recomputeAvailability` in `stockMutator.service.js`) stand down for a v2 outlet; the v2 writer refuses to touch a legacy one. Both legacy mechanisms retire in Slice 7.
 - The inventory page's `maxServable` and the engine's `servable()` are the same function.
 - `flags.inventoryV2` has a writer, and the migration CLI exits cleanly when it refuses.
 - With the flag off — which is every outlet — behaviour is unchanged and the legacy suites are green.
@@ -2859,6 +2952,13 @@ Measured with `mongoose.set('debug')`, counting driver ops on a pass that flips:
 Two more than Task 11 at worst, and flat in both dishes and combos: doubling the fixture
 does not move the count. `comboServable.test.js` (q) pins that by measuring twice.
 
+**Amended by the closing pass (finding I6):** one further `menuitems.find` — the combos
+holding the combos above — so the rows with combos read 8 and 9 rather than 7 and 8, and
+(q) now pins `{ rules: 2, ingredients: 1, menu: 3 }`. Still flat: it is one query per
+level, not one per combo, and the doubling assertion is unchanged and still the point.
+The row with no combos is untouched; the extra query is skipped when nothing in the blast
+radius is a combo.
+
 Six decisions worth recording:
 
 1. **The combo pass is keyed on every dish being re-judged, not only the ones that flip.**
@@ -2930,15 +3030,15 @@ Six decisions worth recording:
    `dishesAffected` summary already asks.
 6. **The fold changed what the number MEANS, so the page had to say which size it is
    in.** The base quantity erred low, which is safe; best-size-still-cookable errs high.
-   An owner whose Biryani sells mostly Full reads "3 svg" and gets two. So
+   An owner whose Biryani sells mostly Full reads "3 servings" and gets two. So
    `servableAnyVariantDetail` returns the winning descriptor alongside the count, the
-   controller sends `maxServableVariant`, and `LinkedDishesCell` renders "4 svg · Half"
+   controller sends `maxServableVariant`, and `LinkedDishesCell` renders "4 servings · Half"
    on a sized dish and the bare count on a dish that has no sizes. `statusTone`'s `< 5`
    amber threshold is left alone — it is now less sensitive on exactly the sized dishes,
    but there is no principled replacement number, and the qualifier is what lets the
    operator do the arithmetic themself. The same pass floors `servableAnyVariant` at
    zero: `servableFromLines` reports the raw ratio and stock really can go negative, so
-   the plain path printed "-50 svg" where the sized path printed "0". The `⏸` in the
+   the plain path printed "-50 servings" where the sized path printed "0". The `⏸` in the
    sold-out pill became an inline `<svg>`; this client has no icon library and no emoji.
 
 Two tests were renumbered rather than added to. `soldOutV2.test.js` (l) pinned
@@ -2948,6 +3048,39 @@ combos, so its `RecipeV2.find` count is untouched). `comboServable.test.js` (q) 
 have to be read. Neither is a weakening of the property those tests protect, and (q) now
 proves it directly rather than by ceiling: it measures at six combos, doubles the menu to
 twelve, and asserts the three counts are *identical*.
+
+---
+
+## Whole-slice review — the closing pass
+
+Twelve tasks were each reviewed and fixed on their own. A review of the slice as a whole
+then found interactions no per-task review could see: three of the twelve fixes gated
+three of four routes to one field, two engines answered from two stores through one
+function, and a claim was released before the work it protected. All of the following are
+unreachable today — the flag is off everywhere — which is exactly why the slice is safe
+to merge and why none of it could be found by running it.
+
+| # | Finding | Disposition |
+|---|---|---|
+| C1 | Legacy `recomputeAvailability` was an ungated **third** writer of `isAvailable`, reached by every legacy inbound path on a migrated outlet | **Fixed.** Gated at the persistence point (no extra query); `applyAutoAvailability` routes to the v2 sweep. `soldOutOwnership.test.js` (l)–(q) |
+| C2 | Nothing on the v2 side can put stock **in**: `IngredientV2.stock` only ever falls, and `/inventory/unified` still reads the legacy store | **Recorded, not built** — Precondition 4 above, blocking. The inbound writers are the stock screens, i.e. Slices 3/4/6; a mirror inside `updateIngredientStock` would be a second writer of `stock` and thrown away next slice |
+| I3 | A failed restore stamped `stockRestoredAt` and never released it, so the real cancel returned nothing | **Fixed.** `withWholeOrderRestoreClaim` releases conditionally on the stamp it wrote, keeping the claim race-safe. All three call sites use the wrapper |
+| I4 | The cutover announcement is a no-op in the only way cutover is run | **Fixed by telling the truth**, not by building an emitter — see Precondition 2 for the reasoning. `announced` in the result, `pm2 reload` in the CLI output |
+| I5 | Turning the flag off was not a rollback | **Fixed.** Symmetric clear + re-derive, skipped when the outlet was never on v2. Test (g) rewritten: it had encoded the defect as a guarantee |
+| I6 | A combo holding a combo was never a candidate, so the outer stayed on sale over a dark component | **Fixed.** One more `MenuItem.find` reaching one level up, matching the one extra round of judgement. (m) rewritten, (m2)/(m3) added, (q) re-pinned at the new constant and still proves invariance by doubling |
+| M7 | Restoring an aggregator bill with an unmapped line wrote a spurious `critical` `stock_apply_failed` on every restore | **Fixed** in `orderStock.service.js`, so it covers the drawer Reject and an ordinary cancel too, not just the Dyno path. Narrowed to `no_menu_item` on the restore direction only — a punch that cannot be calculated still alerts |
+| M8 | `scopesHit` computed per punch and never read; `servable()` has no production caller | `scopesHit` **removed**. `servable()` **kept with a justification**: it is the only executable statement of the no-rule-is-Infinity convention that `comboServable` depends on by name, and deleting it would leave that convention documented against nothing. Delete it in Slice 3/6 if no read model reaches for it |
+| M9 | `LinkedDishesCell` rendered the literal token `svg` — "4 svg" on screen | **Fixed:** "4 servings", "1 serving", with the size qualifier unchanged |
+| M10 | Spec risk row claimed packaging is unaffected; on v2 a dish-scope rule migrates into the item rule and a round does buy the box | **Spec corrected**, scoped to legacy vs v2 |
+| — | `maxServable` changes for every Growth+ outlet, and the endpoint is not behind `unifiedInventoryPage` | **Added to the spec risks table** as the third undeclared live change |
+
+One disagreement, recorded rather than implemented as stated: the review described the
+`maxServable` change as reaching "the unflagged `/inventory/stock` and `/inventory/restock`
+routes". There are no such API routes — `grep -rn maxServable server/src` has one producer,
+`GET /inventory/unified`. Those two are **dashboard** routes (`AllStock.jsx`,
+`Restock.jsx`), and they do call that endpoint unflagged, so the conclusion holds and the
+spec row says it that way; only the mechanism differs. Neither screen renders the field
+today.
 
 ---
 

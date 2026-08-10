@@ -42,7 +42,7 @@ import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { routeOrderDeduction, routeOrderRestore, isInventoryV2 } from '../services/v2/stockRouter.js';
-import { claimWholeOrderRestore } from '../services/v2/orderStockClaim.js';
+import { withWholeOrderRestoreClaim } from '../services/v2/orderStockClaim.js';
 import { computeInternalValues } from '../utils/internalPunch.js';
 import { comparePassword } from '../services/auth.service.js';
 import { reconcileOrder } from '../services/orderReconcile.service.js';
@@ -3080,9 +3080,8 @@ export async function cancelOrder(req, res, next) {
     //    decrement restores below are NOT claimed: they restore many times for
     //    one order by design, and guarding them would silence all but the first.
     try {
-      if (await claimWholeOrderRestore(order)) {
-        await routeOrderRestore(order, restaurantId, { performedBy: req.user?.id });
-      }
+      await withWholeOrderRestoreClaim(order, () =>
+        routeOrderRestore(order, restaurantId, { performedBy: req.user?.id }));
     } catch (stockErr) {
       console.error('[cancelOrder] stock restore failed (order already cancelled):', stockErr?.message);
     }

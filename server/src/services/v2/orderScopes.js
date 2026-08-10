@@ -40,15 +40,20 @@ function lineQuantity(line, ingredientUnit, variant) {
  *   one bag per bill, so a token that runs to four rounds must buy one bag, not
  *   four, and dropping a line must not hand back a bag the still-open bill is
  *   using. Only a whole-order call — a punch, or a full cancel — owns them.
- * @returns {Promise<{ deltas: Map<string, number>, scopesHit: Array, unresolved: Array }>}
+ * @returns {Promise<{ deltas: Map<string, number>, unresolved: Array }>}
  *   `deltas` is ingredientId -> positive quantity consumed, in the ingredient's own unit.
+ *
+ *   There was a third key, `scopesHit`, listing every rule that contributed. It was
+ *   built on every punch and read by nothing — not by `applyOrderStock`, not by a
+ *   test, not by a screen. Removed rather than kept "for debugging": the ledger row
+ *   this produces already carries the reference, and a list nobody reads is a list
+ *   nobody notices going wrong.
  */
 export async function collectOrderDeltas(order, restaurantId, opts = {}) {
   const includeOrderScopes = opts.includeOrderScopes !== false;
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const items = Array.isArray(order?.items) ? order.items : [];
   const deltas = new Map();
-  const scopesHit = [];
   const unresolved = [];
 
   // 1. Which menu items does this order reference, directly or via a combo?
@@ -91,7 +96,7 @@ export async function collectOrderDeltas(order, restaurantId, opts = {}) {
   }
 
   const rules = await RecipeV2.find({ restaurantId: rid, $or: matchClauses }).lean();
-  if (!rules.length) return { deltas, scopesHit, unresolved };
+  if (!rules.length) return { deltas, unresolved };
 
   // 5. Ingredient units, needed to convert every line into base quantities.
   const ingIds = [...new Set(rules.flatMap((r) => (r.lines || []).map((l) => String(l.ingredientId))))];
@@ -112,7 +117,6 @@ export async function collectOrderDeltas(order, restaurantId, opts = {}) {
       if (per <= 0) continue;
       deltas.set(id, round6((deltas.get(id) || 0) + (per * multiplier) / yieldVal));
     }
-    scopesHit.push({ scope: rule.scope, match: rule.match, lines: rule.lines.length });
   };
 
   // 6. Per line: item scope (plus combo components), category scope, option scope.
@@ -146,5 +150,5 @@ export async function collectOrderDeltas(order, restaurantId, opts = {}) {
     if (order?.orderType) add(ruleFor('order_type', String(order.orderType)), 1, {});
   }
 
-  return { deltas, scopesHit, unresolved };
+  return { deltas, unresolved };
 }

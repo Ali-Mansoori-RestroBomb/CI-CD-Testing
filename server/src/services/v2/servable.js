@@ -210,6 +210,21 @@ export function comboServable(comboItems, servableByItem) {
  * A rule that exists but has zero lines is different: an empty rule cannot
  * serve anything, so it falls through to servableFromLines([], ...) → 0.
  *
+ * KEPT DELIBERATELY, with no production caller today. A whole-slice review flagged
+ * it as dead code, and it very nearly is: the engine reaches the same maths through
+ * `isServableAnyVariant` with an ingredient map it has already batched, and the
+ * inventory page through `servableAnyVariantDetail`. Both do so precisely to avoid
+ * a round-trip per dish, so neither will ever call this one.
+ *
+ * What it holds is the distinction in the paragraph above — no rule is Infinity,
+ * an empty rule is 0 — which is not expressed anywhere else in executable form, and
+ * which `comboServable` depends on by name ("in `servable()`'s own convention:
+ * Infinity means nothing gates this"). Deleting it would leave that convention
+ * documented against a function that does not exist and pinned by no test. It is
+ * the per-item entry point a read model with ONE dish in hand should use; Slices 3
+ * and 6 are where such a screen appears. If they ship without reaching for it,
+ * delete it then rather than keep it a slice longer on the same argument.
+ *
  * @param {string|ObjectId} restaurantId
  * @param {string|ObjectId} menuItemId
  * @param {{ variantKey?: string, variantLabel?: string }} [variant]

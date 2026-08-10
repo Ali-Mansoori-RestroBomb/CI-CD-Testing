@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let mongod, Restaurant, MenuItem, IngredientV2, RecipeV2, StockLogV2, mod, ledger, flag, io;
+let Ingredient, Recipe;
 
 const emitted = [];
 const fakeIo = {
@@ -27,6 +28,8 @@ before(async () => {
   IngredientV2 = (await import('../models/v2/Ingredient.js')).default;
   RecipeV2 = (await import('../models/v2/Recipe.js')).default;
   StockLogV2 = (await import('../models/v2/StockLog.js')).default;
+  Ingredient = (await import('../models/Ingredient.js')).default;
+  Recipe = (await import('../models/Recipe.js')).default;
   ledger = await import('../services/v2/stockLedger.service.js');
   flag = await import('../services/v2/inventoryFlag.js');
   mod = await import('./set-inventory-v2-flag.js');
@@ -46,6 +49,7 @@ beforeEach(async () => {
   await Promise.all([
     Restaurant.deleteMany({}), MenuItem.deleteMany({}),
     IngredientV2.deleteMany({}), RecipeV2.deleteMany({}), StockLogV2.deleteMany({}),
+    Ingredient.deleteMany({}), Recipe.deleteMany({}),
   ]);
 });
 
@@ -144,9 +148,18 @@ describe('cutover clears stale sold-out marks', () => {
     assert.equal((await reload(other._id)).isAvailable, false);
   });
 
-  it('(g) turning the flag OFF clears nothing', async () => {
-    // Going back to legacy hands the field to the midnight cron again. Reviving
-    // dishes on the way out would be an unasked-for menu change.
+  it('(g) turning the flag OFF clears the marks the engine it is leaving made', async () => {
+    // REWRITTEN. This test used to assert the opposite — "turning the flag OFF
+    // clears nothing" — on the reasoning that legacy's midnight cron takes the
+    // field back and reviving anything on the way out would be an unasked-for menu
+    // change. The premise is false for the outlet shape that matters: the cron only
+    // refills dishes carrying `stockTrackingEnabled` and a `dailyStock`, and a
+    // recipe-driven outlet has neither, so this dish had no owner at all after a
+    // rollback and stayed dark forever. Spec §10 offers "reversible by flag" as the
+    // mitigation for a bad migration, which made the old assertion a defect written
+    // down as a guarantee. The symmetric behaviour is pinned in full by the
+    // "rolling the flag back is a rollback" suite below; this keeps the case at the
+    // point where the two directions are compared.
     const r = await Restaurant.create({
       name: 'Rollback', owner: ownerFixture(), flags: { inventoryV2: true },
     });
@@ -156,8 +169,8 @@ describe('cutover clears stale sold-out marks', () => {
 
     const res = await mod.setInventoryV2Flag(r._id, false);
 
-    assert.equal((await reload(stranded._id)).isAvailable, false);
-    assert.equal(res.clearedSoldOut, 0);
+    assert.equal((await reload(stranded._id)).isAvailable, true, 'nothing else would ever revive it');
+    assert.equal(res.clearedSoldOut, 1);
   });
 
   it('(h) the sweep announces itself, or every open screen keeps the old menu', async () => {
@@ -376,5 +389,143 @@ describe('cutover re-derives the menu it just cleared', () => {
 
     assert.equal(res.clearedSoldOut, 0);
     assert.equal((await reload(held._id)).isAvailable, false);
+  });
+});
+
+/**
+ * Spec §10 offers "reversible by flag" as the mitigation for a bad migration. It
+ * has to actually be reversible. Turning the flag off used to do nothing but
+ * write the flag, so a dish the rule engine had darkened stayed dark with nobody
+ * left to revive it: the midnight cron only refills dishes carrying
+ * `stockTrackingEnabled` and a `dailyStock` — which a recipe-driven outlet does
+ * not have — and the legacy incremental recompute only fires when an ingredient
+ * moves, which never happens for a dish nobody can order.
+ */
+describe('rolling the flag back is a rollback', () => {
+  const reload = (id) => MenuItem.findById(id).lean();
+
+  /** A cut-over outlet whose legacy recipes are still on disk — the migration copies. */
+  async function rolledBackOutlet({ legacyStock }) {
+    const r = await Restaurant.create({
+      name: 'Sip & Kush', owner: ownerFixture(),
+      flags: { inventoryV2: true },
+      settings: { inventory: { autoDisableOnZeroStock: true } },
+    });
+    const ing = await Ingredient.create({
+      restaurantId: r._id, name: 'Beans', unit: 'kg', currentStock: legacyStock, isActive: true,
+    });
+    // No stockTrackingEnabled and no dailyStock: the ordinary recipe-driven shape,
+    // and the exact shape the midnight cron's query does not match.
+    const dish = await MenuItem.create({
+      restaurantId: r._id, name: 'Espresso', price: 100, category: 'Coffee',
+      isAvailable: false, unavailableReason: 'sold_out',
+    });
+    await Recipe.create({
+      restaurantId: r._id, menuItemId: dish._id,
+      ingredients: [{ ingredientId: ing._id, quantity: 0.018, unit: 'kg' }],
+    });
+    return { r, ing, dish };
+  }
+
+  it('(s) a dish the rule engine darkened comes back when the flag goes off', async () => {
+    const { r, dish } = await rolledBackOutlet({ legacyStock: 5 });
+
+    const res = await mod.setInventoryV2Flag(r._id, false);
+
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, true, 'nobody else owns this dish once the flag is off');
+    assert.equal(after.unavailableReason ?? null, null);
+    assert.equal(res.clearedSoldOut, 1, 'and the operator can see it happened');
+  });
+
+  it('(t) the rollback re-derives, so a dish that really is out stays dark', async () => {
+    // The mirror of (o). Clearing on its own cannot tell a stale mark from an empty
+    // store, so the rollback follows it with legacy\'s own full sweep — against
+    // legacy stock this time, because legacy owns the field again.
+    const { r, dish } = await rolledBackOutlet({ legacyStock: 0 });
+
+    const res = await mod.setInventoryV2Flag(r._id, false);
+
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, false, 'there are no beans in the legacy store either');
+    assert.equal(res.recomputed, 1, 'the re-derivation ran and reported what it changed');
+  });
+
+  it('(u) a manual hold survives the rollback too', async () => {
+    const { r, dish } = await rolledBackOutlet({ legacyStock: 5 });
+    await MenuItem.updateOne({ _id: dish._id }, {
+      $set: { availabilityMode: 'manual', manualUnavailableUntil: null },
+    });
+
+    const res = await mod.setInventoryV2Flag(r._id, false);
+
+    assert.equal(res.clearedSoldOut, 0);
+    assert.equal((await reload(dish._id)).isAvailable, false, 'the owner\'s decision is not the rollback\'s');
+  });
+
+  it('(v) turning off an outlet that was never on changes nothing', async () => {
+    // The sweep is only entitled to v2's marks. Re-running `off` against a legacy
+    // outlet must not clear sold-outs the legacy per-dish counter made this service.
+    const r = await Restaurant.create({
+      name: 'Never cut over', owner: ownerFixture(),
+      settings: { inventory: { autoDisableOnZeroStock: true } },
+    });
+    const dish = await MenuItem.create({
+      restaurantId: r._id, name: 'Dosa', price: 100, category: 'Mains',
+      stockTrackingEnabled: true, dailyStock: 10, stockRemaining: 0,
+      isAvailable: false, unavailableReason: 'sold_out',
+    });
+
+    const res = await mod.setInventoryV2Flag(r._id, false);
+
+    assert.equal(res.clearedSoldOut, 0);
+    assert.equal(res.recomputed, 0);
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, false, 'the counter sold this out an hour ago; midnight revives it');
+    assert.equal(after.unavailableReason, 'sold_out');
+  });
+});
+
+/**
+ * The announcement is the half of a cutover this script cannot deliver, and the
+ * plan treated it as load-bearing. `emitAvailabilityChange` resolves the server
+ * through `getIO()`, and `setIO` is called from exactly one place — `server.js`.
+ * Run the documented way (`npm run inventory-v2:flag`) there is no socket server
+ * in the process, so the emit is a no-op every time. The result now says so and
+ * the CLI prints the remedy instead of implying it announced.
+ */
+describe('the cutover says whether it announced', () => {
+  it('(w) announced is false when the process has no socket server — the CLI case', async () => {
+    const r = await Restaurant.create({ name: 'Sip & Kush', owner: ownerFixture() });
+    await MenuItem.create({
+      restaurantId: r._id, name: 'Dosa', price: 100, category: 'Mains',
+      isAvailable: false, unavailableReason: 'sold_out',
+    });
+
+    io.setIO(null);
+    try {
+      const res = await mod.setInventoryV2Flag(r._id, true);
+      assert.equal(res.clearedSoldOut, 1, 'the menu really did change');
+      assert.equal(res.announced, false, 'and nobody was told — the operator has to know that');
+    } finally {
+      io.setIO(fakeIo);
+    }
+  });
+
+  it('(x) announced is true inside a server process, where the emit does land', async () => {
+    const r = await Restaurant.create({ name: 'Sip & Kush', owner: ownerFixture() });
+    await MenuItem.create({
+      restaurantId: r._id, name: 'Dosa', price: 100, category: 'Mains',
+      isAvailable: false, unavailableReason: 'sold_out',
+    });
+
+    const res = await mod.setInventoryV2Flag(r._id, true);
+
+    assert.equal(res.announced, true);
+    await flushEmits();
+    assert.ok(
+      emitted.some((e) => e.event === 'menu:availability_changed'),
+      'and `announced: true` has to mean the event actually went out',
+    );
   });
 });

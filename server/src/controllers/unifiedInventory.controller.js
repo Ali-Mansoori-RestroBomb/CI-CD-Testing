@@ -7,6 +7,15 @@
  *   - Linked dishes per ingredient (from Recipe) with maxServable
  *   - Optional brain `expectedStockNow` (Growth+ only)
  *   - A summary block for the header (belowPar / expiring / dishesAffected)
+ *
+ * SLICE 3 MUST MOVE THIS. It reads the LEGACY `Ingredient` and `Recipe` collections.
+ * Slice 2 made it share `servableAnyVariantDetail` with the deduction engine, which
+ * removed one divergence (the page used to quote one line's ratio with no unit
+ * conversion) but not the other: on a cut-over outlet the page and the engine now
+ * share a *function* and answer from *different stores*, so the row prints what
+ * legacy thinks while the menu shows what v2 thinks. It is the read half of the
+ * cutover precondition recorded in the Slice 2 plan ("stock must be able to go IN");
+ * both halves have to move together or the page simply disagrees in a new way.
  */
 
 import Ingredient from '../models/Ingredient.js';

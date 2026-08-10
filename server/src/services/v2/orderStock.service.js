@@ -46,11 +46,23 @@ async function applySigned(order, restaurantId, meta, sign) {
   }
   const { deltas, unresolved } = collected;
 
+  // A line with no menuItemId is a real problem when stock is going OUT: the
+  // owner has an order consuming something nobody can account for, and the alert
+  // is how they find out. Coming back IN it is not a problem at all — nothing was
+  // deducted for that line, so restoring nothing is the exact inverse and no
+  // number is wrong. Raising `stock_apply_failed` at severity `critical` there
+  // reported a failure that had not happened: an aggregator bill with one
+  // unmapped dish wrote a fresh critical alert on every rejection, on top of the
+  // `unmapped_item` AggregatorAlert that already reports the same gap properly,
+  // once per dish per day. Scoped to this one reason so any future unresolved
+  // kind still speaks up in both directions.
+  const reportable = sign < 0 ? unresolved : unresolved.filter((u) => u.reason !== 'no_menu_item');
+
   let alerted = false;
-  if (unresolved.length) {
+  if (reportable.length) {
     alerted = await raiseAlert(
       restaurantId, order?._id,
-      unresolved.map((u) => u.detail).join(' · '),
+      reportable.map((u) => u.detail).join(' · '),
     );
   }
 
