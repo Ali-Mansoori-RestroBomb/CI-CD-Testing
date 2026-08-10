@@ -33,7 +33,6 @@ export function collectMountedPaths(app, prefix) {
   for (const layer of app._router.stack) {
     if (layer.name !== 'router' || !layer.handle?.stack) continue;
     const base = mountPath(layer);
-    if (!base.startsWith(prefix)) continue;
     for (const sub of layer.handle.stack) {
       if (sub.route?.path) {
         found.add(base + sub.route.path);
@@ -49,5 +48,10 @@ export function collectMountedPaths(app, prefix) {
       }
     }
   }
-  return [...found];
+  // Filter on the ASSEMBLED path, not the router's own mount path: a router
+  // can be mounted at a shorter prefix with the area baked into each route's
+  // own path string (e.g. group routes are `app.use('/api/v1', groupRoutes)`
+  // with `router.get('/group/me', ...)` inside) — filtering by the layer's
+  // mount path would discard them before any route inside was ever seen.
+  return [...found].filter((p) => p.startsWith(prefix));
 }

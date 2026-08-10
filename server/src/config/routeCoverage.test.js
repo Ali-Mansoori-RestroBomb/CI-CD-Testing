@@ -19,7 +19,7 @@ const MOUNT = '/api/v1/restaurants';
  */
 const UNGOVERNED_BY_DESIGN = [
   /^\/me$/,                       // shell bootstrap — gating it blanks the dashboard
-  /^\/me\/(push-subscription|dismissed-flags|frequent-items|ordering-flow|guided-flow|fast-pos-flow)/, // per-user state
+  /^\/me\/(push-subscription|dismissed-flags|frequent-items|ordering-flow|guided-flow|fast-pos-flow)(?:$|\/)/, // per-user state
   /^\/sessions(\/|$)/,            // owner-gated already; logout must always work
   /^\/[^/]+\/staff\/(names|push-subscribe|push-unsubscribe)$/, // lookups + own-device alerts
 ];
@@ -39,8 +39,30 @@ describe('route coverage', () => {
   });
 
   test('the walker actually found the route table', () => {
+    const paths = collectMountedPaths(app, MOUNT);
+
     // A decoder regression would silently return [] and make the test above
-    // pass while checking nothing.
-    assert.ok(collectMountedPaths(app, MOUNT).length > 250);
+    // pass while checking nothing. This count check alone would not catch
+    // *partial* corruption though — a mismatched param name or a dropped
+    // segment leaves the count untouched, so it is backed up by two content
+    // checks below.
+    assert.ok(paths.length > 250);
+
+    // A known, currently-live concrete path must survive decoding intact.
+    // This would fail if, say, the `:restaurantId` param name were dropped
+    // or a segment were truncated, none of which move the count.
+    assert.ok(
+      paths.includes('/api/v1/restaurants/:restaurantId/orders'),
+      'expected the decoded set to include /api/v1/restaurants/:restaurantId/orders'
+    );
+
+    // No decoded path should still carry raw regex syntax. If mountPath's
+    // param-decoding regex ever stops matching an Express-internal encoding,
+    // it leaves the undecoded fragment (e.g. `(?:\/([^\/]+?))`) sitting in
+    // the "path" instead of throwing — this is the only thing that would
+    // catch that silently.
+    for (const p of paths) {
+      assert.ok(!/[[(?^]/.test(p), `decoded path still contains regex syntax: ${p}`);
+    }
   });
 });
