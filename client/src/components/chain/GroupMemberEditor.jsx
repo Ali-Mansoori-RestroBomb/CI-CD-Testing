@@ -15,7 +15,8 @@ const labelClass = 'block text-sm font-medium text-neutral-700 dark:text-neutral
  * screen is what gets saved — so a later change to the preset never silently
  * rewrites somebody's access.
  */
-export default function GroupMemberEditor({ groupId, branches, member, onSaved, onCancel }) {
+export default function GroupMemberEditor({ groupId, branches, member, onSaved, onCancel, basePath }) {
+  const root = basePath || `/superadmin/groups/${groupId}`;
   const [form, setForm] = useState(() => ({
     name: member?.name || '',
     title: member?.title || '',
@@ -52,8 +53,8 @@ export default function GroupMemberEditor({ groupId, branches, member, onSaved, 
     const body = { ...form, permissions: perms, branches: grants };
     if (!body.password) delete body.password;
     try {
-      if (member) await axios.patch(`/superadmin/groups/${groupId}/members/${member._id}`, body);
-      else await axios.post(`/superadmin/groups/${groupId}/members`, body);
+      if (member) await axios.patch(`${root}/members/${member._id}`, body);
+      else await axios.post(`${root}/members`, body);
       onSaved();
     } catch (err) {
       // 409 means the email or phone already signs somebody in elsewhere.

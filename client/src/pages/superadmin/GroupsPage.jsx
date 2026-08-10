@@ -9,7 +9,7 @@ import {
   detachBranch,
   resetGroupPassword,
 } from '../../api/group.js';
-import GroupMembersPanel from '../../components/superadmin/GroupMembersPanel.jsx';
+import GroupMembersPanel from '../../components/chain/GroupMembersPanel.jsx';
 
 /* ─── Icons (inline SVG, no emoji) ─────────────────────────────────── */
 

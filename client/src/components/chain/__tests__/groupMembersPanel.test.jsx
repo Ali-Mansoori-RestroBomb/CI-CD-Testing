@@ -33,4 +33,16 @@ describe('GroupMembersPanel', () => {
     await waitFor(() => expect(screen.getByText('Vik')).toBeInTheDocument());
     expect(screen.getByText(/inactive/i)).toBeInTheDocument();
   });
+
+  test('calls the chain-console path when given one', async () => {
+    const axios = (await import('../../../api/axiosInstance.js')).default;
+    render(<GroupMembersPanel basePath="/group" branches={[]} />);
+    await waitFor(() => expect(axios.get).toHaveBeenCalledWith('/group/members'));
+  });
+
+  test('defaults to the superadmin path, so that screen is untouched', async () => {
+    const axios = (await import('../../../api/axiosInstance.js')).default;
+    render(<GroupMembersPanel groupId="g1" branches={[]} />);
+    await waitFor(() => expect(axios.get).toHaveBeenCalledWith('/superadmin/groups/g1/members'));
+  });
 });

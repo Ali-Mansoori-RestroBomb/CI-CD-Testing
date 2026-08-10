@@ -18,8 +18,13 @@ function IconUsers(props) {
  * Deactivating asks for confirmation INLINE rather than through
  * window.confirm: a browser dialog blocks every subsequent event, which
  * wedges automated checks and is easy to dismiss by reflex.
+ *
+ * @param basePath where the member routes live. Superadmin scopes by group id
+ *   in the URL; the chain console takes it from the token, so its base is just
+ *   '/group'. One component, two mounts — a second copy would drift.
  */
-export default function GroupMembersPanel({ groupId, branches = [] }) {
+export default function GroupMembersPanel({ groupId, branches = [], basePath }) {
+  const root = basePath || `/superadmin/groups/${groupId}`;
   const [members, setMembers] = useState([]);
   const [editing, setEditing] = useState(null);   // member object, or 'new'
   const [confirming, setConfirming] = useState(null); // member _id
@@ -27,22 +32,31 @@ export default function GroupMembersPanel({ groupId, branches = [] }) {
 
   const load = useCallback(async () => {
     try {
-      const { data } = await axios.get(`/superadmin/groups/${groupId}/members`);
+      const { data } = await axios.get(`${root}/members`);
       setMembers(data.members || []);
     } catch {
       setError('Could not load chain members.');
     }
-  }, [groupId]);
+  }, [root]);
 
   useEffect(() => { load(); }, [load]);
 
   const deactivate = async (id) => {
     try {
-      await axios.delete(`/superadmin/groups/${groupId}/members/${id}`);
+      await axios.delete(`${root}/members/${id}`);
       setConfirming(null);
       load();
     } catch {
       setError('Could not deactivate that member.');
+    }
+  };
+
+  const reactivate = async (id) => {
+    try {
+      await axios.post(`${root}/members/${id}/reactivate`);
+      load();
+    } catch {
+      setError('Could not reactivate that member.');
     }
   };
 
@@ -132,6 +146,15 @@ export default function GroupMembersPanel({ groupId, branches = [] }) {
                         </button>
                       )
                     )}
+                    {!m.isActive && (
+                      <button
+                        type="button"
+                        onClick={() => reactivate(m._id)}
+                        className="rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                      >
+                        Reactivate
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -147,6 +170,7 @@ export default function GroupMembersPanel({ groupId, branches = [] }) {
           member={editing === 'new' ? null : editing}
           onSaved={() => { setEditing(null); load(); }}
           onCancel={() => setEditing(null)}
+          basePath={basePath}
         />
       )}
     </div>
