@@ -22,6 +22,14 @@ export const ROLE_MATRIX = {
     captain: "choose",
     accountant: "none"
   },
+  aggregator: {
+    manager: "none",
+    supervisor: "none",
+    kitchen: "none",
+    cashier: "none",
+    captain: "none",
+    accountant: "none"
+  },
   menu: {
     manager: "full",
     supervisor: "choose",
@@ -72,6 +80,14 @@ export const ROLE_MATRIX = {
   },
   settings: {
     manager: "full",
+    supervisor: "none",
+    kitchen: "none",
+    cashier: "none",
+    captain: "none",
+    accountant: "none"
+  },
+  "kiosk-settings": {
+    manager: "none",
     supervisor: "none",
     kitchen: "none",
     cashier: "none",
@@ -162,7 +178,9 @@ export const FEATURE_MATRIX = {
       cashier: "none",
       captain: "full",
       accountant: "none"
-    },
+    }
+  },
+  aggregator: {
     aggregator: {
       manager: "none",
       supervisor: "none",
@@ -369,16 +387,18 @@ export const FEATURE_MATRIX = {
       captain: "none",
       accountant: "none"
     },
-    "kiosk-settings": {
-      manager: "none",
+    support: {
+      manager: "full",
       supervisor: "none",
       kitchen: "none",
       cashier: "none",
       captain: "none",
       accountant: "none"
-    },
-    support: {
-      manager: "full",
+    }
+  },
+  "kiosk-settings": {
+    "kiosk-settings": {
+      manager: "none",
       supervisor: "none",
       kitchen: "none",
       cashier: "none",

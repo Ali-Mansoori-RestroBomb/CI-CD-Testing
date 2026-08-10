@@ -42,10 +42,6 @@ export const MODULES = [
       { key: 'waitlist', label: 'Waitlist' },
       { key: 'lucky-bill', label: 'Lucky bill' },
       { key: 'offline', label: 'Offline sync' },
-      // Mounted in app.js as `/restaurants/:rid/aggregator`, so the segment
-      // never appeared in a route file. It is the Swiggy/Zomato order channel:
-      // whoever runs orders runs this.
-      { key: 'aggregator', label: 'Aggregator (Swiggy / Zomato)' },
     ],
     actions: [
       { key: 'punch', label: 'Take new orders', match: [['POST', /^\/[^/]+\/orders(\/manual)?$/]] },
@@ -61,6 +57,15 @@ export const MODULES = [
         ['GET', /^\/[^/]+\/orders\/[^/]+\/receipt-escpos$/],
       ] },
     ],
+  },
+  {
+    key: 'aggregator',
+    label: 'Aggregator (Swiggy / Zomato)',
+    hint: 'Connect, pause, catalog and sync alerts',
+    // Mounted in app.js as `/restaurants/:rid/aggregator`, so this segment
+    // never appeared in a route file and the map never saw it.
+    segments: [{ key: 'aggregator', label: 'Aggregator' }],
+    actions: [],
   },
   {
     key: 'menu',
@@ -152,10 +157,16 @@ export const MODULES = [
       { key: 'payments', label: 'Payment details & UPI QR' },
       { key: 'printers', label: 'Printers & agents' },
       { key: 'data', label: 'Data export & deletion' },
-      // Mounted via `router.use('/:rid', kioskRoutes)` in restaurant.routes.js.
-      { key: 'kiosk-settings', label: 'Kiosk mode' },
       { key: 'support', label: 'Support tickets' },
     ],
+    actions: [],
+  },
+  {
+    key: 'kiosk-settings',
+    label: 'Kiosk mode',
+    hint: 'Self-order kiosk configuration',
+    // Mounted via `router.use('/:rid', kioskRoutes)` in restaurant.routes.js.
+    segments: [{ key: 'kiosk-settings', label: 'Kiosk settings' }],
     actions: [],
   },
 ];
@@ -189,10 +200,8 @@ export function featureForPath(pathname) {
  *
  * `me` is the restaurant bootstrap the dashboard shell loads on every page —
  * gating it would blank the whole app, which is the very bug #25 was about.
- * `notifications` is the dashboard bell: same reasoning, and it carries no
- * power beyond reading alerts the member can already see.
  */
-const ALWAYS_ALLOWED = new Set(['me', 'notifications']);
+const ALWAYS_ALLOWED = new Set(['me']);
 
 /**
  * Self-service and lookup routes that sit under a governed segment but are not
@@ -297,6 +306,16 @@ export function moduleForPath(pathname, method = 'GET') {
     return ME_MODULE[sub] || 'settings';
   }
   const seg = parts[1];
+  // The dashboard bell is readable by everyone — gating it would blank the
+  // bell for restricted staff. But these two routes rewrite RESTAURANT-wide
+  // state, not the caller's own, so they are governed like any other setting.
+  if (seg === 'notifications') {
+    const verb = String(method || 'GET').toUpperCase();
+    const sub = parts[2];
+    if (verb === 'PATCH' && sub === 'settings') return 'settings';
+    if (verb === 'POST' && sub === 'read-all') return 'settings';
+    return null;
+  }
   if (!seg || ALWAYS_ALLOWED.has(seg)) return null;
   if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(clean))) return null;
   return SEGMENT_TO_MODULE.get(seg) || null;
