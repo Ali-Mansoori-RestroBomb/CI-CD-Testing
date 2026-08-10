@@ -1,5 +1,6 @@
 import { useState, useCallback, Suspense } from 'react';
 import BrandLogo from './BrandLogo.jsx';
+import { PageLoader } from './BrandLoader.jsx';
 import { Outlet, useNavigate, NavLink } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import { useUiStore } from '../../store/uiStore.js';
@@ -532,7 +533,7 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
         <div className="px-4 py-4 pb-24 md:p-8 md:pb-8">
           {/* Content-area Suspense: lazy page chunks load here so the sidebar + header
               stay mounted (no full-shell blank / "reload" on tab clicks). */}
-          <Suspense fallback={<div className="flex items-center justify-center py-20"><div className="h-8 w-8 animate-spin rounded-full border-b-2 border-orange-500" /></div>}>
+          <Suspense fallback={<PageLoader />}>
             <Outlet />
           </Suspense>
         </div>

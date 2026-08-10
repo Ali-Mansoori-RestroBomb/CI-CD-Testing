@@ -15,6 +15,7 @@ import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.s
 import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
 import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal } from '../services/sessionBill.service.js';
+import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
 import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
 import {
   printOrderReceipt,
@@ -113,6 +114,12 @@ const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'De
  * @param {{ restaurantId: ObjectId, tableId: ObjectId, now: Date, ownerTokenHash?: string }} opts
  * @returns {Promise<mongoose.Document>}
  */
+/**
+ * A punch slower than this gets one log line with its phase breakdown. Set high
+ * enough that a healthy outlet logs nothing at all.
+ */
+const PUNCH_SLOW_MS = Number(process.env.PUNCH_SLOW_MS) || 1500;
+
 export async function upsertOpenSession({ restaurantId, tableId, now = new Date(), ownerTokenHash, customerName, customerPhone } = {}) {
   // Merged seating: if this table is linked into another table's open session
   // (big group, one bill), every punch here belongs to THAT session — never a
@@ -634,7 +641,27 @@ export async function createOrder(req, res, next) {
       }
     }
 
-    const total = subtotalAfterDiscount - loyaltyRedeemAmount + deliveryCharge;
+    // Same rule as the counter punch: bill through computeSessionBill so order.total
+    // is GST-inclusive from creation. Customer-placed orders (PWA, self-order QR,
+    // kiosk) are frequently paid without ever passing through settle, so this was the
+    // only chance to apply tax — a kiosk order used to be charged, and reported, net.
+    // Loyalty redemption rides in as a flat manual discount so it reduces the taxable
+    // base exactly as it does at settle. Delivery fee stays outside the taxable base.
+    const creationBill = computeSessionBill(
+      loyaltyRedeemAmount > 0
+        ? { manualDiscount: { discountType: 'fixed', value: loyaltyRedeemAmount } }
+        : {},
+      [{
+        items: orderItems,
+        ...(appliedOffer ? { appliedOffer } : {}),
+        ...(appliedCombos?.length ? { appliedCombos } : {}),
+      }],
+      settings.gstRatePercent,
+    );
+    const total = creationBill.grandTotal + deliveryCharge;
+    // Same canonical field as the punch above — offers, combos and any loyalty
+    // redemption (which rides in as the manual discount) are all money forgone.
+    const creationDiscount = Math.round(((creationBill.offerDiscountTotal || 0) + (creationBill.manualDiscountAmount || 0)) * 100) / 100;
 
     const isPwaApprovalOrder =
       restaurant.settings?.pwaOrderApproval === true &&
@@ -670,6 +697,7 @@ export async function createOrder(req, res, next) {
       subtotal,
       deliveryCharge,
       total,
+      discountAmount: creationDiscount,
       ...(appliedOffer && { appliedOffer }),
       ...(appliedCombos && appliedCombos.length > 0 && { appliedCombos }),
       status: initialStatus,
@@ -932,6 +960,15 @@ export async function createManualOrder(req, res, next) {
     // create/join a TableSession or mark a dine-in table occupied, even when started from a table.
     const isDelivery = orderTypeBody === 'delivery';
     const isCounter = orderTypeBody === 'counter' || isInternalPunch;
+    // Phase timing for the punch. Staff report "punching late" and there was no
+    // way to tell which phase costs the time — the outlet's latency to the
+    // server and the server's to Atlas are both invisible from a dev machine.
+    // One line per punch, so a slow outlet can be read from the logs instead of
+    // guessed at.
+    const _t0 = Date.now();
+    const _marks = [];
+    const _mark = (name) => _marks.push(`${name}=${Date.now() - _t0}`);
+
     let table;
     if (isCounter || isDelivery) {
       table = await Table.findOne({ restaurantId, tableType: 'counter', isActive: true });
@@ -945,6 +982,7 @@ export async function createManualOrder(req, res, next) {
       }
     }
 
+    _mark('table');
     const menuItemIds = items.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
     // Fetch the FULL restaurant once (superset of the slot/plan/settings fields used below)
     // in parallel with the menu — dedupes what used to be 3 separate Restaurant.findById round-trips.
@@ -1069,17 +1107,12 @@ export async function createManualOrder(req, res, next) {
           .map((c) => ({ name: c.name.trim(), amount: Number(c.amount), source: 'adhoc' }))
       : [];
     const orderCharges = [...presetCharges, ...adhocCharges];
-    const chargesTotal = orderCharges.reduce((s, c) => s + c.amount, 0);
-    const exactTotal = subtotal + chargesTotal;
-    const roundedTotal = Math.round(exactTotal);
-    const roundOff = Math.round((roundedTotal - exactTotal) * 100) / 100;
 
     // Offer resolution — BEFORE order is created so 400 aborts cleanly.
     let manualAppliedOffer = undefined;
-    let offerDiscountAmount = 0;
     if (offerIdBody || (offerCodeBody && String(offerCodeBody).trim())) {
       try {
-        ({ appliedOffer: manualAppliedOffer, discountAmount: offerDiscountAmount } = await resolveAppliedOffer({
+        ({ appliedOffer: manualAppliedOffer } = await resolveAppliedOffer({
           restaurantId,
           offerId: offerIdBody,
           offerCode: offerCodeBody,
@@ -1097,16 +1130,35 @@ export async function createManualOrder(req, res, next) {
       }
     }
     // Auto-combos: stackable, computed from the cart (independent of the single
-    // manual appliedOffer slot). If this order is paid below, computeSessionBill
-    // re-derives grandTotal from appliedCombos (Task 4) and overwrites total —
-    // so this finalTotal adjustment only governs the unpaid-punch case.
-    const { appliedCombos: manualAppliedCombos, totalDiscount: comboDiscount2 } =
+    // manual appliedOffer slot).
+    const { appliedCombos: manualAppliedCombos } =
       await resolveOrderCombos(
         restaurantId,
         orderItems.map((i) => ({ menuItemId: i.menuItemId, price: i.price, quantity: i.quantity })),
         manualAppliedOffer?.offerId || null,
       );
-    const finalTotal = Math.max(0, roundedTotal - offerDiscountAmount - comboDiscount2) + deliveryFee;
+    // Bill the punch through the SAME engine settle/void/add-round already use, so
+    // order.total carries GST from the moment the order exists. It used to be stored
+    // pre-tax and only became GST-inclusive if something later re-billed it — so the
+    // Orders page, the summary revenue and every analytics rollup (all of which read
+    // order.total) showed a pre-tax figure while the printed slip showed CGST/SGST.
+    // Delivery fee stays outside the taxable base, exactly as before.
+    const punchBill = computeSessionBill(
+      {},
+      [{
+        items: orderItems,
+        charges: orderCharges,
+        ...(manualAppliedOffer ? { appliedOffer: manualAppliedOffer } : {}),
+        ...(manualAppliedCombos?.length ? { appliedCombos: manualAppliedCombos } : {}),
+      }],
+      restaurant.settings?.gstRatePercent,
+    );
+    const roundOff = punchBill.roundOff;
+    const finalTotal = punchBill.grandTotal + deliveryFee;
+    // discountAmount is the canonical "money forgone" field every report reads
+    // (see utils/discountBreakdown.js). Settle wrote it; creation did not, so an
+    // order discounted by a combo at punch looked undiscounted until it settled.
+    const punchDiscount = Math.round(((punchBill.offerDiscountTotal || 0) + (punchBill.manualDiscountAmount || 0)) * 100) / 100;
 
     const orderData = {
       restaurantId,
@@ -1123,7 +1175,8 @@ export async function createManualOrder(req, res, next) {
       deliveryCharge: deliveryFee,
       ...(deliveryPayload ? { delivery: deliveryPayload } : {}),
       total: finalTotal,
-      ...(isInternalPunch ? { total: 0, subtotal: 0, paymentMethod: null } : {}),
+      discountAmount: punchDiscount,
+      ...(isInternalPunch ? { total: 0, subtotal: 0, discountAmount: 0, paymentMethod: null } : {}),
       charges: orderCharges,
       roundOff,
       ...(manualAppliedOffer && { appliedOffer: manualAppliedOffer }),
@@ -1187,7 +1240,17 @@ export async function createManualOrder(req, res, next) {
       order.markModified('payment');
     }
     await order.save();
+    _mark('save');
     await finalizeFirstCheck(session, order); // first round → record the session's check number
+
+    // A LATER round joins a bill that already exists, and GST is charged once over
+    // the whole session — so redistribute across every round. Skipped for a first
+    // round (nothing to share with) to keep the common punch off this extra query.
+    if (order.sessionId && roundNumbering && roundNumbering.roundSeq > 1) {
+      await resyncSessionOrderTotals(restaurantId, order.sessionId, restaurant.settings?.gstRatePercent);
+      const fresh = await Order.findById(order._id).select('total discountAmount').lean();
+      if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
+    }
 
     // Customer attribution — store/enrich the Customer from this punch so a name + number
     // entered in Fast POS actually lands on the Customers page (with order count + spend),
@@ -1321,11 +1384,12 @@ export async function createManualOrder(req, res, next) {
       const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
       const gstRate = restaurant.settings?.gstRatePercent;
       // computeSessionBill expects an array of orders with .items and .charges.
-      const { grandTotal, manualDiscountAmount, offerDiscountTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+      const { grandTotal, manualDiscountAmount, offerDiscountTotal, roundOff: paidRoundOff } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
 
       // Persist the discounted total + discount onto the order (see settleCounterOrder):
       // order.total is what the Orders list / drawer / analytics read.
       order.total = grandTotal;
+      order.roundOff = paidRoundOff;
       order.discountAmount = Math.round(((manualDiscountAmount || 0) + (offerDiscountTotal || 0)) * 100) / 100;
       if (order.manualDiscount && manualDiscountAmount > 0) {
         order.manualDiscount.amount = manualDiscountAmount;
@@ -1425,6 +1489,12 @@ export async function createManualOrder(req, res, next) {
 
     const wantsEbill = Boolean(paid && req.body?.sendEbill);
 
+    _mark('print');
+    _mark('total');
+    // Logged only when it is worth knowing; a fast punch needs no line.
+    if (Date.now() - _t0 >= PUNCH_SLOW_MS) {
+      console.warn(`[punch] slow ${order.orderNumber} ${_marks.join(' ')} items=${orderItems.length} type=${order.orderType}`);
+    }
     res.status(201).json(order);
 
     // Deferred, fire-and-forget — must NOT block the punch response. Stock
@@ -3392,12 +3462,13 @@ export async function settleCounterOrder(req, res, next) {
     // the manualDiscount field (it reads session?.manualDiscount).
     const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
     const gstRate = restaurant.settings?.gstRatePercent;
-    const { grandTotal, manualDiscountAmount, offerDiscountTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+    const { grandTotal, manualDiscountAmount, offerDiscountTotal, roundOff: settleRoundOff } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
 
     // Persist the discounted total + discount onto the order so the Orders list,
     // order drawer, and analytics (all read order.total) reflect the discount —
     // not just payment.amount. Without this the Orders page shows the gross total.
     order.total = grandTotal;
+    order.roundOff = settleRoundOff;
     order.discountAmount = Math.round(((manualDiscountAmount || 0) + (offerDiscountTotal || 0)) * 100) / 100;
     if (order.manualDiscount && manualDiscountAmount > 0) {
       order.manualDiscount.amount = manualDiscountAmount;
@@ -3427,6 +3498,24 @@ export async function settleCounterOrder(req, res, next) {
     // Top-level paymentMethod field supports cash/upi/card/online/manual.
     order.paymentMethod = primaryMethod;
     order.markModified('payment');
+
+    // Settling a takeaway or delivery order is the moment the customer takes the
+    // food, so close it — otherwise it sits on the pickup board until someone
+    // taps Done, which is how a paid order ends up still 'received' hours later.
+    //
+    // A DIRECT counter punch is deliberately excluded: at a prepay counter the
+    // bill is settled seconds after punching, before the food exists, so closing
+    // there would pull the card off the board mid-cook. Dine-in is untouched —
+    // markBillDone already serves the whole session.
+    const TERMINAL_STATUSES = ['served', 'delivered', 'cancelled', 'rejected'];
+    const closesOnSettle =
+      restaurant?.flags?.settleClosesOrder === true &&
+      (order.orderType === 'delivery' || (order.orderType === 'counter' && order.isTakeaway === true));
+    if (closesOnSettle && !TERMINAL_STATUSES.includes(order.status)) {
+      order.status = order.orderType === 'delivery' ? 'delivered' : 'served';
+      order.servedAt = order.servedAt || new Date();
+    }
+
     await order.save();
 
     await recordOrderAudit({
@@ -3637,9 +3726,18 @@ export async function voidOrderItem(req, res, next) {
 
     order.subtotal = bill.rawSubtotal;
     order.total = bill.grandTotal;
+    order.roundOff = bill.roundOff;
 
     order.markModified('items');
     await order.save();
+
+    // A voided line changes the whole bill, and a session's rounds share ONE bill —
+    // so re-bill the session and redistribute rather than taxing this round alone.
+    if (order.sessionId) {
+      await resyncSessionOrderTotals(restaurantId, order.sessionId, gstRate);
+      const fresh = await Order.findById(order._id).select('total discountAmount').lean();
+      if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
+    }
 
     await recordOrderAudit({
       req,
@@ -3735,21 +3833,32 @@ export async function decrementOrderItem(req, res, next) {
       order.cancelReason = 'Removed last item (−)';
     }
 
+    // Read once — the session resync below needs the same rate.
+    const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
+    const decGstRate = restaurantDoc?.settings?.gstRatePercent;
+
     // Recompute subtotal + total (unless the whole round was cancelled).
     if (!cancelledEmpty) {
       // Re-price the stored offer against the remaining live items first.
       await recomputeAppliedOffer(order);
       await recomputeAutoCombos(order);
-      const restaurantDoc = await Restaurant.findById(restaurantId).select('settings').lean();
-      const gstRate = restaurantDoc?.settings?.gstRatePercent;
+      const gstRate = decGstRate;
       const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
       const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
       order.subtotal = bill.rawSubtotal;
       order.total = bill.grandTotal;
+      order.roundOff = bill.roundOff;
     }
 
     order.markModified('items');
     await order.save();
+
+    // Same rule as a void: the session's rounds share one bill.
+    if (order.sessionId) {
+      await resyncSessionOrderTotals(restaurantId, order.sessionId, decGstRate);
+      const fresh = await Order.findById(order._id).select('total discountAmount').lean();
+      if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
+    }
 
     await recordOrderAudit({
       req,

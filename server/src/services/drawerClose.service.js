@@ -18,6 +18,7 @@ import Expense from '../models/Expense.js';
 import Restaurant from '../models/Restaurant.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { orderTenderBuckets } from '../utils/paymentTender.js';
+import { sumGstCollected } from './gstCollected.service.js';
 
 /** Most recent business-day start at or before `now` (server-local, like openShift). */
 export function businessDayStartFor(now, offsetMin) {
@@ -35,6 +36,8 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     createdAt: { $gte: shiftStart, $lte: shiftEnd },
     'internal.isInternal': { $ne: true },
   }).lean();
+
+  const gstRatePercent = (await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
 
   let cashExpected = 0;
   let cardTotal = 0;
@@ -62,6 +65,10 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
       else onlineTotal += t.amount;
     }
   }
+
+  // Revenue on this report is GST-inclusive; surface how much of it is tax so the
+  // drawer can be read against what is owed. Billed per session, not per order.
+  const gstCollected = await sumGstCollected(orders, gstRatePercent);
 
   const cashSales = cashExpected; // the loop above summed cash-payment orders
 
@@ -136,6 +143,7 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     },
     totalOrders: orders.filter((o) => o.status !== 'cancelled').length,
     totalRevenue,
+    gstCollected,
     cancelledOrders,
     cancelledAmount,
     openTokenTabs,

@@ -29,6 +29,21 @@ router.get(
   requireActivePlan,
   staffController.listNames
 );
+// Moving a member between branches of one chain. Owner only: a manager cannot
+// create staff at another branch, so they must not be able to place one there
+// either. The controller checks both restaurants share a groupId.
+router.get(
+  '/:restaurantId/staff/transfer-targets',
+  requireOwner,
+  requireActivePlan,
+  staffController.transferTargets
+);
+router.post(
+  '/:restaurantId/staff/:staffId/transfer',
+  requireOwner,
+  requireActivePlan,
+  staffController.transfer
+);
 router.post(
   '/:restaurantId/staff/push-subscribe',
   ...requireStaffPushSubscribe,
@@ -46,7 +61,7 @@ router.delete('/:restaurantId/staff/:staffId', requireOwnerOrManager, requireAct
 // same way creation does it.
 router.patch('/:restaurantId/staff/:staffId', requireOwnerOrManager, requireActivePlan, staffController.updateStaff);
 // Owner only: a manager who could edit access could widen their own (#28).
-router.patch('/:restaurantId/staff/:staffId/permissions', requireOwner, staffController.updatePermissions);
+router.patch('/:restaurantId/staff/:staffId/permissions', requireOwner, requireActivePlan, staffController.updatePermissions);
 router.patch('/:restaurantId/staff/:staffId/deactivate', requireOwner, staffController.deactivateStaff);
 router.patch('/:restaurantId/staff/:staffId/reactivate', requireOwner, staffController.reactivateStaff);
 

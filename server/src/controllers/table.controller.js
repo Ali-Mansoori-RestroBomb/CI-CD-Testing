@@ -26,6 +26,7 @@ import {
   isItemVoided,
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
+import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
 import { isValidGstin } from '../utils/gstin.js';
 import {
   resolveCustomer as loyaltyResolveCustomer,
@@ -1072,7 +1073,9 @@ export async function markBillDone(req, res, next) {
     // read order.total / order.discountAmount, not the session. The session-level
     // discount is distributed across rounds proportional to raw subtotal so the parts
     // sum exactly to the session grandTotal (correct for flat/capped discounts).
-    if (sessionDoc.discountAmount > 0 && orders.length) {
+    // Always redistribute, discount or not: the rounds' own totals are taxed per
+    // round and must be replaced by their share of this ONE bill.
+    if (orders.length) {
       const perOrder = distributeSessionTotals(orders, grandTotal, sessionDoc.discountAmount);
       const manualLabel = (billForSession.manualDiscountAmount || 0) > 0
         ? (sessionDoc.manualDiscount?.presetName
@@ -1725,11 +1728,26 @@ export async function patchBillItems(req, res, next) {
 
     const sessionDoc = await TableSession.findById(session._id).lean();
     const replaced = sessionDoc?.manualDiscount?.replacedOffer === true;
-    const { subtotal, total } = recomputeOrderMoneyFields(order, replaced);
-    order.subtotal = subtotal;
-    order.total = total;
+    // Re-bill through the tax-aware engine. This used to call
+    // recomputeOrderMoneyFields, which is pre-GST by definition — so voiding or
+    // editing a single line on a dine-in bill silently stripped the tax back out
+    // of order.total and the bill dropped from ₹315 to ₹300.
+    const restaurantForBill = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const adjustedBill = computeSessionBill(
+      replaced ? {} : (order.manualDiscount ? { manualDiscount: order.manualDiscount } : {}),
+      [order.toObject ? order.toObject() : order],
+      restaurantForBill?.settings?.gstRatePercent,
+    );
+    order.subtotal = adjustedBill.rawSubtotal;
+    order.total = adjustedBill.grandTotal;
+    order.roundOff = adjustedBill.roundOff;
 
     await order.save();
+
+    // The edited round is part of one session bill, so re-bill the whole session
+    // and redistribute — taxing each round on its own drifts from what the
+    // customer is actually charged.
+    await resyncSessionOrderTotals(restaurantId, session._id, restaurantForBill?.settings?.gstRatePercent);
 
     const io = req.app.get('io');
     await emitBillOrderUpdated(io, restaurantId, order);
@@ -1744,8 +1762,7 @@ export async function patchBillItems(req, res, next) {
     })
       .select('orderNumber items subtotal total createdAt status appliedOffer appliedCombos _id')
       .lean();
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
-    const billBreakdown = computeSessionBill(sessionDoc, ordersAll, restaurant?.settings?.gstRatePercent);
+    const billBreakdown = computeSessionBill(sessionDoc, ordersAll, restaurantForBill?.settings?.gstRatePercent);
 
     res.json({
       success: true,

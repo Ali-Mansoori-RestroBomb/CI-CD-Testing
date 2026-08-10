@@ -6,7 +6,8 @@
  * Money rules (match todayReport / GST):
  *   - revenue/net counts LIVE (non-cancelled) orders; cancelled is broken out separately
  *   - internal/bogus punches and placeholder/dummy orders are excluded
- *   - itemSales = Σ subtotal, discounts = Σ(manualDiscount.amount + offer.discountAmount),
+ *   - itemSales = Σ subtotal, discounts = Σ discountAmount (the canonical
+ *     money-forgone field — see utils/discountBreakdown.js),
  *     charges = Σ charges[].amount, netSales = Σ total
  */
 import mongoose from 'mongoose';
@@ -16,6 +17,8 @@ import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import MenuItem from '../models/MenuItem.js';
 import { tenderProjectStages } from '../utils/paymentTender.js';
+import Restaurant from '../models/Restaurant.js';
+import { sumGstCollected, GST_ORDER_FIELDS } from './gstCollected.service.js';
 
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
 
@@ -29,11 +32,27 @@ const baseMatch = (rid, start, end) => ({
 const liveMatch = (rid, start, end) => ({ ...baseMatch(rid, start, end), status: { $in: LIVE_STATUSES } });
 
 const CHARGES_SUM = { $reduce: { input: { $ifNull: ['$charges', []] }, initialValue: 0, in: { $add: ['$$value', { $ifNull: ['$$this.amount', 0] }] } } };
-const DISCOUNT_SUM = { $add: [{ $ifNull: ['$manualDiscount.amount', 0] }, { $ifNull: ['$offer.discountAmount', 0] }] };
+/**
+ * Money forgone, read from the one field that reconciles to it.
+ *
+ * This used to add `manualDiscount.amount` and `offer.discountAmount` — the second
+ * of which Order does not have (the field is `appliedOffer`), so every offer and
+ * combo discount was missing from the figure, while a stale manualDiscount could
+ * count more than was actually given.
+ *
+ * `discountAmount` is the canonical source used by the Master Register's Discounts
+ * panel and computeDiscountBreakdown: settle writes it, and for dine-in the
+ * session-level discount is already distributed across the session's orders, so it
+ * tallies without double-counting rounds.
+ */
+const DISCOUNT_SUM = { $ifNull: ['$discountAmount', 0] };
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
 
 /** Sales Summary / Day-End (Z). */
 export async function salesSummary(rid, start, end, timezone) {
+  // An outlet with no GST rate charges no tax, so none of what it took is tax.
+  const gstRatePercent = (await Restaurant.findById(rid).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
   const [agg] = await Order.aggregate([
     { $match: baseMatch(rid, start, end) },
     {
@@ -70,6 +89,14 @@ export async function salesSummary(rid, start, end, timezone) {
   const c = agg?.cancelled?.[0] || {};
   const covers = (await TableSession.find({ restaurantId: rid, startedAt: { $gte: start, $lt: end } }).select('partySize').lean())
     .reduce((s, x) => s + (Number.isFinite(x.partySize) ? x.partySize : 0), 0);
+  // Billed, not inferred: dine-in rounds share one session bill, so the tax has to
+  // be computed over the whole bill. Same grouping /reports/gst uses.
+  const gstCollected = Number(gstRatePercent) > 0
+    ? await sumGstCollected(
+        await Order.find(liveMatch(rid, start, end)).select(GST_ORDER_FIELDS).lean(),
+        gstRatePercent,
+      )
+    : 0;
   const payments = { cash: 0, upi: 0, card: 0, online: 0, unpaid: 0 };
   for (const r of agg?.byPayment || []) { const k = r._id === 'manual' ? 'cash' : (r._id || 'unpaid'); payments[k] = (payments[k] || 0) + round2(r.revenue); }
   const channels = {};
@@ -82,6 +109,7 @@ export async function salesSummary(rid, start, end, timezone) {
     discounts: round2(t.discounts),
     charges: round2(t.charges),
     roundOff: round2(t.roundOff),
+    gstCollected,
     netSales,
     aov: orders ? round2(netSales / orders) : 0,
     covers,
@@ -89,7 +117,7 @@ export async function salesSummary(rid, start, end, timezone) {
     cancelledAmount: round2(c.amount),
     byPayment: payments,
     byChannel: channels,
-    note: 'Net = total collected. Taxes are broken out in the GST report.',
+    note: 'Net = total collected, GST included. The GST report breaks it down per bill.',
   };
 }
 

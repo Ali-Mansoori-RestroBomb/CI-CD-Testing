@@ -66,7 +66,12 @@ describe('permissionsForRole', () => {
     const perms = permissionsForRole('cashier');
     assert.ok(perms.some((p) => p.startsWith('orders')), 'cashier runs orders');
     assert.ok(perms.some((p) => p.startsWith('cash')), 'cashier runs the drawer');
-    assert.ok(!perms.some((p) => p.startsWith('inventory')), 'cashier has no stock access');
+    // Cashiers WERE given inventory (requireInventoryAccess, and /inventory is
+    // in their nav). This assertion said the opposite and still passed, because
+    // GUARD_ROLES did not know that guard: the generator refused to run, so the
+    // committed matrix stayed frozen at the pre-change shape and the Access
+    // panel under-reported what a cashier actually has.
+    assert.ok(perms.some((p) => p.startsWith('inventory')), 'cashier counts stock');
   });
 
   test('the derived set never claims access the gate would refuse', () => {
@@ -79,10 +84,25 @@ describe('permissionsForRole', () => {
   });
 
   test('grants individual FEATURES when a role reaches only part of an area', () => {
-    // A captain only does room service. Handing them the whole Orders area
+    // A kitchen member only works the board. Handing them the whole Orders area
     // would over-grant; showing None would under-report.
+    const perms = permissionsForRole('kitchen');
+    assert.ok(perms.length > 0, 'kitchen reaches something');
+    assert.ok(perms.every((k) => k.startsWith('orders')), 'and only orders');
+    assert.ok(!perms.includes('orders'), 'as named features, not the whole area');
+  });
+
+  test('captain covers order taking and orders, but not money', () => {
+    // Widened on 2026-08-08: a captain runs the floor, so they punch orders and
+    // work the queue. Settling stays out — that is the cashier's job.
     const perms = permissionsForRole('captain');
-    assert.deepEqual(perms, ['orders:room-service']);
+    assert.ok(perms.includes('orders:room-service'), 'still owns the queue');
+    assert.ok(perms.includes('orders:orders'), 'can see orders');
+    assert.ok(perms.includes('orders:tables'), 'can work spots');
+    assert.ok(perms.includes('menu:menu'), 'can read the menu to punch');
+    assert.ok(!perms.some((k) => k.startsWith('cash')), 'no drawer, no expenses');
+    assert.ok(!perms.some((k) => k.startsWith('reports')), 'no reports');
+    assert.ok(!perms.some((k) => k.startsWith('team')), 'no team admin');
   });
 
   test('saving a role default is a no-op, not a narrowing', () => {

@@ -51,7 +51,8 @@ export default function OrderReconcilePanel({ restaurantId, order, onCancel, onS
 
   // Adjustments.
   const [discountAmount, setDiscountAmount] = useState(order.manualDiscount?.amount || '');
-  const [discountReason, setDiscountReason] = useState(order.manualDiscount?.reason || '');
+  // Saved as `name` (the schema has no `reason`); `reason` kept for older records.
+  const [discountReason, setDiscountReason] = useState(order.manualDiscount?.name || order.manualDiscount?.reason || '');
   const [chargeName, setChargeName] = useState('');
   const [chargeAmount, setChargeAmount] = useState('');
   const [sendKot, setSendKot] = useState(true);

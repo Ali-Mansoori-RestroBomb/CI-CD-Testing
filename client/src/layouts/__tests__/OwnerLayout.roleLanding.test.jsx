@@ -80,7 +80,10 @@ describe('OwnerLayout — role landing matrix (no hooks crash for any role)', ()
   // Roles that land on their own page from /dashboard.
   const REDIRECTS = [
     ['kitchen', '/kitchen'],
-    ['captain', '/captain'],
+    // A cafe has no rooms, so Room service is hidden by segment and the queue
+    // would be an empty page. Since the captain now also carries the order
+    // links, the POS is the useful landing — same rule as supervisor below.
+    ['captain', '/qsr-pos'],
     ['cashier', '/tables'],
     ['accountant', '/reports/pnl'],
     ['supervisor', '/qsr-pos'], // cafe segment → Fast POS; the async-restaurant case that used to crash
@@ -96,6 +99,14 @@ describe('OwnerLayout — role landing matrix (no hooks crash for any role)', ()
     await renderAs('supervisor', 'restro');
     const nav = await screen.findByTestId('navigate');
     expect(nav.getAttribute('data-to')).toBe('/take-order');
+  });
+
+  it('captain at a restro lands on the room-service queue', async () => {
+    // Where rooms actually exist, the queue is still the point of the role and
+    // must win over the order links it also now has.
+    await renderAs('captain', 'restro');
+    const nav = await screen.findByTestId('navigate');
+    expect(nav.getAttribute('data-to')).toBe('/captain');
   });
 
   // Owner + manager stay on the dashboard — the layout must render, not redirect.

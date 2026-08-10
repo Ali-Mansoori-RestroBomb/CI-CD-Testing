@@ -110,7 +110,23 @@ export async function reconcileOrder(order, restaurant, payload) {
       }
     }
   }
-  if (payload.manualDiscount !== undefined) order.manualDiscount = payload.manualDiscount || undefined;
+  if (payload.manualDiscount !== undefined) {
+    // The Edit panel sends { amount, reason } — a pre-computed rupee figure and a
+    // free-text label. Store it in the shape every other writer uses (fixed type +
+    // value) instead of leaning on computeSessionBill's amount-only fallback, and
+    // keep the typed reason as `name` so the bill and drawer can label the line —
+    // the schema has no `reason` field, so it was being silently dropped.
+    const md = payload.manualDiscount;
+    const amt = Number(md?.amount);
+    order.manualDiscount = md && Number.isFinite(amt) && amt > 0
+      ? {
+          name: String(md.reason || md.name || '').trim().slice(0, 40) || undefined,
+          discountType: 'fixed',
+          value: amt,
+          amount: amt,
+        }
+      : undefined;
+  }
   if (Array.isArray(payload.charges)) {
     order.charges = payload.charges
       .filter((c) => c && typeof c.name === 'string' && c.name.trim() && Number(c.amount) > 0)
@@ -123,6 +139,13 @@ export async function reconcileOrder(order, restaurant, payload) {
   const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
   order.subtotal = bill.rawSubtotal;
   order.total = bill.grandTotal;
+  order.roundOff = bill.roundOff;
+  // The Orders list, the drawer's discount row and its tax rows all read
+  // discountAmount — not manualDiscount. Leaving it stale meant a discount applied
+  // here moved the total but showed no discount line, and the drawer reconciled the
+  // gap as a nonsense round-off. Every other writer (settle, punch, bill-done) sets
+  // this; reconcile did not.
+  order.discountAmount = Math.round(((bill.manualDiscountAmount || 0) + (bill.offerDiscountTotal || 0)) * 100) / 100;
   order.markModified('items');
 
   // 5. Paid delta (flag only).

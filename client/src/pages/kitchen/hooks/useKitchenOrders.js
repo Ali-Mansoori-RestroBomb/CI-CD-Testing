@@ -11,11 +11,15 @@ export default function useKitchenOrders({ restaurantId, railMode, activeStation
   const [stockMap, setStockMap] = useState({});
   const overdueBeepPlayed = useRef(new Set());
 
+  // Returns the promise: this is the callback the KDS hands to usePullToRefresh, and
+  // the gesture races it against the 10s cap. Returning undefined resolved that race
+  // instantly, so the arrow span the 400ms floor and stopped while the board was
+  // still loading.
   const fetchOrders = useCallback(() => {
-    if (!restaurantId) return;
+    if (!restaurantId) return Promise.resolve();
     const params = { status: 'received,preparing,ready,out_for_delivery', view: 'kitchen' };
     if (railMode && activeStation !== 'All') params.station = activeStation;
-    axios
+    return axios
       .get(`/restaurants/${restaurantId}/orders`, { params })
       .then(({ data }) => {
         if (Array.isArray(data)) {

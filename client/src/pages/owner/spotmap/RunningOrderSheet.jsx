@@ -4,6 +4,9 @@ import { PlusIcon, MinusIcon, ReceiptIcon, XIcon, ArrowRightIcon, MergeIcon } fr
 import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem, decrementOrderItem } from '../../../api/orders.js';
 import { transferTableSession, previewTableTransfer } from '../../../api/spotmap.js';
 import { removeOp } from '../../../services/offlineOutbox.js';
+import { useRestaurant } from '../../../context/RestaurantContext.jsx';
+import { gstOnBase } from '../../../utils/orderBill.js';
+import { rupees2 } from '../../../utils/money.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -303,6 +306,7 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
  */
 export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose, onItemsChanged, freeTables = [], occupiedTables = [], onTransferred }) {
   const c = statusColor(table.status);
+  const restaurant = useRestaurant();
   const [showCancel,  setShowCancel]  = useState(false);
   const [cancelBusy,  setCancelBusy]  = useState(false);
   const [cancelError, setCancelError] = useState('');
@@ -324,6 +328,14 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const settled = table.sessionPaymentStatus === 'paid';
   const items   = Array.isArray(table.items) ? table.items : [];
   const grandTotal = table.runningTotal;
+  // runningTotal is the sum of the spot's order totals, which are GST-inclusive.
+  // Show what the tax inside it is, so the running figure reads the same way the
+  // bill will. Item lines are pre-tax, so the two used to look inconsistent.
+  const gst = gstOnBase({
+    subtotal: items.reduce((s, it) => (it.voided ? s : s + (Number(it.lineTotal ?? (it.quantity * it.price)) || 0)), 0),
+    storedTotal: grandTotal,
+    gstRatePercent: restaurant?.settings?.gstRatePercent,
+  });
 
   async function handleConfirmCancel({ reason, password }) {
     setCancelBusy(true);
@@ -602,7 +614,30 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
               <p className="pt-1 text-xs text-red-600 font-semibold" role="alert">{addError}</p>
             )}
 
-            {/* Grand total row */}
+            {/* Tax split, then grand total. Amounts here are formatted to paise:
+                a ₹7.50 CGST shown as "₹8" twice makes a ₹315 bill read as ₹316. */}
+            {gst && (
+              <div className="space-y-0.5 pt-2 text-[13px] text-gray-500">
+                <div className="flex justify-between">
+                  <span>Subtotal</span>
+                  <span className="tabular-nums">{rupees2(gst.taxableValue)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>CGST @ {gst.cgstPercent.toFixed(1)}%</span>
+                  <span className="tabular-nums">{rupees2(gst.cgstAmount)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>SGST @ {gst.sgstPercent.toFixed(1)}%</span>
+                  <span className="tabular-nums">{rupees2(gst.sgstAmount)}</span>
+                </div>
+                {gst.roundOff !== 0 && (
+                  <div className="flex justify-between">
+                    <span>Round off</span>
+                    <span className="tabular-nums">{gst.roundOff > 0 ? '+' : ''}{gst.roundOff.toFixed(2)}</span>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex justify-between items-center pt-2 pb-1">
               <span className="text-base font-black text-gray-900">Total</span>
               <span className="text-base font-black text-gray-900 tabular-nums">

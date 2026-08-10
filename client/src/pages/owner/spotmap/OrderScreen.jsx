@@ -37,10 +37,14 @@ import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { isChannelItem, channelVariant, channelPrice } from '../../../utils/channelPrice.js';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { orderCategories } from '../../../utils/categoryOrder.js';
+import { gstOnBase } from '../../../utils/orderBill.js';
+import { rupees2 } from '../../../utils/money.js';
 import CategoryArranger from './CategoryArranger.jsx';
 import { useRefetchRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
+import { channelFor, splitByChannel, hiddenHint, itemAllowedIn } from '../../../utils/serviceTypes.js';
+import { useIsNarrow } from '../../../hooks/useIsNarrow.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -169,7 +173,19 @@ export default function OrderScreen({
   // path and no dine-in/takeaway toggle — the tab already decided both.
   const isAddRound = Boolean(target.continueOrderId);
   const addRoundLabel = `Add to token #${target.tokenNumber ?? ''}`.trim();
+
   const [isDelivery, setIsDelivery] = useState(false);
+  /**
+   * Where this order will actually land.
+   *
+   * A spot can be open while the order is set to Takeaway — that punches a
+   * counter token and the order never appears on the spot. Rather than
+   * interrupt a counter with a confirm dialog, the header just stops claiming
+   * the spot, so what you see is what gets punched.
+   */
+  const punchDestination = (isDelivery)
+    ? 'Delivery'
+    : (isTakeaway ? 'Takeaway' : (target.label || (target.tableId ? 'Spot' : 'Counter')));
   const [delivery, setDelivery] = useState({ address: '', landmark: '', pinCode: '', phone: '' });
   const [deliveryFee, setDeliveryFee] = useState('');
   const [deliveryEta, setDeliveryEta] = useState(null);
@@ -246,6 +262,23 @@ export default function OrderScreen({
     return mp;
   }, [menu]);
   // Favorites/recents may arrive without priceVariants — resolve to the full menu item.
+  // Declared above the upsell memo on purpose: that memo runs during this same
+  // render and needs the channel, so leaving these further down would hit the
+  // temporal dead zone.
+  const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
+  const serviceChannel = channelFor({ isDelivery, isTakeaway });
+
+  /** Can this id be offered right now — in stock AND sellable in this channel? */
+  const suggestable = (id) => {
+    const m = menuById.get(String(id));
+    if (m?.isAvailable === false) return false;
+    // Not in the loaded menu (out of service slot, or a pairing resolved
+    // elsewhere): keep it, exactly as before. Refusing here would invent a
+    // restriction we cannot actually prove, and silently thin the suggestions.
+    if (!m) return true;
+    return !serviceTypesOn || itemAllowedIn(m, serviceChannel);
+  };
+
   const upsellSuggestions = useMemo(() => {
     if (!upsellEnabled) return [];
     const cartIds = new Set(cart.map((c) => String(c.menuItemId)));
@@ -257,16 +290,39 @@ export default function OrderScreen({
       for (const id of mi?.upsellItemIds || []) {
         const sid = String(id);
         if (cartIds.has(sid) || curated.some((c) => String(c.menuItemId) === sid)) continue;
-        if (menuById.get(sid)?.isAvailable === false) continue;
+        // Was only an isAvailable check. A takeaway-only dish was therefore
+        // suggested at a table with an Add button next to it — the one path
+        // that reaches the cart without going through the filtered grid.
+        if (!suggestable(sid)) continue;
         curated.push({ menuItemId: sid, curated: true });
       }
     }
     const auto = rawPairings.filter((s) =>
-      !cartIds.has(String(s.menuItemId)) && !curated.some((c) => String(c.menuItemId) === String(s.menuItemId)));
+      !cartIds.has(String(s.menuItemId))
+      && !curated.some((c) => String(c.menuItemId) === String(s.menuItemId))
+      && suggestable(s.menuItemId));
     return [...curated, ...auto].slice(0, 2);
-  }, [rawPairings, cart, upsellEnabled, menuById]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawPairings, cart, upsellEnabled, menuById, serviceTypesOn, serviceChannel]);
 
   const fullItem = (item) => (item?.priceVariants ? item : (item?._id != null && menuById.get(item._id)) || item);
+
+  /**
+   * Favourites, swapped for their real menu rows.
+   *
+   * /frequent-items returns a six-field projection — no serviceTypes, no
+   * priceVariants, no isAvailable. Filtering those objects therefore did
+   * nothing: a missing serviceTypes reads as "sellable in all three channels",
+   * so a takeaway-only dish stayed on the Faves tab in Dine-in. The prices
+   * shown were the base ones too, ignoring channel pricing.
+   *
+   * Resolving against the menu fixes both at once and cannot rot the next time
+   * a field is added — which is exactly how this broke.
+   */
+  const favoritesFull = useMemo(
+    () => (favorites || []).map((f) => (f?._id != null && menuById.get(f._id)) || f),
+    [favorites, menuById],
+  );
 
   /** Resolve zone price for one row (variant or item) using the new model. */
   const resolveNew = (row, m) =>
@@ -275,6 +331,9 @@ export default function OrderScreen({
   /** The channel this order is being punched on — drives dine-in vs takeaway pricing.
       Delivery is packed like a takeaway, so it takes the takeaway price. */
   const orderChannel = (isTakeaway || isDelivery) ? 'takeaway' : 'dinein';
+  // Distinct from orderChannel above: that one is two-valued and drives PRICE
+  // (delivery folds into takeaway). This is three-valued and drives whether an
+  // item may be sold at all.
 
   /** Zone-correct base price for an item (no offerPrice overlay). */
   const _zoneBase = (item) => {
@@ -390,16 +449,26 @@ export default function OrderScreen({
     }
   };
 
-  const shown = useMemo(() => {
-    // Out-of-stock items stay visible (rendered disabled), not hidden.
+  const [shown, hiddenCount] = useMemo(() => {
+    // Out-of-stock items stay visible (rendered disabled), not hidden. Items the
+    // current channel cannot sell are removed — with the flag off, nothing is.
+    const base = serviceTypesOn
+      ? splitByChannel(menu || [], serviceChannel)
+      : { shown: menu || [], hidden: [] };
+    const pool = base.shown;
+    // Favourites are a SEPARATE array — filtering only `menu` would leave a
+    // hidden item reachable through the Favourites tab.
+    const favs = serviceTypesOn
+      ? splitByChannel(favoritesFull, serviceChannel).shown
+      : favoritesFull;
     // Search overrides category
     if (q.trim()) {
-      return (menu || []).filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()));
+      return [pool.filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase())), base.hidden.length];
     }
-    if (cat === 'favorites') return favorites || [];
-    if (cat === 'all') return menu || [];
-    return (menu || []).filter((m) => m.category === cat);
-  }, [cat, q, menu, favorites]);
+    if (cat === 'favorites') return [favs, base.hidden.length];
+    if (cat === 'all') return [pool, base.hidden.length];
+    return [pool.filter((m) => m.category === cat), base.hidden.length];
+  }, [cat, q, menu, favoritesFull, serviceTypesOn, serviceChannel]);
 
   /* ── keyboard fast-keys (E4) ──────────────────────────── */
   useEffect(() => {
@@ -647,7 +716,10 @@ export default function OrderScreen({
     const m = fullItem(item);
     // A takeaway-only dish cannot be sold to a table. Confirm the channel switch first,
     // because it also reprices everything already in the cart.
-    if (m?.takeawayOnly && orderChannel !== 'takeaway') {
+    // With serviceTypes on, a takeaway-only dish is not in the grid to tap at
+    // all. With the flag off we keep the original behaviour exactly — confirm
+    // the channel switch, because it reprices everything already in the cart.
+    if (!serviceTypesOn && m?.takeawayOnly && orderChannel !== 'takeaway') {
       setPendingTakeawayItem(m);
       return;
     }
@@ -721,6 +793,16 @@ export default function OrderScreen({
   const comboDiscount = autoCombo.totalDiscount || 0;
 
   const netTotal = Math.max(0, total - offerDiscount - comboDiscount) + (isDelivery ? (Number(deliveryFee) || 0) : 0);
+  // The punch stores a GST-inclusive total, so the cart has to quote one. Mirrors the
+  // server: tax on (items − discounts + charges), nearest-rupee round, delivery on top.
+  const cartGst = gstOnBase({
+    subtotal: itemsTotal,
+    discount: offerDiscount + comboDiscount,
+    chargesTotal,
+    deliveryCharge: isDelivery ? (Number(deliveryFee) || 0) : 0,
+    gstRatePercent: restaurant?.settings?.gstRatePercent,
+  });
+  const payableTotal = cartGst ? cartGst.grandTotal : netTotal;
 
   function addPresetCharge(p) {
     const amount =
@@ -865,6 +947,9 @@ export default function OrderScreen({
       setSelectedOfferId(null);
       setShowSettleSheet(false);
       setIsDelivery(false);
+      // Was missing, so one stray toggle silently diverted EVERY later punch on
+      // this screen to counter — including punches onto a spot.
+      setIsTakeaway(fastOrderMode === 'takeaway');
       setDelivery({ address: '', landmark: '', pinCode: '', phone: '' });
       setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
       setShowDeliveryModal(false);
@@ -925,6 +1010,10 @@ export default function OrderScreen({
   // Add-round mode inherits the token's channel — offering Dine-in/Takeaway/Delivery
   // there would imply the round could go somewhere else. It can't.
   const showToggle = !isAddRound && (fastOrderMode === 'both' || deliveryAvailable);
+  // ONE instance of the toggle, not two hidden by CSS: duplicating it puts two
+  // identical buttons in the DOM, which drift and make every accessibility query
+  // ambiguous.
+  const isNarrow = useIsNarrow();
 
   const pillCls = (on) =>
     `flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
@@ -1148,6 +1237,18 @@ export default function OrderScreen({
             setCustomerName={setCustomerName}
             setCustomerPhone={setCustomerPhone}
           />
+        </div>
+      )}
+
+      {/* ── Order mode — narrow only ──────────────────────────────────────
+          Above the grid, not in the cart. The mode filters the menu by service
+          type and, where channel pricing is configured, decides the price of
+          every line — so it has to be settable BEFORE anything is punched. Its
+          only copy on a phone used to live in the cart sheet, which cannot be
+          opened until the cart has something in it. */}
+      {showToggle && isNarrow && (
+        <div className="px-3.5 pt-2 bg-white border-b border-slate-200 shrink-0">
+          {modeToggle}
         </div>
       )}
 
@@ -1495,6 +1596,13 @@ export default function OrderScreen({
                   No items
                 </div>
               )}
+              {/* order-last because this is a grid child — without it the hint
+                  would be laid out as the first cell instead of below. */}
+              {serviceTypesOn && hiddenCount > 0 && (
+                <p className="order-last col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 pt-2 text-xs text-slate-400">
+                  {hiddenHint(hiddenCount, serviceChannel)}
+                </p>
+              )}
               {shown.map((m, idx) => {
                 const qty = qtyOf(m._id);
                 const colour = catColour(m.category, categoryColors);
@@ -1679,7 +1787,7 @@ export default function OrderScreen({
           className="hidden md:flex w-[340px] shrink-0 bg-white flex-col min-h-0"
         >
           <div className="px-3.5 py-2.5 border-b border-slate-100 text-[14px] font-black text-slate-900 shrink-0">
-            Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
+            Order · {punchDestination}
           </div>
 
           {/* Cart lines */}
@@ -1940,12 +2048,34 @@ export default function OrderScreen({
           {/* Footer: toggle + total + action buttons */}
           <div className="px-3.5 pb-3 pt-2 border-t border-slate-100 shrink-0 mt-2">
             {/* Dine-in / Takeaway / Delivery toggle (delivery form lives in the scroll area above) */}
-            {showToggle && modeToggle}
+            {showToggle && !isNarrow && modeToggle}
 
-            {/* Total */}
+            {/* Tax split, then total */}
+            {cartGst && (
+              <div className="mb-1.5 space-y-0.5 text-[12px] text-slate-500">
+                <div className="flex justify-between">
+                  <span>Subtotal</span>
+                  <span className="tabular-nums">{rupees2(cartGst.taxableValue)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>CGST @ {cartGst.cgstPercent.toFixed(1)}%</span>
+                  <span className="tabular-nums">{rupees2(cartGst.cgstAmount)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>SGST @ {cartGst.sgstPercent.toFixed(1)}%</span>
+                  <span className="tabular-nums">{rupees2(cartGst.sgstAmount)}</span>
+                </div>
+                {cartGst.roundOff !== 0 && (
+                  <div className="flex justify-between">
+                    <span>Round off</span>
+                    <span className="tabular-nums">{cartGst.roundOff > 0 ? '+' : ''}{cartGst.roundOff.toFixed(2)}</span>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex justify-between items-baseline mb-2.5">
               <span className="text-[13px] text-slate-500 font-medium">Total</span>
-              <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
+              <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(payableTotal)}</span>
             </div>
 
             {isAddRound ? (
@@ -2075,7 +2205,7 @@ export default function OrderScreen({
             <span className="flex-none rounded-[10px] bg-white/20 px-2.5 py-1 text-[13px] font-black tabular-nums">{cart.length}</span>
           )}
           <span className="flex-1 min-w-0 text-left">
-            <b className="block text-[17px] font-black tabular-nums leading-none">{rupee(netTotal)}</b>
+            <b className="block text-[17px] font-black tabular-nums leading-none">{rupee(payableTotal)}</b>
             <span className="text-[11px] text-white/60">{target.label ? `${target.label} · ` : ''}{cart.length} item{cart.length !== 1 ? 's' : ''}</span>
           </span>
           <span className="flex-none flex items-center gap-1.5 rounded-[13px] bg-white text-blue-700 h-[42px] px-4 text-[14px] font-black">
@@ -2101,7 +2231,7 @@ export default function OrderScreen({
             {/* Header */}
             <div className="px-4 pt-1.5 pb-2.5 border-b border-slate-100 flex items-center justify-between shrink-0">
               <span className="text-[14px] font-black text-slate-900">
-                Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
+                Order · {punchDestination}
               </span>
               <button
                 onClick={() => setShowCartSheet(false)}
@@ -2244,12 +2374,34 @@ export default function OrderScreen({
               </div>
             )}
 
-            {/* Sheet footer: total + Dine-in/Takeaway/Delivery + action buttons */}
+            {/* Sheet footer: total + action buttons. The mode toggle is NOT here —
+                it sits above the item grid so it can be set before punching. */}
             <div className="px-3.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2 border-t border-slate-100 shrink-0">
-              {showToggle && modeToggle}
+              {cartGst && (
+                <div className="mb-1.5 space-y-0.5 text-[12px] text-slate-500">
+                <div className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span className="tabular-nums">{rupees2(cartGst.taxableValue)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>CGST @ {cartGst.cgstPercent.toFixed(1)}%</span>
+                    <span className="tabular-nums">{rupees2(cartGst.cgstAmount)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>SGST @ {cartGst.sgstPercent.toFixed(1)}%</span>
+                    <span className="tabular-nums">{rupees2(cartGst.sgstAmount)}</span>
+                  </div>
+                  {cartGst.roundOff !== 0 && (
+                    <div className="flex justify-between">
+                      <span>Round off</span>
+                      <span className="tabular-nums">{cartGst.roundOff > 0 ? '+' : ''}{cartGst.roundOff.toFixed(2)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
-                <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
+                <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(payableTotal)}</span>
               </div>
               {isAddRound ? (
                 /* ── Flash POS add-round footer (sheet): one action, no payment ── */
@@ -2368,7 +2520,12 @@ export default function OrderScreen({
           restaurantId={restaurantId}
           table={{ tableId: null, tableNumber: target.label || 'Counter' }}
           lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
-          total={Math.max(0, total - comboDiscount)}
+          total={gstOnBase({
+            subtotal: itemsTotal,
+            discount: comboDiscount,
+            chargesTotal,
+            gstRatePercent: restaurant?.settings?.gstRatePercent,
+          })?.grandTotal ?? Math.max(0, total - comboDiscount)}
           appliedCombos={autoCombo.appliedCombos}
           discounts={discounts}
           upiId={upiId}
@@ -2388,6 +2545,7 @@ export default function OrderScreen({
           item={pickerItem}
           effectivePrice={effectivePrice(pickerItem)}
           zoneVariant={isZoneMenuItem(pickerItem) ? zoneVariant : null}
+          channel={orderChannel}
           spotZone={spotZone}
           globalZoneCfg={globalZoneCfg}
           upsellItems={(pickerItem.upsellItemIds || [])

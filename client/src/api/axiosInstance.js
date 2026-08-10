@@ -13,7 +13,45 @@ const axiosInstance = axios.create({
   withCredentials: true,
 });
 
-const isNetworkError = (err) => !err.response; // no HTTP response = offline / unreachable
+/**
+ * Did this request fail because the server was unreachable?
+ *
+ * "No HTTP response" alone is not enough. A request WE cancelled has no response
+ * either, and the POS cancels routinely — a screen unmounts, the user moves
+ * between views mid-flight. Treating those as an outage flipped the offline
+ * banner constantly and queued a duplicate of a write the server may well have
+ * already applied. Our own synthetic offline rejection is excluded too: the
+ * request interceptor has already dealt with it.
+ */
+const CANCELLED = new Set(['ERR_CANCELED', 'ERR_OFFLINE']);
+export const isNetworkError = (err) => {
+  if (!err || err.response) return false;
+  if (CANCELLED.has(err.code)) return false;
+  if (err.name === 'CanceledError' || err.name === 'AbortError') return false;
+  return true;
+};
+
+/**
+ * Endpoints where a 401 is an ANSWER, not an expired session.
+ *
+ * Wrong password on /auth/login is the obvious one: it 401s by design. Treating
+ * that as a dead session logged the user out and hard-navigated to /login,
+ * which reloaded the page out from under the "Invalid email or password"
+ * message they were supposed to read — so a typo looked like the app crashing.
+ *
+ * The same is true of the reset flow (a bad or expired OTP 401s) and of the
+ * bootstrap calls, which probe for a session that may legitimately not exist.
+ */
+const AUTH_ANSWER_401 = [
+  '/auth/login',
+  '/auth/superadmin/login',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/me',
+  '/sessions/logout',
+];
+
+export const isAuthAnswer401 = (url = '') => AUTH_ANSWER_401.some((p) => url.includes(p));
 const queuedResponse = (config, data) => ({ data, status: 202, statusText: 'Queued (offline)', headers: {}, config, _queued: true });
 const cachedResponse = (config, data) => ({ data, status: 200, statusText: 'OK (offline cache)', headers: {}, config, _fromCache: true });
 
@@ -57,8 +95,12 @@ axiosInstance.interceptors.response.use(
     // Offline safety net: a queueable write that hit a network error (e.g. wifi dropped
     // before the health-ping flipped us offline) → queue it instead of losing the order.
     if (isNetworkError(err) && matchQueueable(cfg) && !cfg._skipOfflineQueue && !cfg._offlineReplay) {
-      useConnectionStore.getState().setOnline(false);
+      // Queue first — losing an order is the unrecoverable outcome, so that happens
+      // regardless. But do NOT declare the app offline off this one request: report
+      // it as a strike and let the health ping decide, or a single reset connection
+      // blanks the banner across every tab on the counter.
       const optimistic = await queueWrite(cfg);
+      useConnectionStore.getState().noteNetworkFailure();
       return queuedResponse(cfg, optimistic);
     }
 
@@ -70,9 +112,9 @@ axiosInstance.interceptors.response.use(
       }
     }
 
-    // Real 401 (server reachable, session invalid) → log out. Skip auth-bootstrap URLs
-    // and never on a network error (offline must not force a logout).
-    if (err.response?.status === 401 && !url.includes('/auth/me') && !url.includes('/sessions/logout')) {
+    // Real 401 (server reachable, session invalid) → log out. Never on a network
+    // error: offline must not force a logout.
+    if (err.response?.status === 401 && !isAuthAnswer401(url)) {
       useAuthStore.getState().logout();
       const path = window.location.pathname;
       window.location.href = path.startsWith('/superadmin') ? '/superadmin/login' : '/login';

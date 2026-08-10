@@ -5,11 +5,44 @@ import Order from '../models/Order.js';
 import NumberLease from '../models/NumberLease.js';
 import DailyCounter from '../models/DailyCounter.js';
 import OfflineOpAudit from '../models/OfflineOpAudit.js';
+import { isTerminalOpError } from '../utils/offlineTerminal.js';
+import { businessDayKey } from '../utils/analyticsPeriod.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { createManualOrder, settleCounterOrder, cancelOrder } from './order.controller.js';
 import { markBillDone, transferSession } from './table.controller.js';
 
-const DEFAULT_LEASE_SIZE = 200;
 const MAX_LEASE_SIZE = 500;
+/** Floor for an outlet with little or no history — still a comfortable day's cover. */
+const MIN_LEASE_SIZE = 25;
+/** Used when volume can't be read at all. Was the flat default for every outlet. */
+const FALLBACK_LEASE_SIZE = 50;
+/** Headroom over the busiest recent day, so one good day can't exhaust a lease. */
+const LEASE_HEADROOM = 1.5;
+
+/**
+ * Size a lease to what the outlet actually sells in a day.
+ *
+ * Every lease permanently reserves its block: the numbers it holds are skipped by
+ * live orders whether or not the device ever uses them. A flat 200 meant a cafe
+ * doing eight orders a day jumped its customer-facing "Order #" from 15 to 216 the
+ * moment a device armed offline mode — three stale leases had pushed one outlet's
+ * ORD sequence to 669 against 99 real orders.
+ *
+ * So: the busiest single day in the last fortnight plus headroom. A device that
+ * burns through its block can simply lease again.
+ */
+async function suggestLeaseSize(rObjId) {
+  const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
+  const rows = await Order.aggregate([
+    { $match: { restaurantId: rObjId, createdAt: { $gte: since } } },
+    { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, n: { $sum: 1 } } },
+    { $sort: { n: -1 } },
+    { $limit: 1 },
+  ]);
+  const busiest = rows[0]?.n;
+  if (!busiest) return FALLBACK_LEASE_SIZE;
+  return Math.min(MAX_LEASE_SIZE, Math.max(MIN_LEASE_SIZE, Math.ceil(busiest * LEASE_HEADROOM)));
+}
 
 /**
  * POST /restaurants/:rid/offline/leases
@@ -22,11 +55,15 @@ export async function dispenseLeases(req, res, next) {
     const restaurantId = req.user.restaurantId;
     const rObjId = new mongoose.Types.ObjectId(restaurantId);
     const deviceId = String(req.body?.deviceId || '').slice(0, 100);
-    const size = Math.min(Math.max(Math.floor(Number(req.body?.size) || DEFAULT_LEASE_SIZE), 1), MAX_LEASE_SIZE);
-
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.timezone').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.timezone settings.businessDayStart').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     const tz = restaurant.settings?.timezone || 'Asia/Kolkata';
+
+    // An explicit size still wins; otherwise size the block to this outlet's volume.
+    const requested = Math.floor(Number(req.body?.size));
+    const size = Number.isFinite(requested) && requested > 0
+      ? Math.min(requested, MAX_LEASE_SIZE)
+      : await suggestLeaseSize(rObjId);
 
     // --- orderNumber range: max(existing order suffix, active lease end) + 1 ---
     const [orderMaxAgg, leaseMaxAgg] = await Promise.all([
@@ -44,7 +81,11 @@ export async function dispenseLeases(req, res, next) {
     const orderNumberRange = { start: orderStart, end: orderStart + size - 1 };
 
     // --- tokenNumber range: atomic $inc on today's DailyCounter ---
-    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: tz });
+    // Must use the SAME business-day key getNextToken uses. A plain calendar date
+    // ignores businessDayStart, so a lease taken between midnight and the start of
+    // the business day would reserve tokens on a different counter than live orders
+    // draw from — and the two would hand out the same numbers.
+    const todayStr = businessDayKey(new Date(), tz, businessDayOffsetMinutes(restaurant));
     const tokenDoc = await DailyCounter.findOneAndUpdate(
       { restaurantId, date: todayStr },
       { $inc: { counter: size } },
@@ -201,8 +242,16 @@ export async function replayOps(req, res, next) {
           ).catch(() => {});
           results.push({ clientOpId, status: 'duplicate', serverId: existing._id, orderNumber: existing.orderNumber });
         } else {
-          await OfflineOpAudit.create({ restaurantId, clientOpId, opType: op.opType, status: 'failed', error: String(err?.message || err), clientTs: op.clientTs }).catch(() => {});
-          results.push({ clientOpId, status: 'failed', error: String(err?.message || err) });
+          // Tell the client whether retrying is pointless. Without this every
+          // failure is retried for ever, and a queued op keeps overriding the
+          // spot map long after it can possibly apply.
+          const terminal = isTerminalOpError(err);
+          const message = String(err?.message || err);
+          await OfflineOpAudit.create({
+            restaurantId, clientOpId, opType: op.opType, status: 'failed',
+            error: message, terminal, tableId: op.tableId || null, clientTs: op.clientTs,
+          }).catch(() => {});
+          results.push({ clientOpId, status: 'failed', error: message, terminal });
         }
       }
     }

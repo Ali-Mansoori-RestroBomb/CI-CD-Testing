@@ -1,17 +1,17 @@
 import axios from '../api/axiosInstance.js';
-import { allOps, removeOp, refreshUnsynced } from './offlineOutbox.js';
+import { pendingOps, removeOp, refreshUnsynced, markOpFailed } from './offlineOutbox.js';
 import { ensureLease } from './offlineLease.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 import { useAuthStore } from '../store/authStore.js';
 
 let syncing = false;
 
-/** Drain the outbox to /offline/replay. applied|duplicate → remove; failed → keep for retry. */
+/** Drain the outbox to /offline/replay. applied|duplicate → remove; failed → count, then dead-letter. */
 export async function syncNow() {
   if (syncing || !useConnectionStore.getState().online) return;
   const rid = useAuthStore.getState().user?.restaurantId;
   if (!rid) return;
-  const ops = await allOps();
+  const ops = await pendingOps();
   if (!ops.length) return;
   syncing = true;
   try {
@@ -34,7 +34,14 @@ export async function syncNow() {
         idMap[`tmp-${r.clientOpId}`] = { serverId: r.serverId, orderNumber: r.orderNumber };
         await removeOp(r.clientOpId);
       }
-      // failed/error → leave queued; a later sync retries.
+      else if (r.status === 'failed') {
+        // Record the attempt. A failure the server flagged terminal, or one that
+        // has now failed MAX_ATTEMPTS times, is dead-lettered: still on the
+        // device, but no longer re-sent and no longer trusted by the UI. Before
+        // this, an op that could never apply retried for ever and kept its spot
+        // showing as free whatever the server said.
+        await markOpFailed(r.clientOpId, { error: r.error, terminal: r.terminal === true });
+      }
     }
     await refreshUnsynced();
     try { window.dispatchEvent(new CustomEvent('rb-offline-synced', { detail: { idMap, results } })); } catch { /* ignore */ }

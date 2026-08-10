@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { idbAll } from '../../../services/offlineDb.js';
 import { readCache } from '../../../services/offlineCache.js';
@@ -16,6 +16,9 @@ async function withOfflineOrders(baseTables, menuItems) {
   const settled = new Set();      // tableIds with a queued bill_done → spot is done (Free)
   const transfers = {};           // source tableId → target tableId
   for (const op of ops) {
+    // An op we have given up on must not shape the grid any more. It stays on the
+    // device for recovery, but the server is the truth from here.
+    if (op.deadLettered) continue;
     if (op.opType === 'create_order') {
       const tid = op.payload?.tableId;
       if (!tid) continue;
@@ -32,7 +35,13 @@ async function withOfflineOrders(baseTables, menuItems) {
       if (new Date(op.clientTs) < new Date(cur.startedAt)) cur.startedAt = op.clientTs;
       byTable[tid] = cur;
     } else if (op.opType === 'bill_done' && op.tableId) {
-      settled.add(String(op.tableId));
+      // ONLY while the op has never failed. This override blanks a spot to Free
+      // with a zero total, so it destroys information rather than adding any — and
+      // a bill_done that has already been rejected once ("No open session for this
+      // table") can never apply, yet it was still freezing that spot on every
+      // render, for ever. A create_order overlay below is additive and survives a
+      // transient failure; this one does not get that benefit of the doubt.
+      if (!Number(op.attempts)) settled.add(String(op.tableId));
     } else if (op.opType === 'transfer_session' && op.tableId && op.targetTableId) {
       transfers[String(op.tableId)] = String(op.targetTableId);
     }
@@ -222,6 +231,9 @@ export function useSpotMapData(restaurantId) {
   const [favorites, setFavorites] = useState([]);
   const [offers, setOffers] = useState([]);
   const [loading, setLoading] = useState(true);
+  // The live overlay needs item names, and refreshTables must not re-download
+  // the menu just to read them.
+  const menuRef = useRef([]);
 
   const refresh = useCallback(async () => {
     if (!restaurantId) return;
@@ -237,6 +249,7 @@ export function useSpotMapData(restaurantId) {
       const baseTables = tData?.tables || tData || [];
       setTables(await withOfflineOrders(baseTables, menuItems));
       setMenu(menuItems);
+      menuRef.current = menuItems;
       const fav = Array.isArray(fData) ? fData : [];
       setFavorites(fav.length ? fav : menuItems);
       const offerList = Array.isArray(oData?.offers) ? oData.offers : (Array.isArray(oData) ? oData : []);
@@ -251,7 +264,7 @@ export function useSpotMapData(restaurantId) {
     }
 
     // 2) Revalidate from the network in the background; repaint with fresh data as it lands.
-    Promise.allSettled([axios.get(urls.tables), axios.get(urls.menu), axios.get(urls.fav), axios.get(urls.offers)])
+    const revalidate = Promise.allSettled([axios.get(urls.tables), axios.get(urls.menu), axios.get(urls.fav), axios.get(urls.offers)])
       .then(([t, m, f, o]) => apply(
         t.status === 'fulfilled' ? t.value.data : ct,
         m.status === 'fulfilled' ? m.value.data : cm,
@@ -259,9 +272,41 @@ export function useSpotMapData(restaurantId) {
         o.status === 'fulfilled' ? o.value.data : co,
       ))
       .finally(() => setLoading(false));
+
+    // Returned, not awaited-in-place: SpotMapPage hands `refresh` to usePullToRefresh,
+    // which races it against the 10s cap. Resolving as soon as the cache had painted
+    // settled the arrow on the 400ms floor while the four requests were still out. The
+    // cache-first paint above is deliberately still *before* this, so nothing about
+    // when the screen renders changes — only when the caller's promise settles.
+    return revalidate;
+  }, [restaurantId]);
+
+  /**
+   * Just the spot grid — the ONLY thing that changes order-to-order.
+   *
+   * refresh() re-downloads the whole menu, the offers and the favourites every
+   * time. That runs on every order event (2s throttle) and every 15s, and the
+   * menu alone is 124 KB at 9 Teas Cafe and 208 KB at Bestie Toastie. On a busy
+   * counter that is megabytes a minute per tablet, and the punch POST queues
+   * behind it — the browser allows only ~6 connections per host and each
+   * refresh was taking four of them.
+   *
+   * The menu, offers and favourites still load on mount and on any action that
+   * can change them.
+   */
+  const refreshTables = useCallback(async () => {
+    if (!restaurantId) return;
+    const url = `/restaurants/${restaurantId}/orders/active-by-table`;
+    try {
+      const { data } = await axios.get(url);
+      const baseTables = data?.tables || data || [];
+      setTables(await withOfflineOrders(baseTables, menuRef.current));
+    } catch {
+      /* keep the last good grid — a failed poll must not blank the floor */
+    }
   }, [restaurantId]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  return { tables, menu, favorites, offers, loading, refresh };
+  return { tables, menu, favorites, offers, loading, refresh, refreshTables };
 }

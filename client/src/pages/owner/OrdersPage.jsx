@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { useSocket } from '../../hooks/useSocket.js';
 import { getLabels } from '../../utils/labels.js';
+import { sumMoney } from '../../utils/money.js';
 import { orderDisplayNo } from '../../utils/orderNumber.js';
 import { businessToday } from '../../utils/businessDay.js';
 import { hasPlanFeature } from '../../config/plans.js';
@@ -16,6 +17,8 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
+import usePullToRefresh from '../../hooks/usePullToRefresh.js';
+import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import { dispatchPrint } from '../../services/printDispatcher.js';
 import OrderDetailDrawer from './OrderDetailDrawer.jsx';
 import KotReprintMenu from '../../components/owner/KotReprintMenu.jsx';
@@ -197,21 +200,16 @@ export function mergeDineInBySession(orders) {
       // Tag each item with its round's order id so the detail drawer can void the correct
       // round-order (the merged bill's own _id is only the first round).
       items: contributing.flatMap((r) => (r.items || []).map((it) => ({ ...it, _orderId: r._id }))),
-      subtotal: contributing.reduce((s, r) => s + (Number(r.subtotal ?? r.total) || 0), 0),
-      total: contributing.reduce((s, r) => s + (Number(r.total) || 0), 0),
-      discountAmount: contributing.reduce(
-        (s, r) => {
-          // discountAmount (set on settle) already includes combos; for punch
-          // orders it's absent, so fall back to the offer + combo amounts.
-          const comboTotal = (r.appliedCombos || [])
-            .reduce((cs, c) => cs + (Number(c.discountAmount) || 0), 0);
-          const amt = r.discountAmount != null
-            ? Number(r.discountAmount) || 0
-            : (Number(r.appliedOffer?.discountAmount) || 0) + comboTotal;
-          return s + amt;
-        },
-        0,
-      ),
+      subtotal: sumMoney(contributing, (r) => r.subtotal ?? r.total),
+      total: sumMoney(contributing, (r) => r.total),
+      discountAmount: sumMoney(contributing, (r) => {
+        // discountAmount (set on settle) already includes combos; for punch
+        // orders it's absent, so fall back to the offer + combo amounts.
+        const comboTotal = sumMoney(r.appliedCombos, (c) => c.discountAmount);
+        return r.discountAmount != null
+          ? Number(r.discountAmount) || 0
+          : (Number(r.appliedOffer?.discountAmount) || 0) + comboTotal;
+      }),
       status: pickGroupStatus(rounds),
     };
   });
@@ -329,8 +327,11 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     [datePreset, customStart, customEnd, restaurant]
   );
 
+  // Returns the promise: this is the callback handed to usePullToRefresh below, and
+  // the gesture races it against the 10s cap. Returning undefined settled the arrow
+  // on the 400ms floor while the list was still loading.
   const fetchOrders = useCallback(() => {
-    if (!restaurantId) return;
+    if (!restaurantId) return Promise.resolve();
     setLoading(true);
     const params = {
       limit: PAGE_SIZE,
@@ -345,7 +346,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       startDate, endDate,
       sortOrder,
     };
-    axios.get(`/restaurants/${restaurantId}/orders`, { params })
+    return axios.get(`/restaurants/${restaurantId}/orders`, { params })
       .then(({ data }) => {
         if (Array.isArray(data)) { setOrders(data); setTotal(data.length); }
         else { setOrders(data.orders || []); setTotal(data.total || 0); }
@@ -353,6 +354,8 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       .catch(() => setError('Failed to load orders'))
       .finally(() => setLoading(false));
   }, [restaurantId, statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
+
+  const pull = usePullToRefresh(fetchOrders);
 
   // Whole-order cancel (shared hook — settled-password gate + inventory restore).
   const cancel = useCancelOrder({ restaurantId, onCancelled: () => fetchOrders() });
@@ -591,6 +594,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
 
   return (
     <div className="px-0 py-0 md:min-h-screen md:px-8 md:py-8 lg:px-12 lg:py-10">
+      <PullIndicator state={pull.state} distance={pull.distance} />
       {/* Header — on mobile the app bar already shows the page title + the layout gives the
           gutter, so the big <h1> and its column collapse (max-md:hidden); search goes full-width. */}
       <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-end md:justify-between md:gap-0">

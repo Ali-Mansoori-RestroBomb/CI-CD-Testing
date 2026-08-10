@@ -3,6 +3,7 @@ import Badge from '../ui/Badge.jsx';
 import VegDot from './VegDot.jsx';
 import ItemPlaceholder from './ItemPlaceholder.jsx';
 import AvailabilityToggle from './AvailabilityToggle.jsx';
+import { restrictionBadge } from '../../utils/serviceTypes.js';
 
 function priceLabel(item) {
   if (item.priceVariants?.length > 0) {
@@ -82,6 +83,10 @@ export default function MenuItemCard({ item, labels, deleteConfirmId, onEdit, on
           {item.isLimitedTime && <Badge variant="neutral">LTO{item.limitedUntil ? ` · ${new Date(item.limitedUntil).toLocaleDateString()}` : ''}</Badge>}
           {item.isManualBestseller && <Badge variant="neutral">Bestseller</Badge>}
           {item.isCombo && <Badge variant="info">Combo</Badge>}
+          {/* Names the restriction, never a count — "2 channels" would not say which two. */}
+          {restrictionBadge(item.serviceTypes) && (
+            <Badge variant="neutral">{restrictionBadge(item.serviceTypes)}</Badge>
+          )}
           {item.spiceLevel && item.spiceLevel !== 'none' && <Badge variant="neutral">{item.spiceLevel}</Badge>}
           {item.stockTrackingEnabled && (
             <Badge variant={item.stockRemaining <= 0 ? 'danger' : item.stockRemaining < 5 ? 'warning' : 'neutral'}>

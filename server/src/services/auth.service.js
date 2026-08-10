@@ -25,6 +25,22 @@ export function assertSecretStrength(secret) {
  */
 export const DEFAULT_JWT_EXPIRY = process.env.JWT_EXPIRES_IN || '24h';
 
+/** "24h" / "30m" / "7d" → milliseconds. Falls back to 24h on anything unparseable. */
+export function expiryToMs(expiry) {
+  const m = /^(\d+)\s*([smhd])$/.exec(String(expiry ?? '').trim());
+  if (!m) return 24 * 60 * 60 * 1000;
+  return Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2]];
+}
+
+/**
+ * The auth cookie's lifetime, tied to the token's.
+ *
+ * These were set independently — a 7-day cookie carrying a 24-hour token — so
+ * for six days the browser kept sending credentials that were already dead,
+ * and the user met a hard 401 instead of a clean bounce to the login screen.
+ */
+export const DEFAULT_JWT_EXPIRY_MS = expiryToMs(DEFAULT_JWT_EXPIRY);
+
 /** Safe charset for generated passwords (no 0/O, 1/l). Length 12-16. */
 const PASSWORD_CHARS = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#';
 

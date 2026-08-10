@@ -9,3 +9,16 @@ export function listStaff(restaurantId) {
 export function listStaffNames(restaurantId) {
   return axios.get(`/restaurants/${restaurantId}/staff/names`);
 }
+
+/**
+ * Sibling branches a member can be moved to. Empty for a restaurant that is not
+ * part of a chain — which is how the Team page knows to hide Transfer entirely.
+ */
+export function listTransferTargets(restaurantId) {
+  return axios.get(`/restaurants/${restaurantId}/staff/transfer-targets`);
+}
+
+/** Move a member to another branch of the same chain. Owner only. */
+export function transferStaff(restaurantId, staffId, toRestaurantId) {
+  return axios.post(`/restaurants/${restaurantId}/staff/${staffId}/transfer`, { toRestaurantId });
+}

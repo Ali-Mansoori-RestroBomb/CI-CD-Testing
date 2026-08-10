@@ -16,6 +16,7 @@ import { permissionsForRole } from '../../config/roleMatrix.js';
  */
 export default function StaffEditForm({ restaurantId, member, roleOptions, customRoles = [], onSaved, onCancel }) {
   const [name, setName] = useState(member.name || '');
+  const [phone, setPhone] = useState(member.phone || '');
   const [role, setRole] = useState(member.role);
   // A member is either on a built-in role or on a custom preset — never both,
   // since the preset dictates the base role.
@@ -38,6 +39,7 @@ export default function StaffEditForm({ restaurantId, member, roleOptions, custo
   const pickRole = (v) => { setRole(v); setAccess(permissionsForRole(v)); };
 
   const willSignOut = role !== member.role || password.length > 0
+    || phone.trim() !== (member.phone || '')
     || String(customRoleId || '') !== String(member.customRoleId || '')
     || !same(access, (member.permissions || []).length ? member.permissions : permissionsForRole(member.role));
 
@@ -51,6 +53,7 @@ export default function StaffEditForm({ restaurantId, member, roleOptions, custo
     try {
       await axios.patch(`/restaurants/${restaurantId}/staff/${member._id}`, {
         name: name.trim(),
+        ...(phone.trim() !== (member.phone || '') ? { phone: phone.trim() } : {}),
         // null clears a preset link; the plain role then applies.
         customRoleId: customRoleId || null,
         ...(customRoleId ? {} : { role }),
@@ -70,9 +73,9 @@ export default function StaffEditForm({ restaurantId, member, roleOptions, custo
 
   return (
     <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
-      <h4 className="text-sm font-semibold text-gray-900">Edit {member.email}</h4>
+      <h4 className="text-sm font-semibold text-gray-900">Edit {member.name || member.phone || member.email}</h4>
 
-      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-gray-600">Name</span>
           <input
@@ -80,6 +83,19 @@ export default function StaffEditForm({ restaurantId, member, roleOptions, custo
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Display name"
+            className={field}
+          />
+        </label>
+
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-gray-600">Phone</span>
+          <input
+            aria-label="Phone"
+            type="tel"
+            inputMode="numeric"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder={member.email ? 'Optional' : 'They sign in with this'}
             className={field}
           />
         </label>
@@ -126,7 +142,8 @@ export default function StaffEditForm({ restaurantId, member, roleOptions, custo
       </div>
 
       <p className="mt-2 text-xs text-gray-500">
-        Email cannot be changed — it is how they sign in.
+        {member.email && 'Email cannot be changed — it is how they sign in. '}
+        A phone number can be added or corrected here.
         {customRoleId && ' A custom role sets both the base role and the access, so the Access panel is not used.'}
         {willSignOut && ' Saving this signs them out; they must log in again.'}
       </p>

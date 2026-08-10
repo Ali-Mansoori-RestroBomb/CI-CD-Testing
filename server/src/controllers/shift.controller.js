@@ -9,6 +9,7 @@ import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { buildCloseReportFields, businessDayStartFor } from '../services/drawerClose.service.js';
 import { orderTenderBuckets, isSplitTender } from '../utils/paymentTender.js';
+import { sumGstCollected } from '../services/gstCollected.service.js';
 import { resolveWindow } from './todayReport.controller.js';
 import { buildGiveawayBreakdown } from '../services/giveawayReport.service.js';
 
@@ -189,12 +190,20 @@ export async function openShift(req, res, next) {
 
 /**
  * Break down sales by payment method for the drawer view: per method (cash / upi / card /
- * online) return order count, amount, discount given, and the top items sold on that method.
+ * online) return order count, amount, discount given, and EVERY item sold on that method.
+ *
+ * This used to return only the top 8 by quantity, with nothing on screen saying so. On a
+ * real shift that hid 15 of 23 cash items and 10 of 18 UPI ones — an owner reconciling a
+ * drawer saw a list that looked complete and simply did not contain what they had sold.
+ * The client decides how many to show; the server no longer decides what is worth seeing.
  * `cash` folds in `manual`; null/other payment methods bucket into `online` (mirrors the
  * existing cash/digital sums so the counts line up with the amounts already shown).
  * Orders must be fetched with `items` + `discountAmount` selected.
  */
-export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
+/** Payload guard only — far above any real menu, so nothing is cut in practice. */
+export const ITEM_ROLLUP_CAP = 300;
+
+export function buildPaymentBreakdown(orders, { topN = ITEM_ROLLUP_CAP } = {}) {
   // A missing payment method = not yet settled (order still cooking / open table) → 'unpaid',
   // NOT 'online'. Only an explicit 'online' method counts as an online sale. Split-tender
   // orders distribute their ₹ across methods via orderTenderBuckets (below).
@@ -234,7 +243,7 @@ export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
   for (const [k, b] of Object.entries(bm)) {
     const items = [...b._items.values()]
       .sort((a, z) => z.qty - a.qty)
-      .slice(0, topN)
+      .slice(0, topN) // a sanity bound on payload size, not an editorial cut
       .map((i) => ({ name: i.name, qty: i.qty, revenue: round2(i.revenue) }));
     out[k] = { count: b.count, amount: round2(b.amount), discount: round2(b.discount), items };
   }
@@ -257,7 +266,7 @@ export async function getCurrentShift(req, res, next) {
     // All four window reads are independent — fetch in parallel, then tally in memory.
     const [orders, expenses, discSessions, creditPOsRaw] = await Promise.all([
       Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
-        .select('total paymentMethod payment.split payment.status orderType status orderNumber createdAt tableNumber items discountAmount').lean(),
+        .select('total paymentMethod payment.split payment.status orderType status orderNumber createdAt tableNumber items discountAmount sessionId charges appliedOffer appliedCombos manualDiscount').lean(),
       Expense.find({
         restaurantId: rid, 'approval.status': 'approved',
         'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
@@ -272,6 +281,7 @@ export async function getCurrentShift(req, res, next) {
         receivedAt: { $gte: from, $lte: to },
       }).select('totalAmount supplierId receivedAt').populate('supplierId', 'name').lean(),
     ]);
+    const gstRatePercent = (await Restaurant.findById(rid).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
     let cashSales = 0, upi = 0, card = 0, online = 0, unpaid = 0, revenue = 0, count = 0;
     const saleEntries = [];
     for (const o of orders) {
@@ -405,6 +415,7 @@ export async function getCurrentShift(req, res, next) {
         total: Math.round((digitalExpenseTotal + digitalWithdrawalTotal) * 100) / 100,
       },
       inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
+      gstCollected: await sumGstCollected(orders, gstRatePercent),
       // Flash POS: counter tokens still carrying an unpaid tab in this window.
       // Surfaced on the close sheet so a forgotten tab is seen BEFORE the drawer
       // is counted. Informational — it never blocks the close.

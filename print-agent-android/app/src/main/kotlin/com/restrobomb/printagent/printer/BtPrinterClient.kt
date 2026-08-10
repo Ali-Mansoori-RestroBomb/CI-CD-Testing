@@ -26,8 +26,20 @@ private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34
 // Max bytes per BLE characteristic write
 private const val BLE_CHUNK_SIZE = 180
 
-// 5-minute keep-alive window in milliseconds
-private const val KEEP_ALIVE_MS = 5L * 60L * 1000L
+/**
+ * How long a Bluetooth socket is held open after a print.
+ *
+ * A BT SPP printer accepts ONE connection at a time. Outlets commonly share the
+ * counter printer between this agent and the Swiggy/Zomato partner apps on the same
+ * tablet — so holding the socket for five minutes after every print locked those apps
+ * out for most of service, and their prints locked us out in turn ("Broken pipe",
+ * "read failed, socket might closed or timeout").
+ *
+ * A few seconds is enough to let a KOT and the bill that follows it share one
+ * connection, while handing the printer back straight after. The cost is a ~1-2s
+ * reconnect on the next print, which is the right trade for a printer we do not own.
+ */
+private const val KEEP_ALIVE_MS = 3L * 1000L
 
 // ESC/POS initialisation sequence sent during probe
 private val ESCPOS_INIT = byteArrayOf(0x1B, 0x40)
@@ -227,7 +239,13 @@ private data class CachedConnection(
     val connection: Any, // SppConnection or BleConnection
     val kind: PrinterKind,
     var lastUsedAt: Long,
-)
+) {
+    /** Write through whichever transport this connection is. */
+    suspend fun writeTo(bytes: ByteArray) = when (kind) {
+        PrinterKind.SPP -> (connection as SppConnection).write(bytes)
+        PrinterKind.BLE -> (connection as BleConnection).write(bytes)
+    }
+}
 
 // ---- Clock abstraction (for testability) -------------------------------------------
 
@@ -327,34 +345,50 @@ class BtPrinterClient private constructor(
         }
 
         // Get or open connection
-        val entry = _connectionCache[mac] ?: run {
-            val newConn = when (config.kind) {
-                PrinterKind.SPP -> CachedConnection(
-                    connection = factory.openSpp(mac),
-                    kind = PrinterKind.SPP,
-                    lastUsedAt = clock.now(),
-                )
-                PrinterKind.BLE -> CachedConnection(
-                    connection = factory.openBle(context, mac),
-                    kind = PrinterKind.BLE,
-                    lastUsedAt = clock.now(),
-                )
-            }
-            _connectionCache[mac] = newConn
-            newConn
-        }
+        val entry = _connectionCache[mac] ?: openConnection(config).also { _connectionCache[mac] = it }
 
-        // Write, updating last-used on success, evicting on failure
+        // Write, updating last-used on success.
+        //
+        // A cached socket can die silently between prints — the printer sleeps, drops
+        // out of range, or is power-cycled — and the failure only surfaces on the next
+        // write ("Broken pipe"). Evicting and leaving the NEXT job to reconnect loses
+        // the current one: a live KOT was failed this way while the printer was fine
+        // seconds later. So reconnect and try once more before giving up. A genuinely
+        // unreachable printer still fails, now with the connect error rather than a
+        // stale-socket one.
         try {
-            when (entry.kind) {
-                PrinterKind.SPP -> (entry.connection as SppConnection).write(bytes)
-                PrinterKind.BLE -> (entry.connection as BleConnection).write(bytes)
-            }
+            entry.writeTo(bytes)
             entry.lastUsedAt = clock.now()
-        } catch (e: Exception) {
+        } catch (first: Exception) {
             closeAndEvict(mac)
-            throw e
+            val retry = try {
+                openConnection(config)
+            } catch (connectFailed: Exception) {
+                throw connectFailed // printer is really not there — report that, not "broken pipe"
+            }
+            _connectionCache[mac] = retry
+            try {
+                retry.writeTo(bytes)
+                retry.lastUsedAt = clock.now()
+            } catch (second: Exception) {
+                closeAndEvict(mac)
+                throw second
+            }
         }
+    }
+
+    /** Open a fresh connection of the kind [config] asks for. */
+    private suspend fun openConnection(config: PrinterConfig): CachedConnection = when (config.kind) {
+        PrinterKind.SPP -> CachedConnection(
+            connection = factory.openSpp(config.mac),
+            kind = PrinterKind.SPP,
+            lastUsedAt = clock.now(),
+        )
+        PrinterKind.BLE -> CachedConnection(
+            connection = factory.openBle(context, config.mac),
+            kind = PrinterKind.BLE,
+            lastUsedAt = clock.now(),
+        )
     }
 
     // ---- Lifecycle -----------------------------------------------------------------

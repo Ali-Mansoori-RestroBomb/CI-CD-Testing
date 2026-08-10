@@ -25,14 +25,21 @@ export const GUARD_ROLES = {
   requireRestaurantOwner: ['owner'],
   requireOwnerOrManager: ['owner', 'manager'],
   requireOwnerOrAccountant: ['owner', 'accountant'],
-  requireOrdersTableMap: ['owner', 'manager', 'supervisor'],
+  requireOrdersTableMap: ['owner', 'manager', 'supervisor', 'captain'],
   requireKitchen: ['owner', 'manager', 'supervisor', 'kitchen'],
   requireCaptain: ['owner', 'manager', 'captain'],
   requireBilling: ['owner', 'manager', 'cashier'],
-  requireTableMapOrBilling: ['owner', 'manager', 'supervisor', 'cashier'],
+  requireTableMapOrBilling: ['owner', 'manager', 'supervisor', 'cashier', 'captain'],
   requireReports: ['owner', 'manager', 'accountant'],
-  requireExpenseAccess: ['owner', 'manager', 'cashier', 'accountant'],
-  requireOrdersOps: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier'],
+  requireExpenseAccess: ['owner', 'manager', 'cashier', 'supervisor', 'accountant'],
+  requireOrdersOps: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'],
+  // Added when the operational-role guards were split out. Their absence here
+  // left 60 routes unrecognised, so the generator refused to run and the
+  // shipped matrix silently under-reported what a role can reach.
+  requirePosPunch: ['owner', 'manager', 'supervisor', 'cashier', 'captain'],
+  requireCashDrawerView: ['owner', 'manager', 'cashier', 'supervisor'],
+  requireCashDrawerOps: ['owner', 'manager', 'supervisor'],
+  requireInventoryAccess: ['owner', 'manager', 'cashier'],
   requireStaffPushSubscribe: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
   requireRestaurant: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
 };

@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getMyDeliveries, logout, getPushConfig, savePushSubscription } from '../api.js';
 import { useAuth } from '../App.jsx';
 import { useRiderSocket } from '../useRiderSocket.js';
 import { enableRiderPush, isPushSupported, pushPermission } from '../push.js';
+import usePullToRefresh from '../hooks/usePullToRefresh.js';
+import PullIndicator from '../components/PullIndicator.jsx';
 
 export default function DeliveriesPage() {
   const navigate = useNavigate();
@@ -12,18 +14,23 @@ export default function DeliveriesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const fetchOrders = () => {
-    getMyDeliveries()
+  // Returns the promise: pull-to-refresh races it against the 10s cap, so the arrow
+  // has to spin until the rider's request actually lands rather than for the 400ms
+  // floor. This is the rider app — that request is the slowest we serve.
+  const fetchOrders = useCallback(() => {
+    return getMyDeliveries()
       .then(setData)
       .catch((err) => setError(err.message || 'Failed to load'))
       .finally(() => setLoading(false));
-  };
+  }, []);
 
   useEffect(() => {
     fetchOrders();
     const id = setInterval(fetchOrders, 15000);
     return () => clearInterval(id);
-  }, []);
+  }, [fetchOrders]);
+
+  const pull = usePullToRefresh(fetchOrders);
 
   // Live: refetch immediately on any event, and flag a new assignment so the
   // rider notices without having to be reading the screen.
@@ -51,6 +58,7 @@ export default function DeliveriesPage() {
 
   return (
     <div className="min-h-screen bg-gray-100">
+      <PullIndicator state={pull.state} distance={pull.distance} />
       <header className="sticky top-0 z-10 border-b border-gray-200 bg-white px-4 py-3">
         <div className="flex items-center justify-between">
           <div>

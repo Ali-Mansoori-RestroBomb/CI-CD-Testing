@@ -4,6 +4,34 @@ import { precacheAndRoute } from 'workbox-precaching';
 
 precacheAndRoute(self.__WB_MANIFEST);
 
+// Take over as soon as a new build lands.
+//
+// We use strategies:'injectManifest', and vite-plugin-pwa only sets
+// workbox.skipWaiting/clientsClaim for the generateSW strategy — with
+// injectManifest it injects nothing, so the SW has to do it itself. Its
+// registerType:'autoUpdate' client script never messages the waiting worker
+// either (`if (!auto) sendSkipWaitingMessage()` — a no-op in auto mode); it
+// only reloads on the `activated` event. Without the two lines below that event
+// never fires, so a new SW parks in `waiting` and an installed PWA keeps
+// serving the OLD bundle until every one of its windows is closed — which on a
+// home-screen app can be days, and never for a customer mid-order.
+//
+// The dashboard's sw.js has always done this; the customer PWA was the one that
+// missed it.
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
+// Belt-and-braces: honour an explicit skip-waiting message too, so the SW still
+// updates correctly if registerType is ever switched to 'prompt'.
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
 const pushDataByTag = {};
 
 self.addEventListener('push', (event) => {

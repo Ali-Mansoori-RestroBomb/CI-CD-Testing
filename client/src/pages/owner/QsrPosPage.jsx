@@ -2,6 +2,11 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
+import usePullToRefresh from '../../hooks/usePullToRefresh.js';
+import PullIndicator from '../../components/ui/PullIndicator.jsx';
+import { channelFor, splitByChannel, hiddenHint, blockedNames, blockedMessage } from '../../utils/serviceTypes.js';
+import { isChannelItem, channelVariant, channelPrice } from '../../utils/channelPrice.js';
+import { useIsNarrow } from '../../hooks/useIsNarrow.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Card from '../../components/ui/Card.jsx';
 import { orderCategories } from '../../utils/categoryOrder.js';
@@ -11,6 +16,8 @@ import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 import ItemPickerSheet from './spotmap/ItemPickerSheet.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
+import { gstOnBase } from '../../utils/orderBill.js';
+import { rupees2 } from '../../utils/money.js';
 
 const INCOMING_ACTIVE = new Set(['received', 'preparing', 'ready', 'pending_approval', 'payment_pending']);
 
@@ -36,6 +43,24 @@ export function incomingSelfOrders(orders = []) {
   return orders
     .filter((o) => o.intake === 'self_qr' && INCOMING_ACTIVE.has(o.status))
     .sort((a, b) => (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0));
+}
+
+/**
+ * Fold ONE socket-delivered order into the incoming strip.
+ *
+ * The strip used to re-fetch all 50 counter orders on every `order:new` and
+ * `order:updated` — so during service each punch cost every open POS another
+ * ~11 KB round trip, which is what made the page feel slow on mobile data. The
+ * socket already carries the whole order, so apply it in place instead.
+ *
+ * An order that no longer belongs (settled, served, cancelled, or a staff punch)
+ * is dropped rather than left behind.
+ */
+export function mergeIncomingOrder(list = [], order) {
+  if (!order?._id) return list;
+  const rest = list.filter((o) => String(o._id) !== String(order._id));
+  const belongs = order.intake === 'self_qr' && INCOMING_ACTIVE.has(order.status);
+  return incomingSelfOrders(belongs ? [...rest, order] : rest);
 }
 
 export default function QsrPosPage() {
@@ -89,8 +114,14 @@ export default function QsrPosPage() {
       .finally(() => setGateLoading(false));
   }, [restaurantId]);
 
+  // Fires on restaurantId, NOT on the loaded restaurant: these used to wait for
+  // /restaurants/me, which put the two biggest payloads (the 41 KB menu) a full
+  // round trip behind the plan gate — 300-800ms of dead time on mobile data before
+  // the menu even started downloading. The gate only decides what renders, so the
+  // fetches can run alongside it. A store that then fails the gate has wasted one
+  // request and shows the upgrade screen, same as before.
   useEffect(() => {
-    if (!restaurantId || !restaurant || !hasPlanFeature(restaurant, 'fastPos')) return;
+    if (!restaurantId) return;
     // /menu/order-items (requireOrdersTableMap) — supervisor-accessible, unlike the
     // owner-only /menu/items. Fast POS must load for supervisors too.
     axios.get(`/restaurants/${restaurantId}/menu/order-items`).then(({ data }) => {
@@ -99,11 +130,14 @@ export default function QsrPosPage() {
     axios.get('/restaurants/me/frequent-items').then(({ data }) => {
       setFrequentItems(data || []);
     }).catch(() => {});
-  }, [restaurantId, restaurant]);
+  }, [restaurantId]);
 
+  // Returns the promise — refreshPos below races these against the pull gesture's
+  // 10s cap, and an undefined return settled the arrow on the 400ms floor while the
+  // till was still waiting.
   const fetchTables = useCallback(() => {
-    if (!restaurantId || !isCafe) return;
-    axios
+    if (!restaurantId || !isCafe) return Promise.resolve();
+    return axios
       .get(`/restaurants/${restaurantId}/tables/for-order`)
       .then(({ data }) => setTables(Array.isArray(data) ? data : []))
       .catch(() => {});
@@ -114,8 +148,8 @@ export default function QsrPosPage() {
   // Incoming self-order-QR orders (customer phones) — a strip staff can settle
   // without leaving Fast POS. Fetch active counter orders + refresh on socket.
   const fetchIncoming = useCallback(() => {
-    if (!restaurantId) return;
-    axios
+    if (!restaurantId) return Promise.resolve();
+    return axios
       .get(`/restaurants/${restaurantId}/orders`, { params: { scope: 'counter', status: 'received,preparing,ready', limit: 50 } })
       .then(({ data }) => setIncomingOrders(incomingSelfOrders(data?.orders || [])))
       .catch(() => {});
@@ -125,14 +159,29 @@ export default function QsrPosPage() {
 
   useEffect(() => {
     if (!socket || !restaurantId) return;
-    const refresh = () => fetchIncoming();
-    socket.on('order:new', refresh);
-    socket.on('order:updated', refresh);
+    const apply = (order) => setIncomingOrders((list) => mergeIncomingOrder(list, order));
+    // Re-sync on (re)connect only. Applying events in place means a dropped event
+    // would otherwise leave the strip stale — and a POS on mobile data drops them.
+    socket.on('order:new', apply);
+    socket.on('order:updated', apply);
+    socket.on('connect', fetchIncoming);
     return () => {
-      socket.off('order:new', refresh);
-      socket.off('order:updated', refresh);
+      socket.off('order:new', apply);
+      socket.off('order:updated', apply);
+      socket.off('connect', fetchIncoming);
     };
   }, [socket, restaurantId, fetchIncoming]);
+
+  // Pull-to-refresh: /qsr-pos routes under OwnerLayout, whose AppLayout puts the page
+  // inside `<main class="flex-1 overflow-auto">` — the document itself never scrolls,
+  // the item grid does. So the gesture must scope to that container, not the page.
+  //
+  // allSettled, not all: both fetchers return real promises, so `all` would
+  // short-circuit on the first rejection and settle the indicator while the other
+  // request was still running. customer-pwa made the same call for the same reason.
+  const posScrollRef = useRef(null);
+  const refreshPos = useCallback(() => Promise.allSettled([fetchTables(), fetchIncoming()]), [fetchTables, fetchIncoming]);
+  const pull = usePullToRefresh(refreshPos, { scrollRef: posScrollRef });
 
   const settleIncoming = useCallback((orderId) => {
     if (!restaurantId || settlingId) return;
@@ -156,17 +205,94 @@ export default function QsrPosPage() {
     return ['All', ...cats, ...(hasCombos ? ['Combos'] : [])];
   }, [menuItems, categoryOrder]);
 
-  const filteredItems = useMemo(() => {
-    // Keep out-of-stock items in the grid (rendered disabled) instead of hiding them.
-    const all = menuItems;
+  const isNarrow = useIsNarrow();
+  const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
+  const serviceChannel = channelFor({
+    isDelivery: orderMode === 'delivery',
+    // Cafe drives everything off a three-way orderMode; QSR keeps a separate
+    // isTakeaway toggle alongside it.
+    isTakeaway: isCafe ? orderMode === 'takeaway' : isTakeaway,
+  });
+
+  const { filteredItems, hiddenCount } = useMemo(() => {
+    // Out-of-stock items stay in the grid (rendered disabled); items the current
+    // channel cannot sell are removed outright.
+    const base = serviceTypesOn
+      ? splitByChannel(menuItems, serviceChannel)
+      : { shown: menuItems, hidden: [] };
+    const all = base.shown;
     const q = query.trim().toLowerCase();
-    if (q) {
-      return all.filter((i) => i.name?.toLowerCase().includes(q));
-    }
-    if (activeCategory === 'All') return all;
-    if (activeCategory === 'Combos') return all.filter((i) => i.isCombo);
-    return all.filter((i) => i.category === activeCategory);
-  }, [menuItems, activeCategory, query]);
+    let list;
+    if (q) list = all.filter((i) => i.name?.toLowerCase().includes(q));
+    else if (activeCategory === 'All') list = all;
+    else if (activeCategory === 'Combos') list = all.filter((i) => i.isCombo);
+    else list = all.filter((i) => i.category === activeCategory);
+    return { filteredItems: list, hiddenCount: base.hidden.length };
+  }, [menuItems, activeCategory, query, serviceTypesOn, serviceChannel]);
+
+  const menuById = useMemo(
+    () => new Map(menuItems.map((m) => [String(m._id), m])),
+    [menuItems]
+  );
+
+  /**
+   * Frequent items, swapped for their real menu rows.
+   *
+   * /frequent-items returns a six-field projection — no serviceTypes, no
+   * priceVariants, no modifierGroups. Punching one of these raw objects added it
+   * at the base price with no add-on picker and no channel filtering, so a
+   * takeaway-only dish stayed on the strip in Dine-in and a channel-priced dish
+   * charged the dine-in price whatever the mode.
+   */
+  const frequentFull = useMemo(
+    () => (frequentItems || []).map((f) => menuById.get(String(f._id)) || f),
+    [frequentItems, menuById],
+  );
+
+  const frequentShown = useMemo(
+    () => (serviceTypesOn ? splitByChannel(frequentFull, serviceChannel).shown : frequentFull),
+    [frequentFull, serviceTypesOn, serviceChannel],
+  );
+
+  /**
+   * The PRICING channel — two-valued, delivery folds into takeaway because a
+   * delivered dish is packed the same way a collected one is. Distinct from
+   * serviceChannel above, which is three-valued and decides sellability.
+   */
+  const pricingChannel = serviceChannel === 'dine_in' ? 'dinein' : 'takeaway';
+
+  /**
+   * Refuses a mode change that would strand a punched line in a channel that
+   * cannot sell it. Nothing is removed from the cart — a silent drop changes
+   * the bill without the staff member seeing it.
+   */
+  const trySetChannel = useCallback((next, apply) => {
+    if (!serviceTypesOn) { apply(); return; }
+    const message = blockedMessage(blockedNames(cart, menuById, next), next);
+    if (message) { alert(message); return; }
+    apply();
+  }, [serviceTypesOn, cart, menuById]);
+
+  /**
+   * Flipping Dine-in / Takeaway must re-price lines already punched — that is
+   * the whole point of the toggle. Only channel-priced lines move; sizes and
+   * add-ons are left alone.
+   */
+  useEffect(() => {
+    setCart((prev) => {
+      let changed = false;
+      const next = prev.map((line) => {
+        const m = menuById.get(String(line.menuItemId));
+        if (!m || !isChannelItem(m)) return line;
+        const v = channelVariant(m, pricingChannel);
+        const price = channelPrice(m, pricingChannel);
+        if (!v || (line.price === price && line.variantKey === v.key)) return line;
+        changed = true;
+        return { ...line, price, variantKey: v.key, variantLabel: v.label };
+      });
+      return changed ? next : prev;
+    });
+  }, [pricingChannel, menuById]);
 
   const addToCart = useCallback((item, variantKey, variantLabel, price) => {
     setCart((prev) => {
@@ -224,12 +350,18 @@ export default function QsrPosPage() {
     // sizes keep the one-tap modal — that speed is the point of Fast POS.
     if (item.modifierGroups?.length > 0) {
       setPickerItem(item);
+    } else if (isChannelItem(item)) {
+      // Dine-in/takeaway prices are NOT a size choice. They resolve from the
+      // order's own mode — asking staff to pick one on every line is the bug
+      // this replaces, and the toggle above would have no effect on price.
+      const v = channelVariant(item, pricingChannel);
+      addToCart(item, v?.key, v?.label, channelPrice(item, pricingChannel));
     } else if (item.priceVariants?.length > 0) {
       setVariantModal(item);
     } else {
       addToCart(item);
     }
-  }, [addToCart]);
+  }, [addToCart, pricingChannel]);
 
   const updateQty = useCallback((cartKey, delta) => {
     setCart((prev) => prev.map((c) => {
@@ -241,6 +373,15 @@ export default function QsrPosPage() {
 
   const cartTotal = useMemo(() => cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0), [cart]);
   const cartCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
+  // The punch now stores a GST-inclusive total, so the counter has to quote one too —
+  // a cart that says ₹100 while the bill prints ₹105 is how staff lose trust in the POS.
+  // Mirrors the server's nearest-rupee round on the grand total.
+  const cartGst = useMemo(
+    () => (cartTotal > 0
+      ? gstOnBase({ subtotal: cartTotal, gstRatePercent: restaurant?.settings?.gstRatePercent })
+      : null),
+    [cartTotal, restaurant?.settings?.gstRatePercent],
+  );
 
   const checkDeliveryFee = useCallback(async () => {
     const pin = delivery.pinCode.trim();
@@ -261,7 +402,13 @@ export default function QsrPosPage() {
 
   const placeOrder = useCallback(async () => {
     if (placing || cart.length === 0) return;
-    if (!billing.valid) return;
+    // Every refusal below SAYS something. A silent return here reads as a dead
+    // button — staff tap Punch, nothing happens, and nothing on screen explains
+    // it. That is the whole "it just doesn't punch" report.
+    if (!billing.valid) {
+      alert('Check the GSTIN and business name, or clear both to punch without an invoice.');
+      return;
+    }
     const cafeSpotMode = isCafe && orderMode === 'spot';
     const isDeliveryMode = orderMode === 'delivery';
     if (cafeSpotMode && !selectedTableId) {
@@ -446,37 +593,131 @@ export default function QsrPosPage() {
     )
   );
 
+  /**
+   * The order modes, defined once.
+   *
+   * Rendered in two places — a mobile bar at the top of the menu and the cart
+   * footer — so they must come from one list or they will drift. `channel` is the
+   * serviceChannel the guard checks; `apply` is the state change.
+   */
+  const orderModes = isCafe
+    ? [
+        { key: 'spot', label: labels.table, channel: 'dine_in', on: orderMode === 'spot',
+          active: 'bg-primary-600 text-white', apply: () => setOrderMode('spot') },
+        { key: 'takeaway', label: 'Takeaway', channel: 'takeaway', on: orderMode === 'takeaway',
+          active: 'bg-orange-500 text-white', apply: () => { setOrderMode('takeaway'); setSelectedTableId(''); } },
+        ...(deliveryAvailable ? [{ key: 'delivery', label: 'Delivery', channel: 'delivery', on: orderMode === 'delivery',
+          active: 'bg-blue-600 text-white', apply: () => { setOrderMode('delivery'); setSelectedTableId(''); } }] : []),
+      ]
+    : [
+        { key: 'eatin', label: 'Eat Here', channel: 'dine_in', on: orderMode !== 'delivery' && !isTakeaway,
+          active: 'bg-primary-600 text-white', apply: () => { setOrderMode('spot'); setIsTakeaway(false); } },
+        { key: 'takeaway', label: 'Takeaway', channel: 'takeaway', on: orderMode !== 'delivery' && isTakeaway,
+          active: 'bg-orange-500 text-white', apply: () => { setOrderMode('spot'); setIsTakeaway(true); } },
+        ...(deliveryAvailable ? [{ key: 'delivery', label: 'Delivery', channel: 'delivery', on: orderMode === 'delivery',
+          active: 'bg-blue-600 text-white', apply: () => { setOrderMode('delivery'); setIsTakeaway(false); } }] : []),
+      ];
+
+  /**
+   * Mobile-only mode bar, pinned above search and categories.
+   *
+   * On a phone the only copy of this used to live inside the cart sheet — and the
+   * sheet cannot even be opened while the cart is empty ("Cart empty — tap items
+   * to add" is not a button). So the mode could not be chosen until after items
+   * were punched, which is backwards: the mode filters the menu by service type
+   * and, where channel pricing is set up, decides the price of every line.
+   */
+  const modeBar = (
+    <div className="shrink-0 border-b bg-white px-3 py-2">
+      <div className="flex gap-1.5" role="group" aria-label="Order mode">
+        {orderModes.map((m) => (
+          <button
+            key={m.key}
+            type="button"
+            aria-pressed={m.on}
+            onClick={() => trySetChannel(m.channel, m.apply)}
+            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${m.on ? m.active : 'bg-gray-100 text-gray-600'}`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      {isCafe && orderMode === 'spot' && (
+        <label className="mt-2 block">
+          <span className="sr-only">{labels.table}</span>
+          <select
+            value={selectedTableId}
+            onChange={(e) => setSelectedTableId(e.target.value)}
+            className={`w-full rounded-lg border px-3 py-2 text-sm ${selectedTableId ? 'border-gray-200 bg-white text-gray-900' : 'border-orange-300 bg-orange-50 text-orange-800'}`}
+          >
+            <option value="">Choose a {labels.table.toLowerCase()}…</option>
+            {tables.map((t) => {
+              const id = t._id?.toString?.() ?? t._id;
+              const busy = !!(t.activeSession || t.hasActiveSession || t.status === 'occupied');
+              return <option key={id} value={id}>{labels.table} {t.tableNumber}{busy ? ' · running' : ''}</option>;
+            })}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+
   const cartFooter = (
     <div className="space-y-3">
+      {cartGst && (
+        <div className="space-y-0.5 text-[13px] text-gray-500">
+          <div className="flex justify-between">
+            <span>Subtotal</span>
+            <span className="tabular-nums">{rupees2(cartGst.taxableValue)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>CGST @ {cartGst.cgstPercent.toFixed(1)}%</span>
+            <span className="tabular-nums">{rupees2(cartGst.cgstAmount)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>SGST @ {cartGst.sgstPercent.toFixed(1)}%</span>
+            <span className="tabular-nums">{rupees2(cartGst.sgstAmount)}</span>
+          </div>
+          {cartGst.roundOff !== 0 && (
+            <div className="flex justify-between">
+              <span>Round off</span>
+              <span className="tabular-nums">{cartGst.roundOff > 0 ? '+' : ''}{cartGst.roundOff.toFixed(2)}</span>
+            </div>
+          )}
+        </div>
+      )}
       <div className="flex justify-between text-lg font-bold">
         <span>Total</span>
-        <span>₹{cartTotal}</span>
+        <span>₹{cartGst ? cartGst.grandTotal : cartTotal}</span>
       </div>
       {isCafe ? (
         <>
+          {/* Narrow renders these once, above the menu — see modeBar. */}
+          {!isNarrow && (
           <div className="flex gap-2">
             <button
-              onClick={() => setOrderMode('spot')}
+              onClick={() => trySetChannel('dine_in', () => setOrderMode('spot'))}
               className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'spot' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
             >
               {labels.table}
             </button>
             <button
-              onClick={() => { setOrderMode('takeaway'); setSelectedTableId(''); }}
+              onClick={() => trySetChannel('takeaway', () => { setOrderMode('takeaway'); setSelectedTableId(''); })}
               className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'takeaway' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
             >
               Takeaway
             </button>
             {deliveryAvailable && (
               <button
-                onClick={() => { setOrderMode('delivery'); setSelectedTableId(''); }}
+                onClick={() => trySetChannel('delivery', () => { setOrderMode('delivery'); setSelectedTableId(''); })}
                 className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'delivery' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
               >
                 Delivery
               </button>
             )}
           </div>
-          {orderMode === 'spot' && (
+          )}
+          {!isNarrow && orderMode === 'spot' && (
             <div>
               {tables.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500">
@@ -516,30 +757,30 @@ export default function QsrPosPage() {
             </div>
           )}
         </>
-      ) : (
+      ) : !isNarrow ? (
         <div className="flex gap-2">
           <button
-            onClick={() => { setOrderMode('spot'); setIsTakeaway(false); }}
+            onClick={() => trySetChannel('dine_in', () => { setOrderMode('spot'); setIsTakeaway(false); })}
             className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode !== 'delivery' && !isTakeaway ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
           >
             Eat Here
           </button>
           <button
-            onClick={() => { setOrderMode('spot'); setIsTakeaway(true); }}
+            onClick={() => trySetChannel('takeaway', () => { setOrderMode('spot'); setIsTakeaway(true); })}
             className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode !== 'delivery' && isTakeaway ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
           >
             Takeaway
           </button>
           {deliveryAvailable && (
             <button
-              onClick={() => { setOrderMode('delivery'); setIsTakeaway(false); }}
+              onClick={() => trySetChannel('delivery', () => { setOrderMode('delivery'); setIsTakeaway(false); })}
               className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'delivery' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
             >
               Delivery
             </button>
           )}
         </div>
-      )}
+      ) : null}
       {orderMode === 'delivery' && (
         <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
           <input type="text" placeholder="Delivery address" value={delivery.address}
@@ -571,7 +812,10 @@ export default function QsrPosPage() {
       <B2BInvoiceFields value={billing} onChange={setBilling} />
       <button
         onClick={placeOrder}
-        disabled={placing || cart.length === 0 || (isCafe && orderMode === 'spot' && !selectedTableId) || !billing.valid}
+        // Only the two states the staff member can SEE. A missing spot or a
+        // half-typed GSTIN used to disable this silently, which also stopped
+        // placeOrder's own explanation from ever running.
+        disabled={placing || cart.length === 0}
         className="w-full rounded-xl bg-green-600 py-3 text-base font-bold text-white transition hover:bg-green-700 disabled:opacity-50"
       >
         {placing ? 'Placing...' : 'Place Order'}
@@ -653,6 +897,7 @@ export default function QsrPosPage() {
               </div>
             </div>
           )}
+          {isNarrow && modeBar}
           {captureCustomer && (
             <div className="shrink-0 border-b bg-white px-3 py-2 sm:px-4">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -726,18 +971,18 @@ export default function QsrPosPage() {
             </div>
           </div>
 
-          {showFrequent && frequentItems.length > 0 && (
+          {showFrequent && frequentShown.length > 0 && (
             <div className="shrink-0 border-b bg-yellow-50 px-3 py-2 sm:px-4">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold uppercase text-yellow-700">Frequent</span>
                 <div className="flex gap-2 overflow-x-auto">
-                  {frequentItems.map((item) => (
+                  {frequentShown.map((item) => (
                     <button
                       key={item._id}
                       onClick={() => handleItemClick(item)}
                       className="whitespace-nowrap rounded-lg border border-yellow-200 bg-white px-3 py-1 text-sm font-medium text-gray-800 hover:bg-yellow-100"
                     >
-                      {item.name} · ₹{item.price}
+                      {item.name} · ₹{channelPrice(item, pricingChannel) ?? item.price}
                     </button>
                   ))}
                 </div>
@@ -746,7 +991,8 @@ export default function QsrPosPage() {
           )}
 
           <div className="flex min-h-0 flex-1">
-            <div className="flex-1 overflow-y-auto p-3 pb-24 sm:p-4 md:pb-4">
+            <div ref={posScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-3 pb-24 sm:p-4 md:pb-4">
+              <PullIndicator state={pull.state} distance={pull.distance} />
               {filteredItems.length === 0 ? (
                 <p className="mt-8 text-center text-sm text-gray-400">
                   {query ? `No items match "${query}"` : 'No items in this category'}
@@ -790,12 +1036,19 @@ export default function QsrPosPage() {
                       )}
                       <span className={`mb-0.5 h-2.5 w-2.5 rounded-full ${item.isVeg ? 'bg-green-500' : 'bg-red-500'}`} />
                       <span className="line-clamp-2 text-sm font-semibold text-gray-800">{item.name}</span>
-                      <span className="mt-1 text-base font-bold text-gray-900">₹{item.price}</span>
+                      <span className="mt-1 text-base font-bold text-gray-900">
+                        ₹{channelPrice(item, pricingChannel) ?? item.price}
+                      </span>
                       <span className="mt-1 hidden text-xs text-gray-400 sm:inline">{idx + 1}</span>
                     </button>
                     );
                   })}
                 </div>
+              )}
+              {/* Names the CURRENT channel, so staff know where the missing dish
+                  went instead of assuming it was deleted. */}
+              {serviceTypesOn && hiddenCount > 0 && (
+                <p className="px-1 pt-3 text-xs text-gray-500">{hiddenHint(hiddenCount, serviceChannel)}</p>
               )}
             </div>
 
@@ -821,8 +1074,12 @@ export default function QsrPosPage() {
                 onClick={() => setCartSheetOpen(true)}
                 className="flex w-full items-center justify-between px-4 py-3"
               >
-                <span className="text-base font-semibold text-gray-800">
-                  🛒 {cartCount} {cartCount === 1 ? 'item' : 'items'} · ₹{cartTotal}
+                <span className="inline-flex items-center gap-1.5 text-base font-semibold text-gray-800">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="9" cy="21" r="1" /><circle cx="20" cy="21" r="1" />
+                    <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
+                  </svg>
+                  {cartCount} {cartCount === 1 ? 'item' : 'items'} · ₹{cartGst ? cartGst.grandTotal : cartTotal}
                 </span>
                 <span className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-bold text-white">
                   View cart
@@ -868,8 +1125,9 @@ export default function QsrPosPage() {
           {pickerItem && (
             <ItemPickerSheet
               item={pickerItem}
-              effectivePrice={pickerItem.price}
+              effectivePrice={channelPrice(pickerItem, pricingChannel) ?? pickerItem.price}
               zoneVariant={null}
+              channel={pricingChannel}
               spotZone={null}
               globalZoneCfg={null}
               onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}

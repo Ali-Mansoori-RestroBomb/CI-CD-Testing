@@ -11,6 +11,8 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import Input from '../../components/ui/Input.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { channelFor, itemAllowedIn, hiddenHint } from '../../utils/serviceTypes.js';
+import { isChannelItem, channelVariant, channelPrice } from '../../utils/channelPrice.js';
 import { getLabels } from '../../utils/labels.js';
 import ServingArrangement from '../../components/orders/ServingArrangement.jsx';
 
@@ -56,6 +58,7 @@ export default function TakeOrderPage() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
+  const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
   const restaurantId = user?.restaurantId;
   const labels = getLabels(restaurant?.segment);
 
@@ -226,7 +229,14 @@ export default function TakeOrderPage() {
       .finally(() => setSubmitting(false));
   };
 
+  // This page always posts orderType 'counter'; its unchecked state is labelled
+  // "Counter pickup", which is eat-in for the cafe and QSR segments it serves.
+  const serviceChannel = channelFor({ isTakeaway });
+  // Two-valued pricing channel, separate from the three-valued service channel.
+  const pricingChannel = isTakeaway ? 'takeaway' : 'dinein';
+
   const filteredItems = items.filter((i) => {
+    const matchChannel = !serviceTypesOn || itemAllowedIn(i, serviceChannel);
     const matchSearch =
       !searchQuery.trim() ||
       (i.name && i.name.toLowerCase().includes(searchQuery.trim().toLowerCase())) ||
@@ -236,8 +246,12 @@ export default function TakeOrderPage() {
       !vegFilter ||
       (vegFilter === 'veg' && i.isVeg === true) ||
       (vegFilter === 'nonveg' && i.isVeg === false);
-    return matchSearch && matchCategory && matchVeg;
+    return matchChannel && matchSearch && matchCategory && matchVeg;
   });
+
+  const hiddenCount = serviceTypesOn
+    ? items.filter((i) => !itemAllowedIn(i, serviceChannel)).length
+    : 0;
 
   const itemsByCategory =
     categories.length && !searchQuery.trim()
@@ -398,7 +412,9 @@ export default function TakeOrderPage() {
                     )}
                     <div className="flex flex-wrap gap-2">
                       {group.items.map((item) => {
-                        const hasVariants = item.priceVariants?.length > 0;
+                        // Channel prices are resolved from the Takeaway toggle,
+                        // never offered as a variant to pick.
+                        const hasVariants = item.priceVariants?.length > 0 && !isChannelItem(item);
                         return (
                           <div key={item._id} className="flex flex-col gap-1">
                             {hasVariants ? (
@@ -422,11 +438,15 @@ export default function TakeOrderPage() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => addToCart(item)}
+                                onClick={() => {
+                                  const v = channelVariant(item, pricingChannel);
+                                  if (v) addToCart(item, 1, channelPrice(item, pricingChannel), '', v.key, v.label);
+                                  else addToCart(item);
+                                }}
                                 className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-left text-sm shadow-sm transition hover:border-primary-300 hover:bg-primary-50"
                               >
                                 <span className="font-medium text-gray-900">{item.name}</span>
-                                <span className="ml-2 text-gray-600">₹{item.price}</span>
+                                <span className="ml-2 text-gray-600">₹{channelPrice(item, pricingChannel) ?? item.price}</span>
                               </button>
                             )}
                           </div>
@@ -436,6 +456,11 @@ export default function TakeOrderPage() {
                   </div>
                 ))}
               </div>
+            )}
+            {/* Names the CURRENT channel, so a missing dish reads as "wrong
+                mode" rather than "someone deleted it". */}
+            {hiddenCount > 0 && (
+              <p className="pt-3 text-xs text-gray-500">{hiddenHint(hiddenCount, serviceChannel)}</p>
             )}
           </div>
 

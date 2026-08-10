@@ -159,6 +159,7 @@ function SummaryView({ d }) {
         <Kpi label="Item sales" value={inr(d.itemSales)} />
         <Kpi label="Discounts" value={inr(d.discounts)} />
         <Kpi label="Charges" value={inr(d.charges)} />
+        <Kpi label="GST collected" value={inr(d.gstCollected)} />
         <Kpi label="AOV" value={inr(d.aov)} />
         <Kpi label="Covers" value={d.covers} />
         <Kpi label="Round-off" value={inr(d.roundOff)} />

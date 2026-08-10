@@ -21,6 +21,7 @@ import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import ShortcutsPanel from '../components/owner/ShortcutsPanel.jsx';
 import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
 import { loadCustom, buildKeyMap } from '../utils/shortcuts.js';
+import { kitchenDisplayEnabled } from '../utils/kitchenDisplay.js';
 import { useAuthStore } from '../store/authStore.js';
 import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
 import { canAccessNavPath } from '../config/modules.js';
@@ -48,10 +49,10 @@ const NAV_GROUPS = [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
     { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', cloudLabel: 'KDS', qsrLabel: 'Token Board', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
     { to: '/prep-today', label: "Today's prep", feature: 'inventory', roles: ['owner', 'manager'] },
-    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, roles: ['owner', 'manager', 'supervisor', 'cashier'] },
-    { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor'] },
-    { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor'] },
-    { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier'] },
+    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
+    { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
+    { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor', 'captain'] },
+    { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier', 'supervisor'] },
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
@@ -65,10 +66,10 @@ const NAV_GROUPS = [
     { to: '/brain', label: 'Brain', feature: 'brainAsk', roles: ['owner', 'manager'] },
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
     { to: '/menu-doctor', label: 'Menu Doctor', feature: 'menuMatrix', roles: ['owner'] },
-    { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager'] },
+    { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager', 'cashier'] },
     { to: '/reports', label: 'Reports', roles: ['owner', 'manager', 'accountant'] },
-    { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier', 'accountant'] },
-    { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner', 'manager'] },
+    { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier', 'supervisor', 'accountant'] },
+    { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner'] },
   ]},
   { section: 'Team', links: [
     { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },
@@ -90,7 +91,7 @@ const NAV_GROUPS = [
     { to: '/marketing-kit/settings', label: 'Kit settings', feature: 'marketingKit', roles: ['owner', 'manager'] },
   ]},
   { section: 'QSR', segment: 'qsr', links: [
-    { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', roles: ['owner', 'manager', 'supervisor'] },
+    { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/ordering-flow', label: 'Ordering flow', feature: 'decisionTree', roles: ['owner', 'manager'] },
     { to: '/combo-templates', label: 'Combo templates', feature: 'buildYourCombo', roles: ['owner', 'manager'] },
   ]},
@@ -105,11 +106,53 @@ const NAV_GROUPS = [
   ]},
 ];
 
+/**
+ * The role given to members on a from-scratch role preset (#28).
+ *
+ * It deliberately matches none of the `roles` lists below — there is no
+ * built-in role underneath it. Filtering on it the ordinary way therefore
+ * removed every link and left the member staring at an empty app, so it gets
+ * the allow-list treatment instead: anything not owner-only, gated purely by
+ * their ticks. That mirrors requireRestaurantRole + enforceModulePermissions,
+ * which is what the server will actually let them through.
+ */
+const CUSTOM_ROLE = 'custom';
+
+/**
+ * Roles pinned to one corner of the app — they never get the owner dashboard.
+ *
+ * The value is where they land; what they may OPEN is derived from the sidebar
+ * at render time, not listed here, so the guard cannot drift from the nav.
+ * Supervisor's landing is segment-dependent and is resolved at the call site.
+ */
+export const PINNED_LANDING = {
+  kitchen: '/kitchen',
+  captain: '/captain',
+  cashier: '/tables',
+  accountant: '/reports/pnl',
+  supervisor: null,
+};
+
+/** Sub-pages that are reachable but never appear as a nav link of their own. */
+export const EXTRA_ALLOWED_PATHS = {
+  accountant: ['/reports/pnl', '/reports/gst', '/reports/shifts', '/reports/expenses'],
+};
+
+/** Which links a role may see before its ticks are consulted. */
+function roleAllows(link, role) {
+  return role === CUSTOM_ROLE
+    ? link.roles.some((r) => r !== 'owner')   // owner-only routes are never inherited
+    : link.roles.includes(role);
+}
+
 export function buildSidebarGroups(restaurant, role, permissions) {
+  const strict = role === CUSTOM_ROLE;
   if (restaurant?.plan?.tier === 'marketing') {
     return MARKETING_NAV_GROUPS.map((group) => ({
       section: group.section,
-      links: group.links.filter((l) => l.roles.includes(role)).filter((l) => canAccessNavPath(permissions, l.to)),
+      links: group.links
+        .filter((l) => roleAllows(l, role))
+        .filter((l) => canAccessNavPath(permissions, l.to, { strict })),
     })).filter((g) => g.links.length > 0);
   }
   const isCafe = restaurant?.segment === 'cafe';
@@ -120,15 +163,18 @@ export function buildSidebarGroups(restaurant, role, permissions) {
   return NAV_GROUPS.map((group) => {
     if (group.segment === 'qsr' && !isQsr) return null;
     const filteredLinks = group.links
-      .filter((l) => l.roles.includes(role))
+      .filter((l) => roleAllows(l, role))
       // Per-member module ticks (#28). Hiding a link the server will 403 is the
       // whole point — a visible link that errors reads as a broken product.
-      .filter((l) => canAccessNavPath(permissions, l.to))
+      .filter((l) => canAccessNavPath(permissions, l.to, { strict }))
       .filter((l) => !l.feature || !restaurant || hasPlanFeature(restaurant, l.feature))
       .filter((l) => !(isCafe && l.hideForCafe))
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .filter((l) => !(isQsr && l.hideForQsr))
       .filter((l) => !(serviceMode === 'counter_token' && l.hideForCounterToken))
+      // An outlet on printed tickets has no board to link to. The mobile tab bar is
+      // built from this same filtered list, so the supervisor's /kitchen tab goes too.
+      .filter((l) => l.to !== '/kitchen' || kitchenDisplayEnabled(restaurant))
       .map((l) => ({
         ...l,
         to: isCafe && l.cafeTo ? l.cafeTo : l.to,
@@ -197,7 +243,7 @@ const MOBILE_PRIMARY = {
   owner:      ['/dashboard', '/orders', ['/qsr-pos', '/take-order'], '/cash-register'],
   manager:    ['/dashboard', '/orders', ['/qsr-pos', '/take-order'], '/cash-register'],
   supervisor: [['/qsr-pos', '/take-order'], '/orders', '/kitchen', '/table-map'],
-  cashier:    ['/table-map', '/tables', '/cash-register', '/expenses'],
+  cashier:    [['/qsr-pos', '/take-order'], '/table-map', '/tables', '/cash-register'],
   accountant: ['/reports', '/expenses'],
 };
 
@@ -298,26 +344,49 @@ export default function OwnerLayout() {
   // async, so it is false on the first render (restaurant null) and true on the next
   // (restaurant loaded). If any hook ran after these returns, that flip would change
   // the hook count between renders and crash with React #300 ("rendered fewer hooks").
-  if (role === 'kitchen' && location.pathname !== '/kitchen') {
-    return <Navigate to="/kitchen" replace />;
-  }
-  if (role === 'captain' && location.pathname !== '/captain') {
-    return <Navigate to="/captain" replace />;
-  }
-  if (role === 'cashier' && location.pathname !== '/tables' && location.pathname !== '/table-map' && location.pathname !== '/expenses') {
-    return <Navigate to="/tables" replace />;
-  }
-  if (role === 'accountant' && !['/reports', '/reports/pnl', '/reports/gst', '/reports/shifts', '/reports/expenses', '/expenses'].includes(location.pathname)) {
-    return <Navigate to="/reports/pnl" replace />;
-  }
-  // Supervisor is an operational role: POS / order-taking / kitchen only — never the
-  // owner dashboard. Gate on `restaurant` so the landing is segment-correct (cafe/qsr
-  // → Fast POS, else Take order). Allowed pages mirror the supervisor sidebar links.
-  if (role === 'supervisor' && restaurant) {
-    const supervisorPaths = ['/kitchen', '/table-map', '/take-order', '/qsr-pos', '/orders'];
-    if (!supervisorPaths.includes(location.pathname)) {
+  //
+  // These allow-lists used to be written out by hand here, and they drifted from
+  // the nav that decides what each role is actually OFFERED. A cashier is given
+  // Cash Register and Redeem rewards in the sidebar, but this guard permitted
+  // only /tables, /table-map and /expenses — so both links bounced instantly
+  // back to /tables and read as dead buttons. Supervisors had the same dead
+  // Redeem link. Deriving the allow-list from `sidebarGroups` means the two can
+  // no longer disagree, whatever gets added to the nav later.
+  // Everywhere this role can actually land: its sidebar links, its hidden
+  // sub-pages, and its OWN pinned page even when the nav hides that page.
+  //
+  // The last part is why this exists. A captain's only link is Room service,
+  // which is hidden at a cafe or cloud kitchen and gated on the roomService
+  // plan feature — so the sidebar comes back empty, the redirect below
+  // correctly leaves them on /captain, and the "No areas enabled" panel then
+  // rendered straight over the top of the queue that is the entire point of the
+  // role. The two guards were each asking a different question. Now they share
+  // one answer.
+  const pinnedLanding = role === 'supervisor'
+    ? ((restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr') ? '/qsr-pos' : '/take-order')
+    : PINNED_LANDING[role];
+  const reachablePaths = new Set([
+    ...sidebarGroups.flatMap((g) => g.links.map((l) => l.to)),
+    ...(EXTRA_ALLOWED_PATHS[role] || []),
+    ...(pinnedLanding ? [pinnedLanding] : []),
+  ]);
+
+  if (restaurant && role in PINNED_LANDING) {
+    const allowed = new Set([
+      ...sidebarGroups.flatMap((g) => g.links.map((l) => l.to)),
+      ...(EXTRA_ALLOWED_PATHS[role] || []),
+    ]);
+    if (!allowed.has(location.pathname)) {
       const cafeOrQsr = restaurant.segment === 'cafe' || restaurant.segment === 'qsr';
-      return <Navigate to={cafeOrQsr ? '/qsr-pos' : '/take-order'} replace />;
+      // Supervisor's landing is segment-dependent (cafe/qsr → Fast POS).
+      const pinned = role === 'supervisor' ? (cafeOrQsr ? '/qsr-pos' : '/take-order') : PINNED_LANDING[role];
+      // Sidebar first; then this role's own page even when the nav hides it —
+      // a captain at a cafe outlet has room service hidden by segment, but that
+      // queue is still the entire point of the role, so it beats a dead end.
+      const target = allowed.has(pinned)
+        ? pinned
+        : (landingPathFor(restaurant, role, modulePerms) || pinned);
+      if (target && target !== location.pathname) return <Navigate to={target} replace />;
     }
   }
 
@@ -380,7 +449,21 @@ export default function OwnerLayout() {
         restaurantId={restaurant?._id}
         userRole={role}
       />
-      {restaurant && isExpired ? (
+      {/* Nothing this member can open. Reachable when a role preset grants only
+          areas the plan has switched off, and previously it rendered as a blank
+          app with no nav and no explanation — the bounce in the effect above
+          has nowhere to send them. Say what happened instead. */}
+      {restaurant && !isExpired && reachablePaths.size === 0 ? (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-4">
+          <div className="max-w-md rounded-xl border border-gray-200 bg-white p-6 text-center">
+            <h2 className="text-xl font-semibold text-gray-900">No areas enabled</h2>
+            <p className="mt-2 text-gray-600">
+              Your account does not have access to any part of the dashboard yet. Ask the owner to
+              enable an area for you from the Team page.
+            </p>
+          </div>
+        </div>
+      ) : restaurant && isExpired ? (
         <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-4">
           <div className="max-w-md rounded-xl border border-red-200 bg-red-50 p-6 text-center">
             <h2 className="text-xl font-semibold text-red-900">Plan expired</h2>
