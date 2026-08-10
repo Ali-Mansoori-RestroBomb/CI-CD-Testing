@@ -68,6 +68,18 @@ const navItems = [
       </svg>
     ),
   },
+  {
+    to: '/group/team',
+    label: 'Team',
+    ownerOnly: true,
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
+        <path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="9.5" cy="7" r="3.5" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.5a4 4 0 0 1 0 7" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
 ];
 
 /**
@@ -82,6 +94,8 @@ export function visibleNavFor(member) {
   if (!member) return navItems;
   const perms = member.permissions || [];
   return navItems.filter((item) => {
+    // Owner-only is not a permission — see the spec. No tick reveals it.
+    if (item.ownerOnly) return false;
     const key = item.permission;
     if (key.includes(':')) return perms.includes(key);
     return perms.some((p) => p === key || p.startsWith(`${key}:`));

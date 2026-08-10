@@ -7,7 +7,7 @@ import { visibleNavFor } from '../GroupLayout.jsx';
 describe('chain console nav', () => {
   test('the owner sees everything', () => {
     expect(visibleNavFor(null).map((i) => i.label)).toEqual([
-      'Overview', 'Reports', 'Finance', 'Offers', 'Branches',
+      'Overview', 'Reports', 'Finance', 'Offers', 'Branches', 'Team',
     ]);
   });
 
@@ -48,5 +48,19 @@ describe('chain console nav', () => {
 
     expect(forPreset(['overview', 'reports:sales', 'branches:enter']))
       .toEqual(['Overview', 'Reports', 'Branches']);                        // R&D — no Finance, no Offers
+  });
+});
+
+describe('Team is the owner\'s alone', () => {
+  test('the owner sees it', () => {
+    expect(visibleNavFor(null).map((i) => i.label)).toContain('Team');
+  });
+
+  test('no executive sees it, whatever they hold', () => {
+    // Owner-only is not a permission, so no tick list can reveal it. Showing a
+    // tab that 403s reads as a broken app rather than a restricted one.
+    const everything = ['overview', 'reports', 'finance', 'finance:approve', 'offers', 'offers:publish', 'branches:enter'];
+    expect(visibleNavFor({ permissions: everything }).map((i) => i.label)).not.toContain('Team');
+    expect(visibleNavFor({ permissions: [] }).map((i) => i.label)).not.toContain('Team');
   });
 });

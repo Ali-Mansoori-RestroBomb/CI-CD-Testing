@@ -17,6 +17,10 @@ export const getGroupPaymentsReport = (from, to) =>
 export const enterBranchApi = (rid) => axiosInstance.post(`/group/branches/${rid}/enter`).then((r) => r.data); // → { token, restaurantId, access, branchName }
 export const resumeGroupApi = () => axiosInstance.post('/group/resume').then((r) => r.data); // → { user }
 
+export const getGroupTeamMeta = () => axiosInstance.get('/group/members/meta').then((r) => r.data);
+export const changeOwnPassword = (currentPassword, newPassword) =>
+  axiosInstance.post('/group/me/password', { currentPassword, newPassword }).then((r) => r.data);
+
 // report ∈ {sales,offers,leaderboard,discounts,payments}
 export const groupReportExportUrl = (report, { from, to, format = 'csv', type, metric } = {}) => {
   const params = new URLSearchParams();

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { getGroupMe, getGroupSummary, enterBranchApi } from '../../api/group.js';
 import { useAuthStore } from '../../store/authStore.js';
 import BranchCard from '../../components/group/BranchCard.jsx';
+import ChangePasswordCard from '../../components/group/ChangePasswordCard.jsx';
 
 const money = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
 
@@ -176,6 +177,10 @@ export default function GroupHome() {
       {visibleBranches.length === 0 ? (
         <p className="mt-4 text-sm text-gray-400">No branches to show.</p>
       ) : null}
+
+      <div className="mt-6 max-w-md">
+        <ChangePasswordCard />
+      </div>
     </div>
   );
 }
