@@ -22,6 +22,14 @@ export default function OrderReconcilePanel({ restaurantId, order, onCancel, onS
   const [lines, setLines] = useState(() =>
     activeItems.map((i) => ({
       _id: i._id,
+      // Which round-order this line actually lives on. A dine-in table's rounds are
+      // merged into ONE row on the Orders list, so `order.items` can span several order
+      // documents while `order._id` is only the first round's. Reconciling everything
+      // against that one id meant an item added in a later round could not be touched:
+      // the server looks for its _id among the FIRST round's items, does not find it, and
+      // silently changes nothing. (Benne Podi #415, 10 Aug: three attempts to remove a
+      // ₹150 ice cream from round 2, three no-ops, bill left fully intact.)
+      _orderId: i._orderId || order._id,
       menuItemId: i.menuItemId,
       name: i.name,
       price: i.price,
@@ -113,46 +121,99 @@ export default function OrderReconcilePanel({ restaurantId, order, onCancel, onS
     setAddedLines((prev) => prev.filter((l) => l.key !== key));
   }
 
-  function buildItemsPayload() {
-    const existing = lines
-      .filter((l) => !l.removed)
-      .map((l) => ({
-        _id: l._id,
-        menuItemId: l.menuItemId,
-        quantity: l.quantity,
-        ...(l.variantKey ? { variantKey: l.variantKey } : {}),
-      }));
-    const added = addedLines.map((l) => ({
-      menuItemId: l.menuItemId,
-      quantity: l.quantity,
-      ...(l.variantKey ? { variantKey: l.variantKey } : {}),
-    }));
+  /** Did anything that lives on the bill rather than on a line change? */
+  function billFieldsChanged() {
+    const before = order.manualDiscount?.amount || '';
+    if (String(discountAmount) !== String(before)) return true;
+    if (note.trim()) return true;
+    if (chargeName.trim() && Number(chargeAmount) > 0) return true;
+    if (canEditPayment && paymentMethod && paymentMethod !== order.paymentMethod) return true;
+    return false;
+  }
+
+  const wire = (l) => ({
+    ...(l._id ? { _id: l._id } : {}),
+    menuItemId: l.menuItemId,
+    quantity: l.quantity,
+    ...(l.variantKey ? { variantKey: l.variantKey } : {}),
+  });
+
+  /** Round-order ids this bill spans, oldest first (one entry for a single-round bill). */
+  const roundIds = useMemo(() => {
+    const seen = [];
+    for (const l of lines) if (!seen.includes(l._orderId)) seen.push(l._orderId);
+    return seen.length ? seen : [order._id];
+  }, [lines, order._id]);
+
+  /**
+   * The reconcile payload for ONE round-order.
+   *
+   * The server voids any item of the target order that is absent from `items`, so a round
+   * must only ever be sent its OWN lines — send it another round's and it sees its own
+   * items missing and voids them. Added lines and bill-level fields ride on the first
+   * round, which is the one that owns the bill's discount and charges.
+   */
+  function buildItemsPayloadFor(orderId) {
+    const existing = lines.filter((l) => l._orderId === orderId && !l.removed).map(wire);
+    const added = orderId === roundIds[0] ? addedLines.map(wire) : [];
     return [...existing, ...added];
   }
 
+  /**
+   * Rounds that actually changed. Reconciling an untouched round is not free — it
+   * recomputes the total and can nudge it by a rounding paisa (Benne Podi ORD-1310 went
+   * from ₹346.50 to ₹347 on a save that changed nothing else).
+   */
+  function changedRoundIds() {
+    const touched = new Set(
+      lines.filter((l, i) => l.removed || l.quantity !== activeItems[i]?.quantity).map((l) => l._orderId),
+    );
+    if (addedLines.length || billFieldsChanged()) touched.add(roundIds[0]);
+    return roundIds.filter((id) => touched.has(id));
+  }
+
+  /**
+   * Save. A dine-in bill can span several round-orders, so this sends ONE reconcile per
+   * round that actually changed, each carrying only its own lines.
+   *
+   * Sequential, not parallel: the rounds share a session, and the server recomputes the
+   * session's totals on each call.
+   */
   async function handleSave() {
     setError('');
     setSaving(true);
     try {
+      const targets = changedRoundIds();
+      if (!targets.length) { onCancel(); return; }
+
       const amount = Number(discountAmount);
-      const body = {
-        items: buildItemsPayload(),
-        manualDiscount: amount > 0 ? { amount, reason: discountReason.trim() || undefined } : null,
-        note: note.trim() || undefined,
-      };
-      if (canEditPayment && paymentMethod && paymentMethod !== order.paymentMethod) {
-        body.paymentMethod = paymentMethod;
+      let last = null;
+      let deltaTotal = 0;
+      for (const orderId of targets) {
+        const isPrimary = orderId === roundIds[0];
+        const body = { items: buildItemsPayloadFor(orderId) };
+        // Discount, charges, note and tender belong to the bill as a whole — they ride on
+        // the first round only, or each round would apply its own copy of the discount.
+        if (isPrimary) {
+          body.manualDiscount = amount > 0 ? { amount, reason: discountReason.trim() || undefined } : null;
+          body.note = note.trim() || undefined;
+          if (canEditPayment && paymentMethod && paymentMethod !== order.paymentMethod) {
+            body.paymentMethod = paymentMethod;
+          }
+          if (addedLines.length) body.sendKot = sendKot;
+          const newChargeAmt = Number(chargeAmount);
+          if (chargeName.trim() && newChargeAmt > 0) {
+            body.charges = [
+              ...(order.charges || []).map((c) => ({ name: c.name, amount: c.amount })),
+              { name: chargeName.trim(), amount: newChargeAmt },
+            ];
+          }
+        }
+        const data = await reconcileOrder(restaurantId, orderId, body);
+        last = data;
+        deltaTotal += Number(data?.delta?.total) || 0;
       }
-      if (addedLines.length) body.sendKot = sendKot;
-      const newChargeAmt = Number(chargeAmount);
-      if (chargeName.trim() && newChargeAmt > 0) {
-        body.charges = [
-          ...(order.charges || []).map((c) => ({ name: c.name, amount: c.amount })),
-          { name: chargeName.trim(), amount: newChargeAmt },
-        ];
-      }
-      const data = await reconcileOrder(restaurantId, order._id, body);
-      onSaved(data.order, data.delta);
+      onSaved(last?.order, { ...(last?.delta || {}), total: deltaTotal });
     } catch (err) {
       setError(err?.response?.data?.error || 'Failed to save changes. Try again.');
     } finally {
