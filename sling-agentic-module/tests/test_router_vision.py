@@ -47,3 +47,100 @@ def test_gemini_absent_when_key_is_missing(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     router = LLMRouter()
     assert "gemini" not in router.available_providers
+
+
+# --- Kwarg threading and the vision guard ------------------------------------
+
+from src.llm.base import Attachment, LLMProvider, LLMResponse  # noqa: E402
+
+PNG = Attachment(data=b"\x89PNG", mime_type="image/png")
+
+
+class _FakeProvider(LLMProvider):
+    def __init__(self, name, vision=False, fail=False):
+        self._name = name
+        self._vision = vision
+        self._fail = fail
+        self.calls: list[dict] = []
+
+    def provider_name(self):
+        return self._name
+
+    @property
+    def supports_vision(self):
+        return self._vision
+
+    async def generate(self, system, user_msg, *, max_tokens=1024, model=None,
+                       temperature=0.3, attachments=None, response_schema=None):
+        self.calls.append({"attachments": attachments, "response_schema": response_schema})
+        if self._fail:
+            raise RuntimeError(f"{self._name} is down")
+        return LLMResponse(
+            text="ok", model="m", provider=self._name,
+            tokens_in=1, tokens_out=1, latency_ms=1, cost_usd=0.0,
+        )
+
+    async def close(self):
+        pass
+
+
+def _router_with(providers: dict) -> LLMRouter:
+    router = LLMRouter.__new__(LLMRouter)      # bypass _init_providers / env
+    from src.llm.base import LLMCostTracker
+    router._providers = providers
+    router._cost_tracker = LLMCostTracker()
+    router._session_budget_usd = 100.0
+    return router
+
+
+async def test_attachments_and_schema_reach_the_provider():
+    gem = _FakeProvider("gemini", vision=True)
+    router = _router_with({"gemini": gem})
+
+    await router.generate(
+        "vision_extraction", "sys", "user",
+        attachments=[PNG], response_schema={"type": "object"},
+    )
+
+    assert gem.calls[0]["attachments"] == [PNG]
+    assert gem.calls[0]["response_schema"] == {"type": "object"}
+
+
+async def test_router_refuses_attachments_for_a_non_vision_provider():
+    text_only = _FakeProvider("openai_compatible", vision=False)
+    router = _router_with({"openai_compatible": text_only})
+
+    with pytest.raises(RuntimeError, match="cannot accept attachments"):
+        await router.generate("extraction", "sys", "user", attachments=[PNG])
+
+    assert text_only.calls == []      # never called
+
+
+async def test_router_does_not_fall_back_to_a_non_vision_provider(monkeypatch):
+    """With attachments in play, a text-only fallback would silently
+    downgrade a vision job — re-raise the primary error instead."""
+    from src.llm import router as router_mod
+
+    failing_vision = _FakeProvider("gemini", vision=True, fail=True)
+    text_only = _FakeProvider("anthropic", vision=False)
+    monkeypatch.setitem(router_mod._FALLBACK_ORDER, "gemini", "anthropic")
+    r = _router_with({"gemini": failing_vision, "anthropic": text_only})
+
+    with pytest.raises(RuntimeError, match="gemini is down"):
+        await r.generate("vision_extraction", "sys", "user", attachments=[PNG])
+
+    assert text_only.calls == []      # fallback never attempted
+
+
+async def test_text_only_calls_still_fall_back_normally(monkeypatch):
+    from src.llm import router as router_mod
+
+    failing = _FakeProvider("gemini", vision=True, fail=True)
+    backup = _FakeProvider("anthropic", vision=False)
+    monkeypatch.setitem(router_mod._FALLBACK_ORDER, "gemini", "anthropic")
+    r = _router_with({"gemini": failing, "anthropic": backup})
+
+    resp = await r.generate("vision_extraction", "sys", "user")   # no attachments
+
+    assert resp.provider == "anthropic"
+    assert len(backup.calls) == 1

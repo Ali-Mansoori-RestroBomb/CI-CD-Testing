@@ -41,7 +41,7 @@ import time
 import structlog
 
 from src.agent.circuit_breaker import get_breaker, CircuitOpenError
-from src.llm.base import LLMCostTracker, LLMProvider, LLMResponse
+from src.llm.base import Attachment, LLMCostTracker, LLMProvider, LLMResponse
 
 log = structlog.get_logger()
 
@@ -208,6 +208,8 @@ class LLMRouter:
         max_tokens: int = 1024,
         model: str | None = None,
         temperature: float = 0.3,
+        attachments: list[Attachment] | None = None,
+        response_schema: dict | None = None,
     ) -> LLMResponse:
         """Route a task to the appropriate provider, falling back if primary fails.
 
@@ -223,6 +225,8 @@ class LLMRouter:
             max_tokens: Maximum tokens to generate.
             model: Override the provider's default model.
             temperature: Sampling temperature.
+            attachments: Binary inputs (images/PDFs) for vision-capable providers.
+            response_schema: JSON schema for structured output, if supported.
 
         Returns:
             LLMResponse with text, cost, token counts, and latency.
@@ -277,6 +281,12 @@ class LLMRouter:
             primary_name = fallback_name
             breaker = self._get_breaker(primary_name)
 
+        if attachments and not provider.supports_vision:
+            raise RuntimeError(
+                f"Provider '{provider.provider_name()}' cannot accept attachments "
+                f"(task '{task_type}'). Route this task to a vision-capable provider."
+            )
+
         try:
             response = await provider.generate(
                 system,
@@ -284,6 +294,8 @@ class LLMRouter:
                 max_tokens=max_tokens,
                 model=model,
                 temperature=temperature,
+                attachments=attachments,
+                response_schema=response_schema,
             )
             breaker.record_success()
         except CircuitOpenError:
@@ -294,6 +306,16 @@ class LLMRouter:
             # Try fallback on failure
             fallback_name = self._get_fallback(provider.provider_name())
             fallback = self._get_provider(fallback_name) if fallback_name else None
+            if fallback is not None and attachments and not fallback.supports_vision:
+                # Retrying a vision job as text-only would return confident
+                # nonsense. Surface the primary failure instead.
+                log.warning(
+                    "llm_vision_fallback_refused",
+                    task=task_type,
+                    primary=provider.provider_name(),
+                    fallback=fallback_name,
+                )
+                raise
             if fallback is None:
                 raise
 
@@ -315,6 +337,8 @@ class LLMRouter:
                     max_tokens=max_tokens,
                     model=model,
                     temperature=temperature,
+                    attachments=attachments,
+                    response_schema=response_schema,
                 )
                 fb_breaker.record_success()
             except Exception as fb_err:
