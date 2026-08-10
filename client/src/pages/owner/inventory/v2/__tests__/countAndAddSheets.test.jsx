@@ -5,10 +5,12 @@
  *   1. Count says "should be" with the current figure (spec §5.5)
  *   2. Count posts { counted } — never a delta the client worked out
  *   3. Count shows the resulting difference and calls onChanged
- *   4. Add posts { quantity, unit } and offers the sub-unit
- *   5. Add sends cost only when the operator entered one
- *   6. A server error is shown, and onChanged is NOT called
- *   7. No emoji
+ *   4. A count that confirms the existing figure is success, not failure
+ *   5. Add posts { quantity, unit } and offers the sub-unit
+ *   6. Add sends cost only when the operator entered one
+ *   7. A server error is shown, and onChanged is NOT called
+ *   8. Add surfaces the server's 400 on a negative cost, and does not reload
+ *   9. No emoji
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -76,6 +78,21 @@ describe('CountItSheet', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('A count cannot be negative'));
     expect(onChanged).not.toHaveBeenCalled();
   });
+
+  it('treats a count that confirms the existing figure as success, not failure', async () => {
+    // countStock declines a zero delta (nothing to write), but the HTTP call
+    // still succeeds with a 200 — the counted figure simply matched. The sheet
+    // must render this as its normal success result, not as an error.
+    mockPost.mockResolvedValueOnce({ data: { was: 4.2, now: 4.2, delta: 0, unit: 'kg' } });
+    const onChanged = vi.fn();
+    render(<CountItSheet row={ROW} restaurantId="rest-1" onClose={noop} onChanged={onChanged} onBack={noop} />);
+    fireEvent.change(screen.getByLabelText(/counted/i), { target: { value: '4.2' } });
+    fireEvent.click(screen.getByRole('button', { name: /save count/i }));
+
+    await waitFor(() => expect(screen.getByTestId('count-result')).toHaveTextContent('4.2 → 4.2 kg'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalled();
+  });
 });
 
 describe('AddStockSheet', () => {
@@ -117,5 +134,17 @@ describe('AddStockSheet', () => {
       <AddStockSheet row={ROW} restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />,
     );
     expect(container.textContent).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+  });
+
+  it("surfaces the server's 400 on a negative cost, and does not reload the list", async () => {
+    mockPost.mockRejectedValueOnce({ response: { data: { error: 'Cost cannot be negative' } } });
+    const onChanged = vi.fn();
+    render(<AddStockSheet row={ROW} restaurantId="rest-1" onClose={noop} onChanged={onChanged} onBack={noop} />);
+    fireEvent.change(screen.getByLabelText(/how much arrived/i), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText(/cost/i), { target: { value: '-10' } });
+    fireEvent.click(screen.getByRole('button', { name: /add stock/i }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Cost cannot be negative'));
+    expect(onChanged).not.toHaveBeenCalled();
   });
 });
