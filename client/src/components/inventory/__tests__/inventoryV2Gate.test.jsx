@@ -15,14 +15,19 @@
  *      include `inventory` still grants access (cafe_growth / cloud_growth / cloud_pro shape)
  *   9. A restaurant with no `plan` key at all denies without throwing
  *   10. Restaurant not loaded yet → neither screen, and no crash
+ *   11. Restaurant still null after the grace window → a retry state, not a
+ *       permanent blank page (Finding 7, whole-branch review); Retry calls
+ *       refetchRestaurant()
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 
 let mockRestaurant = null;
+const mockRefetch = vi.fn();
 vi.mock('../../../context/RestaurantContext.jsx', () => ({
   useRestaurant: () => mockRestaurant,
+  useRefetchRestaurant: () => mockRefetch,
 }));
 
 import InventoryV2Gate from '../InventoryV2Gate.jsx';
@@ -40,7 +45,8 @@ const withPlan = (over = {}) => ({
 const PAST = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 const FUTURE = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
-beforeEach(() => { mockRestaurant = null; });
+beforeEach(() => { mockRestaurant = null; mockRefetch.mockClear(); });
+afterEach(() => { vi.useRealTimers(); });
 
 describe('InventoryV2Gate', () => {
   it('renders the v2 screen when the flag is on', () => {
@@ -111,5 +117,58 @@ describe('InventoryV2Gate', () => {
     mockRestaurant = null;
     const { container } = render(<InventoryV2Gate v2={V2} legacy={LEGACY} />);
     expect(container.textContent).not.toContain('SCREEN');
+  });
+
+  it('stays blank well within the grace window, then shows a retry state if the restaurant never arrives', () => {
+    vi.useFakeTimers();
+    mockRestaurant = null;
+    render(<InventoryV2Gate v2={V2} legacy={LEGACY} />);
+
+    // Still within the grace window — must not flash a retry state on an
+    // ordinary load that just hasn't resolved yet.
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+
+    // Past the grace window with the restaurant still null — this is the
+    // Finding 7 case: OwnerLayout's refetchRestaurant() swallows its error,
+    // so a genuine failure otherwise leaves this permanently blank.
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    expect(screen.getByText(/could not load/i)).toBeInTheDocument();
+  });
+
+  it('retry calls refetchRestaurant and re-arms the grace window', () => {
+    vi.useFakeTimers();
+    mockRestaurant = null;
+    render(<InventoryV2Gate v2={V2} legacy={LEGACY} />);
+    act(() => { vi.advanceTimersByTime(6000); });
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    expect(mockRefetch).toHaveBeenCalledTimes(1);
+
+    // Still null (the retry hasn't resolved yet, from this component's point
+    // of view) — the retry state must not still be showing immediately after
+    // the click; it only reappears after another full grace window.
+    expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(6000); });
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+  });
+
+  it('a restaurant arriving during the grace window renders its screen normally, with no retry flash', () => {
+    vi.useFakeTimers();
+    mockRestaurant = null;
+    const { rerender } = render(<InventoryV2Gate v2={V2} legacy={LEGACY} />);
+    act(() => { vi.advanceTimersByTime(3000); });
+
+    mockRestaurant = withPlan();
+    rerender(<InventoryV2Gate v2={V2} legacy={LEGACY} />);
+    expect(screen.getByText('LEGACY SCREEN')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+
+    // The window that was armed for the old (null) state must not fire late
+    // and clobber the now-loaded screen.
+    act(() => { vi.advanceTimersByTime(6000); });
+    expect(screen.getByText('LEGACY SCREEN')).toBeInTheDocument();
   });
 });
