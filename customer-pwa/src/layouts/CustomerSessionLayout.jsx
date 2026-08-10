@@ -79,6 +79,8 @@ import { getOrders } from '../selfOrderWallet.js';
 import { resolveSelfOrderPay } from './selfOrderPay.js';
 import { resolvePwaPayAction, savePendingPayment } from './pwaPay.js';
 import { getLabels } from '../utils/labels.js';
+import usePullToRefresh from '../hooks/usePullToRefresh.js';
+import PullIndicator from '../components/PullIndicator.jsx';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false, counterOnly = false }) {
   const { restaurantId, tableToken } = useParams();
@@ -289,6 +291,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       })
       .catch(() => {});
   }, [tableInfo?.restaurantId, effectiveTableToken]);
+
+  const pull = usePullToRefresh(refreshCustomerBill);
 
   // When on Orders/Bill view, fetch session status + authoritative bill (discounts / voids)
   useEffect(() => {
@@ -2538,6 +2542,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   // Tabbed layout: navbar + outlet
   return (
     <CustomerSessionContext.Provider value={contextValue}>
+      <PullIndicator state={pull.state} distance={pull.distance} />
       {showReturningCustomer && returningBrain && (
         <ReturningCustomerView
           greeting={returningBrain.greeting || returningBrain.welcome_message}
