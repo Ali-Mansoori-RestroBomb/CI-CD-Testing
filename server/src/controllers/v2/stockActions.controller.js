@@ -42,7 +42,6 @@ export async function countStock(req, res, next) {
     const ing = await loadOwned(restaurantId, req.params.ingredientId);
     if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
 
-    const was = round3(ing.stock);
     const target = round3(counted);
 
     // A count that confirms the figure is the commonest outcome on a well-run
@@ -59,8 +58,18 @@ export async function countStock(req, res, next) {
       },
     );
 
-    const delta = entries[0]?.delta ?? 0;
-    res.json({ was, now: round3(was + delta), delta: round3(delta), unit: ing.unit });
+    // `applyStockChange` resolves `set` against the row it reads at write time,
+    // not against the `ing` this handler loaded earlier — so under a concurrent
+    // count on the same ingredient, this handler's own read of `ing.stock` can
+    // already be stale by the time the write lands. `now` must therefore be the
+    // counted target itself (a successful `set` makes stock equal `target` by
+    // definition), `delta` must be the authoritative figure the ledger actually
+    // applied, and `was` is derived from those two — never from the stale read —
+    // so the triple stays internally consistent and describes what was recorded.
+    const delta = round3(entries[0]?.delta ?? 0);
+    const now = target;
+    const was = round3(now - delta);
+    res.json({ was, now, delta, unit: ing.unit });
   } catch (err) {
     next(err);
   }

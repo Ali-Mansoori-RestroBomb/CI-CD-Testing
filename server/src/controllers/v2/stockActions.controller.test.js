@@ -139,5 +139,59 @@ describe('countStock', () => {
     const row = await StockLog.findOne({ ingredientId: ing._id, type: 'adjustment' }).lean();
     assert.equal(row.note, 'back shelf');
     assert.equal(String(row.performedBy), String(USER));
+    await assertInvariant();
+  });
+
+  it('(i) a concurrent count between this handler\'s read and its write does not corrupt the response', async () => {
+    // Stock starts at 5. Simulate operator B's count landing — via a second,
+    // independent applyStockChange call — in the window between this handler's
+    // own read of the ingredient and its own write. The handler's cached `was`
+    // is now stale (5), but applyStockChange resolves `set` against the fresh
+    // row it reads at write time (6), not against anything this handler cached.
+    // A's response must still describe what actually got written: A counted 4,
+    // so `now` must be 4 — not `was + delta` computed off the stale read, which
+    // would report 3.
+    const ing = await make({ name: 'Paneer', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
+
+    const originalFindOne = Ingredient.findOne;
+    let intercepted = false;
+    Ingredient.findOne = function (...args) {
+      const query = originalFindOne.apply(Ingredient, args);
+      const originalLean = query.lean.bind(query);
+      query.lean = async function () {
+        const doc = await originalLean();
+        if (!intercepted && doc && String(doc._id) === String(ing._id)) {
+          intercepted = true;
+          // Operator B's count commits behind this handler's back, after it has
+          // read but before it writes.
+          await ledger.applyStockChange(RID, [{ ingredientId: ing._id, set: 6 }], {
+            type: 'adjustment',
+            referenceType: 'stock_take',
+          });
+        }
+        return doc;
+      };
+      return query;
+    };
+
+    let res;
+    try {
+      res = mockRes();
+      await ctrl.countStock(mockReq(ing._id, { counted: 4 }), res, (e) => { throw e; });
+    } finally {
+      delete Ingredient.findOne;
+    }
+
+    assert.equal(res.body.now, 4, 'now must be the counted target, not was + a stale delta');
+    assert.deepEqual(
+      { was: res.body.was, now: res.body.now, delta: res.body.delta },
+      { was: res.body.now - res.body.delta, now: res.body.now, delta: res.body.delta },
+      'was/now/delta must be internally consistent',
+    );
+
+    const stored = await Ingredient.findOne({ _id: ing._id }).lean();
+    assert.equal(stored.stock, 4, 'the database must hold the counted figure');
+    await assertInvariant();
   });
 });
