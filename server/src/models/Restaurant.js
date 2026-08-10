@@ -602,6 +602,28 @@ const RestaurantSchema = new Schema(
       }],
       default: [],
     },
+    /**
+     * Paired kitchen screens (Android TV). Deliberately NOT reused from printAgents[]:
+     * the two kinds are listed, authorised and revoked differently, and printerKeys is
+     * meaningless for a screen. Shapes mirror each other so one Settings component can
+     * render both.
+     *
+     * Security note: token is plaintext for parity with printAgents[].token.
+     * TODO(print-agent-v2): hash at rest alongside that migration.
+     */
+    kdsDevices: {
+      type: [{
+        _id: false,
+        token: { type: String, required: true },
+        deviceId: { type: String },
+        deviceLabel: { type: String, maxlength: 80 },
+        platform: { type: String, enum: ['android_tv'] },
+        version: { type: String, maxlength: 64 },
+        lastSeenAt: { type: Date },
+        createdAt: { type: Date, default: Date.now },
+      }],
+      default: undefined,
+    },
     isTestStore: { type: Boolean, default: false },
     healthScore: { type: Number, default: null },
     healthScoreHistory: [{
