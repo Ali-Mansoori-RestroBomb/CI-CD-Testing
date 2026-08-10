@@ -499,12 +499,15 @@ export function startFrequentItemsCron() {
  * guard does not reach it, because that guard is on the punch path and this is
  * a cron.
  *
- * "Meant to own" is not "does own": as of this slice nothing under
- * services/v2/ writes isAvailable at all. Excluding v2 outlets here is still
- * right — the cron must not decide the flag for an outlet that has left the
- * counter — but it means the field simply stops moving on a cut-over outlet.
- * See the cutover preconditions in the Slice 2 plan; giving the v2 side an
- * isAvailable owner is a gate before any outlet may have the flag set.
+ * It does own it now: services/v2/recomputeAvailability.js writes isAvailable
+ * off the back of every committed ledger movement, and set-inventory-v2-flag.js
+ * re-derives the whole menu at cutover. That was a gate before any outlet could
+ * have the flag set — see the cutover preconditions in the Slice 2 plan — and it
+ * is closed. One caveat still belongs here: the v2 writer only PERSISTS behind
+ * settings.inventory.autoDisableOnZeroStock (or flags.unifiedInventory), so an
+ * outlet that has neither gets no sold-out mechanism from either side. The
+ * cutover script refuses that combination rather than letting this cron's
+ * exclusion silently become "nobody".
  *
  * The exclusion is wholesale — stockRemaining is withheld from v2 outlets too,
  * not just isAvailable. Nothing operational reads that counter for a v2 outlet:

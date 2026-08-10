@@ -50,6 +50,57 @@ export function servableFromLines(lines, ingredientById, variant = {}) {
 }
 
 /**
+ * Every variant descriptor a rule's lines mention, de-duplicated.
+ *
+ * A descriptor is `{ variantKey, variantLabel }` because `resolveLineQuantity`
+ * matches on either — a v2 line's `variants[]` entry may carry a key, a label,
+ * or both, and the legacy data this migrates from is full of label-only rows
+ * (migrate-inventory-v2.js maps `variantQuantities` straight across). Keying the
+ * dedup on `key|lowercased label` is legacy's own rule, verbatim.
+ *
+ * @param {Array<{ variants?: Array<{ key?: string, label?: string }> }>} lines
+ * @returns {Array<{ variantKey?: string, variantLabel?: string }>}
+ */
+export function variantDescriptors(lines) {
+  const seen = new Set();
+  const out = [];
+  for (const line of lines || []) {
+    for (const v of line.variants || []) {
+      const id = `${v.key || ''}|${(v.label || '').toLowerCase()}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ variantKey: v.key, variantLabel: v.label });
+    }
+  }
+  return out;
+}
+
+/**
+ * Can this rule still yield a portion of SOMETHING it defines?
+ *
+ * The question a menu flag asks, which is not the question `servableFromLines`
+ * answers. That one prices one variant; a dish is one row on the menu and stays
+ * orderable while any of its sizes is makeable. A Biryani whose rule reads
+ * base 100 g / Half 60 g / Full 100 g against 80 g of rice is a Half the kitchen
+ * can still cook, so darkening it on the base quantity is a lost sale on a dish
+ * that exists. Legacy folds exactly this way (stockMutator.service.js, "treat the
+ * dish available if ANY variant is servable") and the deduction side already
+ * resolves the ordered variant (orderScopes.js), so anything else here would take
+ * a Half off the menu and then deduct 60 g for one.
+ *
+ * A rule whose lines declare no variants is just the base computation.
+ *
+ * @param {Array} lines
+ * @param {Map<string, { stock: number, unit: string, isActive?: boolean }>} ingredientById
+ * @returns {boolean}
+ */
+export function isServableAnyVariant(lines, ingredientById) {
+  const variants = variantDescriptors(lines);
+  if (!variants.length) return servableFromLines(lines, ingredientById) > 0;
+  return variants.some((v) => servableFromLines(lines, ingredientById, v) > 0);
+}
+
+/**
  * Portions servable for one menu item, from its item-scope rule.
  *
  * Returns Infinity only when the item has no rule at all — an item nobody

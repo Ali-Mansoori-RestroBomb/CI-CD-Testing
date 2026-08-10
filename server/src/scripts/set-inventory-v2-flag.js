@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import { __clearFlagCache } from '../services/v2/inventoryFlag.js';
+import { recomputeWholeMenuV2 } from '../services/v2/recomputeAvailability.js';
+import { emitAvailabilityChange } from '../services/stockMutator.service.js';
 
 /**
  * The only writer of `Restaurant.flags.inventoryV2`.
@@ -12,33 +14,114 @@ import { __clearFlagCache } from '../services/v2/inventoryFlag.js';
  * actively using. So cutover must set this flag BEFORE any v2 traffic
  * reaches the outlet, and clear it before any deliberate re-migration.
  *
- * Turning it ON also clears stale sold-out marks — see below.
+ * Turning it ON is therefore a menu operation as much as a flag write. In order:
+ * it checks that the outlet will still HAVE a sold-out mechanism afterwards
+ * (`assertSoldOutSurvives`), clears stale legacy marks (`clearStaleSoldOut`),
+ * and then recomputes the whole menu from v2 rules (`recomputeWholeMenuV2`) so
+ * the clear does not leave a genuinely-empty dish back on sale.
  *
  * @param {string|ObjectId} restaurantId
  * @param {boolean} enabled
+ * @param {{ acceptNoSoldOut?: boolean }} [opts]
+ *   `acceptNoSoldOut` is the operator saying, on purpose, that this outlet may
+ *   cut over with no sold-out mechanism at all. See `assertSoldOutSurvives`.
  * @returns {Promise<{ restaurantId: string, enabled: boolean, previous: boolean,
- *   clearedSoldOut: number }>}
+ *   clearedSoldOut: number, recomputed: number, refused?: true, reason?: string }>}
  */
-export async function setInventoryV2Flag(restaurantId, enabled) {
+export async function setInventoryV2Flag(restaurantId, enabled, opts = {}) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
-  const before = await Restaurant.findById(rid).select('flags.inventoryV2').lean();
+  const before = await Restaurant.findById(rid)
+    .select('flags.inventoryV2 flags.unifiedInventory settings.inventory.autoDisableOnZeroStock')
+    .lean();
   if (!before) throw new Error(`Restaurant ${restaurantId} not found`);
+  const previous = before.flags?.inventoryV2 === true;
+
+  if (enabled) {
+    const refusal = await assertSoldOutSurvives(rid, before, opts);
+    // Refuse BEFORE the flag write. A half-done cutover is worse than none.
+    if (refusal) {
+      return {
+        restaurantId: String(rid), enabled: false, previous,
+        clearedSoldOut: 0, recomputed: 0, refused: true, reason: refusal,
+      };
+    }
+  }
 
   await Restaurant.updateOne({ _id: rid }, { $set: { 'flags.inventoryV2': !!enabled } });
 
-  const clearedSoldOut = enabled ? await clearStaleSoldOut(rid) : 0;
-
-  // The router memoises the flag for 30s. Cutover is exactly the moment that
-  // cache is wrong, and this script runs in the same process as nothing else,
-  // but a caller that imports it (a superadmin action, a test) shares the map.
+  // The router memoises the flag for 30s, and this is exactly the moment that
+  // cache is wrong. Clear it BEFORE the sweep below, not after: the sweep runs
+  // through recomputeAvailabilityV2, which refuses to touch a menu it believes
+  // legacy still owns — a stale `false` here would silently no-op the recompute.
   __clearFlagCache();
+
+  const clearedSoldOut = enabled ? await clearStaleSoldOut(rid) : 0;
+  // Clear, THEN recompute. The clear is deliberately indiscriminate — it cannot
+  // tell yesterday's stale mark from a dish that really is out — so on its own it
+  // puts genuinely-empty dishes back on sale and leaves them there: the
+  // incremental recompute only fires for ingredients that move, and nothing moves
+  // for a dish nobody can order. Legacy pairs its own turn-on with exactly this
+  // full sweep (applyAutoAvailability).
+  const recomputed = enabled ? (await recomputeWholeMenuV2(rid)).affectedMenuItemIds.length : 0;
 
   return {
     restaurantId: String(rid),
     enabled: !!enabled,
-    previous: before.flags?.inventoryV2 === true,
+    previous,
     clearedSoldOut,
+    recomputed,
   };
+}
+
+/**
+ * Cutover precondition 3: the outlet must still be able to sell out afterwards.
+ *
+ * Legacy has TWO sold-out mechanisms and only one of them was ever behind
+ * `autoDisableOnZeroStock`:
+ *
+ *   1. the per-dish `stockTrackingEnabled` counter (`deductItemStock`) — ungated,
+ *      it darkens a dish the moment `stockRemaining` hits zero; and
+ *   2. `recomputeAvailability` in stockMutator.service.js — gated.
+ *
+ * Tasks 6 and 9 have already stood (1) down for v2 outlets: the punch path skips
+ * `deductItemStock` and the midnight cron skips the reset. The v2 engine replaces
+ * (2) — behind the same gate, on purpose, so no outlet's menu changes the day it
+ * cuts over. Which leaves a hole for the DEFAULT outlet shape, which is most of
+ * them: no `settings.inventory`, no `flags.unifiedInventory`, some dishes on the
+ * per-dish counter. Cutting that outlet over stands mechanism (1) down, runs
+ * mechanism (2) in shadow, and — via clearStaleSoldOut — revives whatever was
+ * already marked. Sold-out does not change owner there; it disappears.
+ *
+ * Mirroring the gate for one mechanism while the other is gone is not
+ * behaviour-preserving, so the operator has to choose in the open. Two ways out:
+ * turn `settings.inventory.autoDisableOnZeroStock` on first (the replacement), or
+ * pass `acceptNoSoldOut` and mean it.
+ *
+ * @returns {Promise<string|null>} the refusal message, or null to proceed
+ */
+async function assertSoldOutSurvives(rid, restaurant, opts) {
+  if (opts?.acceptNoSoldOut === true) return null;
+
+  const autoDisable =
+    restaurant.flags?.unifiedInventory === true ||
+    restaurant.settings?.inventory?.autoDisableOnZeroStock === true;
+  if (autoDisable) return null; // the v2 engine will persist; mechanism (2) is live
+
+  const tracked = await MenuItem.countDocuments({ restaurantId: rid, stockTrackingEnabled: true });
+  if (tracked === 0) return null; // nothing to lose — mechanism (1) was never in use
+
+  return [
+    `${tracked} dish(es) at this outlet sell out today through the per-dish stock counter,`,
+    'and auto-disable is off, so the v2 rule engine will not replace it: cutting over now',
+    'would leave this outlet with NO way to mark anything sold out, and would put the dishes',
+    'currently marked sold out back on sale.',
+    '',
+    'Choose one:',
+    '  1. Turn on Settings → Inventory → "auto-disable on zero stock" for this outlet first,',
+    '     so the rule engine takes the counter\'s place (recommended), then re-run this.',
+    '  2. Re-run with --accept-no-sold-out to cut over anyway and run with no sold-out',
+    '     mechanism until auto-disable is turned on.',
+  ].join('\n');
 }
 
 /**
@@ -49,40 +132,56 @@ export async function setInventoryV2Flag(restaurantId, enabled) {
  * midnight cron that used to revive it skips v2 outlets now (Task 9), and the v2
  * engine only re-evaluates a dish when one of its ingredients moves — which, for
  * a dish nobody can order, never happens. So the mark has to be cleared in the
- * same operation that sets the flag.
+ * same operation that sets the flag — and then re-derived, which the caller does.
  *
  * Two things are deliberately left alone, because both are the owner speaking
  * rather than the counter: an explicit `unavailableReason: 'manual'`, and
  * anything in `availabilityMode: 'manual'` — the same hold the recompute itself
  * refuses to override. Only `sold_out` on an auto-mode dish is the counter's.
+ *
+ * It announces what it changed, for the same reason every other writer of this
+ * field does (legacy `clearStockDisables` included): a PWA, KDS or dashboard that
+ * is already open renders pre-cutover availability until something tells it
+ * otherwise, and nothing else will.
  */
 async function clearStaleSoldOut(rid) {
+  const stale = await MenuItem.find({
+    restaurantId: rid,
+    isAvailable: false,
+    unavailableReason: 'sold_out',
+    availabilityMode: { $ne: 'manual' },
+  }).select('_id').lean();
+  if (!stale.length) return 0;
+
+  const ids = stale.map((m) => m._id);
   const res = await MenuItem.updateMany(
-    {
-      restaurantId: rid,
-      isAvailable: false,
-      unavailableReason: 'sold_out',
-      availabilityMode: { $ne: 'manual' },
-    },
+    { _id: { $in: ids }, restaurantId: rid },
     { $set: { isAvailable: true, unavailableReason: null } },
   );
-  return res.modifiedCount ?? 0;
+  emitAvailabilityChange(String(rid), ids.map(String), 'stock');
+  return res.modifiedCount ?? ids.length;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const uri = process.env.MONGODB_URI;
   const restaurantId = process.argv[2];
   const state = process.argv[3];
+  const acceptNoSoldOut = process.argv.includes('--accept-no-sold-out');
   if (!uri) { console.error('MONGODB_URI required'); process.exit(1); }
   if (!restaurantId || !['on', 'off'].includes(state)) {
-    console.error('Usage: node src/scripts/set-inventory-v2-flag.js <restaurantId> <on|off>');
+    console.error('Usage: node src/scripts/set-inventory-v2-flag.js <restaurantId> <on|off> [--accept-no-sold-out]');
     process.exit(1);
   }
   await mongoose.connect(uri);
-  const result = await setInventoryV2Flag(restaurantId, state === 'on');
+  const result = await setInventoryV2Flag(restaurantId, state === 'on', { acceptNoSoldOut });
   console.log(JSON.stringify(result, null, 2));
+  if (result.refused) {
+    console.log(`\nREFUSED — the flag was not set.\n\n${result.reason}`);
+    await mongoose.disconnect();
+    process.exit(1);
+  }
   console.log(result.enabled
-    ? `\nOutlet is now on inventory v2. The migration script will refuse to re-run against it.\n${result.clearedSoldOut} dish(es) carrying a stale "sold out" mark from the legacy counter were put back on the menu; manual holds were left alone.`
+    ? `\nOutlet is now on inventory v2. The migration script will refuse to re-run against it.\n${result.clearedSoldOut} dish(es) carrying a stale "sold out" mark from the legacy counter were put back on the menu; manual holds were left alone.\nThe whole menu was then re-derived from the v2 rules: ${result.recomputed} dish(es) changed.\n\nNote: each server process caches this flag for up to 30 seconds, so a PM2 cluster keeps routing to the legacy engine for that long. Cut over during a quiet minute, or restart the workers.`
     : '\nOutlet is back on legacy inventory. Nothing on the menu was changed — the midnight reset owns availability again.');
   await mongoose.disconnect();
 }

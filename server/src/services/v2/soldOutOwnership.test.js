@@ -125,7 +125,7 @@ describe('sold-out has exactly one owner per outlet', () => {
     assert.equal(
       after.isAvailable,
       false,
-      'v2 outlet: isAvailable is not the cron\'s to decide. Note what this does NOT say — that the rule engine sets it instead. Nothing under services/v2/ writes isAvailable yet, so today the field simply stops moving here. That gap is a cutover precondition in the Slice 2 plan, not something this test can assert.'
+      'v2 outlet: isAvailable is not the cron\'s to decide. What this test asserts is only that the cron stands down — the rule engine now owns the field (services/v2/recomputeAvailability.js) and re-derives it on every ledger movement, but it fires on stock movements, not on a clock, so nothing should have moved this dish here.'
     );
     assert.equal(after.unavailableReason, 'sold_out');
     assert.equal(after.stockRemaining, 0, 'v2 outlet: the legacy counter is not the cron\'s to refill');

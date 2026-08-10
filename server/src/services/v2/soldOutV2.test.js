@@ -411,6 +411,166 @@ describe('the v2 engine publishes sold-out', () => {
     assert.equal((await reload(latte._id)).isAvailable, false);
   });
 
+  /**
+   * Variant-quantity dishes, which are ordinary here: legacy `Recipe` lines carry
+   * `variantQuantities` (Half/Full, AC/non-AC) and migrate-inventory-v2.js maps
+   * every one of them across to `lines[].variants`. Legacy folds "available if ANY
+   * variant is servable"; judging the rule on the base `qty` alone takes a Half the
+   * kitchen can still cook off the menu — and the deduction side would then deduct
+   * 60 g for a Half it had just darkened (orderScopes.js resolves the variant).
+   *
+   * Each case is built so that hard-coding one variant descriptor gets it wrong:
+   * (o) is only makeable as the smaller size, (p) only as the smallest of three,
+   * and (q) is not makeable at all.
+   */
+  async function rice(restaurantId, kg) {
+    return ledger.createIngredient(restaurantId, { name: 'Basmati', unit: 'kg', stock: kg });
+  }
+
+  it('(o) a dish stays on the menu while its SMALLER variant is still makeable', async () => {
+    const r = await cutOverOutlet();
+    const biryani = await dish(r._id, 'Biryani');
+    const ing = await rice(r._id, 1);
+    await itemRule(r._id, biryani._id, [{
+      ingredientId: ing._id, qty: 100, unit: 'g',
+      variants: [{ key: 'half', label: 'Half', qty: 60 }, { key: 'full', label: 'Full', qty: 100 }],
+    }]);
+
+    await move(r._id, ing._id, -0.92); // 80 g left: no Full, but a Half yes
+    await flushEmits();
+
+    assert.equal(
+      (await reload(biryani._id)).isAvailable, true,
+      'a Half is still cookable — reading the base 100 g here is a lost sale',
+    );
+    assert.equal(availabilityEvents(r._id).length, 0, 'nothing changed, so nothing to announce');
+  });
+
+  it('(p) the fold considers EVERY variant, not one', async () => {
+    // Quarter/Half/Full. 40 g left makes only the Quarter — so a fold that stopped
+    // at the base qty, at the Full, or at the Half would all darken a dish the
+    // kitchen can still serve.
+    const r = await cutOverOutlet();
+    const biryani = await dish(r._id, 'Biryani');
+    const ing = await rice(r._id, 1);
+    await itemRule(r._id, biryani._id, [{
+      ingredientId: ing._id, qty: 100, unit: 'g',
+      variants: [
+        { key: 'quarter', label: 'Quarter', qty: 30 },
+        { key: 'half', label: 'Half', qty: 60 },
+        { key: 'full', label: 'Full', qty: 100 },
+      ],
+    }]);
+
+    await move(r._id, ing._id, -0.96); // 40 g
+    await flushEmits();
+
+    assert.equal((await reload(biryani._id)).isAvailable, true, 'the Quarter is makeable');
+  });
+
+  it('(q) a variant dish still goes dark when NO size is makeable', async () => {
+    const r = await cutOverOutlet();
+    const biryani = await dish(r._id, 'Biryani');
+    const ing = await rice(r._id, 1);
+    await itemRule(r._id, biryani._id, [{
+      ingredientId: ing._id, qty: 100, unit: 'g',
+      variants: [{ key: 'half', label: 'Half', qty: 60 }, { key: 'full', label: 'Full', qty: 100 }],
+    }]);
+
+    await move(r._id, ing._id, -0.975); // 25 g: not even a Half
+    await flushEmits();
+
+    const after = await reload(biryani._id);
+    assert.equal(after.isAvailable, false, 'the ANY fold must not become "always available"');
+    assert.equal(after.unavailableReason, 'sold_out');
+  });
+
+  it('(r) a label-only variant row resolves too', async () => {
+    // Legacy variantQuantities routinely carry a label and no key, and the
+    // migration copies both fields through verbatim. Matching on key alone reads
+    // the base qty and darkens the dish — the same defect, one field over.
+    const r = await cutOverOutlet();
+    const biryani = await dish(r._id, 'Biryani');
+    const ing = await rice(r._id, 1);
+    await itemRule(r._id, biryani._id, [{
+      ingredientId: ing._id, qty: 100, unit: 'g',
+      variants: [{ label: 'Half', qty: 60 }],
+    }]);
+
+    await move(r._id, ing._id, -0.92); // 80 g
+    await flushEmits();
+
+    assert.equal((await reload(biryani._id)).isAvailable, true);
+  });
+
+  it('(s) a multi-line variant dish is judged on the whole rule per variant', async () => {
+    // Biryani Half is 60 g rice AND 40 g chicken; the Full is 100 g of each. With
+    // plenty of rice but 50 g of chicken only the Half survives — and it survives
+    // only if both lines are resolved to the SAME variant. Resolving line-by-line
+    // and taking the best of each would report a dish nobody can cook.
+    const r = await cutOverOutlet();
+    const biryani = await dish(r._id, 'Biryani');
+    const ing = await rice(r._id, 1);
+    const chicken = await ledger.createIngredient(r._id, { name: 'Chicken', unit: 'kg', stock: 0.05 });
+    await itemRule(r._id, biryani._id, [
+      {
+        ingredientId: ing._id, qty: 100, unit: 'g',
+        variants: [{ key: 'half', label: 'Half', qty: 60 }, { key: 'full', label: 'Full', qty: 100 }],
+      },
+      {
+        ingredientId: chicken._id, qty: 100, unit: 'g',
+        variants: [{ key: 'half', label: 'Half', qty: 40 }, { key: 'full', label: 'Full', qty: 100 }],
+      },
+    ]);
+
+    await move(r._id, ing._id, -0.9); // 100 g rice, 50 g chicken
+    await flushEmits();
+    assert.equal((await reload(biryani._id)).isAvailable, true, 'the Half needs 60 g + 40 g');
+
+    // Take the chicken below the Half and neither size is cookable any more.
+    await move(r._id, chicken._id, -0.02); // 30 g chicken
+    await flushEmits();
+    assert.equal((await reload(biryani._id)).isAvailable, false);
+  });
+
+  it('(t) an owner\'s own unavailable-reason text is never overwritten', async () => {
+    // MenuItemDrawer.jsx exposes unavailableReason as free text and does NOT set
+    // availabilityMode, so a dish can sit in `auto` mode carrying a sentence a
+    // human wrote. The engine owns exactly one value of that field, 'sold_out'.
+    const r = await cutOverOutlet();
+    const darkening = await dish(r._id, 'Espresso', { unavailableReason: 'Back on Monday' });
+    const reviving = await dish(r._id, 'Latte', {
+      isAvailable: false, unavailableReason: 'Machine being serviced',
+    });
+    const ing = await beans(r._id, 0.018);
+    await itemRule(r._id, darkening._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
+    await itemRule(r._id, reviving._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
+
+    await move(r._id, ing._id, -0.018); // both dishes now unmakeable
+    await flushEmits();
+    const dark = await reload(darkening._id);
+    assert.equal(dark.isAvailable, false, 'availability itself is still the engine\'s');
+    assert.equal(dark.unavailableReason, 'Back on Monday', 'the owner\'s words survive');
+
+    await move(r._id, ing._id, 0.5, 'purchase'); // both makeable again
+    await flushEmits();
+    const back = await reload(reviving._id);
+    assert.equal(back.isAvailable, true);
+    assert.equal(back.unavailableReason, 'Machine being serviced', 'a restock must not erase it');
+  });
+
+  it('(u) the empty result is a fresh object each call, not a shared one', async () => {
+    // Six paths return "nothing happened". A single shared literal would make
+    // `a === b` across unrelated calls and let one caller's push() leak into every
+    // later return — a public API handing out the same mutable object.
+    const r = await cutOverOutlet();
+    const a = await availability.recomputeAvailabilityV2(r._id, []);
+    const b = await availability.recomputeAvailabilityV2(r._id, []);
+    assert.notEqual(a, b);
+    a.changes.push({ menuItemId: 'poison' });
+    assert.deepEqual(b.changes, [], 'one caller must not be able to corrupt another\'s result');
+  });
+
   it('(m) an orphaned rule pointing at a deleted dish is skipped, not fatal', async () => {
     const r = await cutOverOutlet();
     const espresso = await dish(r._id, 'Espresso');

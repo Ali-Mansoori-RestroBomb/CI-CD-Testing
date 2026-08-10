@@ -28,9 +28,10 @@
 
 ## Cutover preconditions for `flags.inventoryV2` — SATISFIED by Task 11
 
-Both gates that previously blocked setting `flags.inventoryV2` on any outlet are closed.
-Kept as a record of what they were and what closed them, because anyone reviewing a
-cutover needs to know these were checked rather than forgotten.
+Three gates. The two that previously blocked setting `flags.inventoryV2` on any outlet
+are closed; the third is enforced by the cutover script itself and requires a decision
+from whoever runs it. Kept as a record of what they were and what closed them, because
+anyone reviewing a cutover needs to know these were checked rather than forgotten.
 
 ### Precondition 1 — something on the v2 side must own `isAvailable` — CLOSED
 
@@ -75,8 +76,60 @@ and reports the count as `clearedSoldOut`. It leaves alone both an explicit
 hold the recompute itself refuses to override. Turning the flag **off** clears nothing;
 the midnight cron owns the field again from that moment.
 
-Covered by `soldOutV2.test.js` (14 behavioural tests) and the `cutover clears stale
-sold-out marks` suite in `set-inventory-v2-flag.test.js`.
+**Clear, then re-derive.** The sweep on its own is only half a cutover: it cannot tell
+yesterday's stale mark from a dish that genuinely has no ingredients, so it puts the
+second kind back on sale and leaves it there — the incremental recompute only fires when
+an ingredient moves, and nothing moves for a dish nobody can order. `setInventoryV2Flag`
+therefore follows the sweep with `recomputeWholeMenuV2(rid)` (the v2 counterpart of
+legacy's `applyAutoAvailability`, which legacy runs on exactly the same transition) and
+reports the count as `recomputed`. The sweep also **announces itself** on
+`menu:availability_changed`, as legacy's `clearStockDisables` does: every PWA, KDS and
+dashboard already open would otherwise keep rendering pre-cutover availability until it
+happened to refetch.
+
+Ordering that is load-bearing: `__clearFlagCache()` runs **between** the flag write and
+the sweep. `recomputeAvailabilityV2` refuses to touch a menu it believes legacy still
+owns, and that answer is memoised for 30s — and the cache is routinely already poisoned
+with `false`, because opening balances written during migration go through
+`applyStockChange`. Clearing after the sweep instead of before makes the whole
+re-derivation a silent no-op.
+
+Covered by `soldOutV2.test.js` and the `cutover clears stale sold-out marks` /
+`cutover re-derives the menu it just cleared` suites in `set-inventory-v2-flag.test.js`.
+
+### Precondition 3 — the outlet must still HAVE a sold-out mechanism — ENFORCED AT CUTOVER
+
+**The trap:** legacy runs **two** sold-out mechanisms and only one of them was ever
+behind `autoDisableOnZeroStock`:
+
+1. the per-dish `stockTrackingEnabled` counter (`deductItemStock`) — **ungated**; and
+2. `recomputeAvailability` in `stockMutator.service.js` — gated.
+
+Tasks 6 and 9 already stand (1) down for v2 outlets (the punch path skips
+`deductItemStock`, the midnight cron skips the reset). The v2 engine replaces (2), behind
+the same gate. For the **default outlet shape** — no `settings.inventory`, no
+`flags.unifiedInventory`, which is what every outlet gets — that composes into: (1) is
+gone, (2) runs in shadow, and `clearStaleSoldOut` revives whatever was already marked.
+Sold-out does not change owner there. It disappears, and its existing marks are erased.
+Mirroring the gate for one mechanism while the other is gone is not behaviour-preserving.
+
+**Enforced by:** `assertSoldOutSurvives` in `set-inventory-v2-flag.js`. When an outlet has
+`stockTrackingEnabled` dishes (so a working sold-out mechanism today) **and** auto-disable
+is off (so v2 will not replace it), the script **refuses** — before writing anything — and
+names the two ways forward: turn on
+`settings.inventory.autoDisableOnZeroStock` first (the replacement, recommended), or
+re-run with `--accept-no-sold-out` to take the loss deliberately. An outlet with
+auto-disable already on, or with no tracked dishes at all, is never prompted: nothing is
+being removed in either case. Turning the flag **off** is never blocked.
+
+### Cutover note — the 30s flag cache is per-process
+
+`isInventoryV2` memoises for 30s in module scope. Under PM2 cluster each worker holds its
+own copy, so for up to 30 seconds after the flag flips some workers still route punches to
+the **legacy** engine — while the cutover sweep has already run and re-derived the menu
+from v2 rules. Pre-existing, not introduced here, but the sweep makes the two newly
+load-bearing together. Cut over during a quiet minute, or restart the workers straight
+after; the CLI prints this reminder.
 
 ### Known limits to weigh before turning the flag on
 
@@ -86,10 +139,16 @@ Neither blocks cutover, but both are real and neither is fixed here.
   components"; neither `servable()` nor the migration does. A combo `MenuItem`
   (`isCombo: true`, `comboItems[]`) normally has no item-scope rule of its own, so it
   is invisible to the recompute and stays orderable after its components go dark.
-  Legacy `recomputeAvailability` DOES resolve combos one level deep, so this is a
-  regression at the moment of cutover for any outlet selling combos. Fixing it properly
-  means teaching `servable()` about `comboItems` — writer and read model together — not
-  the writer alone. **Do not cut over a combo-selling outlet until that lands.**
+
+  **Correction to what this costs.** Legacy's combo resolution is largely inert:
+  `stockMutator.service.js:337` re-reads each component's `isAvailable` from the database
+  *before* the `bulkWrite` at step 6, so it always sees pre-flip values. Legacy therefore
+  does **not** darken a combo when a single component flips, and does not revive one
+  either — it only darkens when a *sibling* component was already dark. So the regression
+  at cutover is that narrow sibling-already-dark case, not "any outlet selling combos".
+  The conservative advice stands regardless — fixing it properly means teaching
+  `servable()` about `comboItems`, writer and read model together, and a separate task
+  owns that — but do not cite "combos stop working" as the reason; cite the sibling case.
 - **Only `item` scope gates a dish.** `category`, `option`, `bill` and `order_type`
   rules deduct but never darken. That is deliberate: `bill`/`order_type` are per-order
   packaging (running out of bags must not dark the whole menu), `option` is a modifier
@@ -2703,14 +2762,39 @@ Three deviations, each with reasoning:
 2. It also maintains `unavailableReason` (`'sold_out'` on darken, `null` on revive).
    Legacy leaves it stale, which is how a dish ends up dark with no explanation on the
    customer menu; writing it also keeps the cutover sweep's own predicate meaningful
-   for marks that v2 itself made.
+   for marks that v2 itself made. **Narrowed after review:** `MenuItemDrawer.jsx` exposes
+   `unavailableReason` as a free-text box that does **not** set `availabilityMode`, so a
+   dish can sit in `auto` mode carrying a sentence a human wrote ("Back on Monday"). The
+   engine now rewrites the field only where its current value is one of the two platform
+   markers (`'sold_out'`, `'manual'`) or empty; anything else is left exactly as found,
+   in both directions.
 3. It keeps legacy's auto-disable gate (`flags.unifiedInventory` OR
    `settings.inventory.autoDisableOnZeroStock`), per spec §6: availability "stays behind
    the per-outlet auto-disable setting, defaulting off on migration so no outlet's menu
    changes the day it cuts over". An outlet therefore keeps whatever it had opted into
    across the cutover, and an owner who never asked for auto-darkening does not get it
    as a side effect of the flag. With the gate off the recompute runs in shadow: it
-   computes the flip, logs it, and changes nothing.
+   computes the flip, logs it, and changes nothing. **Consequence caught in review:** for
+   the default outlet shape this gate is what makes cutover *remove* sold-out rather than
+   re-home it, because the other legacy mechanism is ungated and Tasks 6/9 have already
+   stood it down. The gate stays — it is what the spec asks for — and the cutover script
+   refuses that combination instead. See Precondition 3 at the top of this plan.
+
+Then, from the same review:
+
+4. **Availability is judged on ANY variant, not the base quantity.**
+   `isServableAnyVariant` in `servable.js` collects every `{ key, label }` descriptor the
+   rule's lines mention and asks `servableFromLines` once per descriptor, exactly as
+   legacy folds (`stockMutator.service.js:210-234`). Passing no variant read the base
+   `qty`, and legacy `Recipe.ingredients[].quantity` is `required` so the migration always
+   carries one across — every `variants[]` row on every migrated dish was silently
+   ignored, and a Biryani with 80 g of rice left read `sold_out` while the kitchen could
+   still cook the Half. Self-contradictory as well as a lost sale: `orderScopes.js:121`
+   resolves the ordered variant, so the engine would then deduct 60 g for a Half it had
+   just taken off the menu.
+5. **The "nothing happened" result is a fresh object per call**, not a shared
+   module-level literal handed out from six paths by reference.
+6. **The cutover sweep clears, announces and re-derives** — see Precondition 2 above.
 
 ---
 
