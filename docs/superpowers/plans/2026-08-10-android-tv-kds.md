@@ -359,14 +359,38 @@ Expected: PASS (4/4)
 
 - [ ] **Step 5: Register the routes**
 
-In `server/src/routes/pairing.routes.js`, mirroring the print-agent lines already there:
+In `server/src/routes/pairing.routes.js`, alongside the print-agent routers already there. The existing routers are mounted under `/api/v1/restaurants/me/print-agent` and `/api/v1/print-agent`, so KDS pairing needs **its own two routers** — a kitchen screen must not be paired through a `print-agent` URL:
 
 ```js
-restaurantPairingRouter.post('/kds/pair/start', requireOwnerOrManager, startKdsPairing);
-publicPairingRouter.post('/kds/pair/claim', claimRateLimit, claimKdsPairing);
+const CLAIM_RATE_LIMIT = {
+  windowMs: 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'too_many_requests' },
+};
+const claimRateLimit = rateLimit(CLAIM_RATE_LIMIT);
+const kdsClaimRateLimit = rateLimit(CLAIM_RATE_LIMIT);
+
+/** Authenticated start — mounted under /api/v1/restaurants/me/kds in app.js */
+export const restaurantKdsRouter = express.Router();
+restaurantKdsRouter.post('/pair/start', requireOwnerOrManager, startKdsPairing);
+
+/** Public claim — mounted under /api/v1/kds in app.js */
+export const publicKdsRouter = express.Router();
+publicKdsRouter.post('/pair/claim', kdsClaimRateLimit, claimKdsPairing);
 ```
 
-Add `startKdsPairing, claimKdsPairing` to the existing import from `../controllers/pairing.controller.js`.
+Separate limiter instances so a print agent retrying its claim cannot spend a TV's budget — both sit behind one restaurant NAT IP.
+
+Add `startKdsPairing, claimKdsPairing` to the existing import from `../controllers/pairing.controller.js`, and mount the new routers in `server/src/app.js` next to the existing pairing mounts (~lines 325-326):
+
+```js
+app.use('/api/v1/restaurants/me/kds', restaurantKdsRouter);
+app.use('/api/v1/kds', publicKdsRouter);
+```
+
+Final paths: `POST /api/v1/restaurants/me/kds/pair/start` and `POST /api/v1/kds/pair/claim` — matching the Interfaces block above, which Tasks 5 and 7 code against.
 
 - [ ] **Step 6: Confirm print-agent pairing still passes**
 
