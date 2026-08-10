@@ -53,6 +53,7 @@ router.get('/groups/:id/members', ...requirePermission('restaurants'), groupAdmi
 router.post('/groups/:id/members', ...requirePermission('restaurants'), groupAdmin.createMember);
 router.patch('/groups/:id/members/:mid', ...requirePermission('restaurants'), groupAdmin.updateMember);
 router.delete('/groups/:id/members/:mid', ...requirePermission('restaurants'), groupAdmin.deactivateMember);
+router.post('/groups/:id/members/:mid/reactivate', ...requirePermission('restaurants'), groupAdmin.reactivateMember);
 router.post('/groups/:id/members/:mid/reset-password', ...requirePermission('restaurants'), groupAdmin.resetMemberPassword);
 router.get('/group-role-presets/:key', ...requirePermission('restaurants'), groupAdmin.getRolePreset);
 router.post('/restaurants', ...requirePermission('restaurants'), superadminController.createRestaurant);

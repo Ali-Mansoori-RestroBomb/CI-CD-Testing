@@ -317,6 +317,22 @@ export async function deactivateMember(req, res, next) {
   } catch (err) { next(err); }
 }
 
+export async function reactivateMember(req, res, next) {
+  try {
+    const member = await GroupMember.findOneAndUpdate(
+      { _id: req.params.mid, groupId: req.params.id },
+      { $set: { isActive: true, deactivatedAt: null } },
+      { new: true }
+    ).select('-passwordHash');
+    if (!member) return res.status(404).json({ error: 'Member not found' });
+    // Sessions are deliberately NOT restored. They were revoked when the
+    // member was deactivated, and a revoked session should stay revoked — a
+    // token that was deliberately killed must not come back to life. The
+    // member signs in again.
+    res.json({ member });
+  } catch (err) { next(err); }
+}
+
 /**
  * Seed data for the "start from a preset" dropdown on the member editor.
  *
