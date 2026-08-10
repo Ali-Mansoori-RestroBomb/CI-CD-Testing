@@ -171,7 +171,7 @@ describe('route coverage', () => {
     assert.deepEqual(orphans, [], `Ungoverned paths:\n  ${orphans.join('\n  ')}`);
   });
 
-  test('the walker actually decoded the route table', () => {
+  test('the walker actually found the route table', () => {
     // Two failure modes, and a count alone only catches the first.
     // Collapse: a decoder regression returns [] and the test above passes
     // while checking nothing.
