@@ -1,8 +1,16 @@
 /**
  * Paired kitchen screens. Mirrors PairedDevicesList (print agents) deliberately —
  * an owner should learn one interaction for both device kinds.
+ *
+ * Props:
+ *   - devices, onRevoke — see the component's own tests.
+ *   - revokingId — deviceId currently mid-revoke, or null/undefined. Disables
+ *     that row's Remove button so a fast double-click on the same row can't
+ *     fire a second DELETE before the caller's state update commits — the
+ *     second call 404s (the row is already gone) and surfaces a spurious
+ *     error toast right after the success one.
  */
-export default function PairedScreensList({ devices = [], onRevoke }) {
+export default function PairedScreensList({ devices = [], onRevoke, revokingId }) {
   if (devices.length === 0) {
     return <p className="text-[13px] text-gray-500">No kitchen screen paired yet.</p>;
   }
@@ -22,8 +30,9 @@ export default function PairedScreensList({ devices = [], onRevoke }) {
           <button
             type="button"
             onClick={() => onRevoke(d.deviceId)}
+            disabled={d.deviceId === revokingId}
             aria-label={`Remove ${d.deviceLabel}`}
-            className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-red-700 hover:bg-red-50"
+            className="rounded-lg px-3 py-1.5 text-[12px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
           >
             Remove
           </button>

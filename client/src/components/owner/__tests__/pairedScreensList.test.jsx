@@ -27,4 +27,22 @@ describe('PairedScreensList', () => {
     render(<PairedScreensList devices={[]} onRevoke={vi.fn()} />);
     expect(screen.getByText(/no kitchen screen paired/i)).toBeInTheDocument();
   });
+
+  // A fast double-click on the same row, before the caller's revokingId state
+  // update commits, must not be able to fire a second DELETE for a device
+  // that's already mid-revoke — the second call 404s and surfaces a spurious
+  // error toast right after the success one.
+  it('disables the Remove button for the screen currently being revoked, not the others', () => {
+    render(<PairedScreensList devices={devices} onRevoke={vi.fn()} revokingId="tv-2" />);
+    const buttons = screen.getAllByRole('button', { name: /remove/i });
+    expect(buttons[0]).not.toBeDisabled();
+    expect(buttons[1]).toBeDisabled();
+  });
+
+  it('leaves every Remove button enabled when nothing is in flight', () => {
+    render(<PairedScreensList devices={devices} onRevoke={vi.fn()} />);
+    for (const button of screen.getAllByRole('button', { name: /remove/i })) {
+      expect(button).not.toBeDisabled();
+    }
+  });
 });

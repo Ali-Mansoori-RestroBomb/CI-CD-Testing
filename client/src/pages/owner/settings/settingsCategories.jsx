@@ -15,7 +15,6 @@
  *   Each returned category's sections list is already filtered.
  */
 
-import { useState, useEffect } from 'react';
 import ChargesSettings from '../../../components/owner/ChargesSettings.jsx';
 import KotSettings from '../../../components/owner/KotSettings.jsx';
 import KotStationRouting from '../../../components/owner/KotStationRouting.jsx';
@@ -29,9 +28,6 @@ import ReceiptDesigner from '../../../components/owner/ReceiptDesigner.jsx';
 import PrinterModeSelector from '../../../components/owner/PrinterModeSelector.jsx';
 import PaperWidthSelector from '../../../components/owner/PaperWidthSelector.jsx';
 import InventoryLockSettings from '../../../components/owner/InventoryLockSettings.jsx';
-import PairedScreensList from '../../../components/owner/PairedScreensList.jsx';
-import PairKitchenScreenModal from '../../../components/owner/PairKitchenScreenModal.jsx';
-import { listKdsDevices, revokeKdsDevice } from '../../../api/printAgent.js';
 import FastKeysSection from './sections/FastKeysSection.jsx';
 
 import { hasPlanFeature } from '../../../config/plans.js';
@@ -57,6 +53,7 @@ import WhatsappSection from './sections/WhatsappSection.jsx';
 import OfflineSection from './sections/OfflineSection.jsx';
 import KioskSettingsSection from './sections/KioskSettingsSection.jsx';
 import WebAddressSection from './sections/WebAddressSection.jsx';
+import KdsScreensSection from './sections/KdsScreensSection.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons — 20×20 viewBox, 1.5 stroke-width, currentColor, no fill.
@@ -254,98 +251,6 @@ const IconKiosk = (
     <path d="M9 15 h2" />
   </svg>
 );
-
-/**
- * Kitchen screens (Android TV KDS pairing). Sits in the same "Kitchen &
- * printing" category as "Printer mode" so pairing a screen and pairing a
- * print agent read as one device-pairing mental model, not two unrelated
- * features an owner has to find separately (see PairedDevicesList).
- *
- * Owns the fetch/poll/revoke state itself — PairedScreensList is a pure
- * list, same shape as the test in __tests__/pairedScreensList.test.jsx.
- */
-function KdsScreensSection({ restaurant, notify }) {
-  const [devices, setDevices] = useState(null); // null = still loading
-  const [loadError, setLoadError] = useState(null);
-  const [pairOpen, setPairOpen] = useState(false);
-  const [revokingId, setRevokingId] = useState(null);
-
-  const load = async () => {
-    try {
-      const data = await listKdsDevices();
-      setDevices(data?.devices ?? []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e?.response?.data?.error || e.message);
-    }
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    let timer;
-    const poll = async () => {
-      await load();
-      if (!cancelled) timer = setTimeout(poll, 15_000);
-    };
-    poll();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one poll loop for the section's lifetime
-  }, []);
-
-  async function handleRevoke(deviceId) {
-    if (!confirm('Remove this kitchen screen? It will stop receiving orders immediately.')) return;
-    setRevokingId(deviceId);
-    try {
-      await revokeKdsDevice(deviceId);
-      await load();
-      notify?.('success', 'Kitchen screen removed');
-    } catch (e) {
-      notify?.('error', e?.response?.data?.error || 'Could not remove screen');
-    } finally {
-      setRevokingId(null);
-    }
-  }
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-gray-900">Kitchen screens (Android TV)</h3>
-        <button
-          type="button"
-          onClick={() => setPairOpen(true)}
-          className="px-3 py-1.5 text-sm bg-orange-500 text-white rounded hover:bg-orange-600"
-        >
-          Pair a kitchen screen
-        </button>
-      </div>
-      <p className="text-xs text-gray-500">
-        A paired TV shows the live kitchen board and stays signed in — there is no expiry, only Remove.
-      </p>
-
-      {loadError && (
-        <div className="text-sm text-red-700">Could not load paired screens: {loadError}</div>
-      )}
-      {devices === null && !loadError ? (
-        <div className="text-sm text-gray-500">Loading paired screens…</div>
-      ) : (
-        <PairedScreensList
-          devices={devices ?? []}
-          onRevoke={(deviceId) => { if (revokingId !== deviceId) handleRevoke(deviceId); }}
-        />
-      )}
-
-      <PairKitchenScreenModal
-        open={pairOpen}
-        onClose={() => setPairOpen(false)}
-        onPaired={load}
-        restaurant={restaurant}
-      />
-    </div>
-  );
-}
 
 export const SETTINGS_CATEGORIES = [
   // ── 1. General ────────────────────────────────────────────────────────────
