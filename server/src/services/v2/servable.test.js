@@ -87,6 +87,60 @@ describe('servableFromLines', () => {
   });
 });
 
+describe('servableAnyVariant', () => {
+  it('(j) over-deducted stock reads none, on the sized path AND the plain one', async () => {
+    // Stock really can go negative — a punch that outran a stock-take, a correction
+    // entered the wrong way round. "How many can I still serve" has no answer below
+    // none, and this is the number the inventory page prints, so a dish 5 kg in the
+    // hole must not read "-50 svg". The sized path already clamped (it folds from
+    // best = 0); the plain path returned the raw ratio, and the two disagreeing on
+    // the same screen was the actual defect.
+    const id = new mongoose.Types.ObjectId();
+    const map = new Map([[String(id), { stock: -5, unit: 'kg', isActive: true }]]);
+
+    const plain = [{ ingredientId: id, qty: 100, unit: 'g' }];
+    assert.equal(mod.servableFromLines(plain, map), -50, 'the raw ratio is unchanged');
+    assert.equal(mod.servableAnyVariant(plain, map), 0, 'the dish-level answer is none');
+
+    const sized = [{
+      ingredientId: id, qty: 100, unit: 'g',
+      variants: [{ key: 'half', label: 'Half', qty: 60 }],
+    }];
+    assert.equal(mod.servableAnyVariant(sized, map), 0, 'and the sized path agrees');
+  });
+
+  it('(k) says WHICH size the count is in, because the fold is an upper bound', async () => {
+    // The number is the best size still cookable, so on a sized dish it errs high.
+    // A screen that prints it has to be able to print what it is about.
+    const id = new mongoose.Types.ObjectId();
+    const map = new Map([[String(id), { stock: 0.26, unit: 'kg', isActive: true }]]);
+    const lines = [{
+      ingredientId: id, qty: 100, unit: 'g',
+      variants: [
+        { key: 'half', label: 'Half', qty: 60 },
+        { key: 'full', label: 'Full', qty: 100 },
+      ],
+    }];
+    assert.deepEqual(
+      mod.servableAnyVariantDetail(lines, map),
+      { portions: 4, variant: { variantKey: 'half', variantLabel: 'Half' } },
+      '260 g is four Halves or two Fulls — four, and say Half',
+    );
+
+    // Nothing cookable in any size: there is no size the count is "about".
+    const empty = new Map([[String(id), { stock: 0.01, unit: 'kg', isActive: true }]]);
+    assert.deepEqual(
+      mod.servableAnyVariantDetail(lines, empty), { portions: 0, variant: null },
+    );
+
+    // A dish with no sizes has nothing to qualify.
+    assert.deepEqual(
+      mod.servableAnyVariantDetail([{ ingredientId: id, qty: 100, unit: 'g' }], map),
+      { portions: 2, variant: null },
+    );
+  });
+});
+
 describe('servable', () => {
   it('(g) reads the item-scope rule and its ingredients', async () => {
     const ing = await IngredientV2.create({

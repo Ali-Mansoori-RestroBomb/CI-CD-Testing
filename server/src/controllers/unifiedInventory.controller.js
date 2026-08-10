@@ -16,7 +16,7 @@ import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import { brain } from '../services/brainClient.js';
 import { hasPlanFeature } from '../config/plans.js';
-import { servableAnyVariant } from '../services/v2/servable.js';
+import { servableAnyVariantDetail } from '../services/v2/servable.js';
 
 function startOfDay(date) {
   const d = new Date(date);
@@ -138,8 +138,18 @@ export async function getUnifiedInventory(req, res, next) {
       // still showed as available, and nothing on the screen said which was right.
       // Same function, same fold, so the two now agree by construction: this
       // number is > 0 exactly when the engine leaves the dish on the menu.
-      const n = servableAnyVariant(lines, ingById);
-      const value = Number.isFinite(n) ? n : null;
+      //
+      // The fold changes what the number MEANS, though — best size still cookable
+      // is an upper bound, where the base quantity erred low — so send the size it
+      // is about alongside it. A "3" on a Biryani that sells mostly Full is two
+      // Fulls and a Half, and the operator has to be able to see that.
+      const { portions, variant } = servableAnyVariantDetail(lines, ingById);
+      const value = Number.isFinite(portions)
+        ? {
+          maxServable: portions,
+          maxServableVariant: variant?.variantLabel || variant?.variantKey || null,
+        }
+        : { maxServable: null, maxServableVariant: null };
       servableCache.set(key, value);
       return value;
     };
@@ -147,13 +157,15 @@ export async function getUnifiedInventory(req, res, next) {
     const out = ingredients.map((i) => {
       const perUnitRecipes = ingToRecipes.get(String(i._id)) || [];
       const linked = perUnitRecipes.map(({ recipe, menuItem }) => {
-        const maxServable = servableForRecipe(recipe);
+        const { maxServable, maxServableVariant } = servableForRecipe(recipe);
         return {
           menuItemId: String(menuItem._id),
           name: menuItem.name,
           isAvailable: menuItem.isAvailable,
           availabilityMode: menuItem.availabilityMode,
           maxServable,
+          // Which size `maxServable` counts, or null on a dish that has no sizes.
+          maxServableVariant,
         };
       });
       const ds = dsMap[String(i._id)];

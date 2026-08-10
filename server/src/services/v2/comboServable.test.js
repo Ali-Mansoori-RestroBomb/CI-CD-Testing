@@ -139,6 +139,11 @@ function move(restaurantId, ingredientId, delta, type = 'consumption') {
   );
 }
 
+/** Several ingredients in ONE movement, so they all land in the same recompute. */
+function moveMany(restaurantId, lines, type = 'consumption') {
+  return ledger.applyStockChange(restaurantId, lines, { type, referenceType: 'order' });
+}
+
 describe('comboServable', () => {
   const A = String(new mongoose.Types.ObjectId());
   const B = String(new mongoose.Types.ObjectId());
@@ -391,8 +396,12 @@ describe('the v2 engine resolves combos from their components', () => {
   });
 
   it('(p) a combo that carries its OWN rule is judged on the rule AND the components', async () => {
-    // orderScopes resolves a combo line into the combo's own item scope PLUS each
-    // selected component's, so both are consumed on a punch and both must gate it.
+    // Spec §236 says a combo resolves from its components; it also has a rule of its
+    // own here, and the conservative reading is the minimum of the two. NOT because
+    // a punch deducts both — it does not: orderScopes only reaches component item
+    // scopes through `comboSelections`, which is the build-your-combo path and
+    // carries no menuItemId of its own (order.controller.js rejects a line with
+    // both). Selling a combo whose parts are gone is the failure to avoid.
     const r = await cutOverOutlet();
     const espresso = await dish(r._id, 'Espresso');
     const box = await comboOf(r._id, 'Coffee & Cake', [espresso]);
@@ -423,30 +432,193 @@ describe('the v2 engine resolves combos from their components', () => {
 
   it('(q) resolving many combos costs a constant number of queries', async () => {
     // Task 11 pinned the recompute at four queries whatever the blast radius. The
-    // combo pass gets exactly one more — never one per combo or per component.
+    // combo pass adds two, and only two: one MenuItem.find for the combos, and one
+    // RecipeV2.find for their own item-scope rules. The second has to be a real
+    // read — a combo with no rule and a combo whose rule nobody re-evaluated are
+    // different answers, and only the database tells them apart (see (r)).
+    //
+    // The number is the cheap half of the property. The half that matters is that
+    // neither grows, so the fixture doubles and it is measured again.
     const r = await cutOverOutlet();
     const ing = await beans(r._id, 0);
     const components = [];
-    for (let i = 0; i < 6; i += 1) {
-      const d = await dish(r._id, `Espresso ${i}`);
-      await itemRule(r._id, d._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
-      components.push(d);
-    }
-    for (let i = 0; i < 6; i += 1) {
-      await comboOf(r._id, `Box ${i}`, [components[i], components[(i + 1) % 6]]);
-    }
 
-    const ruleFinds = mock.method(RecipeV2, 'find');
-    const ingFinds = mock.method(IngredientV2, 'find');
-    const menuFinds = mock.method(MenuItem, 'find');
+    const grow = async (from, to) => {
+      for (let i = from; i < to; i += 1) {
+        const d = await dish(r._id, `Espresso ${i}`);
+        await itemRule(r._id, d._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
+        components.push(d);
+      }
+      for (let i = from; i < to; i += 1) {
+        await comboOf(r._id, `Box ${i}`, [components[i], components[(i + 1) % to]]);
+      }
+    };
 
-    const res = await availability.recomputeAvailabilityV2(r._id, [String(ing._id)]);
+    const measure = async () => {
+      const ruleFinds = mock.method(RecipeV2, 'find');
+      const ingFinds = mock.method(IngredientV2, 'find');
+      const menuFinds = mock.method(MenuItem, 'find');
+      const res = await availability.recomputeAvailabilityV2(r._id, [String(ing._id)]);
+      const queries = {
+        rules: ruleFinds.mock.callCount(),
+        ingredients: ingFinds.mock.callCount(),
+        menu: menuFinds.mock.callCount(),
+      };
+      mock.restoreAll();
+      return { queries, res };
+    };
 
-    assert.equal(ruleFinds.mock.callCount(), 1, 'rules in one query');
-    assert.equal(ingFinds.mock.callCount(), 1, 'ingredients in one query');
-    assert.equal(menuFinds.mock.callCount(), 2, 'dishes in one query, combos in one more');
-    mock.restoreAll();
+    await grow(0, 6);
+    const six = await measure();
+    assert.deepEqual(six.queries, { rules: 2, ingredients: 1, menu: 2 });
+    assert.equal(six.res.changes.length, 12, 'six dishes and six combos all went dark');
 
-    assert.equal(res.changes.length, 12, 'six dishes and six combos all went dark');
+    await grow(6, 12);
+    const twelve = await measure();
+    assert.deepEqual(
+      twelve.queries, six.queries, 'twice the menu costs exactly the same queries',
+    );
+    assert.equal(
+      twelve.res.changes.length, 12,
+      'the six new dishes and six new combos — the first twelve are already dark',
+    );
+  });
+
+  it('(r) a combo whose OWN rule is unmakeable is not revived by a component restock', async () => {
+    // The combo has 0 g of cake. Restocking the espresso's beans says nothing about
+    // that, and reading "the leaf pass has no answer for this combo" as "it has no
+    // rule" put a combo with no cake in it back on the menu — orderable, and
+    // self-healing only after a sale it should never have taken.
+    const r = await cutOverOutlet();
+    const espresso = await dish(r._id, 'Espresso', {
+      isAvailable: false, unavailableReason: 'sold_out',
+    });
+    const box = await comboOf(r._id, 'Coffee & Cake', [espresso], {
+      isAvailable: false, unavailableReason: 'sold_out',
+    });
+    const ing = await beans(r._id, 0);
+    const cake = await ledger.createIngredient(r._id, { name: 'Cake', unit: 'kg', stock: 0 });
+    await itemRule(r._id, espresso._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
+    await itemRule(r._id, box._id, [{ ingredientId: cake._id, qty: 100, unit: 'g' }]);
+
+    await move(r._id, ing._id, 0.5, 'purchase'); // beans only; the cake tin is empty
+    await flushEmits();
+
+    assert.equal((await reload(espresso._id)).isAvailable, true, 'the component is back');
+    const still = await reload(box._id);
+    assert.equal(still.isAvailable, false, 'zero cake is zero combos');
+    assert.equal(still.unavailableReason, 'sold_out');
+  });
+
+  it('(s) a combo whose own rule moved is still gated by a component that is dark', async () => {
+    // The mirror of (r), and the one the combos query used to miss entirely: keyed
+    // only on `comboItems.menuItemId`, a combo whose OWN rule moved was not in the
+    // result set at all, so the combo pass never ran for it and the leaf pass
+    // published it on its own rule alone.
+    const r = await cutOverOutlet();
+    const espresso = await dish(r._id, 'Espresso', {
+      isAvailable: false, unavailableReason: 'sold_out',
+    });
+    const box = await comboOf(r._id, 'Coffee & Cake', [espresso], {
+      isAvailable: false, unavailableReason: 'sold_out',
+    });
+    const ing = await beans(r._id, 0);          // no beans, so the espresso stays dark
+    const cake = await ledger.createIngredient(r._id, { name: 'Cake', unit: 'kg', stock: 0 });
+    await itemRule(r._id, espresso._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
+    await itemRule(r._id, box._id, [{ ingredientId: cake._id, qty: 100, unit: 'g' }]);
+
+    await move(r._id, cake._id, 5, 'purchase'); // only the combo's OWN ingredient moves
+    await flushEmits();
+
+    assert.equal((await reload(espresso._id)).isAvailable, false, 'still no beans');
+    assert.equal(
+      (await reload(box._id)).isAvailable, false,
+      'a combo is never its own rule alone',
+    );
+
+    // …and it does come back once the component does.
+    await move(r._id, ing._id, 0.5, 'purchase');
+    await flushEmits();
+    assert.equal((await reload(box._id)).isAvailable, true);
+  });
+
+  it('(t) an outer combo sees the inner combo THIS pass darkened, not its old flag', async () => {
+    // The unjudged-component fallback reads a published flag on the argument that
+    // nothing in this pass changed it. True of a leaf; false of a component the
+    // combo pass itself is about to flip. Without the feedback round the outer
+    // combo is written back ON in the same bulkWrite that darkens the inner one.
+    const r = await cutOverOutlet();
+    const espresso = await dish(r._id, 'Espresso');
+    const cookie = await dish(r._id, 'Cookie');
+    const inner = await comboOf(r._id, 'Inner', [espresso]);
+    // Stale-dark, so a wrong answer here is a visible write rather than a no-op.
+    const outer = await comboOf(r._id, 'Outer', [inner, cookie], { isAvailable: false });
+    const ing = await beans(r._id, 0.018);
+    const sugar = await ledger.createIngredient(r._id, { name: 'Sugar', unit: 'kg', stock: 5 });
+    await itemRule(r._id, espresso._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
+    await itemRule(r._id, cookie._id, [{ ingredientId: sugar._id, qty: 5, unit: 'g' }]);
+
+    // Both ingredients in one movement, so the cookie's rule puts `outer` in range.
+    await moveMany(r._id, [
+      { ingredientId: ing._id, delta: -0.018 },
+      { ingredientId: sugar._id, delta: -0.005 },
+    ]);
+    await flushEmits();
+
+    assert.equal((await reload(espresso._id)).isAvailable, false, 'the beans ran out');
+    assert.equal((await reload(cookie._id)).isAvailable, true, 'plenty of sugar');
+    assert.equal((await reload(inner._id)).isAvailable, false, 'so the inner combo is gone');
+    assert.equal(
+      (await reload(outer._id)).isAvailable, false,
+      'and the combo holding it must not be switched on over its head',
+    );
+  });
+
+  it('(u) a combo goes dark on its OWN rule alone, every component makeable', async () => {
+    // One ingredient feeds both rules, so the leaf pass and the combo pass reach
+    // opposite verdicts from the same movement: 25 g is an espresso and is not the
+    // 500 g the combo's own rule wants. Only the `own` half of the fold can say no.
+    const r = await cutOverOutlet();
+    const espresso = await dish(r._id, 'Espresso');
+    const box = await comboOf(r._id, 'Bottomless jug', [espresso]);
+    const ing = await beans(r._id, 0.03);
+    await itemRule(r._id, espresso._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
+    await itemRule(r._id, box._id, [{ ingredientId: ing._id, qty: 500, unit: 'g' }]);
+
+    await move(r._id, ing._id, -0.005); // 25 g left
+    await flushEmits();
+
+    assert.equal(
+      (await reload(espresso._id)).isAvailable, true, 'still one espresso in the hopper',
+    );
+    assert.equal(
+      (await reload(box._id)).isAvailable, false, 'but nowhere near a jug of it',
+    );
+  });
+
+  it('(v) a combo carrying its own rule is decided once, not twice', async () => {
+    // The leaf pass defers a combo to the combo pass. Deciding it in both puts the
+    // same dish into `changes` and `affectedMenuItemIds` twice, and both go straight
+    // out to the PWA, the dashboard and the KDS through the debounced emitter.
+    const r = await cutOverOutlet();
+    const espresso = await dish(r._id, 'Espresso');
+    const box = await comboOf(r._id, 'Coffee & Cake', [espresso]);
+    const ing = await beans(r._id, 1);
+    const cake = await ledger.createIngredient(r._id, { name: 'Cake', unit: 'kg', stock: 0.05 });
+    await itemRule(r._id, espresso._id, [{ ingredientId: ing._id, qty: 18, unit: 'g' }]);
+    await itemRule(r._id, box._id, [{ ingredientId: cake._id, qty: 100, unit: 'g' }]);
+
+    // 50 g of cake against a 100 g rule: the combo's own rule blocks it.
+    const res = await availability.recomputeAvailabilityV2(r._id, [String(cake._id)]);
+
+    const forBox = res.changes.filter((c) => c.menuItemId === String(box._id));
+    assert.equal(forBox.length, 1, 'one dish, one decision');
+    assert.equal(forBox[0].isAvailable, false);
+    assert.equal(forBox[0].reason, 'combo', 'a combo did not run out of stock — its rule did');
+    assert.equal(
+      res.affectedMenuItemIds.length, new Set(res.affectedMenuItemIds).size,
+      'no menu item announced twice',
+    );
+    assert.equal((await reload(box._id)).isAvailable, false);
   });
 });

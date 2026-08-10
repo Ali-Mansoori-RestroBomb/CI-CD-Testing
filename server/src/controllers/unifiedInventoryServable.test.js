@@ -226,6 +226,59 @@ describe('unified inventory maxServable uses the shared calculation', () => {
     });
 
     const body = await callEndpoint(rest._id);
-    assert.equal(rowFor(body, batter._id).linkedDishes[0].maxServable, 10);
+    const row = rowFor(body, batter._id).linkedDishes[0];
+    assert.equal(row.maxServable, 10);
+    assert.equal(row.maxServableVariant, null, 'no sizes, nothing to qualify');
+  });
+
+  it('(g) the row says WHICH size the count is in', async () => {
+    // The fold changed what the number means. It used to quote the base quantity
+    // and so erred low — safe. It now quotes the best size still cookable, so it
+    // errs high: an owner whose Biryani sells mostly Full reads "3" and gets two.
+    // The size is the missing half of the sentence, and the page has to carry it.
+    const rest = await seedOutlet();
+    const rice = await Ingredient.create({
+      restaurantId: rest._id, name: 'Basmati', unit: 'kg', currentStock: 0.26, // 260 g
+    });
+    const biryani = await MenuItem.create({
+      restaurantId: rest._id, name: 'Biryani', price: 240, category: 'Mains', isAvailable: true,
+    });
+    await Recipe.create({
+      restaurantId: rest._id, menuItemId: biryani._id,
+      ingredients: [{
+        ingredientId: rice._id, quantity: 100, unit: 'g',
+        variantQuantities: [
+          { variantKey: 'half', variantLabel: 'Half', quantity: 60 },
+          { variantKey: 'full', variantLabel: 'Full', quantity: 100 },
+        ],
+      }],
+    });
+
+    const body = await callEndpoint(rest._id);
+    const row = rowFor(body, rice._id).linkedDishes[0];
+    // 260 g is four Halves, or two Fulls. "4" alone is a number an operator can act
+    // on wrongly; "4 · Half" is not.
+    assert.equal(row.maxServable, 4);
+    assert.equal(row.maxServableVariant, 'Half');
+  });
+
+  it('(h) an over-deducted ingredient reads none, never a negative count', async () => {
+    // Stock goes negative when a punch outruns a stock-take. "How many can I still
+    // serve" has no answer below none, and the plain path used to print the raw
+    // ratio while the sized path clamped — two numbers, one screen.
+    const rest = await seedOutlet();
+    const batter = await Ingredient.create({
+      restaurantId: rest._id, name: 'Batter', unit: 'kg', currentStock: -5,
+    });
+    const dosa = await MenuItem.create({
+      restaurantId: rest._id, name: 'Dosa', price: 90, category: 'Mains', isAvailable: true,
+    });
+    await Recipe.create({
+      restaurantId: rest._id, menuItemId: dosa._id,
+      ingredients: [{ ingredientId: batter._id, quantity: 100, unit: 'g' }],
+    });
+
+    const body = await callEndpoint(rest._id);
+    assert.equal(rowFor(body, batter._id).linkedDishes[0].maxServable, 0);
   });
 });

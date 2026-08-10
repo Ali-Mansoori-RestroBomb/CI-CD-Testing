@@ -85,21 +85,50 @@ export function variantDescriptors(lines) {
  * zero Fulls. Any other fold puts a number on the page that disagrees with the
  * flag on the menu, and the owner cannot tell which of the two is lying.
  *
- * A rule whose lines declare no variants is just the base computation.
+ * A rule whose lines declare no variants is just the base computation, floored at
+ * zero. `servableFromLines` reports the raw ratio, and an over-deducted ingredient
+ * really can hold negative stock — but "how many can I still serve" has no answer
+ * below none, and the variant path already clamps (it folds with `best = 0`). One
+ * of the two printing "-50" on the inventory page was the inconsistency, not the
+ * clamp. `Infinity` survives the clamp unchanged.
  *
  * @param {Array} lines
  * @param {Map<string, { stock: number, unit: string, isActive?: boolean }>} ingredientById
  * @returns {number} portions; 0 when blocked, Infinity when nothing constrains it
  */
 export function servableAnyVariant(lines, ingredientById) {
+  return servableAnyVariantDetail(lines, ingredientById).portions;
+}
+
+/**
+ * `servableAnyVariant`, plus WHICH size won the fold.
+ *
+ * The number alone changed meaning when the fold went in: it used to quote the base
+ * quantity and so erred low, and it now quotes the best size still cookable and so
+ * errs high. An operator whose Biryani sells mostly Full reads "3" and gets two.
+ * The size is the missing half of the sentence, so any screen printing the number
+ * can print what it is about — `variantDescriptors` already computes the fold, this
+ * just stops throwing the winner away.
+ *
+ * `variant` is null for a rule that declares no sizes: there is nothing to qualify.
+ *
+ * @param {Array} lines
+ * @param {Map<string, { stock: number, unit: string, isActive?: boolean }>} ingredientById
+ * @returns {{ portions: number, variant: { variantKey?: string, variantLabel?: string }|null }}
+ */
+export function servableAnyVariantDetail(lines, ingredientById) {
   const variants = variantDescriptors(lines);
-  if (!variants.length) return servableFromLines(lines, ingredientById);
+  if (!variants.length) {
+    return { portions: Math.max(0, servableFromLines(lines, ingredientById)), variant: null };
+  }
   let best = 0;
+  let winner = null;
   for (const v of variants) {
     const n = servableFromLines(lines, ingredientById, v);
-    if (n > best) best = n;
+    if (n > best) { best = n; winner = v; }
   }
-  return best;
+  // Nothing is cookable in any size: no size is "the one this count is about".
+  return { portions: best, variant: best > 0 ? winner : null };
 }
 
 /**
@@ -135,11 +164,21 @@ export function isServableAnyVariant(lines, ingredientById) {
  * convention, one answer; inventing a second sentinel here is exactly the
  * divergence this redesign exists to end.
  *
- * ONE LEVEL DEEP, deliberately, as legacy is. A component that is itself a combo
- * contributes whatever the caller put in the map for it — its last published
- * flag — and is NOT expanded here. Recursing would need a cycle guard (combos can
- * reference each other) and a resolution order, and neither engine has ever had
- * them; this terminates instead.
+ * NOT RECURSIVE. A component that is itself a combo contributes whatever the caller
+ * put in the map for it and is not expanded here — recursing would need a cycle
+ * guard (combos can reference each other) and a resolution order, and this function
+ * has neither. Depth is therefore the caller's to decide: `recomputeAvailabilityV2`
+ * calls this twice, feeding the first round's combo verdicts back in, which is one
+ * level of combo-inside-combo and terminates on a cycle. A caller that passes
+ * published flags only gets zero levels.
+ *
+ * `quantity` divides a component's portions, so a combo taking two of a dish needs
+ * two portions per combo — but only for a caller whose map holds real counts. The
+ * production caller's holds `Infinity`/`0` alone (the leaf question is "makeable in
+ * ANY size", which has no single portion count in it), and both are fixed points of
+ * the division, so on that path the divisor is inert. It is honoured here so the
+ * function stays correct for the counts a read model would pass it, not because the
+ * engine currently varies with it.
  *
  * @param {Array<{ menuItemId: any, quantity?: number }>} comboItems
  * @param {Map<string, number>} servableByItem

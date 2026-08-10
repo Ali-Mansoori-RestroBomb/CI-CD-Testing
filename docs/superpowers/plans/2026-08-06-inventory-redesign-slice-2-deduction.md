@@ -2844,29 +2844,78 @@ Then remove the combo caveat from the preconditions section.
 min across components, in `servable()`'s own `Infinity`-means-ungated convention, with a
 component's `quantity` dividing its portions. `recomputeAvailabilityV2` gained a combo
 pass that runs after the leaf pass off an in-memory `leafAnswer` map; the combo lookup is
-issued in `Promise.all` with the ingredient read (both depend only on `rules`), so it
-costs one query and no extra latency, and the components come back in the SAME find as
-the ruled dishes — measured with `mongoose.set('debug')` at 8 dishes × 5 combos:
-`recipes_v2.find`, `ingredients_v2.find`, `menuitems.find` ×2, `restaurants.findOne`,
-`menuitems.bulkWrite`. Exactly one more than Task 11, constant in both dishes and combos.
+issued in `Promise.all` with the ingredient read (both depend only on `rules`), and the
+components come back in the SAME find as the ruled dishes.
 
-Five decisions worth recording:
+Measured with `mongoose.set('debug')`, counting driver ops on a pass that flips:
+
+| fixture | ops |
+|---|---|
+| 1 dish, no combos (Task 11 baseline) | `recipes_v2.find`, `ingredients_v2.find`, `menuitems.find` ×2, `restaurants.findOne`, `menuitems.bulkWrite` = **6** |
+| 25 dishes × 20 combos | + `recipes_v2.find` (the combos' own rules) = **7** |
+| 50 dishes × 40 combos | **7** — identical |
+| 25 × 20, every combo carrying its own rule on an ingredient that did NOT move | + `ingredients_v2.find` (top-up) = **8** |
+
+Two more than Task 11 at worst, and flat in both dishes and combos: doubling the fixture
+does not move the count. `comboServable.test.js` (q) pins that by measuring twice.
+
+Six decisions worth recording:
 
 1. **The combo pass is keyed on every dish being re-judged, not only the ones that flip.**
    The answer is composed in memory, so the combo set must be known before the leaf pass
    runs. Re-deciding an unchanged combo writes nothing (the flip is compared against the
    stored flag) and heals one that drifted. Legacy gates on `changes`, which is part of
    why its combo handling is so situational.
-2. **A component the leaf pass did not judge contributes its published flag**, read from
-   the same widened find. That is what keeps the sibling-already-dark case — the one
+2. **A LEAF component the leaf pass did not judge contributes its published flag**, read
+   from the same widened find. That is what keeps the sibling-already-dark case — the one
    thing legacy gets right — working: a combo does not revive because one part came back.
    A component whose document is gone contributes 0; a combo cannot be assembled from a
    dish that no longer exists.
+
+   The argument for reading a published flag is "nothing in this pass changed it", and
+   that is only true of a leaf. A component that is **itself a combo** may be one this
+   very pass is about to darken, and reading its pre-flip flag published an outer combo
+   as available in the same `bulkWrite` that took its inner combo off the menu. So the
+   combo pass runs in two rounds: round one judges every combo from leaf answers and
+   published flags, round two re-judges it with round one's verdicts substituted in for
+   any component that is a combo. Exactly two rounds — that is what keeps it one level
+   deep, and what makes a self-referential combo, or an A-holds-B-holds-A pair, terminate
+   instead of spinning. `comboServable` itself stays non-recursive; depth is the
+   caller's to choose, and its docblock now says so instead of promising one level.
 3. **A combo that carries its own item-scope rule is gated by BOTH** its rule and its
-   components, and the leaf pass defers it rather than deciding it twice. `orderScopes`
-   resolves a combo line into the combo's own item scope PLUS each selected component's,
-   so a punch consumes both; gating on only one would darken a combo the engine can still
-   serve, or serve one it cannot.
+   components, and the leaf pass defers it rather than deciding it twice — deciding it
+   in both would put one dish into `changes` and `affectedMenuItemIds` twice, and both
+   go out through the debounced emitter.
+
+   The justification recorded here at first was **wrong** and is corrected: it claimed
+   `orderScopes` resolves a combo line into the combo's own item scope PLUS each
+   selected component's, so a punch consumes both. Measured, it does not. `orderScopes`
+   reaches component item scopes only through `line.comboSelections`, which is the
+   **build-your-combo** (`ComboTemplate`) path — and `order.controller.js:260` rejects a
+   line carrying both `comboTemplateId` and `menuItemId`, so such a line has no
+   `MenuItem` for this pass to gate at all. `MenuItem.isCombo` + `comboItems[]` and
+   `comboSelections` are disjoint features; a fixed-combo punch produces deltas for the
+   combo's own rule only.
+
+   The gating stays, on the real justification: spec §236 requires a combo to resolve
+   from its components, and the minimum of the two is the conservative reading. Selling
+   a combo whose parts are gone is the failure that matters; a combo left dark that
+   could have been assembled is a lost sale, not a broken promise to a customer.
+
+   The **own-rule verdict is read from the combo's own rule explicitly**, via a
+   `RecipeV2.find` keyed on the combo ids, never inferred from a gap in `leafAnswer`.
+   `rules` holds only rules touching an ingredient that moved, so a gap means "has no
+   rule" and "has a rule nobody re-evaluated" equally — and reading it as the first put
+   a combo with 0 g of cake in it back on the menu the moment a component restocked. Its
+   ingredients are topped up with a conditional second `ingredients_v2.find`, empty
+   whenever the own rule's ingredients are the ones that moved.
+
+   The same ambiguity has a second face: the combos query was keyed on
+   `comboItems.menuItemId` alone, so a combo whose OWN rule moved while no component's
+   did was absent from the result set entirely — the combo pass never ran for it and the
+   leaf pass published it on its own rule alone, over a dark component. The query is now
+   `$or: [{ _id: { $in: menuItemIds } }, { 'comboItems.menuItemId': { $in: menuItemIds } }]`,
+   still one query, and "gated by BOTH" now holds in either single-move direction.
 4. **Combo flips are announced with `reason: 'combo'`**, legacy's own label, via a second
    `emitAvailabilityChange` call — the emitter buckets per restaurant and debounces, so
    the two calls merge into one payload carrying each dish's own reason.
@@ -2879,11 +2928,26 @@ Five decisions worth recording:
    "0 portions" on a row the menu still shows as available, with nothing on screen saying
    which is right. Best-size-still-cookable is also the question the page's own
    `dishesAffected` summary already asks.
+6. **The fold changed what the number MEANS, so the page had to say which size it is
+   in.** The base quantity erred low, which is safe; best-size-still-cookable errs high.
+   An owner whose Biryani sells mostly Full reads "3 svg" and gets two. So
+   `servableAnyVariantDetail` returns the winning descriptor alongside the count, the
+   controller sends `maxServableVariant`, and `LinkedDishesCell` renders "4 svg · Half"
+   on a sized dish and the bare count on a dish that has no sizes. `statusTone`'s `< 5`
+   amber threshold is left alone — it is now less sensitive on exactly the sized dishes,
+   but there is no principled replacement number, and the qualifier is what lets the
+   operator do the arithmetic themself. The same pass floors `servableAnyVariant` at
+   zero: `servableFromLines` reports the raw ratio and stock really can go negative, so
+   the plain path printed "-50 svg" where the sized path printed "0". The `⏸` in the
+   sold-out pill became an inline `<svg>`; this client has no icon library and no emoji.
 
-One test was renumbered rather than added to: `soldOutV2.test.js` (l) pinned
-`MenuItem.find` at 1; it now pins 2, which is the extra find this task was granted. The
-property it exists to protect — constant, never per-dish — is unchanged and is held at
-the same ceiling by `comboServable.test.js` (q) with six combos on the menu.
+Two tests were renumbered rather than added to. `soldOutV2.test.js` (l) pinned
+`MenuItem.find` at 1 and now pins 2, the extra find this task was granted (it has no
+combos, so its `RecipeV2.find` count is untouched). `comboServable.test.js` (q) pinned
+`RecipeV2.find` at 1 and now pins 2 — the combos' own rules, which cannot be inferred and
+have to be read. Neither is a weakening of the property those tests protect, and (q) now
+proves it directly rather than by ceiling: it measures at six combos, doubles the menu to
+twelve, and asserts the three counts are *identical*.
 
 ---
 
