@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { authenticate, requireGroupContext } from '../middleware/auth.middleware.js';
-import { enforceGroupPermissions } from '../middleware/groupPermissions.middleware.js';
+import { enforceGroupPermissions, requireChainOwner } from '../middleware/groupPermissions.middleware.js';
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
+import * as groupTeam from '../controllers/groupTeam.controller.js';
 
 const router = Router();
 
@@ -33,6 +34,23 @@ router.get('/group/reports/export/:report', ...chainGate, exportGroupReport);
 router.get('/group/offers', ...chainGate, getGroupOffers);
 router.post('/group/offers', ...chainGate, createGroupOffers);
 router.patch('/group/offers/toggle', ...chainGate, toggleGroupOffers);
+
+/**
+ * The chain owner's Team screen. Two independent gates: OWNER_ONLY in
+ * groupModules refuses executives by path, requireChainOwner refuses them by
+ * identity. `/meta` sits UNDER /group/members on purpose — a sibling like
+ * /group/members-meta would match neither the OWNER_ONLY regex nor the drift
+ * guard, and would ship ungoverned.
+ */
+const ownerGate = [...chainGate, requireChainOwner];
+router.get('/group/members/meta', ...ownerGate, groupTeam.getTeamMeta);
+router.get('/group/members', ...ownerGate, groupTeam.listMyMembers);
+router.post('/group/members', ...ownerGate, groupTeam.createMyMember);
+router.patch('/group/members/:mid', ...ownerGate, groupTeam.updateMyMember);
+router.delete('/group/members/:mid', ...ownerGate, groupTeam.deactivateMyMember);
+router.post('/group/members/:mid/reactivate', ...ownerGate, groupTeam.reactivateMyMember);
+router.post('/group/members/:mid/reset-password', ...ownerGate, groupTeam.resetMyMemberPassword);
+
 // No requireGroupContext: this is how a branch session returns to the chain
 // console, so the caller is not in group context yet. /group/resume is on the
 // always-allowed list, so the permission gate passes it through regardless.

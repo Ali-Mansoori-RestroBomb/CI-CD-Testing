@@ -203,7 +203,7 @@ export function pickProvided(body, payload) {
  * owners, Staff and group owners — do not write a second copy of that query.
  * Only the GroupMember check and the phone check are new here.
  */
-async function assertIdentityFree(email, phone, excludeId = null) {
+export async function assertIdentityFree(email, phone, excludeId = null) {
   if (email && (await emailTaken(email))) {
     const err = new Error('That email is already used by another account.');
     err.status = 409;
@@ -274,7 +274,7 @@ export async function createMember(req, res, next) {
  * filtering by model would leave one of the two alive. The member's _id is
  * theirs alone, so it cannot over-match.
  */
-async function revokeMemberSessions(memberId) {
+export async function revokeMemberSessions(memberId) {
   await Session.updateMany(
     { userId: memberId, isRevoked: false },
     { $set: { isRevoked: true, revokedAt: new Date() } }
