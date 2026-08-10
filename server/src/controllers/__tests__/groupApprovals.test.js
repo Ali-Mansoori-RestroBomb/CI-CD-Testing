@@ -55,7 +55,11 @@ test('group approvals: list + approve (full-access) + reject-write on view + non
   assert.equal(approveRes.body.status, 'approved');
   const freshA = await Expense.findById(expA._id);
   assert.equal(freshA.approval.status, 'approved');
-  assert.equal(freshA.approval.byName, 'Group owner');
+  // Was hardcoded to the literal string 'Group owner' — a lie the moment chain
+  // executives existed. This fixture runs as the chain owner, so the real
+  // value is what resolveActor produces for that identity: the group's
+  // owner.name ('G' here) plus the 'Owner' title.
+  assert.equal(freshA.approval.byName, 'G (Owner)');
 
   // Act on view-only branch rB → 403, DB unchanged
   const viewRes = mkRes();

@@ -6,6 +6,7 @@ import { computeCashFlow } from '../utils/cashFlow.js';
 import { resolveBranchWindow } from '../utils/branchWindow.js';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
+import { record, resolveActor } from '../services/chainAudit.service.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -167,12 +168,26 @@ export async function actGroupApproval(req, res, next) {
     });
     if (!expense) return res.status(404).json({ error: 'Pending expense not found.' });
 
+    const actor = await resolveActor(req);
     expense.approval.status = action === 'approve' ? 'approved' : 'rejected';
     expense.approval.by = req.user.id;
-    expense.approval.byName = 'Group owner';
+    // Was hardcoded to 'Group owner', which became a lie the moment chain
+    // executives existed: every expense a CFO approved was recorded against
+    // the owner. Existing rows are left as they are — guessing a name in an
+    // audit context is worse than an honest gap.
+    expense.approval.byName = actor.title ? `${actor.name} (${actor.title})` : actor.name;
     expense.approval.at = new Date();
     expense.approval.note = note || '';
     await expense.save();
+
+    await record(req, {
+      groupId: req.user.groupId,
+      action: action === 'approve' ? 'finance.approved' : 'finance.rejected',
+      target: { type: 'expense', id: expense._id, label: expense.notes || 'Expense' },
+      amount: expense.amount,
+      restaurantId: expense.restaurantId,
+      note: note || '',
+    });
 
     res.json({ ok: true, id: String(expense._id), status: expense.approval.status });
   } catch (err) { next(err); }

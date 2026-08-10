@@ -20,6 +20,7 @@ import { groupReportToCsv, groupReportToPdf } from '../services/groupReportExpor
 import { buildPnlData, buildGstData, buildCashData } from './groupFinance.controller.js';
 import GroupMember from '../models/GroupMember.js';
 import { buildGroupMemberToken } from './auth.controller.js';
+import { record } from '../services/chainAudit.service.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -495,6 +496,20 @@ export async function createGroupOffers(req, res, next) {
       try { const offer = await createOfferForRestaurant(rid, offerBody, req.user); created.push({ restaurantId: rid, offerId: String(offer._id) }); }
       catch (e) { failed.push({ restaurantId: rid, error: e.message }); }
     }
+
+    if (created.length) {
+      // Offer has no top-level `title` — its human name is `label`
+      // (Offer.js:8, required by offer.service.js), with an optional `code`.
+      // `offerBody.name` does not exist on this schema; using it would always
+      // fall through to the generic fallback and lose the real name.
+      const offerLabel = offerBody?.label || offerBody?.code || 'Chain offer';
+      await record(req, {
+        groupId: group._id,
+        action: 'offer.published',
+        target: { type: 'offer', id: null, label: offerLabel },
+      });
+    }
+
     res.status(created.length ? 201 : 200).json({ created, skipped, failed });
   } catch (err) { next(err); }
 }
@@ -567,6 +582,19 @@ export async function toggleGroupOffers(req, res, next) {
         skipped.push({ ...p, reason: 'error' });
       }
     }
+
+    if (updated.length) {
+      // No offer body here (just offerId/restaurantId pairs) — nothing to
+      // read a name off, so the label describes what happened instead of
+      // guessing at a per-offer name.
+      const offerLabel = `${updated.length} offer${updated.length === 1 ? '' : 's'} ${isActive ? 'activated' : 'deactivated'}`;
+      await record(req, {
+        groupId: group._id,
+        action: 'offer.published',
+        target: { type: 'offer', id: null, label: offerLabel },
+      });
+    }
+
     res.json({ updated, skipped });
   } catch (err) { next(err); }
 }
