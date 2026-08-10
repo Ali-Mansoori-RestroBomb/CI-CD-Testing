@@ -31,7 +31,7 @@ function IconOffer(props) {
 
 function ActionIcon({ action, className }) {
   if (action?.startsWith('finance.')) return <IconMoney className={className} />;
-  if (action === 'offer.published') return <IconOffer className={className} />;
+  if (action?.startsWith('offer.')) return <IconOffer className={className} />;
   return <IconMember className={className} />;
 }
 
@@ -82,6 +82,10 @@ function describe(entry, branches) {
     }
     case 'offer.published':
       return target?.label ? `Published "${target.label}".` : 'Published an offer.';
+    case 'offer.updated':
+      // Already a sentence ('2 offers deactivated') — wrapping it in
+      // Published"..." read as nonsense.
+      return target?.label ? `${target.label}.` : 'Updated chain offers.';
     default:
       return target?.label || 'Something changed.';
   }
@@ -104,23 +108,64 @@ function KeyList({ keys, tone }) {
  * timeline needs to see exactly what right moved, not that "permissions
  * changed".
  */
-function AccessChange({ changes }) {
+function AccessChange({ changes, branches }) {
   const added = changes?.added || [];
   const removed = changes?.removed || [];
-  if (!added.length && !removed.length) return null;
+  const b = changes?.branches;
+  const bAdded = b?.added || [];
+  const bRemoved = b?.removed || [];
+  const bChanged = b?.changed || [];
+  const hasBranchChange = bAdded.length || bRemoved.length || bChanged.length;
+  if (!added.length && !removed.length && !hasBranchChange) return null;
+
+  // Prefer the name stamped on the row; fall back to the live branch list, then
+  // to the id. The stored name is what keeps an old row readable after a branch
+  // is renamed or detached.
+  const nameFor = (g) =>
+    g.name || (branches || []).find((x) => String(x.restaurantId) === String(g.restaurantId))?.name || String(g.restaurantId);
+
   return (
-    <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-      {added.length > 0 && (
-        <span>
-          Added <KeyList keys={added} tone="bg-green-500/10 text-green-700 dark:text-green-400" />
-        </span>
+    <div className="mt-1 space-y-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+      {(added.length > 0 || removed.length > 0) && (
+        <p className="flex flex-wrap gap-x-3 gap-y-0.5">
+          {added.length > 0 && (
+            <span>
+              Added <KeyList keys={added} tone="bg-green-500/10 text-green-700 dark:text-green-400" />
+            </span>
+          )}
+          {removed.length > 0 && (
+            <span>
+              Removed <KeyList keys={removed} tone="bg-red-500/10 text-red-700 dark:text-red-400" />
+            </span>
+          )}
+        </p>
       )}
-      {removed.length > 0 && (
-        <span>
-          Removed <KeyList keys={removed} tone="bg-red-500/10 text-red-700 dark:text-red-400" />
-        </span>
-      )}
-    </p>
+
+      {/* Branch grants are access too. Rendering only the top-level ticks made
+          widening a branch from view to full — and handing over `cash` inside
+          it — look byte-identical to a rename. */}
+      {bAdded.map((g) => (
+        <p key={`a-${g.restaurantId}`}>
+          Gave access to <span className="font-medium">{nameFor(g)}</span>
+          {g.access ? ` (${g.access})` : ''}
+          {g.permissions?.length ? <> · <KeyList keys={g.permissions} tone="bg-green-500/10 text-green-700 dark:text-green-400" /></> : null}
+        </p>
+      ))}
+      {bRemoved.map((g) => (
+        <p key={`r-${g.restaurantId}`}>
+          Removed access to <span className="font-medium">{nameFor(g)}</span>
+        </p>
+      ))}
+      {bChanged.map((g) => (
+        <p key={`c-${g.restaurantId}`}>
+          <span className="font-medium">{nameFor(g)}</span>
+          {g.access && <> · access {g.access.from} → {g.access.to}</>}
+          {g.role && <> · role {g.role.from} → {g.role.to}</>}
+          {g.permissions?.added?.length ? <> · added <KeyList keys={g.permissions.added} tone="bg-green-500/10 text-green-700 dark:text-green-400" /></> : null}
+          {g.permissions?.removed?.length ? <> · removed <KeyList keys={g.permissions.removed} tone="bg-red-500/10 text-red-700 dark:text-red-400" /></> : null}
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -189,7 +234,7 @@ export default function MemberHistory({ memberId, branches }) {
                 <p className="mt-0.5 text-sm text-neutral-600 dark:text-neutral-300">
                   {describe(entry, branches)}
                 </p>
-                <AccessChange changes={entry.changes} />
+                <AccessChange changes={entry.changes} branches={branches} />
               </div>
             </li>
           ))}

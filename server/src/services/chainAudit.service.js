@@ -1,5 +1,6 @@
 import ChainAuditLog from '../models/ChainAuditLog.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
+import Restaurant from '../models/Restaurant.js';
 import GroupMember from '../models/GroupMember.js';
 import { isChainMember } from '../middleware/groupPermissions.middleware.js';
 
@@ -104,6 +105,47 @@ export function diffBranchGrants(before, after) {
 }
 
 /**
+ * Stamp branch NAMES onto the row, beside the ids.
+ *
+ * Same reasoning that denormalises the actor's name: the log has to stay
+ * readable after the thing it names is gone. A branch being detached or
+ * renamed is likelier than an executive account being deleted, and without
+ * this the timeline degrades to a bare ObjectId — the exact failure the actor
+ * denormalisation exists to prevent.
+ *
+ * Ids are kept for linking; the client prefers the stored name and falls back
+ * to the live branch list.
+ *
+ * Resolved here rather than in each writer, so no caller has to remember.
+ */
+async function withBranchNames(entry) {
+  const ids = new Set();
+  if (entry.restaurantId) ids.add(String(entry.restaurantId));
+  for (const group of ['added', 'removed', 'changed']) {
+    for (const b of entry.changes?.branches?.[group] || []) {
+      if (b?.restaurantId) ids.add(String(b.restaurantId));
+    }
+  }
+  if (!ids.size) return entry;
+
+  const restos = await Restaurant.find({ _id: { $in: [...ids] } }).select('name').lean().catch(() => []);
+  const nameOf = Object.fromEntries(restos.map((r) => [String(r._id), r.name]));
+  if (!restos.length) return entry;
+
+  const out = { ...entry };
+  if (out.restaurantId) out.restaurantName = nameOf[String(out.restaurantId)] || '';
+  if (out.changes?.branches) {
+    const branches = { ...out.changes.branches };
+    for (const group of ['added', 'removed', 'changed']) {
+      if (!branches[group]) continue;
+      branches[group] = branches[group].map((b) => ({ ...b, name: nameOf[String(b.restaurantId)] || '' }));
+    }
+    out.changes = { ...out.changes, branches };
+  }
+  return out;
+}
+
+/**
  * Write one row. NEVER throws.
  *
  * Refusing to deactivate a departing CFO because a log insert failed would be
@@ -115,7 +157,7 @@ export async function record(req, entry) {
     if (!entry?.groupId) return;
     const actor = await resolveActor(req);
     await ChainAuditLog.create({
-      ...entry,
+      ...(await withBranchNames(entry)),
       actor,
       ip: req.ip || '',
       at: new Date(),

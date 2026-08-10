@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import {
   listMembers,
   createMember,
@@ -140,8 +141,25 @@ export async function listMyHistory(req, res, next) {
   try {
     const limit = Math.min(Number(req.query?.limit) || 50, 200);
     const q = { groupId: req.user.groupId };
-    if (req.query?.memberId) q['target.id'] = req.query.memberId;
-    const entries = await ChainAuditLog.find(q).sort({ at: -1 }).limit(limit).lean();
+    if (req.query?.memberId) {
+      // A malformed id is a 400, not a CastError surfacing as a 500 with
+      // Sentry noise on a screen the customer is looking at.
+      if (!mongoose.Types.ObjectId.isValid(req.query.memberId)) {
+        return res.status(400).json({ error: 'Invalid member id.' });
+      }
+      q['target.id'] = req.query.memberId;
+    }
+    // Projected, not raw. `.lean()` with no projection handed the chain owner
+    // every field on the row — including `ip`, which for a support action is a
+    // RestroBomb engineer's address, and `actor.id`, which for the same row is
+    // an internal Admin _id. The whole reason this is a separate collection
+    // from the platform AuditLog is that customers read it; shipping our
+    // internals inside the payload gives that away again.
+    const entries = await ChainAuditLog.find(q)
+      .select('-ip -actor.id')
+      .sort({ at: -1 })
+      .limit(limit)
+      .lean();
     res.json({ entries });
   } catch (err) { next(err); }
 }

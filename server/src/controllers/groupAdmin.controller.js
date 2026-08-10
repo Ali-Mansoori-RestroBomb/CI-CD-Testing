@@ -270,7 +270,16 @@ export async function createMember(req, res, next) {
       groupId: req.params.id,
       action: 'member.created',
       target: { type: 'member', id: member._id, label: `${member.name || member.email}${member.title ? ` (${member.title})` : ''}` },
-      changes: diffPermissions(undefined, member.permissions),
+      // Branch grants at creation counted for nothing here, so the BIGGEST
+      // grant event carried the least detail — a CFO created with full access
+      // and `cash` on a branch recorded only their chain ticks, while a later
+      // widening of that same grant was recorded in full.
+      changes: (() => {
+        const perms = diffPermissions(undefined, member.permissions);
+        const branches = diffBranchGrants(undefined, member.branches);
+        if (!perms && !branches) return undefined;
+        return { ...(perms || {}), ...(branches ? { branches } : {}) };
+      })(),
     });
     res.status(201).json({ member: { ...member.toObject(), passwordHash: undefined } });
   } catch (err) { next(err); }

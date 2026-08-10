@@ -35,6 +35,11 @@ function IconClock(props) {
  */
 export default function GroupMembersPanel({ groupId, branches = [], basePath, presets }) {
   const root = basePath || `/superadmin/groups/${groupId}`;
+  // The history route exists only on the chain console — /group/history is
+  // owner-only and 403s a superadmin token. Rendering the button on the admin
+  // console would ship a control that cannot work; a superadmin history view
+  // would need its own route, which is not in this slice.
+  const isChainConsole = root === '/group';
   const [members, setMembers] = useState([]);
   const [editing, setEditing] = useState(null);   // member object, or 'new'
   const [confirming, setConfirming] = useState(null); // member _id
@@ -130,6 +135,7 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
                     >
                       Edit
                     </button>
+                    {isChainConsole && (
                     <button
                       type="button"
                       onClick={() => setHistoryFor((id) => (id === m._id ? null : m._id))}
@@ -138,6 +144,7 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
                       <IconClock className="h-3.5 w-3.5" />
                       {historyFor === m._id ? 'Hide history' : 'History'}
                     </button>
+                    )}
                     {confirming === m._id ? (
                       <>
                         <button

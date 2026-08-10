@@ -42,7 +42,7 @@ const ChainAuditLogSchema = new Schema({
       'member.created', 'member.updated', 'member.deactivated',
       'member.reactivated', 'member.password_reset',
       'finance.approved', 'finance.rejected',
-      'offer.published',
+      'offer.published', 'offer.updated',
     ],
   },
 
@@ -62,6 +62,9 @@ const ChainAuditLogSchema = new Schema({
   // Money actions only.
   amount: { type: Number, default: null },
   restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', default: null },
+  // Denormalised beside the id, for the same reason actor.name is: a detached
+  // or renamed branch must not turn an old row into a bare ObjectId.
+  restaurantName: { type: String, default: '' },
   note: { type: String, default: '' },
 
   at: { type: Date, default: Date.now },

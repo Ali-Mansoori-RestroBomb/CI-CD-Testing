@@ -590,7 +590,9 @@ export async function toggleGroupOffers(req, res, next) {
       const offerLabel = `${updated.length} offer${updated.length === 1 ? '' : 's'} ${isActive ? 'activated' : 'deactivated'}`;
       await record(req, {
         groupId: group._id,
-        action: 'offer.published',
+        // Not 'published' — a toggle is not a publish, and reusing the action
+        // made the timeline read `Published "2 offers deactivated"`.
+        action: 'offer.updated',
         target: { type: 'offer', id: null, label: offerLabel },
       });
     }
