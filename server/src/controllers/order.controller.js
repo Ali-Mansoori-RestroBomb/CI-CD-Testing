@@ -152,6 +152,18 @@ function assertRestaurantMatch(req) {
   return restaurantId;
 }
 
+/**
+ * LEGACY sold-out mechanism: a per-dish counter (MenuItem.stockRemaining),
+ * decremented per sale and reset nightly by resetDailyStock.
+ *
+ * Still live, and deliberately so. For an outlet not yet on inventory v2 this
+ * IS how dishes sell out; deleting it would silently stop that. Its call sites
+ * are guarded by isInventoryV2, so it never runs alongside the v2 rule engine —
+ * the two-owners bug was both mechanisms writing isAvailable for one outlet,
+ * not the existence of two mechanisms across different outlets.
+ *
+ * Retires in Slice 7, once the last outlet has cut over.
+ */
 async function deductItemStock(orderItems, restaurantId, io) {
   try {
     const qtyMap = new Map();

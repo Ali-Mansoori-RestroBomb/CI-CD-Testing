@@ -486,15 +486,45 @@ export function startFrequentItemsCron() {
   console.log('[cron] Frequent items daily cron started (00:30 Asia/Kolkata)');
 }
 
+/**
+ * Resets the legacy per-dish counter and clears yesterday's sold-out marks.
+ * For a LEGACY outlet this is what lets a dish that sold out come back the next
+ * day — removing the isAvailable reset would strand it sold out forever.
+ *
+ * v2 outlets are excluded. The original query had no restaurant filter at all,
+ * so a cut-over outlet still carrying stockTrackingEnabled dishes (the
+ * migration never clears the field, and the menu editor still sets it) had
+ * isAvailable force-set to true at midnight, overriding the rule engine. That
+ * is the two-owners bug; Task 6's guard does not reach it, because that guard
+ * is on the punch path and this is a cron.
+ *
+ * The exclusion is wholesale — stockRemaining is withheld from v2 outlets too,
+ * not just isAvailable. Nothing operational reads that counter for a v2 outlet:
+ * deductItemStock is the only code that decrements it and its call sites are
+ * behind isInventoryV2, and the KDS badge is fed by the menu:stock_update
+ * socket event that only deductItemStock emits. Its one remaining reader is the
+ * owner Menu card badge, and refilling it nightly would paint a live-looking
+ * "10/10" for a counter that never moves — no less misleading than a frozen
+ * number, at the cost of writing a legacy field on an outlet that has left it.
+ * Slice 5 owns retiring that switch from the menu screens.
+ *
+ * Retires in Slice 7 with deductItemStock.
+ */
+export async function resetDailyStock() {
+  const v2 = await Restaurant.find({ 'flags.inventoryV2': true }).select('_id').lean();
+  const query = { stockTrackingEnabled: true, dailyStock: { $gt: 0 } };
+  if (v2.length) query.restaurantId = { $nin: v2.map((r) => r._id) };
+  return MenuItem.updateMany(query, [
+    { $set: { stockRemaining: '$dailyStock', isAvailable: true, unavailableReason: null } },
+  ]);
+}
+
 export function startStockResetCron() {
   cron.schedule(
     '0 0 * * *',
     async () => {
       try {
-        const result = await MenuItem.updateMany(
-          { stockTrackingEnabled: true, dailyStock: { $gt: 0 } },
-          [{ $set: { stockRemaining: '$dailyStock', isAvailable: true, unavailableReason: null } }]
-        );
+        const result = await resetDailyStock();
         if (result.modifiedCount > 0) {
           console.log(`[cron] Reset daily stock for ${result.modifiedCount} menu item(s)`);
         }
