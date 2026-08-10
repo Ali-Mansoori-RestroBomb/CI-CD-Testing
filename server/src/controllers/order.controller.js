@@ -51,6 +51,9 @@ import { buildOrderItems } from '../services/orderItems.service.js';
 import { addRoundToOrder } from '../services/orderRound.service.js';
 import { buildWaveProgress } from '../utils/waveProgress.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
+// The one claimed whole-order restore, shared rather than re-implemented — see
+// its JSDoc in orderApproval.controller.js, which exports it for exactly this.
+import { restoreOrderStock } from './orderApproval.controller.js';
 import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
@@ -2960,6 +2963,17 @@ export async function getOrderReceiptEscpos(req, res, next) {
   }
 }
 
+/**
+ * PATCH /:restaurantId/orders/:orderId/kitchen-reject
+ *
+ * The kitchen giving a live ticket back: 86'd item, gas out, burnt it.
+ *
+ * Cancelling un-sells the order, so the ingredients it reserved have to go back
+ * on the shelf — through `restoreOrderStock`, the same claimed, engine-routing
+ * helper `rejectOrder` and `cancelOrder` use. Not a second restore path: this
+ * codebase has exactly one way to move `Ingredient.currentStock`, and a bill is
+ * owed exactly one whole-order restore however many ways it dies.
+ */
 export async function kitchenReject(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -2986,6 +3000,15 @@ export async function kitchenReject(req, res, next) {
     if (!order) {
       return res.status(404).json({ error: 'Order not found or cannot be rejected in current status' });
     }
+
+    // Give the ingredients back. Non-fatal at this call site for the same reason
+    // cancelOrder swallows it: the order is already cancelled above, so letting
+    // the v2 engine's rethrow escape would 500 a rejection that already happened
+    // and skip the socket emit below — leaving the board showing a ticket the
+    // kitchen has stopped cooking. The failure is already durable by then
+    // (applyOrderStock writes a stock_apply_failed alert before it rethrows).
+    await restoreOrderStock(order, restaurantId, { performedBy: req.user?.id });
+
     const io = req.app.get('io');
     if (io) {
       await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);

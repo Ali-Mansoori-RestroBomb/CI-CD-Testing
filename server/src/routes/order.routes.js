@@ -74,13 +74,13 @@ router.get(
 // Status transitions drive both KDS and the QSR counter collect-payment flow (cashier).
 router.patch(
   '/:restaurantId/orders/:orderId/status',
-  requireOrdersOps,
+  kdsScreenOr(requireOrdersOps),
   requireActivePlan,
   orderController.updateOrderStatus
 );
 router.patch(
   '/:restaurantId/orders/:orderId/wave-done',
-  requireKitchen,
+  kdsScreenOr(requireKitchen),
   requireActivePlan,
   orderController.markWaveDone
 );
@@ -95,6 +95,21 @@ router.post(
   kdsScreenOr(requireKitchen),
   requireActivePlan,
   orderController.markCafeItemsDone
+);
+// Reject and Start-all on the kitchen board. Both controllers survived commit
+// b89fe2cf; these two registrations did not, so the buttons in RailView/CafeView
+// have been 404ing ever since. Restored with their original guard.
+router.patch(
+  '/:restaurantId/orders/:orderId/kitchen-reject',
+  kdsScreenOr(requireKitchen),
+  requireActivePlan,
+  orderController.kitchenReject
+);
+router.post(
+  '/:restaurantId/orders/bulk-status',
+  kdsScreenOr(requireKitchen),
+  requireActivePlan,
+  orderController.bulkStatus
 );
 router.post(
   '/:restaurantId/orders/mark-items-served',
