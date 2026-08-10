@@ -191,6 +191,9 @@ export default function QsrPosPage() {
 
   const isNarrow = useIsNarrow();
   const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
+  // Two-valued price channel, matching OrderScreen: delivery is priced as takeaway.
+  const posChannel = (orderMode === 'takeaway' || orderMode === 'delivery' || (!isCafe && isTakeaway))
+    ? 'takeaway' : 'dinein';
   const serviceChannel = channelFor({
     isDelivery: orderMode === 'delivery',
     // Cafe drives everything off a three-way orderMode; QSR keeps a separate
@@ -1108,8 +1111,9 @@ export default function QsrPosPage() {
           {pickerItem && (
             <ItemPickerSheet
               item={pickerItem}
-              effectivePrice={pickerItem.price}
+              effectivePrice={channelPrice(pickerItem, posChannel) ?? pickerItem.price}
               zoneVariant={null}
+              channel={posChannel}
               spotZone={null}
               globalZoneCfg={null}
               onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}
