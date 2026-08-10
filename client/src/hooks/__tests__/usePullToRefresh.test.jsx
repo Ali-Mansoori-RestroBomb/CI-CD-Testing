@@ -90,6 +90,73 @@ describe('usePullToRefresh', () => {
     expect(result.current.distance).toBe(50); // 100 * 0.5 resistance
     expect(result.current.distance).toBeLessThan(THRESHOLD_PX);
   });
+
+  it('leaves no timer behind once a fast refresh has settled', async () => {
+    // The 10s cap is the losing half of a Promise.race. Without clearing it, every
+    // single pull leaves a live 10-second timer behind — a till that pulls all shift
+    // accumulates one per gesture, and each keeps its closure alive.
+    vi.useFakeTimers();
+    try {
+      const onRefresh = vi.fn().mockResolvedValue(undefined);
+      renderHook(() => usePullToRefresh(onRefresh));
+      act(() => { fire(document, 'touchstart', 0, 0); fire(document, 'touchmove', 0, 300); fire(document, 'touchend', 0, 300); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); }); // past the 400ms floor
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('usePullToRefresh — overlays with their own scroll', () => {
+  // Page-scroll mode (KDS, OrdersPage, TodayReportCard, CustomerSessionLayout,
+  // DeliveriesPage) binds document-wide with no containment, gated only on
+  // document.scrollingElement.scrollTop === 0. A `fixed inset-0` overlay leaves the
+  // document at 0, so before this fix a drag DOWN inside the overlay — scrolling it
+  // back up — committed at 8px, called preventDefault() against the overlay's own
+  // scroll and fired a refetch on release. Real instances: OrderDetailDrawer's
+  // `overflow-y-auto` panel, the three KDS queue columns in CafeView, and the
+  // customer PWA's ItemDetailSheet.
+  const attached = [];
+  function attach(el) { document.body.appendChild(el); attached.push(el); return el; }
+  function overlayWith(scrollTop) {
+    const panel = document.createElement('div');
+    Object.defineProperty(panel, 'scrollTop', { value: scrollTop, writable: true, configurable: true });
+    const row = document.createElement('div');
+    panel.appendChild(row);
+    attach(panel);
+    return row;
+  }
+  afterEach(() => { attached.forEach((el) => el.remove()); attached.length = 0; });
+
+  it('does not arm when the drag starts inside a scrolled-down overlay', () => {
+    const row = overlayWith(120);
+    const onRefresh = vi.fn();
+    const { result } = renderHook(() => usePullToRefresh(onRefresh));
+    act(() => { fire(row, 'touchstart', 0, 0); fire(row, 'touchmove', 0, 300); fire(row, 'touchend', 0, 300); });
+    expect(result.current.state).toBe('idle');
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it('does not preventDefault the overlay\'s own scroll', () => {
+    const row = overlayWith(120);
+    renderHook(() => usePullToRefresh(vi.fn()));
+    let moved;
+    act(() => { fire(row, 'touchstart', 0, 0); moved = fire(row, 'touchmove', 0, 300); });
+    expect(moved.defaultPrevented).toBe(false);
+  });
+
+  it('still arms when that same overlay is scrolled to its top', async () => {
+    // The gate is "scrolled away from the top", not "inside anything scrollable" —
+    // an overlay already at the top has nowhere to scroll, so the pull is the user's.
+    const row = overlayWith(0);
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
+    const { result } = renderHook(() => usePullToRefresh(onRefresh));
+    act(() => { fire(row, 'touchstart', 0, 0); fire(row, 'touchmove', 0, 300); });
+    expect(result.current.state).toBe('armed');
+    act(() => { fire(row, 'touchend', 0, 300); });
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+  });
 });
 
 describe('usePullToRefresh — scrollRef container', () => {

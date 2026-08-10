@@ -44,6 +44,25 @@ export default function usePullToRefresh(onRefresh, { scrollRef } = {}) {
     const target = document;
     const scroller = () => scrollRef?.current || document.scrollingElement || document.documentElement;
 
+    // Anything between the touch target and the scroll root that is itself scrolled
+    // away from its top. Page-scroll mode binds document-wide with no containment, so
+    // a `fixed inset-0` overlay with its own `overflow-y-auto` panel (OrderDetailDrawer,
+    // the three KDS queue columns in CafeView, the customer PWA's ItemDetailSheet) sits
+    // inside the same listener path while leaving document.scrollingElement.scrollTop at
+    // 0. Dragging DOWN in one of those means "scroll this panel back up" — without this
+    // walk the gesture committed at 8px, preventDefault()'d the panel's own scroll and
+    // refetched on release. The gate is "scrolled away from the top", not "scrollable":
+    // a panel already at its top has nowhere to go, so the pull belongs to us.
+    const startedInsideScrolledPanel = (node) => {
+      const root = scroller();
+      let el = node && node.nodeType === 1 ? node : node?.parentElement || null;
+      while (el && el !== root && el !== document.body && el !== document.documentElement) {
+        if ((el.scrollTop || 0) > 0) return true;
+        el = el.parentElement;
+      }
+      return false;
+    };
+
     const settle = () => {
       gesture.current.active = false;
       if (!alive.current) return;
@@ -71,6 +90,7 @@ export default function usePullToRefresh(onRefresh, { scrollRef } = {}) {
       // containment whenever scrollRef was supplied, resolved or not.
       if (scrollRef && !scrollRef.current?.contains(e.target)) return;
       if ((scroller()?.scrollTop || 0) > 0) return;
+      if (startedInsideScrolledPanel(e.target)) return;
       const t = e.touches[0];
       if (!t) return;
       gesture.current = { active: true, startX: t.clientX, startY: t.clientY, committed: false };
@@ -108,14 +128,19 @@ export default function usePullToRefresh(onRefresh, { scrollRef } = {}) {
       setDistance(THRESHOLD_PX);
 
       const startedAt = Date.now();
+      // The cap is the losing half of the race on every normal pull; clear it so a
+      // shift's worth of gestures doesn't leave a live 10s timer behind for each one.
+      let capTimer;
       try {
         await Promise.race([
           Promise.resolve().then(() => refreshRef.current?.()),
-          new Promise((resolve) => setTimeout(resolve, REFRESH_TIMEOUT_MS)),
+          new Promise((resolve) => { capTimer = setTimeout(resolve, REFRESH_TIMEOUT_MS); }),
         ]);
       } catch {
         // Every one of these screens renders its own error state. The gesture must
         // not invent a second, competing one.
+      } finally {
+        clearTimeout(capTimer);
       }
       const spent = Date.now() - startedAt;
       if (spent < MIN_SPIN_MS) {
