@@ -70,6 +70,10 @@ router.get('/me/print-agent/status', requireRestaurant, restaurantController.get
 router.post('/me/print-agent-token', requireOwnerOrManager, restaurantController.generatePrintAgentToken);
 router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantController.revokePrintAgent);
 
+// ── Kitchen screens (Android TV KDS pairing — Task 5) ──
+router.get('/me/kds-devices', requireOwnerOrManager, restaurantController.getKdsDevices);
+router.delete('/me/kds-devices/:deviceId', requireOwnerOrManager, restaurantController.revokeKdsDevice);
+
 router.use('/sessions', sessionsRouter);
 
 // ── Kiosk mode (self-order counter tablet) ──
