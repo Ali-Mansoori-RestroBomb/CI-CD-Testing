@@ -156,6 +156,14 @@ export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'm
 /** Any authenticated user with restaurantId (for GET /me). */
 export function requireRestaurantAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+  // This guard has no role check by design — but a kds_device principal (see
+  // deviceAuth.middleware.js) satisfies `req.user` + `restaurantId` same as any
+  // staff role, and this is the shared export behind requireRestaurant, which
+  // fronts routes (settings, menu, reports, register) far outside the device's
+  // intended six-route surface. Explicit deny rather than relying on the device
+  // never reaching this guard — that stops being true the moment a future route
+  // mounts allowKdsDevice ahead of one of these.
+  if (req.user.role === 'kds_device') return res.status(403).json({ error: 'Forbidden' });
   if (!req.user.restaurantId) return res.status(403).json({ error: 'Forbidden' });
   next();
 }

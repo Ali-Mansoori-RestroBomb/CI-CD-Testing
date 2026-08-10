@@ -615,7 +615,10 @@ const RestaurantSchema = new Schema(
       type: [{
         _id: false,
         token: { type: String, required: true },
-        deviceId: { type: String },
+        // Required: the claim endpoint always supplies it and nothing else writes
+        // kdsDevices. Without it, deviceAuth's req.user.id becomes 'kds:undefined'
+        // and revocation (which $pulls by deviceId) can't target the row.
+        deviceId: { type: String, required: true },
         deviceLabel: { type: String, maxlength: 80 },
         platform: { type: String, enum: ['android_tv'] },
         version: { type: String, maxlength: 64 },
@@ -803,10 +806,15 @@ const RestaurantSchema = new Schema(
  *  Sparse — only restaurants with paired devices are indexed. */
 RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
 
-/** Multikey index on kdsDevices[].token — allowKdsDevice looks up by this token on
- *  every request a kitchen screen makes. Sparse — only restaurants with paired
- *  screens are indexed (kdsDevices has no `default: []`, so most docs lack the field). */
-RestaurantSchema.index({ 'kdsDevices.token': 1 }, { sparse: true });
+/** Unique multikey index on kdsDevices[].token — allowKdsDevice resolves this token
+ *  to a tenant on every request a kitchen screen makes, so a collision (e.g. a
+ *  restaurant doc cloned for a demo/chain-branch seed, carrying its kdsDevices
+ *  along) would silently authenticate a TV in outlet A as outlet B. Unique turns
+ *  that into a loud write-time failure instead. Mirrors connectAgents.token, the
+ *  corrected precedent for this exact class of credential — NOT printAgents.token,
+ *  which stayed non-unique for historical reasons.
+ *  Sparse — only restaurants with paired screens are indexed. */
+RestaurantSchema.index({ 'kdsDevices.token': 1 }, { unique: true, sparse: true });
 
 /** Connect: unique multikey index on connectAgents[].token — collisions across tenants must fail loudly at write time. */
 RestaurantSchema.index({ 'connectAgents.token': 1 }, { unique: true, sparse: true });

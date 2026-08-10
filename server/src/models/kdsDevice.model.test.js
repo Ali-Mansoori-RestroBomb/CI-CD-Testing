@@ -10,6 +10,7 @@ describe('KDS device model', () => {
     await mongoose.connect(mongod.getUri());
     Restaurant = (await import('./Restaurant.js')).default;
     PairingSession = (await import('./PairingSession.js')).default;
+    await Restaurant.syncIndexes();
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
@@ -38,5 +39,35 @@ describe('KDS device model', () => {
     assert.equal(r.kdsDevices.length, 1);
     assert.equal(r.kdsDevices[0].deviceId, 'dev-1');
     assert.equal(r.printAgents.length, 0, 'must not land in printAgents');
+  });
+
+  test('kdsDevices.token is uniquely indexed across restaurants — a cloned/duplicated token fails loudly at write time', async () => {
+    await Restaurant.create({
+      name: 'Outlet A', slug: 'kds-unique-a-' + Date.now(), orderType: 'delivery',
+      owner: { name: 'O', email: `oa${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      kdsDevices: [{ token: 'shared-tok', deviceId: 'dev-a', platform: 'android_tv' }],
+    });
+    // Simulates a restaurant doc cloned for a demo/chain-branch seed, carrying
+    // its kdsDevices array along — the exact scenario a non-unique index would
+    // let through as a silent cross-tenant auth breach.
+    await assert.rejects(
+      Restaurant.create({
+        name: 'Outlet B', slug: 'kds-unique-b-' + Date.now(), orderType: 'delivery',
+        owner: { name: 'O2', email: `ob${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+        kdsDevices: [{ token: 'shared-tok', deviceId: 'dev-b', platform: 'android_tv' }],
+      }),
+      /E11000|duplicate key/,
+    );
+  });
+
+  test('deviceId is required on a kdsDevices entry', async () => {
+    await assert.rejects(
+      Restaurant.create({
+        name: 'No Device Id', slug: 'kds-nodev-' + Date.now(), orderType: 'delivery',
+        owner: { name: 'O', email: `nd${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+        kdsDevices: [{ token: 'tok-nodev', platform: 'android_tv' }],
+      }),
+      /deviceId/,
+    );
   });
 });

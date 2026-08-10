@@ -5,6 +5,19 @@ import request from 'supertest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
+/** Poll `check` until it returns a truthy value or `deadlineMs` elapses.
+ *  Used instead of a fixed sleep to observe a fire-and-forget write without
+ *  being race-prone on a loaded box. Returns the last (possibly falsy) result. */
+async function waitForCondition(check, { deadlineMs = 2000, intervalMs = 20 } = {}) {
+  const deadline = Date.now() + deadlineMs;
+  let result = await check();
+  while (!result && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, intervalMs));
+    result = await check();
+  }
+  return result;
+}
+
 describe('allowKdsDevice', () => {
   let mongod, app, Restaurant, restaurant;
 
@@ -38,19 +51,42 @@ describe('allowKdsDevice', () => {
     const res = await request(app).get('/probe').set('Authorization', 'Bearer nope');
     assert.equal(res.status, 200);
     assert.equal(res.body.device, null);
+    // Load-bearing given requireRestaurantAuth's explicit kds_device deny: an
+    // unrecognised token must leave NO populated req.user behind either, or a
+    // route relying on that deny would see a phantom device principal.
+    assert.equal(res.body.user, null);
   });
 
   test('a revoked screen stops being recognised immediately', async () => {
     await Restaurant.updateOne({ _id: restaurant._id }, { $pull: { kdsDevices: { deviceId: 'tv-1' } } });
     const res = await request(app).get('/probe').set('Authorization', 'Bearer good-token');
     assert.equal(res.body.device, null);
+    assert.equal(res.body.user, null);
   });
 
   test('lastSeenAt is stamped so the dashboard can show the screen as live', async () => {
     await request(app).get('/probe').set('Authorization', 'Bearer good-token');
-    await new Promise((r) => setTimeout(r, 50));
+    const r = await waitForCondition(
+      async () => {
+        const doc = await Restaurant.findById(restaurant._id).lean();
+        return doc.kdsDevices[0].lastSeenAt ? doc : null;
+      },
+    );
+    assert.ok(r?.kdsDevices[0].lastSeenAt, 'lastSeenAt should be set');
+  });
+
+  test('a heartbeat within the throttle window is not rewritten', async () => {
+    const recent = new Date(Date.now() - 5000); // 5s ago — well inside the 60s throttle
+    await Restaurant.updateOne(
+      { _id: restaurant._id, 'kdsDevices.deviceId': 'tv-1' },
+      { $set: { 'kdsDevices.$.lastSeenAt': recent } },
+    );
+    await request(app).get('/probe').set('Authorization', 'Bearer good-token');
+    // The write is skipped synchronously inside the request (no fire-and-forget
+    // scheduled at all), so there is nothing to await — a stale timestamp here
+    // proves the throttle, not a race against an in-flight write.
     const r = await Restaurant.findById(restaurant._id).lean();
-    assert.ok(r.kdsDevices[0].lastSeenAt, 'lastSeenAt should be set');
+    assert.equal(r.kdsDevices[0].lastSeenAt.getTime(), recent.getTime());
   });
 
   // --- Additional refusal / scoping coverage beyond the brief's four cases ---
