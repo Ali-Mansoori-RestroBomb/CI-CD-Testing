@@ -18,7 +18,7 @@ const InventoryAlertSchema = new Schema(
     ingredientName: { type: String, required: true },
     alertType: {
       type: String,
-      enum: ['expiring', 'low_stock', 'overstock', 'waste_pattern'],
+      enum: ['expiring', 'low_stock', 'overstock', 'waste_pattern', 'stock_apply_failed'],
       required: true,
     },
     severity: {

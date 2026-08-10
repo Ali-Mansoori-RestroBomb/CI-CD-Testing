@@ -42,9 +42,9 @@ import { resolveAppliedOffer, recomputeAppliedOffer, resolveOrderCombos, recompu
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
-import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
+import { routeOrderDeduction, routeOrderRestore, isInventoryV2 } from '../services/v2/stockRouter.js';
+import { withWholeOrderRestoreClaim } from '../services/v2/orderStockClaim.js';
 import { computeInternalValues } from '../utils/internalPunch.js';
-import { deductPackaging, restorePackaging } from '../services/packaging.service.js';
 import { comparePassword } from '../services/auth.service.js';
 import { reconcileOrder } from '../services/orderReconcile.service.js';
 import { buildOrderItems } from '../services/orderItems.service.js';
@@ -159,6 +159,18 @@ function assertRestaurantMatch(req) {
   return restaurantId;
 }
 
+/**
+ * LEGACY sold-out mechanism: a per-dish counter (MenuItem.stockRemaining),
+ * decremented per sale and reset nightly by resetDailyStock.
+ *
+ * Still live, and deliberately so. For an outlet not yet on inventory v2 this
+ * IS how dishes sell out; deleting it would silently stop that. Its call sites
+ * are guarded by isInventoryV2, so it never runs alongside the v2 rule engine —
+ * the two-owners bug was both mechanisms writing isAvailable for one outlet,
+ * not the existence of two mechanisms across different outlets.
+ *
+ * Retires in Slice 7, once the last outlet has cut over.
+ */
 async function deductItemStock(orderItems, restaurantId, io) {
   try {
     const qtyMap = new Map();
@@ -792,9 +804,28 @@ export async function createOrder(req, res, next) {
         for (const c of appliedCombos || []) {
           Offer.updateOne({ _id: c.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
         }
-        await deductItemStock(orderItems, restaurantId, io);
-        await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
-        await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
+        // The per-dish counter is the LEGACY sold-out mechanism. It must keep
+        // running for outlets still on legacy — removing it would stop their
+        // dishes selling out, which is a live behaviour change and exactly what
+        // this slice's flag gate exists to prevent. On v2 the rule engine owns
+        // sold-out instead, so running both would be the two-owners bug.
+        //
+        // Non-fatal AT THIS CALL SITE by design. The v2 engine rethrows on
+        // purpose, but here the order is already saved and the 201 already
+        // sent, so letting the throw escape would cost this punch its receipt,
+        // its KOT and its customer stats below. Catching hides nothing:
+        // applyOrderStock writes a stock_apply_failed InventoryAlert BEFORE it
+        // rethrows, so the durable record exists by the time we get here. The
+        // decision belongs to each caller — orderRound.service.js must NOT
+        // catch, because there the items have not reached the bill yet.
+        try {
+          if (!(await isInventoryV2(restaurantId))) {
+            await deductItemStock(orderItems, restaurantId, io);
+          }
+          await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
+        } catch (stockErr) {
+          console.error('[punch] stock deduction failed (order already placed):', stockErr?.message);
+        }
         if (order.customerId) {
           await Customer.updateOne(
             { _id: order.customerId },
@@ -1472,9 +1503,27 @@ export async function createManualOrder(req, res, next) {
     // never awaits it.
     res.punchSideEffects = (async () => {
       try {
-        await deductItemStock(orderItems, restaurantId, io);
-        await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
-        await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
+        // The per-dish counter is the LEGACY sold-out mechanism. It must keep
+        // running for outlets still on legacy — removing it would stop their
+        // dishes selling out, which is a live behaviour change and exactly what
+        // this slice's flag gate exists to prevent. On v2 the rule engine owns
+        // sold-out instead, so running both would be the two-owners bug.
+        //
+        // Non-fatal AT THIS CALL SITE by design — same reasoning as createOrder:
+        // the order is saved and the 201 is out, so a stock failure must not
+        // swallow the notification, the ETA refine and the e-bill below. (This
+        // punch prints its KOT and bill before responding, so those are already
+        // safe.) applyOrderStock raises a stock_apply_failed InventoryAlert
+        // before it rethrows, so nothing is hidden by catching; callers that
+        // must abort on a stock failure (orderRound.service.js) do not catch.
+        try {
+          if (!(await isInventoryV2(restaurantId))) {
+            await deductItemStock(orderItems, restaurantId, io);
+          }
+          await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
+        } catch (stockErr) {
+          console.error('[punch] manual stock deduction failed (order already placed):', stockErr?.message);
+        }
         try {
           const type = orderNotificationType(order);
           await createNotification(io, {
@@ -3083,12 +3132,29 @@ export async function cancelOrder(req, res, next) {
       note: order.cancelReason || '',
     });
 
-    // 6. Restore ingredient stock (best-effort; no-op if no Recipe exists)
-    await restoreRecipeStock(order.items, restaurantId, {
-      orderId: order._id,
-      performedBy: req.user.id,
-    });
-    await restorePackaging(order, restaurantId, { performedBy: req.user?.id });
+    // 6. Restore ingredient stock. Non-fatal AT THIS CALL SITE by design: the
+    //    order is already saved as 'cancelled' above, so letting the v2 engine's
+    //    deliberate rethrow escape would 500 a cancel that already happened —
+    //    skipping the socket emit (7) and the session close / spot free (8),
+    //    which leaves the table occupied forever. Catching hides nothing:
+    //    applyOrderStock writes a stock_apply_failed InventoryAlert BEFORE it
+    //    rethrows, so the durable record exists by the time we get here. Each
+    //    caller decides — orderRound.service.js must NOT catch, because there
+    //    the items have not reached the bill yet. Legacy is a no-op when the
+    //    order has no Recipe.
+    //
+    //    Claimed, once per bill: a bill can die more than once. The drawer's
+    //    Reject restores it, this cancel is still accepted afterwards, and on an
+    //    aggregator order Dyno then reports 6 — three restores of one bill,
+    //    which walked a carry bag from 100 up to 101. The per-item void and
+    //    decrement restores below are NOT claimed: they restore many times for
+    //    one order by design, and guarding them would silence all but the first.
+    try {
+      await withWholeOrderRestoreClaim(order, () =>
+        routeOrderRestore(order, restaurantId, { performedBy: req.user?.id }));
+    } catch (stockErr) {
+      console.error('[cancelOrder] stock restore failed (order already cancelled):', stockErr?.message);
+    }
 
     // 7. Emit socket update (safe — io may be null in tests)
     const io = req.app.get('io');
@@ -3635,13 +3701,16 @@ export async function voidOrderItem(req, res, next) {
 
     // 8. Restore recipe stock (best-effort)
     try {
-      await restoreRecipeStock([item], restaurantId, {
-        orderId: order._id,
-        performedBy: req.user.id,
-      });
+      // partial: true — a per-item void gives back recipe stock but not the
+      // bill's packaging or its bill-scope rules, because the bill still exists.
+      await routeOrderRestore(
+        { _id: order._id, orderType: order.orderType, items: [item] },
+        restaurantId,
+        { performedBy: req.user?.id, partial: true },
+      );
     } catch (stockErr) {
       // Non-fatal: log but do not block the void
-      console.warn('[voidOrderItem] restoreRecipeStock failed (non-fatal):', stockErr?.message);
+      console.warn('[voidOrderItem] stock restore failed (non-fatal):', stockErr?.message);
     }
 
     // 9. Recompute subtotal + total via computeSessionBill
@@ -3737,12 +3806,13 @@ export async function decrementOrderItem(req, res, next) {
 
     // Restore exactly one unit of recipe stock (best-effort — never blocks the edit).
     try {
-      await restoreRecipeStock([{ ...item.toObject(), quantity: 1 }], restaurantId, {
-        orderId: order._id,
-        performedBy: req.user.id,
-      });
+      await routeOrderRestore(
+        { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: 1 }] },
+        restaurantId,
+        { performedBy: req.user?.id, partial: true },
+      );
     } catch (stockErr) {
-      console.warn('[decrementOrderItem] restoreRecipeStock failed (non-fatal):', stockErr?.message);
+      console.warn('[decrementOrderItem] stock restore failed (non-fatal):', stockErr?.message);
     }
 
     let removedItem = false;

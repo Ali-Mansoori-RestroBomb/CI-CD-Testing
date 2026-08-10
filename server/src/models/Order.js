@@ -26,6 +26,16 @@ const ComboSelectionSchema = new Schema(
 
 const OrderItemSchema = new Schema({
   menuItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
+  /**
+   * The aggregator's own id for this line (Swiggy `item_id` / Zomato `itemId`).
+   * Aggregator lines arrive with this and no `menuItemId`; the webhook already
+   * set it on every Swiggy/Zomato order line, but strict mode dropped it here,
+   * so a stored aggregator order identified its dishes by nothing at all. That
+   * is what a rejection needs to give the right stock back — it must resolve
+   * the same lines the arrival deducted, and there was no field left to do it
+   * with. Absent on every non-aggregator channel.
+   */
+  externalItemId: { type: String },
   name: { type: String },
   price: { type: Number },
   quantity: { type: Number, required: true },
@@ -326,6 +336,29 @@ const OrderSchema = new Schema(
     cancelReason: { type: String },
     cancelledBy: { type: String },
     cancelledAt: { type: Date },
+    /**
+     * When a WHOLE-order stock deduction last succeeded for this order.
+     *
+     * Only the aggregator arrival path writes it today, and only the aggregator
+     * restore paths read it. That asymmetry is deliberate: aggregator orders
+     * never deducted anything before this slice, so an aggregator order with no
+     * marker provably consumed nothing and must not be "restored" — whereas
+     * every other channel has deducted at punch for years, and gating those on a
+     * marker no in-flight order carries would stop restoring stock that really
+     * was taken. Widening this to the other channels needs a backfill first.
+     */
+    stockAppliedAt: { type: Date },
+    /**
+     * When the once-per-bill stock restore was claimed for this order.
+     *
+     * A bill can die more than once — drawer Reject, then a status PATCH to
+     * cancelled, then Dyno reporting 6 — and each death path used to hand the
+     * whole bill back again, so a carry bag went 100 → 99 → 100 → 101. Claimed
+     * with a conditional update (the same first-to-ack pattern PrintJob uses),
+     * so only the winner restores. Per-item voids and decrements are NOT
+     * guarded — they legitimately restore many times for one order.
+     */
+    stockRestoredAt: { type: Date },
     /**
      * Discount applied at counter-order settle time (FastPOS / OrdersPage Settle sheet).
      * Mirrors the semantics of TableSession.manualDiscount but lives on the Order itself
