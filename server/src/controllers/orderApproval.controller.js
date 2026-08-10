@@ -16,8 +16,8 @@ import Restaurant from '../models/Restaurant.js';
 import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
-import { restoreRecipeStock } from '../services/inventory.service.js';
-import { restorePackaging } from '../services/packaging.service.js';
+import { routeOrderRestore } from '../services/v2/stockRouter.js';
+import { withWholeOrderRestoreClaim } from '../services/v2/orderStockClaim.js';
 
 // ── Shared restore helper ────────────────────────────────────────────────────
 
@@ -26,23 +26,25 @@ import { restorePackaging } from '../services/packaging.service.js';
  * Non-fatal: logs errors but does not propagate them so the caller
  * can still return a success response.
  *
+ * Claimed, once per bill. A bill can die more than once — this Reject, then a
+ * status PATCH to `cancelled` (which `updateOrderStatus` still accepts on an
+ * already-rejected order), then Dyno reporting 6 — and each path used to hand
+ * the whole bill back again. Per-item voids and decrements do NOT come through
+ * here and are deliberately unguarded.
+ *
+ * The claim is released again if the restore throws, so a transient failure does
+ * not spend the one restore this bill is owed — see `withWholeOrderRestoreClaim`.
+ *
  * @param {import('mongoose').Document} order  - hydrated Order doc (has .items)
  * @param {string|import('mongoose').Types.ObjectId} restaurantId
  * @param {{ performedBy?: string }} opts
  */
 export async function restoreOrderStock(order, restaurantId, opts = {}) {
   try {
-    await restoreRecipeStock(order.items, restaurantId, {
-      orderId: order._id,
-      performedBy: opts.performedBy,
-    });
+    await withWholeOrderRestoreClaim(order, () =>
+      routeOrderRestore(order, restaurantId, { performedBy: opts.performedBy }));
   } catch (err) {
-    console.error('[orderApproval] restoreRecipeStock failed (non-fatal):', err.message);
-  }
-  try {
-    await restorePackaging(order, restaurantId, { performedBy: opts.performedBy });
-  } catch (err) {
-    console.error('[orderApproval] restorePackaging failed (non-fatal):', err.message);
+    console.error('[orderApproval] stock restore failed (non-fatal):', err.message);
   }
 }
 

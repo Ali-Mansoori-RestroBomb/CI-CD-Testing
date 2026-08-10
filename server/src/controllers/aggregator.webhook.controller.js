@@ -17,9 +17,69 @@ import DynoCatalog from '../models/DynoCatalog.js';
 import Restaurant from '../models/Restaurant.js';
 import * as swiggyAdapter from '../adapters/swiggyAdapter.js';
 import * as zomatoAdapter from '../adapters/zomatoAdapter.js';
+import { resolveAggregatorItems } from '../services/v2/aggregatorItems.js';
+import { routeOrderDeduction, routeOrderRestore } from '../services/v2/stockRouter.js';
+import { withWholeOrderRestoreClaim } from '../services/v2/orderStockClaim.js';
 
 export function healthcheck(req, res) {
   res.json({ status: 200, message: 'Server is up and running' });
+}
+
+/** How long one unmapped dish stays "already reported". Matches the shape of the
+ *  stale-pending cron's de-dup, one window up: mapping a dish is a once-a-day
+ *  desk job, not a once-an-hour one. */
+const UNMAPPED_DEDUP_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Tell the operator about aggregator lines that resolved to no menu item.
+ *
+ * Deliberately keyed on the DISH, not the order. `listAlerts` returns one page
+ * of 100 newest-first with no TTL, and this fires for every line of every order
+ * — including at outlets with no inventory at all, since resolution never
+ * consults recipes. Three orders of the same three ghost dishes wrote nine
+ * alerts, and a day of Swiggy traffic buried every `parse_failed` and
+ * `sync_failed` under them. One alert per unmapped dish per day matches the one
+ * action the operator can take (map that dish); a roll-up per order would not,
+ * because it would still be one new alert per order all day.
+ */
+async function recordUnmappedItems(unmapped, restaurantId, orderId, vendor) {
+  const since = new Date(Date.now() - UNMAPPED_DEDUP_MS);
+  const seen = new Set();
+  for (const u of unmapped) {
+    // Set holds null fine, and an external id is always a String, so the two
+    // key spaces cannot collide.
+    const key = u.externalItemId == null ? null : String(u.externalItemId);
+    if (seen.has(key)) continue; // same dish twice on one bill is still one dish
+    seen.add(key);
+    try {
+      const recent = await AggregatorAlert.findOne({
+        restaurantId,
+        type: 'unmapped_item',
+        'payload.externalItemId': u.externalItemId ?? null,
+        createdAt: { $gte: since },
+      }).select('_id').lean();
+      if (recent) continue;
+
+      // AggregatorAlert has exactly restaurantId · orderId · type · payload ·
+      // dismissedAt — no `vendor` and no `message`. Mongoose is strict by
+      // default, so anything descriptive placed outside `payload` would be
+      // dropped without an error and the operator would see a bare
+      // `unmapped_item` naming nothing.
+      await AggregatorAlert.create({
+        restaurantId,
+        orderId,
+        type: 'unmapped_item',
+        payload: {
+          vendor,
+          externalItemId: u.externalItemId,
+          name: u.name,
+          reason: 'not mapped to a menu item, so its stock was not deducted',
+        },
+      });
+    } catch (err) {
+      console.error('[aggregator] unmapped_item alert failed:', err.message);
+    }
+  }
 }
 
 export async function receiveOrders(req, res) {
@@ -69,12 +129,39 @@ export async function receiveOrders(req, res) {
       const initialDynoCode = autoAccept ? 1 : 0;
 
       // Map adapter items → Order.items shape
-      const orderItems = (normalized.items || []).map((it) => ({
+      const rawItems = (normalized.items || []).map((it) => ({
         name: it.name,
         quantity: it.quantity,
         price: it.priceEach,
         externalItemId: it.externalItemId,
       }));
+
+      // Resolve BEFORE the order is written, so the stored line carries the
+      // menuItemId it resolved to. Aggregator lines arrive with an
+      // externalItemId and nothing else, and every order-lifecycle path —
+      // cancelOrder, the drawer's Reject, room-service reject — hands raw
+      // `order.items` to the stock router. With no menuItemId on the line those
+      // paths restore nothing, which is not an edge case: orders land as
+      // `pending_approval` unless the outlet opted into autoAccept (default
+      // off), and the drawer offers Approve/Reject on any pending_approval
+      // order. Persisting the id is also what `aggregatorSync.ingestOne` has
+      // always done, and it merges these lines into the `topItems` rows they
+      // already appear in as `{ menuItemId: null, name }` rather than
+      // introducing them anywhere new.
+      let resolution = null;
+      try {
+        resolution = await resolveAggregatorItems(rawItems, restaurantId, vendorLower);
+      } catch (err) {
+        // Resolution failing is not the order failing. Store the raw lines.
+        console.error('[aggregator] item resolution failed:', err.message);
+      }
+      const menuItemIdByExternal = new Map(
+        (resolution?.items || []).map((i) => [String(i.externalItemId), i.menuItemId]),
+      );
+      const orderItems = rawItems.map((it) => {
+        const menuItemId = it.externalItemId ? menuItemIdByExternal.get(String(it.externalItemId)) : null;
+        return menuItemId ? { ...it, menuItemId } : it;
+      });
 
       const newOrder = await Order.create({
         restaurantId,
@@ -94,6 +181,39 @@ export async function receiveOrders(req, res) {
         delivery: normalized.deliveryAddress ? { address: normalized.deliveryAddress } : undefined,
         orderType: 'delivery',
       });
+
+      // The unmapped alerts are written FIRST and in their own try. They used to
+      // sit after the deduction inside one shared try, so a deduction that threw
+      // took the operator's only record of the ghost line with it — 0 alerts for
+      // an order that deducted 0. The alert is the record; it must not depend on
+      // the thing it is recording the failure of.
+      await recordUnmappedItems(resolution?.unmapped || [], restaurantId, newOrder._id, vendorLower);
+
+      // Aggregator sales have never reached inventory: these lines carry an
+      // externalItemId and no menuItemId, so every deduction path keyed off a
+      // field that was not there. Deduct through the same router every other
+      // channel uses. No `partial` — this is a WHOLE bill, so the once-per-bill
+      // scopes fire exactly once, as they do for a punch.
+      try {
+        const resolvedItems = resolution?.items || [];
+        if (resolvedItems.length) {
+          await routeOrderDeduction(
+            { _id: newOrder._id, orderType: 'delivery', items: resolvedItems },
+            restaurantId,
+            { referenceType: 'order' },
+          );
+          // Only now is there something to give back. A rejection reads this
+          // marker before restoring, so a deduction that never happened cannot
+          // be "restored" into stock the outlet does not have.
+          await Order.updateOne({ _id: newOrder._id }, { $set: { stockAppliedAt: new Date() } });
+        }
+      } catch (err) {
+        // Never fail the webhook over stock — the aggregator would retry the
+        // order and we would duplicate it. applyOrderStock writes a
+        // stock_apply_failed InventoryAlert before it rethrows, so the durable
+        // record exists by the time we get here.
+        console.error('[aggregator] stock deduction failed:', err.message);
+      }
 
       // Emit socket event for ring (manual-accept path)
       if (!autoAccept) {
@@ -199,7 +319,34 @@ export async function reportOrderStatus(req, res) {
   else if (statusCode === 4) {
     order.status = 'ready';
     order.readyAt = new Date();
-  } else if (statusCode === 6) order.status = 'cancelled';
+  } else if (statusCode === 6) {
+    order.status = 'cancelled';
+    // A rejection has to unwind the deduction made when the order arrived, or
+    // aggregator stock only ever falls. This is NOT cancelOrder — that handler
+    // is never reached on this path, so none of the order-lifecycle restore
+    // wiring applies here. The lines now carry the menuItemId they resolved to
+    // at arrival, so this is an ordinary whole-order restore; re-resolving here
+    // is neither needed nor safe (it would spread hydrated subdocuments).
+    //
+    // Claimed, because this is not the only way this bill can die: the drawer's
+    // Reject restores it, a status PATCH to `cancelled` is still accepted on the
+    // rejected order and parks dynoStatusCode = 5, and then Dyno reports 6 here.
+    // Unclaimed, a carry bag went 100 → 99 → 100 → 101. The claim is released
+    // again if the restore throws, so a transient failure does not spend the one
+    // restore this bill is owed.
+    //
+    // The whole order goes in, unmapped lines and all. An unmapped line carries
+    // no menuItemId, so it was never deducted and there is nothing to give back
+    // — and `restoreOrderStock` no longer reads that as a failure, on this path
+    // or on the drawer's Reject or an ordinary cancel. The gap itself is already
+    // reported, once per dish per day, as an `unmapped_item` AggregatorAlert.
+    try {
+      await withWholeOrderRestoreClaim(order, () =>
+        routeOrderRestore(order, restaurantId, { referenceType: 'order_cancel' }));
+    } catch (err) {
+      console.error('[aggregator] stock restore on reject failed:', err.message);
+    }
+  }
 
   await order.save();
 
