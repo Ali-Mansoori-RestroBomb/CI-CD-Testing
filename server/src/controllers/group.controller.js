@@ -18,6 +18,8 @@ import { computeDiscountReport } from '../utils/discountReport.js';
 import { computePaymentMixReport } from '../utils/paymentReport.js';
 import { groupReportToCsv, groupReportToPdf } from '../services/groupReportExport.js';
 import { buildPnlData, buildGstData, buildCashData } from './groupFinance.controller.js';
+import GroupMember from '../models/GroupMember.js';
+import { buildGroupMemberToken } from './auth.controller.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -48,6 +50,39 @@ export async function getGroupMe(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/**
+ * The narrower of the two grants.
+ *
+ * A branch can be view-only for the whole chain, and a member can be view-only
+ * on a branch that is otherwise writable. Either one wins. Anything absent is
+ * treated as 'view' so a missing grant fails safe rather than wide.
+ */
+export function effectiveAccess(linkAccess, scopeAccess) {
+  return linkAccess === 'full' && scopeAccess === 'full' ? 'full' : 'view';
+}
+
+/**
+ * The branch token for a chain member.
+ *
+ * Deliberately shape-identical to a staff token: once minted, every existing
+ * branch gate and the whole #28 module layer enforce this member with no
+ * branch-side code at all. `groupMemberId` is what lets resumeGroup return
+ * them as themselves rather than as the chain owner.
+ */
+export function buildBranchToken(member, scope, link, groupId) {
+  return {
+    id: String(member._id),
+    role: scope.role,
+    restaurantId: String(scope.restaurantId),
+    actingAs: 'group',
+    groupId: String(groupId),
+    groupMemberId: String(member._id),
+    access: effectiveAccess(link.access, scope.access),
+    modulePerms: scope.permissions || [],
+    email: member.email,
+  };
+}
+
 export async function enterBranch(req, res, next) {
   try {
     const group = await loadGroup(req);
@@ -57,6 +92,25 @@ export async function enterBranch(req, res, next) {
     if (!link) return res.status(403).json({ error: 'Not a branch of your group.' });
     const resto = await Restaurant.findById(rid).select('name isActive').lean();
     if (!resto || resto.isActive === false) return res.status(404).json({ error: 'Branch not found' });
+
+    // A chain MEMBER enters as themselves. The owner keeps the existing
+    // behaviour — full owner access to any branch in the group.
+    if (req.user?.role === 'group_member') {
+      const member = await GroupMember.findOne({ _id: req.user.id, isActive: true });
+      if (!member) return res.status(403).json({ error: 'Your chain account is not active.' });
+      const scope = (member.branches || []).find((b) => String(b.restaurantId) === rid);
+      if (!scope) return res.status(403).json({ error: 'You do not have access to this branch.' });
+
+      const token = signToken(buildBranchToken(member, scope, link, group._id));
+      await createLoginSession(token, member._id, 'Restaurant', rid, req);
+      setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
+      return res.json({
+        token,
+        restaurantId: rid,
+        access: effectiveAccess(link.access, scope.access),
+        branchName: resto.name,
+      });
+    }
 
     const token = signToken({
       id: group._id.toString(),
@@ -78,6 +132,27 @@ export async function resumeGroup(req, res, next) {
     if (!(req.user?.groupId && req.user?.actingAs === 'group')) {
       return res.status(403).json({ error: 'Not in a group branch session.' });
     }
+
+    // A member returning from a branch must come back as THEMSELVES. Without
+    // this, any member who entered a branch would resume as the chain owner
+    // with full access to P&L, GST and every branch.
+    if (req.user?.groupMemberId) {
+      const member = await GroupMember.findOne({ _id: req.user.groupMemberId, isActive: true });
+      if (!member) return res.status(403).json({ error: 'Your chain account is not active.' });
+      const memberToken = signToken(buildGroupMemberToken(member));
+      await createLoginSession(memberToken, member._id, 'RestaurantGroup', null, req);
+      setAuthCookie(res, AUTH_COOKIE, memberToken, 7 * 24 * 60 * 60 * 1000);
+      return res.json({
+        user: {
+          id: String(member._id),
+          role: 'group_member',
+          groupId: String(member.groupId),
+          name: member.name,
+          title: member.title,
+        },
+      });
+    }
+
     const group = await RestaurantGroup.findById(req.user.groupId);
     if (!group) return res.status(404).json({ error: 'Group not found' });
 
