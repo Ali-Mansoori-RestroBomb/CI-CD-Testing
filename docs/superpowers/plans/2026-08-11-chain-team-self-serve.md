@@ -34,8 +34,8 @@
 | `server/src/routes/group.routes.js` (modify) | mount the owner-gated routes |
 | `server/src/routes/superadmin.routes.js` (modify) | add reactivate to the superadmin surface too |
 | `client/src/api/group.js` (modify) | chain Team API calls |
-| `client/src/components/superadmin/GroupMembersPanel.jsx` (modify) | `basePath` prop; reactivate button |
-| `client/src/components/superadmin/GroupMemberEditor.jsx` (modify) | `basePath` prop |
+| `client/src/components/chain/GroupMembersPanel.jsx` (move + modify) | `basePath` prop; reactivate button |
+| `client/src/components/chain/GroupMemberEditor.jsx` (move + modify) | `basePath` prop |
 | `client/src/pages/group/GroupTeamPage.jsx` (create) | the owner's Team screen |
 | `client/src/components/group/ChangePasswordCard.jsx` (create) | member self-service password change |
 | `client/src/layouts/GroupLayout.jsx` (modify) | owner-only Team nav item |
@@ -320,6 +320,23 @@ describe('groupScopedReq', () => {
     assert.deepEqual(scoped.body, { name: 'Asha' });
     assert.equal(scoped.user.id, 'u1');
   });
+
+  test('the request itself is passed through, not copied', () => {
+    // A shallow copy loses req.ip, req.get() and req.headers — they live on the
+    // prototype. Nothing here needs them yet; createLoginSession does, so the
+    // first handler that grows a session write would record a blank device.
+    // Pinning identity is the cheapest way to stop that being reintroduced.
+    class FakeReq {
+      constructor() { this.params = {}; this.user = { groupId: 'g1' }; }
+      get ip() { return '1.2.3.4'; }        // prototype getter, as Express has
+      get(h) { return `hdr:${h}`; }         // prototype method, as Express has
+    }
+    const req = new FakeReq();
+    const scoped = groupScopedReq(req);
+    assert.equal(scoped, req, 'must be the same object, not a copy');
+    assert.equal(scoped.ip, '1.2.3.4');
+    assert.equal(typeof scoped.get, 'function');
+  });
 });
 ```
 
@@ -357,16 +374,22 @@ import Restaurant from '../models/Restaurant.js';
  */
 
 /**
- * A request whose `params.id` is this caller's own group, whatever the URL said.
+ * Point this request's `params.id` at the caller's OWN group, whatever the URL said.
  *
- * @returns {object} a shallow copy — the original req is not mutated, so any
- *   later middleware still sees what actually arrived.
+ * Assigns onto the real request rather than returning `{ ...req }`. Spreading
+ * an Express request is badly lossy — `req.ip`, `req.get()` and `req.headers`
+ * all live on the prototype and vanish from a shallow copy (verified against a
+ * live Express request). None of the six handlers below needs them today, but
+ * `createLoginSession` reads `req.headers['user-agent']` and `req.ip`, so the
+ * first handler that grows a session write would silently record a blank
+ * device and IP. Mutating `params` is ordinary Express practice; losing half
+ * the request object is not.
+ *
+ * @returns {object} the same req, for call-site convenience.
  */
 export function groupScopedReq(req) {
-  return {
-    ...req,
-    params: { ...req.params, id: String(req.user?.groupId || '') },
-  };
+  req.params = { ...req.params, id: String(req.user?.groupId || '') };
+  return req;
 }
 
 const scoped = (handler) => (req, res, next) => handler(groupScopedReq(req), res, next);
@@ -736,16 +759,49 @@ password required, and every other session is revoked."
 The spec claimed these were reusable unchanged. They are not — they hard-code `/superadmin/...` in four places.
 
 **Files:**
-- Modify: `client/src/components/superadmin/GroupMembersPanel.jsx`
-- Modify: `client/src/components/superadmin/GroupMemberEditor.jsx`
-- Test: `client/src/components/superadmin/__tests__/groupMembersPanel.test.jsx` (append)
+- Move: `client/src/components/superadmin/GroupMembersPanel.jsx` → `client/src/components/chain/GroupMembersPanel.jsx`
+- Move: `client/src/components/superadmin/GroupMemberEditor.jsx` → `client/src/components/chain/GroupMemberEditor.jsx`
+- Move: `client/src/components/superadmin/__tests__/groupMembersPanel.test.jsx` → `client/src/components/chain/__tests__/groupMembersPanel.test.jsx`
+- Modify: `client/src/pages/superadmin/GroupsPage.jsx` (one import line)
 
 **Interfaces:**
-- Produces: both components accept `basePath` (default `/superadmin/groups/${groupId}`). Task 6 passes `/group`.
+- Produces: both components accept `basePath` (default `/superadmin/groups/${groupId}`), living at `components/chain/`. Task 6 imports from there and passes `/group`.
+
+- [ ] **Step 0: Move them out of the superadmin folder first**
+
+They serve two consoles now, and the owner's Team screen importing from
+`components/superadmin/` reads as though it is part of the admin console. Move
+before editing, so the diff shows a rename rather than a delete-plus-add:
+
+```bash
+cd /Users/dashdub/Documents/SaaS/Chain-Product/client
+mkdir -p src/components/chain/__tests__
+git mv src/components/superadmin/GroupMembersPanel.jsx src/components/chain/GroupMembersPanel.jsx
+git mv src/components/superadmin/GroupMemberEditor.jsx src/components/chain/GroupMemberEditor.jsx
+git mv src/components/superadmin/__tests__/groupMembersPanel.test.jsx src/components/chain/__tests__/groupMembersPanel.test.jsx
+```
+
+Then fix the two import paths that break:
+
+- `client/src/pages/superadmin/GroupsPage.jsx` — `'../../components/superadmin/GroupMembersPanel.jsx'` becomes `'../../components/chain/GroupMembersPanel.jsx'`
+- `client/src/components/chain/GroupMembersPanel.jsx` — its own `'./GroupMemberEditor.jsx'` is unchanged, but `'../../api/axiosInstance.js'` still resolves correctly from the new depth (both folders sit at `src/components/<x>/`), so no change is needed there. Verify rather than assume.
+
+Confirm nothing else referenced them:
+
+```bash
+grep -rn "components/superadmin/GroupMember" src/ || echo "  no stale imports"
+```
+
+Run the moved test to prove the move is clean before changing behaviour:
+
+```bash
+npx vitest run src/components/chain/
+```
+Expected: PASS, unchanged.
 
 - [ ] **Step 1: Write the failing test**
 
-Append to `client/src/components/superadmin/__tests__/groupMembersPanel.test.jsx`:
+Append to `client/src/components/chain/__tests__/groupMembersPanel.test.jsx`:
 
 ```jsx
 test('calls the chain-console path when given one', async () => {
@@ -763,12 +819,12 @@ test('defaults to the superadmin path, so that screen is untouched', async () =>
 
 - [ ] **Step 2: Run it and watch it fail**
 
-Run: `cd client && npx vitest run src/components/superadmin/__tests__/groupMembersPanel.test.jsx`
+Run: `cd client && npx vitest run src/components/chain/__tests__/groupMembersPanel.test.jsx`
 Expected: FAIL — the component always calls the superadmin path.
 
 - [ ] **Step 3: Add the prop to the panel**
 
-In `client/src/components/superadmin/GroupMembersPanel.jsx`, change the signature and the two calls:
+In `client/src/components/chain/GroupMembersPanel.jsx`, change the signature and the two calls:
 
 ```jsx
 /**
@@ -792,7 +848,7 @@ Update the `load` callback's dependency array from `[groupId]` to `[root]`, and 
 
 - [ ] **Step 4: Add the prop to the editor**
 
-In `client/src/components/superadmin/GroupMemberEditor.jsx`:
+In `client/src/components/chain/GroupMemberEditor.jsx`:
 
 ```jsx
 export default function GroupMemberEditor({ groupId, branches, member, onSaved, onCancel, basePath }) {
@@ -836,14 +892,14 @@ with the handler beside `deactivate`:
 - [ ] **Step 6: Run the tests**
 
 ```bash
-cd client && npx vitest run src/components/superadmin/ src/pages/superadmin/
+cd client && npx vitest run src/components/chain/ src/pages/superadmin/
 ```
 Expected: PASS. The superadmin screen must behave exactly as before — that is what the default-path test pins.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add client/src/components/superadmin/
+git add client/src/components/chain/ client/src/pages/superadmin/GroupsPage.jsx
 git commit -m "refactor(chain): basePath prop on the member components
 
 They hard-coded /superadmin/... in four places. One component serves both
@@ -945,7 +1001,7 @@ Create `client/src/pages/group/GroupTeamPage.jsx`:
 ```jsx
 import { useEffect, useState } from 'react';
 
-import GroupMembersPanel from '../../components/superadmin/GroupMembersPanel.jsx';
+import GroupMembersPanel from '../../components/chain/GroupMembersPanel.jsx';
 import { getGroupTeamMeta } from '../../api/group.js';
 
 /**
