@@ -132,9 +132,12 @@ export default function QsrPosPage() {
     }).catch(() => {});
   }, [restaurantId]);
 
+  // Returns the promise — refreshPos below races these against the pull gesture's
+  // 10s cap, and an undefined return settled the arrow on the 400ms floor while the
+  // till was still waiting.
   const fetchTables = useCallback(() => {
-    if (!restaurantId || !isCafe) return;
-    axios
+    if (!restaurantId || !isCafe) return Promise.resolve();
+    return axios
       .get(`/restaurants/${restaurantId}/tables/for-order`)
       .then(({ data }) => setTables(Array.isArray(data) ? data : []))
       .catch(() => {});
@@ -145,8 +148,8 @@ export default function QsrPosPage() {
   // Incoming self-order-QR orders (customer phones) — a strip staff can settle
   // without leaving Fast POS. Fetch active counter orders + refresh on socket.
   const fetchIncoming = useCallback(() => {
-    if (!restaurantId) return;
-    axios
+    if (!restaurantId) return Promise.resolve();
+    return axios
       .get(`/restaurants/${restaurantId}/orders`, { params: { scope: 'counter', status: 'received,preparing,ready', limit: 50 } })
       .then(({ data }) => setIncomingOrders(incomingSelfOrders(data?.orders || [])))
       .catch(() => {});
@@ -169,10 +172,15 @@ export default function QsrPosPage() {
     };
   }, [socket, restaurantId, fetchIncoming]);
 
-  // Pull-to-refresh: FullScreenPos renders `fixed inset-0 overflow-hidden`, so the
-  // gesture must scope to the item-grid container, not the page.
+  // Pull-to-refresh: /qsr-pos routes under OwnerLayout, whose AppLayout puts the page
+  // inside `<main class="flex-1 overflow-auto">` — the document itself never scrolls,
+  // the item grid does. So the gesture must scope to that container, not the page.
+  //
+  // allSettled, not all: both fetchers return real promises, so `all` would
+  // short-circuit on the first rejection and settle the indicator while the other
+  // request was still running. customer-pwa made the same call for the same reason.
   const posScrollRef = useRef(null);
-  const refreshPos = useCallback(() => Promise.all([fetchTables(), fetchIncoming()]), [fetchTables, fetchIncoming]);
+  const refreshPos = useCallback(() => Promise.allSettled([fetchTables(), fetchIncoming()]), [fetchTables, fetchIncoming]);
   const pull = usePullToRefresh(refreshPos, { scrollRef: posScrollRef });
 
   const settleIncoming = useCallback((orderId) => {

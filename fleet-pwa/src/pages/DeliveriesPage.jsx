@@ -14,8 +14,11 @@ export default function DeliveriesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  // Returns the promise: pull-to-refresh races it against the 10s cap, so the arrow
+  // has to spin until the rider's request actually lands rather than for the 400ms
+  // floor. This is the rider app — that request is the slowest we serve.
   const fetchOrders = useCallback(() => {
-    getMyDeliveries()
+    return getMyDeliveries()
       .then(setData)
       .catch((err) => setError(err.message || 'Failed to load'))
       .finally(() => setLoading(false));

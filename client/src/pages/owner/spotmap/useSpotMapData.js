@@ -264,7 +264,7 @@ export function useSpotMapData(restaurantId) {
     }
 
     // 2) Revalidate from the network in the background; repaint with fresh data as it lands.
-    Promise.allSettled([axios.get(urls.tables), axios.get(urls.menu), axios.get(urls.fav), axios.get(urls.offers)])
+    const revalidate = Promise.allSettled([axios.get(urls.tables), axios.get(urls.menu), axios.get(urls.fav), axios.get(urls.offers)])
       .then(([t, m, f, o]) => apply(
         t.status === 'fulfilled' ? t.value.data : ct,
         m.status === 'fulfilled' ? m.value.data : cm,
@@ -272,6 +272,13 @@ export function useSpotMapData(restaurantId) {
         o.status === 'fulfilled' ? o.value.data : co,
       ))
       .finally(() => setLoading(false));
+
+    // Returned, not awaited-in-place: SpotMapPage hands `refresh` to usePullToRefresh,
+    // which races it against the 10s cap. Resolving as soon as the cache had painted
+    // settled the arrow on the 400ms floor while the four requests were still out. The
+    // cache-first paint above is deliberately still *before* this, so nothing about
+    // when the screen renders changes — only when the caller's promise settles.
+    return revalidate;
   }, [restaurantId]);
 
   /**

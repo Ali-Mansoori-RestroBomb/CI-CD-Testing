@@ -327,8 +327,11 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     [datePreset, customStart, customEnd, restaurant]
   );
 
+  // Returns the promise: this is the callback handed to usePullToRefresh below, and
+  // the gesture races it against the 10s cap. Returning undefined settled the arrow
+  // on the 400ms floor while the list was still loading.
   const fetchOrders = useCallback(() => {
-    if (!restaurantId) return;
+    if (!restaurantId) return Promise.resolve();
     setLoading(true);
     const params = {
       limit: PAGE_SIZE,
@@ -343,7 +346,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       startDate, endDate,
       sortOrder,
     };
-    axios.get(`/restaurants/${restaurantId}/orders`, { params })
+    return axios.get(`/restaurants/${restaurantId}/orders`, { params })
       .then(({ data }) => {
         if (Array.isArray(data)) { setOrders(data); setTotal(data.length); }
         else { setOrders(data.orders || []); setTotal(data.total || 0); }
