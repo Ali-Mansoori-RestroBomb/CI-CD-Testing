@@ -42,6 +42,10 @@ export const MODULES = [
       { key: 'waitlist', label: 'Waitlist' },
       { key: 'lucky-bill', label: 'Lucky bill' },
       { key: 'offline', label: 'Offline sync' },
+      // Mounted in app.js as `/restaurants/:rid/aggregator`, so the segment
+      // never appeared in a route file. It is the Swiggy/Zomato order channel:
+      // whoever runs orders runs this.
+      { key: 'aggregator', label: 'Aggregator (Swiggy / Zomato)' },
     ],
     actions: [
       { key: 'punch', label: 'Take new orders', match: [['POST', /^\/[^/]+\/orders(\/manual)?$/]] },
@@ -148,6 +152,8 @@ export const MODULES = [
       { key: 'payments', label: 'Payment details & UPI QR' },
       { key: 'printers', label: 'Printers & agents' },
       { key: 'data', label: 'Data export & deletion' },
+      // Mounted via `router.use('/:rid', kioskRoutes)` in restaurant.routes.js.
+      { key: 'kiosk-settings', label: 'Kiosk mode' },
       { key: 'support', label: 'Support tickets' },
     ],
     actions: [],
@@ -183,8 +189,10 @@ export function featureForPath(pathname) {
  *
  * `me` is the restaurant bootstrap the dashboard shell loads on every page —
  * gating it would blank the whole app, which is the very bug #25 was about.
+ * `notifications` is the dashboard bell: same reasoning, and it carries no
+ * power beyond reading alerts the member can already see.
  */
-const ALWAYS_ALLOWED = new Set(['me']);
+const ALWAYS_ALLOWED = new Set(['me', 'notifications']);
 
 /**
  * Self-service and lookup routes that sit under a governed segment but are not

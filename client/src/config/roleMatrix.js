@@ -162,6 +162,14 @@ export const FEATURE_MATRIX = {
       cashier: "none",
       captain: "full",
       accountant: "none"
+    },
+    aggregator: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
     }
   },
   menu: {
@@ -354,6 +362,14 @@ export const FEATURE_MATRIX = {
       accountant: "none"
     },
     data: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    "kiosk-settings": {
       manager: "none",
       supervisor: "none",
       kitchen: "none",
