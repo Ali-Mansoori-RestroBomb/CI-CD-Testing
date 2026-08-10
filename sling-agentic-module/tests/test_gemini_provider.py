@@ -126,3 +126,103 @@ def test_missing_api_key_raises_when_no_client_injected(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     with pytest.raises(ValueError, match="GEMINI_API_KEY"):
         GeminiProvider()
+
+
+# --- Vision, structured output, guards ---------------------------------------
+
+from google.genai import errors  # noqa: E402
+
+from src.llm.gemini_provider import _MAX_INLINE_BYTES, _is_retryable  # noqa: E402
+
+
+def _api_error(code: int) -> errors.APIError:
+    """errors.APIError(code: int, response_json: Any) — signature confirmed in Task 1."""
+    return errors.APIError(code, {"error": {"message": "boom", "status": "ERROR"}})
+
+
+async def test_attachment_becomes_an_inline_data_part_with_raw_bytes():
+    client = StubClient()
+    raw = b"\x89PNG\r\n\x1a\n-fake-bytes"
+    await _provider(client).generate(
+        "sys", "read this", attachments=[Attachment(data=raw, mime_type="image/png")]
+    )
+
+    contents = client.calls[0]["contents"]
+    assert len(contents) == 2
+    assert contents[0].text == "read this"
+    # Part.from_bytes stores RAW bytes; the SDK encodes at serialization time.
+    assert contents[1].inline_data.data == raw
+    assert contents[1].inline_data.mime_type == "image/png"
+
+
+async def test_pdf_attachment_keeps_its_mime_type():
+    client = StubClient()
+    await _provider(client).generate(
+        "sys", "read", attachments=[Attachment(data=b"%PDF-1.4", mime_type="application/pdf")]
+    )
+    assert client.calls[0]["contents"][1].inline_data.mime_type == "application/pdf"
+
+
+async def test_multiple_attachments_preserve_order_after_the_text_part():
+    client = StubClient()
+    atts = [
+        Attachment(data=b"one", mime_type="image/jpeg"),
+        Attachment(data=b"two", mime_type="image/jpeg"),
+        Attachment(data=b"three", mime_type="image/jpeg"),
+    ]
+    await _provider(client).generate("sys", "u", attachments=atts)
+
+    contents = client.calls[0]["contents"]
+    assert [p.inline_data.data for p in contents[1:]] == [b"one", b"two", b"three"]
+
+
+async def test_response_schema_sets_json_mime_type_and_schema():
+    client = StubClient()
+    schema = {"type": "object", "properties": {"name": {"type": "string"}}}
+    await _provider(client).generate("sys", "u", response_schema=schema)
+
+    cfg = client.calls[0]["config"]
+    assert cfg.response_mime_type == "application/json"
+    assert cfg.response_schema == schema
+
+
+async def test_no_json_mime_type_when_schema_is_omitted():
+    client = StubClient()
+    await _provider(client).generate("sys", "u")
+
+    cfg = client.calls[0]["config"]
+    assert cfg.response_mime_type is None
+    assert cfg.response_schema is None
+
+
+async def test_oversize_attachments_raise_before_any_api_call():
+    client = StubClient()
+    huge = Attachment(data=b"\x00" * (_MAX_INLINE_BYTES + 1), mime_type="image/jpeg")
+
+    with pytest.raises(ValueError, match="Files API"):
+        await _provider(client).generate("sys", "u", attachments=[huge])
+
+    assert client.calls == []          # nothing was sent
+
+
+async def test_model_override_also_changes_the_pricing_row():
+    """A call-time override must be costed at the OVERRIDDEN model's rate.
+
+    Added after the Task 4 review flagged that nothing pinned this: a provider
+    that resolved the model for the request but costed it against the default
+    would misreport spend silently, and the session budget guard would drift.
+    """
+    client = StubClient(StubResponse(usage=StubUsage(1_000_000, 0)))
+    resp = await _provider(client, default_model="gemini-3.5-flash-lite").generate(
+        "s", "u", model="gemini-3.6-flash"
+    )
+
+    assert resp.model == "gemini-3.6-flash"
+    assert resp.cost_usd == pytest.approx(1.50)   # flash input rate, not flash-lite's 0.30
+
+
+def test_retry_predicate_classifies_by_status_code():
+    assert _is_retryable(_api_error(429)) is True
+    assert _is_retryable(_api_error(503)) is True
+    assert _is_retryable(_api_error(400)) is False
+    assert _is_retryable(ValueError("unrelated")) is False
