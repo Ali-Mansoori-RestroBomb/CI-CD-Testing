@@ -1,0 +1,77 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+/**
+ * Who did what on a chain.
+ *
+ * A separate collection from the platform `AuditLog` on purpose. That one is
+ * read by our superadmins; this one is read by customers. Separate collections
+ * make tenant scoping structural rather than a filter somebody has to
+ * remember — and this codebase has already shipped two fail-open permission
+ * bugs that were exactly "a check somebody forgot".
+ *
+ * `AuditLog` is also the wrong shape: its `adminId` is a required ref to
+ * `Admin`, and a chain owner is a `RestaurantGroup`.
+ *
+ * Nothing here is authoritative. The books live on the `Expense` document.
+ * This is a timeline for humans, which is why a 365-day TTL is acceptable.
+ */
+const ChainAuditLogSchema = new Schema({
+  groupId: { type: Schema.Types.ObjectId, ref: 'RestaurantGroup', required: true },
+
+  /**
+   * `kind` matters as much as the id: 'superadmin' is us acting on the
+   * customer's chain, and an owner must be able to tell that apart from their
+   * own action — otherwise a support fix looks like it came from nowhere.
+   *
+   * name and title are DENORMALISED. A log that renders "deactivated by
+   * (deleted account)" is useless at exactly the moment it matters.
+   */
+  actor: {
+    kind: { type: String, enum: ['owner', 'superadmin', 'member'], required: true },
+    id: { type: Schema.Types.ObjectId, default: null },
+    name: { type: String, default: '' },
+    title: { type: String, default: '' },
+  },
+
+  action: {
+    type: String,
+    required: true,
+    enum: [
+      'member.created', 'member.updated', 'member.deactivated',
+      'member.reactivated', 'member.password_reset',
+      'finance.approved', 'finance.rejected',
+      'offer.published',
+    ],
+  },
+
+  target: {
+    type: { type: String, enum: ['member', 'expense', 'offer'], required: true },
+    id: { type: Schema.Types.ObjectId, default: null },
+    label: { type: String, default: '' },
+  },
+
+  // Access changes only, and only when something actually moved.
+  changes: {
+    added: { type: [String], default: undefined },
+    removed: { type: [String], default: undefined },
+    branches: { type: Schema.Types.Mixed, default: undefined },
+  },
+
+  // Money actions only.
+  amount: { type: Number, default: null },
+  restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', default: null },
+  note: { type: String, default: '' },
+
+  at: { type: Date, default: Date.now },
+  ip: { type: String, default: '' },
+});
+
+ChainAuditLogSchema.index({ groupId: 1, at: -1 });
+ChainAuditLogSchema.index({ 'target.id': 1, at: -1 });
+// Matches the platform AuditLog. Safe because nothing here is the record of
+// truth — see the header.
+ChainAuditLogSchema.index({ at: 1 }, { expireAfterSeconds: 365 * 24 * 60 * 60 });
+
+export default mongoose.model('ChainAuditLog', ChainAuditLogSchema);
