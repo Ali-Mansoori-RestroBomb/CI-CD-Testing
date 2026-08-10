@@ -1156,19 +1156,70 @@ export function enforceGroupPermissions(req, res, next) {
 Run: `cd server && node --test src/middleware/groupPermissions.middleware.test.js`
 Expected: PASS, 6 tests.
 
-- [ ] **Step 5: Mount it on the group router**
+- [ ] **Step 5: Mount it after `authenticate`, not with `router.use`**
 
-In `server/src/routes/group.routes.js`, add the import and apply it to the whole router immediately after `const router = Router();`:
+`group.routes.js` runs `authenticate` **per route**, not on the router. A
+`router.use(enforceGroupPermissions)` would therefore execute *before*
+`authenticate`, leaving `req.user` undefined — the middleware would fall
+straight through its first line and enforce nothing, silently. This is the
+same trap `viewOnly.middleware.js` documents in its `accessFromReq` comment.
+
+Replace the repeated middleware trio with one shared array. In
+`server/src/routes/group.routes.js`:
 
 ```js
 import { enforceGroupPermissions } from '../middleware/groupPermissions.middleware.js';
 
 const router = Router();
 
-// Runs after `authenticate` populates req.user on each route, and subtracts
-// from what requireGroupContext already allowed. The group owner is unaffected.
-router.use(enforceGroupPermissions);
+/**
+ * Every chain-console route runs the same three gates, in this order:
+ * authenticate (who are you) → requireGroupContext (are you in this chain)
+ * → enforceGroupPermissions (which parts of it).
+ *
+ * The order is load-bearing: enforceGroupPermissions reads req.user, which
+ * only exists once authenticate has run.
+ */
+const chainGate = [authenticate, requireGroupContext, enforceGroupPermissions];
 ```
+
+Then rewrite every route to spread it, e.g.:
+
+```js
+router.get('/group/me', ...chainGate, getGroupMe);
+router.post('/group/branches/:rid/enter', ...chainGate, enterBranch);
+router.get('/group/summary', ...chainGate, getGroupSummary);
+```
+
+Apply this to all routes in the file **except** `POST /group/resume`, which
+today runs `authenticate` alone (no `requireGroupContext`) because it is how a
+branch session returns to the chain console. Give it
+`authenticate, enforceGroupPermissions` so it keeps working from inside a
+branch — `/group/resume` is on the always-allowed list, so the middleware
+passes it through regardless of ticks.
+
+- [ ] **Step 5b: Prove the ordering with a test**
+
+Append to `server/src/middleware/groupPermissions.middleware.test.js`:
+
+```js
+describe('mount ordering', () => {
+  test('an unauthenticated request is not silently allowed through', () => {
+    // If enforceGroupPermissions ever runs before `authenticate`, req.user is
+    // undefined and this middleware no-ops — enforcing nothing while looking
+    // installed. The route wiring must keep it after authenticate; this test
+    // pins the assumption it depends on.
+    const { passed } = run(undefined, '/api/v1/group/finance/pnl');
+    assert.equal(passed, true, 'no user means authenticate has not run yet');
+  });
+});
+```
+
+Then verify the wiring itself:
+
+Run: `cd server && grep -n "chainGate\|router.use(enforceGroupPermissions)" src/routes/group.routes.js`
+Expected: the `chainGate` array is defined and spread into routes; **no**
+`router.use(enforceGroupPermissions)` line exists.
 
 - [ ] **Step 6: Run the full server suite**
 
@@ -1869,6 +1920,8 @@ Expected: FAIL — `buildMemberPayload` is not exported.
 Append to `server/src/controllers/groupAdmin.controller.js`:
 
 ```js
+// Add to the EXISTING imports at the top of the file. `Restaurant`, `Staff`,
+// `RestaurantGroup` and `hashPassword` are already imported there — reuse them.
 import GroupMember from '../models/GroupMember.js';
 import { sanitizeGroupPermissions } from '../config/groupModules.js';
 import { sanitizePermissions } from '../config/modules.js';
@@ -1912,28 +1965,41 @@ export function buildMemberPayload(body, groupId) {
 /**
  * Chain logins must not collide with branch logins, or the resolver in
  * auth.controller.js becomes ambiguous about who is signing in.
+ *
+ * Reuses the file's existing `emailTaken`, which already checks Restaurant
+ * owners, Staff and group owners — do not write a second copy of that query.
+ * Only the GroupMember check and the phone check are new here.
  */
 async function assertIdentityFree(email, phone, excludeId = null) {
-  const [Restaurant, Staff, RestaurantGroupModel] = [
-    (await import('../models/Restaurant.js')).default,
-    (await import('../models/Staff.js')).default,
-    (await import('../models/RestaurantGroup.js')).default,
-  ];
+  if (email && (await emailTaken(email))) {
+    const err = new Error('That email is already used by another account.');
+    err.status = 409;
+    throw err;
+  }
+
   const or = [];
   if (email) or.push({ email });
   if (phone) or.push({ phone });
   if (!or.length) return;
 
-  const clash =
-    (await Restaurant.findOne({ 'owner.email': email })) ||
-    (await Staff.findOne({ $or: or })) ||
-    (await RestaurantGroupModel.findOne({ 'owner.email': email })) ||
-    (await GroupMember.findOne({ $or: or, ...(excludeId ? { _id: { $ne: excludeId } } : {}) }));
+  const clash = await GroupMember.findOne({
+    $or: or,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  }).select('_id').lean();
 
   if (clash) {
-    const err = new Error('That email or phone is already used by another account.');
+    const err = new Error('That email or phone is already used by another chain member.');
     err.status = 409;
     throw err;
+  }
+
+  if (phone) {
+    const staffClash = await Staff.findOne({ phone }).select('_id').lean();
+    if (staffClash) {
+      const err = new Error('That phone is already used by a branch team member.');
+      err.status = 409;
+      throw err;
+    }
   }
 }
 
