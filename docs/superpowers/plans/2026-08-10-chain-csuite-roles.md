@@ -100,7 +100,6 @@ export function collectMountedPaths(app, prefix) {
   for (const layer of app._router.stack) {
     if (layer.name !== 'router' || !layer.handle?.stack) continue;
     const base = mountPath(layer);
-    if (!base.startsWith(prefix)) continue;
     for (const sub of layer.handle.stack) {
       if (sub.route?.path) {
         found.add(base + sub.route.path);
@@ -116,7 +115,12 @@ export function collectMountedPaths(app, prefix) {
       }
     }
   }
-  return [...found];
+  // Filter the ASSEMBLED path, never the router's own mount path. A router can
+  // be mounted at a shorter prefix with the area inside each route's path:
+  // `app.use('/api/v1', groupRoutes)` + `router.get('/group/me', …)`. Filtering
+  // by mount path discards that whole layer, so a guard over '/api/v1/group'
+  // would receive an empty list, pass, and check nothing.
+  return [...found].filter((p) => p.startsWith(prefix));
 }
 ```
 
@@ -146,7 +150,9 @@ const MOUNT = '/api/v1/restaurants';
  */
 const UNGOVERNED_BY_DESIGN = [
   /^\/me$/,                       // shell bootstrap — gating it blanks the dashboard
-  /^\/me\/(push-subscription|dismissed-flags|frequent-items|ordering-flow|guided-flow|fast-pos-flow)/, // per-user state
+  // Trailing boundary matters: without it, a future `/me/frequent-itemsExport`
+  // would be silently exempted by an entry written for `frequent-items`.
+  /^\/me\/(push-subscription|dismissed-flags|frequent-items|ordering-flow|guided-flow|fast-pos-flow)(?:$|\/)/, // per-user state
   /^\/sessions(\/|$)/,            // owner-gated already; logout must always work
   /^\/[^/]+\/staff\/(names|push-subscribe|push-unsubscribe)$/, // lookups + own-device alerts
 ];
@@ -165,10 +171,22 @@ describe('route coverage', () => {
     assert.deepEqual(orphans, [], `Ungoverned paths:\n  ${orphans.join('\n  ')}`);
   });
 
-  test('the walker actually found the route table', () => {
-    // A decoder regression would silently return [] and make the test above
-    // pass while checking nothing.
-    assert.ok(collectMountedPaths(app, MOUNT).length > 250);
+  test('the walker actually decoded the route table', () => {
+    // Two failure modes, and a count alone only catches the first.
+    // Collapse: a decoder regression returns [] and the test above passes
+    // while checking nothing.
+    const paths = collectMountedPaths(app, MOUNT);
+    assert.ok(paths.length > 250, `only ${paths.length} paths collected`);
+
+    // Corruption: mismatched param names, an unmatched param encoding left as
+    // a raw regex fragment, a dropped segment. None of those change the COUNT,
+    // so content has to be asserted too.
+    assert.ok(
+      paths.includes('/api/v1/restaurants/:restaurantId/orders'),
+      'a known concrete route is missing — the decoder mangled its path'
+    );
+    const mangled = paths.filter((p) => /[([?^$]/.test(p));
+    assert.deepEqual(mangled, [], 'these paths still contain regex fragments');
   });
 });
 ```
