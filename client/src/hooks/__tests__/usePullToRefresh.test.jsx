@@ -149,6 +149,27 @@ describe('usePullToRefresh — scrollRef container', () => {
     expect(onRefresh).not.toHaveBeenCalled();
   });
 
+  it('does not arm when scrollRef is supplied but .current is still null', () => {
+    // The scenario from the Task 5 review, round 1: SpotMapPage locks body scroll
+    // for its entire lifetime (`document.body.style.overflow = 'hidden'`), so
+    // document.scrollingElement.scrollTop is pinned at 0 the whole time the page is
+    // mounted — the scrollTop gate alone can never block a stray gesture there. Before
+    // this fix, `scroller() = scrollRef?.current || document.scrollingElement` fell
+    // through to `document.scrollingElement` whenever the ref hadn't resolved yet
+    // (behind a loading gate, or — as on SpotMapPage — a screen with sibling branches
+    // that never render the ref'd container at all, like OrderScreen/FlashHome), and
+    // the old containment check (`const container = scrollRef?.current; if (container
+    // && !container.contains(e.target)) return;`) was skipped outright when
+    // `container` was null — so a supplied-but-unmounted scrollRef degraded silently
+    // to page-scroll semantics: any drag anywhere on the page could arm it.
+    const scrollRef = { current: null };
+    const onRefresh = vi.fn();
+    const { result } = renderHook(() => usePullToRefresh(onRefresh, { scrollRef }));
+    act(() => { fire(document, 'touchstart', 0, 0); fire(document, 'touchmove', 0, 300); fire(document, 'touchend', 0, 300); });
+    expect(result.current.state).toBe('idle');
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
   it('keeps working once the container mounts after the first render (regression)', async () => {
     // Regression construction, chosen deliberately: a screen that renders behind a
     // loading state typically starts scrollRef.current at null, and — verified by

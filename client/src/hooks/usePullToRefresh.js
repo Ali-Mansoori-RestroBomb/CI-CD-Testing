@@ -58,9 +58,18 @@ export default function usePullToRefresh(onRefresh, { scrollRef } = {}) {
       // containment check to stay scoped to its container — otherwise any drag
       // anywhere on the page (a sibling cart sidebar, a filter chip row, ...) arms the
       // gesture as long as the ref'd container happens to be scrolled to top. Page-scroll
-      // mode (no scrollRef) has no container to scope to, so it is intentionally exempt.
-      const container = scrollRef?.current;
-      if (container && !container.contains(e.target)) return;
+      // mode (no scrollRef at ALL) has no container to scope to, so it is intentionally
+      // exempt — but a *supplied* scrollRef whose .current is still null (the container
+      // hasn't mounted yet: behind a loading gate, or a sibling branch — OrderScreen,
+      // FlashHome — that never renders it at all) must NOT fall through to page-scroll
+      // behaviour. Opting into scrollRef mode is a declaration that only that container
+      // matters, and a screen that locks body scroll for its lifetime (SpotMapPage sets
+      // document.body.style.overflow = 'hidden' unconditionally) keeps
+      // document.scrollingElement.scrollTop pinned at 0 the whole time it's mounted, so
+      // the scrollTop gate below can never block a stray gesture on its own — containment
+      // must be checked, and a null container contains nothing. Hence: mandatory
+      // containment whenever scrollRef was supplied, resolved or not.
+      if (scrollRef && !scrollRef.current?.contains(e.target)) return;
       if ((scroller()?.scrollTop || 0) > 0) return;
       const t = e.touches[0];
       if (!t) return;
