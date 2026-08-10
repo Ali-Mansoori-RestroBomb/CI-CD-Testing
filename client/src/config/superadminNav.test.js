@@ -6,14 +6,18 @@ const support = { role: 'support', permissions: ['dashboard', 'restaurants', 'co
 const sales = { role: 'sales', permissions: ['dashboard', 'leads', 'restaurants'] };
 
 describe('superadmin nav registry', () => {
-  it('gives every destination an icon', () => {
-    const missing = SUPERADMIN_NAV.filter((e) => !e.icon).map((e) => e.to);
+  it('gives every visible destination an icon', () => {
+    // navHidden entries (create pages with no sidebar link) carry no label/icon
+    // by design — they exist only so canAccess and the router know about them.
+    const missing = SUPERADMIN_NAV.filter((e) => !e.navHidden && !e.icon).map((e) => e.to);
     expect(missing).toEqual([]);
   });
 
-  it('gives every destination a permission and a group', () => {
-    const bad = SUPERADMIN_NAV.filter((e) => !e.permission || !e.group).map((e) => e.to);
-    expect(bad).toEqual([]);
+  it('gives every destination a permission, and every visible one a group', () => {
+    const badPermission = SUPERADMIN_NAV.filter((e) => !e.permission).map((e) => e.to);
+    expect(badPermission).toEqual([]);
+    const badGroup = SUPERADMIN_NAV.filter((e) => !e.navHidden && !e.group).map((e) => e.to);
+    expect(badGroup).toEqual([]);
   });
 
   it('has no duplicate paths', () => {
@@ -21,15 +25,21 @@ describe('superadmin nav registry', () => {
     expect(new Set(paths).size).toBe(paths.length);
   });
 
-  it('includes the two destinations that were orphaned from the sidebar', () => {
+  it('includes the destination that was orphaned from the sidebar, and deliberately omits /superadmin/leads', () => {
     const paths = SUPERADMIN_NAV.map((e) => e.to);
     expect(paths).toContain('/superadmin/complaints');
-    expect(paths).toContain('/superadmin/leads');
+    // /superadmin/leads is NOT in the registry on purpose: LeadsPage.jsx is a
+    // 5-line <Navigate to="/superadmin/pipeline" replace /> stub (kept as a
+    // standalone route in App.jsx, outside SuperadminLayout, only so old
+    // links/bookmarks keep resolving). Its real destination, /superadmin/pipeline,
+    // already has its own registry entry — re-adding /superadmin/leads would
+    // resurrect the duplicate-nav-entry bug this registry exists to prevent.
+    expect(paths).not.toContain('/superadmin/leads');
   });
 
-  it('shows root everything', () => {
+  it('shows root everything visible (navHidden entries are excluded from the sidebar)', () => {
     const count = navGroupsForUser(root).reduce((n, g) => n + g.links.length, 0);
-    expect(count).toBe(SUPERADMIN_NAV.length);
+    expect(count).toBe(SUPERADMIN_NAV.filter((e) => !e.navHidden).length);
   });
 
   it('hides payments and pipeline from support', () => {
@@ -58,6 +68,21 @@ describe('superadmin nav registry', () => {
     expect(salesTabs.map((t) => t.to)).not.toContain('/superadmin/support');
   });
 
+  it('gives sales exactly three mobile tabs now that Leads (rank 60) is gone', () => {
+    // Before the fix, sales' ranked candidates were Command Center (10),
+    // Restaurants (40), Pipeline (50), Leads (60) — four tabs, with the last
+    // being a duplicate of Pipeline that could never render as active. With
+    // /superadmin/leads removed from the registry, no other entry the sales
+    // permission set (dashboard, leads, restaurants) can reach carries a
+    // mobileRank, so the honest result is three tabs, not a padded four.
+    const salesTabs = mobileTabsForUser(sales);
+    expect(salesTabs.map((t) => t.to)).toEqual([
+      '/superadmin',
+      '/superadmin/restaurants',
+      '/superadmin/pipeline',
+    ]);
+  });
+
   it('answers access questions for route guarding', () => {
     expect(canAccess(support, '/superadmin/payments')).toBe(false);
     expect(canAccess(root, '/superadmin/payments')).toBe(true);
@@ -69,6 +94,27 @@ describe('superadmin nav registry', () => {
     expect(canAccess(root, '/superadmin/restaurants/abc123')).toBe(true);
     expect(canAccess(support, '/superadmin/restaurants/new')).toBe(true);
     expect(canAccess(sales, '/superadmin/payments/anything')).toBe(false);
+  });
+
+  it('reaches navHidden create routes via their own registry entries', () => {
+    // marketing-kits/new prefix-matches nothing else in the registry
+    // (marketing-kits/leads is a sibling, not an ancestor) and the bare
+    // /superadmin entry is exact-match-only by design — without its own
+    // entry this path is unreachable for everyone, including root.
+    expect(canAccess(root, '/superadmin/marketing-kits/new')).toBe(true);
+    expect(canAccess(support, '/superadmin/marketing-kits/new')).toBe(true); // support holds 'restaurants'
+    expect(canAccess(sales, '/superadmin/payments/anything')).toBe(false); // unrelated permission stays denied
+  });
+
+  it('never surfaces navHidden entries in a sidebar group or a mobile tab, for any role', () => {
+    for (const user of [root, support, sales]) {
+      const groupPaths = navGroupsForUser(user).flatMap((g) => g.links.map((l) => l.to));
+      const tabPaths = mobileTabsForUser(user).map((t) => t.to);
+      expect(groupPaths).not.toContain('/superadmin/restaurants/new');
+      expect(groupPaths).not.toContain('/superadmin/marketing-kits/new');
+      expect(tabPaths).not.toContain('/superadmin/restaurants/new');
+      expect(tabPaths).not.toContain('/superadmin/marketing-kits/new');
+    }
   });
 
   it('denies unmapped paths; registry omission fails loudly', () => {

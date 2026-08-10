@@ -21,20 +21,36 @@ import {
  * Tabs are derived per role by filtering on permission then taking the top N,
  * so support and sales get different tabs from one list with no per-role arrays
  * to drift.
+ *
+ * `navHidden`: the entry exists purely so `canAccess` (and the registry↔router
+ * tests) know about a route — it never renders in the sidebar or the mobile tab
+ * bar. Use this for "create" pages that were deliberately pulled off the nav
+ * (spec §1.2: they live as a primary button on their list page instead) but
+ * still need a permission to be reachable by a route guard. Without an entry —
+ * hidden or not — a path prefix-matches nothing and `canAccess` denies everyone,
+ * including root (see `/superadmin/marketing-kits/new`, fixed here after
+ * shipping with no registry entry at all).
  */
 export const SUPERADMIN_NAV = [
   { to: '/superadmin', label: 'Command Center', icon: IconDashboard, group: 'Overview', permission: 'dashboard', mobileRank: 10 },
 
   { to: '/superadmin/restaurants', label: 'Restaurants', icon: IconShoppingBag, group: 'Stores', permission: 'restaurants', mobileRank: 40 },
+  { to: '/superadmin/restaurants/new', permission: 'restaurants', navHidden: true },
   { to: '/superadmin/groups', label: 'Chains', icon: IconLayers, group: 'Stores', permission: 'restaurants' },
   { to: '/superadmin/marketing-kits/leads', label: 'Kit Upsell Leads', icon: IconUpsell, group: 'Stores', permission: 'restaurants' },
+  { to: '/superadmin/marketing-kits/new', permission: 'restaurants', navHidden: true },
 
   { to: '/superadmin/support', label: 'Support Queue', icon: IconSupport, group: 'Support', permission: 'support_queue', mobileRank: 20 },
   { to: '/superadmin/complaints', label: 'Complaints', icon: IconComplaints, group: 'Support', permission: 'complaints', mobileRank: 70 },
   { to: '/superadmin/alerts', label: 'Alerts', icon: IconNotifications, group: 'Support', permission: 'alerts', mobileRank: 30 },
 
   { to: '/superadmin/pipeline', label: 'Pipeline', icon: IconRoute, group: 'Growth', permission: 'leads', mobileRank: 50 },
-  { to: '/superadmin/leads', label: 'Leads', icon: IconTeam, group: 'Growth', permission: 'leads', mobileRank: 60 },
+  // /superadmin/leads is deliberately absent: LeadsPage.jsx is a 5-line
+  // <Navigate to="/superadmin/pipeline" replace /> stub, kept (outside
+  // SuperadminLayout, see App.jsx) only so old links/bookmarks still resolve.
+  // A registry entry here would show "Leads" and "Pipeline" as two sidebar
+  // rows landing on the same page, both with IconTeam, and "Leads" would eat
+  // a mobile tab slot it can never actually render as active.
 
   { to: '/superadmin/payments', label: 'Payments', icon: IconCreditCard, group: 'Money', permission: 'payments' },
   { to: '/superadmin/revenue', label: 'Revenue', icon: IconChart, group: 'Money', permission: 'revenue' },
@@ -60,14 +76,19 @@ function hasPermission(user, permission) {
   return (user.permissions || []).includes(permission);
 }
 
-/** Entries this user may reach, in registry order. */
-function entriesForUser(user) {
-  return SUPERADMIN_NAV.filter((e) => hasPermission(user, e.permission));
+/**
+ * Entries this user may reach, in registry order, excluding `navHidden` ones.
+ * Only feeds the two nav-rendering functions below — `canAccess` reads
+ * `SUPERADMIN_NAV` directly so hidden entries (create pages with no sidebar
+ * link) still gate access correctly.
+ */
+function visibleEntriesForUser(user) {
+  return SUPERADMIN_NAV.filter((e) => !e.navHidden && hasPermission(user, e.permission));
 }
 
 /** Grouped nav for AppLayout's `sidebarGroups` prop. Never emits an empty group. */
 export function navGroupsForUser(user) {
-  const allowed = entriesForUser(user);
+  const allowed = visibleEntriesForUser(user);
   return GROUP_ORDER
     .map((section) => ({
       section,
@@ -80,7 +101,7 @@ export function navGroupsForUser(user) {
 
 /** Up to `max` phone tabs, chosen by mobileRank among what this user may reach. */
 export function mobileTabsForUser(user, max = 4) {
-  return entriesForUser(user)
+  return visibleEntriesForUser(user)
     .filter((e) => e.mobileRank != null)
     .sort((a, b) => a.mobileRank - b.mobileRank)
     .slice(0, max)
@@ -91,11 +112,15 @@ export function mobileTabsForUser(user, max = 4) {
  * Whether this user may reach a path — used by the route guard.
  *
  * Uses longest-prefix matching for specific entries: `/superadmin/restaurants/123`
- * and `/superadmin/restaurants/new` both inherit permissions from the
- * `/superadmin/restaurants` entry. The `/superadmin` root entry matches only its
- * exact path, never as an ancestor — this is the feature: unmapped paths are
- * denied, and a new route must be added to the registry to become reachable.
- * Registry omission fails loudly (false) rather than silently (fallback to dashboard).
+ * inherits its permission from the parent `/superadmin/restaurants` entry (no
+ * detail-route entry exists for it). `/superadmin/restaurants/new` has its own
+ * exact, `navHidden` entry instead — a bare "new" segment would otherwise
+ * prefix-match nothing (`marketing-kits/new` has no `marketing-kits` ancestor
+ * entry at all) and silently deny everyone, including root. The `/superadmin`
+ * root entry matches only its exact path, never as an ancestor — this is the
+ * feature: unmapped paths are denied, and a new route must be added to the
+ * registry to become reachable. Registry omission fails loudly (false) rather
+ * than silently (fallback to dashboard).
  */
 export function canAccess(user, path) {
   // Find all matching entries: exact match or path starts with entry + '/'

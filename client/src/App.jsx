@@ -137,6 +137,12 @@ function App() {
         <Route path="/register" element={<Navigate to="/login" replace />} />
         <Route path="/superadmin/login" element={<SuperadminLogin />} />
         <Route path="/superadmin/change-password" element={<ChangePasswordPage />} />
+        {/* Deliberate redirect stub for an old bookmark: /superadmin/leads used to be a
+            real nav destination, now folded into Pipeline. Kept working but deliberately
+            NOT nested under SuperadminLayout, so it never needs a SUPERADMIN_NAV entry —
+            the nav registry↔router tests (superadminNav.routes.test.js) only require
+            routes inside the SuperadminLayout block to be registered. */}
+        <Route path="/superadmin/leads" element={<LeadsPage />} />
         {/* Chrome-free full-screen POS — outside OwnerLayout, provides its own auth + RestaurantProvider */}
         <Route path="/pos" element={<FullScreenPos />} />
         {/* Group owner consolidated dashboard — cookie-based session, outside OwnerLayout */}
@@ -245,7 +251,6 @@ function App() {
           <Route path="support" element={<SupportQueuePage />} />
           <Route path="alerts" element={<AlertsPage />} />
           <Route path="pipeline" element={<PipelinePage />} />
-          <Route path="leads" element={<LeadsPage />} />
           <Route path="payments" element={<PaymentsPage />} />
           <Route path="revenue" element={<RevenuePage />} />
           <Route path="admins" element={<AdminManagementPage />} />
