@@ -15,7 +15,7 @@ const labelClass = 'block text-sm font-medium text-neutral-700 dark:text-neutral
  * screen is what gets saved — so a later change to the preset never silently
  * rewrites somebody's access.
  */
-export default function GroupMemberEditor({ groupId, branches, member, onSaved, onCancel, basePath }) {
+export default function GroupMemberEditor({ groupId, branches, member, onSaved, onCancel, basePath, presets }) {
   const root = basePath || `/superadmin/groups/${groupId}`;
   const [form, setForm] = useState(() => ({
     name: member?.name || '',
@@ -113,13 +113,22 @@ export default function GroupMemberEditor({ groupId, branches, member, onSaved, 
             onChange={(e) => {
               const key = e.target.value;
               setForm((f) => ({ ...f, preset: key }));
+              if (!key) return;
               // Seeds the ticks; the admin can then adjust them freely.
-              if (key) {
-                axios
-                  .get(`/superadmin/group-role-presets/${key}`)
-                  .then(({ data }) => { setPerms(data.permissions || []); })
-                  .catch(() => {});
+              //
+              // `presets` is supplied by the chain console, which already has
+              // them from /group/members/meta. Without it this fell back to the
+              // superadmin-only endpoint, which 403s for a chain owner — and
+              // the .catch swallowed it, so choosing "CFO" did nothing at all
+              // and said nothing about why.
+              if (presets?.[key]) {
+                setPerms(presets[key].permissions || []);
+                return;
               }
+              axios
+                .get(`/superadmin/group-role-presets/${key}`)
+                .then(({ data }) => { setPerms(data.permissions || []); })
+                .catch(() => { setError('Could not load that preset. Set the ticks manually below.'); });
             }}
             className={inputClass}
           >

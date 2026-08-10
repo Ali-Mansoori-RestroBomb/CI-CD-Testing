@@ -4,8 +4,19 @@ import { enforceGroupPermissions, requireChainOwner } from '../middleware/groupP
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
 import * as groupTeam from '../controllers/groupTeam.controller.js';
+import { validateObjectId } from '../middleware/validateObjectId.js';
 
 const router = Router();
+
+/**
+ * A malformed id is a 400, not a 500.
+ *
+ * Without this, `/group/members/not-an-id` reaches Mongoose, throws a
+ * CastError, and surfaces as a server error plus Sentry noise — on a screen a
+ * customer is looking at. `:rid` covers branch entry, `:mid` the Team routes.
+ * The superadmin router has carried the same guard since it was written.
+ */
+router.use(validateObjectId('rid', 'mid'));
 
 /**
  * Every chain-console route runs the same three gates, in this order:

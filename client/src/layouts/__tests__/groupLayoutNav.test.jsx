@@ -64,3 +64,16 @@ describe('Team is the owner\'s alone', () => {
     expect(visibleNavFor({ permissions: [] }).map((i) => i.label)).not.toContain('Team');
   });
 });
+
+describe('before /group/me answers', () => {
+  test('shows nothing rather than guessing', () => {
+    // `undefined` = not answered yet, distinct from `null` = the owner.
+    // Starting at null flashed the OWNER's full nav — Team included — at every
+    // executive for one frame.
+    expect(visibleNavFor(undefined)).toEqual([]);
+  });
+
+  test('null still means the owner, and still means everything', () => {
+    expect(visibleNavFor(null).map((i) => i.label)).toContain('Team');
+  });
+});

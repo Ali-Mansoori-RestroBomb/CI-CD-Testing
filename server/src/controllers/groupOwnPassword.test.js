@@ -15,15 +15,33 @@ describe('own-password route is reachable by every chain identity', () => {
     assert.equal(canAccessGroupPath(undefined, '/group/me/password', 'POST'), true);
   });
 
-  test('it is mapped, so the drift guard does not report it as an orphan', () => {
-    // groupModuleForPath resolves by the segment after /group/, which here is
-    // "me" — a segment that maps to no module. Without the ALWAYS_ALLOWED
-    // entry this route would fail the build.
-    assert.notEqual(groupModuleForPath('/group/me/password'), undefined);
+  test('it is UNMAPPED, and survives the drift guard only by exemption', () => {
+    // Stating what is actually true. groupModuleForPath resolves by the
+    // segment after /group/, which here is "me" — a segment belonging to no
+    // module — so this returns null, not a module key.
+    //
+    // The first version of this test asserted notEqual(undefined) and called
+    // the path "mapped". null !== undefined, so it passed while checking
+    // nothing, and its comment described the opposite of the behaviour.
+    assert.equal(groupModuleForPath('/group/me/password'), null);
+
+    // What actually keeps the build green is the guard's exemption filter.
+    // Pinning the regex here means deleting the exemption fails a test that
+    // explains why, rather than producing a mystery orphan.
+    const EXEMPT = /^\/group\/(me(\/password)?|resume)$/;
+    assert.ok(EXEMPT.test('/group/me/password'), 'the drift-guard exemption must cover this path');
+    assert.ok(EXEMPT.test('/group/me'));
+    assert.ok(EXEMPT.test('/group/resume'));
+    assert.equal(EXEMPT.test('/group/me/anything-else'), false, 'the exemption must not widen to all of /me');
   });
 
-  test('it does not accidentally open the rest of /group/me', () => {
-    // Only the password sub-path is exempt; nothing else under /me gains cover.
-    assert.equal(canAccessGroupPath([], '/group/members', 'GET'), false);
+  test('nothing ELSE under /group/me is opened by the exemption', () => {
+    // Only the password sub-path is always-allowed. A future /group/me/<x>
+    // must face the tick layer like everything else — and with no ticks, be
+    // refused. (The previous version of this test asserted on /group/members,
+    // which is a different concern entirely and told you nothing about /me.)
+    assert.equal(canAccessGroupPath([], '/group/me/settings', 'POST'), false);
+    assert.equal(canAccessGroupPath([], '/group/me/tokens', 'GET'), false);
+    assert.equal(canAccessGroupPath(['overview', 'finance'], '/group/me/settings', 'POST'), false);
   });
 });

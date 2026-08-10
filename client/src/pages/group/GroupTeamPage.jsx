@@ -14,11 +14,15 @@ import { getGroupTeamMeta } from '../../api/group.js';
  */
 export default function GroupTeamPage() {
   const [branches, setBranches] = useState([]);
+  // The presets come down with the branches and are handed to the editor. The
+  // editor's own fallback is a superadmin-only endpoint that 403s for an owner,
+  // and the failure was swallowed — picking "CFO" simply did nothing.
+  const [presets, setPresets] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     getGroupTeamMeta()
-      .then((d) => setBranches(d.branches || []))
+      .then((d) => { setBranches(d.branches || []); setPresets(d.presets || null); })
       .catch(() => setError('Could not load your chain details.'));
   }, []);
 
@@ -31,7 +35,7 @@ export default function GroupTeamPage() {
         </p>
       </header>
       {error && <p className="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-      <GroupMembersPanel basePath="/group" branches={branches} />
+      <GroupMembersPanel basePath="/group" branches={branches} presets={presets} />
       <div className="mt-6">
         <ChangePasswordCard />
       </div>

@@ -91,6 +91,11 @@ const navItems = [
  * 403s on click reads as a broken app rather than a restricted one.
  */
 export function visibleNavFor(member) {
+  // Not answered yet: show nothing rather than guessing. Guessing "owner"
+  // flashes tabs an executive cannot open; guessing "executive" would flash
+  // an empty sidebar at the owner. An empty nav for one frame is the only
+  // honest answer, and it is the one that cannot mislead.
+  if (member === undefined) return [];
   if (!member) return navItems;
   const perms = member.permissions || [];
   return navItems.filter((item) => {
@@ -105,7 +110,11 @@ export function visibleNavFor(member) {
 export default function GroupLayout() {
   const navigate = useNavigate();
   const [groupName, setGroupName] = useState('Your group');
-  const [member, setMember] = useState(null);
+  // `undefined` means "not answered yet", distinct from `null` = "the owner".
+  // Starting at null made every executive see the OWNER's full nav — Team
+  // included — for the frame before /group/me resolved. Brief, but it flashes
+  // a door they will never be allowed through.
+  const [member, setMember] = useState(undefined);
 
   useEffect(() => {
     let cancelled = false;

@@ -23,7 +23,7 @@ function IconUsers(props) {
  *   in the URL; the chain console takes it from the token, so its base is just
  *   '/group'. One component, two mounts — a second copy would drift.
  */
-export default function GroupMembersPanel({ groupId, branches = [], basePath }) {
+export default function GroupMembersPanel({ groupId, branches = [], basePath, presets }) {
   const root = basePath || `/superadmin/groups/${groupId}`;
   const [members, setMembers] = useState([]);
   const [editing, setEditing] = useState(null);   // member object, or 'new'
@@ -171,6 +171,7 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath }) 
           onSaved={() => { setEditing(null); load(); }}
           onCancel={() => setEditing(null)}
           basePath={basePath}
+          presets={presets}
         />
       )}
     </div>
