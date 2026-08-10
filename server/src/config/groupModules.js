@@ -1,0 +1,182 @@
+/**
+ * Permissions for the chain console (/api/v1/group/*).
+ *
+ * A deliberate SIBLING of config/modules.js rather than a reuse of it. The path
+ * shapes genuinely differ — `/group/<area>/<sub>` against
+ * `/restaurants/<rid>/<area>` — and one function serving both would be harder
+ * to read than two that each do one thing.
+ *
+ * ── The critical difference from modules.js: this fails CLOSED ─────────────
+ * Under /restaurants/* an unmapped path is ALLOWED, because the route's own
+ * role gate still runs beneath it. Here the only gate is requireGroupContext,
+ * which asks "are you in this group at all" — every member passes it. Failing
+ * open would make any newly added group route readable by every executive.
+ *
+ * The cost is a mystery 403 when someone adds a route and forgets to map it,
+ * which the drift guard in the test turns into a build failure instead.
+ */
+
+export const GROUP_MODULES = [
+  {
+    key: 'overview',
+    label: 'Chain overview',
+    hint: 'Consolidated summary across all branches',
+    segments: [{ key: 'summary', label: 'Summary' }],
+    actions: [],
+  },
+  {
+    key: 'reports',
+    label: 'Reports',
+    hint: 'Sales, expenses, discounts, offers, leaderboard, payments',
+    segments: [
+      { key: 'sales', label: 'Sales' },
+      { key: 'expenses', label: 'Expenses' },
+      { key: 'discounts', label: 'Discounts' },
+      { key: 'offers', label: 'Offer performance' },
+      { key: 'leaderboard', label: 'Branch leaderboard' },
+      { key: 'payments', label: 'Payments' },
+      { key: 'export', label: 'Export to file' },
+    ],
+    actions: [],
+  },
+  {
+    key: 'finance',
+    label: 'Finance',
+    hint: 'P&L, GST, cash position, expense approvals',
+    segments: [
+      { key: 'pnl', label: 'Profit & loss' },
+      { key: 'gst', label: 'GST' },
+      { key: 'cash', label: 'Cash position' },
+      { key: 'approvals', label: 'Expense approvals' },
+    ],
+    actions: [
+      {
+        key: 'approve',
+        label: 'Approve or reject expenses',
+        match: [['POST', /^\/group\/finance\/approvals\/[^/]+\/[^/]+$/]],
+      },
+    ],
+  },
+  {
+    key: 'offers',
+    label: 'Chain offers',
+    hint: 'Create and toggle offers across branches',
+    segments: [],
+    actions: [
+      {
+        key: 'publish',
+        label: 'Create and toggle offers',
+        match: [
+          ['POST', /^\/group\/offers$/],
+          ['PATCH', /^\/group\/offers\/toggle$/],
+        ],
+      },
+    ],
+  },
+  {
+    key: 'branches',
+    label: 'Branches',
+    hint: 'Open an individual branch dashboard',
+    segments: [],
+    actions: [
+      { key: 'enter', label: 'Open a branch', match: [['POST', /^\/group\/branches\/[^/]+\/enter$/]] },
+    ],
+  },
+];
+
+const MODULE_BY_KEY = new Map(GROUP_MODULES.map((m) => [m.key, m]));
+
+/**
+ * Every key an admin may store.
+ *
+ * `branches` and `offers` get no `:view` key: the branch list rides on
+ * GET /group/me (always allowed) and the offers list is covered by
+ * `offers:view` only because GET /group/offers genuinely exists. A key that
+ * governs no real path would be a tick that enforces nothing, which is worse
+ * than no tick at all — the admin would believe they had restricted something.
+ */
+export const ALL_GROUP_PERMISSION_KEYS = GROUP_MODULES.flatMap((m) => [
+  m.key,
+  ...(m.key === 'branches' ? [] : [`${m.key}:view`]),
+  ...m.segments.map((sg) => `${m.key}:${sg.key}`),
+  ...m.actions.map((a) => `${m.key}:${a.key}`),
+]);
+
+/** Paths every signed-in member reaches regardless of ticks. */
+const ALWAYS_ALLOWED = [
+  /^\/group\/me$/,      // console bootstrap — gating it blanks the app
+  /^\/group\/resume$/,  // leaving a branch must never be blocked
+];
+
+/**
+ * Which module governs this path, or null if none does.
+ *
+ * Unlike modules.js, null here means REFUSED (see the file header).
+ */
+export function groupModuleForPath(pathname) {
+  const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
+  if (parts[0] !== 'group' || !parts[1]) return null;
+  const area = parts[1];
+  if (area === 'summary') return 'overview';
+  if (MODULE_BY_KEY.has(area)) return area;
+  return null;
+}
+
+/** The sub-area inside the module, e.g. "pnl" for /group/finance/pnl. */
+function groupFeatureForPath(pathname) {
+  const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
+  if (parts[1] === 'summary') return 'summary';
+  // /group/reports/export/:report needs the underlying report key too.
+  if (parts[1] === 'reports' && parts[2] === 'export') return 'export';
+  return parts[2] || null;
+}
+
+/** @returns {boolean} may a member holding `permissions` make this request? */
+export function canAccessGroupPath(permissions, pathname, method = 'GET') {
+  const path = String(pathname || '').split('?')[0];
+  if (ALWAYS_ALLOWED.some((rx) => rx.test(path))) return true;
+  if (!Array.isArray(permissions) || permissions.length === 0) return false;
+
+  const modKey = groupModuleForPath(path);
+  if (!modKey) return false;                       // unmapped ⇒ refused
+
+  const verb = String(method || 'GET').toUpperCase();
+  const mod = MODULE_BY_KEY.get(modKey);
+
+  // A write action ticked on top of a narrower grant.
+  for (const action of mod?.actions || []) {
+    if (!permissions.includes(`${modKey}:${action.key}`)) continue;
+    for (const [m, rx] of action.match) {
+      if (m === verb && rx.test(path)) return true;
+    }
+  }
+
+  // Writes need either full module access or an explicit action key. Holding
+  // the module wholesale is the only blanket write grant.
+  const isWrite = verb !== 'GET' && verb !== 'HEAD';
+  if (isWrite) return permissions.includes(modKey);
+
+  if (permissions.includes(modKey)) return true;
+  if (permissions.includes(`${modKey}:view`)) return true;
+
+  const feature = groupFeatureForPath(path);
+  if (feature && permissions.includes(`${modKey}:${feature}`)) {
+    // Exporting is two powers: the right to export AND the right to the
+    // report being exported.
+    if (feature === 'export') {
+      const parts = path.split('/').filter(Boolean);
+      const report = parts[3];
+      return !report || permissions.includes(`${modKey}:${report}`);
+    }
+    return true;
+  }
+  return false;
+}
+
+/** Drop anything that is not a real key, and de-duplicate. */
+export function sanitizeGroupPermissions(input) {
+  if (!Array.isArray(input)) return undefined;
+  const valid = new Set(ALL_GROUP_PERMISSION_KEYS);
+  const clean = [...new Set(input.map((k) => String(k ?? '').trim()).filter((k) => valid.has(k)))];
+  return clean.length ? clean : undefined;
+}
