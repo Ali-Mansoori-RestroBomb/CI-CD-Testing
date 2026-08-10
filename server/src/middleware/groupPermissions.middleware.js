@@ -1,4 +1,4 @@
-import { canAccessGroupPath, groupModuleForPath } from '../config/groupModules.js';
+import { canAccessGroupPath, groupModuleForPath, OWNER_ONLY_MODULE } from '../config/groupModules.js';
 
 const MOUNT = '/api/v1';
 
@@ -42,8 +42,10 @@ function isChainMember(user) {
  */
 export function requireChainOwner(req, res, next) {
   const u = req.user;
-  const isExecutive = u?.role === GROUP_MEMBER_ROLE || Boolean(u?.groupMemberId);
-  if (u?.groupId && !isExecutive) return next();
+  // Calls isChainMember rather than repeating its two clauses. A second literal
+  // copy of the classifier is how the role-only check survived here once
+  // already: fixing one copy would not fix the other.
+  if (u?.groupId && !isChainMember(u)) return next();
   return res.status(403).json({
     error: 'Only the chain owner can manage chain members.',
     code: 'CHAIN_OWNER_ONLY',
@@ -60,9 +62,21 @@ export function enforceGroupPermissions(req, res, next) {
 
   if (canAccessGroupPath(req.user.groupPerms, path, req.method)) return next();
 
+  // "Ask the chain owner to enable it" is true of every area EXCEPT the
+  // owner-only ones, which no tick can ever open. Telling an executive to go
+  // ask for a permission that cannot exist sends them on an errand with no end.
+  const modKey = groupModuleForPath(path);
+  if (modKey === OWNER_ONLY_MODULE) {
+    return res.status(403).json({
+      error: 'Only the chain owner can manage chain members.',
+      code: 'CHAIN_OWNER_ONLY',
+      module: modKey,
+    });
+  }
+
   return res.status(403).json({
     error: 'Your account does not have access to this area. Ask the chain owner to enable it.',
     code: 'GROUP_FORBIDDEN',
-    module: groupModuleForPath(path),
+    module: modKey,
   });
 }

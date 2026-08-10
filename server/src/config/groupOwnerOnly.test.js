@@ -41,6 +41,17 @@ describe('owner-only paths', () => {
     }
   });
 
+  test('ISOLATION: even if the sentinel became tickable, the short-circuit refuses', () => {
+    // The two protections are redundant by design — remove the OWNER_ONLY
+    // short-circuit and the sentinel still fails closed, because it is not a
+    // real module key. That redundancy is deliberate, but it means the tests
+    // above stay green if the short-circuit is deleted, so none of them
+    // actually pins it. This one does: it feeds the sentinel in AS a tick, so
+    // the only thing that can still produce `false` is the short-circuit.
+    assert.equal(canAccessGroupPath([OWNER_ONLY_MODULE], '/group/members', 'GET'), false);
+    assert.equal(canAccessGroupPath([OWNER_ONLY_MODULE, `${OWNER_ONLY_MODULE}:view`], '/group/members', 'POST'), false);
+  });
+
   test('the sentinel can never be stored as a permission', () => {
     assert.equal(ALL_GROUP_PERMISSION_KEYS.includes(OWNER_ONLY_MODULE), false);
     assert.equal(sanitizeGroupPermissions([OWNER_ONLY_MODULE]), undefined);
@@ -78,6 +89,15 @@ describe('requireChainOwner', () => {
     // a role-only check would wave this straight through.
     assert.equal(runGate({ role: 'custom', groupId: 'g1', groupMemberId: 'm1', actingAs: 'group' }).passed, false);
     assert.equal(runGate({ role: 'owner', groupId: 'g1', groupMemberId: 'm1', actingAs: 'group' }).passed, false);
+  });
+
+  test('the OWNER acting inside a branch still passes', () => {
+    // The mirror of the executive-in-branch case above, and the shape
+    // enterBranch actually mints for the chain owner: role 'owner',
+    // actingAs 'group', groupId set, and crucially NO groupMemberId. If the
+    // classifier ever widened to "anyone in a branch", the owner would lose
+    // their own Team screen the moment they visited a branch.
+    assert.equal(runGate({ role: 'owner', groupId: 'g1', actingAs: 'group', restaurantId: 'r1' }).passed, true);
   });
 
   test('a non-chain identity is refused', () => {
