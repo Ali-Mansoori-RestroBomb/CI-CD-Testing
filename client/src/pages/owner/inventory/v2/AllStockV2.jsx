@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRestaurant } from '../../../../context/RestaurantContext.jsx';
+import { listStock } from '../../../../api/stockV2.js';
+import StockRowSheet from './StockRowSheet.jsx';
+
+/** Inline SVG — the client has no icon library and emoji are not permitted. */
+function SearchIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"
+         className="h-4 w-4" aria-hidden="true">
+      <circle cx="9" cy="9" r="6" />
+      <path d="M13.5 13.5 17 17" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+const STATUS_STYLE = {
+  out: 'bg-red-50 text-red-700 border-red-200',
+  low: 'bg-amber-50 text-amber-800 border-amber-200',
+  ok: 'bg-slate-50 text-slate-600 border-slate-200',
+};
+const STATUS_LABEL = { out: 'Out', low: 'Low', ok: '' };
+
+const fmt = (n) => {
+  const v = Number(n) || 0;
+  return Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.?0+$/, '');
+};
+
+/**
+ * All stock — the inventory home screen (spec §5).
+ *
+ * Phone-first: this is read standing in a walk-in. The server decides the order
+ * (out, then low, then everything by name) and the client renders exactly that.
+ * Re-sorting here is how the Low-or-out group stops being first the moment
+ * someone adds a filter.
+ */
+export default function AllStockV2() {
+  const restaurant = useRestaurant();
+  const rid = restaurant?._id;
+
+  const [rows, setRows] = useState([]);
+  const [summary, setSummary] = useState({ total: 0, outCount: 0, lowCount: 0, valueOnShelf: 0 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [openRow, setOpenRow] = useState(null);
+
+  const load = useCallback(async () => {
+    if (!rid) return;
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await listStock(rid);
+      setRows(data.rows || []);
+      setSummary(data.summary || { total: 0, outCount: 0, lowCount: 0, valueOnShelf: 0 });
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Could not load stock');
+    } finally {
+      setLoading(false);
+    }
+  }, [rid]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) => r.name.toLowerCase().includes(q));
+  }, [rows, query]);
+
+  return (
+    <div className="mx-auto w-full max-w-2xl px-3 pb-24 pt-4">
+      <h1 className="text-lg font-semibold text-slate-900">All stock</h1>
+
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2">
+          <div className="text-xs text-red-700">Out</div>
+          <div data-testid="summary-out" className="text-lg font-semibold text-red-800">{summary.outCount}</div>
+        </div>
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+          <div className="text-xs text-amber-800">Low</div>
+          <div data-testid="summary-low" className="text-lg font-semibold text-amber-900">{summary.lowCount}</div>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+          <div className="text-xs text-slate-500">On shelf</div>
+          <div className="text-lg font-semibold text-slate-800">₹{fmt(summary.valueOnShelf)}</div>
+        </div>
+      </div>
+
+      <label className="mt-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+        <span className="text-slate-400"><SearchIcon /></span>
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search stock"
+          className="w-full bg-transparent text-sm outline-none"
+        />
+      </label>
+
+      {query.trim() && (
+        <p data-testid="showing-count" className="mt-2 text-xs text-slate-500">
+          Showing {shown.length} of {rows.length}
+        </p>
+      )}
+
+      {error && <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {loading && <p className="mt-4 text-sm text-slate-500">Loading…</p>}
+      {!loading && !error && shown.length === 0 && (
+        <p className="mt-6 text-sm text-slate-500">Nothing here yet.</p>
+      )}
+
+      <ul className="mt-3 space-y-2">
+        {shown.map((row) => (
+          <li key={row._id}>
+            <button
+              type="button"
+              data-testid={`stock-row-${row._id}`}
+              onClick={() => setOpenRow(row)}
+              className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-left active:bg-slate-50"
+            >
+              <span className="min-w-0">
+                <span className="flex items-center gap-2">
+                  <span data-testid="stock-row-name" className="truncate text-sm font-medium text-slate-900">
+                    {row.name}
+                  </span>
+                  {row.kind === 'made' && (
+                    <span data-testid={`kind-badge-${row._id}`}
+                          className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-slate-500">
+                      mix
+                    </span>
+                  )}
+                </span>
+                <span className="mt-0.5 block text-xs text-slate-500">
+                  {fmt(row.stock)} {row.unit}
+                  {row.par > 0 && <> · par {fmt(row.par)}</>}
+                </span>
+              </span>
+              {STATUS_LABEL[row.status] && (
+                <span className={`shrink-0 rounded border px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[row.status]}`}>
+                  {STATUS_LABEL[row.status]}
+                </span>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      {openRow && (
+        <StockRowSheet
+          row={openRow}
+          restaurantId={rid}
+          onClose={() => setOpenRow(null)}
+          onChanged={() => { setOpenRow(null); load(); }}
+        />
+      )}
+    </div>
+  );
+}
