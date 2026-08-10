@@ -2798,6 +2798,55 @@ Then, from the same review:
 
 ---
 
+### Task 12: Combos resolve from their components
+
+**Files:**
+- Modify: `server/src/services/v2/servable.js`
+- Modify: `server/src/services/v2/recomputeAvailability.js`
+- Modify: `server/src/controllers/unifiedInventory.controller.js`
+- Test: `server/src/services/v2/comboServable.test.js`
+
+**Interfaces:**
+- Consumes: `servableFromLines`, `isServableAnyVariant` (Tasks 2, 11)
+- Produces: `comboServable(comboItems, servableByItem) → number`
+
+Spec §236 requires `servable()` to resolve "combos from components". It does not, and
+the migration creates no rule for a combo `MenuItem` — a combo carries `isCombo: true`
+and `comboItems[]`, not a recipe of its own. So on v2 a combo never goes sold out even
+when a component is unmakeable.
+
+**The legacy baseline is weaker than it looks, and that matters for what "parity" means
+here.** `stockMutator.service.js:337` re-reads component `isAvailable` from the database
+*before* its own `bulkWrite` at step 6, so it always sees pre-flip values. Verified:
+legacy does NOT darken a combo when a single component flips, does NOT revive it when
+the component comes back, and darkens only when a *sibling* component was already dark.
+So the v2 gap is a regression in that narrow case — not "any outlet selling combos" —
+and the fix should be better than legacy, not bug-compatible with it.
+
+- Add `comboServable(comboItems, servableByItem)`: the `min` across components. A
+  component with no entry is not a constraint (it has no rule, so it is not gated) —
+  reuse the `Infinity`-means-ungated convention from `servable()` rather than inventing
+  a second one.
+- In `recomputeAvailabilityV2`, run a **second pass after the leaf pass**, keyed off the
+  `nextIsAvailable` values just computed **in memory**. Do not re-read from the database
+  — that stale read is precisely what makes legacy's version inert. One extra
+  `MenuItem.find` for the combos; batching must stay constant, which Task 11's review
+  measured and pinned.
+- Respect `availabilityMode === 'manual'` on the combo itself, exactly as leaves do.
+- Combos one level deep, as legacy. A combo containing a combo is out of scope; make it
+  terminate rather than recurse, and say so in a comment.
+
+Also close the variant hole Task 11's fix surfaced one file away:
+`unifiedInventory.controller.js:135` calls `servableFromLines` with no variant, so a
+variant dish's displayed `maxServable` is computed on the base quantity and now
+disagrees with the menu flag the engine sets. It is a different question from Task 11's
+(portions of one variant, versus is-it-makeable-at-all), so decide what the page should
+show and say why — but the page and the engine must stop contradicting each other.
+
+Then remove the combo caveat from the preconditions section.
+
+---
+
 ## Not in this slice
 
 Screens are Slices 3–6. Slice 7 deletes the legacy collections, the per-dish counter (`deductItemStock` and `startStockResetCron`) and the `_v2` suffix. The legacy `deductRecipeStock` / `packaging.service` / per-dish counter all remain in place, reached through the router, until the last outlet cuts over — deleting any of them before that is a live behaviour change for whoever is still on legacy.
