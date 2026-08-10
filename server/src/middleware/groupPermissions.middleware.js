@@ -24,7 +24,7 @@ export const GROUP_MEMBER_ROLE = 'group_member';
  * those branch tokens and on nothing else, which is what makes it the reliable
  * signal. Checking only the role let an R&D exec approve chain expenses.
  */
-function isChainMember(user) {
+export function isChainMember(user) {
   return user?.role === GROUP_MEMBER_ROLE || Boolean(user?.groupMemberId);
 }
 
