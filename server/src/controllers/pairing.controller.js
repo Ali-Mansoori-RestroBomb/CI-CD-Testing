@@ -155,14 +155,15 @@ export async function claimPairing(req, res, next) {
 }
 
 /**
- * POST /api/v1/restaurants/me/print-agent/kds/pair/start
+ * POST /api/v1/restaurants/me/kds/pair/start
  * Auth: requireOwnerOrManager
  * Body: { deviceLabel?: string }
  *
  * Same machinery as the print-agent pairing — only the deviceKind differs, so a
- * screen code can never pair a printer and vice versa. Registered on the same
- * restaurantPairingRouter as startPairing (see pairing.routes.js), so it inherits
- * that router's /api/v1/restaurants/me/print-agent mount from app.js.
+ * screen code can never pair a printer and vice versa. Registered on its own
+ * restaurantKdsRouter (see pairing.routes.js), mounted at
+ * /api/v1/restaurants/me/kds in app.js — deliberately NOT under /print-agent,
+ * since pairing a screen is generalised away from print-agent pairing.
  */
 export async function startKdsPairing(req, res, next) {
   try {
@@ -197,12 +198,14 @@ export async function startKdsPairing(req, res, next) {
 }
 
 /**
- * POST /api/v1/print-agent/kds/pair/claim
- * Unauthenticated; rate-limited at the route layer.
+ * POST /api/v1/kds/pair/claim
+ * Unauthenticated; rate-limited at the route layer (its own limiter — see
+ * kdsClaimRateLimit in pairing.routes.js — so a wedged print agent retrying its
+ * claim can't spend a kitchen screen's rate-limit budget from the same NAT IP).
  * Body: { code, deviceId, platform: 'android_tv', appVersion? }
  *
- * Registered on the same publicPairingRouter as claimPairing (see pairing.routes.js),
- * so it inherits that router's /api/v1/print-agent mount from app.js.
+ * Registered on its own publicKdsRouter (see pairing.routes.js), mounted at
+ * /api/v1/kds in app.js — deliberately NOT under /print-agent.
  */
 export async function claimKdsPairing(req, res, next) {
   try {
