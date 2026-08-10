@@ -132,9 +132,29 @@ export const MODULES = [
       { key: 'customers', label: 'Customers' },
       { key: 'reviews', label: 'Reviews' },
       { key: 'complaints', label: 'Complaints' },
-      { key: 'marketing', label: 'Marketing campaigns' },
       { key: 'whatsapp', label: 'WhatsApp' },
       { key: 'riders', label: 'Riders' },
+    ],
+    actions: [],
+  },
+  {
+    key: 'marketing',
+    label: 'Marketing Kit',
+    hint: 'Google reviews, campaigns, content calendar, events',
+    // These are SUB-paths of /marketing/*, not top-level route segments, so
+    // they are resolved by MARKETING_FEATURE below rather than by the shared
+    // segment map — several of these words ("reviews", "settings") name other
+    // areas entirely and would collide.
+    segments: [
+      { key: 'home', label: 'Kit home & insights' },
+      { key: 'reviews', label: 'Google reviews' },
+      { key: 'campaigns', label: 'WhatsApp campaigns' },
+      { key: 'content', label: 'Content calendar' },
+      { key: 'events', label: 'Events' },
+      { key: 'leads', label: 'Catering leads' },
+      { key: 'redeem', label: 'Redeem rewards' },
+      { key: 'google', label: 'Google account link' },
+      { key: 'settings', label: 'Kit settings' },
     ],
     actions: [],
   },
@@ -179,6 +199,34 @@ export const ALL_PERMISSION_KEYS = MODULES.flatMap((m) => [
   ...(m.actions || []).map((a) => `${m.key}:${a.key}`),
 ]);
 
+/**
+ * Which Kit area a `/marketing/<sub>` path belongs to.
+ *
+ * Anything unlisted falls to `home`, which is the read-only landing data —
+ * the safe default if a new Kit endpoint appears before this map is updated.
+ */
+const MARKETING_FEATURE = {
+  stats: 'home', today: 'home', attribution: 'home', competitors: 'home',
+  'qr-pdf': 'home', 'upgrade-request': 'home',
+  reviews: 'reviews', 'google-health': 'reviews',
+  broadcasts: 'campaigns',
+  social: 'content', special: 'content',
+  events: 'events',
+  'catering-leads': 'leads',
+  vouchers: 'redeem',
+  settings: 'settings',
+};
+
+/** The Kit sub-area for a marketing path, e.g. "campaigns". */
+function marketingFeature(parts) {
+  const sub = parts[2];
+  if (!sub) return 'home';
+  // /google/refresh pulls new reviews — that is review work. Everything else
+  // under /google links or unlinks the account itself.
+  if (sub === 'google') return parts[3] === 'refresh' ? 'reviews' : 'google';
+  return MARKETING_FEATURE[sub] || 'home';
+}
+
 /** Which feature inside its module a path belongs to, e.g. "reviews". */
 export function featureForPath(pathname) {
   const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
@@ -187,6 +235,7 @@ export function featureForPath(pathname) {
     const sub = parts[1];
     return sub ? (ME_FEATURE[sub] || 'settings') : null;
   }
+  if (parts[1] === 'marketing') return marketingFeature(parts);
   return parts[1] || null;
 }
 
@@ -271,6 +320,10 @@ const ME_FEATURE = {
 
 const SEGMENT_TO_MODULE = new Map();
 for (const m of MODULES) {
+  // marketing's "segments" are sub-paths of /marketing/*, not top-level
+  // segments. Registering them here would make `reviews` and `settings`
+  // resolve to the wrong module.
+  if (m.key === 'marketing') continue;
   for (const seg of m.segments) SEGMENT_TO_MODULE.set(seg.key, m.key);
 }
 const MODULE_BY_KEY = new Map(MODULES.map((m) => [m.key, m]));
@@ -313,6 +366,7 @@ export function moduleForPath(pathname, method = 'GET') {
   }
   if (!seg || ALWAYS_ALLOWED.has(seg)) return null;
   if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(clean))) return null;
+  if (seg === 'marketing') return 'marketing';
   return SEGMENT_TO_MODULE.get(seg) || null;
 }
 
@@ -354,6 +408,13 @@ function grantedFor(permissions, modKey, path, method) {
   // Full access to the module.
   if (permissions.includes(modKey)) return true;
 
+  // A member ticked before the Kit was split still has `guests:marketing`
+  // (or full `guests`). Losing the Kit on deploy day is not an acceptable
+  // migration, so both remain aliases for the whole marketing module.
+  if (modKey === 'marketing' && (permissions.includes('guests:marketing') || permissions.includes('guests'))) {
+    return true;
+  }
+
   const verb = String(method || 'GET').toUpperCase();
 
   // A single FEATURE inside the area — "Reviews" without the rest of Guests.
@@ -374,10 +435,13 @@ function grantedFor(permissions, modKey, path, method) {
   return false;
 }
 
+/** Keys retired by the marketing split but still honoured — see grantedFor. */
+const LEGACY_PERMISSION_KEYS = ['guests:marketing'];
+
 /** Drop anything that is not a real permission key, and de-duplicate. */
 export function sanitizePermissions(input) {
   if (!Array.isArray(input)) return undefined;
-  const valid = new Set(ALL_PERMISSION_KEYS);
+  const valid = new Set([...ALL_PERMISSION_KEYS, ...LEGACY_PERMISSION_KEYS]);
   const clean = [...new Set(input.map((k) => String(k ?? '').trim()).filter((k) => valid.has(k)))];
   return clean.length ? clean : undefined;
 }

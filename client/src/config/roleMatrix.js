@@ -70,6 +70,14 @@ export const ROLE_MATRIX = {
     captain: "choose",
     accountant: "none"
   },
+  marketing: {
+    manager: "full",
+    supervisor: "none",
+    kitchen: "none",
+    cashier: "choose",
+    captain: "none",
+    accountant: "none"
+  },
   team: {
     manager: "choose",
     supervisor: "none",
@@ -303,14 +311,6 @@ export const FEATURE_MATRIX = {
       captain: "none",
       accountant: "none"
     },
-    marketing: {
-      manager: "full",
-      supervisor: "none",
-      kitchen: "none",
-      cashier: "full",
-      captain: "none",
-      accountant: "none"
-    },
     whatsapp: {
       manager: "none",
       supervisor: "none",
@@ -325,6 +325,80 @@ export const FEATURE_MATRIX = {
       kitchen: "none",
       cashier: "none",
       captain: "choose",
+      accountant: "none"
+    }
+  },
+  marketing: {
+    home: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    reviews: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    campaigns: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    content: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    events: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    leads: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    redeem: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "full",
+      captain: "none",
+      accountant: "none"
+    },
+    google: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    settings: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
       accountant: "none"
     }
   },
