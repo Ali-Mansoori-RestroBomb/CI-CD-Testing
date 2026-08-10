@@ -16,6 +16,7 @@ import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import { brain } from '../services/brainClient.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { servableFromLines } from '../services/v2/servable.js';
 
 function startOfDay(date) {
   const d = new Date(date);
@@ -102,12 +103,45 @@ export async function getUnifiedInventory(req, res, next) {
       }
     }
 
+    // One shared view of stock for the servable calculation. Only active
+    // ingredients are loaded above, so a recipe line pointing at anything absent
+    // here is deactivated or deleted — and leaving it out of the map is exactly
+    // how servableFromLines (and the deduction engine) read "cannot serve".
+    const ingById = new Map(ingredients.map((i) => [
+      String(i._id), { stock: i.currentStock || 0, unit: i.unit, isActive: true },
+    ]));
+
+    // A recipe shows up once per ingredient it uses, so memoise per dish.
+    // (Recipe has a unique index on restaurantId + menuItemId.)
+    const servableCache = new Map();
+    const servableForRecipe = (recipe) => {
+      const key = String(recipe.menuItemId);
+      if (servableCache.has(key)) return servableCache.get(key);
+      // Shared with the deduction engine. The previous inline version used the
+      // raw line quantity with no unit conversion, so a 200g line against a kg
+      // ingredient read 1000x too low and the page contradicted what the engine
+      // would actually do. It also quoted one line's ratio rather than the
+      // recipe's real limit.
+      const lines = (recipe.ingredients || []).map((x) => ({
+        ingredientId: x.ingredientId,
+        qty: x.quantity,
+        unit: x.unit,
+        // The page has no variant context, so this resolves to the base
+        // quantity today — carried across so the adapter stays lossless.
+        variants: (x.variantQuantities || []).map((v) => ({
+          key: v.variantKey, label: v.variantLabel, qty: v.quantity,
+        })),
+      }));
+      const n = servableFromLines(lines, ingById);
+      const value = Number.isFinite(n) ? n : null;
+      servableCache.set(key, value);
+      return value;
+    };
+
     const out = ingredients.map((i) => {
       const perUnitRecipes = ingToRecipes.get(String(i._id)) || [];
       const linked = perUnitRecipes.map(({ recipe, menuItem }) => {
-        const perUnit = (recipe.ingredients || [])
-          .find((x) => String(x.ingredientId) === String(i._id))?.quantity || 0;
-        const maxServable = perUnit > 0 ? Math.floor((i.currentStock || 0) / perUnit) : null;
+        const maxServable = servableForRecipe(recipe);
         return {
           menuItemId: String(menuItem._id),
           name: menuItem.name,
