@@ -72,10 +72,18 @@ export const requireOwner = [authenticate, authorize('owner')];
 export const requireSuperadmin = [authenticate, authorize('superadmin', 'root')];
 export const requireGroupOwner = [authenticate, authorize('group_owner')];
 
-/** Group context: either the pure group_owner session OR an owner token acting as the group inside a branch. */
+/**
+ * Group context: a chain identity (owner OR executive member) with its own
+ * session, OR an owner token acting as the group inside a branch.
+ *
+ * This only asks "are you in this chain at all" — every member passes it. What
+ * they may then reach is enforceGroupPermissions' job, which is why that
+ * middleware fails CLOSED where the per-outlet one fails open.
+ */
 export function requireGroupContext(req, res, next) {
   const u = req.user;
-  if (u?.groupId && (u.role === 'group_owner' || u.actingAs === 'group')) return next();
+  const isChainIdentity = u?.role === 'group_owner' || u?.role === 'group_member';
+  if (u?.groupId && (isChainIdentity || u.actingAs === 'group')) return next();
   return res.status(403).json({ error: 'Forbidden' });
 }
 
