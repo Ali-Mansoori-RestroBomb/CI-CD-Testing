@@ -195,3 +195,140 @@ describe('countStock', () => {
     await assertInvariant();
   });
 });
+
+describe('addStock', () => {
+  it('(a) a delivery in the stock unit raises stock and writes a purchase row', async () => {
+    const ing = await make({ name: 'Paneer', stock: 0 });
+    const res = mockRes();
+    await ctrl.addStock(mockReq(ing._id, { quantity: 6 }), res, (e) => { throw e; });
+
+    assert.deepEqual({ was: res.body.was, now: res.body.now, delta: res.body.delta }, { was: 0, now: 6, delta: 6 });
+    const rows = await StockLog.find({ ingredientId: ing._id, type: 'purchase' }).lean();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].referenceType, 'manual');
+    await assertInvariant();
+  });
+
+  it('(b) a quantity entered in a sub-unit is converted to the stock unit', async () => {
+    const ing = await make({ name: 'Paneer', unit: 'kg', stock: 0 });
+    const res = mockRes();
+    await ctrl.addStock(mockReq(ing._id, { quantity: 500, unit: 'g' }), res, (e) => { throw e; });
+    assert.equal(res.body.now, 0.5);
+    await assertInvariant();
+  });
+
+  it('(c) zero and negative quantities are refused — this screen only adds', async () => {
+    const ing = await make({ name: 'Rice', stock: 0 });
+    for (const quantity of [0, -3]) {
+      const res = mockRes();
+      await ctrl.addStock(mockReq(ing._id, { quantity }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 400, `quantity ${quantity} should be refused`);
+    }
+  });
+
+  it('(d) a new cost overwrites the current cost and appends one history row', async () => {
+    const ing = await make({ name: 'Paneer', stock: 0, cost: 300 });
+    await ctrl.addStock(mockReq(ing._id, { quantity: 2, cost: 340 }), mockRes(), (e) => { throw e; });
+
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.equal(after.cost, 340, 'last price still wins');
+    assert.equal(after.costHistory.length, 1);
+    assert.equal(after.costHistory[0].cost, 340);
+    assert.equal(after.costHistory[0].source, 'add_stock');
+  });
+
+  it('(e) an unchanged cost writes no history row', async () => {
+    const ing = await make({ name: 'Paneer', stock: 0, cost: 300 });
+    await ctrl.addStock(mockReq(ing._id, { quantity: 2, cost: 300 }), mockRes(), (e) => { throw e; });
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.equal((after.costHistory || []).length, 0);
+  });
+
+  it('(f) omitting cost leaves the current cost untouched', async () => {
+    const ing = await make({ name: 'Paneer', stock: 0, cost: 300 });
+    await ctrl.addStock(mockReq(ing._id, { quantity: 2 }), mockRes(), (e) => { throw e; });
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.equal(after.cost, 300);
+    assert.equal((after.costHistory || []).length, 0);
+  });
+
+  it('(g) the cost history keeps only the 50 most recent rows', async () => {
+    const ing = await make({ name: 'Paneer', stock: 0, cost: 0 });
+    for (let i = 1; i <= 55; i += 1) {
+      await ctrl.addStock(mockReq(ing._id, { quantity: 1, cost: i }), mockRes(), (e) => { throw e; });
+    }
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.equal(after.costHistory.length, 50);
+    assert.equal(after.costHistory.at(-1).cost, 55, 'the newest row survives');
+    await assertInvariant();
+  });
+
+  it('(h) another restaurant\'s ingredient is not found', async () => {
+    const other = await Ingredient.create({
+      restaurantId: new mongoose.Types.ObjectId(), name: 'Theirs', unit: 'kg', stock: 5,
+    });
+    const res = mockRes();
+    await ctrl.addStock(mockReq(other._id, { quantity: 1 }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 404);
+  });
+
+  // DEVIATION FROM BRIEF: the brief's addStock formula (`now: round3(was +
+  // delta)`) reports `now` from a `was` cached before applyStockChange's own
+  // write-time read. Under a concurrent mutation on the same ingredient — this
+  // handler's dispatch instructions require handling it the same way Task 2's
+  // countStock race test (i) does — that cached `was` can already be stale by
+  // the time the write lands, so `was + delta` would describe a database state
+  // that never existed. The fix re-reads the ingredient after applyStockChange
+  // returns and reports `now` from that authoritative post-write value.
+  it('(i) a concurrent add between this handler\'s read and its write does not corrupt the response', async () => {
+    // Stock starts at 5. Simulate operator B's delivery landing — via a second,
+    // independent applyStockChange call — in the window between this handler's
+    // own read of the ingredient and its own write. The handler's initial read
+    // is now stale (5), but its own applyStockChange call resolves the delta
+    // against whatever the ledger holds at write time (5 + 3 = 8), so the true
+    // post-write stock is 8 + 4 = 12 — not the naive was(5) + delta(4) = 9 the
+    // brief's formula would have reported.
+    const ing = await make({ name: 'Paneer', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
+
+    const originalFindOne = Ingredient.findOne;
+    let intercepted = false;
+    Ingredient.findOne = function (...args) {
+      const query = originalFindOne.apply(Ingredient, args);
+      const originalLean = query.lean.bind(query);
+      query.lean = async function () {
+        const doc = await originalLean();
+        if (!intercepted && doc && String(doc._id) === String(ing._id)) {
+          intercepted = true;
+          // Operator B's delivery commits behind this handler's back, after it
+          // has read but before it writes.
+          await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 3 }], {
+            type: 'purchase',
+            referenceType: 'manual',
+          });
+        }
+        return doc;
+      };
+      return query;
+    };
+
+    let res;
+    try {
+      res = mockRes();
+      await ctrl.addStock(mockReq(ing._id, { quantity: 4 }), res, (e) => { throw e; });
+    } finally {
+      delete Ingredient.findOne;
+    }
+
+    assert.equal(res.body.now, 12, 'now must be the true post-write stock, not was + delta off a stale read');
+    assert.deepEqual(
+      { was: res.body.was, now: res.body.now, delta: res.body.delta },
+      { was: res.body.now - res.body.delta, now: res.body.now, delta: res.body.delta },
+      'was/now/delta must be internally consistent',
+    );
+
+    const stored = await Ingredient.findOne({ _id: ing._id }).lean();
+    assert.equal(stored.stock, 12, 'the database must hold the true post-write stock');
+    await assertInvariant();
+  });
+});

@@ -27,5 +27,6 @@ const guards = [
 router.get('/stock', ...guards, stock.listStock);
 router.get('/stock/:ingredientId/history', ...guards, stock.ingredientHistory);
 router.post('/stock/:ingredientId/count', ...guards, actions.countStock);
+router.post('/stock/:ingredientId/add', ...guards, actions.addStock);
 
 export default router;

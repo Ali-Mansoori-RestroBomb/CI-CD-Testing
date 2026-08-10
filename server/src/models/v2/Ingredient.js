@@ -3,6 +3,21 @@ import mongoose from 'mongoose';
 const { Schema } = mongoose;
 
 /**
+ * A dated record of every cost change (spec §6). Last-price-wins is kept — every
+ * costing read expects `cost` to be current — but it stops being invisible, so
+ * "why did our food cost jump" has an answer that is not a guess.
+ */
+const CostHistorySchema = new Schema(
+  {
+    cost: { type: Number, required: true },
+    at: { type: Date, required: true },
+    source: { type: String, enum: ['add_stock', 'purchase_order', 'edit'], required: true },
+    performedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  },
+  { _id: false },
+);
+
+/**
  * Ingredient (v2) — absorbs the legacy `Ingredient` AND `Preparation`.
  * A "mix" is simply kind: 'made'; its bill of materials lives in
  * recipes_v2 as a document with scope 'production'.
@@ -24,6 +39,7 @@ const IngredientSchema = new Schema(
     packSize: { type: Number },              // recipe units in one purchase unit
     packLabel: { type: String, trim: true }, // "9.6 kg sack"
     cost: { type: Number, default: 0 },      // per stock unit
+    costHistory: { type: [CostHistorySchema], default: [] },
 
     // control
     par: { type: Number, default: 0 },
