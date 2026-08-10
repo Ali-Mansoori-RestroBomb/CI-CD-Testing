@@ -6,6 +6,21 @@ import DailyStock from '../models/DailyStock.js';
 import StockLog from '../models/StockLog.js';
 import { brain } from '../services/brainClient.js';
 import { updateIngredientStock, recomputeAvailability } from '../services/stockMutator.service.js';
+import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
+
+/**
+ * The daily register writes the LEGACY ingredient collection. On a v2 outlet
+ * nothing reads it, so a submit here would report success and quietly drift the
+ * two systems apart — the failure mode is a stocktake nobody can explain weeks
+ * later. Refuse until Slice 4 rebuilds the register on v2.
+ */
+async function refuseIfInventoryV2(req, res) {
+  if (!(await isInventoryV2(req.params.restaurantId))) return false;
+  res.status(409).json({
+    error: 'This outlet is on the new inventory. Use All stock — Count it — to record a count.',
+  });
+  return true;
+}
 
 const DEFAULT_CATEGORIES = ['Dairy', 'Produce', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'];
 
@@ -237,6 +252,7 @@ export async function getDailyStock(req, res, next) {
 
 export async function patchDailyStock(req, res, next) {
   try {
+    if (await refuseIfInventoryV2(req, res)) return;
     const restaurantId = assertRestaurantMatch(req);
     const date = toDateOnly(req.params.date);
     const doc = await DailyStock.findOne({ restaurantId, date });
@@ -283,6 +299,7 @@ export async function patchDailyStock(req, res, next) {
 
 export async function submitDailyStock(req, res, next) {
   try {
+    if (await refuseIfInventoryV2(req, res)) return;
     const restaurantId = assertRestaurantMatch(req);
     const date = toDateOnly(req.params.date);
     const doc = await DailyStock.findOne({ restaurantId, date });
@@ -342,6 +359,7 @@ export async function submitDailyStock(req, res, next) {
 
 export async function reopenDailyStock(req, res, next) {
   try {
+    if (await refuseIfInventoryV2(req, res)) return;
     const restaurantId = assertRestaurantMatch(req);
     if (req.user.role !== 'owner') {
       return res.status(403).json({ error: 'Only owner can reopen a submitted register' });

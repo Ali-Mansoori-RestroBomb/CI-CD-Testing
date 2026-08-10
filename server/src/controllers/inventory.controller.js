@@ -15,6 +15,21 @@ import { stockLinkMatch } from '../utils/stockLinkMatch.js';
 import { computeRecipeCost } from '../utils/recipeCost.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
+import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
+
+/**
+ * PO receive and quick purchase both raise LEGACY ingredient stock. On a v2
+ * outlet that number is invisible to every v2 screen and to the deduction
+ * engine, so the write is worse than useless — it is a silent divergence.
+ * Refuse until Slice 6 moves purchasing onto v2.
+ */
+async function refuseIfInventoryV2(req, res) {
+  if (!(await isInventoryV2(req.params.restaurantId))) return false;
+  res.status(409).json({
+    error: 'This outlet is on the new inventory. Use All stock — Add stock — to record a delivery.',
+  });
+  return true;
+}
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -578,6 +593,7 @@ export async function createPurchaseOrder(req, res, next) {
 
 export async function receivePurchaseOrder(req, res, next) {
   try {
+    if (await refuseIfInventoryV2(req, res)) return;
     const restaurantId = assertRestaurantMatch(req);
     const po = await PurchaseOrder.findOne({ _id: req.params.poId, restaurantId });
     if (!po) return res.status(404).json({ error: 'Purchase order not found' });
@@ -697,6 +713,7 @@ export async function updatePOStatus(req, res, next) {
 
 export async function quickPurchase(req, res, next) {
   try {
+    if (await refuseIfInventoryV2(req, res)) return;
     const restaurantId = assertRestaurantMatch(req);
     const { ingredientId, quantity, unitCost, supplierId, note } = req.body;
     const qty = Number(quantity);
