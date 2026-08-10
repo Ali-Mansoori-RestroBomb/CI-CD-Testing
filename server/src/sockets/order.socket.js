@@ -88,11 +88,36 @@ export function emitToRider(riderId, event, payload) {
   _io.of('/rider').to(`rider:${riderId}`).emit(event, payload);
 }
 
+/**
+ * Wire the screen rooms for a socket that is already in `restaurant:${rid}`.
+ *
+ * Screen rooms carry only the aggregator ring broadcasts, a strict subset of
+ * what the restaurant room already delivers — so this grants nothing extra, it
+ * narrows who gets beeped. Shared by staff sessions and paired kitchen screens
+ * so the two cannot drift apart.
+ */
+function attachScreenRooms(socket, rid) {
+  socket.on('screen:register', ({ screen } = {}) => {
+    if (!screen || typeof screen !== 'string') return;
+    if (!socket.data.maySeeOrders) return;
+    socket.data.screen = screen;
+    socket.join(`screen:${rid}:${screen}`);
+  });
+  socket.on('screen:deregister', () => {
+    if (socket.data.screen) {
+      socket.leave(`screen:${rid}:${socket.data.screen}`);
+      socket.data.screen = null;
+    }
+  });
+}
+
 export function attachOrderSocket(io) {
   registerIo(io);
-  // Authenticated restaurant/owner/kitchen connections, or WebSocket print agent (agentToken)
+  // Authenticated restaurant/owner/kitchen connections, a paired kitchen screen
+  // (kdsToken), or a WebSocket print agent (agentToken)
   io.on('connection', async (socket) => {
     const token = socket.handshake.auth?.token;
+    const kdsToken = socket.handshake.auth?.kdsToken;
     const agentToken = socket.handshake.auth?.agentToken;
 
     if (token) {
@@ -117,19 +142,30 @@ export function attachOrderSocket(io) {
       socket.data.maySeeOrders = maySeeOrders;
       if (maySeeOrders) socket.join(`restaurant:${rid}`);
 
-      socket.on('screen:register', ({ screen } = {}) => {
-        if (!screen || typeof screen !== 'string') return;
-        // Screen rooms carry the aggregator ring broadcasts — same gate.
-        if (!socket.data.maySeeOrders) return;
-        socket.data.screen = screen;
-        socket.join(`screen:${rid}:${screen}`);
-      });
-      socket.on('screen:deregister', () => {
-        if (socket.data.screen) {
-          socket.leave(`screen:${rid}:${socket.data.screen}`);
-          socket.data.screen = null;
-        }
-      });
+      // Screen rooms carry the aggregator ring broadcasts — same gate.
+      attachScreenRooms(socket, rid);
+      return;
+    }
+
+    // A paired kitchen screen (Android TV). It has no JWT and no user behind it,
+    // so it authenticates by device token — the same one allowKdsDevice resolves
+    // over HTTP, revocable per screen from the dashboard. Nothing but screen
+    // registration is wired: every write the board makes goes over HTTP, where
+    // the six-route mount governs it.
+    if (kdsToken) {
+      const restaurant = await Restaurant.findOne({ 'kdsDevices.token': kdsToken }, '_id').lean();
+      if (!restaurant) {
+        socket.disconnect(true);
+        return;
+      }
+      const rid = String(restaurant._id);
+      socket.data.restaurantId = rid;
+      socket.data.role = 'kds_device';
+      // A screen exists to show the board — there is no narrower version of it,
+      // and no per-module ticks behind a device to consult.
+      socket.data.maySeeOrders = true;
+      socket.join(`restaurant:${rid}`);
+      attachScreenRooms(socket, rid);
       return;
     }
 

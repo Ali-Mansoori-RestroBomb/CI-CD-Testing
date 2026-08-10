@@ -58,3 +58,55 @@ export async function allowKdsDevice(req, _res, next) {
     return next();
   } catch (err) { return next(err); }
 }
+
+/**
+ * Wrap one user-auth middleware so a recognised screen walks past it.
+ *
+ * Deliberately preserves the middleware instance and its position — a human's
+ * request runs the identical chain in the identical order.
+ */
+function skipForScreen(mw) {
+  return function kdsScreenBypass(req, res, next) {
+    if (req.device) return next();
+    return mw(req, res, next);
+  };
+}
+
+/**
+ * The tenant check for the device path.
+ *
+ * The user guards never compared `:restaurantId` against the caller's own
+ * restaurant — the controllers do that, each with its own copy of
+ * `assertRestaurantMatch`. A device skips the user chain, so this makes the
+ * tenant check a property of the mount instead of of the handler: a screen
+ * paired to outlet A cannot address outlet B even if a handler someday forgets
+ * to call the helper. Fails closed on a route with no `:restaurantId`.
+ */
+function requireDeviceOwnsRestaurant(req, res, next) {
+  if (!req.device) return next();
+  if (req.params.restaurantId && req.params.restaurantId === req.device.restaurantId) return next();
+  return res.status(403).json({ error: 'Forbidden' });
+}
+
+/**
+ * Accept EITHER a paired kitchen screen OR the route's existing user guard.
+ *
+ * This BRANCHES, it does not chain. `authenticate` (auth.middleware.js) 401s on
+ * any Bearer token that is not a valid JWT and overwrites `req.user`
+ * unconditionally, so `[allowKdsDevice, ...requireKitchen]` would reject every
+ * screen — and clear the staff auth cookie on the way out — before any role
+ * check ran. Here a recognised screen skips the whole user chain, and everyone
+ * else runs it untouched.
+ *
+ * Scope is the mount: use this only on the routes the KDS actually calls. It
+ * grants nothing by role, so no guard's allow-list widens and no other route
+ * changes behaviour. Plan gates stay OUTSIDE the wrapper on purpose — a screen
+ * at an expired outlet should stop working exactly as its staff do.
+ *
+ * @param {Function|Function[]} userGuard the guard the route already used
+ * @returns {Function[]} middleware chain to use in its place
+ */
+export function kdsScreenOr(userGuard) {
+  const chain = [userGuard].flat(Infinity).filter(Boolean);
+  return [allowKdsDevice, requireDeviceOwnsRestaurant, ...chain.map(skipForScreen)];
+}

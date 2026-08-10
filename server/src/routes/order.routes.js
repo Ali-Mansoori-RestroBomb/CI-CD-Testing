@@ -9,6 +9,7 @@ import {
   requireOwnerOrManager,
   requirePosPunch,
 } from '../middleware/auth.middleware.js';
+import { kdsScreenOr } from '../middleware/deviceAuth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as orderController from '../controllers/order.controller.js';
@@ -30,9 +31,12 @@ router.get(
   orderController.ordersSummary
 );
 // Order list also feeds the QSR counter view on TablesPage (cashier) → include cashier.
+// Also the board itself: a paired Android TV reads this with a device token
+// (kdsScreenOr). Adding a route to that set widens what a stolen TV can reach —
+// see the refusal list in routes/kdsRouteScope.test.js before doing it.
 router.get(
   '/:restaurantId/orders',
-  requireOrdersOps,
+  kdsScreenOr(requireOrdersOps),
   requireActivePlan,
   orderController.listOrders
 );
@@ -82,13 +86,13 @@ router.patch(
 );
 router.post(
   '/:restaurantId/orders/wave-done-batch',
-  requireKitchen,
+  kdsScreenOr(requireKitchen),
   requireActivePlan,
   orderController.markWaveDoneBatch
 );
 router.post(
   '/:restaurantId/orders/mark-cafe-items-done',
-  requireKitchen,
+  kdsScreenOr(requireKitchen),
   requireActivePlan,
   orderController.markCafeItemsDone
 );

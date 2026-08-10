@@ -132,3 +132,88 @@ describe('allowKdsDevice', () => {
     assert.equal(res.body.device, null);
   });
 });
+
+/**
+ * The composition itself, away from any real route.
+ *
+ * What the route tests cannot show: whether the tenant check is this middleware's
+ * doing or the controller's (both answer 403), and whether the user chain is
+ * skipped or merely passed. Here the "user guard" records whether it ran and the
+ * handler does no checking of its own, so each is attributable.
+ */
+describe('kdsScreenOr', () => {
+  let mongod, Restaurant, kdsScreenOr, app, restaurant, guardRan;
+
+  before(async () => {
+    mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongod.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    ({ kdsScreenOr } = await import('./deviceAuth.middleware.js'));
+
+    // Stands in for requireKitchen & co: refuses everyone, so anything that gets
+    // through did so on the device branch.
+    const denyEveryone = (_req, res) => { guardRan = true; res.status(401).json({ error: 'Unauthorized' }); };
+    const handler = (req, res) => res.json({ device: req.device ?? null, rid: req.params.restaurantId ?? null });
+
+    app = express();
+    app.get('/r/:restaurantId/board', kdsScreenOr(denyEveryone), handler);
+    // A guard array, the real shape of requireKitchen — every element must be skipped.
+    app.get('/r/:restaurantId/array', kdsScreenOr([denyEveryone, denyEveryone]), handler);
+    // No :restaurantId to scope against.
+    app.get('/unscoped', kdsScreenOr(denyEveryone), handler);
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+
+  beforeEach(async () => {
+    guardRan = false;
+    await Restaurant.deleteMany({});
+    restaurant = await Restaurant.create({
+      name: 'KDS Cafe', slug: 'kds-c-' + Date.now() + Math.random().toString(36).slice(2, 6), orderType: 'delivery',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      kdsDevices: [{ token: 'screen-token', deviceId: 'tv-1', platform: 'android_tv' }],
+    });
+  });
+
+  const asScreen = (r) => r.set('Authorization', 'Bearer screen-token');
+
+  test('a screen reaches the handler without the user guard running at all', async () => {
+    const res = await asScreen(request(app).get(`/r/${restaurant._id}/board`));
+    assert.equal(res.status, 200);
+    assert.equal(res.body.device.deviceId, 'tv-1');
+    assert.equal(guardRan, false, 'the user chain must be branched around, not run');
+  });
+
+  test('every element of a guard array is skipped, not just the first', async () => {
+    const res = await asScreen(request(app).get(`/r/${restaurant._id}/array`));
+    assert.equal(res.status, 200);
+    assert.equal(guardRan, false);
+  });
+
+  test("a screen addressing another outlet is refused by the mount, before any handler can forget to check", async () => {
+    const other = await Restaurant.create({
+      name: 'Other', slug: 'kds-d-' + Date.now() + Math.random().toString(36).slice(2, 6), orderType: 'delivery',
+      owner: { name: 'O2', email: `o2${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+    });
+    const res = await asScreen(request(app).get(`/r/${other._id}/board`));
+    assert.equal(res.status, 403);
+    assert.deepEqual(res.body, { error: 'Forbidden' });
+  });
+
+  test('a screen is refused on a route with nothing to scope it to — fails closed', async () => {
+    const res = await asScreen(request(app).get('/unscoped'));
+    assert.equal(res.status, 403);
+  });
+
+  test('everyone who is not a screen still meets the original guard', async () => {
+    const res = await request(app).get(`/r/${restaurant._id}/board`).set('Authorization', 'Bearer some-user-jwt');
+    assert.equal(res.status, 401);
+    assert.equal(guardRan, true);
+  });
+
+  test('a revoked screen meets the original guard like any stranger', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $pull: { kdsDevices: { deviceId: 'tv-1' } } });
+    const res = await asScreen(request(app).get(`/r/${restaurant._id}/board`));
+    assert.equal(res.status, 401);
+    assert.equal(guardRan, true);
+  });
+});
