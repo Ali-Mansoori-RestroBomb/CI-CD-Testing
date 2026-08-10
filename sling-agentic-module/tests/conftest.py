@@ -11,7 +11,12 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
+
+try:
+    from fastapi.testclient import TestClient
+except ModuleNotFoundError:
+    # FastAPI not installed (e.g., unit tests only); skip integration fixtures
+    TestClient = None
 
 
 # --- Fake MongoDB -----------------------------------------------------------
@@ -141,6 +146,8 @@ def fake_pool():
 @pytest.fixture()
 def client(fake_mongo_client, fake_pool):
     """FastAPI TestClient with mocked database layers."""
+    if TestClient is None:
+        pytest.skip("FastAPI not installed; skipping integration tests")
     with (
         patch("src.config.database.get_mongo_client", return_value=fake_mongo_client),
         patch("src.services.supabase_client._get_pool", new_callable=AsyncMock, return_value=fake_pool),
