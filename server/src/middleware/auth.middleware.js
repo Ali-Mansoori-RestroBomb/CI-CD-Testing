@@ -51,6 +51,15 @@ export async function authenticate(req, res, next) {
       actingAs: decoded.actingAs || null,
       groupId: decoded.groupId || null,
       access: decoded.access || null,
+      // Chain-executive claims. This object is an explicit ALLOW-LIST of
+      // claims, so a claim that is signed into the token but not named here
+      // silently vanishes before any gate reads it. Omitting these two made
+      // enforceGroupPermissions see undefined ticks (fail-closed: every
+      // executive 403'd off their own console), made isChainMember blind to
+      // branch tokens, and made resumeGroup mint a group_owner token for a
+      // returning member — the exact escalation this feature exists to close.
+      groupPerms: decoded.groupPerms || [],
+      groupMemberId: decoded.groupMemberId || null,
     };
     next();
   } catch (err) {

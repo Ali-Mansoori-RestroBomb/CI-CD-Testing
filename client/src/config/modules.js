@@ -37,6 +37,13 @@ export const MODULES = [
     ],
   },
   {
+    key: 'aggregator',
+    label: 'Aggregator (Swiggy / Zomato)',
+    hint: 'Connect, pause, catalog and sync alerts',
+    segments: [{ key: 'aggregator', label: 'Aggregator' }],
+    actions: [],
+  },
+  {
     key: 'menu',
     label: 'Menu & offers',
     hint: 'Dishes, prices, categories, offers',
@@ -94,9 +101,25 @@ export const MODULES = [
       { key: 'customers', label: 'Customers' },
       { key: 'reviews', label: 'Reviews' },
       { key: 'complaints', label: 'Complaints' },
-      { key: 'marketing', label: 'Marketing campaigns' },
       { key: 'whatsapp', label: 'WhatsApp' },
       { key: 'riders', label: 'Riders' },
+    ],
+    actions: [],
+  },
+  {
+    key: 'marketing',
+    label: 'Marketing Kit',
+    hint: 'Google reviews, campaigns, content calendar, events',
+    segments: [
+      { key: 'home', label: 'Kit home & insights' },
+      { key: 'reviews', label: 'Google reviews' },
+      { key: 'campaigns', label: 'WhatsApp campaigns' },
+      { key: 'content', label: 'Content calendar' },
+      { key: 'events', label: 'Events' },
+      { key: 'leads', label: 'Catering leads' },
+      { key: 'redeem', label: 'Redeem rewards' },
+      { key: 'google', label: 'Google account link' },
+      { key: 'settings', label: 'Kit settings' },
     ],
     actions: [],
   },
@@ -119,6 +142,7 @@ export const MODULES = [
       { key: 'payments', label: 'Payment details & UPI QR' },
       { key: 'printers', label: 'Printers & agents' },
       { key: 'data', label: 'Data export & deletion' },
+      { key: 'kiosk-settings', label: 'Kiosk mode' },
       { key: 'support', label: 'Support tickets' },
     ],
     actions: [],
@@ -147,11 +171,16 @@ export const MODULE_NAV_PATHS = {
   inventory: ['/inventory'],
   reports: ['/reports', '/analytics', '/brain'],
   cash: ['/cash-register', '/expenses', '/payments'],
-  guests: ['/reviews', '/complaints', '/customers', '/riders', '/rooms', '/room-orders',
-    '/marketing', '/marketing-kit', '/marketing-kit/reviews', '/marketing-kit/campaigns',
+  guests: ['/reviews', '/complaints', '/customers', '/riders', '/rooms', '/room-orders'],
+  // Moved out of `guests` with the module split — leaving them here would file
+  // the nav under one module while the server enforced another, so a CMO would
+  // see no Kit link and a `guests`-only member would see one that 403s.
+  marketing: ['/marketing', '/marketing-kit', '/marketing-kit/reviews', '/marketing-kit/campaigns',
     '/marketing-kit/content', '/marketing-kit/redeem', '/marketing-kit/settings'],
   team: ['/staff'],
-  settings: ['/settings', '/connect/import', '/aggregator', '/support', '/launchpad'],
+  // /aggregator is its own module now; it was filed under settings here.
+  aggregator: ['/aggregator'],
+  settings: ['/settings', '/connect/import', '/support', '/launchpad'],
 };
 
 /**

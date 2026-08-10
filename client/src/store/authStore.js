@@ -38,7 +38,11 @@ export const useAuthStore = create((set) => ({
   },
   // Server has re-minted the group cookie (via POST /group/resume); restore group user.
   backToGroup: (user) => { saveUser(user); saveActiveBranch(null); set({ user, activeBranch: null }); },
-  isGroup: () => useAuthStore.getState().user?.role === 'group_owner',
+  // Both chain identities: the single owner, and the executives (CFO/CMO/...)
+  // added by the chain-roles feature. Matching only 'group_owner' bounced every
+  // executive straight back to /login — a successful sign-in that landed on the
+  // login form.
+  isGroup: () => ['group_owner', 'group_member'].includes(useAuthStore.getState().user?.role),
   logout: async () => {
     saveUser(null);
     saveActiveBranch(null);
