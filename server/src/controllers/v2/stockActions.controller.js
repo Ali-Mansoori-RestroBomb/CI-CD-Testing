@@ -1,4 +1,5 @@
 import Ingredient from '../../models/v2/Ingredient.js';
+import Recipe from '../../models/v2/Recipe.js';
 import { applyStockChange } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 import { toBaseQuantity } from '../../utils/unitConvert.js';
@@ -209,6 +210,140 @@ export async function wasteStock(req, res, next) {
     const now = round3(fresh?.stock ?? 0);
     const was = round3(now - delta);
     res.json({ was, now, delta, unit: ing.unit });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Resolve a mix's production recipe into per-batch requirements against live
+ * stock. Shared by the preview and the write so the two can never disagree
+ * about what a batch costs.
+ *
+ * @returns {Promise<{ error?: string, recipe?: object, target?: object,
+ *   lines?: Array<{ ingredientId, name, unit, perBatch, available }> }>}
+ */
+async function resolveProduction(restaurantId, ingredientId) {
+  const target = await loadOwned(restaurantId, ingredientId);
+  if (!target) return { error: 'notfound' };
+
+  const recipe = await Recipe.findOne({
+    restaurantId, scope: 'production', match: String(ingredientId),
+  }).lean();
+  if (!recipe || !(recipe.lines || []).length) {
+    return { error: 'This is not made in-house — it has no production recipe' };
+  }
+
+  const inputIds = recipe.lines.map((l) => l.ingredientId);
+  const inputs = await Ingredient.find({ _id: { $in: inputIds }, restaurantId })
+    .select('name unit stock')
+    .lean();
+  const byId = new Map(inputs.map((i) => [String(i._id), i]));
+
+  const lines = [];
+  for (const line of recipe.lines) {
+    const ing = byId.get(String(line.ingredientId));
+    // A recipe line pointing at a deleted ingredient must stop the batch rather
+    // than quietly produce output from an input that no longer exists.
+    if (!ing) return { error: 'This recipe refers to an ingredient that no longer exists' };
+    const perBatch = round3(toBaseQuantity(Number(line.qty) || 0, line.unit || ing.unit, ing.unit));
+    if (!Number.isFinite(perBatch) || perBatch <= 0) {
+      return { error: `The recipe line for ${ing.name} has no usable quantity` };
+    }
+    lines.push({
+      ingredientId: String(ing._id),
+      name: ing.name,
+      unit: ing.unit,
+      perBatch,
+      available: round3(ing.stock),
+    });
+  }
+
+  return { recipe, target, lines };
+}
+
+/**
+ * GET /stock/:ingredientId/produce — what one batch costs and whether it can be
+ * made right now. Backs the sheet's preview so an operator sees the shortfall
+ * before tapping, not after.
+ */
+export async function previewProduce(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const resolved = await resolveProduction(restaurantId, req.params.ingredientId);
+    if (resolved.error === 'notfound') return res.status(404).json({ error: 'Ingredient not found' });
+    if (resolved.error) return bad(res, resolved.error);
+
+    res.json({
+      yield: Number(resolved.recipe.yield) || 1,
+      unit: resolved.target.unit,
+      lines: resolved.lines.map((l) => ({ ...l, short: l.available < l.perBatch })),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /stock/:ingredientId/produce — make N batches of a mix.
+ *
+ * Two ledger calls, in this order and not the other: applyStockChange takes one
+ * `type` per call, inputs are consumption and the output is production. Consume
+ * first — a failure then leaves nothing produced and the operator simply retries.
+ * Produce-first would leave a batch of sambar no dal was ever spent on, and the
+ * invariant would hold while the kitchen's numbers lied.
+ */
+export async function produceStock(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+
+    const batches = Number(req.body?.batches);
+    if (!Number.isFinite(batches) || batches <= 0) return bad(res, 'Enter how many batches');
+
+    const resolved = await resolveProduction(restaurantId, req.params.ingredientId);
+    if (resolved.error === 'notfound') return res.status(404).json({ error: 'Ingredient not found' });
+    if (resolved.error) return bad(res, resolved.error);
+
+    const { recipe, target, lines } = resolved;
+
+    // Unlike waste, a batch is a claim about something that happened. If the dal
+    // is not on the shelf, it did not happen — so refuse before anything moves
+    // rather than let production drive an input negative.
+    //
+    // This is a check-then-act, not a lock: it reads availability here and writes
+    // below in a separate step, so two simultaneous produce calls against the
+    // same inputs could both pass this check and both proceed. It is not atomic
+    // and does not claim to be.
+    const short = lines.filter((l) => l.available < round3(l.perBatch * batches));
+    if (short.length) {
+      return bad(res, `Not enough ${short.map((l) => l.name).join(', ')}`);
+    }
+
+    const note = req.body?.note || `Produced ${batches} batch${batches === 1 ? '' : 'es'} of ${target.name}`;
+
+    await applyStockChange(
+      restaurantId,
+      lines.map((l) => ({ ingredientId: l.ingredientId, delta: -round3(l.perBatch * batches) })),
+      { type: 'consumption', referenceType: 'preparation', performedBy: req.user?.id, note },
+    );
+
+    const produced = round3((Number(recipe.yield) || 1) * batches);
+    await applyStockChange(
+      restaurantId,
+      [{ ingredientId: target._id, delta: produced }],
+      { type: 'production', referenceType: 'preparation', performedBy: req.user?.id, note },
+    );
+
+    res.json({
+      produced,
+      unit: target.unit,
+      consumed: lines.map((l) => ({
+        ingredientId: l.ingredientId,
+        name: l.name,
+        quantity: round3(l.perBatch * batches),
+        unit: l.unit,
+      })),
+    });
   } catch (err) {
     next(err);
   }

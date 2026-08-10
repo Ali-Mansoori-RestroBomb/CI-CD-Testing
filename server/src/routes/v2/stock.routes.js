@@ -29,5 +29,7 @@ router.get('/stock/:ingredientId/history', ...guards, stock.ingredientHistory);
 router.post('/stock/:ingredientId/count', ...guards, actions.countStock);
 router.post('/stock/:ingredientId/add', ...guards, actions.addStock);
 router.post('/stock/:ingredientId/waste', ...guards, actions.wasteStock);
+router.get('/stock/:ingredientId/produce', ...guards, actions.previewProduce);
+router.post('/stock/:ingredientId/produce', ...guards, actions.produceStock);
 
 export default router;
