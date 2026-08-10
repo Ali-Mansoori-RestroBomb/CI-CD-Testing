@@ -110,7 +110,14 @@ const OrderSchema = new Schema(
     offline: {
       clientOpId: { type: String },
       deviceId: { type: String },
+      /** Deprecated with the NumberLease removal (2026-08-10). Kept so historical
+       *  orders keep their provenance; never written by new code. */
       leaseId: { type: String },
+      /** The label this order carried while it existed only on the device, e.g. "A-3".
+       *  It is what printed on the offline KOT/bill, so it stays on the order for ever:
+       *  the paper slip a customer walked out with has to remain findable. The real
+       *  orderNumber/tokenNumber are assigned server-side at replay. */
+      ref: { type: String },
       origin: { type: String, enum: ['offline_device', 'offline_relay'] },
     },
     delivery: {
@@ -353,30 +360,27 @@ const OrderSchema = new Schema(
  * never use COUNT(*) — we use MAX(suffix) + 1.
  */
 async function computeNextOrderNumber(restaurantId) {
-  // Also skip past any active offline number leases so online orders never collide
-  // with a range reserved to a disconnected device. Guarded — no-op if the offline
-  // feature (NumberLease model) isn't loaded.
-  const NumberLease = mongoose.models.NumberLease;
-  const [result, leaseAgg] = await Promise.all([
-    mongoose.model('Order').aggregate([
-      { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
-      {
-        $project: {
-          num: {
-            $toLong: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
-          },
+  // This used to also skip past any active offline NumberLease, so an online order could
+  // never land inside a range reserved to a disconnected device. That join is gone with
+  // the leases (2026-08-10): offline devices no longer reserve numbers at all, they label
+  // their orders in their own namespace and get a real number at replay.
+  //
+  // Removing the join is also what makes the 98 stale leases on prod stop mattering: they
+  // were never expired, and every one of them was still pushing this sequence up — Sip &
+  // Kush reached ORD-6253 on 1,692 real orders. Numbers never move backwards (MAX+1 over
+  // real orders), so nothing already issued is affected.
+  const result = await mongoose.model('Order').aggregate([
+    { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
+    {
+      $project: {
+        num: {
+          $toLong: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
         },
       },
-      { $group: { _id: null, max: { $max: '$num' } } },
-    ]),
-    NumberLease
-      ? NumberLease.aggregate([
-          { $match: { restaurantId, status: 'active', 'orderNumber.end': { $ne: null } } },
-          { $group: { _id: null, max: { $max: '$orderNumber.end' } } },
-        ])
-      : Promise.resolve([]),
+    },
+    { $group: { _id: null, max: { $max: '$num' } } },
   ]);
-  const next = Math.max(result[0]?.max ?? 0, leaseAgg[0]?.max ?? 0) + 1;
+  const next = (result[0]?.max ?? 0) + 1;
   return `ORD-${String(next).padStart(4, '0')}`;
 }
 

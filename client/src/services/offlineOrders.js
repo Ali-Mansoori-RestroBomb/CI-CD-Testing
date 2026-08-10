@@ -56,8 +56,10 @@ export function opToOrder(op, nameById = {}) {
   return {
     _id: `tmp-${op.clientOpId}`,
     clientOpId: op.clientOpId,
-    orderNumber: op.orderNumber || 'ORD-OFFLINE',
-    tokenNumber: op.tokenNumber ?? null,
+    // No server number until this replays — the device reference is what the slip says.
+    orderNumber: null,
+    tokenNumber: null,
+    offlineRef: op.ref || null,
     status: 'received',
     orderType: body.orderType || (body.tableId ? 'dine_in' : 'counter'),
     isTakeaway: body.isTakeaway === true,

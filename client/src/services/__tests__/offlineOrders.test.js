@@ -12,7 +12,7 @@ vi.mock('../offlineDb.js', () => ({
 import { menuNameIndex, opItems, opToOrder, queuedOrders } from '../offlineOrders.js';
 
 const op = (over = {}) => ({
-  clientOpId: 'op-1', opType: 'create_order', orderNumber: 'ORD-0501', tokenNumber: 42,
+  clientOpId: 'op-1', opType: 'create_order', ref: 'A-3',
   clientTs: '2026-08-10T10:00:00.000Z',
   payload: { orderType: 'counter', isTakeaway: true, items: [{ menuItemId: 'm1', quantity: 2, price: 60 }] },
   ...over,
@@ -63,10 +63,16 @@ describe('opItems', () => {
 });
 
 describe('opToOrder', () => {
-  it('carries the leased numbers through — they are what the slip already shows', () => {
+  it('carries the device reference — the slip says A-3, not a number', () => {
+    expect(opToOrder(op(), {}).offlineRef).toBe('A-3');
+  });
+
+  it('claims NO order or token number — the server assigns those at replay', () => {
+    // A device that minted its own numbers is what pushed one outlet's first customer of
+    // the day to #201 and its ORD sequence to 6253 against 1,692 real orders.
     const o = opToOrder(op(), {});
-    expect(o.orderNumber).toBe('ORD-0501');
-    expect(o.tokenNumber).toBe(42);
+    expect(o.orderNumber).toBeNull();
+    expect(o.tokenNumber).toBeNull();
   });
 
   it('keys the row by the tmp id the optimistic punch already used', () => {

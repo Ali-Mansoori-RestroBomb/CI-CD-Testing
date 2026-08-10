@@ -39,12 +39,12 @@ import OrdersPage from '../OrdersPage.jsx';
 
 const offlineError = () => Object.assign(new Error('offline'), { code: 'ERR_OFFLINE', request: {} });
 
-// One order punched offline, sitting in the outbox with its leased number.
+// One order punched offline, sitting in the outbox under this device's own reference.
+// It claims no order or token number — the server assigns those when it replays.
 const QUEUED_OP = {
   clientOpId: 'op-1',
   opType: 'create_order',
-  orderNumber: 'ORD-0501',
-  tokenNumber: 42,
+  ref: 'A-3',
   clientTs: new Date().toISOString(),
   payload: { orderType: 'counter', isTakeaway: true, items: [{ menuItemId: 'm1', quantity: 2, price: 60 }] },
 };
@@ -74,12 +74,12 @@ describe('OrdersPage while offline', () => {
     await waitFor(() => expect(screen.getByText(/failed to load orders/i)).toBeInTheDocument());
   });
 
-  it('shows an order punched offline under its leased daily number', async () => {
+  it('shows an order punched offline under its device reference', async () => {
     idbAllMock.mockResolvedValue([QUEUED_OP]);
     render(<OrdersPage />);
-    // orderDisplayNo() headlines the per-day token, which is the number on the slip
-    // the customer is holding — the leased ORD ref is the permanent id behind it.
-    await waitFor(() => expect(screen.getAllByText('#42').length).toBeGreaterThan(0));
+    // Not yet replayed, so it has no server number at all — A-3 is what the customer's
+    // slip and the offline kitchen ticket both say.
+    await waitFor(() => expect(screen.getAllByText('A-3').length).toBeGreaterThan(0));
   });
 
   it('names the items from the cached menu (the punch payload carries only ids)', async () => {
@@ -98,18 +98,18 @@ describe('OrdersPage while offline', () => {
     idbAllMock.mockResolvedValue([{ ...QUEUED_OP, deadLettered: true }]);
     render(<OrdersPage />);
     await waitFor(() => expect(getMock).toHaveBeenCalled());
-    expect(screen.queryByText('#42')).toBeNull();
+    expect(screen.queryByText('A-3')).toBeNull();
   });
 
   it('keeps queued rows out of a filtered query, which asks what the server holds', async () => {
     idbAllMock.mockResolvedValue([QUEUED_OP]);
     render(<OrdersPage />);
-    await waitFor(() => expect(screen.getAllByText('#42').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText('A-3').length).toBeGreaterThan(0));
     await act(async () => {
       // "Cancelled" — a queued, just-punched order is not an answer to that question.
       screen.getByRole('button', { name: /cancelled/i }).click();
     });
-    await waitFor(() => expect(screen.queryByText('#42')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('A-3')).toBeNull());
   });
 });
 
@@ -122,7 +122,7 @@ describe('OrdersPage when a queued order has already synced', () => {
     const synced = {
       _id: 'real1', orderNumber: 'ORD-0501', tokenNumber: 42, status: 'received',
       orderType: 'counter', isTakeaway: true, items: [{ name: 'Masala Chai', quantity: 2, price: 60 }],
-      total: 132, createdAt: QUEUED_OP.clientTs, offline: { clientOpId: 'op-1' },
+      total: 132, createdAt: QUEUED_OP.clientTs, offline: { clientOpId: 'op-1', ref: 'A-3' },
       payment: { status: 'unpaid' },
     };
     getMock.mockImplementation((url) => {

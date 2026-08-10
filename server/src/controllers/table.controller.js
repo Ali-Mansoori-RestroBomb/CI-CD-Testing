@@ -1297,8 +1297,10 @@ export async function markBillDone(req, res, next) {
       // Build the tax invoice PDF ONCE and reuse it for both the thermal print and the e-bill.
       let invoiceResult = null;
       try {
-        const offlineInv = req._offlineReplay ? req.body?._offline?.invoiceNumber : undefined;
-        invoiceResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), offlineInv ? { invoiceNumber: offlineInv } : {});
+        // No offline invoice number override. This runs server-side even on replay, so it
+        // takes the next number from the live GST series — the device never printed an
+        // invoice during the outage, so there is no issued number to honour.
+        invoiceResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), {});
       } catch (invErr) {
         console.error('[markBillDone] invoice build failed (settle already committed):', invErr.message);
       }
