@@ -94,8 +94,11 @@ export async function claimPairing(req, res, next) {
 
     // Atomic claim: only the FIRST caller flips status pending → claimed.
     // Subsequent concurrent calls see a null result and resolve idempotently below.
+    // deviceKind: 'print_agent' keeps this from also matching a pending KDS pairing
+    // session in the same collection — every existing/legacy row already defaults to
+    // 'print_agent' (see PairingSession.js), so this changes nothing for real agents.
     const claimed = await PairingSession.findOneAndUpdate(
-      { shortCode: code, expiresAt: { $gt: now }, status: 'pending' },
+      { shortCode: code, deviceKind: 'print_agent', expiresAt: { $gt: now }, status: 'pending' },
       {
         $set: {
           status: 'claimed',
@@ -133,8 +136,10 @@ export async function claimPairing(req, res, next) {
 
     // findOneAndUpdate returned null: either the code is invalid/expired,
     // or the session has already been claimed. Distinguish with a follow-up read.
+    // Same deviceKind scoping as above — a KDS code must read back as not-found here too.
     const existing = await PairingSession.findOne({
       shortCode: code,
+      deviceKind: 'print_agent',
       expiresAt: { $gt: now },
     });
     if (!existing) {
