@@ -15,7 +15,11 @@ export default function PullIndicator({ state, distance }) {
       data-state={state}
       role={spinning ? 'status' : undefined}
       aria-label={spinning ? 'Refreshing' : undefined}
-      className="pointer-events-none fixed left-1/2 top-0 z-50 -translate-x-1/2"
+      className="pointer-events-none fixed left-1/2 top-0 z-50"
+      // The inline transform is the single source of truth for BOTH axes: it has to
+      // carry the finger travel, and it already re-states the -50% centring. A
+      // `-translate-x-1/2` class alongside it is dead — overridden every render — and
+      // a later edit that trusted it would pin the indicator to the left edge.
       style={{ transform: `translate(-50%, ${Math.round(distance)}px)` }}
     >
       <div className="mt-2 flex h-9 w-9 items-center justify-center rounded-full bg-white shadow-md ring-1 ring-gray-200">
