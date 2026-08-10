@@ -332,3 +332,143 @@ describe('addStock', () => {
     await assertInvariant();
   });
 });
+
+describe('wasteStock', () => {
+  it('(a) waste lowers stock and writes one negative waste row', async () => {
+    const ing = await make({ name: 'Milk', unit: 'litre', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 10 }], { type: 'purchase' });
+
+    const res = mockRes();
+    await ctrl.wasteStock(mockReq(ing._id, { quantity: 2, reason: 'spoilage' }), res, (e) => { throw e; });
+
+    assert.deepEqual({ was: res.body.was, now: res.body.now, delta: res.body.delta }, { was: 10, now: 8, delta: -2 });
+    const rows = await StockLog.find({ ingredientId: ing._id, type: 'waste' }).lean();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].quantity, -2);
+    assert.equal(rows[0].referenceType, 'waste_log');
+    await assertInvariant();
+  });
+
+  it('(b) the reason is required', async () => {
+    const ing = await make({ name: 'Milk', stock: 0 });
+    const res = mockRes();
+    await ctrl.wasteStock(mockReq(ing._id, { quantity: 1 }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it('(c) an unrecognised reason is refused', async () => {
+    const ing = await make({ name: 'Milk', stock: 0 });
+    const res = mockRes();
+    await ctrl.wasteStock(mockReq(ing._id, { quantity: 1, reason: 'vibes' }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it('(d) the reason and note are both recorded on the ledger row', async () => {
+    const ing = await make({ name: 'Milk', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
+
+    await ctrl.wasteStock(
+      mockReq(ing._id, { quantity: 1, reason: 'spillage', note: 'dropped crate' }),
+      mockRes(), (e) => { throw e; },
+    );
+    const row = await StockLog.findOne({ ingredientId: ing._id, type: 'waste' }).lean();
+    assert.match(row.note, /spillage/);
+    assert.match(row.note, /dropped crate/);
+  });
+
+  it('(e) a sub-unit quantity is converted', async () => {
+    const ing = await make({ name: 'Paneer', unit: 'kg', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 2 }], { type: 'purchase' });
+
+    const res = mockRes();
+    await ctrl.wasteStock(mockReq(ing._id, { quantity: 250, unit: 'g', reason: 'spoilage' }), res, (e) => { throw e; });
+    assert.equal(res.body.now, 1.75);
+    await assertInvariant();
+  });
+
+  it('(f) waste beyond what is on hand is allowed and drives stock negative', async () => {
+    const ing = await make({ name: 'Curd', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 1 }], { type: 'purchase' });
+
+    const res = mockRes();
+    await ctrl.wasteStock(mockReq(ing._id, { quantity: 3, reason: 'spoilage' }), res, (e) => { throw e; });
+    assert.equal(res.body.now, -2);
+    await assertInvariant();
+  });
+
+  it('(g) zero and negative quantities are refused', async () => {
+    const ing = await make({ name: 'Curd', stock: 0 });
+    for (const quantity of [0, -1]) {
+      const res = mockRes();
+      await ctrl.wasteStock(mockReq(ing._id, { quantity, reason: 'spoilage' }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 400, `quantity ${quantity} should be refused`);
+    }
+  });
+
+  it('(h) no WasteLog document is written — the ledger row is the record', async () => {
+    const WasteLog = (await import('../../models/WasteLog.js')).default;
+    const before = await WasteLog.countDocuments({});
+    const ing = await make({ name: 'Milk', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
+    await ctrl.wasteStock(mockReq(ing._id, { quantity: 1, reason: 'spoilage' }), mockRes(), (e) => { throw e; });
+    assert.equal(await WasteLog.countDocuments({}), before);
+  });
+
+  // DEVIATION FROM BRIEF (see task-4-report.md): the brief's wasteStock formula
+  // (`now: round3(was - amount)`) reports `now` from a `was` cached before
+  // applyStockChange's own write-time read — the same bug Task 2's countStock
+  // race test (i) and Task 3's addStock race test (i) already caught. The fix
+  // mirrors addStock: re-read the ingredient after applyStockChange returns and
+  // report `now` from that authoritative post-write value.
+  it('(i) a concurrent purchase between this handler\'s read and its write does not corrupt the response', async () => {
+    // Stock starts at 5. Simulate operator B's delivery landing — via a second,
+    // independent applyStockChange call — in the window between this handler's
+    // own read of the ingredient and its own write. The handler's initial read
+    // is now stale (5), but its own applyStockChange call resolves the delta
+    // against whatever the ledger holds at write time (5 + 3 = 8), so the true
+    // post-write stock is 8 - 2 = 6 — not the naive was(5) - amount(2) = 3 the
+    // brief's formula would have reported.
+    const ing = await make({ name: 'Milk', unit: 'litre', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
+
+    const originalFindOne = Ingredient.findOne;
+    let intercepted = false;
+    Ingredient.findOne = function (...args) {
+      const query = originalFindOne.apply(Ingredient, args);
+      const originalLean = query.lean.bind(query);
+      query.lean = async function () {
+        const doc = await originalLean();
+        if (!intercepted && doc && String(doc._id) === String(ing._id)) {
+          intercepted = true;
+          // Operator B's delivery commits behind this handler's back, after it
+          // has read but before it writes.
+          await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 3 }], {
+            type: 'purchase',
+            referenceType: 'manual',
+          });
+        }
+        return doc;
+      };
+      return query;
+    };
+
+    let res;
+    try {
+      res = mockRes();
+      await ctrl.wasteStock(mockReq(ing._id, { quantity: 2, reason: 'spoilage' }), res, (e) => { throw e; });
+    } finally {
+      delete Ingredient.findOne;
+    }
+
+    assert.equal(res.body.now, 6, 'now must be the true post-write stock, not was - amount off a stale read');
+    assert.deepEqual(
+      { was: res.body.was, now: res.body.now, delta: res.body.delta },
+      { was: res.body.now - res.body.delta, now: res.body.now, delta: res.body.delta },
+      'was/now/delta must be internally consistent',
+    );
+
+    const stored = await Ingredient.findOne({ _id: ing._id }).lean();
+    assert.equal(stored.stock, 6, 'the database must hold the true post-write stock');
+    await assertInvariant();
+  });
+});

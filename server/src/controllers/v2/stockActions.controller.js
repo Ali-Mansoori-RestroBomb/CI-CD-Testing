@@ -148,3 +148,66 @@ export async function addStock(req, res, next) {
     next(err);
   }
 }
+
+/**
+ * The reasons the legacy Log waste screen offers, unchanged — spec §2 freezes
+ * user-facing vocabulary, and these strings are already in operators' heads.
+ */
+const WASTE_REASONS = new Set(['spoilage', 'spillage', 'overproduction', 'expired', 'damaged', 'other']);
+
+/**
+ * POST /stock/:ingredientId/waste — "Log waste".
+ *
+ * No WasteLog document is written. The ledger row carries quantity, reason,
+ * note, who and when, and it is what the Stock Report's Wasted column already
+ * sums; a second collection repeating it is the duplication this redesign
+ * exists to remove.
+ *
+ * Waste is permitted to drive stock below zero. Refusing would teach staff to
+ * log less than they threw away, and a negative figure is a louder, truer signal
+ * than a tidy one — Count it is how it gets settled.
+ */
+export async function wasteStock(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+
+    const entered = Number(req.body?.quantity);
+    if (!Number.isFinite(entered)) return bad(res, 'Enter a number');
+    if (entered <= 0) return bad(res, 'Enter how much was wasted');
+
+    const reason = String(req.body?.reason || '').trim();
+    if (!reason) return bad(res, 'Pick a reason');
+    if (!WASTE_REASONS.has(reason)) return bad(res, 'Pick a reason from the list');
+
+    const ing = await loadOwned(restaurantId, req.params.ingredientId);
+    if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
+
+    // Same "absent unit means the stock unit" rule as addStock — see its comment.
+    const amount = round3(toBaseQuantity(entered, req.body?.unit || ing.unit, ing.unit));
+    if (!Number.isFinite(amount) || amount <= 0) return bad(res, 'That quantity does not convert to ' + ing.unit);
+
+    const note = req.body?.note ? `${reason} — ${String(req.body.note).slice(0, 400)}` : reason;
+    const delta = round3(-amount);
+
+    await applyStockChange(
+      restaurantId,
+      [{ ingredientId: ing._id, delta }],
+      { type: 'waste', referenceType: 'waste_log', performedBy: req.user?.id, note },
+    );
+
+    // Same reasoning as addStock above: applyStockChange resolves this delta
+    // against the row it reads at write time, not against the `ing` this
+    // handler loaded earlier, so a concurrent mutation on the same ingredient
+    // can leave that earlier read stale by the time the write lands. `now`
+    // therefore comes from a fresh, authoritative read taken after the write,
+    // and `was` is derived from that — never from the pre-write snapshot — so
+    // the triple stays internally consistent and describes what the database
+    // actually holds.
+    const fresh = await loadOwned(restaurantId, ing._id);
+    const now = round3(fresh?.stock ?? 0);
+    const was = round3(now - delta);
+    res.json({ was, now, delta, unit: ing.unit });
+  } catch (err) {
+    next(err);
+  }
+}
