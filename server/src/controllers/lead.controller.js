@@ -1,4 +1,5 @@
 import Lead from '../models/Lead.js';
+import { parsePagination, paginated } from '../utils/pagination.js';
 
 export async function listLeads(req, res, next) {
   try {
@@ -8,7 +9,13 @@ export async function listLeads(req, res, next) {
     if (assignedTo) filter.assignedTo = assignedTo;
     if (segment) filter.segment = segment;
     if (source) filter.source = source;
-    const leads = await Lead.find(filter).sort({ stageEnteredAt: -1, createdAt: -1 }).lean();
+
+    const { page, limit, skip, sort } = parsePagination(req.query);
+
+    const [total, leads] = await Promise.all([
+      Lead.countDocuments(filter),
+      Lead.find(filter).sort(sort).skip(skip).limit(limit).lean(),
+    ]);
 
     // Enrich with computed fields
     const now = Date.now();
@@ -20,7 +27,7 @@ export async function listLeads(req, res, next) {
       nextFollowUp: (l.followUps || []).filter((f) => !f.completed).sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt))[0] || null,
     }));
 
-    res.json(enriched);
+    res.json(paginated(enriched, total, { page, limit }));
   } catch (err) { next(err); }
 }
 

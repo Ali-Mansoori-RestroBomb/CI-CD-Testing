@@ -187,8 +187,8 @@ export default function PipelinePage() {
     api.get('/superadmin/admins/active').then(({ data }) => setAdmins(data)).catch(() => {});
   }, []);
 
-  const fetchLeads = useCallback(() => {
-    const params = {};
+  const fetchLeads = useCallback(async () => {
+    const params = { limit: 200 };
     if (filters.segment) params.segment = filters.segment;
     if (filters.source) params.source = filters.source;
     if (assigneeFilter === 'me' && userId) {
@@ -196,13 +196,26 @@ export default function PipelinePage() {
     } else if (assigneeFilter && assigneeFilter !== 'me') {
       params.assignedTo = assigneeFilter;
     }
-    Promise.all([
-      api.get('/superadmin/leads', { params }),
-      api.get('/superadmin/leads/funnel'),
-    ]).then(([{ data: l }, { data: m }]) => {
-      setLeads(l);
+    try {
+      const [{ data: l }, { data: m }] = await Promise.all([
+        api.get('/superadmin/leads', { params }),
+        api.get('/superadmin/leads/funnel'),
+      ]);
+      let items = l.items;
+      // The Kanban groups the full matching set into stage columns client-side — it can't show
+      // "leads 51-100" the way a table can, so pull every page (200 at a time) rather than
+      // paginating the board itself.
+      let page = 2;
+      while (items.length < l.total) {
+        const { data: more } = await api.get('/superadmin/leads', { params: { ...params, page } });
+        if (more.items.length === 0) break;
+        items = items.concat(more.items);
+        page += 1;
+      }
+      setLeads(items);
       setMetrics(m);
-    }).catch(() => {}).finally(() => setLoading(false));
+    } catch { /* ignore */ }
+    finally { setLoading(false); }
   }, [filters, assigneeFilter, userId]);
 
   useEffect(() => { fetchLeads(); }, [fetchLeads]);

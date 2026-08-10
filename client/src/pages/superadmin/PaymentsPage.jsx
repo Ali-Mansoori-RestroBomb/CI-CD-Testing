@@ -1,5 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../../api/axiosInstance.js';
+
+const PAGE_SIZE = 50;
 
 const METHOD_LABELS = {
   bank_transfer: 'Bank Transfer',
@@ -75,7 +77,8 @@ function RecordPaymentForm({ restaurants, onSubmit, onCancel, saving }) {
 }
 
 export default function PaymentsPage() {
-  const [data, setData] = useState({ payments: [], total: 0 });
+  const [data, setData] = useState({ payments: [], total: 0, sumAmount: 0 });
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [restaurants, setRestaurants] = useState([]);
   const [showForm, setShowForm] = useState(false);
@@ -84,17 +87,30 @@ export default function PaymentsPage() {
   const [filters, setFilters] = useState({ method: '', startDate: '', endDate: '' });
 
   const fetchPayments = useCallback(() => {
-    const params = {};
+    const params = { page, limit: PAGE_SIZE };
     if (filters.method) params.method = filters.method;
     if (filters.startDate) params.startDate = filters.startDate;
     if (filters.endDate) params.endDate = filters.endDate;
     api.get('/superadmin/payments', { params })
-      .then(({ data: d }) => setData(d))
+      .then(({ data: d }) => setData({ payments: d.items, total: d.total, sumAmount: d.sumAmount }))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [filters]);
+  }, [filters, page]);
 
-  useEffect(() => { fetchPayments(); }, [fetchPayments]);
+  // A filter change can strand the user on a page number that no longer has any rows —
+  // snap back to page 1 whenever the filter set changes (mirrors RestaurantsPage.jsx).
+  const prevFiltersRef = useRef(filters);
+  useEffect(() => {
+    if (prevFiltersRef.current !== filters) {
+      prevFiltersRef.current = filters;
+      if (page !== 1) {
+        setPage(1);
+        return;
+      }
+    }
+    fetchPayments();
+  }, [filters, page, fetchPayments]);
+
   useEffect(() => {
     // limit: 200 is the pagination contract's max — this dropdown wants "every restaurant",
     // and there is no search/typeahead UI here to narrow it further.
@@ -126,13 +142,17 @@ export default function PaymentsPage() {
     }
   };
 
+  const lastPage = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
+  const rangeStart = data.total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const rangeEnd = data.total === 0 ? 0 : Math.min(page * PAGE_SIZE, data.total);
+
   return (
     <div className="min-h-screen space-y-6 px-8 py-8 lg:px-12 lg:py-10">
       <div className="flex items-end justify-between">
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">Payments</h1>
           <p className="mt-1 text-[15px] text-gray-400">
-            {loading ? 'Loading…' : `${data.payments.length} record${data.payments.length !== 1 ? 's' : ''} · ₹${data.total.toLocaleString('en-IN')} total`}
+            {loading ? 'Loading…' : `${data.total} record${data.total !== 1 ? 's' : ''} · ₹${data.sumAmount.toLocaleString('en-IN')} total`}
           </p>
         </div>
         <button onClick={() => setShowForm(true)}
@@ -219,6 +239,36 @@ export default function PaymentsPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Pagination */}
+      {!loading && data.total > 0 && (
+        <div className="flex items-center justify-between px-1">
+          <p className="text-[13px] text-gray-400">
+            Showing {rangeStart}–{rangeEnd} of {data.total}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1}
+              className="flex h-8 items-center rounded-full bg-black/[0.04] px-3.5 text-[13px] font-medium text-gray-600 transition hover:bg-black/[0.06] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-black/[0.04]"
+            >
+              Prev
+            </button>
+            <span className="text-[13px] text-gray-400">
+              Page {page} of {lastPage}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
+              disabled={page >= lastPage}
+              className="flex h-8 items-center rounded-full bg-black/[0.04] px-3.5 text-[13px] font-medium text-gray-600 transition hover:bg-black/[0.06] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-black/[0.04]"
+            >
+              Next
+            </button>
           </div>
         </div>
       )}
