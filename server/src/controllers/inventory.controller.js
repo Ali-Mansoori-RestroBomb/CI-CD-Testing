@@ -22,9 +22,13 @@ import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
  * outlet that number is invisible to every v2 screen and to the deduction
  * engine, so the write is worse than useless — it is a silent divergence.
  * Refuse until Slice 6 moves purchasing onto v2.
+ *
+ * Takes the already-validated restaurantId (post assertRestaurantMatch), same
+ * as resetAllStock in menu.controller.js — never the raw req.params value,
+ * so an unauthorized caller can't use this to probe another outlet's flag.
  */
-async function refuseIfInventoryV2(req, res) {
-  if (!(await isInventoryV2(req.params.restaurantId))) return false;
+async function refuseIfInventoryV2(restaurantId, res) {
+  if (!(await isInventoryV2(restaurantId))) return false;
   res.status(409).json({
     error: 'This outlet is on the new inventory. Use All stock — Add stock — to record a delivery.',
   });
@@ -593,8 +597,8 @@ export async function createPurchaseOrder(req, res, next) {
 
 export async function receivePurchaseOrder(req, res, next) {
   try {
-    if (await refuseIfInventoryV2(req, res)) return;
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res)) return;
     const po = await PurchaseOrder.findOne({ _id: req.params.poId, restaurantId });
     if (!po) return res.status(404).json({ error: 'Purchase order not found' });
     if (po.status === 'received' || po.status === 'cancelled') {
@@ -713,8 +717,8 @@ export async function updatePOStatus(req, res, next) {
 
 export async function quickPurchase(req, res, next) {
   try {
-    if (await refuseIfInventoryV2(req, res)) return;
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res)) return;
     const { ingredientId, quantity, unitCost, supplierId, note } = req.body;
     const qty = Number(quantity);
     if (!ingredientId) return res.status(400).json({ error: 'ingredientId is required' });

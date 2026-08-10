@@ -13,9 +13,13 @@ import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
  * nothing reads it, so a submit here would report success and quietly drift the
  * two systems apart — the failure mode is a stocktake nobody can explain weeks
  * later. Refuse until Slice 4 rebuilds the register on v2.
+ *
+ * Takes the already-validated restaurantId (post assertRestaurantMatch), same
+ * as resetAllStock in menu.controller.js — never the raw req.params value,
+ * so an unauthorized caller can't use this to probe another outlet's flag.
  */
-async function refuseIfInventoryV2(req, res) {
-  if (!(await isInventoryV2(req.params.restaurantId))) return false;
+async function refuseIfInventoryV2(restaurantId, res) {
+  if (!(await isInventoryV2(restaurantId))) return false;
   res.status(409).json({
     error: 'This outlet is on the new inventory. Use All stock — Count it — to record a count.',
   });
@@ -252,8 +256,8 @@ export async function getDailyStock(req, res, next) {
 
 export async function patchDailyStock(req, res, next) {
   try {
-    if (await refuseIfInventoryV2(req, res)) return;
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res)) return;
     const date = toDateOnly(req.params.date);
     const doc = await DailyStock.findOne({ restaurantId, date });
     if (!doc) return res.status(404).json({ error: 'Daily stock not found for this date' });
@@ -299,8 +303,8 @@ export async function patchDailyStock(req, res, next) {
 
 export async function submitDailyStock(req, res, next) {
   try {
-    if (await refuseIfInventoryV2(req, res)) return;
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res)) return;
     const date = toDateOnly(req.params.date);
     const doc = await DailyStock.findOne({ restaurantId, date });
     if (!doc) return res.status(404).json({ error: 'Daily stock not found for this date' });
@@ -359,11 +363,11 @@ export async function submitDailyStock(req, res, next) {
 
 export async function reopenDailyStock(req, res, next) {
   try {
-    if (await refuseIfInventoryV2(req, res)) return;
     const restaurantId = assertRestaurantMatch(req);
     if (req.user.role !== 'owner') {
       return res.status(403).json({ error: 'Only owner can reopen a submitted register' });
     }
+    if (await refuseIfInventoryV2(restaurantId, res)) return;
     const date = toDateOnly(req.params.date);
     const doc = await DailyStock.findOne({ restaurantId, date });
     if (!doc) return res.status(404).json({ error: 'Daily stock not found for this date' });
