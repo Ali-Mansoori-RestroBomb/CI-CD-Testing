@@ -803,6 +803,11 @@ const RestaurantSchema = new Schema(
  *  Sparse — only restaurants with paired devices are indexed. */
 RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
 
+/** Multikey index on kdsDevices[].token — allowKdsDevice looks up by this token on
+ *  every request a kitchen screen makes. Sparse — only restaurants with paired
+ *  screens are indexed (kdsDevices has no `default: []`, so most docs lack the field). */
+RestaurantSchema.index({ 'kdsDevices.token': 1 }, { sparse: true });
+
 /** Connect: unique multikey index on connectAgents[].token — collisions across tenants must fail loudly at write time. */
 RestaurantSchema.index({ 'connectAgents.token': 1 }, { unique: true, sparse: true });
 
