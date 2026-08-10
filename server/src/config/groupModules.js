@@ -124,6 +124,9 @@ const ALWAYS_ALLOWED = [
  */
 const OWNER_ONLY = [
   /^\/group\/members(\/|$)/,
+  // The record of who holds power belongs to the person who grants it. Same
+  // tier as member management, and for the same reason.
+  /^\/group\/history(\/|$)/,
 ];
 
 /**

@@ -65,6 +65,7 @@ router.patch('/group/members/:mid', ...ownerGate, groupTeam.updateMyMember);
 router.delete('/group/members/:mid', ...ownerGate, groupTeam.deactivateMyMember);
 router.post('/group/members/:mid/reactivate', ...ownerGate, groupTeam.reactivateMyMember);
 router.post('/group/members/:mid/reset-password', ...ownerGate, groupTeam.resetMyMemberPassword);
+router.get('/group/history', ...ownerGate, groupTeam.listMyHistory);
 
 // No requireGroupContext: this is how a branch session returns to the chain
 // console, so the caller is not in group context yet. /group/resume is on the

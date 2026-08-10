@@ -11,6 +11,7 @@ import RestaurantGroup from '../models/RestaurantGroup.js';
 import Restaurant from '../models/Restaurant.js';
 import GroupMember from '../models/GroupMember.js';
 import Session from '../models/Session.js';
+import ChainAuditLog from '../models/ChainAuditLog.js';
 import { comparePassword, hashPassword } from '../services/auth.service.js';
 import { isChainMember } from '../middleware/groupPermissions.middleware.js';
 
@@ -125,5 +126,22 @@ export async function getTeamMeta(req, res, next) {
         access: b.access,
       })),
     });
+  } catch (err) { next(err); }
+}
+
+/**
+ * This chain's history, newest first.
+ *
+ * groupId comes from the token and is applied to EVERY query — `memberId`
+ * only narrows within it. A filter that could widen the scope would turn a
+ * convenience parameter into a cross-tenant read.
+ */
+export async function listMyHistory(req, res, next) {
+  try {
+    const limit = Math.min(Number(req.query?.limit) || 50, 200);
+    const q = { groupId: req.user.groupId };
+    if (req.query?.memberId) q['target.id'] = req.query.memberId;
+    const entries = await ChainAuditLog.find(q).sort({ at: -1 }).limit(limit).lean();
+    res.json({ entries });
   } catch (err) { next(err); }
 }
