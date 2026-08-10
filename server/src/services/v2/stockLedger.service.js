@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Ingredient from '../../models/v2/Ingredient.js';
 import StockLog from '../../models/v2/StockLog.js';
+import { recomputeAvailabilityV2 } from './recomputeAvailability.js';
 
 const LEDGER_TYPES = ['purchase', 'consumption', 'waste', 'adjustment', 'production'];
 
@@ -101,6 +102,22 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
     })),
     { ordered: false },
   );
+
+  // Sold-out is derived from the ledger, so it is recomputed here — after both
+  // writes have committed, never before: a deduction that failed must not darken
+  // a menu. Hanging it off applyStockChange rather than off the order engine is
+  // deliberate. Stock also moves on a delivery, a count and a waste entry, and a
+  // dish that came back when the beans arrived is the half of this that operators
+  // notice. Every writer goes through here, so every writer publishes.
+  //
+  // And it is derived, so a failure is logged rather than propagated. The ledger
+  // is the source of truth and the flag can be recomputed from it; failing the
+  // punch because a menu write blew up would trade a stale flag for a lost sale.
+  try {
+    await recomputeAvailabilityV2(rid, entries.map((e) => e.ingredientId));
+  } catch (err) {
+    console.error('[stockLedger] availability recompute failed:', err.message);
+  }
 
   return { applied: entries.length, entries };
 }

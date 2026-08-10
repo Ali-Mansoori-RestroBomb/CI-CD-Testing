@@ -26,48 +26,81 @@
 
 ---
 
-## STOP — cutover preconditions for `flags.inventoryV2`
+## Cutover preconditions for `flags.inventoryV2` — SATISFIED by Task 11
 
-**These are gates, not backlog.** Nothing below may be treated as "nice to have before
-we finish rolling out". No outlet may have `flags.inventoryV2` set — not Sip & Kush,
-not a test store, not for an afternoon — until **both** are satisfied. Setting the flag
-without them is not a partial rollout; it is a dark menu.
+Both gates that previously blocked setting `flags.inventoryV2` on any outlet are closed.
+Kept as a record of what they were and what closed them, because anyone reviewing a
+cutover needs to know these were checked rather than forgotten.
 
-Why this section exists: Task 9 stopped the midnight cron from force-setting
-`MenuItem.isAvailable` on v2 outlets, on the stated grounds that the rule engine owns
-that field for them. Verify the second half of that sentence before believing it:
+### Precondition 1 — something on the v2 side must own `isAvailable` — CLOSED
 
-```bash
-grep -rn "isAvailable" server/src/services/v2/ | grep -v test
-```
+**Was:** Task 9 stopped the midnight cron force-setting `MenuItem.isAvailable` on v2
+outlets, on the grounds that the rule engine owned the field for them. It did not:
+`grep -rn "isAvailable" server/src/services/v2/ | grep -v test` returned nothing. The
+cron had been the only writer, so on a cut-over outlet the flag would not have changed
+owner — it would have stopped having one and frozen wherever it stood.
 
-It returns nothing. **Nothing on the v2 side writes `isAvailable` at all.** The cron was
-the only writer, and it has now been told to stay away. So on a cut-over outlet the flag
-does not change owner — it stops having one, and freezes wherever it stood.
+**Closed by:** `server/src/services/v2/recomputeAvailability.js`
+(`recomputeAvailabilityV2`), called from `applyStockChange` in
+`stockLedger.service.js` once the ledger and the stock cache have both committed.
+Hanging it off the ledger rather than the order engine means every writer publishes —
+a delivery and a stock count revive a dish just as a punch darkens it.
 
-### Precondition 1 — something on the v2 side must own `isAvailable`
+It mirrors the legacy contract rather than inventing a second one: manual-mode dishes
+are skipped on the same rule, persistence sits behind the same auto-disable switches
+(`flags.unifiedInventory` OR `settings.inventory.autoDisableOnZeroStock` — spec §6,
+"Availability, stated once"), and the result is announced through the same debounced
+`emitAvailabilityChange`, so the PWA, dashboard and KDS need no change. The maths is
+`servableFromLines` from Task 2 — the same function every read model calls, not a copy.
+A failure is logged, not propagated: the ledger is the source of truth and the flag is
+derived from it.
 
-`servable()` (Task 2) computes the answer but nothing persists it. Until a v2 writer
-exists, a dish that goes unservable on a cut-over outlet never goes dark, and a dish
-already dark never comes back. Whichever slice builds that writer owns lifting this gate,
-and lifting it means deleting this paragraph, not ticking a box elsewhere.
+Two guards worth knowing about at cutover time:
+- It no-ops unless `flags.inventoryV2` is set. `migrate-inventory-v2.js` drives
+  `applyStockChange` for opening balances against outlets whose flag is still **off**
+  (by design — the migration refuses to run once it is on), so without the guard,
+  migrating a trading outlet would have rewritten the menu it was selling from.
+- It resolves `item` scope only. See "Known limits" below.
 
-### Precondition 2 — cutover must clear stale sold-out marks
+### Precondition 2 — cutover must clear stale sold-out marks — CLOSED
 
-`set-inventory-v2-flag.js` sets the flag and nothing else. An outlet cut over carrying a
-dish left at `isAvailable: false` / `unavailableReason: 'sold_out'` from its last legacy
-service keeps that dish dark **permanently** — the midnight cron that used to revive it
-now skips the outlet, and per Precondition 1 nothing has replaced it. This is the exact
-"strand it sold out forever" failure Task 9 protects legacy outlets from, transplanted
-onto v2 by the fix itself.
+**Was:** `set-inventory-v2-flag.js` set the flag and nothing else, so an outlet cut over
+carrying a dish left at `isAvailable: false` / `unavailableReason: 'sold_out'` by its
+last legacy service would keep that dish dark permanently.
 
-So the cutover step must, in the same operation that sets the flag, clear
-`isAvailable: false` + `unavailableReason: 'sold_out'` across that outlet's menu — leaving
-`unavailableReason: 'manual'` alone, which is an owner decision and not the counter's.
+**Closed by:** `setInventoryV2Flag(rid, true)` now also runs `clearStaleSoldOut`, which
+revives `isAvailable: false` + `unavailableReason: 'sold_out'` across that outlet's menu
+and reports the count as `clearedSoldOut`. It leaves alone both an explicit
+`unavailableReason: 'manual'` and anything in `availabilityMode: 'manual'` — the same
+hold the recompute itself refuses to override. Turning the flag **off** clears nothing;
+the midnight cron owns the field again from that moment.
 
-**Do not implement either of these inside Slice 2.** Slice 2's job is that no live outlet
-changes behaviour, and the flag is off everywhere, so neither is a live bug today. They
-are the price of turning the flag on.
+Covered by `soldOutV2.test.js` (14 behavioural tests) and the `cutover clears stale
+sold-out marks` suite in `set-inventory-v2-flag.test.js`.
+
+### Known limits to weigh before turning the flag on
+
+Neither blocks cutover, but both are real and neither is fixed here.
+
+- **Combos never sell out.** Spec §6 says `servable()` resolves "combos from
+  components"; neither `servable()` nor the migration does. A combo `MenuItem`
+  (`isCombo: true`, `comboItems[]`) normally has no item-scope rule of its own, so it
+  is invisible to the recompute and stays orderable after its components go dark.
+  Legacy `recomputeAvailability` DOES resolve combos one level deep, so this is a
+  regression at the moment of cutover for any outlet selling combos. Fixing it properly
+  means teaching `servable()` about `comboItems` — writer and read model together — not
+  the writer alone. **Do not cut over a combo-selling outlet until that lands.**
+- **Only `item` scope gates a dish.** `category`, `option`, `bill` and `order_type`
+  rules deduct but never darken. That is deliberate: `bill`/`order_type` are per-order
+  packaging (running out of bags must not dark the whole menu), `option` is a modifier
+  the dish can be sold without, and `servable()` reads `item` alone — a writer that
+  consulted more scopes than the shared read model would put two different answers on
+  the same screen. A `category` rule genuinely gating its dishes (a paper cup on every
+  beverage) would need `servable()` widened first.
+- **`stockLink` needs nothing.** The migration converts `MenuItem.stockLink` into a
+  `scope: 'item'` rule with `legacySource: 'stock_link'`, so it is already covered by
+  the item scope — and the `(restaurantId, scope, match)` unique index means the legacy
+  recipe-vs-stockLink precedence question cannot arise.
 
 ---
 
@@ -2613,12 +2646,16 @@ the same servableFromLines."
 - Consumes: `servable` / `servableFromLines` (Task 2), `RecipeV2`, `IngredientV2`
 - Produces: `recomputeAvailabilityV2(restaurantId, ingredientIds) → Promise<{ changed: [] }>`
 
-**This task was missing from the plan and is the reason Slice 2 cannot be cut over.**
+**DONE.** Both cutover preconditions at the top of this plan are satisfied; see that
+section for what closed each and for the three known limits (combos, scope coverage,
+`stockLink`) that a cutover decision has to weigh.
+
+**This task was missing from the plan and was the reason Slice 2 could not be cut over.**
 Task 9's review established it: `grep -rn "isAvailable" server/src/services/v2/` (minus
-tests) returns nothing. The engine deducts correctly across six scopes and then tells
+tests) returned nothing. The engine deducted correctly across six scopes and then told
 nobody. Meanwhile Task 9 stopped the midnight cron force-setting the field on v2
-outlets — correctly — so on a cut-over outlet `isAvailable` now has **no writer at all**.
-The spec's "the engine is sole owner of sold-out" (§6) is simply not true yet.
+outlets — correctly — so on a cut-over outlet `isAvailable` had **no writer at all**.
+The spec's "the engine is sole owner of sold-out" (§6) was simply not true yet.
 
 Mirror the legacy contract exactly, because the consumers already exist and must not
 learn a second protocol. `recomputeAvailability` in `stockMutator.service.js` is the
@@ -2650,6 +2687,30 @@ unavailable and the event fires; restore it and assert it comes back; pin that a
 
 **Both cutover preconditions at the top of this plan are satisfied by this task.** When
 it is done, delete that STOP section's blocking language and record what satisfied it.
+
+**As built.** Created `server/src/services/v2/recomputeAvailability.js`
+(`recomputeAvailabilityV2`) and hooked it into `applyStockChange` after both writes
+commit; created `server/src/services/v2/inventoryFlag.js`, which now holds the memoised
+`isInventoryV2` read that `stockRouter.js` re-exports — extracted so the availability
+writer can share one cache without closing an import cycle
+(router → orderStock → ledger → router). `set-inventory-v2-flag.js` clears stale
+sold-out marks on the way in and reports `clearedSoldOut`.
+
+Three deviations, each with reasoning:
+1. The recompute returns legacy's `{ affectedMenuItemIds, changes }`, not the
+   `{ changed: [] }` in the Interfaces line above — the task body's "mirror the return
+   shape" is the stronger instruction and the two disagreed.
+2. It also maintains `unavailableReason` (`'sold_out'` on darken, `null` on revive).
+   Legacy leaves it stale, which is how a dish ends up dark with no explanation on the
+   customer menu; writing it also keeps the cutover sweep's own predicate meaningful
+   for marks that v2 itself made.
+3. It keeps legacy's auto-disable gate (`flags.unifiedInventory` OR
+   `settings.inventory.autoDisableOnZeroStock`), per spec §6: availability "stays behind
+   the per-outlet auto-disable setting, defaulting off on migration so no outlet's menu
+   changes the day it cuts over". An outlet therefore keeps whatever it had opted into
+   across the cutover, and an owner who never asked for auto-darkening does not get it
+   as a side effect of the flag. With the gate off the recompute runs in shadow: it
+   computes the flip, logs it, and changes nothing.
 
 ---
 

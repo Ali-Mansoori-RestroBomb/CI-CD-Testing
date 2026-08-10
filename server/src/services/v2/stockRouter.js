@@ -1,7 +1,7 @@
-import Restaurant from '../../models/Restaurant.js';
 import { applyOrderStock, restoreOrderStock } from './orderStock.service.js';
 import { deductRecipeStock, restoreRecipeStock } from '../inventory.service.js';
 import { deductPackaging, restorePackaging } from '../packaging.service.js';
+import { isInventoryV2, __clearFlagCache } from './inventoryFlag.js';
 
 /**
  * The seam between the legacy deduction engine and the v2 one.
@@ -10,40 +10,14 @@ import { deductPackaging, restorePackaging } from '../packaging.service.js';
  * an outlet's behaviour changes only when someone deliberately sets
  * flags.inventoryV2 for it. With the flag off — which is everywhere, today —
  * the legacy path runs exactly as before.
- */
-
-const CACHE_MS = 30_000;
-const flagCache = new Map(); // restaurantId -> { value, at }
-
-/** Test seam: drop the memoised flag answers. */
-export function __clearFlagCache() {
-  flagCache.clear();
-}
-
-/**
- * Is this outlet on inventory v2? Memoised for 30s — a punch resolves several
- * stock calls and must not re-query per call.
  *
- * @param {string|ObjectId} restaurantId
- * @returns {Promise<boolean>}
+ * The flag read itself now lives in ./inventoryFlag.js so the availability
+ * writer can share this cache without importing the router (which would close
+ * an import cycle through the ledger). Re-exported here because every existing
+ * caller and test reaches it through this module.
  */
-export async function isInventoryV2(restaurantId) {
-  const key = String(restaurantId);
-  const hit = flagCache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
 
-  let value = false;
-  try {
-    const r = await Restaurant.findById(restaurantId).select('flags.inventoryV2').lean();
-    value = r?.flags?.inventoryV2 === true;
-  } catch (err) {
-    // A lookup failure must not take the punch down; legacy is the safe default.
-    console.error('[stockRouter] flag lookup failed, defaulting to legacy:', err.message);
-    value = false;
-  }
-  flagCache.set(key, { value, at: Date.now() });
-  return value;
-}
+export { isInventoryV2, __clearFlagCache };
 
 /**
  * Deduct stock for an order through whichever engine this outlet is on.
