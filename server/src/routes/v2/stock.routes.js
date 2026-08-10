@@ -1,0 +1,29 @@
+import express from 'express';
+import { requireInventoryAccess } from '../../middleware/auth.middleware.js';
+import { requireActivePlan, requirePlanFeature } from '../../middleware/planFeatures.js';
+import { requireInventoryV2 } from '../../middleware/requireInventoryV2.js';
+import * as stock from '../../controllers/v2/stock.controller.js';
+
+/**
+ * The v2 inventory router.
+ *
+ * mergeParams is required: this is mounted at '/:restaurantId/inventory/v2' on
+ * the parent inventory router, and every controller reads req.params.restaurantId.
+ *
+ * The parent has already applied the inventory-password unlock to every mutating
+ * method and validated :restaurantId. Do not re-apply either here, and do not
+ * mount this router anywhere else — mounting it in app.js would skip both.
+ */
+const router = express.Router({ mergeParams: true });
+
+const guards = [
+  requireInventoryAccess,
+  requireActivePlan,
+  requirePlanFeature('inventory'),
+  requireInventoryV2,
+];
+
+router.get('/stock', ...guards, stock.listStock);
+router.get('/stock/:ingredientId/history', ...guards, stock.ingredientHistory);
+
+export default router;

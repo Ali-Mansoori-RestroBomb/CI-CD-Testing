@@ -7,6 +7,7 @@ import * as inv from '../controllers/inventory.controller.js';
 import * as dailyStock from '../controllers/dailyStock.controller.js';
 import * as inventoryAlert from '../controllers/inventoryAlert.controller.js';
 import * as packagingRule from '../controllers/packagingRule.controller.js';
+import v2StockRouter from './v2/stock.routes.js';
 
 const router = express.Router();
 
@@ -33,6 +34,11 @@ router.use((req, res, next) => {
   return requireInventoryUnlock(req, res, next);
 });
 router.use(validateObjectId('restaurantId'));
+
+// Inventory v2 (spec §5). Mounted here rather than in app.js so it inherits the
+// password-unlock gate and :restaurantId validation above. Every route inside is
+// additionally gated on flags.inventoryV2, which is false on every outlet today.
+router.use('/:restaurantId/inventory/v2', v2StockRouter);
 
 const requireInventory = requirePlanFeature('inventory');
 
