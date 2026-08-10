@@ -29,15 +29,21 @@ vi.mock('../../../../../context/RestaurantContext.jsx', () => ({
   useRestaurant: () => ({ _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true } }),
 }));
 
+// Stock/par/cost/value are chosen so the server order (out, low, ok — Rice,
+// Paneer, Sambar) does not coincide with an ascending or descending sort of
+// any of these fields, and name is already non-alphabetical (Paneer < Rice
+// alphabetically). A client-side sort by any of them would visibly reorder
+// this fixture, which is the point: the "renders rows in the server order"
+// test below must fail if the client ever re-sorts.
 const ROWS = [
-  { _id: 'i1', name: 'Rice', unit: 'kg', kind: 'bought', stock: 0, par: 2, cost: 60, status: 'out', value: 0, location: 'dry-store', countCadence: 'weekly', yieldPercent: 100, isPackaging: false },
-  { _id: 'i2', name: 'Paneer', unit: 'kg', kind: 'bought', stock: 4, par: 5, cost: 300, status: 'low', value: 1200, location: 'walk-in', countCadence: 'daily', yieldPercent: 100, isPackaging: false },
-  { _id: 'i3', name: 'Sambar', unit: 'litre', kind: 'made', stock: 12, par: 4, cost: 40, status: 'ok', value: 480, location: 'prep-line', countCadence: 'daily', yieldPercent: 100, isPackaging: false },
+  { _id: 'i1', name: 'Rice', unit: 'kg', kind: 'bought', stock: 0, par: 3, cost: 60, status: 'out', value: 0, location: 'dry-store', countCadence: 'weekly', yieldPercent: 100, isPackaging: false },
+  { _id: 'i2', name: 'Paneer', unit: 'kg', kind: 'bought', stock: 9, par: 12, cost: 300, status: 'low', value: 2700, location: 'walk-in', countCadence: 'daily', yieldPercent: 100, isPackaging: false },
+  { _id: 'i3', name: 'Sambar', unit: 'litre', kind: 'made', stock: 5, par: 4, cost: 40, status: 'ok', value: 200, location: 'prep-line', countCadence: 'daily', yieldPercent: 100, isPackaging: false },
 ];
 
 const PAYLOAD = {
   rows: ROWS,
-  summary: { total: 3, outCount: 1, lowCount: 1, valueOnShelf: 1680 },
+  summary: { total: 3, outCount: 1, lowCount: 1, valueOnShelf: 2900 },
 };
 
 import AllStockV2 from '../AllStockV2.jsx';
@@ -61,15 +67,23 @@ describe('AllStockV2', () => {
     expect(screen.getByTestId('summary-low')).toHaveTextContent('1');
   });
 
-  it('filters by name and reports how many of how many are showing', async () => {
+  it('filters by name, preserving server order, and reports how many of how many are showing', async () => {
     render(<AllStockV2 />);
     await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
 
-    fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: 'pan' } });
+    // 'e' matches Rice and Paneer but not Sambar (no 'e' in "sambar"), so this
+    // exercises a real filter (2 of 3), not a vacuous one. Server order for
+    // this pair is Rice-then-Paneer, which is the *opposite* of alphabetical
+    // (Paneer < Rice) — so a filter implementation that (re)sorts by name
+    // inside the filter branch, rather than only filtering, would flip the
+    // order and this assertion would catch it even though the earlier
+    // "server order" test (a 3-row, no-filter render) could not.
+    fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: 'e' } });
 
-    expect(screen.getByText('Paneer')).toBeInTheDocument();
-    expect(screen.queryByText('Rice')).not.toBeInTheDocument();
-    expect(screen.getByTestId('showing-count')).toHaveTextContent('Showing 1 of 3');
+    expect(screen.queryByText('Sambar')).not.toBeInTheDocument();
+    const names = screen.getAllByTestId('stock-row-name').map((n) => n.textContent);
+    expect(names).toEqual(['Rice', 'Paneer']);
+    expect(screen.getByTestId('showing-count')).toHaveTextContent('Showing 2 of 3');
   });
 
   it('marks a mix and leaves a bought ingredient unmarked', async () => {
