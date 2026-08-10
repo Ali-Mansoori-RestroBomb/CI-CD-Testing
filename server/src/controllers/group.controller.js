@@ -46,7 +46,24 @@ export async function getGroupMe(req, res, next) {
         isActive: r.isActive !== false,
       };
     });
-    res.json({ group: { id: String(group._id), name: group.name, logo: group.logo || null }, branches });
+    // Absent for the group owner, whose console is unchanged.
+    let member = null;
+    if (req.user?.role === 'group_member') {
+      const m = await GroupMember.findById(req.user.id).select('title permissions branches').lean();
+      if (m) {
+        member = {
+          title: m.title,
+          permissions: m.permissions || [],
+          branches: (m.branches || []).map((b) => String(b.restaurantId)),
+        };
+      }
+    }
+
+    res.json({
+      group: { id: String(group._id), name: group.name, logo: group.logo || null },
+      branches,
+      member,
+    });
   } catch (err) { next(err); }
 }
 

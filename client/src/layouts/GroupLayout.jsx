@@ -7,6 +7,7 @@ const navItems = [
   {
     to: '/group',
     label: 'Overview',
+    permission: 'overview',
     end: true,
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
@@ -18,6 +19,7 @@ const navItems = [
   {
     to: '/group/reports',
     label: 'Reports',
+    permission: 'reports',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
         <path d="M4 19V5" strokeLinecap="round" />
@@ -29,6 +31,7 @@ const navItems = [
   {
     to: '/group/finance',
     label: 'Finance',
+    permission: 'finance',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
         <rect x="3" y="7" width="18" height="12" rx="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -41,6 +44,7 @@ const navItems = [
   {
     to: '/group/offers',
     label: 'Offers',
+    permission: 'offers',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
         <path
@@ -55,6 +59,7 @@ const navItems = [
   {
     to: '/group/branches',
     label: 'Branches',
+    permission: 'branches:enter',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
         <rect x="3" y="10" width="7" height="11" rx="1" />
@@ -65,19 +70,43 @@ const navItems = [
   },
 ];
 
+/**
+ * The nav a chain identity should see.
+ *
+ * `member` is null for the group owner, who sees everything — their console is
+ * unchanged by this feature. For a member, a tab appears only if they hold the
+ * module outright, its `:view` key, or any key inside it. Showing a tab that
+ * 403s on click reads as a broken app rather than a restricted one.
+ */
+export function visibleNavFor(member) {
+  if (!member) return navItems;
+  const perms = member.permissions || [];
+  return navItems.filter((item) => {
+    const key = item.permission;
+    if (key.includes(':')) return perms.includes(key);
+    return perms.some((p) => p === key || p.startsWith(`${key}:`));
+  });
+}
+
 export default function GroupLayout() {
   const navigate = useNavigate();
   const [groupName, setGroupName] = useState('Your group');
+  const [member, setMember] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
     getGroupMe()
       .then((me) => {
-        if (!cancelled && me?.group?.name) setGroupName(me.group.name);
+        if (cancelled) return;
+        if (me?.group?.name) setGroupName(me.group.name);
+        // null for the group owner, which is what keeps their nav whole.
+        setMember(me?.member ?? null);
       })
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
+
+  const visibleNav = visibleNavFor(member);
 
   if (!useAuthStore.getState().isGroup()) {
     return <Navigate to="/login" replace />;
@@ -93,10 +122,10 @@ export default function GroupLayout() {
       <aside className="flex w-56 flex-shrink-0 flex-col border-r border-gray-200 bg-white">
         <div className="border-b border-gray-100 px-4 py-4">
           <p className="truncate text-sm font-bold text-gray-900">{groupName}</p>
-          <p className="text-xs text-gray-400">Group console</p>
+          <p className="text-xs text-gray-400">{member?.title || 'Group console'}</p>
         </div>
         <nav className="flex-1 space-y-1 p-3">
-          {navItems.map((item) => (
+          {visibleNav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
