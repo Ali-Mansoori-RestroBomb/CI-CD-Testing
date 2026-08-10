@@ -103,7 +103,14 @@ export async function enterBranch(req, res, next) {
     // A chain MEMBER enters as themselves. The owner keeps the existing
     // behaviour — full owner access to any branch in the group.
     if (req.user?.role === 'group_member') {
-      const member = await GroupMember.findOne({ _id: req.user.id, isActive: true });
+      // groupId is in the filter deliberately. It is currently unwritable, so
+      // _id alone would be safe today — but that makes the tenant boundary an
+      // accident of another file rather than something this query states.
+      const member = await GroupMember.findOne({
+        _id: req.user.id,
+        groupId: group._id,
+        isActive: true,
+      });
       if (!member) return res.status(403).json({ error: 'Your chain account is not active.' });
       const scope = (member.branches || []).find((b) => String(b.restaurantId) === rid);
       if (!scope) return res.status(403).json({ error: 'You do not have access to this branch.' });
