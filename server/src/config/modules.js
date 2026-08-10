@@ -304,7 +304,9 @@ const ME_MODULE = {
   'combo-templates': 'menu',
   'menu-templates': 'menu',
   inventory: 'inventory',
-  'send-marketing-push': 'guests',
+  // Sending a marketing push is Kit work. It sat under `guests` because the Kit
+  // did, and was left behind when marketing was promoted to its own module.
+  'send-marketing-push': 'marketing',
 };
 
 /** …and which FEATURE inside that module, so ticks bite at the same grain. */
@@ -315,7 +317,11 @@ const ME_FEATURE = {
   logo: 'settings', settings: 'settings', onboarding: 'settings',
   'self-order-qr': 'settings', 'delivery-qr': 'settings',
   ai: 'brain', 'combo-templates': 'menu', 'menu-templates': 'menu',
-  inventory: 'inventory', 'send-marketing-push': 'marketing',
+  // 'campaigns', not 'marketing': the feature key must name a sub-area of the
+  // marketing module, and there is no `marketing:marketing`. Pointing it at the
+  // module's own name would make a `marketing:campaigns` tick miss the one
+  // route that is most obviously campaign work.
+  inventory: 'inventory', 'send-marketing-push': 'campaigns',
 };
 
 const SEGMENT_TO_MODULE = new Map();

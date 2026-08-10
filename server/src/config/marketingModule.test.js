@@ -54,4 +54,18 @@ describe('marketing module', () => {
   test('LEGACY: guests:marketing survives sanitisation', () => {
     assert.deepEqual(sanitizePermissions(['guests:marketing']), ['guests:marketing']);
   });
+
+  test('/me/send-marketing-push follows the Kit, not guests', () => {
+    // It sat under `guests` because the Kit did. When marketing was promoted
+    // out, this one route was left behind pointing at the old module while its
+    // FEATURE key already said marketing — so no tick on either side reached it.
+    const push = '/me/send-marketing-push';
+    assert.equal(moduleForPath(push, 'POST'), 'marketing');
+    assert.equal(canAccessPath(['marketing'], push, 'POST'), true);
+    assert.equal(canAccessPath(['marketing:campaigns'], push, 'POST'), true);
+    assert.equal(canAccessPath(['guests'], push, 'POST'), true, 'legacy full guests');
+    assert.equal(canAccessPath(['guests:marketing'], push, 'POST'), true, 'legacy Kit tick');
+    // Not every Kit key: sending a push is campaign work, not events work.
+    assert.equal(canAccessPath(['marketing:events'], push, 'POST'), false);
+  });
 });
