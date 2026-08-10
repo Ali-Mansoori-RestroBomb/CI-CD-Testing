@@ -1,6 +1,10 @@
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import Restaurant from '../models/Restaurant.js';
-import Staff from '../models/Staff.js';
+import Staff, { normalizeStaffPhone } from '../models/Staff.js';
+import GroupMember from '../models/GroupMember.js';
+import { sanitizeGroupPermissions } from '../config/groupModules.js';
+import { sanitizePermissions } from '../config/modules.js';
+import { GROUP_ROLE_PRESETS } from '../config/groupRoles.js';
 import { hashPassword } from '../services/auth.service.js';
 
 function emailRegexExact(raw) {
@@ -113,6 +117,180 @@ export async function resetGroupPassword(req, res, next) {
     if (!group) return res.status(404).json({ error: 'Group not found' });
     group.owner.passwordHash = await hashPassword(password);
     await group.save();
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+}
+
+/* ────────────────────────── Chain members (C-suite) ────────────────────────── */
+
+/**
+ * Turn a request body into a storable member.
+ *
+ * Presets are SEEDS: if the admin also sent explicit ticks, those win, because
+ * they were chosen deliberately on the screen in front of them.
+ *
+ * Exported for testing — the rule that must never regress is that an unknown
+ * key is dropped rather than stored. A stored key that governs nothing would
+ * make the audit screen lie.
+ */
+export function buildMemberPayload(body, groupId) {
+  const preset = GROUP_ROLE_PRESETS[body.preset] || null;
+  const permissions =
+    sanitizeGroupPermissions(body.permissions) ??
+    (preset ? sanitizeGroupPermissions(preset.permissions) : undefined) ??
+    [];
+
+  const branches = (body.branches || []).map((b) => ({
+    restaurantId: b.restaurantId,
+    role: b.role || preset?.branchRole || 'custom',
+    permissions:
+      sanitizePermissions(b.permissions) ??
+      (preset ? sanitizePermissions(preset.branchPermissions) : undefined) ??
+      [],
+    access: b.access === 'view' ? 'view' : 'full',
+  }));
+
+  return {
+    groupId,
+    name: body.name,
+    email: body.email ? String(body.email).toLowerCase().trim() : undefined,
+    // Canonical here, not just in the model's setter: assertIdentityFree
+    // queries Staff and GroupMember with THIS value, and "+91 98765 43210"
+    // would not match a stored "9876543210" — so a raw phone would sail past
+    // the collision check and then be saved in the very form it collides with.
+    phone: normalizeStaffPhone(body.phone) || undefined,
+    title: body.title || preset?.title,
+    permissions,
+    branches,
+  };
+}
+
+/**
+ * Narrow a complete payload down to the fields the request actually sent.
+ *
+ * buildMemberPayload always returns a WHOLE member, defaulting `permissions`
+ * to `[]`. $set-ing that on a PATCH would silently strip an executive's ticks
+ * whenever the body omitted them — renaming a CFO would quietly revoke their
+ * access to the books. `groupId` is never writable: a member cannot be moved
+ * to another chain by editing them.
+ */
+export function pickProvided(body, payload) {
+  const update = {};
+  if ('name' in body) update.name = payload.name;
+  if ('email' in body) update.email = payload.email;
+  if ('phone' in body) update.phone = payload.phone;
+  if ('title' in body || 'preset' in body) update.title = payload.title;
+  if ('permissions' in body || 'preset' in body) update.permissions = payload.permissions;
+  if ('branches' in body) update.branches = payload.branches;
+  return update;
+}
+
+/**
+ * Chain logins must not collide with branch logins, or the resolver in
+ * auth.controller.js becomes ambiguous about who is signing in.
+ *
+ * Reuses this file's existing `emailTaken`, which already checks Restaurant
+ * owners, Staff and group owners — do not write a second copy of that query.
+ * Only the GroupMember check and the phone check are new here.
+ */
+async function assertIdentityFree(email, phone, excludeId = null) {
+  if (email && (await emailTaken(email))) {
+    const err = new Error('That email is already used by another account.');
+    err.status = 409;
+    throw err;
+  }
+
+  const or = [];
+  if (email) or.push({ email });
+  if (phone) or.push({ phone });
+  if (!or.length) return;
+
+  const clash = await GroupMember.findOne({
+    $or: or,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  }).select('_id').lean();
+
+  if (clash) {
+    const err = new Error('That email or phone is already used by another chain member.');
+    err.status = 409;
+    throw err;
+  }
+
+  if (phone) {
+    const staffClash = await Staff.findOne({ phone }).select('_id').lean();
+    if (staffClash) {
+      const err = new Error('That phone is already used by a branch team member.');
+      err.status = 409;
+      throw err;
+    }
+  }
+}
+
+export async function listMembers(req, res, next) {
+  try {
+    const members = await GroupMember.find({ groupId: req.params.id })
+      .select('-passwordHash -otpCode -otpExpiresAt -otpAttempts -otpLockedUntil')
+      .lean();
+    res.json({ members });
+  } catch (err) { next(err); }
+}
+
+export async function createMember(req, res, next) {
+  try {
+    const payload = buildMemberPayload(req.body, req.params.id);
+    await assertIdentityFree(payload.email, payload.phone);
+    const password = req.body.password;
+    if (!password || String(password).length < 8) {
+      return res.status(400).json({ error: 'A password of at least 8 characters is required.' });
+    }
+    payload.passwordHash = await hashPassword(password);
+    payload.createdBy = req.user?.id;
+    const member = await GroupMember.create(payload);
+    res.status(201).json({ member: { ...member.toObject(), passwordHash: undefined } });
+  } catch (err) { next(err); }
+}
+
+export async function updateMember(req, res, next) {
+  try {
+    const payload = buildMemberPayload(req.body, req.params.id);
+    await assertIdentityFree(payload.email, payload.phone, req.params.mid);
+    const update = pickProvided(req.body, payload);
+    const member = await GroupMember.findOneAndUpdate(
+      { _id: req.params.mid, groupId: req.params.id },
+      { $set: update },
+      { new: true }
+    ).select('-passwordHash');
+    if (!member) return res.status(404).json({ error: 'Member not found' });
+    res.json({ member });
+  } catch (err) { next(err); }
+}
+
+export async function deactivateMember(req, res, next) {
+  try {
+    // Deactivate, never destroy — the audit trail on their past actions must
+    // keep resolving to a name.
+    const member = await GroupMember.findOneAndUpdate(
+      { _id: req.params.mid, groupId: req.params.id },
+      { $set: { isActive: false, deactivatedAt: new Date() } },
+      { new: true }
+    ).select('-passwordHash');
+    if (!member) return res.status(404).json({ error: 'Member not found' });
+    res.json({ member });
+  } catch (err) { next(err); }
+}
+
+export async function resetMemberPassword(req, res, next) {
+  try {
+    const password = req.body.password;
+    if (!password || String(password).length < 8) {
+      return res.status(400).json({ error: 'A password of at least 8 characters is required.' });
+    }
+    const member = await GroupMember.findOneAndUpdate(
+      { _id: req.params.mid, groupId: req.params.id },
+      { $set: { passwordHash: await hashPassword(password) } },
+      { new: true }
+    ).select('-passwordHash');
+    if (!member) return res.status(404).json({ error: 'Member not found' });
     res.json({ ok: true });
   } catch (err) { next(err); }
 }
