@@ -175,13 +175,22 @@ async def test_vision_capable_fallback_still_receives_the_attachments(monkeypatc
 
 # --- Deterministic caller errors must not open a breaker (I2 / I3) ----------
 #
-# _build_contents raises ValueError for an oversize payload, and non-vision
-# providers raise NotImplementedError for response_schema/attachments they
-# don't support -- both BEFORE any network call. Neither is evidence the
-# provider is down; recording either as a breaker failure lets a handful of
-# bad requests lock out every legitimate call for the recovery window.
+# _build_contents raises AttachmentTooLargeError for an oversize payload, and
+# non-vision providers raise UnsupportedParameterError for response_schema/
+# attachments they don't support -- both BEFORE any network call, and both
+# ProviderInputError subclasses. Neither is evidence the provider is down;
+# recording either as a breaker failure lets a handful of bad requests lock
+# out every legitimate call for the recovery window. The fakes below raise
+# the same marker subclasses the real providers raise post-N1-fix, not bare
+# ValueError/NotImplementedError -- see test_pydantic_validation_error_is_
+# still_counted_as_a_provider_failure below for why that distinction matters.
 
-from src.agent.circuit_breaker import get_breaker  # noqa: E402
+from src.agent.circuit_breaker import get_breaker, CircuitOpenError  # noqa: E402
+from src.llm.base import (  # noqa: E402
+    AttachmentTooLargeError,
+    ResponseIncompleteError,
+    UnsupportedParameterError,
+)
 
 
 class _SometimesRaisingProvider(LLMProvider):
@@ -222,17 +231,17 @@ class _SometimesRaisingProvider(LLMProvider):
 
 
 async def test_repeated_oversize_rejections_leave_the_breaker_closed_then_a_legit_call_succeeds():
-    """Reproduces I2: an oversize-payload ValueError raised before any network
-    call must not be recorded as a provider failure. Five in a row must not
-    trip the circuit and block the next, legitimate, upload."""
+    """Reproduces I2: an oversize-payload AttachmentTooLargeError raised before
+    any network call must not be recorded as a provider failure. Five in a row
+    must not trip the circuit and block the next, legitimate, upload."""
     breaker = get_breaker("llm_gemini", failure_threshold=5, recovery_timeout=60.0)
     baseline = breaker._failure_count
 
-    provider = _SometimesRaisingProvider("gemini", ValueError, raise_times=5)
+    provider = _SometimesRaisingProvider("gemini", AttachmentTooLargeError, raise_times=5)
     router = _router_with({"gemini": provider})
 
     for _ in range(5):
-        with pytest.raises(ValueError):
+        with pytest.raises(AttachmentTooLargeError):
             await router.generate("vision_extraction", "sys", "u", attachments=[PNG])
 
     assert breaker._failure_count == baseline      # no failures recorded
@@ -244,10 +253,10 @@ async def test_repeated_oversize_rejections_leave_the_breaker_closed_then_a_legi
 
 class _KwargRejectingProvider(LLMProvider):
     """Mirrors AnthropicProvider/OpenAICompatibleProvider: raises
-    NotImplementedError when handed response_schema/attachments it doesn't
-    support, succeeds otherwise. Unlike `_SometimesRaisingProvider`, rejection
-    is conditional on the kwargs, not on call count -- needed for tests where
-    a later legitimate (no response_schema) call must succeed.
+    UnsupportedParameterError when handed response_schema/attachments it
+    doesn't support, succeeds otherwise. Unlike `_SometimesRaisingProvider`,
+    rejection is conditional on the kwargs, not on call count -- needed for
+    tests where a later legitimate (no response_schema) call must succeed.
     """
 
     def __init__(self, name, vision=False):
@@ -266,9 +275,9 @@ class _KwargRejectingProvider(LLMProvider):
                        temperature=0.3, attachments=None, response_schema=None):
         self.calls += 1
         if response_schema is not None:
-            raise NotImplementedError(f"{self._name} does not support response_schema")
+            raise UnsupportedParameterError(f"{self._name} does not support response_schema")
         if attachments:
-            raise NotImplementedError(f"{self._name} does not support attachments")
+            raise UnsupportedParameterError(f"{self._name} does not support attachments")
         return LLMResponse(
             text="ok", model="m", provider=self._name,
             tokens_in=1, tokens_out=1, latency_ms=1, cost_usd=0.0,
@@ -318,7 +327,7 @@ async def test_fallback_rejecting_response_schema_does_not_open_its_own_breaker(
     base_fallback = fallback_breaker._failure_count
 
     primary = _FakeProvider("openai_compatible", vision=False, fail=True)      # genuine outage
-    fallback = _SometimesRaisingProvider("anthropic", NotImplementedError, raise_times=999, vision=False)
+    fallback = _SometimesRaisingProvider("anthropic", UnsupportedParameterError, raise_times=999, vision=False)
     router = _router_with({"openai_compatible": primary, "anthropic": fallback})
 
     with pytest.raises(NotImplementedError):
@@ -327,3 +336,129 @@ async def test_fallback_rejecting_response_schema_does_not_open_its_own_breaker(
     assert primary_breaker._failure_count == base_primary + 1   # genuine failure IS recorded
     assert fallback_breaker._failure_count == base_fallback     # caller error is NOT
     assert fallback.calls == 1                                   # fallback WAS attempted
+
+
+# --- N1 fix: ResponseIncompleteError carved out, without over-widening ------
+#
+# gemini_provider.py now raises ResponseIncompleteError (a ProviderInputError
+# subclass) when a response is truncated (MAX_TOKENS) or safety-blocked. A
+# routine 60-item menu against the default max_tokens=1024 truncates
+# deterministically on every retry, and gemini has no fallback by design, so
+# without this carve-out five such calls open the breaker and the sixth,
+# legitimate, call is refused for 60s -- a self-inflicted outage. Each test
+# below uses its own task/provider/breaker key so it can't be contaminated by
+# -- or contaminate -- breaker state from the tests above.
+
+
+async def test_repeated_truncated_responses_leave_the_breaker_closed_then_a_legit_call_succeeds(monkeypatch):
+    from src.llm import router as router_mod
+
+    monkeypatch.setitem(router_mod.TASK_ROUTING, "_n1_trunc_task", "_n1_trunc_provider")
+    breaker = get_breaker("llm__n1_trunc_provider", failure_threshold=5, recovery_timeout=60.0)
+    baseline = breaker._failure_count
+
+    provider = _SometimesRaisingProvider("_n1_trunc_provider", ResponseIncompleteError, raise_times=5)
+    router = _router_with({"_n1_trunc_provider": provider})
+
+    for _ in range(5):
+        with pytest.raises(ResponseIncompleteError):
+            await router.generate("_n1_trunc_task", "sys", "u")
+
+    assert breaker._failure_count == baseline       # no failures recorded
+    assert breaker.state.value == "closed"
+
+    resp = await router.generate("_n1_trunc_task", "sys", "u")
+    assert resp.text == "ok"                          # 6th call: not blocked
+
+
+async def test_genuine_connection_error_still_opens_the_breaker(monkeypatch):
+    """Control for the carve-out: prove it did not go too wide. A real
+    transport failure must still be recorded and open the circuit after the
+    threshold -- unlike ResponseIncompleteError above."""
+    from src.llm import router as router_mod
+
+    monkeypatch.setitem(router_mod.TASK_ROUTING, "_n1_outage_task", "_n1_outage_provider")
+    breaker = get_breaker("llm__n1_outage_provider", failure_threshold=5, recovery_timeout=60.0)
+    baseline = breaker._failure_count
+
+    provider = _SometimesRaisingProvider("_n1_outage_provider", ConnectionError, raise_times=999)
+    router = _router_with({"_n1_outage_provider": provider})
+
+    for _ in range(5):
+        with pytest.raises(ConnectionError):
+            await router.generate("_n1_outage_task", "sys", "u")
+
+    assert breaker._failure_count == baseline + 5
+    assert breaker.state.value == "open"
+
+    with pytest.raises(CircuitOpenError):
+        await router.generate("_n1_outage_task", "sys", "u")
+
+
+async def test_pydantic_validation_error_is_still_counted_as_a_provider_failure(monkeypatch):
+    """N5 regression guard: pydantic.ValidationError IS a ValueError subclass
+    (google-genai parses every response through model_validate(), so real
+    API/SDK schema drift raises exactly this), and the OLD built-in-type
+    carve-out silently swallowed it. Keying on ProviderInputError instead
+    must NOT swallow it -- only the router's own marker subclasses are
+    carved out now."""
+    import pydantic
+    from src.llm import router as router_mod
+
+    class _Model(pydantic.BaseModel):
+        name: str
+
+    class _ValidationErrorProvider(LLMProvider):
+        def __init__(self, name):
+            self._name = name
+
+        def provider_name(self):
+            return self._name
+
+        async def generate(self, system, user_msg, **kw):
+            _Model.model_validate({"name": 123})    # raises pydantic.ValidationError
+
+        async def close(self):
+            pass
+
+    monkeypatch.setitem(router_mod.TASK_ROUTING, "_n5_task", "_n5_provider")
+    breaker = get_breaker("llm__n5_provider", failure_threshold=5, recovery_timeout=60.0)
+    baseline = breaker._failure_count
+
+    router = _router_with({"_n5_provider": _ValidationErrorProvider("_n5_provider")})
+
+    for _ in range(5):
+        with pytest.raises(pydantic.ValidationError):
+            await router.generate("_n5_task", "sys", "u")
+
+    assert breaker._failure_count == baseline + 5    # counted, not carved out
+    assert breaker.state.value == "open"
+
+
+async def test_truncated_call_cost_is_recorded_on_the_cost_tracker(monkeypatch):
+    """N2: a truncated/blocked call still spent real tokens -- the router
+    must record that spend on the cost tracker before re-raising, or it
+    vanishes from the session budget guard that F1 exists to make honest."""
+    from src.llm import router as router_mod
+
+    class _TruncatingProvider(LLMProvider):
+        def provider_name(self):
+            return "_n2_provider"
+
+        async def generate(self, system, user_msg, **kw):
+            raise ResponseIncompleteError(
+                "truncated", tokens_in=1000, tokens_out=200, cost_usd=0.0023,
+            )
+
+        async def close(self):
+            pass
+
+    monkeypatch.setitem(router_mod.TASK_ROUTING, "_n2_task", "_n2_provider")
+    router = _router_with({"_n2_provider": _TruncatingProvider()})
+
+    with pytest.raises(ResponseIncompleteError):
+        await router.generate("_n2_task", "sys", "u")
+
+    assert router.cost_tracker.total_cost_usd == pytest.approx(0.0023)
+    assert router.cost_tracker.total_tokens == 1200
+    assert router.cost_tracker.call_count == 1

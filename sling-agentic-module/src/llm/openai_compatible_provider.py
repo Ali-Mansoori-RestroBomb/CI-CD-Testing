@@ -46,7 +46,13 @@ import structlog
 from openai import AsyncOpenAI, APIConnectionError, APITimeoutError, RateLimitError
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from src.llm.base import Attachment, LLMProvider, LLMResponse, compute_cost
+from src.llm.base import (
+    Attachment,
+    LLMProvider,
+    LLMResponse,
+    UnsupportedParameterError,
+    compute_cost,
+)
 
 log = structlog.get_logger()
 
@@ -110,12 +116,12 @@ class OpenAICompatibleProvider(LLMProvider):
         response_schema: dict | None = None,
     ) -> LLMResponse:
         if attachments:
-            raise NotImplementedError(
+            raise UnsupportedParameterError(
                 "OpenAICompatibleProvider does not accept attachments. Route vision work "
                 "to a provider whose supports_vision is True."
             )
         if response_schema is not None:
-            raise NotImplementedError(
+            raise UnsupportedParameterError(
                 "OpenAICompatibleProvider does not implement response_schema."
             )
 

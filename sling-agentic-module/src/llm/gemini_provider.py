@@ -21,7 +21,14 @@ from google import genai
 from google.genai import errors, types
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
-from src.llm.base import Attachment, LLMProvider, LLMResponse, compute_cost
+from src.llm.base import (
+    Attachment,
+    AttachmentTooLargeError,
+    LLMProvider,
+    LLMResponse,
+    ResponseIncompleteError,
+    compute_cost,
+)
 
 log = structlog.get_logger()
 
@@ -90,7 +97,7 @@ class GeminiProvider(LLMProvider):
             parts.append(types.Part.from_bytes(data=att.data, mime_type=att.mime_type))
 
         if raw_total > _MAX_INLINE_BYTES:
-            raise ValueError(
+            raise AttachmentTooLargeError(
                 f"Inline attachments total {raw_total} raw bytes, over the "
                 f"{_MAX_INLINE_BYTES} byte budget (the wire payload is ~4/3 this "
                 f"size after base64). Use the Files API for inputs this large."
@@ -147,13 +154,6 @@ class GeminiProvider(LLMProvider):
                 f"Gemini returned no candidates for model={resolved_model} "
                 f"(prompt_feedback.block_reason={block_reason}); nothing to extract."
             )
-        finish_reason = candidates[0].finish_reason
-        if finish_reason != types.FinishReason.STOP:
-            raise RuntimeError(
-                f"Gemini generation for model={resolved_model} did not finish "
-                f"normally (finish_reason={finish_reason}); the response may be "
-                f"safety-blocked or truncated (MAX_TOKENS) rather than complete."
-            )
 
         # total_token_count is documented as the sum of prompt_token_count,
         # candidates_token_count, tool_use_prompt_token_count, and
@@ -166,12 +166,25 @@ class GeminiProvider(LLMProvider):
         # cached_content_token_count is NOT added: it is already counted
         # inside prompt_token_count, so summing it would double-count input.
         # Either count can be None on some responses, hence the `or 0`.
+        # Computed before the finish_reason check below so a truncated/blocked
+        # response's real usage can still travel with the exception it raises.
         usage = response.usage_metadata
         tokens_in = int(getattr(usage, "prompt_token_count", 0) or 0)
         tokens_out = int(getattr(usage, "candidates_token_count", 0) or 0) + int(
             getattr(usage, "thoughts_token_count", 0) or 0
         )
         cost = compute_cost("gemini", resolved_model, tokens_in, tokens_out)
+
+        finish_reason = candidates[0].finish_reason
+        if finish_reason != types.FinishReason.STOP:
+            raise ResponseIncompleteError(
+                f"Gemini generation for model={resolved_model} did not finish "
+                f"normally (finish_reason={finish_reason}); the response may be "
+                f"safety-blocked or truncated (MAX_TOKENS) rather than complete.",
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cost_usd=cost,
+            )
 
         log.debug(
             "gemini_generate",

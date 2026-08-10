@@ -41,7 +41,14 @@ import time
 import structlog
 
 from src.agent.circuit_breaker import get_breaker, CircuitOpenError
-from src.llm.base import Attachment, LLMCostTracker, LLMProvider, LLMResponse
+from src.llm.base import (
+    Attachment,
+    LLMCostTracker,
+    LLMProvider,
+    LLMResponse,
+    ProviderInputError,
+    ResponseIncompleteError,
+)
 
 log = structlog.get_logger()
 
@@ -197,6 +204,17 @@ class LLMRouter:
             recovery_timeout=60.0,
         )
 
+    def _record_partial_spend(self, e: Exception, provider_name: str, model: str | None) -> None:
+        """A carved-out call can still have spent real tokens (e.g. a Gemini
+        response truncated at MAX_TOKENS) -- keep that spend visible to the
+        session budget guard instead of losing it along with the exception."""
+        if isinstance(e, ResponseIncompleteError):
+            self._cost_tracker.record(LLMResponse(
+                text="", model=model or "", provider=provider_name,
+                tokens_in=e.tokens_in, tokens_out=e.tokens_out,
+                latency_ms=0, cost_usd=e.cost_usd,
+            ))
+
     # -- Core generate method -------------------------------------------------
 
     async def generate(
@@ -300,14 +318,19 @@ class LLMRouter:
             breaker.record_success()
         except CircuitOpenError:
             raise
-        except (ValueError, NotImplementedError):
+        except ProviderInputError as e:
             # Caller/input error (e.g. an oversize attachment payload rejected
-            # before any network call, or a provider rejecting response_schema
-            # / attachments it doesn't support) -- not evidence the provider is
-            # down. Recording it as a breaker failure would let a handful of
-            # bad requests trip the circuit and lock out legitimate calls for
-            # the recovery window. A fallback attempt would also just hit the
-            # same rejection in the common case, so propagate immediately.
+            # before any network call, a provider rejecting response_schema
+            # / attachments it doesn't support, or a truncated/blocked Gemini
+            # response) -- not evidence the provider is down. Recording it as
+            # a breaker failure would let a handful of bad requests trip the
+            # circuit and lock out legitimate calls for the recovery window.
+            # A fallback attempt would also just hit the same rejection in the
+            # common case, so propagate immediately. Keyed on the marker type
+            # ProviderInputError, not built-in exception types -- a bare
+            # ValueError/RuntimeError (e.g. pydantic.ValidationError on real
+            # API/SDK drift) still falls through to the generic handler below.
+            self._record_partial_spend(e, primary_name, model)
             raise
         except Exception as e:
             breaker.record_failure(e)
@@ -350,10 +373,11 @@ class LLMRouter:
                     response_schema=response_schema,
                 )
                 fb_breaker.record_success()
-            except (ValueError, NotImplementedError):
+            except ProviderInputError as e:
                 # Same caller/input-error carve-out as the primary call site
                 # above -- the fallback rejecting response_schema/attachments
                 # it doesn't support is not the fallback provider being down.
+                self._record_partial_spend(e, fallback_name, model)
                 raise
             except Exception as fb_err:
                 fb_breaker.record_failure(fb_err)

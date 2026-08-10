@@ -55,6 +55,46 @@ class LLMResponse:
     cost_usd: float
 
 
+class ProviderInputError(Exception):
+    """A deterministic caller/input rejection — never evidence of a provider outage.
+
+    The router excludes these from circuit-breaker failure accounting: retrying
+    them against a healthy provider would fail identically, and counting them
+    would let a caller's own mistakes take the provider offline for everyone.
+    """
+
+
+class AttachmentTooLargeError(ProviderInputError, ValueError):
+    """Attachments exceeded the provider's inline payload budget."""
+
+
+class UnsupportedParameterError(ProviderInputError, NotImplementedError):
+    """The provider does not support a parameter the caller passed (e.g.
+    `attachments` or `response_schema` on a text-only provider)."""
+
+
+class ResponseIncompleteError(ProviderInputError, RuntimeError):
+    """A response came back truncated (MAX_TOKENS) or blocked before completion.
+
+    Carries the usage the call actually consumed so the router can still
+    record that spend on the cost tracker even though the failure is a
+    caller/input error for circuit-breaker purposes.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        cost_usd: float = 0.0,
+    ):
+        super().__init__(message)
+        self.tokens_in = tokens_in
+        self.tokens_out = tokens_out
+        self.cost_usd = cost_usd
+
+
 class LLMProvider(ABC):
     """Abstract base class for LLM providers.
 
