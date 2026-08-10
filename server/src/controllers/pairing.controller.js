@@ -155,6 +155,103 @@ export async function claimPairing(req, res, next) {
 }
 
 /**
+ * POST /api/v1/restaurants/me/print-agent/kds/pair/start
+ * Auth: requireOwnerOrManager
+ * Body: { deviceLabel?: string }
+ *
+ * Same machinery as the print-agent pairing — only the deviceKind differs, so a
+ * screen code can never pair a printer and vice versa. Registered on the same
+ * restaurantPairingRouter as startPairing (see pairing.routes.js), so it inherits
+ * that router's /api/v1/restaurants/me/print-agent mount from app.js.
+ */
+export async function startKdsPairing(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const deviceLabel = String(req.body?.deviceLabel || '').trim().slice(0, 80) || undefined;
+
+    let session = null;
+    for (let attempt = 0; attempt < 5 && !session; attempt++) {
+      try {
+        session = await PairingSession.create({
+          restaurantId,
+          shortCode: generateShortCode(),
+          agentToken: randomUUID(),
+          deviceKind: 'kds',
+          deviceLabel,
+          expiresAt: new Date(Date.now() + PAIRING_TTL_MS),
+        });
+      } catch (err) {
+        if (err?.code === 11000) continue;
+        throw err;
+      }
+    }
+    if (!session) return res.status(500).json({ error: 'Could not allocate a unique pairing code' });
+
+    res.json({
+      pairingId: session._id.toString(),
+      shortCode: formatShortCode(session.shortCode),
+      expiresAt: session.expiresAt,
+    });
+  } catch (err) { next(err); }
+}
+
+/**
+ * POST /api/v1/print-agent/kds/pair/claim
+ * Unauthenticated; rate-limited at the route layer.
+ * Body: { code, deviceId, platform: 'android_tv', appVersion? }
+ *
+ * Registered on the same publicPairingRouter as claimPairing (see pairing.routes.js),
+ * so it inherits that router's /api/v1/print-agent mount from app.js.
+ */
+export async function claimKdsPairing(req, res, next) {
+  try {
+    const { code: rawCode, deviceId, platform, appVersion } = req.body || {};
+    if (!rawCode || !deviceId || platform !== 'android_tv') {
+      return res.status(400).json({ error: 'code, deviceId, and platform are required' });
+    }
+    const code = normalizeShortCode(rawCode);
+    const now = new Date();
+
+    const claimed = await PairingSession.findOneAndUpdate(
+      { shortCode: code, deviceKind: 'kds', expiresAt: { $gt: now }, status: 'pending' },
+      { $set: { status: 'claimed', claimedByAgentId: deviceId, claimedAt: now } },
+      { new: true },
+    );
+
+    if (claimed) {
+      await Restaurant.updateOne(
+        { _id: claimed.restaurantId },
+        {
+          $push: {
+            kdsDevices: {
+              token: claimed.agentToken,
+              deviceId,
+              deviceLabel: claimed.deviceLabel,
+              platform: 'android_tv',
+              version: String(appVersion || '').slice(0, 64) || undefined,
+              createdAt: now,
+              lastSeenAt: null,
+            },
+          },
+        },
+      );
+      return res.json({ token: claimed.agentToken, serverUrl: publicServerUrl() });
+    }
+
+    // Lost the race, or the code is wrong/expired. A retry from the SAME device is
+    // idempotent — a TV that missed our response must not end up unpairable.
+    const existing = await PairingSession.findOne({
+      shortCode: code, deviceKind: 'kds', expiresAt: { $gt: now },
+    }).lean();
+    if (existing && existing.status === 'claimed' && existing.claimedByAgentId === deviceId) {
+      return res.json({ token: existing.agentToken, serverUrl: publicServerUrl() });
+    }
+    return res.status(404).json({ error: 'That code is not valid. Ask for a new one.' });
+  } catch (err) { next(err); }
+}
+
+/**
  * GET /api/v1/print-agent/version
  * Unauthenticated. Agents poll this on every socket connect to detect updates.
  * Versions and URLs are configured via env vars at deploy time.
