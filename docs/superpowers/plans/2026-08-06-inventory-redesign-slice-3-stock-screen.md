@@ -1110,11 +1110,11 @@ describe('wasteStock', () => {
     await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
 
     await ctrl.wasteStock(
-      mockReq(ing._id, { quantity: 1, reason: 'spillage', note: 'dropped crate' }),
+      mockReq(ing._id, { quantity: 1, reason: 'cooking_error', note: 'dropped crate' }),
       mockRes(), (e) => { throw e; },
     );
     const row = await StockLog.findOne({ ingredientId: ing._id, type: 'waste' }).lean();
-    assert.match(row.note, /spillage/);
+    assert.match(row.note, /cooking_error/);
     assert.match(row.note, /dropped crate/);
   });
 
@@ -1175,7 +1175,7 @@ Append to `server/src/controllers/v2/stockActions.controller.js`:
  * The reasons the legacy Log waste screen offers, unchanged — spec §2 freezes
  * user-facing vocabulary, and these strings are already in operators' heads.
  */
-const WASTE_REASONS = new Set(['spoilage', 'spillage', 'overproduction', 'expired', 'damaged', 'other']);
+const WASTE_REASONS = new Set(['spoilage', 'cooking_error', 'over_portion', 'breakage', 'expired', 'other']);
 
 /**
  * POST /stock/:ingredientId/waste — "Log waste".
@@ -3396,14 +3396,14 @@ describe('LogWasteSheet', () => {
   it('posts quantity, unit, reason and note', async () => {
     render(<LogWasteSheet row={ROW} restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
     fireEvent.change(screen.getByLabelText(/how much/i), { target: { value: '1' } });
-    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'spillage' } });
+    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'cooking_error' } });
     fireEvent.change(screen.getByLabelText(/note/i), { target: { value: 'dropped crate' } });
     fireEvent.click(screen.getByRole('button', { name: /log waste/i }));
 
     await waitFor(() => expect(mockPost).toHaveBeenCalled());
     const [url, body] = mockPost.mock.calls[0];
     expect(url).toBe('/restaurants/rest-1/inventory/v2/stock/i2/waste');
-    expect(body).toMatchObject({ quantity: 1, reason: 'spillage', note: 'dropped crate' });
+    expect(body).toMatchObject({ quantity: 1, reason: 'cooking_error', note: 'dropped crate' });
   });
 });
 
@@ -3478,10 +3478,10 @@ import { wasteStock } from '../../../../api/stockV2.js';
 /** The legacy screen's reasons, unchanged — spec §2 freezes this vocabulary. */
 const REASONS = [
   ['spoilage', 'Spoilage'],
-  ['spillage', 'Spillage'],
-  ['overproduction', 'Overproduction'],
+  ['cooking_error', 'Cooking Error'],
+  ['over_portion', 'Over Portion'],
   ['expired', 'Expired'],
-  ['damaged', 'Damaged'],
+  ['breakage', 'Breakage'],
   ['other', 'Other'],
 ];
 
