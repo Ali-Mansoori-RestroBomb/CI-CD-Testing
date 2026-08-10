@@ -19,10 +19,11 @@ Quick start:
     await router.close()
 """
 
-from src.llm.base import LLMCostTracker, LLMProvider, LLMResponse
+from src.llm.base import Attachment, LLMCostTracker, LLMProvider, LLMResponse
 from src.llm.router import LLMRouter
 
 __all__ = [
+    "Attachment",
     "LLMCostTracker",
     "LLMProvider",
     "LLMResponse",
