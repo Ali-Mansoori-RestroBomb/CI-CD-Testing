@@ -2500,22 +2500,28 @@ describe('unified inventory maxServable uses the shared calculation', () => {
     assert.equal(servableFromLines([{ ingredientId: id, qty: 200, unit: 'g' }], map), 10);
   });
 
-  it('(b) the controller imports the shared helper rather than inlining the maths', async () => {
-    const { readFileSync } = await import('node:fs');
-    const src = readFileSync(new URL('./unifiedInventory.controller.js', import.meta.url), 'utf8');
-    assert.match(src, /servableFromLines/, 'must use the shared calculation');
-    assert.equal(
-      /Math\.floor\(\(i\.currentStock \|\| 0\) \/ perUnit\)/.test(src), false,
-      'the inline unit-blind computation must be gone',
-    );
+  // (b) is BEHAVIOURAL, not source-text. Task 6's review replayed source
+  // assertions against nine mutations of the real source and six survived;
+  // Task 9's suite then let the single most dangerous prod mutation through.
+  // Do not assert on file contents.
+
+  it('(b) the endpoint reports the same servable count the engine would honour', async () => {
+    // Seed a real outlet: an Ingredient in kg with 2 kg of stock, a Recipe whose
+    // line is 200 g, and a MenuItem linked to it. Call the unified endpoint and
+    // assert linkedDishes[0].maxServable === 10.
+    //
+    // Before the fix this reads 0 (floor(2 / 200)) — a factor of 1000 — so the
+    // test fails on the number, not on the presence of an import.
   });
 });
 ```
 
-- [ ] **Step 2: Run it, confirm (b) fails**
+- [ ] **Step 2: Run it, confirm (b) fails on the NUMBER**
 
 Run: `cd server && MONGOMS_ARCH=arm64 node --test src/controllers/unifiedInventoryServable.test.js`
-Expected: (a) passes, (b) fails — the controller still inlines the maths.
+Expected: (a) passes, (b) fails with `0 !== 10`. If it fails for any other reason —
+a missing fixture field, a 500 — fix the test until it fails for the right reason
+before touching the controller.
 
 - [ ] **Step 3: Use the shared helper**
 
@@ -2594,6 +2600,58 @@ the same servableFromLines."
 - The inventory page's `maxServable` and the engine's `servable()` are the same function.
 - `flags.inventoryV2` has a writer, and the migration CLI exits cleanly when it refuses.
 - With the flag off — which is every outlet — behaviour is unchanged and the legacy suites are green.
+
+### Task 11: The v2 engine publishes sold-out
+
+**Files:**
+- Modify: `server/src/services/v2/stockLedger.service.js` (after `applyStockChange` commits)
+- Create: `server/src/services/v2/recomputeAvailability.js`
+- Modify: `server/src/scripts/set-inventory-v2-flag.js` (clear stale marks on cutover)
+- Test: `server/src/services/v2/soldOutV2.test.js`
+
+**Interfaces:**
+- Consumes: `servable` / `servableFromLines` (Task 2), `RecipeV2`, `IngredientV2`
+- Produces: `recomputeAvailabilityV2(restaurantId, ingredientIds) → Promise<{ changed: [] }>`
+
+**This task was missing from the plan and is the reason Slice 2 cannot be cut over.**
+Task 9's review established it: `grep -rn "isAvailable" server/src/services/v2/` (minus
+tests) returns nothing. The engine deducts correctly across six scopes and then tells
+nobody. Meanwhile Task 9 stopped the midnight cron force-setting the field on v2
+outlets — correctly — so on a cut-over outlet `isAvailable` now has **no writer at all**.
+The spec's "the engine is sole owner of sold-out" (§6) is simply not true yet.
+
+Mirror the legacy contract exactly, because the consumers already exist and must not
+learn a second protocol. `recomputeAvailability` in `stockMutator.service.js` is the
+reference: it computes `maxServable` per linked MenuItem, flips `isAvailable`, skips
+manual-mode dishes, and emits `menu:availability_changed`. Read it before writing this.
+
+Requirements:
+
+- Runs after `applyStockChange` has committed, for the ingredients it touched — never
+  before, or a failed write would flip a menu.
+- Uses the shared `servable()` from Task 2. No second copy of the maths; that is the
+  defect Task 10 is fixing one file away.
+- **Respects `availabilityMode`.** A `manual` dish keeps the owner's intent, exactly as
+  legacy does. Getting this wrong overrides a deliberate human decision.
+- Emits `menu:availability_changed` with the same payload shape the PWA, dashboard and
+  KDS already consume.
+- A failure here must not fail the stock write. The ledger is the source of truth; the
+  flag is derived and can be recomputed.
+
+Then close the second half of the cutover gate: `set-inventory-v2-flag.js` must clear
+stale `isAvailable: false / unavailableReason: 'sold_out'` marks when it sets the flag,
+or the cut-over outlet inherits yesterday's legacy sold-outs permanently. Do not clear a
+`manual` unavailability — that is the owner's, not the counter's.
+
+Test behaviourally: deduct an ingredient to below one portion and assert the dish goes
+unavailable and the event fires; restore it and assert it comes back; pin that a
+`manual` dish is untouched in both directions; and assert a cutover clears a stale
+`sold_out` mark but leaves a manual one.
+
+**Both cutover preconditions at the top of this plan are satisfied by this task.** When
+it is done, delete that STOP section's blocking language and record what satisfied it.
+
+---
 
 ## Not in this slice
 
