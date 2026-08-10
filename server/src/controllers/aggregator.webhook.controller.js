@@ -216,10 +216,16 @@ export async function receiveOrders(req, res) {
         console.error('[aggregator] stock deduction failed:', err.message);
       }
 
-      // Emit socket event for ring (manual-accept path)
+      // Emit socket event for ring (manual-accept path).
+      //
+      // Through emitToBoards so a paired kitchen screen hears it too. This is
+      // the only signal the board gets for an aggregator ticket: the order is
+      // created `pending_approval`, which the board's fetch filter excludes, so
+      // without this the ticket never appears and never rings on the TV.
+      // Delivery to `restaurant:${rid}` is unchanged for every staff dashboard.
       if (!autoAccept) {
         const io = req.app.get('io');
-        io?.to(`restaurant:${restaurantId}`).emit('order:new_aggregator', newOrder.toObject());
+        emitToBoards(io, restaurantId, 'order:new_aggregator', newOrder.toObject());
       }
 
       results.push({ status: 200, orderId, message: `Order No. ${orderId} Inserted Successfully` });

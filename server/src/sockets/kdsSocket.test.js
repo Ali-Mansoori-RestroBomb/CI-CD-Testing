@@ -46,6 +46,7 @@ describe('order.socket — kdsToken auth via kdsDevices[]', () => {
 
   before(async () => {
     process.env.JWT_SECRET = 'x'.repeat(40);
+    process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
     mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
     await mongoose.connect(mongod.getUri());
     Restaurant = (await import('../models/Restaurant.js')).default;
@@ -192,10 +193,16 @@ describe('order.socket — kdsToken auth via kdsDevices[]', () => {
   const settle = () => new Promise((r) => setTimeout(r, 150));
 
   /**
-   * The pairwise check: every board event has to arrive at BOTH a dashboard and
-   * a screen. A site missed in the conversion shows up here as a screen that
-   * never hears one of the four — which is the whole reason the mirror was made
-   * additive first and the screen moved out of the shared room last.
+   * The pairwise check: each board event, emitted through `emitToBoards`, has to
+   * arrive at BOTH a dashboard and a screen.
+   *
+   * What this does NOT prove is conversion completeness. It calls the helper
+   * directly, so a call site still doing `io.to('restaurant:…')` would sail
+   * through it untouched. Completeness rests on the room-based enumeration
+   * instead — grepping for what still targets `restaurant:${rid}` rather than
+   * for event names, which is also how the missed `getSocketEmitter` path and
+   * the missed `order:new_aggregator` site were each found. What this test
+   * catches is the helper or the room wiring breaking.
    */
   for (const event of ['order:new', 'order:updated', 'menu:stock_update', 'menu:availability_changed']) {
     test(`${event} reaches both a staff session and a screen`, async () => {
@@ -291,7 +298,79 @@ describe('order.socket — kdsToken auth via kdsDevices[]', () => {
     for (const c of [agent, staff, screen]) c.client.disconnect();
   });
 
-  test('a screen still gets the aggregator ring through its screen room', async () => {
+  /**
+   * A Swiggy/Zomato ticket has to ring on the board, and this drives the real
+   * path to prove it: the Dyno webhook over HTTP, through the webhook
+   * controller, to whatever it emits.
+   *
+   * The previous version of this test called `getSocketEmitter()` with
+   * `aggregator:ring` and passed happily while the board was in fact receiving
+   * nothing. Production never takes that path — `aggregatorRing.service.start()`
+   * is never called in live code, only `cancel()`, so `aggregator:ring` never
+   * fires; and the live producer of `order:new_aggregator` emits straight at
+   * `restaurant:${rid}` rather than through the screen-gated emitter. Testing
+   * the emitter instead of the caller is exactly what let that through.
+   *
+   * With the default `autoAccept: false` the order lands `pending_approval`,
+   * which the board's fetch filter excludes, so this event is the whole alert.
+   */
+  test('a Swiggy ticket rings on the board and on the dashboard, through the real webhook', async () => {
+    const express = (await import('express')).default;
+    const supertest = (await import('supertest')).default;
+    const { signToken } = await import('../services/auth.service.js');
+    const { generateDynoToken } = await import('../utils/dynoToken.js');
+    const webhookRouter = (await import('../routes/aggregator.webhook.routes.js')).default;
+
+    // A real outlet with Dyno enabled and manual accept — the default.
+    const outlet = await Restaurant.create({
+      name: 'Dyno Diner', slug: 'kds-dyno-' + Date.now() + Math.random().toString(36).slice(2, 6), orderType: 'delivery',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true, featureOverrides: { aggregatorSync: true } },
+      integrations: { dyno: { enabled: true } },
+      settings: { aggregator: { autoAccept: false } },
+      kdsDevices: [{ token: 'dyno-screen', deviceId: 'tv-dyno', platform: 'android_tv' }],
+    });
+    const { token: dynoToken, sec } = generateDynoToken({ restaurantId: outlet._id.toString() });
+    outlet.integrations.dyno.tokenSecret = sec;
+    await outlet.save();
+
+    const webhookApp = express();
+    webhookApp.set('io', ioServer);           // the same server both sockets are on
+    webhookApp.use('/api/v1/webhooks/aggregator', webhookRouter);
+
+    const jwt = signToken({ id: String(new mongoose.Types.ObjectId()), role: 'manager', restaurantId: String(outlet._id) });
+    const staff = await connect({ token: jwt });
+    const screen = await connect({ kdsToken: 'dyno-screen' });
+    const staffSeen = record(staff.client, ['order:new_aggregator']);
+    const screenSeen = record(screen.client, ['order:new_aggregator']);
+
+    const res = await supertest(webhookApp)
+      .post(`/api/v1/webhooks/aggregator/dyno/${dynoToken}/orders`)
+      .send({
+        orders: [{
+          vendor: 'Swiggy', orderId: 'SW-RING-1', resId: 'res-1', status: 'NEW',
+          data: {
+            order_id: 'SW-RING-1',
+            customer: { name: 'Alice', phone: '9999900000', address: 'Test Addr' },
+            items: [{ item_id: 'sw-it-1', name: 'Burger', quantity: 1, unit_price: 100, modifiers: [] }],
+            subtotal: 100, delivery_charge: 20, total: 120, placed_at: '2026-05-02T10:00:00Z',
+          },
+        }],
+      });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    await settle();
+
+    const Order = (await import('../models/Order.js')).default;
+    const order = await Order.findOne({ externalOrderId: 'SW-RING-1' }).lean();
+    assert.equal(order.status, 'pending_approval', 'the premise: the board cannot fetch this ticket');
+
+    assert.equal(staffSeen.get('order:new_aggregator')?.externalOrderId, 'SW-RING-1', 'the dashboard must still ring');
+    assert.equal(screenSeen.get('order:new_aggregator')?.externalOrderId, 'SW-RING-1', 'the board must ring too');
+    staff.client.disconnect();
+    screen.client.disconnect();
+  });
+
+  test('a screen registered to the kds screen still gets the ring countdown', async () => {
     const screen = await connect({ kdsToken: 'kds-sock-token' });
     const seen = record(screen.client, ['aggregator:ring']);
     screen.client.emit('screen:register', { screen: 'kds' });
@@ -301,7 +380,10 @@ describe('order.socket — kdsToken auth via kdsDevices[]', () => {
     getSocketEmitter()(String(restaurant._id), 'aggregator:ring', { orderId: 'o1' });
     await settle();
 
-    assert.deepEqual(seen.get('aggregator:ring'), { orderId: 'o1' }, 'the ring is screen-gated, not shared-room');
+    // Narrow claim on purpose: this proves the screen room is wired, NOT that
+    // anything in production emits this. `aggregatorRing.service.start()` has no
+    // live caller, so today nothing does.
+    assert.deepEqual(seen.get('aggregator:ring'), { orderId: 'o1' });
     screen.client.disconnect();
   });
 

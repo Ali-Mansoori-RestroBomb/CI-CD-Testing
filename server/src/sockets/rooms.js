@@ -31,18 +31,31 @@ export const agentRoom = (rid) => `agents:${rid}`;
 export const kdsRoom = (rid) => `kds:${rid}`;
 
 /**
- * The only events a kitchen board consumes from the shared room.
+ * The events a kitchen board consumes from the shared room.
  *
  * Taken from what the web KDS actually subscribes to — `useKitchenOrders.js`
- * (order:new, order:updated, menu:stock_update) and `KitchenDisplay.jsx`
- * (menu:availability_changed). The board's other three subscriptions are the
- * aggregator ring, which is already delivered through `screen:${rid}:kds`.
+ * (order:new, order:updated, menu:stock_update), `KitchenDisplay.jsx`
+ * (menu:availability_changed) and `useAggregatorRing.js` (order:new_aggregator).
+ *
+ * `order:new_aggregator` belongs here despite being listed in
+ * `SCREEN_GATED_EVENTS`, and the difference is easy to get wrong: that set only
+ * governs events passing through `getSocketEmitter`, and the one live producer
+ * (`aggregator.webhook.controller.js`) emits straight at the room instead. So
+ * for a Swiggy/Zomato ticket this is a shared-room event in practice, and it is
+ * the ONLY signal the board gets — with the default `autoAccept: false` the
+ * order is created `pending_approval`, which the board's own fetch filter
+ * excludes, and `aggregator:ring` merely updates the countdown of an alert this
+ * event already raised.
+ *
+ * The board's remaining two subscriptions, `aggregator:ring` and
+ * `aggregator:ring_done`, do go through the screen room.
  */
 export const BOARD_EVENTS = new Set([
   'order:new',
   'order:updated',
   'menu:stock_update',
   'menu:availability_changed',
+  'order:new_aggregator',
 ]);
 
 /**

@@ -50,10 +50,11 @@ export function getSocketEmitter() {
 /**
  * May this staff socket receive live order traffic?
  *
- * The staff room carries order:new, order:updated, waitlist:* and print:job.
- * Until now ANY authenticated staff token joined it, so a member restricted to
- * Menu still received every order over the websocket — the HTTP layer was
- * governed and the realtime layer was not.
+ * The shared room carries order:new, order:updated and waitlist:* (print:job
+ * has since moved to the agent-only room). Until now ANY authenticated staff
+ * token joined it, so a member restricted to Menu still received every order
+ * over the websocket — the HTTP layer was governed and the realtime layer was
+ * not. This gate governs the staff room too, so the two stay in step.
  *
  * Mirrors the HTTP rule exactly, including the strict allow-list a from-scratch
  * role gets, so the two cannot disagree about the same person.
@@ -123,12 +124,12 @@ export function emitToRider(riderId, event, payload) {
 }
 
 /**
- * Wire the screen rooms for a socket that is already in `restaurant:${rid}`.
+ * Wire the screen rooms for a socket already admitted to this restaurant's live
+ * traffic — the shared room for a staff session, `kds:${rid}` for a screen.
  *
- * Screen rooms carry only the aggregator ring broadcasts, a strict subset of
- * what the restaurant room already delivers — so this grants nothing extra, it
- * narrows who gets beeped. Shared by staff sessions and paired kitchen screens
- * so the two cannot drift apart.
+ * Screen rooms carry only the aggregator ring countdown, so this grants nothing
+ * a caller does not already receive; it narrows who gets beeped. Shared by staff
+ * sessions and paired kitchen screens so the two cannot drift apart.
  */
 function attachScreenRooms(socket, rid) {
   socket.on('screen:register', ({ screen } = {}) => {
