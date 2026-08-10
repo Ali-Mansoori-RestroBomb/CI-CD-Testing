@@ -63,6 +63,47 @@ export function diffPermissions(before, after) {
 }
 
 /**
+ * What moved in the per-branch grants.
+ *
+ * Branch grants are access. Widening one from 'view' to 'full' and handing the
+ * holder `cash` inside it is a bigger change than most top-level ticks — and
+ * before this existed, that edit recorded a row with no `changes` at all,
+ * indistinguishable from a rename. "Who granted what" has to cover the grants
+ * that actually let someone spend money.
+ *
+ * @returns {object|undefined} undefined when nothing moved.
+ */
+export function diffBranchGrants(before, after) {
+  const key = (b) => String(b?.restaurantId || '');
+  const B = new Map((before || []).map((b) => [key(b), b]));
+  const A = new Map((after || []).map((b) => [key(b), b]));
+
+  const added = [...A.values()].filter((b) => !B.has(key(b)))
+    .map((b) => ({ restaurantId: key(b), access: b.access, role: b.role, permissions: b.permissions || [] }));
+  const removed = [...B.values()].filter((b) => !A.has(key(b)))
+    .map((b) => ({ restaurantId: key(b) }));
+
+  const changed = [];
+  for (const [k, a] of A) {
+    const b = B.get(k);
+    if (!b) continue;
+    const entry = { restaurantId: k };
+    if (b.access !== a.access) entry.access = { from: b.access, to: a.access };
+    if (b.role !== a.role) entry.role = { from: b.role, to: a.role };
+    const perms = diffPermissions(b.permissions, a.permissions);
+    if (perms) entry.permissions = perms;
+    if (Object.keys(entry).length > 1) changed.push(entry);
+  }
+
+  if (!added.length && !removed.length && !changed.length) return undefined;
+  return {
+    ...(added.length ? { added } : {}),
+    ...(removed.length ? { removed } : {}),
+    ...(changed.length ? { changed } : {}),
+  };
+}
+
+/**
  * Write one row. NEVER throws.
  *
  * Refusing to deactivate a departing CFO because a log insert failed would be

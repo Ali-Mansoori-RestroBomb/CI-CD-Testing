@@ -160,25 +160,39 @@ export async function actGroupApproval(req, res, next) {
       return res.status(400).json({ error: "action must be 'approve' or 'reject'." });
     }
 
-    const expense = await Expense.findOne({
-      _id: expenseId,
-      restaurantId: rid,
-      'approval.status': 'pending',
-      'voided.isVoided': { $ne: true },
-    });
-    if (!expense) return res.status(404).json({ error: 'Pending expense not found.' });
-
     const actor = await resolveActor(req);
-    expense.approval.status = action === 'approve' ? 'approved' : 'rejected';
-    expense.approval.by = req.user.id;
-    // Was hardcoded to 'Group owner', which became a lie the moment chain
-    // executives existed: every expense a CFO approved was recorded against
-    // the owner. Existing rows are left as they are — guessing a name in an
-    // audit context is worse than an honest gap.
-    expense.approval.byName = actor.title ? `${actor.name} (${actor.title})` : actor.name;
-    expense.approval.at = new Date();
-    expense.approval.note = note || '';
-    await expense.save();
+    // A CONDITIONAL update, not read-then-save. The old shape read the expense,
+    // checked it was pending, then saved — so two people hitting Approve and
+    // Reject at the same moment both passed the check and both wrote, and the
+    // loser's decision silently overwrote the winner's. The audit row made that
+    // worse, not better: the timeline would carry an approval that no longer
+    // held. `approval.status: 'pending'` in the FILTER means exactly one wins,
+    // and the other is told the truth — it is no longer pending.
+    //
+    // Same first-to-ack pattern the print-job queue already uses.
+    const expense = await Expense.findOneAndUpdate(
+      {
+        _id: expenseId,
+        restaurantId: rid,
+        'approval.status': 'pending',
+        'voided.isVoided': { $ne: true },
+      },
+      {
+        $set: {
+          'approval.status': action === 'approve' ? 'approved' : 'rejected',
+          'approval.by': req.user.id,
+          // Was hardcoded to 'Group owner', which became a lie the moment chain
+          // executives existed: every expense a CFO approved was recorded
+          // against the owner. Existing rows are left as they are — guessing a
+          // name in an audit context is worse than an honest gap.
+          'approval.byName': actor.title ? `${actor.name} (${actor.title})` : actor.name,
+          'approval.at': new Date(),
+          'approval.note': note || '',
+        },
+      },
+      { new: true }
+    );
+    if (!expense) return res.status(404).json({ error: 'Pending expense not found.' });
 
     await record(req, {
       groupId: req.user.groupId,

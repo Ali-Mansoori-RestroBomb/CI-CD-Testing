@@ -7,7 +7,7 @@ import { sanitizeGroupPermissions } from '../config/groupModules.js';
 import { sanitizePermissions } from '../config/modules.js';
 import { GROUP_ROLE_PRESETS } from '../config/groupRoles.js';
 import { hashPassword } from '../services/auth.service.js';
-import { record, diffPermissions } from '../services/chainAudit.service.js';
+import { record, diffPermissions, diffBranchGrants } from '../services/chainAudit.service.js';
 
 function emailRegexExact(raw) {
   const escaped = String(raw).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -305,8 +305,14 @@ export async function updateMember(req, res, next) {
 
     // Read before writing: the diff needs the previous tick list, and
     // findOneAndUpdate with { new: true } has already discarded it.
-    const existing = await GroupMember.findOne({ _id: req.params.mid, groupId: req.params.id })
-      .select('permissions name email title').lean();
+    // Only when a diff will actually be computed. An edit that touches neither
+    // access field — a rename — needs no pre-image, and this read otherwise
+    // fired on every 404 path too.
+    const needsDiff = 'permissions' in update || 'branches' in update;
+    const existing = needsDiff
+      ? await GroupMember.findOne({ _id: req.params.mid, groupId: req.params.id })
+          .select('permissions branches name email title').lean()
+      : null;
 
     const member = await GroupMember.findOneAndUpdate(
       { _id: req.params.mid, groupId: req.params.id },
@@ -330,8 +336,21 @@ export async function updateMember(req, res, next) {
       groupId: req.params.id,
       action: 'member.updated',
       target: { type: 'member', id: member._id, label: `${member.name || member.email}${member.title ? ` (${member.title})` : ''}` },
-      // undefined when nothing moved, so a rename records no access change.
-      changes: 'permissions' in update ? diffPermissions(existing?.permissions, member.permissions) : undefined,
+      // Both halves of "access", because both are. Widening a branch grant
+      // from view to full and adding `cash` inside it used to record NOTHING —
+      // a row identical to a rename, for a change that lets someone spend
+      // money. Each half is undefined when it did not move, so a genuine
+      // rename still records no access change at all.
+      changes: needsDiff
+        ? (() => {
+            const perms = 'permissions' in update
+              ? diffPermissions(existing?.permissions, member.permissions) : undefined;
+            const branches = 'branches' in update
+              ? diffBranchGrants(existing?.branches, member.branches) : undefined;
+            if (!perms && !branches) return undefined;
+            return { ...(perms || {}), ...(branches ? { branches } : {}) };
+          })()
+        : undefined,
     });
 
     res.json({ member });
