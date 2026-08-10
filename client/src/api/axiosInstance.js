@@ -2,7 +2,7 @@ import axios from 'axios';
 import { installInventoryUnlock } from '../services/inventoryUnlock.js';
 import { useAuthStore } from '../store/authStore.js';
 import { useConnectionStore } from '../store/connectionStore.js';
-import { isCacheableGet, cacheReadResponse, readCache } from '../services/offlineCache.js';
+import { isCacheableGet, cacheReadResponse, readCache, cacheKey } from '../services/offlineCache.js';
 import { matchQueueable, queueWrite } from '../services/offlineOutbox.js';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
@@ -69,7 +69,7 @@ axiosInstance.interceptors.request.use(async (config) => {
     return config;
   }
   if (method === 'get' && isCacheableGet(config.url)) {
-    const cached = await readCache(config.url);
+    const cached = await readCache(cacheKey(config.url, config.params));
     if (cached != null) {
       config.adapter = () => Promise.resolve(cachedResponse(config, cached));
       return config;
@@ -84,7 +84,7 @@ axiosInstance.interceptors.response.use(
   (res) => {
     // Cache read GETs so the order screens render offline.
     if (res.config?.method === 'get' && isCacheableGet(res.config?.url)) {
-      cacheReadResponse(res.config.url, res.data);
+      cacheReadResponse(cacheKey(res.config.url, res.config.params), res.data);
     }
     return res;
   },
@@ -106,7 +106,7 @@ axiosInstance.interceptors.response.use(
 
     // Offline: serve a cached copy of read GETs instead of failing the screen.
     if (isNetworkError(err) && cfg.method === 'get' && isCacheableGet(url) && !cfg._skipOfflineQueue) {
-      const cached = await readCache(url);
+      const cached = await readCache(cacheKey(url, cfg.params));
       if (cached != null) {
         return { data: cached, status: 200, statusText: 'OK (offline cache)', headers: {}, config: cfg, _fromCache: true };
       }
