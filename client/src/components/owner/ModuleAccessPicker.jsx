@@ -1,4 +1,5 @@
 import { MODULES, levelFor } from '../../config/modules.js';
+import { GROUP_MODULES } from '../../config/groupModules.js';
 
 /**
  * The None / Choose / Full grid, shared by the per-member Access panel and the
@@ -12,8 +13,14 @@ import { MODULES, levelFor } from '../../config/modules.js';
  * enforced nothing would be worse than no tick — the owner would believe they
  * had restricted something they had not.
  *
+ * `scope="group"` swaps in the chain-console module list (GROUP_MODULES) so
+ * the same grid can seed a chain executive's permissions on the superadmin
+ * screen. `levelFor` is generic over the permission-key convention, so it
+ * needs no change to serve either list.
+ *
  * @param value    string[] permission keys
  * @param onChange (next: string[]) => void
+ * @param scope    'restaurant' (default) | 'group'
  */
 
 const LEVELS = [
@@ -22,8 +29,9 @@ const LEVELS = [
   { value: 'full', label: 'Full' },
 ];
 
-export default function ModuleAccessPicker({ value, onChange }) {
+export default function ModuleAccessPicker({ value, onChange, scope = 'restaurant' }) {
   const picked = Array.isArray(value) ? value : [];
+  const moduleList = scope === 'group' ? GROUP_MODULES : MODULES;
 
   const setLevel = (mod, level) => {
     // Drop everything for this module, then add back what the level implies.
@@ -40,7 +48,7 @@ export default function ModuleAccessPicker({ value, onChange }) {
 
   return (
     <div className="space-y-2">
-      {MODULES.map((m) => {
+      {moduleList.map((m) => {
         const level = levelFor(picked, m.key);
         return (
           <div key={m.key} className="rounded-lg border border-gray-200 bg-white p-3">

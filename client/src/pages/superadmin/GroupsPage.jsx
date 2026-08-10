@@ -9,6 +9,7 @@ import {
   detachBranch,
   resetGroupPassword,
 } from '../../api/group.js';
+import GroupMembersPanel from '../../components/superadmin/GroupMembersPanel.jsx';
 
 /* ─── Icons (inline SVG, no emoji) ─────────────────────────────────── */
 
@@ -430,6 +431,8 @@ function GroupDetail({ groupId, onClose, onChanged }) {
               {resetError && <p className="text-sm text-red-600 mt-1">{resetError}</p>}
               {resetOk && <p className="text-sm text-green-600 mt-1">Password reset.</p>}
             </div>
+
+            <GroupMembersPanel groupId={groupId} branches={detail.branches || []} />
           </>
         )}
       </div>

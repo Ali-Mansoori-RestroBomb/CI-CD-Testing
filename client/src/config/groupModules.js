@@ -1,0 +1,74 @@
+/**
+ * Chain-console tick-boxes a superadmin can grant a chain executive.
+ *
+ * Mirrors server/src/config/groupModules.js — the SERVER is the source of
+ * truth and enforces these; this copy exists only to draw the boxes. It
+ * drops the server file's `match` regexes (route-matching is a server-only
+ * concern) and keeps the key/label/hint/segments/actions shape that
+ * ModuleAccessPicker already knows how to render for the restaurant modules.
+ */
+export const GROUP_MODULES = [
+  {
+    key: 'overview',
+    label: 'Chain overview',
+    hint: 'Consolidated summary across all branches',
+    segments: [{ key: 'summary', label: 'Summary' }],
+    actions: [],
+  },
+  {
+    key: 'reports',
+    label: 'Reports',
+    hint: 'Sales, expenses, discounts, offers, leaderboard, payments',
+    segments: [
+      { key: 'sales', label: 'Sales' },
+      { key: 'expenses', label: 'Expenses' },
+      { key: 'discounts', label: 'Discounts' },
+      { key: 'offers', label: 'Offer performance' },
+      { key: 'leaderboard', label: 'Branch leaderboard' },
+      { key: 'payments', label: 'Payments' },
+      { key: 'export', label: 'Export to file' },
+    ],
+    actions: [],
+  },
+  {
+    key: 'finance',
+    label: 'Finance',
+    hint: 'P&L, GST, cash position, expense approvals',
+    segments: [
+      { key: 'pnl', label: 'Profit & loss' },
+      { key: 'gst', label: 'GST' },
+      { key: 'cash', label: 'Cash position' },
+      { key: 'approvals', label: 'Expense approvals' },
+    ],
+    actions: [
+      { key: 'approve', label: 'Approve or reject expenses' },
+    ],
+  },
+  {
+    key: 'offers',
+    label: 'Chain offers',
+    hint: 'Create and toggle offers across branches',
+    segments: [],
+    actions: [
+      { key: 'publish', label: 'Create and toggle offers' },
+    ],
+  },
+  {
+    key: 'branches',
+    label: 'Branches',
+    hint: 'Open an individual branch dashboard',
+    segments: [],
+    actions: [
+      { key: 'enter', label: 'Open a branch' },
+    ],
+  },
+];
+
+export const GROUP_MODULE_KEYS = GROUP_MODULES.map((m) => m.key);
+
+export const ALL_GROUP_PERMISSION_KEYS = GROUP_MODULES.flatMap((m) => [
+  m.key,
+  ...(m.key === 'branches' ? [] : [`${m.key}:view`]),
+  ...m.segments.map((sg) => `${m.key}:${sg.key}`),
+  ...(m.actions || []).map((a) => `${m.key}:${a.key}`),
+]);

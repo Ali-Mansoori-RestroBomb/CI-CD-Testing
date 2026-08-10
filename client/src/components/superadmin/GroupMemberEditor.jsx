@@ -1,0 +1,211 @@
+import { useState } from 'react';
+import axios from '../../api/axiosInstance.js';
+import ModuleAccessPicker from '../owner/ModuleAccessPicker.jsx';
+
+const PRESETS = ['ceo', 'cfo', 'cmo', 'coo', 'rnd'];
+
+const inputClass =
+  'w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2 text-sm';
+const labelClass = 'block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1';
+
+/**
+ * Create or edit one chain executive.
+ *
+ * A preset only SEEDS the ticks. Once the admin has adjusted them, what is on
+ * screen is what gets saved — so a later change to the preset never silently
+ * rewrites somebody's access.
+ */
+export default function GroupMemberEditor({ groupId, branches, member, onSaved, onCancel }) {
+  const [form, setForm] = useState(() => ({
+    name: member?.name || '',
+    title: member?.title || '',
+    email: member?.email || '',
+    phone: member?.phone || '',
+    password: '',
+    preset: '',
+  }));
+  const [perms, setPerms] = useState(member?.permissions || []);
+  const [grants, setGrants] = useState(member?.branches || []);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  const grantFor = (rid) => grants.find((g) => String(g.restaurantId) === String(rid));
+
+  const toggleBranch = (rid) =>
+    setGrants((gs) =>
+      grantFor(rid)
+        ? gs.filter((g) => String(g.restaurantId) !== String(rid))
+        : [...gs, { restaurantId: rid, role: 'custom', access: 'full', permissions: [] }]
+    );
+
+  const patchGrant = (rid, patch) =>
+    setGrants((gs) =>
+      gs.map((g) => (String(g.restaurantId) === String(rid) ? { ...g, ...patch } : g))
+    );
+
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    const body = { ...form, permissions: perms, branches: grants };
+    if (!body.password) delete body.password;
+    try {
+      if (member) await axios.patch(`/superadmin/groups/${groupId}/members/${member._id}`, body);
+      else await axios.post(`/superadmin/groups/${groupId}/members`, body);
+      onSaved();
+    } catch (err) {
+      // 409 means the email or phone already signs somebody in elsewhere.
+      // Shown inline, because a toast scrolls away before it is read.
+      setError(err.response?.data?.error || 'Could not save that member.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form
+      onSubmit={save}
+      className="mt-4 rounded-md border border-neutral-200 dark:border-neutral-800 p-4 space-y-4"
+    >
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className={labelClass}>Name</label>
+          <input required value={form.name} onChange={set('name')} aria-label="Name" className={inputClass} />
+        </div>
+        <div>
+          <label className={labelClass}>Title</label>
+          <input
+            value={form.title}
+            onChange={set('title')}
+            placeholder="e.g. CFO"
+            aria-label="Title"
+            className={inputClass}
+          />
+        </div>
+        <div>
+          <label className={labelClass}>Email</label>
+          <input type="email" value={form.email} onChange={set('email')} aria-label="Email" className={inputClass} />
+        </div>
+        <div>
+          <label className={labelClass}>Phone</label>
+          <input value={form.phone} onChange={set('phone')} aria-label="Phone" className={inputClass} />
+        </div>
+        <div>
+          <label className={labelClass}>Password</label>
+          <input
+            type="password"
+            minLength={8}
+            value={form.password}
+            onChange={set('password')}
+            placeholder={member ? 'Leave blank to keep password' : 'Password'}
+            aria-label="Password"
+            className={inputClass}
+          />
+        </div>
+        <div>
+          <label className={labelClass}>Role preset</label>
+          <select
+            value={form.preset}
+            aria-label="Role preset"
+            onChange={(e) => {
+              const key = e.target.value;
+              setForm((f) => ({ ...f, preset: key }));
+              // Seeds the ticks; the admin can then adjust them freely.
+              if (key) {
+                axios
+                  .get(`/superadmin/group-role-presets/${key}`)
+                  .then(({ data }) => { setPerms(data.permissions || []); })
+                  .catch(() => {});
+              }
+            }}
+            className={inputClass}
+          >
+            <option value="">Start from a preset…</option>
+            {PRESETS.map((p) => (
+              <option key={p} value={p}>{p.toUpperCase()}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <h5 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-2">Chain console access</h5>
+        <ModuleAccessPicker value={perms} onChange={setPerms} scope="group" />
+      </div>
+
+      <div>
+        <h5 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-2">Branch access</h5>
+        {branches.length === 0 && <p className="text-sm text-neutral-400">No branches attached to this chain yet.</p>}
+        <div className="space-y-2">
+          {branches.map((b) => {
+            const rid = b.restaurantId?._id || b.restaurantId;
+            const grant = grantFor(rid);
+            return (
+              <div key={String(rid)} className="rounded-md border border-neutral-200 dark:border-neutral-800 p-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={!!grant}
+                    onChange={() => toggleBranch(rid)}
+                    className="h-4 w-4 accent-orange-500"
+                  />
+                  <span className="font-medium">{b.name || String(rid)}</span>
+                </label>
+                {grant && (
+                  <div className="mt-3 ml-6 space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={grant.role}
+                        aria-label="Branch role"
+                        onChange={(e) => patchGrant(rid, { role: e.target.value })}
+                        className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 text-sm"
+                      >
+                        {['custom', 'manager', 'supervisor', 'cashier', 'captain', 'accountant', 'owner'].map((r) => (
+                          <option key={r} value={r}>{r}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={grant.access}
+                        aria-label="Branch access"
+                        onChange={(e) => patchGrant(rid, { access: e.target.value })}
+                        className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 text-sm"
+                      >
+                        <option value="full">Can make changes</option>
+                        <option value="view">View only</option>
+                      </select>
+                    </div>
+                    <ModuleAccessPicker
+                      value={grant.permissions}
+                      onChange={(next) => patchGrant(rid, { permissions: next })}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {error && <p className="text-sm text-red-600">{error}</p>}
+
+      <div className="flex justify-end gap-2 pt-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="px-3 py-2 text-sm rounded-md border border-neutral-300 dark:border-neutral-700"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={saving}
+          className="px-3 py-2 text-sm rounded-md bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-50"
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+    </form>
+  );
+}

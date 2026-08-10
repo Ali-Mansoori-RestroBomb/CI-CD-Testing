@@ -279,6 +279,19 @@ export async function deactivateMember(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/**
+ * Seed data for the "start from a preset" dropdown on the member editor.
+ *
+ * Presets stay server-side so the client can never drift from what the
+ * server would actually accept — the editor calls this to fetch the tick
+ * list rather than hard-coding a copy of GROUP_ROLE_PRESETS.
+ */
+export async function getRolePreset(req, res) {
+  const preset = GROUP_ROLE_PRESETS[req.params.key];
+  if (!preset) return res.status(404).json({ error: 'Unknown role preset' });
+  res.json(preset);
+}
+
 export async function resetMemberPassword(req, res, next) {
   try {
     const password = req.body.password;
