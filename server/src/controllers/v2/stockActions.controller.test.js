@@ -368,12 +368,13 @@ describe('wasteStock', () => {
     await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
 
     await ctrl.wasteStock(
-      mockReq(ing._id, { quantity: 1, reason: 'spillage', note: 'dropped crate' }),
+      mockReq(ing._id, { quantity: 1, reason: 'cooking_error', note: 'dropped crate' }),
       mockRes(), (e) => { throw e; },
     );
     const row = await StockLog.findOne({ ingredientId: ing._id, type: 'waste' }).lean();
-    assert.match(row.note, /spillage/);
+    assert.match(row.note, /cooking_error/);
     assert.match(row.note, /dropped crate/);
+    await assertInvariant();
   });
 
   it('(e) a sub-unit quantity is converted', async () => {
@@ -412,6 +413,16 @@ describe('wasteStock', () => {
     await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
     await ctrl.wasteStock(mockReq(ing._id, { quantity: 1, reason: 'spoilage' }), mockRes(), (e) => { throw e; });
     assert.equal(await WasteLog.countDocuments({}), before);
+    await assertInvariant();
+  });
+
+  it('(i) another restaurant\'s ingredient is not found', async () => {
+    const other = await Ingredient.create({
+      restaurantId: new mongoose.Types.ObjectId(), name: 'Theirs', unit: 'kg', stock: 5,
+    });
+    const res = mockRes();
+    await ctrl.wasteStock(mockReq(other._id, { quantity: 1, reason: 'spoilage' }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 404);
   });
 
   // DEVIATION FROM BRIEF (see task-4-report.md): the brief's wasteStock formula
@@ -420,7 +431,7 @@ describe('wasteStock', () => {
   // race test (i) and Task 3's addStock race test (i) already caught. The fix
   // mirrors addStock: re-read the ingredient after applyStockChange returns and
   // report `now` from that authoritative post-write value.
-  it('(i) a concurrent purchase between this handler\'s read and its write does not corrupt the response', async () => {
+  it('(j) a concurrent purchase between this handler\'s read and its write does not corrupt the response', async () => {
     // Stock starts at 5. Simulate operator B's delivery landing — via a second,
     // independent applyStockChange call — in the window between this handler's
     // own read of the ingredient and its own write. The handler's initial read

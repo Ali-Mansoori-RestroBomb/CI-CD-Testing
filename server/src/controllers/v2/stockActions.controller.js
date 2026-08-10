@@ -152,8 +152,10 @@ export async function addStock(req, res, next) {
 /**
  * The reasons the legacy Log waste screen offers, unchanged — spec §2 freezes
  * user-facing vocabulary, and these strings are already in operators' heads.
+ * Matches `WasteLog` model's `reason` enum (server/src/models/WasteLog.js)
+ * and the legacy UI's option list (client/src/pages/owner/inventory/LogWaste.jsx).
  */
-const WASTE_REASONS = new Set(['spoilage', 'spillage', 'overproduction', 'expired', 'damaged', 'other']);
+const WASTE_REASONS = new Set(['spoilage', 'cooking_error', 'over_portion', 'breakage', 'expired', 'other']);
 
 /**
  * POST /stock/:ingredientId/waste — "Log waste".
