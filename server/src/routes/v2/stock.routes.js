@@ -4,6 +4,7 @@ import { requireActivePlan, requirePlanFeature } from '../../middleware/planFeat
 import { requireInventoryV2 } from '../../middleware/requireInventoryV2.js';
 import * as stock from '../../controllers/v2/stock.controller.js';
 import * as actions from '../../controllers/v2/stockActions.controller.js';
+import * as ingredients from '../../controllers/v2/ingredient.controller.js';
 
 /**
  * The v2 inventory router.
@@ -31,5 +32,9 @@ router.post('/stock/:ingredientId/add', ...guards, actions.addStock);
 router.post('/stock/:ingredientId/waste', ...guards, actions.wasteStock);
 router.get('/stock/:ingredientId/produce', ...guards, actions.previewProduce);
 router.post('/stock/:ingredientId/produce', ...guards, actions.produceStock);
+
+router.post('/ingredients', ...guards, ingredients.createIngredientHandler);
+router.patch('/ingredients/:ingredientId', ...guards, ingredients.updateIngredient);
+router.delete('/ingredients/:ingredientId', ...guards, ingredients.deleteIngredient);
 
 export default router;

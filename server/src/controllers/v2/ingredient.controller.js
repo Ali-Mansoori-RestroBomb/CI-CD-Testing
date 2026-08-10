@@ -1,0 +1,159 @@
+import Ingredient from '../../models/v2/Ingredient.js';
+import StockLog from '../../models/v2/StockLog.js';
+import Recipe from '../../models/v2/Recipe.js';
+import { createIngredient } from '../../services/v2/stockLedger.service.js';
+import { assertRestaurantMatch } from './stock.controller.js';
+
+const CADENCES = new Set(['daily', 'weekly', 'monthly', 'never']);
+const COST_HISTORY_LIMIT = 50;
+
+function bad(res, message) {
+  return res.status(400).json({ error: message });
+}
+
+/**
+ * POST /ingredients.
+ *
+ * Delegates to the ledger service rather than calling Ingredient.create: an
+ * opening balance must arrive as a `purchase` row, because an ingredient with
+ * stock and no ledger row is precisely the defect that made the legacy register
+ * reopen destructive (spec §3.3).
+ */
+export async function createIngredientHandler(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+
+    const name = String(req.body?.name || '').trim();
+    const unit = String(req.body?.unit || '').trim();
+    if (!name) return bad(res, 'Name is required');
+    if (!unit) return bad(res, 'Unit is required');
+
+    const cadence = req.body?.countCadence;
+    if (cadence !== undefined && !CADENCES.has(cadence)) return bad(res, 'Unknown count cadence');
+
+    const yieldPercent = req.body?.yieldPercent;
+    if (yieldPercent !== undefined && !(Number(yieldPercent) >= 1 && Number(yieldPercent) <= 100)) {
+      return bad(res, 'Yield must be between 1 and 100');
+    }
+
+    // Whitelisted, not spread: `restaurantId` from a request body must never be
+    // able to redirect the write, and `stock` is an opening balance the service
+    // turns into a ledger row, never a field written directly.
+    const doc = await createIngredient(restaurantId, {
+      name,
+      unit,
+      kind: req.body?.kind === 'made' ? 'made' : 'bought',
+      purchaseUnit: req.body?.purchaseUnit,
+      packSize: req.body?.packSize,
+      packLabel: req.body?.packLabel,
+      cost: Number(req.body?.cost) || 0,
+      par: Number(req.body?.par) || 0,
+      yieldPercent: yieldPercent === undefined ? 100 : Number(yieldPercent),
+      location: req.body?.location || 'unassigned',
+      countCadence: cadence || 'weekly',
+      isPackaging: !!req.body?.isPackaging,
+      category: req.body?.category || 'Other',
+      categoryId: req.body?.categoryId || null,
+      supplierId: req.body?.supplierId || undefined,
+      stock: Number(req.body?.stock) || 0,
+    });
+
+    res.status(201).json({ _id: String(doc._id), name: doc.name, unit: doc.unit, stock: doc.stock });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PATCH /ingredients/:ingredientId — "Edit details".
+ *
+ * `stock` is deliberately absent from the whitelist. A details form that could
+ * set a number would be a second write path around the ledger, which is the one
+ * thing this redesign exists to prevent — Count it is how a figure is corrected.
+ */
+export async function updateIngredient(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+
+    const b = req.body || {};
+    if (b.countCadence !== undefined && !CADENCES.has(b.countCadence)) {
+      return bad(res, 'Unknown count cadence');
+    }
+    if (b.yieldPercent !== undefined && !(Number(b.yieldPercent) >= 1 && Number(b.yieldPercent) <= 100)) {
+      return bad(res, 'Yield must be between 1 and 100');
+    }
+    if (b.name !== undefined && !String(b.name).trim()) return bad(res, 'Name is required');
+
+    const existing = await Ingredient.findOne({ _id: req.params.ingredientId, restaurantId })
+      .select('cost')
+      .lean();
+    if (!existing) return res.status(404).json({ error: 'Ingredient not found' });
+
+    const set = {};
+    for (const key of [
+      'name', 'unit', 'purchaseUnit', 'packLabel', 'location',
+      'countCadence', 'category', 'categoryId', 'supplierId',
+    ]) {
+      if (b[key] !== undefined) set[key] = b[key];
+    }
+    for (const key of ['packSize', 'par', 'yieldPercent']) {
+      if (b[key] !== undefined) set[key] = Number(b[key]);
+    }
+    if (b.isPackaging !== undefined) set.isPackaging = !!b.isPackaging;
+
+    const update = { $set: set };
+
+    const newCost = Number(b.cost);
+    if (b.cost !== undefined && Number.isFinite(newCost) && newCost >= 0
+        && newCost !== (Number(existing.cost) || 0)) {
+      set.cost = newCost;
+      update.$push = {
+        costHistory: {
+          $each: [{ cost: newCost, at: new Date(), source: 'edit', performedBy: req.user?.id }],
+          $slice: -COST_HISTORY_LIMIT,
+        },
+      };
+    }
+
+    await Ingredient.updateOne({ _id: req.params.ingredientId, restaurantId }, update);
+    const doc = await Ingredient.findById(req.params.ingredientId).lean();
+    res.json({ ok: true, ingredient: doc });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * DELETE /ingredients/:ingredientId (spec §6).
+ *
+ * Referenced means "a recipe line points at it" or "it has ledger history".
+ * Either way the row has to survive, or a recipe silently loses a component and
+ * the Stock Report grows rows attributed to nothing. What is left for a hard
+ * delete is the genuinely disposable case: created by mistake, never stocked,
+ * never used — where keeping a tombstone would just be clutter.
+ */
+export async function deleteIngredient(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const ingredientId = req.params.ingredientId;
+
+    const existing = await Ingredient.findOne({ _id: ingredientId, restaurantId }).select('_id').lean();
+    if (!existing) return res.status(404).json({ error: 'Ingredient not found' });
+
+    const [usedAsLine, isMadeByRecipe, hasHistory] = await Promise.all([
+      Recipe.exists({ restaurantId, 'lines.ingredientId': ingredientId }),
+      Recipe.exists({ restaurantId, scope: 'production', match: String(ingredientId) }),
+      StockLog.exists({ restaurantId, ingredientId }),
+    ]);
+
+    if (usedAsLine || isMadeByRecipe || hasHistory) {
+      await Ingredient.updateOne({ _id: ingredientId, restaurantId }, { $set: { isActive: false } });
+      return res.json({ ok: true, softDeleted: true });
+    }
+
+    await Ingredient.deleteOne({ _id: ingredientId, restaurantId });
+    res.json({ ok: true, softDeleted: false });
+  } catch (err) {
+    next(err);
+  }
+}
