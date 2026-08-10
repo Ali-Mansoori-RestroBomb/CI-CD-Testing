@@ -135,11 +135,16 @@ export async function enterBranch(req, res, next) {
       const token = signToken(buildBranchToken(member, scope, link, group._id));
       await createLoginSession(token, member._id, 'Restaurant', rid, req);
       setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
+      // role + modulePerms are returned so the CLIENT can draw the branch as it
+      // actually is. Every caller used to hard-code role:'owner', which gave a
+      // CFO the full owner sidebar and a 403 on nearly every link in it.
       return res.json({
         token,
         restaurantId: rid,
         access: effectiveAccess(link.access, scope.access),
         branchName: resto.name,
+        role: scope.role,
+        modulePerms: scope.permissions || [],
       });
     }
 
@@ -154,7 +159,9 @@ export async function enterBranch(req, res, next) {
     });
     await createLoginSession(token, group._id, 'Restaurant', rid, req);
     setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
-    res.json({ token, restaurantId: rid, access: link.access, branchName: resto.name });
+    // The owner genuinely does enter as an unrestricted owner; saying so
+    // explicitly means the client never has to assume it.
+    res.json({ token, restaurantId: rid, access: link.access, branchName: resto.name, role: 'owner', modulePerms: [] });
   } catch (err) { next(err); }
 }
 

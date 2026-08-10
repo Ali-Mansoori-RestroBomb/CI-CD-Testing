@@ -85,7 +85,7 @@ export default function GroupHome() {
       const r = await enterBranchApi(b.restaurantId);
       const groupId = useAuthStore.getState().user?.groupId;
       useAuthStore.getState().enterBranchSession({
-        user: { role: 'owner', restaurantId: r.restaurantId, actingAs: 'group', access: r.access, groupId },
+        user: { role: r.role || 'owner', restaurantId: r.restaurantId, actingAs: 'group', access: r.access, groupId, modulePerms: r.modulePerms || [] },
         restaurantId: r.restaurantId,
         name: r.branchName || b.name,
         access: r.access,

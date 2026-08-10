@@ -1,5 +1,5 @@
-import { MODULES, levelFor } from '../../config/modules.js';
-import { GROUP_MODULES } from '../../config/groupModules.js';
+import { MODULES, ALL_PERMISSION_KEYS, levelFor } from '../../config/modules.js';
+import { GROUP_MODULES, ALL_GROUP_PERMISSION_KEYS } from '../../config/groupModules.js';
 
 /**
  * The None / Choose / Full grid, shared by the per-member Access panel and the
@@ -31,7 +31,18 @@ const LEVELS = [
 
 export default function ModuleAccessPicker({ value, onChange, scope = 'restaurant' }) {
   const picked = Array.isArray(value) ? value : [];
-  const moduleList = scope === 'group' ? GROUP_MODULES : MODULES;
+  const isGroup = scope === 'group';
+  const moduleList = isGroup ? GROUP_MODULES : MODULES;
+  const validKeys = isGroup ? ALL_GROUP_PERMISSION_KEYS : ALL_PERMISSION_KEYS;
+
+  /**
+   * Not every module has a `:view` key. The chain's `branches` area
+   * deliberately has none — its only power is entering a branch, and a
+   * view-key governing no route would be a tick that enforces nothing.
+   * Offering Choose there wrote `branches:view`, which the server then dropped
+   * as invalid, so the selection silently saved as nothing at all.
+   */
+  const canChoose = (mod) => validKeys.includes(`${mod.key}:view`);
 
   const setLevel = (mod, level) => {
     // Drop everything for this module, then add back what the level implies.
@@ -62,7 +73,7 @@ export default function ModuleAccessPicker({ value, onChange, scope = 'restauran
                 aria-label={`${m.label} access level`}
                 className="flex shrink-0 overflow-hidden rounded-lg border border-gray-300"
               >
-                {LEVELS.map((lv) => (
+                {LEVELS.filter((lv) => lv.value !== 'choose' || canChoose(m)).map((lv) => (
                   <button
                     key={lv.value}
                     type="button"

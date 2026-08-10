@@ -53,6 +53,29 @@ describe('buildMemberPayload', () => {
     assert.equal(buildMemberPayload({ email: 'x@y.com' }, 'g1').phone, undefined);
   });
 
+  test('an EXPLICIT empty tick list grants nothing, and does not fall back to the preset', () => {
+    // sanitizeGroupPermissions returns undefined for an empty result, so
+    // "sent []" and "sent nothing" both collapsed to undefined and both fell
+    // through to the preset. Setting every module to None therefore granted
+    // the WHOLE preset — an admin building a locked-down executive got one
+    // holding everything, with the screen showing None across the board.
+    const p = buildMemberPayload({ preset: 'cfo', email: 'x@y.com', permissions: [] }, 'g1');
+    assert.deepEqual(p.permissions, []);
+
+    const b = buildMemberPayload(
+      { preset: 'cfo', email: 'x@y.com', branches: [{ restaurantId: '64ab00000000000000000001', permissions: [] }] },
+      'g1'
+    );
+    assert.deepEqual(b.branches[0].permissions, []);
+  });
+
+  test('omitting the field entirely still takes the preset', () => {
+    // The other half of the same distinction — this is what makes the preset
+    // dropdown useful, and it must survive the fix above.
+    const p = buildMemberPayload({ preset: 'cfo', email: 'x@y.com' }, 'g1');
+    assert.deepEqual(p.permissions, GROUP_ROLE_PRESETS.cfo.permissions);
+  });
+
   test('a branch grant defaults to custom and full', () => {
     const p = buildMemberPayload(
       { email: 'x@y.com', permissions: ['overview'], branches: [{ restaurantId: '64ab00000000000000000001' }] },

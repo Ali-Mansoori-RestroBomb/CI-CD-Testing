@@ -89,10 +89,26 @@ describe('groupModules', () => {
   });
 
   test('DRIFT GUARD: every mounted group route resolves to a module', () => {
+    const mounted = collectMountedPaths(app, '/api/v1/group');
+    const scoped = mounted.map((p) => p.slice('/api/v1'.length).replace(/:[a-zA-Z]+/g, 'ID'));
+
+    // The walker must have actually FOUND the routes. Asserting only that the
+    // orphan list is empty passes vacuously when collectMountedPaths returns
+    // [] — the guard then reports success while checking nothing, which is the
+    // exact defect this file exists to prevent elsewhere. Express internals
+    // change; a silently-blind guard is worse than no guard.
+    assert.ok(scoped.length >= 15, `walker found only ${scoped.length} group paths — it has gone blind`);
+    for (const golden of ['/group/summary', '/group/finance/pnl', '/group/offers', '/group/branches/ID/enter']) {
+      assert.ok(scoped.includes(golden), `walker lost a known route: ${golden}`);
+    }
+    assert.ok(
+      !scoped.some((p) => /[\\^$?(){}[\]]/.test(p)),
+      `walker leaked regex metacharacters into a path: ${scoped.filter((p) => /[\\^$?(){}[\]]/.test(p)).join(', ')}`
+    );
+
     const orphans = [
       ...new Set(
-        collectMountedPaths(app, '/api/v1/group')
-          .map((p) => p.slice('/api/v1'.length).replace(/:[a-zA-Z]+/g, 'ID'))
+        scoped
           .filter((p) => !/^\/group\/(me|resume)$/.test(p))
           .filter((p) => !groupModuleForPath(p, 'GET'))
       ),

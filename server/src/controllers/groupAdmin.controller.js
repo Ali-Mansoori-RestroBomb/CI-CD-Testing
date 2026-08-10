@@ -136,20 +136,29 @@ export async function resetGroupPassword(req, res, next) {
  */
 export function buildMemberPayload(body, groupId) {
   const preset = GROUP_ROLE_PRESETS[body.preset] || null;
-  const permissions =
-    sanitizeGroupPermissions(body.permissions) ??
-    (preset ? sanitizeGroupPermissions(preset.permissions) : undefined) ??
-    [];
 
-  const branches = (body.branches || []).map((b) => ({
-    restaurantId: b.restaurantId,
-    role: b.role || preset?.branchRole || 'custom',
-    permissions:
-      sanitizePermissions(b.permissions) ??
-      (preset ? sanitizePermissions(preset.branchPermissions) : undefined) ??
-      [],
-    access: b.access === 'view' ? 'view' : 'full',
-  }));
+  // "The admin sent a list" and "the admin sent nothing" are different answers,
+  // and sanitize* collapses both to undefined (it returns undefined for an
+  // empty result). Falling back to the preset on an EXPLICIT empty list meant
+  // setting every module to None silently granted the whole preset instead —
+  // the admin would believe they had created a locked-down executive who in
+  // fact held everything. Decide on the raw body, before sanitising.
+  const sentGroupPerms = Array.isArray(body.permissions);
+  const permissions = sentGroupPerms
+    ? (sanitizeGroupPermissions(body.permissions) ?? [])
+    : (preset ? (sanitizeGroupPermissions(preset.permissions) ?? []) : []);
+
+  const branches = (body.branches || []).map((b) => {
+    const sentBranchPerms = Array.isArray(b.permissions);
+    return {
+      restaurantId: b.restaurantId,
+      role: b.role || preset?.branchRole || 'custom',
+      permissions: sentBranchPerms
+        ? (sanitizePermissions(b.permissions) ?? [])
+        : (preset ? (sanitizePermissions(preset.branchPermissions) ?? []) : []),
+      access: b.access === 'view' ? 'view' : 'full',
+    };
+  });
 
   return {
     groupId,

@@ -8,6 +8,18 @@ const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const READ_ALLOWLIST = new Set([]);
 
 /**
+ * The only writes under /group/ a view-only session may make: moving around.
+ *
+ * Entering a branch and returning are navigation, not changes to anything.
+ * Everything else under /group/ — offers, expense approvals — is a real write
+ * and must face the same check as a branch write.
+ */
+const GROUP_NAV_WRITES = [
+  /^\/api\/v1\/group\/resume$/,
+  /^\/api\/v1\/group\/branches\/[^/]+\/enter$/,
+];
+
+/**
  * Resolve the `access` claim for this request. Prefers `req.user.access`
  * (set by `authenticate` when it runs earlier in the chain); falls back to
  * decoding the bearer/cookie token directly, since app-level middleware
@@ -30,9 +42,18 @@ function accessFromReq(req) {
  * that lacks `access` (normal owners, staff, public).
  */
 export function enforceViewOnly(req, res, next) {
-  // Group navigation + logout are never branch writes — a view-only session must still switch/leave.
   const path = req.path || '';
-  if (path.startsWith('/api/v1/group/') || path === '/api/v1/restaurants/sessions/logout') return next();
+  if (path === '/api/v1/restaurants/sessions/logout') return next();
+  // The chain console used to be exempt WHOLESALE, on the reasoning that
+  // nothing under /group/ was a branch write. That stopped being true when the
+  // console gained writes of its own: a view-access session could approve
+  // expenses and publish chain offers across every branch — the widest powers
+  // in the product, reachable from the most restricted session type.
+  // Reads stay free, and the two navigation POSTs stay free because a
+  // view-only session must still be able to enter a branch and come back.
+  if (path.startsWith('/api/v1/group/')) {
+    if (!MUTATING.has(req.method) || GROUP_NAV_WRITES.some((rx) => rx.test(path))) return next();
+  }
   if (MUTATING.has(req.method) && !READ_ALLOWLIST.has(req.path) && accessFromReq(req) === 'view') {
     return res.status(403).json({ error: 'This branch is view-only for your group account.' });
   }
