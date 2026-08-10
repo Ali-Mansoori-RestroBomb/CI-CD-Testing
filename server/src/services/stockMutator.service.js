@@ -8,6 +8,7 @@ import { getIO } from '../sockets/io.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
 import { isMongoId } from '../utils/mongoId.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 /**
  * Single write path for Ingredient.currentStock.
@@ -511,7 +512,7 @@ export function emitAvailabilityChange(restaurantId, menuItemIds, reason = 'stoc
       ts: Date.now(),
       changes: [...pending.entries()].map(([menuItemId, r]) => ({ menuItemId, reason: r })),
     };
-    io.to(`restaurant:${restaurantId}`).emit('menu:availability_changed', payload);
+    emitToBoards(io, restaurantId, 'menu:availability_changed', payload);
     io.of('/customer').to(`menu:${restaurantId}`).emit('menu:availability_changed', payload);
   }, DEBOUNCE_MS);
   timersByRestaurant.set(restaurantId, timer);

@@ -20,6 +20,7 @@ import * as zomatoAdapter from '../adapters/zomatoAdapter.js';
 import { resolveAggregatorItems } from '../services/v2/aggregatorItems.js';
 import { routeOrderDeduction, routeOrderRestore } from '../services/v2/stockRouter.js';
 import { withWholeOrderRestoreClaim } from '../services/v2/orderStockClaim.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 export function healthcheck(req, res) {
   res.json({ status: 200, message: 'Server is up and running' });
@@ -351,7 +352,7 @@ export async function reportOrderStatus(req, res) {
   await order.save();
 
   const io = req.app.get('io');
-  io?.to(`restaurant:${restaurantId}`).emit('order:updated', order.toObject());
+  emitToBoards(io, restaurantId, 'order:updated', order.toObject());
 
   res.json({ status: statusCode, message: `Updated the status to ${statusCode} for order Id ${orderId}` });
 }

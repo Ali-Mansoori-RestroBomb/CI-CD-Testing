@@ -5,7 +5,7 @@ import { RIDER_COOKIE } from '../services/cookieAuth.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
-import { staffRoom, agentRoom, kdsRoom } from './rooms.js';
+import { staffRoom, agentRoom, kdsRoom, emitToBoards } from './rooms.js';
 
 let _io = null;
 
@@ -37,7 +37,12 @@ export function getSocketEmitter() {
         _io.to(`screen:${restaurantId}:${screen}`).emit(event, payload);
       }
     } else {
-      _io.to(`restaurant:${restaurantId}`).emit(event, payload);
+      // Through emitToBoards rather than straight at the shared room: this
+      // emitter takes the event name as an argument, so it is the one path here
+      // that could carry a board event without any call site naming it. Today
+      // it only ever carries the two ring events above, and for anything that
+      // is not a board event this behaves exactly as it did.
+      emitToBoards(_io, restaurantId, event, payload);
     }
   };
 }
@@ -189,14 +194,17 @@ export function attachOrderSocket(io) {
      * over HTTP, revocable per screen from the dashboard.
      *
      * It emits nothing but screen registration; every write the board makes goes
-     * over HTTP, where the eight-route mount governs it. What it RECEIVES is a
-     * separate question, and an unfinished one: it is still in
-     * `restaurant:${rid}`, which carries more than the board's four events. The
-     * staff-only and agent-only rooms below have taken the worst of that away
-     * (the printed bill, payments, a par acceptance, a bill acknowledgement);
-     * moving the device fully into `kds:${rid}` needs the four board events
-     * mirrored across ~23 emit sites and is not done here. See the fix-round
-     * report for the enumeration.
+     * over HTTP, where the eight-route mount governs it.
+     *
+     * What it RECEIVES is bounded the same way, by room rather than by rule. A
+     * screen is deliberately NOT in `restaurant:${rid}`: that room carries
+     * eighteen event families, among them the printed bill, and an exclusion
+     * list would be defeated by the next event somebody emits there. It holds
+     * `kds:${rid}` instead, which carries exactly the four events the board
+     * consumes, mirrored by `emitToBoards`. The other three it needs — the
+     * aggregator ring — arrive through the screen room it registers below.
+     *
+     * Adding a screen to `restaurant:${rid}` would undo all of that in one line.
      */
     if (kdsToken) {
       const restaurant = await Restaurant.findOne({ 'kdsDevices.token': kdsToken }, '_id').lean();
@@ -215,9 +223,7 @@ export function attachOrderSocket(io) {
       // A screen exists to show the board — there is no narrower version of it,
       // and no per-module ticks behind a device to consult.
       socket.data.maySeeOrders = true;
-      socket.join(`restaurant:${rid}`);
-      // The device's own room: the handle a revoke works through, and where the
-      // board's events will be mirrored when the emit sites move.
+      // The device's own room, and the only broadcast room it joins.
       socket.join(kdsRoom(rid));
       attachScreenRooms(socket, rid);
       return;
@@ -451,7 +457,7 @@ export function attachOrderSocket(io) {
 export function emitOrderNew(io, restaurantId, order) {
   if (order?.dataOrigin?.kind && order.dataOrigin.kind !== 'native') return;
   if (!io || !restaurantId) return;
-  io.to(`restaurant:${restaurantId}`).emit('order:new', order);
+  emitToBoards(io, restaurantId, 'order:new', order);
 }
 
 /** Emit waitlist update to restaurant room and optionally to a specific entry room. */

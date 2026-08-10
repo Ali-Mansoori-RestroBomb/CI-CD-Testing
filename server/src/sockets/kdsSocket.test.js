@@ -75,10 +75,14 @@ describe('order.socket — kdsToken auth via kdsDevices[]', () => {
     });
   });
 
-  test('a paired screen joins its own restaurant room', async () => {
+  test('a paired screen joins its own room and NOT the shared one', async () => {
     const { client, connected } = await connect({ kdsToken: 'kds-sock-token' });
     assert.equal(connected, true, 'a paired screen must stay connected');
-    assert.deepEqual(await idsIn(`restaurant:${restaurant._id}`), [client.id]);
+    assert.deepEqual(await idsIn(`kds:${restaurant._id}`), [client.id]);
+    // Asserted on membership, not on a received event: the shared room carries
+    // eighteen event families and the guarantee has to hold for the nineteenth
+    // that someone adds without reading any of this.
+    assert.deepEqual(await idsIn(`restaurant:${restaurant._id}`), [], 'a screen must never be in the shared room');
     client.disconnect();
   });
 
@@ -177,6 +181,130 @@ describe('order.socket — kdsToken auth via kdsDevices[]', () => {
     client.disconnect();
   });
 
+  // ──────────────────────────────────────────── what actually reaches a board
+
+  /** Collect events by name on a client until `waitMs` of quiet. */
+  function record(client, names) {
+    const seen = new Map();
+    for (const n of names) client.on(n, (p) => seen.set(n, p ?? null));
+    return seen;
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 150));
+
+  /**
+   * The pairwise check: every board event has to arrive at BOTH a dashboard and
+   * a screen. A site missed in the conversion shows up here as a screen that
+   * never hears one of the four — which is the whole reason the mirror was made
+   * additive first and the screen moved out of the shared room last.
+   */
+  for (const event of ['order:new', 'order:updated', 'menu:stock_update', 'menu:availability_changed']) {
+    test(`${event} reaches both a staff session and a screen`, async () => {
+      const { signToken } = await import('../services/auth.service.js');
+      const jwt = signToken({ id: String(new mongoose.Types.ObjectId()), role: 'manager', restaurantId: String(restaurant._id) });
+      const staff = await connect({ token: jwt });
+      const screen = await connect({ kdsToken: 'kds-sock-token' });
+      const staffSeen = record(staff.client, [event]);
+      const screenSeen = record(screen.client, [event]);
+
+      const { emitToBoards } = await import('./rooms.js');
+      emitToBoards(ioServer, String(restaurant._id), event, { hello: event });
+      await settle();
+
+      assert.deepEqual(staffSeen.get(event), { hello: event }, `the dashboard must still get ${event}`);
+      assert.deepEqual(screenSeen.get(event), { hello: event }, `the board must get ${event}`);
+      staff.client.disconnect();
+      screen.client.disconnect();
+    });
+  }
+
+  /**
+   * The other half of the guarantee, written down executably: everything else
+   * on the shared room stops at the dashboard. These are the exact events still
+   * emitted straight to `restaurant:${rid}` — a screen hears none of them.
+   */
+  const OPERATIONAL_EVENTS = [
+    'order:ready', 'table:updated', 'staff:call', 'room:order_pending',
+    'restaurant:announcement', 'order:pending_approval', 'bill:requested', 'menu:item_updated',
+  ];
+  test('nothing else on the shared room reaches a screen', async () => {
+    const { signToken } = await import('../services/auth.service.js');
+    const jwt = signToken({ id: String(new mongoose.Types.ObjectId()), role: 'manager', restaurantId: String(restaurant._id) });
+    const staff = await connect({ token: jwt });
+    const screen = await connect({ kdsToken: 'kds-sock-token' });
+    const staffSeen = record(staff.client, OPERATIONAL_EVENTS);
+    const screenSeen = record(screen.client, OPERATIONAL_EVENTS);
+
+    for (const e of OPERATIONAL_EVENTS) ioServer.to(`restaurant:${restaurant._id}`).emit(e, { e });
+    await settle();
+
+    assert.deepEqual([...staffSeen.keys()].sort(), [...OPERATIONAL_EVENTS].sort(), 'the dashboard still gets all of them');
+    assert.deepEqual([...screenSeen.keys()], [], 'the board gets none of them');
+    staff.client.disconnect();
+    screen.client.disconnect();
+  });
+
+  /**
+   * The mirror is allow-listed by construction, so routing something new
+   * through `emitToBoards` by mistake cannot leak it to a wall — it can only
+   * fail to mirror it. This is what keeps the guarantee from depending on
+   * everyone remembering which events are board events.
+   */
+  test('a non-board event pushed through emitToBoards still stops at the dashboard', async () => {
+    const { signToken } = await import('../services/auth.service.js');
+    const jwt = signToken({ id: String(new mongoose.Types.ObjectId()), role: 'manager', restaurantId: String(restaurant._id) });
+    const staff = await connect({ token: jwt });
+    const screen = await connect({ kdsToken: 'kds-sock-token' });
+    const staffSeen = record(staff.client, ['payment:completed']);
+    const screenSeen = record(screen.client, ['payment:completed']);
+
+    const { emitToBoards } = await import('./rooms.js');
+    emitToBoards(ioServer, String(restaurant._id), 'payment:completed', { amount: 4200 });
+    await settle();
+
+    assert.deepEqual(staffSeen.get('payment:completed'), { amount: 4200 });
+    assert.equal(screenSeen.size, 0, 'not a board event, so it is not mirrored');
+    staff.client.disconnect();
+    screen.client.disconnect();
+  });
+
+  test('the printed bill reaches an agent and neither a screen nor the dashboard', async () => {
+    await Restaurant.updateOne(
+      { _id: restaurant._id },
+      { $set: { printAgents: [{ token: 'agent-tok-2', platform: 'windows', createdAt: new Date() }] } },
+    );
+    const { signToken } = await import('../services/auth.service.js');
+    const jwt = signToken({ id: String(new mongoose.Types.ObjectId()), role: 'manager', restaurantId: String(restaurant._id) });
+    const agent = await connect({ agentToken: 'agent-tok-2' });
+    const staff = await connect({ token: jwt });
+    const screen = await connect({ kdsToken: 'kds-sock-token' });
+    const agentSeen = record(agent.client, ['print:job']);
+    const staffSeen = record(staff.client, ['print:job']);
+    const screenSeen = record(screen.client, ['print:job']);
+
+    const { agentRoom } = await import('./rooms.js');
+    ioServer.to(agentRoom(String(restaurant._id))).emit('print:job', { payload: 'BASE64-ESCPOS-BILL' });
+    await settle();
+
+    assert.deepEqual(agentSeen.get('print:job'), { payload: 'BASE64-ESCPOS-BILL' }, 'the printer must still print');
+    assert.equal(screenSeen.size, 0, 'a TV on the wall must not receive the bill');
+    assert.equal(staffSeen.size, 0);
+    for (const c of [agent, staff, screen]) c.client.disconnect();
+  });
+
+  test('a screen still gets the aggregator ring through its screen room', async () => {
+    const screen = await connect({ kdsToken: 'kds-sock-token' });
+    const seen = record(screen.client, ['aggregator:ring']);
+    screen.client.emit('screen:register', { screen: 'kds' });
+    await idsInEventually(`screen:${restaurant._id}:kds`);
+
+    const { getSocketEmitter } = await import('./order.socket.js');
+    getSocketEmitter()(String(restaurant._id), 'aggregator:ring', { orderId: 'o1' });
+    await settle();
+
+    assert.deepEqual(seen.get('aggregator:ring'), { orderId: 'o1' }, 'the ring is screen-gated, not shared-room');
+    screen.client.disconnect();
+  });
+
   // ───────────────────────────────────────────────────────────── revocation
 
   /**
@@ -188,7 +316,7 @@ describe('order.socket — kdsToken auth via kdsDevices[]', () => {
    */
   test('revoking a screen drops the socket it already has open', async () => {
     const { client } = await connect({ kdsToken: 'kds-sock-token' });
-    assert.deepEqual(await idsIn(`restaurant:${restaurant._id}`), [client.id]);
+    assert.deepEqual(await idsIn(`kds:${restaurant._id}`), [client.id]);
 
     const { disconnectKdsDevice } = await import('./order.socket.js');
     await Restaurant.updateOne({ _id: restaurant._id }, { $pull: { kdsDevices: { deviceId: 'tv-1' } } });
@@ -196,8 +324,7 @@ describe('order.socket — kdsToken auth via kdsDevices[]', () => {
 
     assert.equal(dropped, 1);
     await new Promise((r) => setTimeout(r, 100));
-    assert.deepEqual(await idsIn(`restaurant:${restaurant._id}`), [], 'the live socket must be gone');
-    assert.deepEqual(await idsIn(`kds:${restaurant._id}`), []);
+    assert.deepEqual(await idsIn(`kds:${restaurant._id}`), [], 'the live socket must be gone');
     assert.equal(client.connected, false);
   });
 

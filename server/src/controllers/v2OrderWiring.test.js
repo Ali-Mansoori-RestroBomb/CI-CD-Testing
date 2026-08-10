@@ -229,8 +229,15 @@ describe('punch — createManualOrder', () => {
 
     // The per-dish sold-out counter is the legacy mechanism — it must still run.
     assert.equal(await soldOutCounter(o.dosa._id), 3, 'stockRemaining must drop by the punched qty');
+    // One broadcast, to two rooms: the dashboard's and the kitchen board's.
+    // menu:stock_update is one of the four events a paired screen consumes, so
+    // emitToBoards mirrors it into kds:<rid> as well (sockets/rooms.js).
     const stockEmits = io.emitted('menu:stock_update');
-    assert.equal(stockEmits.length, 1, 'the sold-out counter must be broadcast');
+    assert.deepEqual(
+      stockEmits.map((e) => e.room).sort(),
+      [`kds:${o.rest._id}`, `restaurant:${o.rest._id}`],
+      'the sold-out counter must reach the dashboard and the board, and nowhere else',
+    );
     assert.equal(stockEmits[0].payload.menuItemId, String(o.dosa._id));
     assert.equal(stockEmits[0].payload.stockRemaining, 3);
 
@@ -267,7 +274,11 @@ describe('punch — createOrder', () => {
 
     assert.equal(await soldOutCounter(o.dosa._id), 3, 'stockRemaining must drop by the punched qty');
     const stockEmits = io.emitted('menu:stock_update');
-    assert.equal(stockEmits.length, 1, 'the sold-out counter must be broadcast');
+    assert.deepEqual(
+      stockEmits.map((e) => e.room).sort(),
+      [`kds:${o.rest._id}`, `restaurant:${o.rest._id}`],
+      'the sold-out counter must reach the dashboard and the board, and nowhere else',
+    );
     assert.equal(stockEmits[0].payload.menuItemId, String(o.dosa._id));
 
     assert.equal(await legacyStock(o.batter._id), 4.8, 'legacy recipe stock must move');
