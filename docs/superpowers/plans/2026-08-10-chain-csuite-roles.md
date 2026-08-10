@@ -221,16 +221,29 @@ which is precisely why every file-based check missed them."
 - Consumes: `MODULES`, `ALWAYS_ALLOWED` in `config/modules.js`
 - Produces: permission keys `orders:aggregator` and `settings:kiosk-settings`
 
-- [ ] **Step 1: Add the aggregator segment to the `orders` module**
+- [ ] **Step 1: Give aggregator its own module**
 
-In `server/src/config/modules.js`, inside the `orders` module's `segments` array, after the `offline` entry:
+Every route under `/restaurants/:rid/aggregator` is integration configuration —
+`status`, `connect`, `test/:vendor`, `catalog/:vendor`, `pause/:vendor`,
+`resume/:vendor`, `sync-history`, `alerts`, `alerts/:id/dismiss`. None of them
+handle an actual order. Folding it into `orders` would hand Swiggy/Zomato
+connect and disconnect to anyone scoped to orders, while folding it into
+`settings` would deny a COO the pause/resume they need mid-service. Its own
+module lets it be granted deliberately to the people who run it.
+
+In `server/src/config/modules.js`, add a new module to `MODULES`, after the
+`orders` module:
 
 ```js
-      { key: 'offline', label: 'Offline sync' },
-      // Mounted in app.js as `/restaurants/:rid/aggregator`, so the segment
-      // never appeared in a route file. It is the Swiggy/Zomato order channel:
-      // whoever runs orders runs this.
-      { key: 'aggregator', label: 'Aggregator (Swiggy / Zomato)' },
+  {
+    key: 'aggregator',
+    label: 'Aggregator (Swiggy / Zomato)',
+    hint: 'Connect, pause, catalog and sync alerts',
+    // Mounted in app.js as `/restaurants/:rid/aggregator`, so this segment
+    // never appeared in a route file and the map never saw it.
+    segments: [{ key: 'aggregator', label: 'Aggregator' }],
+    actions: [],
+  },
 ```
 
 - [ ] **Step 2: Add the kiosk segment to the `settings` module**
@@ -243,20 +256,78 @@ In the `settings` module's `segments` array, after the `data` entry:
       { key: 'kiosk-settings', label: 'Kiosk mode' },
 ```
 
-- [ ] **Step 3: Always-allow notifications**
+- [ ] **Step 3: Split notifications — read always, writes governed**
 
-Replace the `ALWAYS_ALLOWED` declaration:
+`notifications` is the dashboard bell, so gating it wholesale would blank the
+bell for restricted staff — the same class of bug the `/me` bootstrap
+exemption exists to prevent. But two of its routes are not personal state:
+`PATCH /settings` rewrites `Restaurant.settings.notifications` (including a
+restaurant-wide mute), and `POST /read-all` clears the shared feed — the
+`Notification` model has no per-user field, so there is no "their own"
+unread state to clear. Those two are configuration and are governed as such.
+
+Leave `ALWAYS_ALLOWED` holding only `me`, and add an explicit branch in
+`moduleForPath`, immediately before the `ALWAYS_ALLOWED` check:
 
 ```js
-/**
- * Segments every signed-in staff member needs regardless of their ticks.
- *
- * `me` is the restaurant bootstrap the dashboard shell loads on every page —
- * gating it would blank the whole app, which is the very bug #25 was about.
- * `notifications` is the dashboard bell: same reasoning, and it carries no
- * power beyond reading alerts the member can already see.
- */
-const ALWAYS_ALLOWED = new Set(['me', 'notifications']);
+  // The dashboard bell is readable by everyone — gating it would blank the
+  // bell for restricted staff. But these two routes rewrite RESTAURANT-wide
+  // state, not the caller's own, so they are governed like any other setting.
+  if (seg === 'notifications') {
+    const verb = String(method || 'GET').toUpperCase();
+    const sub = parts[2];
+    if (verb === 'PATCH' && sub === 'settings') return 'settings';
+    if (verb === 'POST' && sub === 'read-all') return 'settings';
+    return null;
+  }
+```
+
+- [ ] **Step 3b: Pin the split with a test**
+
+The drift guard probes with `GET` only, so it cannot see this distinction —
+these assertions are what hold it.
+
+Create `server/src/config/notificationsAccess.test.js`:
+
+```js
+// The bell must stay readable for everyone, but muting the restaurant is not
+// a personal preference. Notification has no per-user field: `read-all`
+// clears the shared feed for the whole team.
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { canAccessPath, moduleForPath } from './modules.js';
+
+const RID = '64ab00000000000000000001';
+
+describe('notifications access', () => {
+  test('the bell is readable with no ticks at all', () => {
+    assert.equal(moduleForPath(`/${RID}/notifications`, 'GET'), null);
+    assert.equal(canAccessPath(['orders'], `/${RID}/notifications`, 'GET'), true);
+    assert.equal(canAccessPath([], `/${RID}/notifications`, 'GET'), true);
+  });
+
+  test('acknowledging one notification stays personal', () => {
+    assert.equal(canAccessPath(['orders'], `/${RID}/notifications/abc123/read`, 'PATCH'), true);
+  });
+
+  test('rewriting restaurant notification settings needs Settings', () => {
+    assert.equal(moduleForPath(`/${RID}/notifications/settings`, 'PATCH'), 'settings');
+    assert.equal(canAccessPath(['orders'], `/${RID}/notifications/settings`, 'PATCH'), false);
+    assert.equal(canAccessPath(['settings'], `/${RID}/notifications/settings`, 'PATCH'), true);
+  });
+
+  test('clearing the whole team feed needs Settings', () => {
+    assert.equal(moduleForPath(`/${RID}/notifications/read-all`, 'POST'), 'settings');
+    assert.equal(canAccessPath(['orders'], `/${RID}/notifications/read-all`, 'POST'), false);
+    assert.equal(canAccessPath(['settings'], `/${RID}/notifications/read-all`, 'POST'), true);
+  });
+
+  test('reading the settings is not writing them', () => {
+    assert.equal(moduleForPath(`/${RID}/notifications/settings`, 'GET'), null);
+  });
+});
 ```
 
 - [ ] **Step 4: Run the drift guard and confirm it passes**
@@ -1821,7 +1892,10 @@ export const GROUP_ROLE_PRESETS = {
       'branches:enter',
     ],
     branchRole: 'custom',
-    branchPermissions: ['orders', 'inventory', 'team', 'reports'],
+    // `aggregator` is its own module, so it has to be granted deliberately.
+    // A COO needs pause/resume when the kitchen is underwater; nobody else
+    // scoped to orders should inherit Swiggy/Zomato connect.
+    branchPermissions: ['orders', 'inventory', 'team', 'reports', 'aggregator'],
   },
 
   rnd: {
