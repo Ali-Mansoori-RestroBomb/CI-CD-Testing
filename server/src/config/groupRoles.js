@@ -1,0 +1,85 @@
+/**
+ * Starter tick-lists for chain executives.
+ *
+ * These are SEEDS, copied when a member is created — not links. Editing a
+ * preset later does not move existing members. At roughly five members per
+ * chain, hand-adjusting one beats a linked model with its own CRUD and UI.
+ *
+ * `branchRole: 'custom'` is deliberate for every executive: it puts the #28
+ * layer into strict allow-list mode inside the branch, so a route nobody
+ * remembered to map is REFUSED rather than waved through. A built-in role
+ * would inherit those unmapped paths instead.
+ */
+
+export const GROUP_ROLE_PRESETS = {
+  ceo: {
+    title: 'CEO',
+    permissions: [
+      'overview', 'reports', 'finance', 'finance:approve',
+      'offers', 'offers:publish', 'branches:enter',
+    ],
+    branchRole: 'owner',
+    branchPermissions: [],   // an owner is unrestricted inside a branch
+  },
+
+  cfo: {
+    title: 'CFO',
+    permissions: [
+      'overview',
+      'finance', 'finance:approve',
+      'reports:expenses', 'reports:payments', 'reports:sales', 'reports:export',
+      'branches:enter',
+    ],
+    branchRole: 'custom',
+    branchPermissions: ['reports', 'cash'],
+  },
+
+  cmo: {
+    title: 'CMO',
+    permissions: [
+      'overview',
+      'offers', 'offers:publish',
+      'reports:offers', 'reports:discounts', 'reports:sales', 'reports:leaderboard',
+      'branches:enter',
+    ],
+    branchRole: 'custom',
+    branchPermissions: [
+      // The Kit, minus the two powers that reconfigure it: unlinking the
+      // Google Business account and rewriting Kit settings.
+      'marketing:home', 'marketing:reviews', 'marketing:campaigns',
+      'marketing:content', 'marketing:events', 'marketing:leads',
+      'guests:customers', 'guests:reviews', 'guests:complaints', 'guests:whatsapp',
+      'menu:offers', 'menu:banners',
+      'reports:analytics',
+    ],
+  },
+
+  coo: {
+    title: 'COO',
+    permissions: [
+      'overview',
+      'reports:sales', 'reports:leaderboard', 'reports:payments',
+      'branches:enter',
+    ],
+    branchRole: 'custom',
+    // `aggregator` is its own module, so it has to be granted deliberately.
+    // A COO needs pause/resume when the kitchen is underwater; nobody else
+    // scoped to orders should inherit Swiggy/Zomato connect.
+    branchPermissions: ['orders', 'inventory', 'team', 'reports', 'aggregator'],
+  },
+
+  rnd: {
+    title: 'R&D',
+    permissions: [
+      'overview',
+      // `items` and `category` sales types are the whole job: which dishes
+      // sell, where.
+      'reports:sales',
+      'branches:enter',
+    ],
+    branchRole: 'custom',
+    branchPermissions: ['menu', 'inventory'],
+  },
+};
+
+export const GROUP_ROLE_KEYS = Object.keys(GROUP_ROLE_PRESETS);
