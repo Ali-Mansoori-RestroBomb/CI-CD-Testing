@@ -77,7 +77,7 @@ export default function AllStockV2() {
         <button
           type="button"
           onClick={() => setCreating(true)}
-          className="min-h-[36px] rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700"
+          className="min-h-[44px] rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700"
         >
           Add ingredient
         </button>

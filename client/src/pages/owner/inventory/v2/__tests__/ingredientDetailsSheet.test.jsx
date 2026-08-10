@@ -4,7 +4,8 @@
  * Assertions:
  *   1. Edit mode pre-fills from the row and exposes the three v2 fields
  *   2. Edit mode has no stock field — stock moves only through the ledger
- *   3. Edit posts only what the operator changed
+ *   3. Edit sends the whole form on every save — no stock field, ever — and the
+ *      server whitelists what it writes, so resending unchanged values is harmless
  *   4. Create mode offers an opening balance and posts name/unit/stock
  *   5. Delete asks first, then calls the API and reloads
  *   6. No emoji

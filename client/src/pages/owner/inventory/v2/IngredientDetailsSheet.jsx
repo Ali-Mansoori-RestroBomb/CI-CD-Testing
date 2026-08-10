@@ -170,8 +170,8 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
       </div>
 
       {editing && !confirmDelete && (
-        <button type="button" onClick={() => setConfirmDelete(true)}
-                className="mt-3 min-h-[44px] w-full rounded-lg border border-red-200 text-sm font-medium text-red-700">
+        <button type="button" onClick={() => setConfirmDelete(true)} disabled={busy}
+                className="mt-3 min-h-[44px] w-full rounded-lg border border-red-200 text-sm font-medium text-red-700 disabled:opacity-40">
           Delete
         </button>
       )}
@@ -179,7 +179,8 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
       {editing && confirmDelete && (
         <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3">
           <p className="text-sm text-red-800">
-            Delete {row.name}? If it is used in a recipe or has stock history it is kept and hidden instead.
+            Delete {row.name}? If it is still referenced anywhere — used in a recipe, produced by a recipe, or
+            has stock history — it is kept and hidden instead.
           </p>
           <div className="mt-2 flex gap-2">
             <button type="button" onClick={() => setConfirmDelete(false)}
