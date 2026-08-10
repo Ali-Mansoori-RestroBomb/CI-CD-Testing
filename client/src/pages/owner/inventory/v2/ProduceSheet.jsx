@@ -7,6 +7,12 @@ const fmt = (n) => {
   return Number.isInteger(v) ? String(v) : Number(v.toFixed(3)).toString();
 };
 
+// Mirrors round3() in server/src/controllers/v2/stockActions.controller.js,
+// which rounds perBatch * batches to 3 decimals before comparing against
+// available stock. Comparing raw floats here could flag a batch as short (or
+// miss one) on a repeating decimal the server would round the other way.
+const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
+
 /**
  * "Produce" — make N batches of a mix. StockRowSheet offers this action only
  * when `row.kind === 'made'`; that gate is a client-side approximation of what
@@ -49,7 +55,7 @@ export default function ProduceSheet({ row, restaurantId, onClose, onChanged, on
   const lines = (preview?.lines || []).map((l) => ({
     ...l,
     need: l.perBatch * n,
-    isShort: l.available < l.perBatch * n,
+    isShort: l.available < round3(l.perBatch * n),
   }));
   const anyShort = lines.some((l) => l.isShort);
 

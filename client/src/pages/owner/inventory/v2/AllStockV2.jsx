@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRestaurant } from '../../../../context/RestaurantContext.jsx';
 import { listStock } from '../../../../api/stockV2.js';
 import StockRowSheet from './StockRowSheet.jsx';
+import IngredientDetailsSheet from './IngredientDetailsSheet.jsx';
 
 /** Inline SVG — the client has no icon library and emoji are not permitted. */
 function SearchIcon() {
@@ -44,6 +45,7 @@ export default function AllStockV2() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [openRow, setOpenRow] = useState(null);
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
     if (!rid) return;
@@ -70,7 +72,16 @@ export default function AllStockV2() {
 
   return (
     <div className="mx-auto w-full max-w-2xl px-3 pb-24 pt-4">
-      <h1 className="text-lg font-semibold text-slate-900">All stock</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-semibold text-slate-900">All stock</h1>
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          className="min-h-[36px] rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700"
+        >
+          Add ingredient
+        </button>
+      </div>
 
       <div className="mt-3 grid grid-cols-3 gap-2">
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2">
@@ -151,6 +162,14 @@ export default function AllStockV2() {
           restaurantId={rid}
           onClose={() => setOpenRow(null)}
           onChanged={() => { setOpenRow(null); load(); }}
+        />
+      )}
+
+      {creating && (
+        <IngredientDetailsSheet
+          restaurantId={rid}
+          onClose={() => setCreating(false)}
+          onChanged={() => { setCreating(false); load(); }}
         />
       )}
     </div>
