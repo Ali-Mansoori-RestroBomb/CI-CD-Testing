@@ -7,7 +7,7 @@ import { visibleNavFor } from '../GroupLayout.jsx';
 describe('chain console nav', () => {
   test('the owner sees everything', () => {
     expect(visibleNavFor(null).map((i) => i.label)).toEqual([
-      'Overview', 'Reports', 'Finance', 'Offers', 'Branches', 'Team',
+      'Overview', 'Reports', 'Finance', 'Offers', 'Branches', 'Team', 'History',
     ]);
   });
 
@@ -76,4 +76,10 @@ describe('before /group/me answers', () => {
   test('null still means the owner, and still means everything', () => {
     expect(visibleNavFor(null).map((i) => i.label)).toContain('Team');
   });
+});
+
+test('History is owner-only too', () => {
+  expect(visibleNavFor(null).map((i) => i.label)).toContain('History');
+  const everything = ['overview', 'reports', 'finance', 'finance:approve', 'offers', 'offers:publish', 'branches:enter'];
+  expect(visibleNavFor({ permissions: everything }).map((i) => i.label)).not.toContain('History');
 });

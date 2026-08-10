@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import axios from '../../api/axiosInstance.js';
 import GroupMemberEditor from './GroupMemberEditor.jsx';
+import MemberHistory from './MemberHistory.jsx';
 
 function IconUsers(props) {
   return (
@@ -8,6 +9,15 @@ function IconUsers(props) {
       <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
       <circle cx="9" cy="7" r="4" />
       <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  );
+}
+
+function IconClock(props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 3" />
     </svg>
   );
 }
@@ -28,6 +38,7 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
   const [members, setMembers] = useState([]);
   const [editing, setEditing] = useState(null);   // member object, or 'new'
   const [confirming, setConfirming] = useState(null); // member _id
+  const [historyFor, setHistoryFor] = useState(null); // member _id whose history row is open
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -94,7 +105,8 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
             </thead>
             <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
               {members.map((m) => (
-                <tr key={m._id}>
+                <Fragment key={m._id}>
+                <tr>
                   <td className="px-4 py-2 font-medium text-neutral-900 dark:text-neutral-100">{m.name}</td>
                   <td className="px-4 py-2 text-neutral-500">{m.title}</td>
                   <td className="px-4 py-2 text-neutral-500">{m.email || m.phone}</td>
@@ -117,6 +129,14 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
                       className="text-sm text-orange-600 hover:text-orange-700 mr-3"
                     >
                       Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryFor((id) => (id === m._id ? null : m._id))}
+                      className="text-sm text-neutral-500 hover:text-neutral-700 mr-3 inline-flex items-center gap-1"
+                    >
+                      <IconClock className="h-3.5 w-3.5" />
+                      {historyFor === m._id ? 'Hide history' : 'History'}
                     </button>
                     {confirming === m._id ? (
                       <>
@@ -157,6 +177,14 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
                     )}
                   </td>
                 </tr>
+                {historyFor === m._id && (
+                  <tr>
+                    <td colSpan={6} className="bg-neutral-50 px-4 py-3 dark:bg-neutral-900/40">
+                      <MemberHistory memberId={m._id} branches={branches} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>

@@ -18,6 +18,9 @@ export const enterBranchApi = (rid) => axiosInstance.post(`/group/branches/${rid
 export const resumeGroupApi = () => axiosInstance.post('/group/resume').then((r) => r.data); // → { user }
 
 export const getGroupTeamMeta = () => axiosInstance.get('/group/members/meta').then((r) => r.data);
+// params: { memberId?, limit? } — memberId narrows to one executive's rows.
+export const getChainHistory = (params = {}) =>
+  axiosInstance.get('/group/history', { params }).then((r) => r.data);
 export const changeOwnPassword = (currentPassword, newPassword) =>
   axiosInstance.post('/group/me/password', { currentPassword, newPassword }).then((r) => r.data);
 

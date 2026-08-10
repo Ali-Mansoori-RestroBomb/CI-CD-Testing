@@ -109,6 +109,7 @@ const GroupFinance = lazy(() => import('./pages/group/GroupFinance.jsx'));
 const GroupOffers = lazy(() => import('./pages/group/GroupOffers.jsx'));
 const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
 const GroupTeamPage = lazy(() => import('./pages/group/GroupTeamPage.jsx'));
+const GroupHistoryPage = lazy(() => import('./pages/group/GroupHistoryPage.jsx'));
 
 
 function App() {
@@ -148,6 +149,7 @@ function App() {
           <Route path="offers" element={<Suspense fallback={<PageLoader />}><GroupOffers /></Suspense>} />
           <Route path="branches" element={<Suspense fallback={<PageLoader />}><GroupBranches /></Suspense>} />
           <Route path="team" element={<Suspense fallback={<PageLoader />}><GroupTeamPage /></Suspense>} />
+          <Route path="history" element={<Suspense fallback={<PageLoader />}><GroupHistoryPage /></Suspense>} />
         </Route>
         <Route path="/" element={<OwnerLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
