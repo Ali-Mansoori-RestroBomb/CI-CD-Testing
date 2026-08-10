@@ -86,6 +86,7 @@ export async function addRoundToOrder(order, restaurant, { items } = {}) {
   const bill = computeSessionBill({}, [order.toObject()], restaurant?.settings?.gstRatePercent);
   order.subtotal = bill.rawSubtotal;
   order.total = bill.grandTotal;
+  order.roundOff = bill.roundOff;
 
   // 5. A token that was already plated has to go back in the queue, or the
   //    kitchen never sees the new round.

@@ -1740,6 +1740,7 @@ export async function patchBillItems(req, res, next) {
     );
     order.subtotal = adjustedBill.rawSubtotal;
     order.total = adjustedBill.grandTotal;
+    order.roundOff = adjustedBill.roundOff;
 
     await order.save();
 

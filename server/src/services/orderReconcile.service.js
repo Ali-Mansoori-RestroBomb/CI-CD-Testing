@@ -123,6 +123,7 @@ export async function reconcileOrder(order, restaurant, payload) {
   const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
   order.subtotal = bill.rawSubtotal;
   order.total = bill.grandTotal;
+  order.roundOff = bill.roundOff;
   // The Orders list, the drawer's discount row and its tax rows all read
   // discountAmount — not manualDiscount. Leaving it stale meant a discount applied
   // here moved the total but showed no discount line, and the drawer reconciled the

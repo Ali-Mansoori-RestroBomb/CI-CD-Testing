@@ -6,6 +6,8 @@ import com.restrobomb.printagent.data.PrinterKind
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.time.Duration.Companion.minutes
 
@@ -18,6 +20,8 @@ import kotlin.time.Duration.Companion.minutes
  */
 private class FakeConnectionFactory(
     private val throwOnWriteIndices: Set<Int> = emptySet(),
+    /** When true, opening a connection fails — models a printer that is off/out of range. */
+    var failToOpen: Boolean = false,
 ) : ConnectionFactory {
 
     var openSppCallCount = 0
@@ -50,6 +54,7 @@ private class FakeConnectionFactory(
 
     override suspend fun openSpp(mac: String): SppConnection {
         openSppCallCount++
+        if (failToOpen) throw java.io.IOException("read failed, socket might closed or timeout, read ret: -1")
         return FakeSppConnection()
     }
 
@@ -181,6 +186,70 @@ class BtPrinterClientTest {
             "Expected only one openBle call (BLE connection should be reused)",
             1,
             factory.openBleCallCount,
+        )
+    }
+}
+
+
+// ---- Stale-socket recovery ---------------------------------------------------------
+
+/**
+ * A cached RFCOMM socket dies silently when the printer sleeps or is power-cycled; the
+ * failure only surfaces on the next write as "Broken pipe". The job used to be failed
+ * outright, leaving the NEXT print to reconnect — so a live KOT was lost while the
+ * printer was perfectly fine seconds later. It must reconnect and try again itself.
+ */
+class BtPrinterClientRetryTest {
+
+    private val config = PrinterConfig(mac = "AA:BB:CC:DD:EE:FF", name = "POS-58", kind = PrinterKind.SPP)
+
+    @Test
+    fun `a dead cached socket reconnects and still prints`() = runTest {
+        // write #0 succeeds (caches the socket), write #1 fails as the socket has died,
+        // the retry's write (#2) succeeds.
+        val factory = FakeConnectionFactory(throwOnWriteIndices = setOf(1))
+        val clock = MutableClock()
+        val client = BtPrinterClient(
+            context = mockk(relaxed = true),
+            bluetoothAdapter = null,
+            factory = factory,
+            clock = clock,
+        )
+
+        client.print(config, byteArrayOf(1))
+        client.print(config, byteArrayOf(2)) // must NOT throw
+
+        assertEquals(
+            "Expected a second openSpp — the dead socket should be replaced",
+            2,
+            factory.openSppCallCount,
+        )
+    }
+
+    @Test
+    fun `an unreachable printer still fails, reporting the connect error`() = runTest {
+        val factory = FakeConnectionFactory(throwOnWriteIndices = setOf(1))
+        val clock = MutableClock()
+        val client = BtPrinterClient(
+            context = mockk(relaxed = true),
+            bluetoothAdapter = null,
+            factory = factory,
+            clock = clock,
+        )
+
+        client.print(config, byteArrayOf(1)) // caches a socket
+        factory.failToOpen = true            // printer goes away
+
+        val error = try {
+            client.print(config, byteArrayOf(2))
+            null
+        } catch (e: Exception) {
+            e
+        }
+        assertNotNull("An unreachable printer must still fail the job", error)
+        assertTrue(
+            "Should report why the reconnect failed, not the stale-socket error",
+            error!!.message!!.contains("socket might closed or timeout"),
         )
     }
 }
