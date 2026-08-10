@@ -16,10 +16,15 @@ const fmt = (n) => {
  * and Log waste stop being screens you navigate to and hunt inside, because by
  * the time this opens the operator has already said which ingredient they meant.
  *
- * Produce is offered only for a mix: a bought ingredient has no production
- * recipe, and the action would return a 400 nobody can act on (verified against
- * resolveProduction in server/src/controllers/v2/stockActions.controller.js,
- * which refuses non-`made` ingredients before either sheet call runs).
+ * Produce is offered only for a mix: `row.kind === 'made'` is the client's proxy
+ * for "has a production recipe", which is what the server actually gates on.
+ * resolveProduction() in server/src/controllers/v2/stockActions.controller.js
+ * does not read ingredient.kind at all — it looks up a Recipe with
+ * `scope: 'production'` matching the ingredient, and returns a 400 ("This is
+ * not made in-house — it has no production recipe") when none exists with at
+ * least one line. The two conditions usually coincide, but a `made` ingredient
+ * whose recipe was deleted would still show Produce here and hit that 400 —
+ * this menu is a client-side approximation, not the same check.
  */
 export default function StockRowSheet({ row, restaurantId, onClose, onChanged }) {
   const [action, setAction] = useState(null);
