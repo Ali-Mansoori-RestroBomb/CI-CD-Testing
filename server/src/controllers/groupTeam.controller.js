@@ -9,6 +9,9 @@ import {
 import { GROUP_ROLE_PRESETS } from '../config/groupRoles.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import Restaurant from '../models/Restaurant.js';
+import GroupMember from '../models/GroupMember.js';
+import Session from '../models/Session.js';
+import { comparePassword, hashPassword } from '../services/auth.service.js';
 
 /**
  * The chain owner's own Team screen.
@@ -48,6 +51,40 @@ export const updateMyMember = scoped(updateMember);
 export const deactivateMyMember = scoped(deactivateMember);
 export const reactivateMyMember = scoped(reactivateMember);
 export const resetMyMemberPassword = scoped(resetMemberPassword);
+
+/**
+ * A chain member changes their OWN password.
+ *
+ * There is no id in the path — the identity comes from the token, so this
+ * cannot be pointed at anyone else. The current password is required because
+ * an attacker holding a live session must not be able to lock the real member
+ * out of their own account.
+ */
+export async function changeMyPassword(req, res, next) {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    if (!newPassword || String(newPassword).length < 8) {
+      return res.status(400).json({ error: 'A password of at least 8 characters is required.' });
+    }
+    const member = await GroupMember.findOne({ _id: req.user.id, isActive: true });
+    if (!member) return res.status(404).json({ error: 'Account not found' });
+
+    if (!(await comparePassword(String(currentPassword || ''), member.passwordHash))) {
+      return res.status(401).json({ error: 'That is not your current password.' });
+    }
+
+    member.passwordHash = await hashPassword(newPassword);
+    await member.save();
+
+    // Every OTHER session goes; this one stays, so the member is not signed
+    // out of the tab they just used. Mirrors staff.controller.js.
+    await Session.updateMany(
+      { userId: member._id, isRevoked: false, ...(req.tokenHash ? { tokenHash: { $ne: req.tokenHash } } : {}) },
+      { $set: { isRevoked: true, revokedAt: new Date() } }
+    );
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+}
 
 /**
  * What the editor needs to draw itself: the presets, and this chain's branches.

@@ -21,6 +21,10 @@ const router = Router();
 const chainGate = [authenticate, requireGroupContext, enforceGroupPermissions];
 
 router.get('/group/me', ...chainGate, getGroupMe);
+// Any chain identity, owner or executive, changing their own password.
+// Not on ownerGate: an executive must be able to replace the password their
+// owner typed for them.
+router.post('/group/me/password', ...chainGate, groupTeam.changeMyPassword);
 router.post('/group/branches/:rid/enter', ...chainGate, enterBranch);
 router.get('/group/summary', ...chainGate, getGroupSummary);
 router.get('/group/reports/sales', ...chainGate, getGroupSalesReportByType);
