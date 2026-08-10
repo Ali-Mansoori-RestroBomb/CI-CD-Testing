@@ -7,6 +7,7 @@ import { sanitizeGroupPermissions } from '../config/groupModules.js';
 import { sanitizePermissions } from '../config/modules.js';
 import { GROUP_ROLE_PRESETS } from '../config/groupRoles.js';
 import { hashPassword } from '../services/auth.service.js';
+import { record, diffPermissions } from '../services/chainAudit.service.js';
 
 function emailRegexExact(raw) {
   const escaped = String(raw).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -265,6 +266,12 @@ export async function createMember(req, res, next) {
     payload.passwordHash = await hashPassword(password);
     payload.createdBy = req.user?.id;
     const member = await GroupMember.create(payload);
+    await record(req, {
+      groupId: req.params.id,
+      action: 'member.created',
+      target: { type: 'member', id: member._id, label: `${member.name || member.email}${member.title ? ` (${member.title})` : ''}` },
+      changes: diffPermissions(undefined, member.permissions),
+    });
     res.status(201).json({ member: { ...member.toObject(), passwordHash: undefined } });
   } catch (err) { next(err); }
 }
@@ -295,6 +302,12 @@ export async function updateMember(req, res, next) {
     const payload = buildMemberPayload(req.body, req.params.id);
     await assertIdentityFree(payload.email, payload.phone, req.params.mid);
     const update = pickProvided(req.body, payload);
+
+    // Read before writing: the diff needs the previous tick list, and
+    // findOneAndUpdate with { new: true } has already discarded it.
+    const existing = await GroupMember.findOne({ _id: req.params.mid, groupId: req.params.id })
+      .select('permissions name email title').lean();
+
     const member = await GroupMember.findOneAndUpdate(
       { _id: req.params.mid, groupId: req.params.id },
       { $set: update },
@@ -305,12 +318,22 @@ export async function updateMember(req, res, next) {
       { new: true, runValidators: true }
     ).select('-passwordHash');
     if (!member) return res.status(404).json({ error: 'Member not found' });
+
     // Only when the edit actually moved access. A rename should not sign
     // someone out mid-shift, but a narrowed tick list must bite immediately —
     // the whole point of narrowing is usually that it is now urgent.
     if ('permissions' in update || 'branches' in update) {
       await revokeMemberSessions(member._id);
     }
+
+    await record(req, {
+      groupId: req.params.id,
+      action: 'member.updated',
+      target: { type: 'member', id: member._id, label: `${member.name || member.email}${member.title ? ` (${member.title})` : ''}` },
+      // undefined when nothing moved, so a rename records no access change.
+      changes: 'permissions' in update ? diffPermissions(existing?.permissions, member.permissions) : undefined,
+    });
+
     res.json({ member });
   } catch (err) { next(err); }
 }
@@ -325,6 +348,11 @@ export async function deactivateMember(req, res, next) {
       { new: true }
     ).select('-passwordHash');
     if (!member) return res.status(404).json({ error: 'Member not found' });
+    await record(req, {
+      groupId: req.params.id,
+      action: 'member.deactivated',
+      target: { type: 'member', id: member._id, label: `${member.name || member.email}${member.title ? ` (${member.title})` : ''}` },
+    });
     await revokeMemberSessions(member._id);
     res.json({ member });
   } catch (err) { next(err); }
@@ -338,6 +366,11 @@ export async function reactivateMember(req, res, next) {
       { new: true }
     ).select('-passwordHash');
     if (!member) return res.status(404).json({ error: 'Member not found' });
+    await record(req, {
+      groupId: req.params.id,
+      action: 'member.reactivated',
+      target: { type: 'member', id: member._id, label: `${member.name || member.email}${member.title ? ` (${member.title})` : ''}` },
+    });
     // Sessions are deliberately NOT restored. They were revoked when the
     // member was deactivated, and a revoked session should stay revoked — a
     // token that was deliberately killed must not come back to life. The
@@ -371,6 +404,11 @@ export async function resetMemberPassword(req, res, next) {
       { new: true }
     ).select('-passwordHash');
     if (!member) return res.status(404).json({ error: 'Member not found' });
+    await record(req, {
+      groupId: req.params.id,
+      action: 'member.password_reset',
+      target: { type: 'member', id: member._id, label: `${member.name || member.email}${member.title ? ` (${member.title})` : ''}` },
+    });
     // A password reset is usually a response to a compromise. Leaving the old
     // sessions alive would keep the attacker signed in.
     await revokeMemberSessions(member._id);
