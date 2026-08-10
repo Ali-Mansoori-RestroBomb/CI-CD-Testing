@@ -117,6 +117,11 @@ class GeminiProvider(LLMProvider):
             "system_instruction": system,
             "max_output_tokens": max_tokens,
             "temperature": temperature,
+            # Thinking is billed at the output rate (see the usage-mapping
+            # comment below) and its budget defaults per-model, so extraction
+            # cost would otherwise be nondeterministic across model versions.
+            # Pin it off so every call has a predictable cost.
+            "thinking_config": types.ThinkingConfig(thinking_budget=0),
         }
         if response_schema is not None:
             # response_schema accepts a plain dict, so JSON Schema passes through.
@@ -131,13 +136,41 @@ class GeminiProvider(LLMProvider):
         )
         latency_ms = int((time.monotonic() - start) * 1000)
 
-        # prompt_token_count / candidates_token_count are the BILLED figures.
-        # usage_metadata also carries thoughts/cached/tool-use counts — billing
-        # those would inflate every cost report and exhaust the session budget.
+        # response.text returns None when there are no candidates, no content
+        # parts, or every part is a thought part -- exactly what a safety
+        # block or a MAX_TOKENS truncation looks like. Trusting `.text` blind
+        # would turn that into a silent successful LLMResponse with text="".
+        candidates = response.candidates or []
+        if not candidates:
+            block_reason = getattr(getattr(response, "prompt_feedback", None), "block_reason", None)
+            raise RuntimeError(
+                f"Gemini returned no candidates for model={resolved_model} "
+                f"(prompt_feedback.block_reason={block_reason}); nothing to extract."
+            )
+        finish_reason = candidates[0].finish_reason
+        if finish_reason != types.FinishReason.STOP:
+            raise RuntimeError(
+                f"Gemini generation for model={resolved_model} did not finish "
+                f"normally (finish_reason={finish_reason}); the response may be "
+                f"safety-blocked or truncated (MAX_TOKENS) rather than complete."
+            )
+
+        # total_token_count is documented as the sum of prompt_token_count,
+        # candidates_token_count, tool_use_prompt_token_count, and
+        # thoughts_token_count. Thoughts are a SIBLING of candidates, not a
+        # subset, and Google bills them at the output rate — so they MUST be
+        # included in tokens_out, or every thinking token is billed and
+        # recorded as free. (thinking_config above pins the budget to 0 so
+        # this is usually 0 in practice, but a per-call `model=` override can
+        # still select a model that ignores the pinned budget.)
+        # cached_content_token_count is NOT added: it is already counted
+        # inside prompt_token_count, so summing it would double-count input.
         # Either count can be None on some responses, hence the `or 0`.
         usage = response.usage_metadata
         tokens_in = int(getattr(usage, "prompt_token_count", 0) or 0)
-        tokens_out = int(getattr(usage, "candidates_token_count", 0) or 0)
+        tokens_out = int(getattr(usage, "candidates_token_count", 0) or 0) + int(
+            getattr(usage, "thoughts_token_count", 0) or 0
+        )
         cost = compute_cost("gemini", resolved_model, tokens_in, tokens_out)
 
         log.debug(

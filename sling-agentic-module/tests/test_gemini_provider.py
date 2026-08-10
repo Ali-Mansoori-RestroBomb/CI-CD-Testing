@@ -13,22 +13,39 @@ from src.llm.gemini_provider import GeminiProvider
 class StubUsage:
     """Mirrors google.genai types.GenerateContentResponseUsageMetadata."""
 
-    def __init__(self, tin=100, tout=50):
+    def __init__(self, tin=100, tout=50, thoughts=0):
         self.prompt_token_count = tin
         self.candidates_token_count = tout
-        # Real responses carry these too. They must NOT be billed.
-        self.thoughts_token_count = 999
+        # thoughts_token_count IS billed as output (sibling of candidates_token_count
+        # in total_token_count) and must be included. cached_content_token_count and
+        # tool_use_prompt_token_count are NOT billed separately -- the former is
+        # already inside prompt_token_count, the latter is a distinct pool this
+        # provider doesn't use -- so they must NOT leak into tokens_in/tokens_out.
+        self.thoughts_token_count = thoughts
         self.cached_content_token_count = 777
         self.tool_use_prompt_token_count = 555
-        self.total_token_count = tin + tout
+        self.total_token_count = tin + tout + thoughts
+
+
+class StubCandidate:
+    """Mirrors google.genai types.Candidate, just enough for finish_reason checks."""
+
+    def __init__(self, finish_reason="STOP"):
+        self.finish_reason = finish_reason
 
 
 class StubResponse:
     """Mirrors google.genai types.GenerateContentResponse."""
 
-    def __init__(self, text="hello", usage=None):
+    def __init__(self, text="hello", usage=None, finish_reason="STOP", prompt_feedback=None):
         self.text = text
         self.usage_metadata = usage or StubUsage()
+        # Defaults to a single normally-completed candidate so every existing
+        # test that doesn't care about finish_reason keeps passing unchanged.
+        # Pass finish_reason=None explicitly to simulate zero candidates
+        # (safety block before any candidate is produced).
+        self.candidates = [StubCandidate(finish_reason)] if finish_reason is not None else []
+        self.prompt_feedback = prompt_feedback
 
 
 class StubClient:
@@ -70,13 +87,45 @@ async def test_text_only_generate_maps_response_fields():
     assert resp.latency_ms >= 0
 
 
-async def test_thought_and_cached_tokens_do_not_leak_into_billed_counts():
-    """prompt_token_count / candidates_token_count are the billed figures."""
+async def test_cached_and_tool_use_tokens_do_not_leak_into_billed_counts():
+    """cached_content_token_count is already inside prompt_token_count, and
+    tool_use_prompt_token_count is a distinct pool this provider doesn't use --
+    neither should be added on top of the billed prompt/candidates figures."""
     client = StubClient(StubResponse(usage=StubUsage(100, 50)))
     resp = await _provider(client).generate("sys", "user")
 
     assert resp.tokens_in == 100
     assert resp.tokens_out == 50
+
+
+async def test_thoughts_token_count_is_included_in_tokens_out():
+    """thoughts_token_count is a SIBLING of candidates_token_count in
+    total_token_count (per the SDK's own field docs), not a subset, and Google
+    bills thinking at the output rate. Omitting it under-reports every call
+    that spends thinking tokens."""
+    client = StubClient(StubResponse(usage=StubUsage(tin=100, tout=50, thoughts=30)))
+    resp = await _provider(client).generate("sys", "user")
+
+    assert resp.tokens_in == 100
+    assert resp.tokens_out == 80          # 50 candidates + 30 thoughts
+
+
+async def test_thoughts_token_count_is_included_in_cost():
+    client = StubClient(StubResponse(usage=StubUsage(tin=0, tout=0, thoughts=1_000_000)))
+    resp = await _provider(client, default_model="gemini-3.5-flash-lite").generate("s", "u")
+
+    # 1M thinking tokens billed at the flash-lite OUTPUT rate ($2.50/1M).
+    assert resp.cost_usd == pytest.approx(2.50)
+
+
+async def test_thinking_is_pinned_off_by_default():
+    """Extraction cost must be deterministic, not dependent on a per-model
+    default thinking budget. thinking_budget=0 disables thinking entirely."""
+    client = StubClient()
+    await _provider(client).generate("sys", "u")
+
+    cfg = client.calls[0]["config"]
+    assert cfg.thinking_config.thinking_budget == 0
 
 
 async def test_none_token_counts_are_treated_as_zero():
@@ -226,3 +275,38 @@ def test_retry_predicate_classifies_by_status_code():
     assert _is_retryable(_api_error(503)) is True
     assert _is_retryable(_api_error(400)) is False
     assert _is_retryable(ValueError("unrelated")) is False
+
+
+# --- Blocked / truncated responses must not become a silent "" success ------
+
+
+async def test_max_tokens_finish_raises_instead_of_returning_empty_text():
+    """A truncated response (budget spent, e.g. all on thoughts) must not be
+    mistaken for "extracted nothing" -- that is a retryable diagnostic, not a
+    silent empty result."""
+    client = StubClient(StubResponse(text=None, finish_reason="MAX_TOKENS"))
+
+    with pytest.raises(RuntimeError, match="MAX_TOKENS"):
+        await _provider(client).generate("sys", "u", max_tokens=200)
+
+
+async def test_safety_blocked_finish_reason_raises():
+    client = StubClient(StubResponse(text=None, finish_reason="SAFETY"))
+
+    with pytest.raises(RuntimeError, match="SAFETY"):
+        await _provider(client).generate("sys", "u")
+
+
+async def test_empty_candidates_list_raises_without_indexerror():
+    """No candidates at all (e.g. blocked before generation started) must
+    raise a clear error, not IndexError on candidates[0]."""
+    client = StubClient(StubResponse(text=None, finish_reason=None))
+
+    with pytest.raises(RuntimeError, match="no candidates"):
+        await _provider(client).generate("sys", "u")
+
+
+async def test_normal_stop_finish_reason_does_not_raise():
+    client = StubClient(StubResponse(text="fine", finish_reason="STOP"))
+    resp = await _provider(client).generate("sys", "u")
+    assert resp.text == "fine"

@@ -335,6 +335,25 @@ cost       = compute_cost("gemini", resolved_model, tokens_in, tokens_out)
 double-counting would silently inflate every cost report and eat the session
 budget early.
 
+> **CORRECTED post-merge (final review, I1).** The instruction above was
+> written against the `interactions.create` surface, where the equivalent
+> field was a *rollup* and "do not sum" was correct. §3's SUPERSEDED banner
+> moved the implementation to `models.generate_content`, whose
+> `usage_metadata` fields are *components*, not rollups — the note above
+> migrated verbatim onto the new field names even though the semantics
+> flipped for one of them. The SDK's own docstring for `total_token_count`
+> settles it: it is "the sum of `prompt_token_count`, `candidates_token_count`,
+> `tool_use_prompt_token_count`, and `thoughts_token_count`." Thoughts are a
+> **sibling** of candidates, not a subset, and Google bills them at the output
+> rate. So of the three counts named above: `cached_content_token_count` is
+> correctly excluded (it's already inside `prompt_token_count`); but
+> `thoughts_token_count` (called `total_thought_tokens` above, before the
+> field-name correction) **must** be added into `tokens_out`, or every
+> thinking token is billed and recorded as free. The shipped provider fixes
+> this and pins `thinking_config.thinking_budget = 0` so cost stays
+> deterministic by default. See `gemini_provider.py`'s usage-mapping comment
+> for the corrected version.
+
 ### 7.1 Pricing table
 
 Added to `PROVIDER_PRICING` in `base.py`:
@@ -497,8 +516,11 @@ step 1 needs one created first.
    onto `LLMResponse.tokens_in` / `.tokens_out`.
 3. Cost is computed from the **gemini** pricing table, not a default — assert an
    exact figure for known token counts.
-4. `total_thought_tokens` and `total_cached_tokens` present in the stub response
-   do **not** leak into `tokens_in` / `tokens_out`. (Guards the §7 trap.)
+4. `total_cached_tokens` (`cached_content_token_count`) present in the stub
+   response does **not** leak into `tokens_in` / `tokens_out` — it is already
+   inside `prompt_token_count`. `total_thought_tokens` (`thoughts_token_count`)
+   is the opposite case: it **must** be added into `tokens_out`, since Google
+   bills thinking at the output rate. (Corrected post-merge — see the §7 note.)
 5. An `Attachment` becomes a part dict with correct `type`, base64 `data`, and
    `mime_type`; the text part comes first.
 6. `response_schema` is passed as `response_format={"type":"text","mime_type":"application/json","schema":…}`.
