@@ -1,6 +1,8 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { useAuthStore } from './store/authStore.js';
+import { useRestaurant } from './context/RestaurantContext.jsx';
+import { kitchenDisplayEnabled } from './utils/kitchenDisplay.js';
 import { PageLoader } from './components/ui/BrandLoader.jsx';
 import OwnerLogin from './pages/owner/OwnerLogin.jsx';
 // Eager: login, layouts, route gates, landing — needed for first paint / to host lazy children.
@@ -32,6 +34,7 @@ const MasterRegisterPage = lazy(() => import('./pages/owner/MasterRegisterPage.j
 const ExpenseReportPage = lazy(() => import('./pages/owner/ExpenseReportPage.jsx'));
 const SuperadminDashboard = lazy(() => import('./pages/superadmin/SuperadminDashboard.jsx'));
 const KitchenDisplay = lazy(() => import('./pages/kitchen/KitchenDisplay.jsx'));
+const KitchenDisplayOff = lazy(() => import('./pages/kitchen/KitchenDisplayOff.jsx'));
 const CaptainQueue = lazy(() => import('./pages/captain/CaptainQueue.jsx'));
 const RoomsPage = lazy(() => import('./pages/owner/RoomsPage.jsx'));
 const RoomOrdersPage = lazy(() => import('./pages/owner/RoomOrdersPage.jsx'));
@@ -109,6 +112,15 @@ const GroupFinance = lazy(() => import('./pages/group/GroupFinance.jsx'));
 const GroupOffers = lazy(() => import('./pages/group/GroupOffers.jsx'));
 const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
 
+/**
+ * An outlet on printed tickets has no board. /kitchen still resolves — it is
+ * bookmarked on counter tablets and bound to the `k` shortcut — but it explains
+ * itself instead of rendering an empty board or bouncing somewhere unexpected.
+ */
+function KitchenRoute() {
+  const restaurant = useRestaurant();
+  return kitchenDisplayEnabled(restaurant) ? <KitchenDisplay /> : <KitchenDisplayOff />;
+}
 
 function App() {
   const [ready, setReady] = useState(false);
@@ -223,7 +235,7 @@ function App() {
           <Route path="staff" element={<StaffPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="settings/:category" element={<SettingsPage />} />
-          <Route path="kitchen" element={<KitchenDisplay />} />
+          <Route path="kitchen" element={<KitchenRoute />} />
           <Route path="kitchen/settings" element={<Navigate to="/settings/kitchen" replace />} />
           <Route path="captain" element={<CaptainQueue />} />
           <Route path="qsr-pos" element={<SpotMapRouteGate legacy={<QsrPosPage />} spotMap={<SpotMapPage />} />} />
