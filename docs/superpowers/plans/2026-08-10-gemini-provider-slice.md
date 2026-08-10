@@ -17,7 +17,8 @@
 - **Keep `google-generativeai` in `requirements.txt`.** It is the legacy package, still used by `enrich_vibe.py:941`, and occupies a different import namespace (`google.generativeai` vs `google.genai`).
 - **No network in the default test suite.** Every unit test injects a stub client. The one live test is skipped unless `RUN_GEMINI_LIVE=1`.
 - Default model string: `gemini-3.5-flash-lite`. Overridable via `GEMINI_DEFAULT_MODEL`.
-- Inline size guard constant: `15 * 1024 * 1024` (Gemini's cap is 20MB; the rest is headroom for prompt + base64 overhead).
+- Inline size guard constant: `12 * 1024 * 1024`, measured on **raw** attachment bytes. The SDK base64-encodes inline data (~4/3 inflation) against a 20MB wire cap, so 12MB raw ≈ 16MB encoded and leaves headroom for the prompt.
+- **The call is `client.aio.models.generate_content(model=, contents=, config=)`.** Settled by Task 1 against the installed SDK (`google-genai==2.17.0`) — see `.superpowers/sdd/2026-08-10-gemini-provider-slice/task-1-report.md`. Do **not** use `client.aio.interactions.create`; it exists but is an untyped `**body` passthrough to an undocumented next-gen surface.
 - Retryable HTTP codes: `{408, 429, 500, 502, 503, 504}`.
 - Gemini pricing (USD per 1M tokens): `gemini-3.5-flash-lite` = 0.30 in / 2.50 out; `gemini-3.6-flash` = 1.50 / 7.50; `gemini-2.5-flash-lite` = 0.10 / 0.40.
 - Provider default pricing for `gemini` must be **non-zero** (0.30 / 2.50). A zero default would hide runaway spend from the router's session budget guard.
@@ -427,11 +428,24 @@ git commit -m "feat(brain): non-vision providers reject attachments instead of i
 - Consumes: `Attachment`, `LLMProvider`, `LLMResponse`, `compute_cost` from Task 2; the verified call surface and kwarg names from Task 1.
 - Produces: `GeminiProvider(api_key=None, default_model=None, client=None)`. The `client` kwarg exists purely so tests inject a stub — production always passes `None`.
 
-> **Depends on Task 1's recorded findings.** The code below assumes the call is
-> `client.aio.interactions.create(...)` and the kwarg names are
-> `system_instruction`, `max_output_tokens`, `temperature`. Task 1 recorded the
-> real signature — **use what it recorded** and note any difference in your
-> report. Only `model`, `input`, and `response_format` are confirmed by the docs.
+> **Task 1 settled the API surface against the installed SDK
+> (`google-genai==2.17.0`). The code below reflects what it found — it is no
+> longer assumed.** Summary, with the earlier documentation-derived guesses that
+> it *replaced*:
+>
+> | Concern | What the docs implied | **What the SDK actually does** |
+> |---|---|---|
+> | Call | `client.aio.interactions.create` | **`client.aio.models.generate_content`** |
+> | Prompt+media arg | `input=[{...dicts...}]` | **`contents=[types.Part, ...]`** |
+> | System / tokens / temp | top-level kwargs | **fields on `types.GenerateContentConfig`** |
+> | Structured output | `response_format={...}` | **`response_mime_type` + `response_schema`** |
+> | Text out | `interaction.output_text` | **`response.text`** |
+> | Usage | `usage.total_input_tokens` | **`usage_metadata.prompt_token_count` / `.candidates_token_count`** |
+> | Image bytes | caller base64-encodes | **`types.Part.from_bytes` takes RAW bytes** |
+>
+> `interactions.create` does exist, but it is an untyped `**body: Any` passthrough
+> into a private `_gaos` module with no named parameters. Do not use it.
+> `response_schema` accepts a plain `dict`, so JSON Schema passes straight through.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -442,8 +456,7 @@ Create `sling-agentic-module/tests/test_gemini_provider.py`:
 
 from __future__ import annotations
 
-import base64
-import types
+from types import SimpleNamespace
 
 import pytest
 
@@ -452,38 +465,42 @@ from src.llm.gemini_provider import GeminiProvider
 
 
 class StubUsage:
+    """Mirrors google.genai types.GenerateContentResponseUsageMetadata."""
+
     def __init__(self, tin=100, tout=50):
-        self.total_input_tokens = tin
-        self.total_output_tokens = tout
-        # Present in real responses; must NOT leak into tokens_in/tokens_out.
-        self.total_thought_tokens = 999
-        self.total_cached_tokens = 777
-        self.total_tool_use_tokens = 555
-        self.total_tokens = tin + tout
+        self.prompt_token_count = tin
+        self.candidates_token_count = tout
+        # Real responses carry these too. They must NOT be billed.
+        self.thoughts_token_count = 999
+        self.cached_content_token_count = 777
+        self.tool_use_prompt_token_count = 555
+        self.total_token_count = tin + tout
 
 
-class StubInteraction:
+class StubResponse:
+    """Mirrors google.genai types.GenerateContentResponse."""
+
     def __init__(self, text="hello", usage=None):
-        self.output_text = text
-        self.usage = usage or StubUsage()
+        self.text = text
+        self.usage_metadata = usage or StubUsage()
 
 
 class StubClient:
     """Records calls so tests can assert on the payload without a network."""
 
-    def __init__(self, interaction=None, raises=None):
+    def __init__(self, response=None, raises=None):
         self.calls: list[dict] = []
-        self._interaction = interaction or StubInteraction()
+        self._response = response or StubResponse()
         self._raises = raises
-        self.aio = types.SimpleNamespace(
-            interactions=types.SimpleNamespace(create=self._create)
+        self.aio = SimpleNamespace(
+            models=SimpleNamespace(generate_content=self._generate_content)
         )
 
-    async def _create(self, **kwargs):
+    async def _generate_content(self, **kwargs):
         self.calls.append(kwargs)
         if self._raises is not None:
             raise self._raises
-        return self._interaction
+        return self._response
 
 
 def _provider(client=None, **kw):
@@ -497,7 +514,7 @@ def test_provider_name_and_vision_flag():
 
 
 async def test_text_only_generate_maps_response_fields():
-    client = StubClient(StubInteraction(text="  extracted  ", usage=StubUsage(1000, 500)))
+    client = StubClient(StubResponse(text="  extracted  ", usage=StubUsage(1000, 500)))
     resp = await _provider(client).generate("sys", "user msg")
 
     assert resp.text == "extracted"          # stripped
@@ -508,28 +525,49 @@ async def test_text_only_generate_maps_response_fields():
 
 
 async def test_thought_and_cached_tokens_do_not_leak_into_billed_counts():
-    """total_input_tokens / total_output_tokens are the billed figures."""
-    client = StubClient(StubInteraction(usage=StubUsage(100, 50)))
+    """prompt_token_count / candidates_token_count are the billed figures."""
+    client = StubClient(StubResponse(usage=StubUsage(100, 50)))
     resp = await _provider(client).generate("sys", "user")
 
     assert resp.tokens_in == 100
     assert resp.tokens_out == 50
 
 
+async def test_none_token_counts_are_treated_as_zero():
+    """The SDK leaves these unset on some responses; cost arithmetic must hold."""
+    usage = StubUsage()
+    usage.prompt_token_count = None
+    usage.candidates_token_count = None
+    resp = await _provider(StubClient(StubResponse(usage=usage))).generate("s", "u")
+
+    assert resp.tokens_in == 0
+    assert resp.tokens_out == 0
+    assert resp.cost_usd == 0.0
+
+
 async def test_cost_uses_the_gemini_pricing_table():
-    client = StubClient(StubInteraction(usage=StubUsage(1_000_000, 1_000_000)))
+    client = StubClient(StubResponse(usage=StubUsage(1_000_000, 1_000_000)))
     resp = await _provider(client, default_model="gemini-3.5-flash-lite").generate("s", "u")
 
     assert resp.cost_usd == pytest.approx(2.80)   # 0.30 in + 2.50 out
 
 
-async def test_user_message_becomes_the_first_text_part():
+async def test_user_message_becomes_the_first_content_part():
     client = StubClient()
     await _provider(client).generate("sys", "what is this")
 
-    parts = client.calls[0]["input"]
-    assert parts[0]["type"] == "text"
-    assert parts[0]["text"] == "what is this"
+    contents = client.calls[0]["contents"]
+    assert contents[0].text == "what is this"
+
+
+async def test_system_prompt_and_sampling_live_on_the_config():
+    client = StubClient()
+    await _provider(client).generate("be terse", "u", max_tokens=321, temperature=0.7)
+
+    cfg = client.calls[0]["config"]
+    assert cfg.system_instruction == "be terse"
+    assert cfg.max_output_tokens == 321
+    assert cfg.temperature == pytest.approx(0.7)
 
 
 async def test_model_override_is_honoured():
@@ -571,13 +609,12 @@ Dependencies:
 
 from __future__ import annotations
 
-import base64
 import os
 import time
 
 import structlog
 from google import genai
-from google.genai import errors
+from google.genai import errors, types
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from src.llm.base import Attachment, LLMProvider, LLMResponse, compute_cost
@@ -586,9 +623,10 @@ log = structlog.get_logger()
 
 _DEFAULT_MODEL = os.getenv("GEMINI_DEFAULT_MODEL", "gemini-3.5-flash-lite")
 
-# Gemini caps a fully-inline request (prompt + system + bytes) at 20MB.
-# Guard on the base64-encoded size, leaving headroom for the prompt itself.
-_MAX_INLINE_BYTES = 15 * 1024 * 1024
+# Gemini caps a fully-inline request at 20MB on the wire. The SDK base64-encodes
+# inline bytes (~4/3 inflation), so budget RAW bytes: 12MB raw is ~16MB encoded,
+# leaving headroom for the prompt and system instruction.
+_MAX_INLINE_BYTES = 12 * 1024 * 1024
 
 # The SDK exposes errors.APIError with a .code but no documented per-status
 # subclasses, so retry keys on the code rather than the exception class.
@@ -632,28 +670,26 @@ class GeminiProvider(LLMProvider):
         reraise=True,
     )
     async def _call(self, **kwargs):
-        return await self._client.aio.interactions.create(**kwargs)
+        return await self._client.aio.models.generate_content(**kwargs)
 
-    def _build_input(self, user_msg: str, attachments: list[Attachment] | None) -> list[dict]:
-        """Assemble the multimodal input list, text part first.
+    def _build_contents(self, user_msg: str, attachments: list[Attachment] | None) -> list:
+        """Assemble the multimodal contents list, text part first.
 
-        Raises before any network call if the encoded payload is too large.
+        Part.from_bytes takes RAW bytes — the SDK base64-encodes at serialization,
+        so do not pre-encode here. Raises before any network call if oversize.
         """
-        parts: list[dict] = [{"type": "text", "text": user_msg}]
-        encoded_total = 0
+        parts = [types.Part(text=user_msg)]
+        raw_total = 0
 
         for att in attachments or []:
-            encoded = base64.b64encode(att.data).decode("utf-8")
-            encoded_total += len(encoded)
-            parts.append(
-                {"type": "image", "data": encoded, "mime_type": att.mime_type}
-            )
+            raw_total += len(att.data)
+            parts.append(types.Part.from_bytes(data=att.data, mime_type=att.mime_type))
 
-        if encoded_total > _MAX_INLINE_BYTES:
+        if raw_total > _MAX_INLINE_BYTES:
             raise ValueError(
-                f"Inline attachments total {encoded_total} encoded bytes, over the "
-                f"{_MAX_INLINE_BYTES} byte inline limit. Use the Files API for "
-                f"inputs this large."
+                f"Inline attachments total {raw_total} raw bytes, over the "
+                f"{_MAX_INLINE_BYTES} byte budget (the wire payload is ~4/3 this "
+                f"size after base64). Use the Files API for inputs this large."
             )
         return parts
 
@@ -671,31 +707,33 @@ class GeminiProvider(LLMProvider):
         resolved_model = model or self._default_model
 
         # Built first so an oversize payload raises before any network call.
-        parts = self._build_input(user_msg, attachments)
+        contents = self._build_contents(user_msg, attachments)
 
-        kwargs: dict = {
-            "model": resolved_model,
-            "input": parts,
+        config_kwargs: dict = {
             "system_instruction": system,
             "max_output_tokens": max_tokens,
             "temperature": temperature,
         }
         if response_schema is not None:
-            kwargs["response_format"] = {
-                "type": "text",
-                "mime_type": "application/json",
-                "schema": response_schema,
-            }
+            # response_schema accepts a plain dict, so JSON Schema passes through.
+            config_kwargs["response_mime_type"] = "application/json"
+            config_kwargs["response_schema"] = response_schema
 
         start = time.monotonic()
-        interaction = await self._call(**kwargs)
+        response = await self._call(
+            model=resolved_model,
+            contents=contents,
+            config=types.GenerateContentConfig(**config_kwargs),
+        )
         latency_ms = int((time.monotonic() - start) * 1000)
 
-        # total_input_tokens / total_output_tokens are the BILLED figures.
-        # usage also carries thought/cached/tool-use counts — including them
-        # would inflate every cost report and exhaust the session budget early.
-        tokens_in = interaction.usage.total_input_tokens
-        tokens_out = interaction.usage.total_output_tokens
+        # prompt_token_count / candidates_token_count are the BILLED figures.
+        # usage_metadata also carries thoughts/cached/tool-use counts — billing
+        # those would inflate every cost report and exhaust the session budget.
+        # Either count can be None on some responses, hence the `or 0`.
+        usage = response.usage_metadata
+        tokens_in = int(getattr(usage, "prompt_token_count", 0) or 0)
+        tokens_out = int(getattr(usage, "candidates_token_count", 0) or 0)
         cost = compute_cost("gemini", resolved_model, tokens_in, tokens_out)
 
         log.debug(
@@ -710,7 +748,7 @@ class GeminiProvider(LLMProvider):
         )
 
         return LLMResponse(
-            text=(interaction.output_text or "").strip(),
+            text=(response.text or "").strip(),
             model=resolved_model,
             provider="gemini",
             tokens_in=tokens_in,
@@ -736,7 +774,7 @@ class GeminiProvider(LLMProvider):
 ```bash
 cd sling-agentic-module && .venv/bin/python -m pytest tests/test_gemini_provider.py -q
 ```
-Expected: PASS (7 tests).
+Expected: PASS (9 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -773,19 +811,24 @@ from google.genai import errors  # noqa: E402
 from src.llm.gemini_provider import _MAX_INLINE_BYTES, _is_retryable  # noqa: E402
 
 
-async def test_attachment_becomes_a_base64_image_part():
+def _api_error(code: int) -> errors.APIError:
+    """errors.APIError(code: int, response_json: Any) — signature confirmed in Task 1."""
+    return errors.APIError(code, {"error": {"message": "boom", "status": "ERROR"}})
+
+
+async def test_attachment_becomes_an_inline_data_part_with_raw_bytes():
     client = StubClient()
     raw = b"\x89PNG\r\n\x1a\n-fake-bytes"
     await _provider(client).generate(
         "sys", "read this", attachments=[Attachment(data=raw, mime_type="image/png")]
     )
 
-    parts = client.calls[0]["input"]
-    assert len(parts) == 2
-    assert parts[0]["type"] == "text"
-    assert parts[1]["type"] == "image"
-    assert parts[1]["mime_type"] == "image/png"
-    assert base64.b64decode(parts[1]["data"]) == raw
+    contents = client.calls[0]["contents"]
+    assert len(contents) == 2
+    assert contents[0].text == "read this"
+    # Part.from_bytes stores RAW bytes; the SDK encodes at serialization time.
+    assert contents[1].inline_data.data == raw
+    assert contents[1].inline_data.mime_type == "image/png"
 
 
 async def test_pdf_attachment_keeps_its_mime_type():
@@ -793,7 +836,7 @@ async def test_pdf_attachment_keeps_its_mime_type():
     await _provider(client).generate(
         "sys", "read", attachments=[Attachment(data=b"%PDF-1.4", mime_type="application/pdf")]
     )
-    assert client.calls[0]["input"][1]["mime_type"] == "application/pdf"
+    assert client.calls[0]["contents"][1].inline_data.mime_type == "application/pdf"
 
 
 async def test_multiple_attachments_preserve_order_after_the_text_part():
@@ -805,33 +848,32 @@ async def test_multiple_attachments_preserve_order_after_the_text_part():
     ]
     await _provider(client).generate("sys", "u", attachments=atts)
 
-    parts = client.calls[0]["input"]
-    assert [base64.b64decode(p["data"]) for p in parts[1:]] == [b"one", b"two", b"three"]
+    contents = client.calls[0]["contents"]
+    assert [p.inline_data.data for p in contents[1:]] == [b"one", b"two", b"three"]
 
 
-async def test_response_schema_becomes_response_format():
+async def test_response_schema_sets_json_mime_type_and_schema():
     client = StubClient()
     schema = {"type": "object", "properties": {"name": {"type": "string"}}}
     await _provider(client).generate("sys", "u", response_schema=schema)
 
-    fmt = client.calls[0]["response_format"]
-    assert fmt == {
-        "type": "text",
-        "mime_type": "application/json",
-        "schema": schema,
-    }
+    cfg = client.calls[0]["config"]
+    assert cfg.response_mime_type == "application/json"
+    assert cfg.response_schema == schema
 
 
-async def test_no_response_format_key_when_schema_is_omitted():
+async def test_no_json_mime_type_when_schema_is_omitted():
     client = StubClient()
     await _provider(client).generate("sys", "u")
-    assert "response_format" not in client.calls[0]
+
+    cfg = client.calls[0]["config"]
+    assert cfg.response_mime_type is None
+    assert cfg.response_schema is None
 
 
 async def test_oversize_attachments_raise_before_any_api_call():
     client = StubClient()
-    # base64 inflates by ~4/3, so this comfortably exceeds the encoded guard.
-    huge = Attachment(data=b"\x00" * (_MAX_INLINE_BYTES), mime_type="image/jpeg")
+    huge = Attachment(data=b"\x00" * (_MAX_INLINE_BYTES + 1), mime_type="image/jpeg")
 
     with pytest.raises(ValueError, match="Files API"):
         await _provider(client).generate("sys", "u", attachments=[huge])
@@ -840,19 +882,16 @@ async def test_oversize_attachments_raise_before_any_api_call():
 
 
 def test_retry_predicate_classifies_by_status_code():
-    assert _is_retryable(errors.APIError("rate limited", {"code": 429})) is True
-    assert _is_retryable(errors.APIError("server", {"code": 503})) is True
-    assert _is_retryable(errors.APIError("bad request", {"code": 400})) is False
+    assert _is_retryable(_api_error(429)) is True
+    assert _is_retryable(_api_error(503)) is True
+    assert _is_retryable(_api_error(400)) is False
     assert _is_retryable(ValueError("unrelated")) is False
 ```
 
-> **Note on the last test:** `errors.APIError`'s constructor signature is not
-> documented. Task 1 installed the SDK — check the real signature with
-> `inspect.signature(errors.APIError.__init__)` and build the instances however
-> it requires, keeping the assertion on `_is_retryable`'s verdict. If constructing
-> one directly is impractical, substitute a small stub class with a `.code`
-> attribute and assert the predicate's behaviour against `isinstance` by
-> monkeypatching — but prefer the real class.
+> `errors.APIError`'s constructor is undocumented but was introspected in Task 1:
+> `(self, code: int, response_json: Any, response=None)`. It sets `.code` from the
+> first positional argument, which is what `_is_retryable` reads. The helper above
+> uses that signature directly — no stub class needed.
 
 - [ ] **Step 2: Run to verify failures**
 
@@ -874,7 +913,7 @@ fails because the guard runs after the call is issued, move the guard.
 ```bash
 cd sling-agentic-module && .venv/bin/python -m pytest tests/test_gemini_provider.py -q
 ```
-Expected: PASS (14 tests).
+Expected: PASS (16 tests).
 
 - [ ] **Step 5: Commit**
 
@@ -1229,7 +1268,7 @@ cd sling-agentic-module && .venv/bin/python -m pytest \
   tests/test_gemini_provider.py \
   tests/test_router_vision.py -q
 ```
-Expected: PASS (41 tests — 6 + 5 + 14 + 16).
+Expected: PASS (43 tests — 6 + 5 + 16 + 16).
 
 > **If a `gemini` test fails only when the whole set runs together**, suspect the
 > circuit breaker: `get_breaker("llm_gemini")` is a module-level registry shared

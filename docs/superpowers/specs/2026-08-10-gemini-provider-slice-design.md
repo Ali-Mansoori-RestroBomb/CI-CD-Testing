@@ -49,6 +49,33 @@ Explicitly **out of scope**. Each is a separate piece of work:
 
 ## 3. Verified API facts
 
+> **SUPERSEDED 2026-08-10 by SDK introspection.** The table below was read from
+> the published guides. Implementation Task 1 then introspected the *installed*
+> SDK (`google-genai==2.17.0`) and found the guides describe a real but **untyped**
+> surface. `client.aio.interactions.create` exists, but it is a `**body: Any`
+> passthrough into a private `_gaos` module with no named parameters. The typed,
+> usable call is `client.aio.models.generate_content`.
+>
+> **What actually ships:**
+>
+> | Concern | Guides said | **Installed SDK** |
+> |---|---|---|
+> | Call | `interactions.create` | `client.aio.models.generate_content(model=, contents=, config=)` |
+> | Prompt + media | `input=[{dicts}]` | `contents=[types.Part, ...]` |
+> | System / tokens / temp | top-level kwargs | fields on `types.GenerateContentConfig` |
+> | Structured output | `response_format={...}` | `response_mime_type="application/json"` + `response_schema` (accepts a plain dict) |
+> | Text out | `interaction.output_text` | `response.text` |
+> | Usage | `usage.total_input_tokens` | `usage_metadata.prompt_token_count` / `.candidates_token_count` |
+> | Image bytes | caller base64-encodes | `types.Part.from_bytes(data=…)` takes **raw** bytes |
+> | `APIError` | undocumented ctor | `APIError(code: int, response_json: Any, response=None)` |
+>
+> Evidence: `.superpowers/sdd/2026-08-10-gemini-provider-slice/task-1-report.md`.
+> §7's code sketch is superseded by the plan's Task 4; the design decisions in
+> §5, §6, §8 and the cost model in §4 are unaffected — only the call shape moved.
+>
+> The limits, tokenisation, pricing, and schema-dialect rows below were not
+> contradicted and still stand.
+
 Every row below was read from the live docs on 2026-08-10, not recalled. Two of
 them contradict the pre-2026 shape that a model or engineer is likely to write
 from memory, and are marked ⚠.
