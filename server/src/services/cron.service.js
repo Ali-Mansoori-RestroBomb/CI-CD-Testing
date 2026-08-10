@@ -494,19 +494,34 @@ export function startFrequentItemsCron() {
  * v2 outlets are excluded. The original query had no restaurant filter at all,
  * so a cut-over outlet still carrying stockTrackingEnabled dishes (the
  * migration never clears the field, and the menu editor still sets it) had
- * isAvailable force-set to true at midnight, overriding the rule engine. That
- * is the two-owners bug; Task 6's guard does not reach it, because that guard
- * is on the punch path and this is a cron.
+ * isAvailable force-set to true at midnight — a second writer on a field the
+ * v2 rule engine is meant to own alone. That is the two-owners bug; Task 6's
+ * guard does not reach it, because that guard is on the punch path and this is
+ * a cron.
+ *
+ * "Meant to own" is not "does own": as of this slice nothing under
+ * services/v2/ writes isAvailable at all. Excluding v2 outlets here is still
+ * right — the cron must not decide the flag for an outlet that has left the
+ * counter — but it means the field simply stops moving on a cut-over outlet.
+ * See the cutover preconditions in the Slice 2 plan; giving the v2 side an
+ * isAvailable owner is a gate before any outlet may have the flag set.
  *
  * The exclusion is wholesale — stockRemaining is withheld from v2 outlets too,
  * not just isAvailable. Nothing operational reads that counter for a v2 outlet:
  * deductItemStock is the only code that decrements it and its call sites are
  * behind isInventoryV2, and the KDS badge is fed by the menu:stock_update
  * socket event that only deductItemStock emits. Its one remaining reader is the
- * owner Menu card badge, and refilling it nightly would paint a live-looking
- * "10/10" for a counter that never moves — no less misleading than a frozen
- * number, at the cost of writing a legacy field on an outlet that has left it.
- * Slice 5 owns retiring that switch from the menu screens.
+ * owner Menu card badge (MenuItemCard.jsx) — and this half of the trade is the
+ * weaker one, so do not read it as settled. Refilling nightly would paint a
+ * live-looking "10/10" for a counter that never moves, which is inert. Freezing
+ * it is worse than that comparison suggests: the value frozen at cutover is
+ * commonly 0, which that badge renders as a red SOLD OUT sitting directly above
+ * an AvailabilityToggle reporting the dish as available. Stale is bad;
+ * self-contradictory is worse. What settles it is that the fix belongs in the
+ * badge, not here — writing a legacy field on an outlet that has left it would
+ * buy a cosmetic win by re-creating the second writer this whole function
+ * exists to remove. Slice 5 owns retiring that switch from the menu screens and
+ * should drop the badge for v2 outlets rather than feed it.
  *
  * Retires in Slice 7 with deductItemStock.
  */

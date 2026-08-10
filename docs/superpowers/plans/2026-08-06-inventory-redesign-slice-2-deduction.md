@@ -26,6 +26,51 @@
 
 ---
 
+## STOP — cutover preconditions for `flags.inventoryV2`
+
+**These are gates, not backlog.** Nothing below may be treated as "nice to have before
+we finish rolling out". No outlet may have `flags.inventoryV2` set — not Sip & Kush,
+not a test store, not for an afternoon — until **both** are satisfied. Setting the flag
+without them is not a partial rollout; it is a dark menu.
+
+Why this section exists: Task 9 stopped the midnight cron from force-setting
+`MenuItem.isAvailable` on v2 outlets, on the stated grounds that the rule engine owns
+that field for them. Verify the second half of that sentence before believing it:
+
+```bash
+grep -rn "isAvailable" server/src/services/v2/ | grep -v test
+```
+
+It returns nothing. **Nothing on the v2 side writes `isAvailable` at all.** The cron was
+the only writer, and it has now been told to stay away. So on a cut-over outlet the flag
+does not change owner — it stops having one, and freezes wherever it stood.
+
+### Precondition 1 — something on the v2 side must own `isAvailable`
+
+`servable()` (Task 2) computes the answer but nothing persists it. Until a v2 writer
+exists, a dish that goes unservable on a cut-over outlet never goes dark, and a dish
+already dark never comes back. Whichever slice builds that writer owns lifting this gate,
+and lifting it means deleting this paragraph, not ticking a box elsewhere.
+
+### Precondition 2 — cutover must clear stale sold-out marks
+
+`set-inventory-v2-flag.js` sets the flag and nothing else. An outlet cut over carrying a
+dish left at `isAvailable: false` / `unavailableReason: 'sold_out'` from its last legacy
+service keeps that dish dark **permanently** — the midnight cron that used to revive it
+now skips the outlet, and per Precondition 1 nothing has replaced it. This is the exact
+"strand it sold out forever" failure Task 9 protects legacy outlets from, transplanted
+onto v2 by the fix itself.
+
+So the cutover step must, in the same operation that sets the flag, clear
+`isAvailable: false` + `unavailableReason: 'sold_out'` across that outlet's menu — leaving
+`unavailableReason: 'manual'` alone, which is an owner decision and not the counter's.
+
+**Do not implement either of these inside Slice 2.** Slice 2's job is that no live outlet
+changes behaviour, and the flag is off everywhere, so neither is a live bug today. They
+are the price of turning the flag on.
+
+---
+
 ### Task 1: Close the two Slice 1 carry-overs
 
 Two known defects ship from Slice 1. Both are small and both block confident use of the migration CLI, which this slice's cutover script depends on.
@@ -2256,6 +2301,12 @@ the guard is on the punch path, and this is a cron.
 So Task 9 gains real work: the reset must skip outlets on v2. Everything else about
 "do not delete the legacy mechanism" stands.
 
+**And read "STOP — cutover preconditions" at the top of this plan before setting the
+flag anywhere.** Skipping v2 outlets is right, but it does not hand `isAvailable` to the
+rule engine — nothing under `services/v2/` writes that field yet. It leaves the field
+with no writer on a cut-over outlet. That is fine while the flag is off everywhere,
+which is the whole slice; it is not fine the moment someone turns it on.
+
 Note for a later slice, not this one: `menu.controller.js` will still happily enable
 `stockTrackingEnabled` on a v2 outlet. Harmless once the cron skips them — the counter
 is only *written* on the guarded punch path — but it is a confusing switch to leave
@@ -2539,7 +2590,7 @@ the same servableFromLines."
 
 - Every order channel — POS, PWA, kiosk, round-adds, reconcile **and Swiggy/Zomato** — deducts through one entry point that receives the whole order.
 - A deduction failure writes an `InventoryAlert` the owner can see, and rethrows so callers can decide.
-- `MenuItem.isAvailable` has exactly one writer **per outlet** — the legacy per-dish counter for legacy outlets, the rule engine for v2 outlets, never both for the same one. Both legacy mechanisms retire in Slice 7.
+- `MenuItem.isAvailable` has **at most** one writer per outlet — the legacy per-dish counter for legacy outlets, and for v2 outlets nobody, because the legacy writers now stand down for them and no v2 writer has been built. "At most one" is what this slice can deliver and is enough for it, since the flag is off everywhere; giving v2 outlets their one writer is Precondition 1 of the cutover gates at the top of this plan. Both legacy mechanisms retire in Slice 7.
 - The inventory page's `maxServable` and the engine's `servable()` are the same function.
 - `flags.inventoryV2` has a writer, and the migration CLI exits cleanly when it refuses.
 - With the flag off — which is every outlet — behaviour is unchanged and the legacy suites are green.

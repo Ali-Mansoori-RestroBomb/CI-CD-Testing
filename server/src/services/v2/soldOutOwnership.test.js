@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Restaurant, MenuItem, cronSvc;
+let mongod, Restaurant, MenuItem, cronSvc, menuCtl, router;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
@@ -13,6 +13,8 @@ before(async () => {
   Restaurant = (await import('../../models/Restaurant.js')).default;
   MenuItem = (await import('../../models/MenuItem.js')).default;
   cronSvc = await import('../cron.service.js');
+  menuCtl = await import('../../controllers/menu.controller.js');
+  router = await import('./stockRouter.js');
 });
 
 after(async () => {
@@ -22,6 +24,7 @@ after(async () => {
 
 beforeEach(async () => {
   await Promise.all([Restaurant.deleteMany({}), MenuItem.deleteMany({})]);
+  router.__clearFlagCache();
 });
 
 function ownerFixture() {
@@ -35,6 +38,48 @@ function ownerFixture() {
 
 async function outlet(name, flags) {
   return Restaurant.create({ name, owner: ownerFixture(), ...(flags ? { flags } : {}) });
+}
+
+/**
+ * The shape that is actually on disk for most outlets: a Restaurant document
+ * with NO `flags` key, written before flags.inventoryV2 existed.
+ *
+ * It has to go through the raw driver. `flags.inventoryV2` carries
+ * `default: false` (models/Restaurant.js), so anything created through Mongoose
+ * — including outlet('Legacy') above — is stored with an explicit
+ * `flags: { inventoryV2: false }` and is byte-identical to test (e). Without
+ * this fixture the majority prod shape has no coverage at all.
+ */
+async function preFlagOutlet(name) {
+  const _id = new mongoose.Types.ObjectId();
+  await mongoose.connection.collection('restaurants').insertOne({
+    _id,
+    name,
+    owner: ownerFixture(),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  return { _id };
+}
+
+/** Drive resetAllStock directly — it is a controller, not a service. */
+async function callResetAllStock(restaurantId) {
+  const id = String(restaurantId);
+  const captured = {};
+  const res = {
+    json(body) {
+      captured.body = body;
+      return res;
+    },
+  };
+  await menuCtl.resetAllStock(
+    { params: { restaurantId: id }, user: { restaurantId: id } },
+    res,
+    (err) => {
+      throw err;
+    }
+  );
+  return captured.body;
 }
 
 /** A stock-tracked dish that sold out during yesterday's service. */
@@ -77,7 +122,11 @@ describe('sold-out has exactly one owner per outlet', () => {
     await cronSvc.resetDailyStock();
 
     const after = await reload(v2Dish._id);
-    assert.equal(after.isAvailable, false, 'v2 outlet: the rule engine owns isAvailable, not the cron');
+    assert.equal(
+      after.isAvailable,
+      false,
+      'v2 outlet: isAvailable is not the cron\'s to decide. Note what this does NOT say — that the rule engine sets it instead. Nothing under services/v2/ writes isAvailable yet, so today the field simply stops moving here. That gap is a cutover precondition in the Slice 2 plan, not something this test can assert.'
+    );
     assert.equal(after.unavailableReason, 'sold_out');
     assert.equal(after.stockRemaining, 0, 'v2 outlet: the legacy counter is not the cron\'s to refill');
   });
@@ -137,5 +186,80 @@ describe('sold-out has exactly one owner per outlet', () => {
     const after = await reload(dish._id);
     assert.equal(after.isAvailable, true);
     assert.equal(after.stockRemaining, 10);
+  });
+
+  it('(h) an outlet whose document predates the flag is still legacy', async () => {
+    // The prod shape, and the one that matters most: a Restaurant with no
+    // `flags` key at all. Test (e) cannot stand in for it — the schema default
+    // makes an explicitly-false outlet and a Mongoose-created one identical on
+    // disk. The probe must ask for `true`, not "not false": read the missing
+    // field as v2 and every outlet that has never had the flag written — which
+    // is all of them — is excluded from the reset, stranding its sold-out
+    // dishes dark forever. That is the exact failure this exclusion exists to
+    // prevent, inflicted on the outlets it was supposed to leave alone.
+    const old = await preFlagOutlet('Pre-flag legacy');
+    const dish = await soldOutDish(old._id, 'Dosa');
+
+    await cronSvc.resetDailyStock();
+
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, true, 'a document with no flags key is legacy, not v2');
+    assert.equal(after.stockRemaining, 10);
+  });
+
+  it('(i) the reset ignores a dish that is not stock-tracked', async () => {
+    // stockTrackingEnabled, dailyStock and stockRemaining are three independent
+    // entries in updateItem's allow-list (menu.controller.js), so turning
+    // tracking off leaves a non-zero dailyStock behind and this combination is
+    // reachable. Such a dish is not on the counter at all — nothing decrements
+    // it, so nothing should revive it — and force-setting it available would
+    // overwrite an owner's manual decision every midnight.
+    const legacy = await outlet('Legacy');
+    const dish = await soldOutDish(legacy._id, 'Tracking off', {
+      stockTrackingEnabled: false,
+      stockRemaining: 3,
+      unavailableReason: 'manual',
+    });
+
+    await cronSvc.resetDailyStock();
+
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, false, 'an untracked dish is not the cron\'s to revive');
+    assert.equal(after.stockRemaining, 3);
+    assert.equal(after.unavailableReason, 'manual');
+  });
+
+  it('(j) the manual "reset all stock" endpoint is a no-op on a v2 outlet', async () => {
+    // Same $set as the cron, so the same exclusion, and per outlet it reaches
+    // further: no dailyStock filter. It has no caller in the monorepo today,
+    // which is the only thing keeping it off a cut-over outlet — and Slice 5
+    // reworks the menu screens and could give it a button.
+    const v2 = await outlet('Cut over', { inventoryV2: true });
+    const dish = await soldOutDish(v2._id, 'V2 Dosa');
+
+    const body = await callResetAllStock(v2._id);
+
+    assert.equal(body.modifiedCount, 0);
+    assert.equal(body.skipped, true, 'the caller must be able to see it did nothing');
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, false);
+    assert.equal(after.unavailableReason, 'sold_out');
+    assert.equal(after.stockRemaining, 0);
+  });
+
+  it('(k) the manual "reset all stock" endpoint still resets a legacy outlet', async () => {
+    // The other half again: the guard must not disarm the endpoint for the
+    // outlets it is actually for.
+    const legacy = await outlet('Legacy');
+    const dish = await soldOutDish(legacy._id, 'Dosa');
+
+    const body = await callResetAllStock(legacy._id);
+
+    assert.equal(body.modifiedCount, 1);
+    assert.equal(body.skipped, undefined);
+    const after = await reload(dish._id);
+    assert.equal(after.isAvailable, true);
+    assert.equal(after.stockRemaining, 10);
+    assert.equal(after.unavailableReason ?? null, null);
   });
 });
