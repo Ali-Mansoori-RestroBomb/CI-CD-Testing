@@ -300,6 +300,15 @@ class LLMRouter:
             breaker.record_success()
         except CircuitOpenError:
             raise
+        except (ValueError, NotImplementedError):
+            # Caller/input error (e.g. an oversize attachment payload rejected
+            # before any network call, or a provider rejecting response_schema
+            # / attachments it doesn't support) -- not evidence the provider is
+            # down. Recording it as a breaker failure would let a handful of
+            # bad requests trip the circuit and lock out legitimate calls for
+            # the recovery window. A fallback attempt would also just hit the
+            # same rejection in the common case, so propagate immediately.
+            raise
         except Exception as e:
             breaker.record_failure(e)
 
@@ -341,6 +350,11 @@ class LLMRouter:
                     response_schema=response_schema,
                 )
                 fb_breaker.record_success()
+            except (ValueError, NotImplementedError):
+                # Same caller/input-error carve-out as the primary call site
+                # above -- the fallback rejecting response_schema/attachments
+                # it doesn't support is not the fallback provider being down.
+                raise
             except Exception as fb_err:
                 fb_breaker.record_failure(fb_err)
                 raise
