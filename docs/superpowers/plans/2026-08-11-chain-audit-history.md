@@ -291,12 +291,17 @@ describe('record never throws', () => {
     await record({ user: { role: 'group_owner' } }, { action: 'member.created' });
   });
 
-  test('a database failure is swallowed', async () => {
-    // No mongoose connection in this file, so ChainAuditLog.create rejects.
-    // That is precisely the condition the caller must survive.
+  test('a write failure is swallowed, not thrown at the caller', async () => {
+    // An INVALID document, deliberately: with no mongoose connection a VALID
+    // one does not reject — Mongoose buffers it and the test would sit for the
+    // full 10s buffer timeout. Verified: invalid fails validation client-side
+    // in ~8ms, valid was still hanging at 6000ms. Same catch either way, so
+    // take the deterministic route.
+    //
+    // `action` is required and absent here.
     await record(
       { user: { role: 'root', displayName: 'Root' }, ip: '1.2.3.4' },
-      { groupId: '64ab00000000000000000001', action: 'member.created', target: { type: 'member' } }
+      { groupId: '64ab00000000000000000001', target: { type: 'member' } }
     );
   });
 });
@@ -558,8 +563,14 @@ beforeEach(async () => {
   cfo = await GroupMember.create({ groupId: group._id, email: 'cfo@x.com', passwordHash: 'h', name: 'Asha Nair', title: 'CFO' });
 });
 
+// `type` and `paymentMode` are both required with enums (Expense.js:8,15).
+// Omitting them fails validation before any assertion is reached.
 const pendingExpense = () => Expense.create({
-  restaurantId: resto._id, amount: 12400, notes: 'Vendor payment',
+  restaurantId: resto._id,
+  type: 'expense',
+  paymentMode: 'cash',
+  amount: 12400,
+  notes: 'Vendor payment',
   approval: { status: 'pending' },
 });
 
