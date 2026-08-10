@@ -48,7 +48,7 @@ function mockRes() {
 describe('requireInventoryV2', () => {
   it('refuses with 403 and an { error } body when the outlet flag is off', async () => {
     const r = await outlet(false);
-    const req = { params: { restaurantId: String(r._id) } };
+    const req = { params: { restaurantId: String(r._id) }, user: { restaurantId: String(r._id) } };
     const res = mockRes();
     let nextArg = 'not called';
     await requireInventoryV2(req, res, (arg) => { nextArg = arg; });
@@ -60,7 +60,7 @@ describe('requireInventoryV2', () => {
 
   it('calls next() with no arguments when the outlet flag is on', async () => {
     const r = await outlet(true);
-    const req = { params: { restaurantId: String(r._id) } };
+    const req = { params: { restaurantId: String(r._id) }, user: { restaurantId: String(r._id) } };
     const res = mockRes();
     let nextCalled = false;
     let nextArg = 'unset';
@@ -75,7 +75,7 @@ describe('requireInventoryV2', () => {
     // Same restaurant id, flag flips true -> false; without __clearFlagCache in
     // beforeEach this would still read the memoised `true` and wrongly pass.
     const r = await outlet(true);
-    const req = { params: { restaurantId: String(r._id) } };
+    const req = { params: { restaurantId: String(r._id) }, user: { restaurantId: String(r._id) } };
     let firstNextCalled = false;
     await requireInventoryV2(req, mockRes(), () => { firstNextCalled = true; });
     assert.equal(firstNextCalled, true, 'sanity: flag-on outlet passes through first');
@@ -88,5 +88,49 @@ describe('requireInventoryV2', () => {
     await requireInventoryV2(req, res2, (arg) => { secondNextArg = arg; });
     assert.equal(secondNextArg, 'not called');
     assert.equal(res2.statusCode, 403);
+  });
+
+  // --- Ordering: the tenant check must run BEFORE the flag lookup, never
+  // after — otherwise a mismatched caller could tell two outlets apart by
+  // which 403 they get back (this file's own flag-off message vs. falling
+  // through to the controller's assertRestaurantMatch 403).
+  it('a restaurant-id mismatch is rejected with 403 before the v2 flag is ever checked, and next() is not called', async () => {
+    const r = await outlet(true);
+    const req = { params: { restaurantId: String(r._id) }, user: { restaurantId: String(new mongoose.Types.ObjectId()) } };
+    const res = mockRes();
+    let nextCalled = false;
+    await requireInventoryV2(req, res, () => { nextCalled = true; });
+
+    assert.equal(nextCalled, false, 'a mismatched caller must never reach next()');
+    assert.equal(res.statusCode, 403);
+    assert.notEqual(res.body.error, 'This outlet is not on the new inventory yet',
+      'must be rejected by the tenant check, not the flag check');
+  });
+
+  it('a mismatched caller sees an identical 403 regardless of the target outlet\'s v2 status — proof the flag never leaks', async () => {
+    const onOutlet = await outlet(true);
+    const offOutlet = await outlet(false);
+    const attacker = { restaurantId: String(new mongoose.Types.ObjectId()) };
+
+    const resOn = mockRes();
+    await requireInventoryV2({ params: { restaurantId: String(onOutlet._id) }, user: attacker }, resOn, () => {});
+    const resOff = mockRes();
+    await requireInventoryV2({ params: { restaurantId: String(offOutlet._id) }, user: attacker }, resOff, () => {});
+
+    assert.equal(resOn.statusCode, 403);
+    assert.equal(resOff.statusCode, 403);
+    assert.deepEqual(resOn.body, resOff.body,
+      'the body must not differ by the target outlet\'s v2 status — that difference is the leak');
+  });
+
+  it('refuses with 403 when the request has no user at all (no restaurantId to match)', async () => {
+    const r = await outlet(true);
+    const req = { params: { restaurantId: String(r._id) } };
+    const res = mockRes();
+    let nextCalled = false;
+    await requireInventoryV2(req, res, () => { nextCalled = true; });
+
+    assert.equal(nextCalled, false);
+    assert.equal(res.statusCode, 403);
   });
 });

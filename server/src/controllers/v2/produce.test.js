@@ -145,15 +145,42 @@ describe('produceStock', () => {
     assert.match(res.body.error, /recipe/i);
   });
 
-  it('(f) zero, negative and non-numeric batch counts are refused', async () => {
+  it('(f) zero, negative, non-numeric and fractional batch counts are refused', async () => {
     const { sambar, dal, tamarind } = await setupSambar();
     await stockUp(dal, 5);
     await stockUp(tamarind, 1);
-    for (const batches of [0, -2, 'two']) {
+    for (const batches of [0, -2, 'two', 0.4, 1.5]) {
       const res = mockRes();
       await ctrl.produceStock(mockReq(sambar._id, { batches }), res, (e) => { throw e; });
       assert.equal(res.statusCode, 400, `batches ${batches} should be refused`);
     }
+    await assertInvariant();
+  });
+
+  it('(j) a fractional batch count is refused before anything moves, even when it would round a tiny recipe line to zero consumption', async () => {
+    // Regression guard: applyStockChange rounds each delta to 3 decimals and
+    // drops any entry that rounds to 0 (Finding 4). Before batches was required
+    // to be a whole number, 0.4 batches against a 0.001 kg recipe line needed
+    // 0.0004 kg — round3(0.0004) === 0 — so consumption would silently vanish
+    // while the output still got produced. batches must be an integer so this
+    // case can never reach the ledger at all.
+    const mix = await make({ name: 'Garnish mix', unit: 'kg', kind: 'made', stock: 0 });
+    const dust = await make({ name: 'Chilli dust', unit: 'kg', stock: 0 });
+    await stockUp(dust, 1);
+    await Recipe.create({
+      restaurantId: RID, scope: 'production', match: String(mix._id), yield: 1,
+      lines: [{ ingredientId: dust._id, qty: 0.001, unit: 'kg' }],
+    });
+
+    const res = mockRes();
+    await ctrl.produceStock(mockReq(mix._id, { batches: 0.4 }), res, (e) => { throw e; });
+
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /batches/i);
+    assert.equal((await Ingredient.findById(dust._id).lean()).stock, 1, 'nothing may move on a refusal');
+    assert.equal((await Ingredient.findById(mix._id).lean()).stock, 0, 'no output may be produced on a refusal');
+    assert.equal(await StockLog.countDocuments({ restaurantId: RID }), 1,
+      'only the setup stock-up wrote a log; produce must not have written anything');
     await assertInvariant();
   });
 

@@ -36,8 +36,8 @@ router.use((req, res, next) => {
 router.use(validateObjectId('restaurantId'));
 
 // Inventory v2 (spec §5). Mounted here rather than in app.js so it inherits the
-// password-unlock gate and :restaurantId validation above. Every route inside is
-// additionally gated on flags.inventoryV2, which is false on every outlet today.
+// password-unlock gate above. Every route inside is additionally gated on
+// flags.inventoryV2, which is false on every outlet today.
 router.use('/:restaurantId/inventory/v2', v2StockRouter);
 
 const requireInventory = requirePlanFeature('inventory');

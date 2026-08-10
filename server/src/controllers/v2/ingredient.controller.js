@@ -131,7 +131,7 @@ export async function updateIngredient(req, res, next) {
     }
 
     await Ingredient.updateOne({ _id: req.params.ingredientId, restaurantId }, update);
-    const doc = await Ingredient.findById(req.params.ingredientId).lean();
+    const doc = await Ingredient.findOne({ _id: req.params.ingredientId, restaurantId }).lean();
     res.json({ ok: true, ingredient: doc });
   } catch (err) {
     next(err);

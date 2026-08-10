@@ -300,16 +300,26 @@ export async function previewProduce(req, res, next) {
  *
  * Two ledger calls, in this order and not the other: applyStockChange takes one
  * `type` per call, inputs are consumption and the output is production. Consume
- * first — a failure then leaves nothing produced and the operator simply retries.
- * Produce-first would leave a batch of sambar no dal was ever spent on, and the
- * invariant would hold while the kitchen's numbers lied.
+ * first — a failure in THAT call leaves nothing produced and the operator
+ * simply retries. That guarantee covers only the first call: if consumption
+ * commits and the second call (production) then throws, the inputs are
+ * already spent with no output on the shelf, and a naive retry would spend
+ * them a second time — there is no compensating transaction here, so that
+ * case has to be reconciled with Count it, not a retry. Produce-first would
+ * leave a batch of sambar no dal was ever spent on, and the invariant would
+ * hold while the kitchen's numbers lied.
  */
 export async function produceStock(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
 
     const batches = Number(req.body?.batches);
-    if (!Number.isFinite(batches) || batches <= 0) return bad(res, 'Enter how many batches');
+    // Must be a whole number: applyStockChange drops any entry whose round3()
+    // delta is 0, so a fractional batch count (e.g. 0.4) against a small
+    // recipe line can round its consumption away to nothing while the output
+    // still gets produced — batches with no matching input spent. The UI
+    // already only offers whole numbers (step="1" min="1").
+    if (!Number.isInteger(batches) || batches <= 0) return bad(res, 'Enter how many batches');
 
     const resolved = await resolveProduction(restaurantId, req.params.ingredientId);
     if (resolved.error === 'notfound') return res.status(404).json({ error: 'Ingredient not found' });
