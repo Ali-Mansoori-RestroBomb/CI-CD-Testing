@@ -10,6 +10,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 // ---- Test doubles ------------------------------------------------------------------
 
@@ -81,7 +82,7 @@ class BtPrinterClientTest {
     private val bytes = "hello".toByteArray()
 
     @Test
-    fun `second print within 5 minutes reuses the same connection`() = runTest {
+    fun `a print moments later reuses the same connection`() = runTest {
         val factory = FakeConnectionFactory()
         val client = BtPrinterClient(
             context = mockk(relaxed = true),
@@ -100,7 +101,7 @@ class BtPrinterClientTest {
     }
 
     @Test
-    fun `print after 5 minutes reconnects`() = runTest {
+    fun `print after the keep-alive window reconnects`() = runTest {
         val factory = FakeConnectionFactory()
         val clock = MutableClock()
         val client = BtPrinterClient(
@@ -111,7 +112,7 @@ class BtPrinterClientTest {
         )
 
         client.print(cfg, bytes)
-        // Advance past the 5-minute window
+        // Advance past the keep-alive window
         clock.advance(6.minutes)
         client.print(cfg, bytes)
 
@@ -251,5 +252,58 @@ class BtPrinterClientRetryTest {
             "Should report why the reconnect failed, not the stale-socket error",
             error!!.message!!.contains("socket might closed or timeout"),
         )
+    }
+}
+
+
+// ---- Sharing the printer with other apps -------------------------------------------
+
+/**
+ * The counter printer is usually shared with the Swiggy/Zomato partner apps on the
+ * same tablet, and a BT SPP printer takes one connection at a time. The agent must
+ * hand it back quickly instead of squatting on it.
+ */
+class BtPrinterClientSharingTest {
+
+    private val cfg = PrinterConfig(mac = "AA:BB:CC:DD:EE:FF", name = "POS-58", kind = PrinterKind.SPP)
+
+    @Test
+    fun `the socket is released within seconds, not minutes`() = runTest {
+        val factory = FakeConnectionFactory()
+        val clock = MutableClock()
+        val client = BtPrinterClient(
+            context = mockk(relaxed = true),
+            bluetoothAdapter = null,
+            factory = factory,
+            clock = clock,
+        )
+
+        client.print(cfg, "kot".toByteArray())
+        clock.advance(10.seconds)          // another app could have wanted it by now
+        client.print(cfg, "bill".toByteArray())
+
+        assertEquals(
+            "A print 10s later must reconnect — the printer should not be held that long",
+            2,
+            factory.openSppCallCount,
+        )
+    }
+
+    @Test
+    fun `a bill following its KOT still shares one connection`() = runTest {
+        val factory = FakeConnectionFactory()
+        val clock = MutableClock()
+        val client = BtPrinterClient(
+            context = mockk(relaxed = true),
+            bluetoothAdapter = null,
+            factory = factory,
+            clock = clock,
+        )
+
+        client.print(cfg, "kot".toByteArray())
+        clock.advance(1.seconds)
+        client.print(cfg, "bill".toByteArray())
+
+        assertEquals("Back-to-back prints should not pay for two connections", 1, factory.openSppCallCount)
     }
 }
