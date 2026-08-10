@@ -144,3 +144,30 @@ async def test_text_only_calls_still_fall_back_normally(monkeypatch):
 
     assert resp.provider == "anthropic"
     assert len(backup.calls) == 1
+
+
+async def test_vision_capable_fallback_still_receives_the_attachments(monkeypatch):
+    """Primary fails, fallback CAN do vision — the images must reach it.
+
+    This is the ONLY test that exercises the fallback call site WITH attachments.
+    Without it, deleting `attachments=`/`response_schema=` from that second
+    `fallback.generate(...)` call is invisible: the other attachments+fallback
+    test uses a non-vision fallback, where the guard fires and `.generate()` is
+    never reached at all. Added after a review mutation-tested exactly that and
+    found the whole suite stayed green.
+    """
+    from src.llm import router as router_mod
+
+    failing = _FakeProvider("gemini", vision=True, fail=True)
+    backup = _FakeProvider("anthropic", vision=True)
+    monkeypatch.setitem(router_mod._FALLBACK_ORDER, "gemini", "anthropic")
+    r = _router_with({"gemini": failing, "anthropic": backup})
+
+    resp = await r.generate(
+        "vision_extraction", "sys", "user",
+        attachments=[PNG], response_schema={"type": "object"},
+    )
+
+    assert resp.provider == "anthropic"
+    assert backup.calls[0]["attachments"] == [PNG]
+    assert backup.calls[0]["response_schema"] == {"type": "object"}
