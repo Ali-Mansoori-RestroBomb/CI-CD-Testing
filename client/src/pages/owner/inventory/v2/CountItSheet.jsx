@@ -1,11 +1,7 @@
 import { useState } from 'react';
 import SheetShell from './SheetShell.jsx';
 import { countStock } from '../../../../api/stockV2.js';
-
-const fmt = (n) => {
-  const v = Number(n) || 0;
-  return Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.?0+$/, '');
-};
+import { fmt } from './format.js';
 
 /**
  * "Count it" — the row action that replaces the Take today's stock screen.
@@ -17,8 +13,14 @@ const fmt = (n) => {
  * The counted figure is posted as-is. The server turns it into a delta against
  * the row it reads at write time, so two people counting the same shelf seconds
  * apart cannot each apply their own idea of the difference.
+ *
+ * A successful save calls `onSaved`, not `onClose` — the confirmation below
+ * ("Saved. 12 → 9.5 kg") is the whole point of "should be" over "expected"
+ * (spec §5.5), so the sheet stays open and the operator dismisses it (Back,
+ * Esc, or the backdrop) once they've read it. `onSaved` only tells the list
+ * behind this sheet to refresh; it never closes anything.
  */
-export default function CountItSheet({ row, restaurantId, onClose, onChanged, onBack }) {
+export default function CountItSheet({ row, restaurantId, onClose, onSaved, onBack }) {
   const [counted, setCounted] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -34,7 +36,7 @@ export default function CountItSheet({ row, restaurantId, onClose, onChanged, on
         note: note.trim() || undefined,
       });
       setResult(data);
-      onChanged?.();
+      onSaved?.();
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not save the count');
     } finally {

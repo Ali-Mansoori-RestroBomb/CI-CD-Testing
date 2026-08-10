@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import SheetShell from './SheetShell.jsx';
 import { wasteStock } from '../../../../api/stockV2.js';
+import { fmt } from './format.js';
 
 /**
  * The reasons the legacy Log waste screen offers, unchanged — spec §2
@@ -18,11 +19,6 @@ const REASONS = [
   ['other', 'Other'],
 ];
 
-const fmt = (n) => {
-  const v = Number(n) || 0;
-  return Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.?0+$/, '');
-};
-
 /**
  * "Log waste" — the row action that replaces the Log waste screen.
  *
@@ -34,8 +30,12 @@ const fmt = (n) => {
  * The screen does not stop an operator logging more than is on the shelf: the
  * server allows stock to go negative from waste deliberately, and a client
  * that refused would teach staff to under-report what they threw away.
+ *
+ * A successful save calls `onSaved`, not `onClose` — see CountItSheet's
+ * docstring for why: the confirmation stays on screen and the operator
+ * dismisses the sheet themselves once they've read it.
  */
-export default function LogWasteSheet({ row, restaurantId, onClose, onChanged, onBack }) {
+export default function LogWasteSheet({ row, restaurantId, onClose, onSaved, onBack }) {
   const [quantity, setQuantity] = useState('');
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
@@ -54,7 +54,7 @@ export default function LogWasteSheet({ row, restaurantId, onClose, onChanged, o
         note: note.trim() || undefined,
       });
       setResult(data);
-      onChanged?.();
+      onSaved?.();
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not log the waste');
     } finally {

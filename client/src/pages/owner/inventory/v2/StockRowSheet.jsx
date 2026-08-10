@@ -5,11 +5,7 @@ import AddStockSheet from './AddStockSheet.jsx';
 import LogWasteSheet from './LogWasteSheet.jsx';
 import ProduceSheet from './ProduceSheet.jsx';
 import IngredientDetailsSheet from './IngredientDetailsSheet.jsx';
-
-const fmt = (n) => {
-  const v = Number(n) || 0;
-  return Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.?0+$/, '');
-};
+import { fmt } from './format.js';
 
 /**
  * One ingredient's menu — the collapsing move of spec §5.1. Take stock, Restock
@@ -26,10 +22,10 @@ const fmt = (n) => {
  * whose recipe was deleted would still show Produce here and hit that 400 —
  * this menu is a client-side approximation, not the same check.
  */
-export default function StockRowSheet({ row, restaurantId, onClose, onChanged }) {
+export default function StockRowSheet({ row, restaurantId, onClose, onChanged, onSaved }) {
   const [action, setAction] = useState(null);
 
-  const shared = { row, restaurantId, onClose, onChanged, onBack: () => setAction(null) };
+  const shared = { row, restaurantId, onClose, onChanged, onSaved, onBack: () => setAction(null) };
 
   if (action === 'count') return <CountItSheet {...shared} />;
   if (action === 'add') return <AddStockSheet {...shared} />;

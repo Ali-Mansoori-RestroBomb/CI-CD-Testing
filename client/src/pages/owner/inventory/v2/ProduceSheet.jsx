@@ -1,11 +1,7 @@
 import { useEffect, useState } from 'react';
 import SheetShell from './SheetShell.jsx';
 import { previewProduce, produceStock } from '../../../../api/stockV2.js';
-
-const fmt = (n) => {
-  const v = Number(n) || 0;
-  return Number.isInteger(v) ? String(v) : Number(v.toFixed(3)).toString();
-};
+import { fmt } from './format.js';
 
 // Mirrors round3() in server/src/controllers/v2/stockActions.controller.js,
 // which rounds perBatch * batches to 3 decimals before comparing against
@@ -25,8 +21,12 @@ const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
  * because resolveProduction backs both the preview and the write — the same
  * function resolves the recipe, converts units and reads live stock either
  * way, so the numbers on screen cannot drift from what a submit would do.
+ *
+ * A successful save calls `onSaved`, not `onClose` — see CountItSheet's
+ * docstring for why: the confirmation stays on screen and the operator
+ * dismisses the sheet themselves once they've read it.
  */
-export default function ProduceSheet({ row, restaurantId, onClose, onChanged, onBack }) {
+export default function ProduceSheet({ row, restaurantId, onClose, onSaved, onBack }) {
   const [preview, setPreview] = useState(null);
   const [batches, setBatches] = useState('1');
   const [loading, setLoading] = useState(true);
@@ -65,7 +65,7 @@ export default function ProduceSheet({ row, restaurantId, onClose, onChanged, on
     try {
       const { data } = await produceStock(restaurantId, row._id, { batches: n });
       setResult(data);
-      onChanged?.();
+      onSaved?.();
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not produce');
     } finally {

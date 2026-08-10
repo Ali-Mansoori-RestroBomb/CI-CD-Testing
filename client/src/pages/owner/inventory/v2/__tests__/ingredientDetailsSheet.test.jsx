@@ -9,6 +9,9 @@
  *   4. Create mode offers an opening balance and posts name/unit/stock
  *   5. Delete asks first, then calls the API and reloads
  *   6. No emoji
+ *   7. Neither mode sends `kind` — updateIngredient's whitelist doesn't read
+ *      it and neither mode renders a control for it (Finding 6, whole-branch
+ *      review)
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -65,6 +68,7 @@ describe('IngredientDetailsSheet — edit mode', () => {
     expect(url).toBe('/restaurants/rest-1/inventory/v2/ingredients/i2');
     expect(body).toMatchObject({ yieldPercent: 85, countCadence: 'weekly' });
     expect(body.stock).toBeUndefined();
+    expect(body.kind).toBeUndefined();
     expect(onChanged).toHaveBeenCalled();
   });
 
@@ -94,6 +98,10 @@ describe('IngredientDetailsSheet — create mode', () => {
     const [url, body] = mockPost.mock.calls[0];
     expect(url).toBe('/restaurants/rest-1/inventory/v2/ingredients');
     expect(body).toMatchObject({ name: 'Onion', unit: 'kg', stock: 12 });
+    // The server's own default for a missing kind is 'bought' (createIngredientHandler
+    // in ingredient.controller.js), the same as this form's only possible value — so
+    // not sending it changes nothing the operator can do until Slice 5 adds a control.
+    expect(body.kind).toBeUndefined();
   });
 
   it('has no Delete button', () => {

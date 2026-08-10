@@ -3,6 +3,7 @@ import { useRestaurant } from '../../../../context/RestaurantContext.jsx';
 import { listStock } from '../../../../api/stockV2.js';
 import StockRowSheet from './StockRowSheet.jsx';
 import IngredientDetailsSheet from './IngredientDetailsSheet.jsx';
+import { fmt } from './format.js';
 
 /** Inline SVG — the client has no icon library and emoji are not permitted. */
 function SearchIcon() {
@@ -21,11 +22,6 @@ const STATUS_STYLE = {
   ok: 'bg-slate-50 text-slate-600 border-slate-200',
 };
 const STATUS_LABEL = { out: 'Out', low: 'Low', ok: '' };
-
-const fmt = (n) => {
-  const v = Number(n) || 0;
-  return Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.?0+$/, '');
-};
 
 /**
  * All stock — the inventory home screen (spec §5).
@@ -48,21 +44,39 @@ export default function AllStockV2() {
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
-    if (!rid) return;
+    if (!rid) return undefined;
     setLoading(true);
     setError('');
     try {
       const { data } = await listStock(rid);
-      setRows(data.rows || []);
+      const nextRows = data.rows || [];
+      setRows(nextRows);
       setSummary(data.summary || { total: 0, outCount: 0, lowCount: 0, valueOnShelf: 0 });
+      return nextRows;
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not load stock');
+      return undefined;
     } finally {
       setLoading(false);
     }
   }, [rid]);
 
   useEffect(() => { load(); }, [load]);
+
+  // After a Count it / Add stock / Log waste / Produce write succeeds, the
+  // list must refresh WITHOUT closing the sheet — the operator has to see the
+  // confirmation ("Saved. 12 → 9.5 kg") before they dismiss it themselves
+  // (Back, Esc or the backdrop). Also refreshes the open row's own figures so
+  // a second action taken in the same sheet session (e.g. Back then Count it
+  // again) reads live stock rather than what was on screen when it opened.
+  const refreshOpenRow = useCallback(async () => {
+    const nextRows = await load();
+    if (!nextRows) return;
+    setOpenRow((current) => {
+      if (!current) return current;
+      return nextRows.find((r) => r._id === current._id) || current;
+    });
+  }, [load]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -162,6 +176,7 @@ export default function AllStockV2() {
           restaurantId={rid}
           onClose={() => setOpenRow(null)}
           onChanged={() => { setOpenRow(null); load(); }}
+          onSaved={refreshOpenRow}
         />
       )}
 

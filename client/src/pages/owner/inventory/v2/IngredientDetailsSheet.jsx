@@ -55,7 +55,11 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
       const body = {
         name: form.name.trim(),
         unit: form.unit.trim(),
-        kind: form.kind,
+        // `kind` deliberately not sent (Finding 6, whole-branch review): the
+        // server's updateIngredient whitelist doesn't read it, and neither
+        // mode here renders a control to change it — creating a mix is
+        // Slice 5's job. Sending a field the server ignores is worse than no
+        // field at all (see this file's own docstring on `stock`, above).
         par: Number(form.par) || 0,
         cost: Number(form.cost) || 0,
         yieldPercent: Number(form.yieldPercent),

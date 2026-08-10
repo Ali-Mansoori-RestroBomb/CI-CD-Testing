@@ -2,11 +2,7 @@ import { useState } from 'react';
 import SheetShell from './SheetShell.jsx';
 import { addStock } from '../../../../api/stockV2.js';
 import { entryUnitOptions } from '../../../../utils/unitConvert.js';
-
-const fmt = (n) => {
-  const v = Number(n) || 0;
-  return Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.?0+$/, '');
-};
+import { fmt } from './format.js';
 
 /**
  * "Add stock" — the row action that replaces the Restock screen.
@@ -17,8 +13,12 @@ const fmt = (n) => {
  *
  * Cost is optional and only sent when typed. Sending the unchanged current cost
  * on every delivery would fill the cost history with rows that record nothing.
+ *
+ * A successful save calls `onSaved`, not `onClose` — see CountItSheet's
+ * docstring for why: the confirmation stays on screen and the operator
+ * dismisses the sheet themselves once they've read it.
  */
-export default function AddStockSheet({ row, restaurantId, onClose, onChanged, onBack }) {
+export default function AddStockSheet({ row, restaurantId, onClose, onSaved, onBack }) {
   const [quantity, setQuantity] = useState('');
   const [unit, setUnit] = useState(row.unit);
   const [cost, setCost] = useState('');
@@ -37,7 +37,7 @@ export default function AddStockSheet({ row, restaurantId, onClose, onChanged, o
       if (cost !== '') body.cost = Number(cost);
       const { data } = await addStock(restaurantId, row._id, body);
       setResult(data);
-      onChanged?.();
+      onSaved?.();
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not add stock');
     } finally {

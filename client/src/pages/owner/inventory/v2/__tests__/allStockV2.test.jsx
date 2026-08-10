@@ -8,6 +8,11 @@
  *   4. A mix is marked; a bought ingredient is not
  *   5. Tapping a row opens the action sheet for that row
  *   6. No emoji in rendered output
+ *   7. A successful Count it save shows its confirmation in the MOUNTED app,
+ *      without the sheet closing itself (Finding 1 of the whole-branch
+ *      review — the isolated sheet suites cannot catch this, because they
+ *      render the sheet directly rather than through AllStockV2's own
+ *      onSaved/onChanged wiring)
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -121,5 +126,34 @@ describe('AllStockV2', () => {
     const { container } = render(<AllStockV2 />);
     await waitFor(() => expect(screen.getByText('Rice')).toBeInTheDocument());
     expect(container.textContent).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+  });
+
+  it('drives Count it through a successful save and shows the confirmation in the mounted tree, without the sheet closing itself', async () => {
+    mockPost.mockResolvedValueOnce({ data: { was: 15, now: 14, delta: -1, unit: 'kg' } });
+
+    render(<AllStockV2 />);
+    await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('stock-row-i2'));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: /count it/i }));
+
+    fireEvent.change(screen.getByLabelText(/counted/i), { target: { value: '14' } });
+    fireEvent.click(screen.getByRole('button', { name: /save count/i }));
+
+    // Before the fix, AllStockV2 wired onChanged to close-and-reload in the
+    // same handler the sheet calls on success, so this node could never
+    // render in the real app — only in the isolated sheet suite, which
+    // passes its own onChanged={noop} and never wires AllStockV2 at all.
+    const result = await screen.findByTestId('count-result');
+    expect(result).toHaveTextContent('15 → 14 kg');
+
+    // The dialog must still be mounted — a successful save must not close
+    // the sheet on its own; the operator dismisses it.
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    // The list behind the sheet was told to reload — proof onSaved actually
+    // reached AllStockV2's handler and did real work, not a no-op prop.
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
   });
 });
