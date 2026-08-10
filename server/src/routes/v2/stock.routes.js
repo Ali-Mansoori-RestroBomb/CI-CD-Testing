@@ -3,6 +3,7 @@ import { requireInventoryAccess } from '../../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../../middleware/planFeatures.js';
 import { requireInventoryV2 } from '../../middleware/requireInventoryV2.js';
 import * as stock from '../../controllers/v2/stock.controller.js';
+import * as actions from '../../controllers/v2/stockActions.controller.js';
 
 /**
  * The v2 inventory router.
@@ -25,5 +26,6 @@ const guards = [
 
 router.get('/stock', ...guards, stock.listStock);
 router.get('/stock/:ingredientId/history', ...guards, stock.ingredientHistory);
+router.post('/stock/:ingredientId/count', ...guards, actions.countStock);
 
 export default router;
