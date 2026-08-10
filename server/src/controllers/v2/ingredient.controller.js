@@ -36,6 +36,14 @@ export async function createIngredientHandler(req, res, next) {
       return bad(res, 'Yield must be between 1 and 100');
     }
 
+    // A negative cost is invalid input, not a value to silently coerce — it
+    // would corrupt the `value = stock × cost` figure the stock list computes.
+    // Same rule enforced in updateIngredient and addStock (stockActions.controller.js).
+    if (req.body?.cost !== undefined) {
+      const parsedCost = Number(req.body.cost);
+      if (Number.isFinite(parsedCost) && parsedCost < 0) return bad(res, 'Cost cannot be negative');
+    }
+
     // Whitelisted, not spread: `restaurantId` from a request body must never be
     // able to redirect the write, and `stock` is an opening balance the service
     // turns into a ledger row, never a field written directly.
@@ -84,6 +92,13 @@ export async function updateIngredient(req, res, next) {
     }
     if (b.name !== undefined && !String(b.name).trim()) return bad(res, 'Name is required');
 
+    // Same rule as createIngredientHandler: a negative cost is invalid input
+    // and must be refused, not silently ignored — see that handler's comment.
+    if (b.cost !== undefined) {
+      const parsedCost = Number(b.cost);
+      if (Number.isFinite(parsedCost) && parsedCost < 0) return bad(res, 'Cost cannot be negative');
+    }
+
     const existing = await Ingredient.findOne({ _id: req.params.ingredientId, restaurantId })
       .select('cost')
       .lean();
@@ -126,11 +141,18 @@ export async function updateIngredient(req, res, next) {
 /**
  * DELETE /ingredients/:ingredientId (spec §6).
  *
- * Referenced means "a recipe line points at it" or "it has ledger history".
- * Either way the row has to survive, or a recipe silently loses a component and
- * the Stock Report grows rows attributed to nothing. What is left for a hard
- * delete is the genuinely disposable case: created by mistake, never stocked,
- * never used — where keeping a tombstone would just be clutter.
+ * Referenced means one of three things: "a recipe line points at it", "it is
+ * itself produced by a `scope: 'production'` recipe" (it's a mix), or "it has
+ * ledger history". The middle condition is the one easiest to mistake for
+ * redundant with the first and drop: a mix's production recipe names the mix
+ * via `match` (see models/v2/Recipe.js), not via a `lines.ingredientId` entry
+ * on that same recipe, so the "used as a line" check alone does not see it —
+ * skipping this check would let deleting a mix hard-delete a row its own
+ * recipe still points at. In any of the three cases the row has to survive, or
+ * a recipe silently loses a component and the Stock Report grows rows
+ * attributed to nothing. What is left for a hard delete is the genuinely
+ * disposable case: created by mistake, never stocked, never used — where
+ * keeping a tombstone would just be clutter.
  */
 export async function deleteIngredient(req, res, next) {
   try {

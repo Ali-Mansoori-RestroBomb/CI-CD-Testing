@@ -96,6 +96,17 @@ export async function addStock(req, res, next) {
     if (!Number.isFinite(entered)) return bad(res, 'Enter a number');
     if (entered <= 0) return bad(res, 'Enter how much arrived');
 
+    // Checked before anything moves — the ledger write below cannot be undone,
+    // so a negative cost must be refused here rather than after the stock has
+    // already landed. A negative cost is invalid input, not a value to silently
+    // ignore: it would corrupt the `value = stock × cost` figure the stock list
+    // computes. Same rule enforced in ingredient.controller.js's
+    // createIngredientHandler and updateIngredient.
+    if (req.body?.cost !== undefined) {
+      const parsedCost = Number(req.body.cost);
+      if (Number.isFinite(parsedCost) && parsedCost < 0) return bad(res, 'Cost cannot be negative');
+    }
+
     const ing = await loadOwned(restaurantId, req.params.ingredientId);
     if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
 

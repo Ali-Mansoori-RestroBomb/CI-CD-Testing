@@ -331,6 +331,22 @@ describe('addStock', () => {
     assert.equal(stored.stock, 12, 'the database must hold the true post-write stock');
     await assertInvariant();
   });
+
+  // Added per code-review Finding C on Task 6: a negative cost was previously
+  // silently ignored here (stock still moved, cost left untouched), while
+  // createIngredientHandler silently persisted it. Now all three handlers
+  // refuse it as a 400, and — because the check runs before applyStockChange —
+  // refusing must leave stock untouched too, not just the cost.
+  it('(j) a negative cost is refused, and nothing moves', async () => {
+    const ing = await make({ name: 'Paneer', stock: 0, cost: 300 });
+    const res = mockRes();
+    await ctrl.addStock(mockReq(ing._id, { quantity: 2, cost: -5 }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.equal(after.stock, 0, 'a refused request must not move stock either');
+    assert.equal(after.cost, 300, 'cost must be unchanged');
+    assert.equal(await StockLog.countDocuments({ ingredientId: ing._id }), 0);
+  });
 });
 
 describe('wasteStock', () => {
