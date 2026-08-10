@@ -1,4 +1,4 @@
-// client/src/hooks/usePullToRefresh.js
+// customer-pwa/src/hooks/usePullToRefresh.js
 // Pull down to refetch, for windows where the browser's own gesture is gone.
 //
 // Refetch, never reload: a reload on a POS screen would discard an unsaved cart and

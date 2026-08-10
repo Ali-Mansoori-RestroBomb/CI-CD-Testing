@@ -1,4 +1,4 @@
-// client/src/hooks/__tests__/usePullToRefresh.test.jsx
+// customer-pwa/src/hooks/__tests__/usePullToRefresh.test.jsx
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import usePullToRefresh, { THRESHOLD_PX } from '../usePullToRefresh.js';

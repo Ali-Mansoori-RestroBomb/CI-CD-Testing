@@ -282,8 +282,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   }, [restaurantId, deliveryPinCode, deliveryCoords, orderType, deliveryOnly]);
 
   const refreshCustomerBill = useCallback(() => {
-    if (!tableInfo?.restaurantId || !effectiveTableToken) return;
-    getSessionStatus(tableInfo.restaurantId, effectiveTableToken, { includeCustomerBill: true })
+    if (!tableInfo?.restaurantId || !effectiveTableToken) return Promise.resolve();
+    return getSessionStatus(tableInfo.restaurantId, effectiveTableToken, { includeCustomerBill: true })
       .then((data) => {
         setBillRequestedAtFromServer(data?.billRequestedAt ?? null);
         if (data?.sessionPaymentStatus) setSessionPaymentStatus(data.sessionPaymentStatus);
@@ -292,7 +292,30 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       .catch(() => {});
   }, [tableInfo?.restaurantId, effectiveTableToken]);
 
-  const pull = usePullToRefresh(refreshCustomerBill);
+  // Same fetch + merge as the subscribeMenuAvailability socket handler below — extracted
+  // so both the socket push and the pull-to-refresh gesture share one code path instead
+  // of two copies of "getPublicMenu then merge items into menu" drifting apart.
+  const refreshMenuAvailability = useCallback(() => {
+    const rid = tableInfo?.restaurantId;
+    if (!rid) return Promise.resolve();
+    return getPublicMenu(rid)
+      .then((data) => {
+        if (data?.items) setMenu((prev) => (prev ? { ...prev, items: data.items } : data));
+      })
+      .catch(() => {});
+  }, [tableInfo?.restaurantId]);
+
+  // Both refreshCustomerBill and refreshMenuAvailability already catch their own network
+  // errors internally (each screen renders its own error state; the gesture must not
+  // invent a second one) — allSettled here is belt-and-braces so that even if one of them
+  // is ever refactored to reject, the other still finishes before the indicator settles,
+  // instead of Promise.all short-circuiting on the first rejection.
+  const pull = usePullToRefresh(
+    useCallback(
+      () => Promise.allSettled([refreshCustomerBill(), refreshMenuAvailability()]),
+      [refreshCustomerBill, refreshMenuAvailability]
+    )
+  );
 
   // When on Orders/Bill view, fetch session status + authoritative bill (discounts / voids)
   useEffect(() => {
@@ -1011,15 +1034,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   useEffect(() => {
     const rid = tableInfo?.restaurantId;
     if (!rid) return;
-    const cleanup = subscribeMenuAvailability(rid, () => {
-      getPublicMenu(rid)
-        .then((data) => {
-          if (data?.items) setMenu((prev) => (prev ? { ...prev, items: data.items } : data));
-        })
-        .catch(() => {});
-    });
+    const cleanup = subscribeMenuAvailability(rid, () => { refreshMenuAvailability(); });
     return cleanup;
-  }, [tableInfo?.restaurantId]);
+  }, [tableInfo?.restaurantId, refreshMenuAvailability]);
 
   useEffect(() => {
     if (
