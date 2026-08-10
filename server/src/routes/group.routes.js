@@ -1,29 +1,46 @@
 import { Router } from 'express';
 import { authenticate, requireGroupContext } from '../middleware/auth.middleware.js';
+import { enforceGroupPermissions } from '../middleware/groupPermissions.middleware.js';
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
 
 const router = Router();
 
-router.get('/group/me', authenticate, requireGroupContext, getGroupMe);
-router.post('/group/branches/:rid/enter', authenticate, requireGroupContext, enterBranch);
-router.get('/group/summary', authenticate, requireGroupContext, getGroupSummary);
-router.get('/group/reports/sales', authenticate, requireGroupContext, getGroupSalesReportByType);
-router.get('/group/reports/sales/:type', authenticate, requireGroupContext, getGroupSalesReportByType);
-router.get('/group/reports/expenses', authenticate, requireGroupContext, getGroupExpenseReport);
-router.get('/group/reports/discounts', authenticate, requireGroupContext, getGroupDiscountsReport);
-router.get('/group/reports/offers', authenticate, requireGroupContext, getGroupOffersReport);
-router.get('/group/reports/leaderboard', authenticate, requireGroupContext, getGroupLeaderboard);
-router.get('/group/reports/payments', authenticate, requireGroupContext, getGroupPaymentsReport);
-router.get('/group/reports/export/:report', authenticate, requireGroupContext, exportGroupReport);
-router.get('/group/offers', authenticate, requireGroupContext, getGroupOffers);
-router.post('/group/offers', authenticate, requireGroupContext, createGroupOffers);
-router.patch('/group/offers/toggle', authenticate, requireGroupContext, toggleGroupOffers);
-router.post('/group/resume', authenticate, resumeGroup);
-router.get('/group/finance/pnl', authenticate, requireGroupContext, getGroupPnl);
-router.get('/group/finance/gst', authenticate, requireGroupContext, getGroupGst);
-router.get('/group/finance/cash', authenticate, requireGroupContext, getGroupCash);
-router.get('/group/finance/approvals', authenticate, requireGroupContext, getGroupApprovals);
-router.post('/group/finance/approvals/:rid/:expenseId', authenticate, requireGroupContext, actGroupApproval);
+/**
+ * Every chain-console route runs the same three gates, in this order:
+ * authenticate (who are you) → requireGroupContext (are you in this chain)
+ * → enforceGroupPermissions (which parts of it).
+ *
+ * The order is load-bearing: enforceGroupPermissions reads req.user, which
+ * only exists once authenticate has run. Mounting it with `router.use` would
+ * put it BEFORE these per-route gates, leaving req.user undefined so the
+ * middleware falls through its first line and enforces nothing — installed
+ * but silent. viewOnly.middleware.js documents the same trap.
+ */
+const chainGate = [authenticate, requireGroupContext, enforceGroupPermissions];
+
+router.get('/group/me', ...chainGate, getGroupMe);
+router.post('/group/branches/:rid/enter', ...chainGate, enterBranch);
+router.get('/group/summary', ...chainGate, getGroupSummary);
+router.get('/group/reports/sales', ...chainGate, getGroupSalesReportByType);
+router.get('/group/reports/sales/:type', ...chainGate, getGroupSalesReportByType);
+router.get('/group/reports/expenses', ...chainGate, getGroupExpenseReport);
+router.get('/group/reports/discounts', ...chainGate, getGroupDiscountsReport);
+router.get('/group/reports/offers', ...chainGate, getGroupOffersReport);
+router.get('/group/reports/leaderboard', ...chainGate, getGroupLeaderboard);
+router.get('/group/reports/payments', ...chainGate, getGroupPaymentsReport);
+router.get('/group/reports/export/:report', ...chainGate, exportGroupReport);
+router.get('/group/offers', ...chainGate, getGroupOffers);
+router.post('/group/offers', ...chainGate, createGroupOffers);
+router.patch('/group/offers/toggle', ...chainGate, toggleGroupOffers);
+// No requireGroupContext: this is how a branch session returns to the chain
+// console, so the caller is not in group context yet. /group/resume is on the
+// always-allowed list, so the permission gate passes it through regardless.
+router.post('/group/resume', authenticate, enforceGroupPermissions, resumeGroup);
+router.get('/group/finance/pnl', ...chainGate, getGroupPnl);
+router.get('/group/finance/gst', ...chainGate, getGroupGst);
+router.get('/group/finance/cash', ...chainGate, getGroupCash);
+router.get('/group/finance/approvals', ...chainGate, getGroupApprovals);
+router.post('/group/finance/approvals/:rid/:expenseId', ...chainGate, actGroupApproval);
 
 export default router;
