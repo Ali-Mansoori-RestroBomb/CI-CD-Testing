@@ -119,6 +119,7 @@ describe('produceStock', () => {
     assert.equal(produced.length, 1);
     assert.equal(produced[0].quantity, 4);
     assert.equal(String(produced[0].ingredientId), String(sambar._id));
+    await assertInvariant();
   });
 
   it('(d) too little of one input refuses the whole batch and moves nothing', async () => {
@@ -153,6 +154,7 @@ describe('produceStock', () => {
       await ctrl.produceStock(mockReq(sambar._id, { batches }), res, (e) => { throw e; });
       assert.equal(res.statusCode, 400, `batches ${batches} should be refused`);
     }
+    await assertInvariant();
   });
 
   it('(g) a line whose unit differs from its ingredient unit is converted', async () => {
@@ -167,6 +169,15 @@ describe('produceStock', () => {
     await ctrl.produceStock(mockReq(mix._id, { batches: 2 }), mockRes(), (e) => { throw e; });
     assert.equal((await Ingredient.findById(chilli._id).lean()).stock, 0.4);
     await assertInvariant();
+  });
+
+  it('(i) another restaurant\'s ingredient is not found', async () => {
+    const other = await Ingredient.create({
+      restaurantId: new mongoose.Types.ObjectId(), name: 'Theirs', unit: 'kg', kind: 'made', stock: 0,
+    });
+    const res = mockRes();
+    await ctrl.produceStock(mockReq(other._id, { batches: 1 }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 404);
   });
 });
 
@@ -185,5 +196,15 @@ describe('previewProduce', () => {
     assert.equal(byName['Toor dal'].available, 5);
     assert.equal(byName['Tamarind'].short, true);
     assert.equal(byName['Toor dal'].short, false);
+    await assertInvariant();
+  });
+
+  it('(i) another restaurant\'s ingredient is not found', async () => {
+    const other = await Ingredient.create({
+      restaurantId: new mongoose.Types.ObjectId(), name: 'Theirs', unit: 'kg', kind: 'made', stock: 0,
+    });
+    const res = mockRes();
+    await ctrl.previewProduce(mockReq(other._id), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 404);
   });
 });
