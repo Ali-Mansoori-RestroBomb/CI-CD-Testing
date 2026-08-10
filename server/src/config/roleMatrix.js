@@ -85,14 +85,6 @@ export const ROLE_MATRIX = {
     cashier: "none",
     captain: "none",
     accountant: "none"
-  },
-  "kiosk-settings": {
-    manager: "none",
-    supervisor: "none",
-    kitchen: "none",
-    cashier: "none",
-    captain: "none",
-    accountant: "none"
   }
 };
 
@@ -387,18 +379,16 @@ export const FEATURE_MATRIX = {
       captain: "none",
       accountant: "none"
     },
-    support: {
-      manager: "full",
+    "kiosk-settings": {
+      manager: "none",
       supervisor: "none",
       kitchen: "none",
       cashier: "none",
       captain: "none",
       accountant: "none"
-    }
-  },
-  "kiosk-settings": {
-    "kiosk-settings": {
-      manager: "none",
+    },
+    support: {
+      manager: "full",
       supervisor: "none",
       kitchen: "none",
       cashier: "none",

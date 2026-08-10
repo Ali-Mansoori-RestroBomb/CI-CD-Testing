@@ -157,16 +157,11 @@ export const MODULES = [
       { key: 'payments', label: 'Payment details & UPI QR' },
       { key: 'printers', label: 'Printers & agents' },
       { key: 'data', label: 'Data export & deletion' },
+      // Mounted via `router.use('/:rid', kioskRoutes)` in restaurant.routes.js,
+      // so the segment never appeared in a route file.
+      { key: 'kiosk-settings', label: 'Kiosk mode' },
       { key: 'support', label: 'Support tickets' },
     ],
-    actions: [],
-  },
-  {
-    key: 'kiosk-settings',
-    label: 'Kiosk mode',
-    hint: 'Self-order kiosk configuration',
-    // Mounted via `router.use('/:rid', kioskRoutes)` in restaurant.routes.js.
-    segments: [{ key: 'kiosk-settings', label: 'Kiosk settings' }],
     actions: [],
   },
 ];
