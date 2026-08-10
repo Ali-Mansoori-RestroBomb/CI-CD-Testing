@@ -21,6 +21,19 @@
   *:focus-visible {
     @apply outline-none ring-2 ring-primary-500 ring-offset-2;
   }
+
+  /* A TV is driven by a D-pad when the mouse goes missing. Without a visible ring,
+     navigating the board is guesswork. :focus-visible keeps mouse/touch untouched.
+     !important: many components (Button.jsx included) ship their own
+     `focus:outline-none`, a class selector — more specific than the rule above —
+     which would otherwise cancel the ring on exactly the DONE / Mark Served buttons
+     a D-pad hits most. No border-radius override here: modern browsers already
+     round the outline to match each element's own corners, and forcing one would
+     reshape every focused control (e.g. rounded-lg buttons) to a flat 4px on focus. */
+  :focus-visible {
+    outline: 3px solid #ea580c !important;
+    outline-offset: 2px !important;
+  }
 }
 
 /* Subtle enter animation for the Direction-D inventory screens (home + jobs). */
