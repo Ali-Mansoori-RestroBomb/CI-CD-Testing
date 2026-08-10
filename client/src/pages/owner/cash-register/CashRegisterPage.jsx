@@ -100,6 +100,12 @@ export default function CashRegisterPage() {
       .finally(() => setSavingFloat(false));
   };
 
+  // Whole days the drawer has been open — a drawer left running across days is why
+  // the register's total can dwarf a one-day sales report.
+  const daysOpen = current?.open && current?.openedAt
+    ? Math.floor((Date.now() - new Date(current.openedAt).getTime()) / 86400000)
+    : 0;
+
   return (
     <div>
       <PageHeader
@@ -133,7 +139,20 @@ export default function CashRegisterPage() {
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <p className="text-sm text-gray-500">Drawer open since {new Date(current.openedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {current.openedByName}</p>
+            {/* Date, not just a clock time. A drawer left open for days showed only
+                "open since 10:42 pm", which reads as tonight — so the register's
+                running total (every day since it opened) looked like it disagreed
+                with a one-day sales report. The span is the whole explanation. */}
+            <p className="text-sm text-gray-500">
+              Drawer open since {new Date(current.openedAt).toLocaleString('en-IN', {
+                day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+              })} · {current.openedByName}
+              {daysOpen >= 1 && (
+                <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                  open {daysOpen} {daysOpen === 1 ? 'day' : 'days'} — totals cover the whole span
+                </span>
+              )}
+            </p>
             {canOperate && <Button variant="secondary" onClick={() => setClosing(true)}>Count &amp; close</Button>}
           </div>
 

@@ -190,12 +190,20 @@ export async function openShift(req, res, next) {
 
 /**
  * Break down sales by payment method for the drawer view: per method (cash / upi / card /
- * online) return order count, amount, discount given, and the top items sold on that method.
+ * online) return order count, amount, discount given, and EVERY item sold on that method.
+ *
+ * This used to return only the top 8 by quantity, with nothing on screen saying so. On a
+ * real shift that hid 15 of 23 cash items and 10 of 18 UPI ones — an owner reconciling a
+ * drawer saw a list that looked complete and simply did not contain what they had sold.
+ * The client decides how many to show; the server no longer decides what is worth seeing.
  * `cash` folds in `manual`; null/other payment methods bucket into `online` (mirrors the
  * existing cash/digital sums so the counts line up with the amounts already shown).
  * Orders must be fetched with `items` + `discountAmount` selected.
  */
-export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
+/** Payload guard only — far above any real menu, so nothing is cut in practice. */
+export const ITEM_ROLLUP_CAP = 300;
+
+export function buildPaymentBreakdown(orders, { topN = ITEM_ROLLUP_CAP } = {}) {
   // A missing payment method = not yet settled (order still cooking / open table) → 'unpaid',
   // NOT 'online'. Only an explicit 'online' method counts as an online sale. Split-tender
   // orders distribute their ₹ across methods via orderTenderBuckets (below).
@@ -235,7 +243,7 @@ export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
   for (const [k, b] of Object.entries(bm)) {
     const items = [...b._items.values()]
       .sort((a, z) => z.qty - a.qty)
-      .slice(0, topN)
+      .slice(0, topN) // a sanity bound on payload size, not an editorial cut
       .map((i) => ({ name: i.name, qty: i.qty, revenue: round2(i.revenue) }));
     out[k] = { count: b.count, amount: round2(b.amount), discount: round2(b.discount), items };
   }

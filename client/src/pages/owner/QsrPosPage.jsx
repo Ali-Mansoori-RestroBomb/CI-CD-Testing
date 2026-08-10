@@ -1125,8 +1125,9 @@ export default function QsrPosPage() {
           {pickerItem && (
             <ItemPickerSheet
               item={pickerItem}
-              effectivePrice={pickerItem.price}
+              effectivePrice={channelPrice(pickerItem, pricingChannel) ?? pickerItem.price}
               zoneVariant={null}
+              channel={pricingChannel}
               spotZone={null}
               globalZoneCfg={null}
               onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}
