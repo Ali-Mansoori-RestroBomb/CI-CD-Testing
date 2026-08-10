@@ -26,8 +26,20 @@ private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34
 // Max bytes per BLE characteristic write
 private const val BLE_CHUNK_SIZE = 180
 
-// 5-minute keep-alive window in milliseconds
-private const val KEEP_ALIVE_MS = 5L * 60L * 1000L
+/**
+ * How long a Bluetooth socket is held open after a print.
+ *
+ * A BT SPP printer accepts ONE connection at a time. Outlets commonly share the
+ * counter printer between this agent and the Swiggy/Zomato partner apps on the same
+ * tablet — so holding the socket for five minutes after every print locked those apps
+ * out for most of service, and their prints locked us out in turn ("Broken pipe",
+ * "read failed, socket might closed or timeout").
+ *
+ * A few seconds is enough to let a KOT and the bill that follows it share one
+ * connection, while handing the printer back straight after. The cost is a ~1-2s
+ * reconnect on the next print, which is the right trade for a printer we do not own.
+ */
+private const val KEEP_ALIVE_MS = 3L * 1000L
 
 // ESC/POS initialisation sequence sent during probe
 private val ESCPOS_INIT = byteArrayOf(0x1B, 0x40)
