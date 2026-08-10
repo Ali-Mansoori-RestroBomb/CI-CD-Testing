@@ -57,6 +57,49 @@ describe('enforceGroupPermissions', () => {
   });
 });
 
+describe('a member inside a branch is still a member', () => {
+  // REGRESSION: entering a branch swaps `role` to the BRANCH role ('custom',
+  // or 'owner' for a CEO), so a role-only check stopped recognising them and
+  // the chain gate switched itself off mid-session. requireGroupContext still
+  // passed the token via its actingAs === 'group' branch, so an R&D exec whose
+  // preset excludes finance entirely could read chain P&L and approve expenses.
+  const branchToken = (groupPerms) => ({
+    role: 'custom',            // NOT 'group_member' — this is the whole trap
+    actingAs: 'group',
+    groupId: 'g1',
+    groupMemberId: 'm1',
+    restaurantId: '64ab00000000000000000001',
+    groupPerms,
+  });
+
+  test('chain ticks still bite while inside a branch', () => {
+    const rnd = branchToken(['overview', 'reports:sales', 'branches:enter']);
+    assert.equal(run(rnd, '/api/v1/group/finance/pnl').passed, false);
+    assert.equal(
+      run(rnd, '/api/v1/group/finance/approvals/64ab/64cd', 'POST').passed,
+      false,
+      'an R&D exec must never approve a chain expense'
+    );
+    // What they DO hold still works.
+    assert.equal(run(rnd, '/api/v1/group/reports/sales/items').passed, true);
+  });
+
+  test('a CEO branch token keeps its own wide grant', () => {
+    // The CEO's branch role is 'owner', so this token looks least like a
+    // member of any of them — it must still be gated by ITS ticks, not waved.
+    const ceo = { ...branchToken(['overview', 'finance']), role: 'owner' };
+    assert.equal(run(ceo, '/api/v1/group/finance/pnl').passed, true);
+    assert.equal(run(ceo, '/api/v1/group/offers', 'POST').passed, false);
+  });
+
+  test('the chain OWNER acting in a branch is still untouched', () => {
+    // No groupMemberId — this is the pre-existing owner flow and must not
+    // start getting filtered.
+    const owner = { role: 'owner', actingAs: 'group', groupId: 'g1', restaurantId: 'r1' };
+    assert.equal(run(owner, '/api/v1/group/finance/pnl').passed, true);
+  });
+});
+
 describe('mount ordering', () => {
   test('an unauthenticated request is not silently allowed through', () => {
     // If enforceGroupPermissions ever runs before `authenticate`, req.user is

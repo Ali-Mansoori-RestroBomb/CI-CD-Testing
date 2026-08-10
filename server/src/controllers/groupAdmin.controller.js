@@ -2,6 +2,7 @@ import RestaurantGroup from '../models/RestaurantGroup.js';
 import Restaurant from '../models/Restaurant.js';
 import Staff, { normalizeStaffPhone } from '../models/Staff.js';
 import GroupMember from '../models/GroupMember.js';
+import Session from '../models/Session.js';
 import { sanitizeGroupPermissions } from '../config/groupModules.js';
 import { sanitizePermissions } from '../config/modules.js';
 import { GROUP_ROLE_PRESETS } from '../config/groupRoles.js';
@@ -250,6 +251,27 @@ export async function createMember(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/**
+ * Kill every live session this member holds.
+ *
+ * `isActive: false` is only read at LOGIN. Without this, a deactivated
+ * executive keeps their existing JWT — and every power it carries — until it
+ * expires. Staff has done this on deactivate, role change, permission change
+ * and password reset for exactly this reason (staff.controller.js); chain
+ * members were the one identity that did not.
+ *
+ * Keyed on userId alone: a member's console session is stored under
+ * userModel 'RestaurantGroup' and their branch session under 'Restaurant', so
+ * filtering by model would leave one of the two alive. The member's _id is
+ * theirs alone, so it cannot over-match.
+ */
+async function revokeMemberSessions(memberId) {
+  await Session.updateMany(
+    { userId: memberId, isRevoked: false },
+    { $set: { isRevoked: true, revokedAt: new Date() } }
+  );
+}
+
 export async function updateMember(req, res, next) {
   try {
     const payload = buildMemberPayload(req.body, req.params.id);
@@ -261,6 +283,12 @@ export async function updateMember(req, res, next) {
       { new: true }
     ).select('-passwordHash');
     if (!member) return res.status(404).json({ error: 'Member not found' });
+    // Only when the edit actually moved access. A rename should not sign
+    // someone out mid-shift, but a narrowed tick list must bite immediately —
+    // the whole point of narrowing is usually that it is now urgent.
+    if ('permissions' in update || 'branches' in update) {
+      await revokeMemberSessions(member._id);
+    }
     res.json({ member });
   } catch (err) { next(err); }
 }
@@ -275,6 +303,7 @@ export async function deactivateMember(req, res, next) {
       { new: true }
     ).select('-passwordHash');
     if (!member) return res.status(404).json({ error: 'Member not found' });
+    await revokeMemberSessions(member._id);
     res.json({ member });
   } catch (err) { next(err); }
 }
@@ -304,6 +333,9 @@ export async function resetMemberPassword(req, res, next) {
       { new: true }
     ).select('-passwordHash');
     if (!member) return res.status(404).json({ error: 'Member not found' });
+    // A password reset is usually a response to a compromise. Leaving the old
+    // sessions alive would keep the attacker signed in.
+    await revokeMemberSessions(member._id);
     res.json({ ok: true });
   } catch (err) { next(err); }
 }

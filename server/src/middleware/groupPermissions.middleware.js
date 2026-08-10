@@ -14,8 +14,22 @@ export const GROUP_MEMBER_ROLE = 'group_member';
  * The group OWNER bypasses this entirely and behaves exactly as before this
  * feature existed. Only `group_member` tokens are filtered.
  */
+/**
+ * Is this token a chain executive, in either of the two states they can hold?
+ *
+ * `role === 'group_member'` is the console session. Once they enter a branch,
+ * `buildBranchToken` swaps `role` to the BRANCH role ('custom', or 'owner' for
+ * a CEO) — so a role check alone stops recognising them mid-session, and the
+ * chain gate silently switches off. `groupMemberId` is stamped on exactly
+ * those branch tokens and on nothing else, which is what makes it the reliable
+ * signal. Checking only the role let an R&D exec approve chain expenses.
+ */
+function isChainMember(user) {
+  return user?.role === GROUP_MEMBER_ROLE || Boolean(user?.groupMemberId);
+}
+
 export function enforceGroupPermissions(req, res, next) {
-  if (req.user?.role !== GROUP_MEMBER_ROLE) return next();
+  if (!isChainMember(req.user)) return next();
 
   const url = String(req.originalUrl || '').split('?')[0];
   if (!url.startsWith(MOUNT)) return next();

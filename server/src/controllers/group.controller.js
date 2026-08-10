@@ -79,6 +79,13 @@ export function buildBranchToken(member, scope, link, groupId) {
     groupMemberId: String(member._id),
     access: effectiveAccess(link.access, scope.access),
     modulePerms: scope.permissions || [],
+    // Carried into the branch so the CHAIN gate keeps enforcing while the
+    // member is inside one. Without it, entering a branch swapped `role` away
+    // from 'group_member' and enforceGroupPermissions stopped recognising
+    // them — an R&D exec whose preset excludes finance could then approve
+    // expenses on /group/finance/approvals. Branch access is governed by
+    // `modulePerms`; these govern /group/* and are a different list.
+    groupPerms: member.permissions || [],
     email: member.email,
   };
 }

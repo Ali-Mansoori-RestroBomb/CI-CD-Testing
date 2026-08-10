@@ -1,4 +1,5 @@
 import Staff, { normalizeStaffPhone } from '../models/Staff.js';
+import GroupMember from '../models/GroupMember.js';
 import CustomRole from '../models/CustomRole.js';
 import { sanitizePermissions } from '../config/modules.js';
 import Restaurant from '../models/Restaurant.js';
@@ -57,11 +58,21 @@ async function findIdentityClash({ email, phone, excludeId } = {}) {
   if (email) or.push({ email });
   if (phone) or.push({ phone });
   if (!or.length) return null;
-  return Staff.findOne({
-    $or: or,
-    isActive: { $ne: false },
-    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
-  }).lean();
+
+  // Chain executives share this identity space: the login resolver in
+  // auth.controller.js tries Staff before GroupMember, so a branch account
+  // created on an executive's email would shadow them out of their own chain
+  // console. groupAdmin.controller.js already refuses the reverse; without
+  // this the guard only held in one direction.
+  const [staff, member] = await Promise.all([
+    Staff.findOne({
+      $or: or,
+      isActive: { $ne: false },
+      ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    }).lean(),
+    GroupMember.findOne({ $or: or, isActive: { $ne: false } }).select('_id name email phone').lean(),
+  ]);
+  return staff || member;
 }
 
 /**
