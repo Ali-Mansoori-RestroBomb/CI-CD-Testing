@@ -2239,6 +2239,28 @@ Two systems write `MenuItem.isAvailable`: `deductItemStock` force-sets it from a
 
 The two systems are not in conflict *within one outlet* once Task 6's guard is in place: legacy outlets run the counter, v2 outlets run the rule engine, never both. That mutual exclusion is what this task pins. The legacy counter and its cron are deleted in **Slice 7**, once the last outlet has cut over.
 
+**One half of that is false as written, and this task must fix it, not document it.**
+`startStockResetCron` (`cron.service.js:494`) is a single platform-wide `updateMany`:
+
+```js
+{ stockTrackingEnabled: true, dailyStock: { $gt: 0 } }
+```
+
+No `restaurantId` filter, no flag check. Verified: `migrate-inventory-v2.js` never clears
+`stockTrackingEnabled`, and `menu.controller.js:341` still lets an owner set it. So a
+cut-over outlet carrying any dish with `stockTrackingEnabled: true` gets
+`isAvailable: true` force-set at midnight — overriding whatever the v2 rule engine
+decided. That is the two-owners bug exactly, and **Task 6's guard does not prevent it**:
+the guard is on the punch path, and this is a cron.
+
+So Task 9 gains real work: the reset must skip outlets on v2. Everything else about
+"do not delete the legacy mechanism" stands.
+
+Note for a later slice, not this one: `menu.controller.js` will still happily enable
+`stockTrackingEnabled` on a v2 outlet. Harmless once the cron skips them — the counter
+is only *written* on the guarded punch path — but it is a confusing switch to leave
+in the UI. Slice 5 owns the menu screens.
+
 - [ ] **Step 1: Write the failing test**
 
 Create `server/src/services/v2/soldOutOwnership.test.js`:
@@ -2281,7 +2303,9 @@ function ownerFixture() {
 }
 
 describe('sold-out has exactly one owner per outlet', () => {
-  it('(a) a legacy outlet routes to the legacy engine, so its per-dish counter still governs', async () => {
+  // (a) and (b) below duplicate stockRouter.test.js. Keep them only if you can
+  // say what they add; otherwise drop them and lead with (c).
+  it("(a) a legacy outlet routes to the legacy engine, so its per-dish counter still governs", async () => {
     const r = await Restaurant.create({ name: 'Legacy', owner: ownerFixture() });
     assert.equal(await router.isInventoryV2(r._id), false);
   });
@@ -2293,31 +2317,25 @@ describe('sold-out has exactly one owner per outlet', () => {
     assert.equal(await router.isInventoryV2(r._id), true);
   });
 
-  it('(c) the punch path guards the per-dish counter on the flag, so the two never both run', () => {
-    // The two-owners bug is both mechanisms running for ONE outlet. The guard
-    // is what makes them mutually exclusive; without it, a v2 outlet would have
-    // its dishes force-marked sold out by a counter the rule engine knows
-    // nothing about.
-    const src = readFileSync(new URL('../../controllers/order.controller.js', import.meta.url), 'utf8');
-    assert.match(src, /if \(!\(await isInventoryV2\(restaurantId\)\)\) \{\s*await deductItemStock\(/,
-      'deductItemStock must be guarded by the flag, not called unconditionally');
-    assert.equal(
-      /^\s*await deductItemStock\(/m.test(src.replace(/if \(!\(await isInventoryV2\(restaurantId\)\)\) \{\s*await deductItemStock\([^)]*\);\s*\}/g, '')),
-      false,
-      'no unguarded deductItemStock call may remain',
-    );
+  // (c) and (d) are BEHAVIOURAL, not source-text. Task 6's review replayed
+  // source assertions against nine mutations of the real source and six
+  // survived — including a guard-polarity flip. Do not assert on file contents.
+
+  it('(c) the midnight reset leaves a v2 outlet alone', async () => {
+    // The real two-owners bug, and Task 6's guard does NOT cover it: the guard
+    // is on the punch path, this is a cron. Seed TWO outlets — one legacy, one
+    // v2 — each with a sold-out, stock-tracked dish, run the reset body, and
+    // assert the legacy dish came back and the v2 dish did not.
   });
 
-  it('(d) the legacy counter and its cron still exist — they retire in Slice 7', () => {
-    const src = readFileSync(new URL('../../controllers/order.controller.js', import.meta.url), 'utf8');
-    const cron = readFileSync(new URL('../cron.service.js', import.meta.url), 'utf8');
-    assert.match(src, /function deductItemStock/,
-      'deleting this now would stop legacy outlets selling dishes out');
-    assert.match(cron, /startStockResetCron/,
-      'removing the reset would strand legacy sold-out dishes sold out forever');
+  it('(d) the midnight reset still revives a legacy outlet, or dishes strand sold out forever', async () => {
+    // The other half. Whatever excludes v2 outlets must not exclude legacy ones.
   });
 });
 ```
+
+Extract the cron's `updateMany` into an exported function so the body can be
+driven directly — `cron.schedule` is not something a test should wait on.
 
 - [ ] **Step 2: Run it, confirm it fails**
 
@@ -2343,18 +2361,40 @@ Do **not** delete anything. Add a comment above `async function deductItemStock(
  */
 ```
 
-- [ ] **Step 4: Document why the reset cron stays**
+- [ ] **Step 4: Make the reset cron skip v2 outlets — this is the real fix**
 
-Again, change no behaviour. Add a comment above the `updateMany` inside `startStockResetCron` in `server/src/services/cron.service.js`:
+In `server/src/services/cron.service.js`, extract the reset body into an exported
+function (so it is testable without `cron.schedule`) and exclude cut-over outlets:
 
 ```js
-        // Resets the legacy per-dish counter and clears yesterday's sold-out
-        // marks. For a legacy outlet this is what lets a dish that sold out
-        // come back the next day — removing the isAvailable reset would strand
-        // it sold out forever. v2 outlets do not use stockTrackingEnabled, so
-        // this touches none of their dishes.
-        // Retires in Slice 7 with deductItemStock.
+/**
+ * Resets the legacy per-dish counter and clears yesterday's sold-out marks.
+ * For a LEGACY outlet this is what lets a dish that sold out come back the next
+ * day — removing the isAvailable reset would strand it sold out forever.
+ *
+ * v2 outlets are excluded. The original query had no restaurant filter at all,
+ * so a cut-over outlet still carrying stockTrackingEnabled dishes (migration
+ * never clears the field, and the menu editor still sets it) had isAvailable
+ * force-set to true at midnight, overriding the rule engine. That is the
+ * two-owners bug; Task 6's guard does not reach it, because that guard is on
+ * the punch path and this is a cron.
+ *
+ * Retires in Slice 7 with deductItemStock.
+ */
+export async function resetDailyStock() {
+  const v2 = await Restaurant.find({ 'flags.inventoryV2': true }).select('_id').lean();
+  const query = { stockTrackingEnabled: true, dailyStock: { $gt: 0 } };
+  if (v2.length) query.restaurantId = { $nin: v2.map((r) => r._id) };
+  return MenuItem.updateMany(query, [
+    { $set: { stockRemaining: '$dailyStock', isAvailable: true, unavailableReason: null } },
+  ]);
+}
 ```
+
+`startStockResetCron` then just schedules it, keeping its existing try/catch and
+log line. Check whether `Restaurant` is already imported in `cron.service.js`
+before adding an import — a duplicate declaration is a SyntaxError, and that
+exact trap was live in Task 8's plan.
 
 - [ ] **Step 5: Run it plus the order suites**
 
