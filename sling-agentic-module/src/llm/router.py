@@ -79,6 +79,11 @@ TASK_ROUTING: dict[str, str] = {
     # Bulk / high-volume tasks -- route to cheapest available
     "rewriting": "openai_compatible",
     "conversation": "openai_compatible",
+
+    # Vision extraction (images / PDFs -> structured JSON). Gemini-only: it is
+    # the sole provider whose supports_vision is True. Deliberately a NEW key
+    # rather than rerouting "extraction", so no existing traffic changes path.
+    "vision_extraction": "gemini",
 }
 
 # Fallback order: if provider A fails, try provider B.
@@ -86,6 +91,10 @@ TASK_ROUTING: dict[str, str] = {
 _FALLBACK_ORDER: dict[str, str | None] = {
     "openai_compatible": "anthropic",
     "anthropic": "openai_compatible",
+
+    # No fallback by design. Vision extraction is async, human-reviewed, and
+    # retryable; falling back to a ~100x pricier provider is worse than failing.
+    "gemini": None,
 }
 
 # Default fallback provider name when a task_type isn't in TASK_ROUTING.
@@ -140,6 +149,14 @@ class LLMRouter:
                 self._providers["anthropic"] = AnthropicProvider()
             except Exception as e:
                 log.warning("anthropic_provider_init_failed", error=str(e))
+
+        # Google Gemini (vision extraction; first slice of the Gemini migration)
+        if os.getenv("GEMINI_API_KEY"):
+            from src.llm.gemini_provider import GeminiProvider
+            try:
+                self._providers["gemini"] = GeminiProvider()
+            except Exception as e:
+                log.warning("gemini_provider_init_failed", error=str(e))
 
         # Add more providers here:
         #
