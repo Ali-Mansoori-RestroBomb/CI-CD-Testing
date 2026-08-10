@@ -71,6 +71,31 @@ describe('KOT printer routing is per-store opt-in', () => {
   });
 });
 
+describe('Kitchen screens (Android TV) is per-store opt-in', () => {
+  // House rule: new features ship flag-gated, off everywhere, Sip & Kush first.
+  // An outlet without flags.tvKds must not see the section at all — not a
+  // disabled one, not an empty one — same shape as the kot-routing opt-in above.
+  const kitchenSections = (r) =>
+    (getVisibleCategories(r).find((c) => c.id === 'kitchen')?.sections ?? []).map((s) => s.id);
+
+  it('is absent for a store without the flag', () => {
+    expect(kitchenSections(base)).not.toContain('kitchen-screens');
+  });
+
+  it('is absent when the flag is explicitly off', () => {
+    expect(kitchenSections({ ...base, flags: { tvKds: false } })).not.toContain('kitchen-screens');
+  });
+
+  it('is present for a store that has opted in', () => {
+    expect(kitchenSections({ ...base, flags: { tvKds: true } })).toContain('kitchen-screens');
+  });
+
+  it('leaves printer-mode and the normal kitchen sections visible either way', () => {
+    expect(kitchenSections(base)).toContain('printer-mode');
+    expect(kitchenSections({ ...base, flags: { tvKds: true } })).toContain('printer-mode');
+  });
+});
+
 describe('UPI payment QR lives under Billing & charges', () => {
   // It used to sit under Fast POS. That category is gated on the fastPos plan
   // feature — so a store without Fast POS could not open its own UPI settings,

@@ -169,11 +169,24 @@ export async function claimPairing(req, res, next) {
  * restaurantKdsRouter (see pairing.routes.js), mounted at
  * /api/v1/restaurants/me/kds in app.js — deliberately NOT under /print-agent,
  * since pairing a screen is generalised away from print-agent pairing.
+ *
+ * Gated on Restaurant.flags.tvKds — OFF everywhere by default (standing
+ * rollout rule: new features ship flag-gated, Sip & Kush first). The Settings
+ * UI hides the "Pair a kitchen screen" button when the flag is off, but that
+ * alone doesn't stop someone calling this endpoint directly, so the refusal
+ * lives here too. claimKdsPairing and revokeKdsDevice are deliberately NOT
+ * gated — a screen paired while the flag was on must stay revocable after
+ * it's turned off, and the TV itself has no notion of the flag at all.
  */
 export async function startKdsPairing(req, res, next) {
   try {
     const restaurantId = req.user?.restaurantId;
     if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const restaurant = await Restaurant.findById(restaurantId).select('flags.tvKds').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.flags?.tvKds !== true) {
+      return res.status(403).json({ error: 'Kitchen screens are not enabled for this restaurant' });
+    }
     const deviceLabel = String(req.body?.deviceLabel || '').trim().slice(0, 80) || undefined;
 
     let session = null;

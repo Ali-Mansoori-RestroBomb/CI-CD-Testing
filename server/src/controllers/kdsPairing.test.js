@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 describe('KDS pairing', () => {
-  let mongod, app, Restaurant, PairingSession, restaurant;
+  let mongod, app, Restaurant, PairingSession, startKdsPairing, restaurant;
 
   before(async () => {
     process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
@@ -15,7 +15,8 @@ describe('KDS pairing', () => {
     await mongoose.connect(mongod.getUri());
     Restaurant = (await import('../models/Restaurant.js')).default;
     PairingSession = (await import('../models/PairingSession.js')).default;
-    const { startKdsPairing, claimKdsPairing, claimPairing } = await import('./pairing.controller.js');
+    let claimKdsPairing, claimPairing;
+    ({ startKdsPairing, claimKdsPairing, claimPairing } = await import('./pairing.controller.js'));
     app = express();
     app.use(express.json());
     app.post('/start', (req, _res, next) => { req.user = { restaurantId: String(restaurant._id), role: 'owner' }; next(); }, startKdsPairing);
@@ -28,10 +29,56 @@ describe('KDS pairing', () => {
 
   beforeEach(async () => {
     await Promise.all([Restaurant.deleteMany({}), PairingSession.deleteMany({})]);
+    // flags.tvKds: true — this whole describe block is exercising pairing
+    // mechanics that predate the flag gate; the gate itself is tested below,
+    // against a restaurant that does NOT carry the flag.
     restaurant = await Restaurant.create({
       name: 'KDS Cafe', slug: 'kds-' + Date.now() + Math.random().toString(36).slice(2, 6), orderType: 'delivery',
       owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      flags: { tvKds: true },
     });
+  });
+
+  // ─────────────────────────────────────────────── flags.tvKds gate (start only)
+
+  /**
+   * House rule: a new feature ships OFF everywhere and is switched on per
+   * store via set-store-flag.js. The UI gate keeps an owner from finding the
+   * button, but the endpoint has to refuse on its own — otherwise the
+   * feature is reachable by anyone who knows the URL regardless of the flag.
+   * Claim and revoke are deliberately NOT gated: a screen paired before the
+   * flag was turned off must still be revocable.
+   */
+  test('start refuses when flags.tvKds is off — the default for every store', async () => {
+    const offRestaurant = await Restaurant.create({
+      name: 'No Flag Cafe', slug: 'kds-noflag-' + Date.now() + Math.random().toString(36).slice(2, 6), orderType: 'delivery',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      // flags.tvKds intentionally absent — the schema default (false) is the case that matters.
+    });
+    const offApp = express();
+    offApp.use(express.json());
+    offApp.post('/start', (req, _res, next) => { req.user = { restaurantId: String(offRestaurant._id), role: 'owner' }; next(); }, startKdsPairing);
+
+    const res = await request(offApp).post('/start').send({ deviceLabel: 'Kitchen TV' });
+    assert.equal(res.status, 403, JSON.stringify(res.body));
+    assert.match(res.body.error, /not enabled/i);
+
+    const count = await PairingSession.countDocuments({ restaurantId: offRestaurant._id });
+    assert.equal(count, 0, 'no pairing session must be created while the flag is off');
+  });
+
+  test('start refuses when flags.tvKds is explicitly false, same as absent', async () => {
+    const offRestaurant = await Restaurant.create({
+      name: 'Explicit Off Cafe', slug: 'kds-explicitoff-' + Date.now() + Math.random().toString(36).slice(2, 6), orderType: 'delivery',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      flags: { tvKds: false },
+    });
+    const offApp = express();
+    offApp.use(express.json());
+    offApp.post('/start', (req, _res, next) => { req.user = { restaurantId: String(offRestaurant._id), role: 'owner' }; next(); }, startKdsPairing);
+
+    const res = await request(offApp).post('/start').send({});
+    assert.equal(res.status, 403, JSON.stringify(res.body));
   });
 
   test('start issues a 6-character code marked as a kitchen screen', async () => {
@@ -150,6 +197,7 @@ describe('KDS pairing — mounted through the real app.js', () => {
     restaurant = await Restaurant.create({
       name: 'KDS Cafe', slug: 'kds-app-' + Date.now() + Math.random().toString(36).slice(2, 6), orderType: 'delivery',
       owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      flags: { tvKds: true },
     });
     ownerToken = signToken({
       id: restaurant._id.toString(),
@@ -208,6 +256,28 @@ describe('KDS pairing — mounted through the real app.js', () => {
       .post('/api/v1/print-agent/kds/pair/claim')
       .send({ code: started.body.shortCode, deviceId: 'tv-real-1', platform: 'android_tv' });
     assert.equal(wrongPath.status, 404, 'the old (wrong) nested-under-print-agent claim path must not exist');
+  });
+
+  test('POST /api/v1/restaurants/me/kds/pair/start refuses through the real app when flags.tvKds is off', async () => {
+    const offRestaurant = await Restaurant.create({
+      name: 'No Flag Cafe App', slug: 'kds-app-noflag-' + Date.now() + Math.random().toString(36).slice(2, 6), orderType: 'delivery',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+    });
+    const offOwnerToken = signToken({
+      id: offRestaurant._id.toString(), restaurantId: offRestaurant._id.toString(),
+      email: offRestaurant.owner.email, role: 'owner',
+    });
+    const tokenHash = crypto.createHash('sha256').update(offOwnerToken).digest('hex');
+    await Session.create({
+      userId: offRestaurant._id, userModel: 'Restaurant', restaurantId: offRestaurant._id,
+      tokenHash, isRevoked: false,
+    });
+
+    const res = await request(app)
+      .post('/api/v1/restaurants/me/kds/pair/start')
+      .set('Authorization', `Bearer ${offOwnerToken}`)
+      .send({ deviceLabel: 'Kitchen TV' });
+    assert.equal(res.status, 403, JSON.stringify(res.body));
   });
 
   test('the existing print-agent mount is untouched by the new KDS mounts', async () => {

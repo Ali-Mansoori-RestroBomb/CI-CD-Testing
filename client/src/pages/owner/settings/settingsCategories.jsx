@@ -598,8 +598,14 @@ export const SETTINGS_CATEGORIES = [
         // Same devices section as print agents (printer-mode, above) — a
         // paired kitchen screen and a paired print agent are the same kind
         // of thing to an owner, just two different device kinds.
+        //
+        // Flag-gated: house rule is new features ship OFF everywhere and go
+        // to Sip & Kush first (see set-store-flag.js). An outlet without the
+        // flag must not see this section at all, not a disabled one — same
+        // gate shape as kot-routing, above.
         id: 'kitchen-screens',
         label: 'Kitchen screens',
+        gate: (r) => r?.flags?.tvKds === true,
         render: ({ restaurant, notify }) => (
           <KdsScreensSection restaurant={restaurant} notify={notify} />
         ),
