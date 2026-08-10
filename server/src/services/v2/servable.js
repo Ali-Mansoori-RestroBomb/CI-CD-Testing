@@ -76,6 +76,33 @@ export function variantDescriptors(lines) {
 }
 
 /**
+ * The most portions this rule can yield of ANY size it defines.
+ *
+ * `servableFromLines` prices one variant; a dish is one row on the menu and one
+ * row on the inventory page, and both of those ask about the dish, not about a
+ * size. The honest single number for a dish that comes in three sizes is the
+ * best size still cookable — a Biryani with 80 g of rice left is one Half, not
+ * zero Fulls. Any other fold puts a number on the page that disagrees with the
+ * flag on the menu, and the owner cannot tell which of the two is lying.
+ *
+ * A rule whose lines declare no variants is just the base computation.
+ *
+ * @param {Array} lines
+ * @param {Map<string, { stock: number, unit: string, isActive?: boolean }>} ingredientById
+ * @returns {number} portions; 0 when blocked, Infinity when nothing constrains it
+ */
+export function servableAnyVariant(lines, ingredientById) {
+  const variants = variantDescriptors(lines);
+  if (!variants.length) return servableFromLines(lines, ingredientById);
+  let best = 0;
+  for (const v of variants) {
+    const n = servableFromLines(lines, ingredientById, v);
+    if (n > best) best = n;
+  }
+  return best;
+}
+
+/**
  * Can this rule still yield a portion of SOMETHING it defines?
  *
  * The question a menu flag asks, which is not the question `servableFromLines`
@@ -95,9 +122,45 @@ export function variantDescriptors(lines) {
  * @returns {boolean}
  */
 export function isServableAnyVariant(lines, ingredientById) {
-  const variants = variantDescriptors(lines);
-  if (!variants.length) return servableFromLines(lines, ingredientById) > 0;
-  return variants.some((v) => servableFromLines(lines, ingredientById, v) > 0);
+  return servableAnyVariant(lines, ingredientById) > 0;
+}
+
+/**
+ * How many of a combo the outlet can still assemble, from what its parts can serve.
+ *
+ * `servableByItem` maps menuItemId → portions, in `servable()`'s own convention:
+ * Infinity means "nothing gates this". A component absent from the map is
+ * therefore NOT a constraint — nobody gave it a recipe, so stock does not gate
+ * it, and a combo must not go dark because one of its parts is untracked. One
+ * convention, one answer; inventing a second sentinel here is exactly the
+ * divergence this redesign exists to end.
+ *
+ * ONE LEVEL DEEP, deliberately, as legacy is. A component that is itself a combo
+ * contributes whatever the caller put in the map for it — its last published
+ * flag — and is NOT expanded here. Recursing would need a cycle guard (combos can
+ * reference each other) and a resolution order, and neither engine has ever had
+ * them; this terminates instead.
+ *
+ * @param {Array<{ menuItemId: any, quantity?: number }>} comboItems
+ * @param {Map<string, number>} servableByItem
+ * @returns {number} combos servable; 0 when blocked, Infinity when nothing constrains it
+ */
+export function comboServable(comboItems, servableByItem) {
+  // Min over an empty set is Infinity, and that is the right answer: a combo with
+  // no components filled in is misconfigured, not sold out.
+  let min = Infinity;
+  for (const ci of comboItems || []) {
+    const id = String(ci?.menuItemId || '');
+    if (!id) continue;
+    const portions = servableByItem.get(id);
+    const available = portions === undefined ? Infinity : portions;
+    // A combo taking two of a dish needs two portions per combo. Infinity divides
+    // to Infinity, so an ungated component stays ungated whatever its quantity.
+    const perCombo = Number(ci.quantity) > 0 ? Number(ci.quantity) : 1;
+    const n = Math.floor(available / perCombo);
+    if (n < min) min = n;
+  }
+  return min;
 }
 
 /**

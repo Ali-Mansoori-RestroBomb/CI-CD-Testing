@@ -133,22 +133,17 @@ after; the CLI prints this reminder.
 
 ### Known limits to weigh before turning the flag on
 
-Neither blocks cutover, but both are real and neither is fixed here.
+None of these blocks cutover. The first is now closed; the other two are real,
+deliberate, and unchanged.
 
-- **Combos never sell out.** Spec §6 says `servable()` resolves "combos from
-  components"; neither `servable()` nor the migration does. A combo `MenuItem`
-  (`isCombo: true`, `comboItems[]`) normally has no item-scope rule of its own, so it
-  is invisible to the recompute and stays orderable after its components go dark.
-
-  **Correction to what this costs.** Legacy's combo resolution is largely inert:
-  `stockMutator.service.js:337` re-reads each component's `isAvailable` from the database
-  *before* the `bulkWrite` at step 6, so it always sees pre-flip values. Legacy therefore
-  does **not** darken a combo when a single component flips, and does not revive one
-  either — it only darkens when a *sibling* component was already dark. So the regression
-  at cutover is that narrow sibling-already-dark case, not "any outlet selling combos".
-  The conservative advice stands regardless — fixing it properly means teaching
-  `servable()` about `comboItems`, writer and read model together, and a separate task
-  owns that — but do not cite "combos stop working" as the reason; cite the sibling case.
+- ~~**Combos never sell out.**~~ **CLOSED by Task 12.** `comboServable()` now resolves a
+  combo from its components and `recomputeAvailabilityV2` runs a combo pass after the
+  leaf pass, keyed off the answers it just computed in memory. On v2 a combo darkens
+  when any component becomes unmakeable and revives when it comes back — neither of
+  which legacy does, because `stockMutator.service.js:337` re-reads component
+  `isAvailable` from the database *before* its own `bulkWrite` and so always sees
+  pre-flip values. The one case legacy did get right (a *sibling* already dark) is
+  preserved. Cutover is now an improvement on combos, not a regression.
 - **Only `item` scope gates a dish.** `category`, `option`, `bill` and `order_type`
   rules deduct but never darken. That is deliberate: `bill`/`order_type` are per-order
   packaging (running out of bags must not dark the whole menu), `option` is a modifier
@@ -2706,8 +2701,8 @@ the same servableFromLines."
 - Produces: `recomputeAvailabilityV2(restaurantId, ingredientIds) → Promise<{ changed: [] }>`
 
 **DONE.** Both cutover preconditions at the top of this plan are satisfied; see that
-section for what closed each and for the three known limits (combos, scope coverage,
-`stockLink`) that a cutover decision has to weigh.
+section for what closed each and for the known limits (scope coverage and `stockLink`;
+the combo limit listed there is closed by Task 12) that a cutover decision has to weigh.
 
 **This task was missing from the plan and was the reason Slice 2 could not be cut over.**
 Task 9's review established it: `grep -rn "isAvailable" server/src/services/v2/` (minus
@@ -2844,6 +2839,51 @@ disagrees with the menu flag the engine sets. It is a different question from Ta
 show and say why — but the page and the engine must stop contradicting each other.
 
 Then remove the combo caveat from the preconditions section.
+
+**As built.** `comboServable(comboItems, servableByItem)` added to `servable.js` — the
+min across components, in `servable()`'s own `Infinity`-means-ungated convention, with a
+component's `quantity` dividing its portions. `recomputeAvailabilityV2` gained a combo
+pass that runs after the leaf pass off an in-memory `leafAnswer` map; the combo lookup is
+issued in `Promise.all` with the ingredient read (both depend only on `rules`), so it
+costs one query and no extra latency, and the components come back in the SAME find as
+the ruled dishes — measured with `mongoose.set('debug')` at 8 dishes × 5 combos:
+`recipes_v2.find`, `ingredients_v2.find`, `menuitems.find` ×2, `restaurants.findOne`,
+`menuitems.bulkWrite`. Exactly one more than Task 11, constant in both dishes and combos.
+
+Five decisions worth recording:
+
+1. **The combo pass is keyed on every dish being re-judged, not only the ones that flip.**
+   The answer is composed in memory, so the combo set must be known before the leaf pass
+   runs. Re-deciding an unchanged combo writes nothing (the flip is compared against the
+   stored flag) and heals one that drifted. Legacy gates on `changes`, which is part of
+   why its combo handling is so situational.
+2. **A component the leaf pass did not judge contributes its published flag**, read from
+   the same widened find. That is what keeps the sibling-already-dark case — the one
+   thing legacy gets right — working: a combo does not revive because one part came back.
+   A component whose document is gone contributes 0; a combo cannot be assembled from a
+   dish that no longer exists.
+3. **A combo that carries its own item-scope rule is gated by BOTH** its rule and its
+   components, and the leaf pass defers it rather than deciding it twice. `orderScopes`
+   resolves a combo line into the combo's own item scope PLUS each selected component's,
+   so a punch consumes both; gating on only one would darken a combo the engine can still
+   serve, or serve one it cannot.
+4. **Combo flips are announced with `reason: 'combo'`**, legacy's own label, via a second
+   `emitAvailabilityChange` call — the emitter buckets per restaurant and debounces, so
+   the two calls merge into one payload carrying each dish's own reason.
+5. **The unified-inventory variant hole is closed by making the page ask the dish-level
+   question.** `servableAnyVariant(lines, ingredientById)` returns the most portions of
+   ANY size the rule still yields, and `isServableAnyVariant` is now defined as
+   `servableAnyVariant(...) > 0` — literally one function, so the page's number is > 0
+   exactly when the engine leaves the dish on the menu. The alternatives both keep the
+   contradiction: the base quantity (the old behaviour) or the worst variant would print
+   "0 portions" on a row the menu still shows as available, with nothing on screen saying
+   which is right. Best-size-still-cookable is also the question the page's own
+   `dishesAffected` summary already asks.
+
+One test was renumbered rather than added to: `soldOutV2.test.js` (l) pinned
+`MenuItem.find` at 1; it now pins 2, which is the extra find this task was granted. The
+property it exists to protect — constant, never per-dish — is unchanged and is held at
+the same ceiling by `comboServable.test.js` (q) with six combos on the menu.
 
 ---
 

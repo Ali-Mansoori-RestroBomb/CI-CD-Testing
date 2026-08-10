@@ -16,7 +16,7 @@ import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import { brain } from '../services/brainClient.js';
 import { hasPlanFeature } from '../config/plans.js';
-import { servableFromLines } from '../services/v2/servable.js';
+import { servableAnyVariant } from '../services/v2/servable.js';
 
 function startOfDay(date) {
   const d = new Date(date);
@@ -126,13 +126,19 @@ export async function getUnifiedInventory(req, res, next) {
         ingredientId: x.ingredientId,
         qty: x.quantity,
         unit: x.unit,
-        // The page has no variant context, so this resolves to the base
-        // quantity today — carried across so the adapter stays lossless.
         variants: (x.variantQuantities || []).map((v) => ({
           key: v.variantKey, label: v.variantLabel, qty: v.quantity,
         })),
       }));
-      const n = servableFromLines(lines, ingById);
+      // The page has no variant context and one column to fill, so it asks the
+      // dish-level question: how many can I still serve, in whatever size is still
+      // cookable. Quoting the base quantity — what this did — contradicted the
+      // menu flag the engine sets, which keeps a dish on sale while ANY size is
+      // makeable: an 80 g-of-rice Biryani printed "0 portions" on a row the menu
+      // still showed as available, and nothing on the screen said which was right.
+      // Same function, same fold, so the two now agree by construction: this
+      // number is > 0 exactly when the engine leaves the dish on the menu.
+      const n = servableAnyVariant(lines, ingById);
       const value = Number.isFinite(n) ? n : null;
       servableCache.set(key, value);
       return value;

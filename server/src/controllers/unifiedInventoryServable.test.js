@@ -180,4 +180,52 @@ describe('unified inventory maxServable uses the shared calculation', () => {
     assert.equal(body.ingredients.length, 1);
     assert.equal(rowFor(body, batter._id).linkedDishes[0].maxServable, 0);
   });
+
+  it('(e) a variant dish is counted on the size the kitchen can still cook', async () => {
+    // The page and the engine must not contradict each other. The engine keeps a
+    // dish on the menu while ANY of its sizes is makeable (isServableAnyVariant),
+    // so a page that quoted the base quantity would print "0 portions" next to a
+    // dish the menu still shows as available — and the owner cannot tell which of
+    // the two is lying. The page answers "how many can I still serve", so it
+    // reports the best size still cookable: the same number that turns the flag on.
+    const rest = await seedOutlet();
+    const rice = await Ingredient.create({
+      restaurantId: rest._id, name: 'Basmati', unit: 'kg', currentStock: 0.08, // 80 g
+    });
+    const biryani = await MenuItem.create({
+      restaurantId: rest._id, name: 'Biryani', price: 240, category: 'Mains', isAvailable: true,
+    });
+    await Recipe.create({
+      restaurantId: rest._id, menuItemId: biryani._id,
+      ingredients: [{
+        ingredientId: rice._id, quantity: 100, unit: 'g',
+        variantQuantities: [
+          { variantKey: 'half', variantLabel: 'Half', quantity: 60 },
+          { variantKey: 'full', variantLabel: 'Full', quantity: 100 },
+        ],
+      }],
+    });
+
+    const body = await callEndpoint(rest._id);
+    // 80 g makes one Half and no Full. The base-quantity reading was 0, which
+    // disagreed with the menu flag the engine sets.
+    assert.equal(rowFor(body, rice._id).linkedDishes[0].maxServable, 1);
+  });
+
+  it('(f) a dish with no variants is unchanged by the variant fold', async () => {
+    const rest = await seedOutlet();
+    const batter = await Ingredient.create({
+      restaurantId: rest._id, name: 'Batter', unit: 'kg', currentStock: 2,
+    });
+    const dosa = await MenuItem.create({
+      restaurantId: rest._id, name: 'Dosa', price: 90, category: 'Mains', isAvailable: true,
+    });
+    await Recipe.create({
+      restaurantId: rest._id, menuItemId: dosa._id,
+      ingredients: [{ ingredientId: batter._id, quantity: 200, unit: 'g' }],
+    });
+
+    const body = await callEndpoint(rest._id);
+    assert.equal(rowFor(body, batter._id).linkedDishes[0].maxServable, 10);
+  });
 });

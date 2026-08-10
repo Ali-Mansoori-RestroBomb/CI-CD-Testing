@@ -373,7 +373,11 @@ describe('the v2 engine publishes sold-out', () => {
 
     assert.equal(ruleFinds.mock.callCount(), 1, 'rules must be fetched in one query');
     assert.equal(ingFinds.mock.callCount(), 1, 'ingredients must be fetched in one query');
-    assert.equal(menuFinds.mock.callCount(), 1, 'menu items must be fetched in one query');
+    // Two menu reads, and never more: the dishes (plus any combo components) in
+    // one, the combos in one more. That second read is Task 12's whole budget for
+    // combo resolution — see comboServable.test.js (q), which holds the same
+    // ceiling with six combos on the page. Twelve dishes cost what one dish costs.
+    assert.equal(menuFinds.mock.callCount(), 2, 'menu items must be fetched in two queries');
     mock.restoreAll();
 
     for (const d of dishes) {
