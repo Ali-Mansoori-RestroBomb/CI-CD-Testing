@@ -201,6 +201,39 @@ describe('kitchenReject', () => {
     assert.equal((await Ingredient.findById(ingredient._id).lean()).currentStock, 10, 'not 14 — the claim is spent');
   });
 
+  /**
+   * A screen rejects tickets too, and it is not a user: `performedBy` is the
+   * string `kds:<deviceId>`. The ledger's actor column is an ObjectId, and the
+   * guard in front of it used to be `ObjectId.isValid`, which has accepted any
+   * 12-character string across mongoose majors — the constructor behind it
+   * throws BSONError on one. That throw escapes updateIngredientStock →
+   * routeOrderRestore → and is swallowed by restoreOrderStock, so the visible
+   * failure is not a missing name on a row: it is the stock never coming back.
+   */
+  for (const deviceId of ['kds:tv-1', 'kds:kitchen1' /* exactly 12 chars — the trap */]) {
+    it(`gives the ingredients back when a screen (${deviceId}) rejects`, async () => {
+      const menuItemId = new mongoose.Types.ObjectId();
+      const ingredient = await Ingredient.create({ restaurantId: rid, name: 'Flour', unit: 'g', currentStock: 6, minimumStock: 0 });
+      await Recipe.create({ restaurantId: rid, menuItemId, ingredients: [{ ingredientId: ingredient._id, quantity: 2, unit: 'g' }] });
+      const order = await createOrder('preparing', { items: [{ menuItemId, name: 'Bread', price: 100, quantity: 2 }] });
+
+      const res = makeRes();
+      await kitchenReject(
+        makeReq({
+          params: { restaurantId: rid, orderId: order._id.toString() },
+          user: { id: deviceId, role: 'kds_device', restaurantId: rid },
+          body: { reason: '86 the bread' },
+        }),
+        res, (err) => { throw err; },
+      );
+      assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+      assert.equal((await Ingredient.findById(ingredient._id).lean()).currentStock, 10, 'the stock must come back for a screen too');
+      const log = await StockLog.findOne({ ingredientId: ingredient._id }).lean();
+      assert.equal(log.quantity, 4);
+      assert.equal(log.performedBy, undefined, 'a screen is not a user id — recorded as no actor, never as a wrong one');
+    });
+  }
+
   it('still cancels the order when it has no recipe to restore', async () => {
     const order = await createOrder('received');
     const res = makeRes();

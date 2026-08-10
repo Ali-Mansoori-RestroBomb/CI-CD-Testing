@@ -17,6 +17,7 @@ import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { staffRoom } from '../sockets/rooms.js';
 
 /**
  * Mark a single order paid (idempotent) and, if it was awaiting payment, send it
@@ -324,8 +325,9 @@ export async function verifyPayment(req, res, next) {
           paymentStatus: 'paid',
           method: order.payment.method,
         });
-        // Notify restaurant dashboard
-        io.to(`restaurant:${restaurantId}`).emit('payment:completed', {
+        // Notify restaurant dashboard. Staff room, not the shared one: what was
+        // paid and how is not for a kitchen screen.
+        io.to(staffRoom(restaurantId)).emit('payment:completed', {
           orderId: order._id,
           sessionId: order.sessionId,
           method: order.payment.method,
@@ -369,8 +371,8 @@ export async function verifyPayment(req, res, next) {
           paymentStatus: 'paid',
           method: session.payment.method,
         });
-        // Notify restaurant
-        io.to(`restaurant:${restaurantId}`).emit('payment:completed', {
+        // Notify restaurant — staff room, same reason as above.
+        io.to(staffRoom(restaurantId)).emit('payment:completed', {
           sessionId,
           tableId: session.tableId,
           method: session.payment.method,

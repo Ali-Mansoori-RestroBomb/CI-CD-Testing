@@ -2,6 +2,7 @@ import net from 'net';
 import PrintJob from '../models/PrintJob.js';
 import { isItemVoided, computeSessionBill } from './sessionBill.service.js';
 import { billPaymentState } from '../utils/billPaymentState.js';
+import { agentRoom } from '../sockets/rooms.js';
 
 let _io = null;
 /** Injected from server.js — used to push print jobs to WebSocket print agents (PRINT_MODE=relay). */
@@ -704,7 +705,11 @@ export async function queuePrintJob(restaurantId, buffer, opts = {}) {
     label: opts.label || 'Print job',
   });
   if (_io && restaurantId) {
-    _io.to(`restaurant:${restaurantId}`).emit('print:job', {
+    // Agents only. `payload` is the whole bill as ESC/POS base64 — line items,
+    // totals, GST, customer details. Broadcast to the shared restaurant room it
+    // reached every socket in the outlet, including a kitchen screen that the
+    // HTTP layer deliberately refuses `/orders/:id/receipt-escpos`.
+    _io.to(agentRoom(restaurantId)).emit('print:job', {
       jobId: job._id.toString(),
       printerKey: job.printerKey,
       payload: job.payload,

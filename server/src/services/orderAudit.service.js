@@ -1,18 +1,5 @@
-import mongoose from 'mongoose';
 import OrderAudit from '../models/OrderAudit.js';
-
-/**
- * Is this principal identified by a real Mongo id?
- *
- * Deliberately not `ObjectId.isValid`, which has meant different things across
- * mongoose majors — it has accepted ANY 12-character string, which would quietly
- * cast a device id such as `kds:kitchen1` into a meaningless ObjectId and file
- * an audit row under a user who does not exist. A stringified `_id` is 24 hex
- * characters and nothing else is.
- */
-function isMongoId(v) {
-  return v instanceof mongoose.Types.ObjectId || /^[0-9a-f]{24}$/i.test(String(v ?? ''));
-}
+import { isMongoId } from '../utils/mongoId.js';
 
 /** Return only the fields that changed, as [{field, from, to}]. */
 export function diffFields(before = {}, after = {}, fields = []) {

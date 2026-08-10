@@ -45,6 +45,7 @@ describe('order.socket — kdsToken auth via kdsDevices[]', () => {
   }
 
   before(async () => {
+    process.env.JWT_SECRET = 'x'.repeat(40);
     mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
     await mongoose.connect(mongod.getUri());
     Restaurant = (await import('../models/Restaurant.js')).default;
@@ -114,5 +115,125 @@ describe('order.socket — kdsToken auth via kdsDevices[]', () => {
   test('a handshake with no credential at all is still disconnected', async () => {
     const { connected } = await connect({});
     assert.equal(connected, false);
+  });
+
+  // ─────────────────────────────────────────────── what a screen may overhear
+
+  /**
+   * The shared restaurant room is not a permission level — it carries eighteen
+   * different events, including the printed bill. These pin the rooms a device
+   * is kept OUT of; the emit sites for those events target them.
+   */
+  test('a screen is not in the staff room, so billing and inventory traffic misses it', async () => {
+    const { client } = await connect({ kdsToken: 'kds-sock-token' });
+    assert.deepEqual(await idsIn(`staff:${restaurant._id}`), [], 'a screen must never be in the staff room');
+    assert.deepEqual(await idsIn(`kds:${restaurant._id}`), [client.id], 'it has its own room instead');
+    client.disconnect();
+  });
+
+  test('a screen is not in the print-agent room, so the ESC/POS bill misses it', async () => {
+    const { client } = await connect({ kdsToken: 'kds-sock-token' });
+    assert.deepEqual(await idsIn(`agents:${restaurant._id}`), []);
+    client.disconnect();
+  });
+
+  /**
+   * The other half of moving those events: if staff sessions did not join the
+   * new room, `payment:completed`, `inventory:par_accepted` and
+   * `bill:acknowledged` would silently stop reaching the dashboard. Same #28
+   * gate as the shared room, so no human's subscriptions change.
+   */
+  test('a staff session joins the staff room as well as the shared one', async () => {
+    const { signToken } = await import('../services/auth.service.js');
+    const jwt = signToken({ id: String(new mongoose.Types.ObjectId()), role: 'manager', restaurantId: String(restaurant._id) });
+    const { client, connected } = await connect({ token: jwt });
+    assert.equal(connected, true);
+    assert.deepEqual(await idsIn(`restaurant:${restaurant._id}`), [client.id]);
+    assert.deepEqual(await idsIn(`staff:${restaurant._id}`), [client.id], 'billing traffic must still reach staff');
+    client.disconnect();
+  });
+
+  test('a member whose ticks exclude Orders joins neither room', async () => {
+    const { signToken } = await import('../services/auth.service.js');
+    const jwt = signToken({
+      id: String(new mongoose.Types.ObjectId()), role: 'supervisor',
+      restaurantId: String(restaurant._id), modulePerms: ['menu'],
+    });
+    const { client } = await connect({ token: jwt });
+    assert.deepEqual(await idsIn(`restaurant:${restaurant._id}`), []);
+    assert.deepEqual(await idsIn(`staff:${restaurant._id}`), [], 'the #28 gate still governs both');
+    client.disconnect();
+  });
+
+  test('a print agent is in the print-agent room and not the staff room', async () => {
+    await Restaurant.updateOne(
+      { _id: restaurant._id },
+      { $set: { printAgents: [{ token: 'agent-tok', platform: 'windows', createdAt: new Date() }] } },
+    );
+    const { client, connected } = await connect({ agentToken: 'agent-tok' });
+    assert.equal(connected, true);
+    assert.deepEqual(await idsIn(`agents:${restaurant._id}`), [client.id], 'print jobs must still reach it');
+    assert.deepEqual(await idsIn(`staff:${restaurant._id}`), []);
+    client.disconnect();
+  });
+
+  // ───────────────────────────────────────────────────────────── revocation
+
+  /**
+   * The handshake resolves the token once, at connect. Revocation is the only
+   * control a device token has, and "cannot reconnect" is not the same property
+   * as "is disconnected" — a TV powered on in a kitchen never reconnects on its
+   * own, so without a targeted drop a revoked screen keeps the live feed for as
+   * long as it stays plugged in.
+   */
+  test('revoking a screen drops the socket it already has open', async () => {
+    const { client } = await connect({ kdsToken: 'kds-sock-token' });
+    assert.deepEqual(await idsIn(`restaurant:${restaurant._id}`), [client.id]);
+
+    const { disconnectKdsDevice } = await import('./order.socket.js');
+    await Restaurant.updateOne({ _id: restaurant._id }, { $pull: { kdsDevices: { deviceId: 'tv-1' } } });
+    const dropped = await disconnectKdsDevice(String(restaurant._id), 'kds-sock-token');
+
+    assert.equal(dropped, 1);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(await idsIn(`restaurant:${restaurant._id}`), [], 'the live socket must be gone');
+    assert.deepEqual(await idsIn(`kds:${restaurant._id}`), []);
+    assert.equal(client.connected, false);
+  });
+
+  test('revoking one screen leaves the other screens in the kitchen alone', async () => {
+    await Restaurant.updateOne(
+      { _id: restaurant._id },
+      { $push: { kdsDevices: { token: 'second-screen', deviceId: 'tv-2', platform: 'android_tv' } } },
+    );
+    const first = await connect({ kdsToken: 'kds-sock-token' });
+    const second = await connect({ kdsToken: 'second-screen' });
+
+    const { disconnectKdsDevice } = await import('./order.socket.js');
+    const dropped = await disconnectKdsDevice(String(restaurant._id), 'kds-sock-token');
+
+    assert.equal(dropped, 1);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(await idsIn(`kds:${restaurant._id}`), [second.client.id], 'the pass screen keeps working');
+    second.client.disconnect();
+  });
+
+  test('a revoke never reaches a staff session or another outlet', async () => {
+    const other = await Restaurant.create({
+      name: 'Other Diner', slug: 'kds-rev-' + Date.now() + Math.random().toString(36).slice(2, 6), orderType: 'delivery',
+      owner: { name: 'O2', email: `o2${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      kdsDevices: [{ token: 'other-outlet-screen', deviceId: 'tv-x', platform: 'android_tv' }],
+    });
+    const mine = await connect({ kdsToken: 'kds-sock-token' });
+    const theirs = await connect({ kdsToken: 'other-outlet-screen' });
+
+    const { disconnectKdsDevice } = await import('./order.socket.js');
+    // Same token value, wrong outlet: must drop nothing.
+    assert.equal(await disconnectKdsDevice(String(other._id), 'kds-sock-token'), 0);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(mine.client.connected, true, "another outlet's revoke must not touch this screen");
+    assert.equal(theirs.client.connected, true);
+    mine.client.disconnect();
+    theirs.client.disconnect();
   });
 });

@@ -17,7 +17,7 @@ const HEARTBEAT_THROTTLE_MS = 60 * 1000;
  * the request falls through to normal user auth — so mounting it in front of a
  * route cannot break that route for staff.
  *
- * Scope is enforced by WHERE this is mounted: only the six routes the KDS calls.
+ * Scope is enforced by WHERE this is mounted: only the eight routes the KDS calls.
  * Nothing here grants access to settings, menus, reports or the cash register.
  */
 export async function allowKdsDevice(req, _res, next) {

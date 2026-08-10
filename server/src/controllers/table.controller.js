@@ -41,6 +41,7 @@ import { resolveByRef } from '../services/notification.service.js';
 import { upsertCustomerContact } from '../services/customerContact.service.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
 import { repriceOrderLinesForZone } from '../services/zoneReprice.service.js';
+import { staffRoom } from '../sockets/rooms.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -1814,7 +1815,8 @@ export async function acknowledgeBillRequest(req, res, next) {
     }
     const io = req.app.get('io');
     if (io) {
-      io.to(`restaurant:${restaurantId}`).emit('bill:acknowledged', {
+      // Staff room — billing traffic, not board traffic.
+      io.to(staffRoom(restaurantId)).emit('bill:acknowledged', {
         sessionId: session._id,
         tableId: session.tableId?._id ?? session.tableId,
         tableNumber: session.tableId?.tableNumber ?? null,

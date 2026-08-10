@@ -5,6 +5,7 @@ import { RIDER_COOKIE } from '../services/cookieAuth.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
+import { staffRoom, agentRoom, kdsRoom } from './rooms.js';
 
 let _io = null;
 
@@ -82,6 +83,34 @@ export function parseRiderCookie(cookieHeader) {
   return null;
 }
 
+/**
+ * Drop the live socket(s) of one paired screen, now.
+ *
+ * The handshake resolves the device token once, at connect. Revocation is the
+ * only control a device token has — there is no expiry — so without this a TV
+ * revoked from the dashboard would keep receiving the live feed until it
+ * reconnected, which a screen powered on in a kitchen never does. HTTP already
+ * refuses it on the next request; this closes the same gap on the socket.
+ *
+ * Scoped to one token, not the room: revoking one screen must not blank the
+ * others in the same kitchen.
+ *
+ * @param {string} restaurantId
+ * @param {string} token the revoked device token
+ * @returns {Promise<number>} how many sockets were dropped
+ */
+export async function disconnectKdsDevice(restaurantId, token) {
+  if (!_io || !restaurantId || !token) return 0;
+  const sockets = await _io.in(kdsRoom(String(restaurantId))).fetchSockets();
+  let dropped = 0;
+  for (const s of sockets) {
+    if (s.data?.kdsToken !== token) continue;
+    s.disconnect(true);
+    dropped += 1;
+  }
+  return dropped;
+}
+
 /** Emit to one rider's room on the /rider namespace. No-op if io isn't registered. */
 export function emitToRider(riderId, event, payload) {
   if (!_io || !riderId) return;
@@ -140,18 +169,35 @@ export function attachOrderSocket(io) {
       // Without this the realtime layer leaks everything the HTTP layer refuses.
       const maySeeOrders = socketCanReceiveOrders(payload);
       socket.data.maySeeOrders = maySeeOrders;
-      if (maySeeOrders) socket.join(`restaurant:${rid}`);
+      if (maySeeOrders) {
+        socket.join(`restaurant:${rid}`);
+        // Staff-only fan-out. Same gate, so no human's subscriptions change —
+        // it exists so events that are nobody's business on a kitchen wall
+        // (a bill's contents, a payment, a par acceptance) have a room a device
+        // is not in. See STAFF_ONLY_ROOM.
+        socket.join(staffRoom(rid));
+      }
 
       // Screen rooms carry the aggregator ring broadcasts — same gate.
       attachScreenRooms(socket, rid);
       return;
     }
 
-    // A paired kitchen screen (Android TV). It has no JWT and no user behind it,
-    // so it authenticates by device token — the same one allowKdsDevice resolves
-    // over HTTP, revocable per screen from the dashboard. Nothing but screen
-    // registration is wired: every write the board makes goes over HTTP, where
-    // the six-route mount governs it.
+    /**
+     * A paired kitchen screen (Android TV). It has no JWT and no user behind it,
+     * so it authenticates by device token — the same one allowKdsDevice resolves
+     * over HTTP, revocable per screen from the dashboard.
+     *
+     * It emits nothing but screen registration; every write the board makes goes
+     * over HTTP, where the eight-route mount governs it. What it RECEIVES is a
+     * separate question, and an unfinished one: it is still in
+     * `restaurant:${rid}`, which carries more than the board's four events. The
+     * staff-only and agent-only rooms below have taken the worst of that away
+     * (the printed bill, payments, a par acceptance, a bill acknowledgement);
+     * moving the device fully into `kds:${rid}` needs the four board events
+     * mirrored across ~23 emit sites and is not done here. See the fix-round
+     * report for the enumeration.
+     */
     if (kdsToken) {
       const restaurant = await Restaurant.findOne({ 'kdsDevices.token': kdsToken }, '_id').lean();
       if (!restaurant) {
@@ -161,10 +207,18 @@ export function attachOrderSocket(io) {
       const rid = String(restaurant._id);
       socket.data.restaurantId = rid;
       socket.data.role = 'kds_device';
+      // Stashed so a revoke can find and drop this exact screen's live socket.
+      // The handshake is checked once, at connect; without this, revoking a TV
+      // that is already connected would not take effect until it reconnected —
+      // never, on a powered screen. See disconnectKdsDevice.
+      socket.data.kdsToken = kdsToken;
       // A screen exists to show the board — there is no narrower version of it,
       // and no per-module ticks behind a device to consult.
       socket.data.maySeeOrders = true;
       socket.join(`restaurant:${rid}`);
+      // The device's own room: the handle a revoke works through, and where the
+      // board's events will be mirrored when the emit sites move.
+      socket.join(kdsRoom(rid));
       attachScreenRooms(socket, rid);
       return;
     }
@@ -187,6 +241,8 @@ export function attachOrderSocket(io) {
       const restaurantId = restaurant._id.toString();
       socket.data.agentToken = agentToken;  // stash for use in agent:hello handler (T10)
       socket.join(`restaurant:${restaurantId}`);
+      // Print jobs go here and nowhere else — the payload is the whole bill.
+      socket.join(agentRoom(restaurantId));
       socket.data.restaurantId = restaurantId;
       socket.data.role = 'print_agent';
 

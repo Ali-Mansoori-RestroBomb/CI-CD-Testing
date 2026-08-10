@@ -105,9 +105,13 @@ router.patch(
   requireActivePlan,
   orderController.kitchenReject
 );
+// requireOrdersOps, not requireKitchen: this batches the same received →
+// preparing transition as PATCH /orders/:orderId/status, so the two must agree.
+// Under the guard it was restored with, a cashier on the counter view could
+// advance one ticket and got a 403 pressing Start-all.
 router.post(
   '/:restaurantId/orders/bulk-status',
-  kdsScreenOr(requireKitchen),
+  kdsScreenOr(requireOrdersOps),
   requireActivePlan,
   orderController.bulkStatus
 );

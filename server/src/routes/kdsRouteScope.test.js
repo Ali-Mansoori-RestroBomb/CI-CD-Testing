@@ -252,7 +252,7 @@ describe('KDS device route scope', () => {
 
   /**
    * The sharpest cases: neighbours of an opened route in the same router file.
-   * If the mount ever widens from the six to "the orders router", these break.
+   * If the mount ever widens from the eight to "the orders router", these break.
    */
   test('the board cannot read the orders summary — one line away from a route it can use', async () => {
     const res = await auth(request(app).get(`/api/v1/restaurants/${restaurant._id}/orders/summary`));
@@ -412,6 +412,31 @@ describe('KDS device route scope', () => {
     assert.equal((await Order.findById(order._id).lean()).status, 'cancelled');
   });
 
+  /**
+   * `bulk-status` batches exactly the transition `PATCH /orders/:id/status`
+   * makes one at a time, so the two guards have to agree. Restored under
+   * requireKitchen, it left a cashier on the counter view able to advance one
+   * ticket and 403'd on Start-all.
+   */
+  test('a cashier can start a batch, exactly as they can advance one ticket', async () => {
+    const cashierToken = await issueUserToken({
+      restaurantId: restaurant._id, role: 'cashier', id: new mongoose.Types.ObjectId(),
+    });
+    const order = await makeOrder('received');
+    const single = await makeOrder('received');
+
+    const one = await request(app)
+      .patch(`/api/v1/restaurants/${restaurant._id}/orders/${single._id}/status`)
+      .set('Authorization', `Bearer ${cashierToken}`).send({ status: 'preparing' });
+    assert.equal(one.status, 200, 'baseline: a cashier may advance a single ticket');
+
+    const batch = await request(app)
+      .post(`/api/v1/restaurants/${restaurant._id}/orders/bulk-status`)
+      .set('Authorization', `Bearer ${cashierToken}`).send({ orderIds: [String(order._id)], status: 'preparing' });
+    assert.equal(batch.status, 200, JSON.stringify(batch.body));
+    assert.equal(batch.body.updated, 1);
+  });
+
   test('a kitchen staff member still reads the board', async () => {
     const kitchenToken = await issueUserToken({
       restaurantId: restaurant._id, role: 'kitchen', id: new mongoose.Types.ObjectId(),
@@ -429,7 +454,7 @@ describe('KDS device route scope', () => {
 
   /**
    * The wrapper skips the user chain for a device. If it ever skipped for a person
-   * too, module ticks (#28) would stop being enforced on these four routes and
+   * too, module ticks (#28) would stop being enforced on the eight routes and
    * nothing else would notice — a member restricted to Menu would get the board.
    */
   test('a staff member whose ticks exclude Orders is still refused on an opened route', async () => {
