@@ -21,6 +21,19 @@ const { Schema } = mongoose;
  * `branches[].permissions` are #28 module keys applied INSIDE that branch,
  * where the member's branch `role` still runs every existing route gate.
  */
+/**
+ * The only roles a branch grant may name.
+ *
+ * Exported so controllers can whitelist against it BEFORE the database sees
+ * the value. Relying on the schema enum alone is not enough: Mongoose skips
+ * validators on `findOneAndUpdate` unless asked, so a PATCH could store
+ * anything — including a platform admin role like `root`, which `authenticate`
+ * treats as staff-of-the-platform and which bypasses session revocation.
+ */
+export const BRANCH_GRANT_ROLES = [
+  'owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant', 'custom',
+];
+
 const BranchGrantSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
@@ -32,7 +45,7 @@ const BranchGrantSchema = new Schema(
      */
     role: {
       type: String,
-      enum: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant', 'custom'],
+      enum: BRANCH_GRANT_ROLES,
       default: 'custom',
     },
     permissions: { type: [String], default: [] },

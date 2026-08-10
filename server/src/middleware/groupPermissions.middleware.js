@@ -55,7 +55,13 @@ export function requireChainOwner(req, res, next) {
 export function enforceGroupPermissions(req, res, next) {
   if (!isChainMember(req.user)) return next();
 
-  const url = String(req.originalUrl || '').split('?')[0];
+  // Lowercased before ANY comparison, and before both fail-open early returns.
+  // Express routes case-insensitively, so `/api/v1/GROUP/FINANCE/PNL` reaches
+  // the P&L handler — but a case-sensitive check here fell through to next(),
+  // handing an executive with zero finance ticks the whole chain P&L. Safe to
+  // lowercase because this value only ever feeds permission decisions: module
+  // keys are lowercase and ids are matched with `[^/]+`, never by value.
+  const url = String(req.originalUrl || '').split('?')[0].toLowerCase();
   if (!url.startsWith(MOUNT)) return next();
   const path = url.slice(MOUNT.length);
   if (!path.startsWith('/group')) return next();

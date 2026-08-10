@@ -1,7 +1,7 @@
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import Restaurant from '../models/Restaurant.js';
 import Staff, { normalizeStaffPhone } from '../models/Staff.js';
-import GroupMember from '../models/GroupMember.js';
+import GroupMember, { BRANCH_GRANT_ROLES } from '../models/GroupMember.js';
 import Session from '../models/Session.js';
 import { sanitizeGroupPermissions } from '../config/groupModules.js';
 import { sanitizePermissions } from '../config/modules.js';
@@ -150,9 +150,18 @@ export function buildMemberPayload(body, groupId) {
 
   const branches = (body.branches || []).map((b) => {
     const sentBranchPerms = Array.isArray(b.permissions);
+    // Whitelisted here, not left to the schema enum. Mongoose skips validators
+    // on findOneAndUpdate unless asked, so an unchecked role reached the
+    // database on PATCH — and a branch grant naming a PLATFORM role like
+    // 'root' turns enterBranch into a superadmin token that session revocation
+    // cannot kill. Anything unrecognised falls back to 'custom', the most
+    // restricted option, rather than being rejected loudly: the picker cannot
+    // produce a bad value, so one arriving means a hand-made request.
+    const requested = String(b.role || preset?.branchRole || 'custom');
+    const role = BRANCH_GRANT_ROLES.includes(requested) ? requested : 'custom';
     return {
       restaurantId: b.restaurantId,
-      role: b.role || preset?.branchRole || 'custom',
+      role,
       permissions: sentBranchPerms
         ? (sanitizePermissions(b.permissions) ?? [])
         : (preset ? (sanitizePermissions(preset.branchPermissions) ?? []) : []),
@@ -289,7 +298,11 @@ export async function updateMember(req, res, next) {
     const member = await GroupMember.findOneAndUpdate(
       { _id: req.params.mid, groupId: req.params.id },
       { $set: update },
-      { new: true }
+      // runValidators because Mongoose skips schema validators on update by
+      // default — that is how a branch grant naming a platform role reached
+      // the database. buildMemberPayload whitelists it too; this is the second
+      // layer, so a future write path that skips the builder still fails.
+      { new: true, runValidators: true }
     ).select('-passwordHash');
     if (!member) return res.status(404).json({ error: 'Member not found' });
     // Only when the edit actually moved access. A rename should not sign
