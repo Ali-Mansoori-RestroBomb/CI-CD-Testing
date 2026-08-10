@@ -41,6 +41,11 @@ export async function authenticate(req, res, next) {
     req.user = {
       id: decoded.id,
       email: decoded.email,
+      // Platform admins only. This object is an explicit ALLOW-LIST, so a claim
+      // absent here vanishes before any reader sees it — which is exactly how
+      // groupPerms went missing and silently disabled the chain gate. Audit
+      // trails read this to name the human instead of their email address.
+      displayName: decoded.displayName || null,
       role: decoded.role,
       restaurantId: decoded.restaurantId || null,
       permissions: decoded.permissions || [],

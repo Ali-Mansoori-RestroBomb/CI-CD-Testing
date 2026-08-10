@@ -18,14 +18,27 @@ export async function resolveActor(req) {
   let actor;
 
   if (ADMIN_ROLES.has(u.role)) {
-    // Same source adminAudit.middleware.js already uses.
+    // Same source adminAudit.middleware.js uses. `displayName` is signed into
+    // the admin token and carried through the req.user allow-list — it was in
+    // neither until this feature needed it, which is why every platform audit
+    // row historically showed an email address instead of a name.
     actor = { kind: 'superadmin', id: u.id || null, name: u.displayName || u.email || 'Platform admin', title: u.role || '' };
   } else if (isChainMember(u)) {
     const m = await GroupMember.findById(u.groupMemberId || u.id).select('name title').lean().catch(() => null);
     actor = { kind: 'member', id: u.groupMemberId || u.id || null, name: m?.name || u.email || 'Chain member', title: m?.title || '' };
-  } else {
+  } else if (u.groupId) {
     const g = await RestaurantGroup.findById(u.groupId).select('owner.name owner.email').lean().catch(() => null);
     actor = { kind: 'owner', id: u.groupId || null, name: g?.owner?.name || g?.owner?.email || u.email || 'Chain owner', title: 'Owner' };
+  } else {
+    // Neither a platform admin, nor a chain member, nor in any chain.
+    //
+    // The `owner` branch used to be the else, so a plain restaurant manager —
+    // or an unauthenticated request — was labelled the chain OWNER. Nothing
+    // could reach this today: every caller sits behind requireGroupContext or
+    // requirePermission. But a log whose whole job is saying who acted must
+    // not answer "the owner" when it does not know, and the next caller added
+    // is exactly when that would start being wrong.
+    actor = { kind: 'owner', id: null, name: u.email || 'Unknown', title: '' };
   }
 
   req._chainActor = actor;

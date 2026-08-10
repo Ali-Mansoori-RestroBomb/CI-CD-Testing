@@ -481,6 +481,11 @@ export async function superadminLogin(req, res, next) {
       {
         id: admin._id.toString(),
         email: admin.email || admin.username,
+        // Carried so audit trails can name the human rather than their inbox.
+        // adminAudit.middleware.js has read req.user.displayName since it was
+        // written, but the claim was never signed into the token — so every
+        // platform audit row has silently shown an email address instead.
+        displayName: admin.displayName || admin.username,
         role: admin.role,
         permissions: admin.role === 'root'
           ? ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management']
