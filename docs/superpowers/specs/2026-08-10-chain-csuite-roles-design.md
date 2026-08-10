@@ -275,6 +275,18 @@ Purely additive. No existing staff, owner or group-owner behaviour changes; `Gro
 2. Superadmin creates the 9 Teas members from the presets.
 3. No migration required. The `guests:marketing` alias means no staff permission rewrite is needed; the optional cleanup script can follow later.
 
-## Open question
+## Resolved: the CEO seat
 
-Does 9 Teas want a separate CEO login, or is the existing group-owner account the CEO seat? If the latter, the CEO preset goes unused and four accounts are created rather than five.
+**Decided 2026-08-11 — the existing group-owner account IS the CEO seat.** Four
+executives are created for 9 Teas, not five: CFO, CMO, COO, R&D.
+
+Two consequences worth stating plainly:
+
+- The `ceo` preset stays in `groupRoles.js` but goes **unused** by 9 Teas. It is
+  kept for a chain that later wants a CEO distinct from the owner. Being unused
+  means it is also unexercised in production — treat it as untested until
+  somebody actually provisions one.
+- The CEO therefore has no `groupPerms` at all, because the owner bypasses
+  `enforceGroupPermissions` entirely. That matches "CEO sees everything" exactly,
+  and it is why member management being owner-only costs nothing here: the owner
+  and the CEO are the same person.

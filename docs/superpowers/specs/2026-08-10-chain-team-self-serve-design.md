@@ -127,4 +127,4 @@ The one behavioural change for an existing user: a chain owner who previously ha
 
 ## 9. Open questions
 
-**Does 9 Teas want a separate CEO login, or is the group-owner account the CEO seat?** Carried unresolved from the previous spec, and it matters more now: under owner-only, a separate CEO cannot manage the team. If the owner *is* the CEO, the `ceo` preset goes unused and four executives are created. Not blocking — it changes who gets created, not what gets built.
+**RESOLVED 2026-08-11: the group-owner account IS the CEO seat.** Four executives are created — CFO, CMO, COO, R&D. Owner-only member management therefore costs nothing here: the owner and the CEO are the same person. The `ceo` preset stays for a chain that later wants them separate, but is unexercised until one does.
