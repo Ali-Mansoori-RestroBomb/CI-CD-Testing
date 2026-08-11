@@ -99,11 +99,13 @@ export default function GroupMarketing() {
         name: r.branchName || branch.name,
         access: r.access,
       });
-      // A full navigation, not an SPA route change: entering a branch swaps
-      // the acting session, and the branch's own OwnerLayout tree (menus,
-      // RestaurantContext, etc.) needs a fresh mount, same as every other
-      // "Open"/"Connect" action that leaves the group console.
-      window.location.assign('/marketing-kit');
+      // SPA navigation, matching GroupBranches.jsx:43 — the established way
+      // this console enters a branch. An earlier version used
+      // window.location.assign, which was a full page reload: it drops the app
+      // shell and re-downloads the bundle. That was not a design choice, it was
+      // a test harness that rendered this page without a router, so
+      // useNavigate() would have thrown.
+      navigate('/marketing-kit');
     } catch (e) {
       setError(e?.response?.data?.error || e?.message || `Could not open ${branch.name}.`);
     }
