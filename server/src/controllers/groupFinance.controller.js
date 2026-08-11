@@ -16,6 +16,37 @@ async function loadGroup(req) {
 const r2 = (n) => Math.round((n || 0) * 100) / 100;
 const marginPct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 10000) / 100 : 0);
 
+/**
+ * One branch's P&L line, as the chain screen reads it.
+ *
+ * Extracted from buildPnlData so it can be tested without a database, and
+ * because `labour`, `operating` and `grossMarginPct` were being accumulated
+ * into the chain total while never reaching the branch row — leaving three
+ * targetable metrics with no per-branch actual to compare against.
+ *
+ * Additive only: every key the Finance screen already reads keeps its meaning.
+ */
+export function branchPnlRow(row, current) {
+  const c = current;
+  const live = !row.error && !!c;
+  const revenue = c?.netSales || 0;
+  return {
+    restaurantId: row.restaurantId,
+    name: row.name,
+    access: row.access,
+    live,
+    revenue: r2(revenue),
+    cogs: r2(c?.cogs),
+    grossProfit: r2(c?.grossProfit),
+    labour: r2(c?.labour),
+    operating: r2(c?.operating),
+    netProfit: r2(c?.netProfit),
+    grossMarginPct: marginPct(c?.grossProfit, revenue),
+    netMarginPct: marginPct(c?.netProfit, revenue),
+    foodCostPct: marginPct(c?.cogs, revenue),
+  };
+}
+
 export async function buildPnlData(group, { from, to } = {}) {
   from = from ? String(from).trim() : null;
   to = to ? String(to).trim() : null;
@@ -28,10 +59,9 @@ export async function buildPnlData(group, { from, to } = {}) {
   const combined = { revenue: 0, cogs: 0, grossProfit: 0, labour: 0, operating: 0, netProfit: 0 };
   const branches = rows.map((row) => {
     const c = row.value;
-    const live = !row.error && !!c;
     const revenue = c?.netSales || 0;
     if (c) { combined.revenue += revenue; combined.cogs += c.cogs || 0; combined.grossProfit += c.grossProfit || 0; combined.labour += c.labour || 0; combined.operating += c.operating || 0; combined.netProfit += c.netProfit || 0; }
-    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, revenue: r2(revenue), cogs: r2(c?.cogs), grossProfit: r2(c?.grossProfit), netProfit: r2(c?.netProfit), netMarginPct: marginPct(c?.netProfit, revenue), foodCostPct: marginPct(c?.cogs, revenue) };
+    return branchPnlRow(row, c);
   });
   for (const k of Object.keys(combined)) combined[k] = r2(combined[k]);
   combined.grossMarginPct = marginPct(combined.grossProfit, combined.revenue);
