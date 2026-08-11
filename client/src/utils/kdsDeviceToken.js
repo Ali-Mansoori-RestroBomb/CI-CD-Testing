@@ -68,7 +68,7 @@ export function captureKdsDeviceToken({
   if (location.pathname !== KDS_ROUTE) return null;
   /**
    * A TV has no user, ever. Somebody with a session who opens
-   * `/kitchen?kdsToken=…` is a staff member who followed a link, and storing
+   * `/kitchen#kdsToken=…` is a staff member who followed a link, and storing
    * that token would pin their browser to the device path the moment they log
    * out — every owner route redirecting to the board instead of to /login.
    * `kdsDeviceSession` already refuses to SPEND a token while a user exists;

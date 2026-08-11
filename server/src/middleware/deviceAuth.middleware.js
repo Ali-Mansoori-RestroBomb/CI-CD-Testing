@@ -42,8 +42,8 @@ export async function allowKdsDevice(req, _res, next) {
 
     // Fire-and-forget liveness stamp, throttled to ~once per HEARTBEAT_THROTTLE_MS
     // per device. Unlike the print agent, which stamps lastSeenAt once per socket
-    // *connection*, a TV hits this middleware on every HTTP request across six
-    // polled routes — writing unconditionally would mean continuous writes to
+    // *connection*, a TV hits this middleware on every HTTP request across the
+    // eight allowlisted routes — writing unconditionally would mean continuous writes to
     // Restaurant, the largest and most-read document per tenant, for the whole
     // service. The "connected = lastSeenAt within 90s" rule (print-agent status)
     // already tolerates staleness well past this throttle window.

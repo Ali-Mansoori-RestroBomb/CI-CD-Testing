@@ -160,7 +160,7 @@ export function requireRestaurantAuth(req, res, next) {
   // deviceAuth.middleware.js) satisfies `req.user` + `restaurantId` same as any
   // staff role, and this is the shared export behind requireRestaurant, which
   // fronts routes (settings, menu, reports, register) far outside the device's
-  // intended six-route surface. Explicit deny rather than relying on the device
+  // intended eight-route surface. Explicit deny rather than relying on the device
   // never reaching this guard — that stops being true the moment a future route
   // mounts allowKdsDevice ahead of one of these.
   if (req.user.role === 'kds_device') return res.status(403).json({ error: 'Forbidden' });
