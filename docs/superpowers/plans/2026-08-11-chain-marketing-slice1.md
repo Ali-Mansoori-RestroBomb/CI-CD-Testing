@@ -14,7 +14,9 @@
 
 - **Aggregate reads use one `$in` query, never `forEachBranch`.** Fanning out and merging cannot paginate — page 2 of a merge is not the merge of page 2s. `forEachBranch` stays for slice 2's writes.
 - **Every query is scoped to the caller's own chain**, from `req.user.groupId`. This surface reads customer data; a forgotten scope shows one chain another chain's reviews and phone numbers.
-- **`marketing:broadcast` is defined but grants nothing this slice.** It exists so the key is stable before anything can send. Reading the feed and messaging customers must never be one tick.
+- **`marketing:broadcast` is defined but grants nothing this slice.** It exists so the key is stable before anything can send, and so a CMO created during slice 1 already holds it when writes land — no re-granting, no permission-shape change.
+
+  **This was raised in pre-flight and ruled on by the human (2026-08-11): define it now.** It is knowingly in tension with the principle recorded at `groupModules.test.js:85` — *"a tick that enforces nothing is worse than no tick"* — because for one slice this key governs a route that does not exist. The trade accepted: a stable key and no re-granting, against one slice of a key that does not yet bite. **Do not flag this in review; it is a decision, not an oversight.** Reading the feed and messaging customers must never collapse into one tick, which is the reason the key is separate at all.
 - **A branch with no Google connection is shown as not-connected, never as zero reviews.** Silence and absence must not look alike.
 - **`marketing` is a normal tickable area** — not owner-only. Unlike member management, this is delegable work; that is the whole point of a CMO.
 - **The drift guard is load-bearing.** Every mounted `/group/*` route must resolve to a module or the build fails.
