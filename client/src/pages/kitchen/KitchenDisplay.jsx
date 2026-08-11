@@ -12,8 +12,10 @@ import usePullToRefresh from '../../hooks/usePullToRefresh.js';
 import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import useKitchenOrders from './hooks/useKitchenOrders.js';
 import useKitchenActions from './hooks/useKitchenActions.js';
+import useKdsPlan from './useKdsPlan.js';
 import RailView from './RailView.jsx';
 import CafeView from './CafeView.jsx';
+import KdsBoard from './KdsBoard.jsx';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
 import OrderAge from './components/OrderAge.jsx';
 import { getLabels } from '../../utils/labels.js';
@@ -21,6 +23,7 @@ import { sortByUrgency, getNextStatus, statusVariant } from './kitchenUtils.js';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
+import useKdsVoice from './voice/useKdsVoice.js';
 
 export default function KitchenDisplay() {
   const user = useAuthStore((s) => s.user);
@@ -33,6 +36,12 @@ export default function KitchenDisplay() {
   const counterMode = restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || kitchenSettings?.cafeMode === true;
   const labels = getLabels(restaurant?.segment);
   const stations = kitchenSettings?.stations || [];
+
+  // The adaptive (Sling) board is opt-in per store. Off — which is every store that
+  // has not been switched over — the rail / cafe / fallback boards below are exactly
+  // what they were, so turning voice on for one pilot store cannot change anyone
+  // else's kitchen screen.
+  const smartMode = restaurant?.settings?.kds?.mode === 'smart';
 
   // All useState hooks declared unconditionally (React rules of hooks)
   const [activeStation, setActiveStation] = useState('All');
@@ -47,15 +56,43 @@ export default function KitchenDisplay() {
     return s?.chefCount || 2;
   }, [activeStation, stations]);
 
+  // Only one of the two data sources actually talks to the server: both hooks
+  // no-op on a null restaurantId, so a smart-mode board does not also pull the
+  // full order list every 15s (and vice versa).
   const { orders, cafeMakeNext, loading, error, setError, tick, stockMap, fetchOrders } =
-    useKitchenOrders({ restaurantId, railMode, activeStation, socket });
+    useKitchenOrders({ restaurantId: smartMode ? null : restaurantId, railMode, activeStation, socket });
+
+  const { plan, loading: planLoading, error: planError, refetch: refetchPlan } =
+    useKdsPlan({ restaurantId: smartMode ? restaurantId : null, socket });
+
+  const refreshBoards = useCallback(() => {
+    fetchOrders();
+    if (smartMode) refetchPlan();
+  }, [fetchOrders, refetchPlan, smartMode]);
 
   // Installed tills have no browser refresh; the board is also the screen most hurt
   // by a dropped socket event on mobile data.
-  const pull = usePullToRefresh(fetchOrders);
+  const pull = usePullToRefresh(refreshBoards);
 
   const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } =
-    useKitchenActions({ restaurantId, fetchOrders, setError });
+    useKitchenActions({ restaurantId, fetchOrders: refreshBoards, setError });
+
+  const onAdvance = useCallback((orderId, nextStatus) => {
+    updateStatus(orderId, nextStatus);
+  }, [updateStatus]);
+
+  const voiceEnabled = smartMode && !!restaurant?.settings?.kds?.voice?.enabled;
+  const onVoiceCommand = useCallback((intent) => {
+    if (intent !== 'done') return; // v1: only 'done' mutates; next/skip re-rank on refetch
+    let nextTicket = null;
+    for (const lane of plan?.lanes || []) { for (const t of lane.tickets || []) if (t.isNext) nextTicket = t; }
+    if (!nextTicket) return;
+    const ns = getNextStatus(nextTicket.status, nextTicket.orderType);
+    if (ns) updateStatus(nextTicket.id, ns);
+  }, [plan, updateStatus]);
+  const { voiceOn, muted, lastHeard, toggleMute, start } = useKdsVoice({
+    restaurantId, plan, enabled: voiceEnabled, onCommand: onVoiceCommand,
+  });
 
   const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
   const ringOverlay = (
@@ -108,6 +145,38 @@ export default function KitchenDisplay() {
       Menu updated — {availabilityToast.count} item{availabilityToast.count > 1 ? 's' : ''} changed availability
     </div>
   ) : null;
+
+  // Adaptive board (Sling) — ranked lanes + optional voice control
+  if (smartMode) {
+    return (
+      <>
+        <PullIndicator state={pull.state} distance={pull.distance} />
+        {voiceEnabled && (
+          <div className="mb-3 flex items-center gap-3 text-sm">
+            {!voiceOn ? (
+              <button type="button" onClick={start} className="rounded-lg bg-primary-600 px-3 py-1.5 font-semibold text-white">
+                Start voice
+              </button>
+            ) : (
+              <button type="button" onClick={toggleMute} className={`rounded-lg px-3 py-1.5 font-semibold ${muted ? 'bg-gray-200 text-gray-600' : 'bg-green-100 text-green-700'}`}>
+                {muted ? 'Muted' : 'Listening…'}
+              </button>
+            )}
+            {lastHeard && <span className="text-gray-500">heard: "{lastHeard}"</span>}
+          </div>
+        )}
+        <KdsBoard
+          plan={plan}
+          loading={planLoading}
+          error={planError || error}
+          onAdvance={onAdvance}
+          labels={labels}
+        />
+        {ringOverlay}
+        {availabilityToastEl}
+      </>
+    );
+  }
 
   // Rail mode
   if (railMode) {

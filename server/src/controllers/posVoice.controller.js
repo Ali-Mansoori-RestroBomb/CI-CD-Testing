@@ -1,0 +1,187 @@
+import { routeUtterance } from '../services/voice/voiceRouter.js';
+import { buildMenuIndex } from '../services/voice/menuIndex.js';
+import { intentToAction } from '../services/voice/intentToAction.js';
+
+/**
+ * POS floor voice. STT → deterministic route (surface:'floor') → menu resolution →
+ * action descriptor. The CLIENT applies the action via the existing cart/punch handlers.
+ * Misses/ambiguities are logged for the per-restaurant learning loop. TTS-out is NOT
+ * here — it reuses the Sling floor bubble's speakLine (POST /floor/voice/speak).
+ */
+export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null }) {
+  function assertTenant(req, res) {
+    if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
+      res.status(403).json({ error: 'Forbidden' });
+      return false;
+    }
+    return true;
+  }
+
+  async function postUtterance(req, res, next) {
+    try {
+      if (!assertTenant(req, res)) return;
+      const settings = await loadVoiceSettings(req.params.restaurantId);
+      if (settings && settings.enabled === false) return res.status(403).json({ error: 'Voice disabled' });
+      const audio = req.body;
+      if (!audio || !audio.length) return res.status(400).json({ error: 'audio required' });
+
+      const { transcript } = await stt.transcribe(audio, { filename: 'utt.wav', contentType: 'audio/wav' });
+      const route = routeUtterance(transcript, { surface: 'floor' });
+
+      let menu = null; let index = null; let catIndex = null;
+      const ensureMenu = async () => {
+        if (menu) return;
+        menu = await loadMenu(req.params.restaurantId);
+        index = buildMenuIndex(menu);
+        // Category index reuses the same resolver over category names ("Sizzlers",
+        // "Cold Drinks") — exact/containment/phonetic/fuzzy for free.
+        const catNames = [...new Set(menu.map((m) => m.category).filter(Boolean))];
+        catIndex = buildMenuIndex(catNames.map((c) => ({ _id: c, name: c })));
+      };
+      const speakCategory = (catName) => ({
+        action: 'speak_category',
+        category: catName,
+        items: menu.filter((m) => m.category === catName).map((m) => m.name).slice(0, 10),
+      });
+
+      // Map ONE routed utterance to an action (also used for the last-sentence retry).
+      const resolveRoute = async (r) => {
+        if (r.kind !== 'command') return { action: 'none', reason: 'unrecognized' };
+        await ensureMenu();
+        if (r.intent === 'query_category') {
+          const cat = catIndex.resolve(r.itemPhrase || '');
+          return cat.itemId
+            ? speakCategory(cat.name)
+            : { action: 'clarify', reason: 'unresolved_category', phrase: r.itemPhrase || '' };
+        }
+        if (r.intent === 'query_variants') {
+          const res = index.resolve(r.itemPhrase || '');
+          if (res.itemId) {
+            const item = menu.find((m) => String(m._id) === String(res.itemId));
+            const labels = (item?.priceVariants || []).map((v) => v.label).filter(Boolean);
+            return { action: 'speak_variants', name: res.name, labels };
+          }
+          if (res.ambiguous) return { action: 'clarify', reason: 'ambiguous_item', candidates: res.candidates || [], phrase: r.itemPhrase || '' };
+          return { action: 'clarify', reason: 'unresolved_item', phrase: r.itemPhrase || '' };
+        }
+        if (r.intent === 'add_multi') {
+          // Compound order — resolve each segment independently.
+          const lines = (r.items || []).map((it) => {
+            const res = index.resolve(it.itemPhrase);
+            if (res.itemId) return { itemId: res.itemId, qty: it.qty || 1, name: res.name, ...(res.variantHint ? { variantHint: res.variantHint } : {}) };
+            return { clarify: true, phrase: it.itemPhrase, candidates: res.candidates || [] };
+          });
+          return { action: 'add_multi', lines };
+        }
+        // "table 4 pe do cappuccino add kar do" — open the table AND carry the order
+        // as a nested `then` action; the client dispatches it once the screen mounts.
+        if (r.intent === 'open_table' && r.thenText) {
+          const then = await resolveRoute(routeUtterance(r.thenText, { surface: 'floor' }));
+          const act = { action: 'open_table', table: r.table };
+          if (then.action && then.action !== 'none') act.then = then;
+          return act;
+        }
+        const needsItem = (r.intent === 'add_item' || r.intent === 'remove_item' || r.intent === 'set_quantity') && r.itemPhrase;
+        const resolved = needsItem ? index.resolve(r.itemPhrase) : undefined;
+        const act = intentToAction(r.intent, { qty: r.qty, resolved, itemPhrase: r.itemPhrase, table: r.table, name: r.name, phone: r.phone, method: r.method, target: r.target, note: r.note });
+        if (resolved) {
+          act.resolvedName = resolved.name; // for TTS read-back / cart label
+          if (resolved.variantHint) act.variantHint = resolved.variantHint; // "omelette half"
+        }
+        // A bare category name spoken as an add ("cold drinks") → answer the category.
+        // Only rescues a TRUE miss — an ambiguous item already has the right candidates.
+        if (act.action === 'clarify' && act.reason === 'unresolved_item' && r.intent === 'add_item') {
+          const cat = catIndex.resolve(r.itemPhrase || '');
+          if (cat.itemId) return speakCategory(cat.name);
+        }
+        return act;
+      };
+
+      let action = await resolveRoute(route);
+
+      // People chat, then command ("…gujarati chatter. Do Americano add karo.") — when
+      // the WHOLE utterance misses, retry just the last sentence.
+      const missed = (a) =>
+        a.action === 'none' ||
+        (a.action === 'clarify' && a.reason === 'unresolved_item') ||
+        (a.action === 'add_multi' && a.lines.every((l) => l.clarify));
+      if (missed(action)) {
+        const sentences = String(transcript).split(/[.!?]/).map((x) => x.trim()).filter(Boolean);
+        if (sentences.length > 1) {
+          const retry = await resolveRoute(routeUtterance(sentences[sentences.length - 1], { surface: 'floor' }));
+          if (!missed(retry)) action = retry;
+        }
+      }
+
+      // Bare acknowledgements ("Haan.") are conversation noise, not vocabulary misses.
+      const FILLER_ONLY = /^\s*(haan|haa|ha|han|haanji|ok|okay|yes|hmm+|pakka|theek(\s+hai)?)\s*[.!]?\s*$/i;
+      if (action.action === 'clarify' && !FILLER_ONLY.test(transcript)) {
+        await logMiss(req.params.restaurantId, {
+          transcript,
+          itemPhrase: action.phrase || route.itemPhrase || '',
+          outcome: action.reason === 'ambiguous_item' ? 'ambiguous' : 'miss',
+          candidates: action.candidates || [],
+        }).catch(() => {});
+      }
+      if (action.action === 'add_multi') {
+        for (const ln of action.lines.filter((l) => l.clarify)) {
+          await logMiss(req.params.restaurantId, { transcript, itemPhrase: ln.phrase || '', outcome: 'miss', candidates: ln.candidates || [] }).catch(() => {});
+        }
+      }
+
+      // LLM long-tail fallback — only when the free deterministic tier missed, and
+      // always validated against real itemIds (misses stay logged above regardless).
+      const detMissed =
+        route.kind === 'unknown' ||
+        (action.action === 'clarify' && action.reason !== 'ambiguous_item' &&
+          (route.intent === 'add_item' || route.intent === 'remove_item')) ||
+        (action.action === 'add_multi' && action.lines.every((l) => l.clarify));
+      if (detMissed && llm) {
+        await ensureMenu();
+        const parsed = await llm.parse(transcript, menu);
+        if (parsed) {
+          action = parsed.intent === 'remove'
+            ? { action: 'remove_line', itemId: parsed.lines[0].itemId, qty: parsed.lines[0].qty, resolvedName: parsed.lines[0].name, via: 'llm' }
+            : { action: 'add_multi', lines: parsed.lines, via: 'llm' };
+          // Feed the learning loop: a single-line rescue pairs the spoken phrase with
+          // the item — after `threshold` repeats it becomes a permanent store alias
+          // and the free tier owns it (no more LLM calls for this phrase).
+          if (parsed.lines.length === 1 && route.itemPhrase) {
+            const phrase = promoter ? promoter.norm(route.itemPhrase) : route.itemPhrase;
+            await logMiss(req.params.restaurantId, {
+              transcript, itemPhrase: phrase, outcome: 'corrected', chosenItemId: parsed.lines[0].itemId,
+            }).catch(() => {});
+            if (promoter) await promoter.maybePromote(req.params.restaurantId, parsed.lines[0].itemId, phrase).catch(() => {});
+          }
+        }
+      }
+
+      // "Sling, <question>" already routes to kind:'question' — forward the text so the
+      // client hands it to the SAME brain ask flow that powers the floor bubble.
+      res.json({ transcript, kind: route.kind, action, question: route.kind === 'question' ? route.question : undefined });
+    } catch (err) { next(err); }
+  }
+
+  async function postCorrection(req, res, next) {
+    try {
+      if (!assertTenant(req, res)) return;
+      const { transcript = '', itemPhrase = '', chosenItemId } = req.body || {};
+      // Derive a clean phrase when the client didn't send one (variant-picker/suggestion
+      // corrections pass the raw transcript) — the parsed itemPhrase is the alias seed.
+      let phrase = itemPhrase;
+      if (!phrase && transcript) {
+        const r = routeUtterance(transcript, { surface: 'floor' });
+        phrase = r.itemPhrase || '';
+      }
+      if (promoter && phrase) phrase = promoter.norm(phrase);
+      await logMiss(req.params.restaurantId, { transcript, itemPhrase: phrase, outcome: 'corrected', chosenItemId }).catch(() => {});
+      let promoted = null;
+      if (promoter && phrase && chosenItemId) {
+        promoted = await promoter.maybePromote(req.params.restaurantId, chosenItemId, phrase).catch(() => null);
+      }
+      res.json({ ok: true, promoted });
+    } catch (err) { next(err); }
+  }
+
+  return { postUtterance, postCorrection };
+}

@@ -1,5 +1,5 @@
 import express from 'express';
-import { requireOwner, requireOwnerOrManager } from '../middleware/auth.middleware.js';
+import { requireOwner, requireOwnerOrManager, authenticate } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as brainController from '../controllers/brain.controller.js';
@@ -168,5 +168,13 @@ router.get(
   requirePlanFeature('brainAsk'),
   brainController.getAdvisor
 );
+// Floor bubble — any authenticated staff; the controller resolves the role bucket + verifies the restaurant.
+router.get('/:restaurantId/floor/signals', authenticate, brainController.getFloorSignals);
+// ROI receipt — Sling's accepted upsells + revenue over a window (proof loop).
+router.get('/:restaurantId/floor/upsell-roi', authenticate, brainController.getUpsellRoi);
+// Context-aware cart upsell — coach suggestions from the brain (time/weather/menu aware).
+router.post('/:restaurantId/floor/cart-upsell', authenticate, brainController.getCartUpsell);
+// Sling speaks — TTS a coach/floor line to the earphone.
+router.post('/:restaurantId/floor/voice/speak', authenticate, brainController.speakLine);
 
 export default router;

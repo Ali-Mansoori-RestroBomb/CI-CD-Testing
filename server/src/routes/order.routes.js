@@ -13,6 +13,9 @@ import { requireActivePlan, requirePlanFeature } from '../middleware/planFeature
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as orderController from '../controllers/order.controller.js';
 import { approveOrder, rejectOrder } from '../controllers/orderApproval.controller.js';
+import * as kdsController from '../controllers/kds.controller.js';
+import kdsVoice from '../controllers/kdsVoice.instance.js';
+import posVoice from '../controllers/posVoice.instance.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'orderId'));
@@ -155,6 +158,49 @@ router.patch(
   [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'kitchen', 'supervisor')],
   requireActivePlan,
   rejectOrder
+);
+
+router.get(
+  '/:restaurantId/kds/plan',
+  requireKitchen,
+  requireActivePlan,
+  kdsController.getKdsPlan
+);
+
+router.post(
+  '/:restaurantId/kds/voice/utterance',
+  requireKitchen,
+  requireActivePlan,
+  express.raw({ type: 'audio/wav', limit: '2mb' }),
+  kdsVoice.postUtterance
+);
+router.post(
+  '/:restaurantId/kds/voice/callout',
+  requireKitchen,
+  requireActivePlan,
+  express.json({ limit: '256kb' }),
+  kdsVoice.postCallout
+);
+
+// POS floor voice (Sling ears). Same-gate as Fast POS + the posVoice plan feature.
+// The security boundary for money/kitchen is the underlying action route (/orders/manual,
+// settle) which the client calls — voice only returns an action to apply. TTS-out reuses
+// the Sling bubble's /floor/voice/speak, so there is no callout route here.
+router.post(
+  '/:restaurantId/pos/voice/utterance',
+  requireOrdersTableMap,
+  requireActivePlan,
+  requirePlanFeature('posVoice'),
+  express.raw({ type: 'audio/wav', limit: '2mb' }),
+  posVoice.postUtterance
+);
+router.post(
+  '/:restaurantId/pos/voice/correction',
+  requireOrdersTableMap,
+  requireActivePlan,
+  requirePlanFeature('posVoice'),
+  express.json({ limit: '64kb' }),
+  posVoice.postCorrection
 );
 
 export default router;

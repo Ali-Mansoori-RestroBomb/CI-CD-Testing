@@ -1,0 +1,51 @@
+/**
+ * Arm the Sling voice biometric gate for one restaurant by name.
+ *
+ *   node src/scripts/enable-voice-biometric.js "<name substring>"          # dry run
+ *   node src/scripts/enable-voice-biometric.js "<name substring>" --apply  # write
+ *
+ * Sets flags.posVoiceBiometric = true. The client then loads the speaker encoder
+ * (/wake/speaker_encoder.onnx) and, once voices are enrolled (Settings → Fast POS → Voice
+ * unlock), only enrolled voices wake the mic. With zero enrollments the gate stays off and
+ * wake is L1-only — never a hard block. Requires posVoice + the wake word already on.
+ * Idempotent. Pilot on Sip & Kush ONLY.
+ */
+import 'dotenv/config';
+import mongoose from 'mongoose';
+import Restaurant from '../models/Restaurant.js';
+
+const name = process.argv[2];
+const apply = process.argv.includes('--apply');
+if (!name) {
+  console.error('Usage: node src/scripts/enable-voice-biometric.js "<name>" [--apply]');
+  process.exit(1);
+}
+const uri = process.env.MONGODB_URI;
+if (!uri) { console.error('MONGODB_URI required (server/.env)'); process.exit(1); }
+
+await mongoose.connect(uri);
+const rx = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+const matches = await Restaurant.find({ name: rx }).select('name flags plan.featureOverrides').lean();
+
+if (!matches.length) { console.log('NOT FOUND matching:', name); await mongoose.disconnect(); process.exit(1); }
+if (matches.length > 1) {
+  console.log(`Multiple matches (${matches.length}) — refine the name:`);
+  matches.forEach((m) => console.log(`  - ${m.name}  | id: ${m._id}`));
+  await mongoose.disconnect();
+  process.exit(1);
+}
+
+const r = matches[0];
+console.log(`Found: ${r.name}  | id: ${r._id}`);
+console.log(`  current: posVoiceWakeWord = ${r.flags?.posVoiceWakeWord} | posVoiceBiometric = ${r.flags?.posVoiceBiometric}`);
+if (!r.flags?.posVoiceWakeWord) {
+  console.log('  NOTE: the wake word is not armed — run enable-wakeword.js first (biometric gates the wake).');
+}
+
+if (!apply) {
+  console.log('\n(dry run — re-run with --apply to set flags.posVoiceBiometric = true)');
+} else {
+  await Restaurant.updateOne({ _id: r._id }, { $set: { 'flags.posVoiceBiometric': true } });
+  console.log(`\nAPPLIED: biometric armed for ${r.name}. Enroll a voice in Settings → Fast POS → Voice unlock, then reload.`);
+}
+await mongoose.disconnect();

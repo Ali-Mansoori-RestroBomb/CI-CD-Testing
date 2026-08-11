@@ -14,9 +14,11 @@ import { useWakeLock } from '../hooks/useWakeLock.js';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import GroupBanner from '../components/group/GroupBanner.jsx';
 import AskSpotlight from '../components/owner/AskSpotlight.jsx';
+import GlobalVoiceMic from '../components/sling/GlobalVoiceMic.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
+import SlingBubble from '../components/sling/SlingBubble.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import ShortcutsPanel from '../components/owner/ShortcutsPanel.jsx';
 import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
@@ -421,8 +423,19 @@ export default function OwnerLayout() {
     />
   ) : null;
 
+  // Sling voice ear, reachable from any owner page (rides beside the bell). Route-gated
+  // off Fast POS, where the POS surface owns the mic — one shared on/off flag.
+  const voiceMicEl = restaurant ? (
+    <GlobalVoiceMic restaurant={restaurant} onQuestion={handleAskFromSpotlight} />
+  ) : null;
+  const headerRightEl = (voiceMicEl || bellEl) ? (
+    <div className="flex items-center gap-2">{voiceMicEl}{bellEl}</div>
+  ) : null;
+
   // Mobile top-app-bar actions: an Ask entry (when the Ask bar is available) + the bell.
   // The desktop AskSpotlight is hidden on mobile (see topBar below); this button replaces it.
+  // The mic deliberately stays out of here: the topBar is CSS-hidden on mobile but still
+  // mounted, so a second GlobalVoiceMic would put two wake-word listeners on one page.
   const mobileActions = (
     <>
       {askBarShown && (
@@ -491,6 +504,7 @@ export default function OwnerLayout() {
             />
           )}
           <PushNotificationPrompt />
+          {restaurant && <SlingBubble restaurantId={restaurant._id} />}
           <CashDrawerReminderModal restaurant={restaurant} userRole={role} />
           {/* Raised by the axios interceptor whenever a stock mutation returns 423. */}
           <InventoryUnlockPrompt />
@@ -509,9 +523,9 @@ export default function OwnerLayout() {
             userEmail={userEmail}
             planLabel={planLabel}
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
-            headerRight={askBarShown ? null : bellEl}
+            headerRight={askBarShown ? null : headerRightEl}
             groupBar={<GroupBanner />}
-            topBar={askBarShown ? <div className="hidden md:block"><AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /></div> : null}
+            topBar={askBarShown ? <div className="hidden md:block"><AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={headerRightEl} /></div> : null}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
                 <NotificationTicker

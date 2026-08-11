@@ -41,6 +41,7 @@ const ALL_FALSE = {
   fixedCombos: false,
   qsrKds: false,
   fastPos: false,
+  posVoice: false,
   buildYourCombo: false,
   comboSuggester: false,
   menuInsights: false,
@@ -341,6 +342,7 @@ const CAFE_GROWTH_OVERRIDES = {
   brainExpectedStock: true,
   brainSuggestedPar: true,
   fastPos: true,
+  posVoice: true,
   frequentItems: true,
 };
 
@@ -393,6 +395,7 @@ const QSR_GROWTH_OVERRIDES = {
 
 const QSR_PRO_OVERRIDES = {
   ...QSR_GROWTH_OVERRIDES,
+  posVoice: true,
   tableLimit: 20,
   delivery: true,
   mood: true,
