@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useConnectionStore } from '../../../../store/connectionStore.js';
-import { leaseRemaining, ensureLease } from '../../../../services/offlineLease.js';
+import { deviceLabel, ensureDeviceLabel } from '../../../../services/offlineDeviceLabel.js';
 import { syncNow } from '../../../../services/offlineSync.js';
 
 function Stat({ label, value, tone = 'default' }) {
@@ -20,24 +20,25 @@ export default function OfflineSection() {
   const unsynced = useConnectionStore((s) => s.unsyncedCount);
   const forcedOffline = useConnectionStore((s) => s.forcedOffline);
   const setForcedOffline = useConnectionStore((s) => s.setForcedOffline);
-  const [lease, setLease] = useState(null);
+  const [label, setLabel] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  const refresh = async () => { try { setLease(await leaseRemaining()); } catch { /* ignore */ } };
+  const refresh = async () => { try { setLabel(await deviceLabel()); } catch { /* ignore */ } };
   useEffect(() => { refresh(); }, [online, unsynced]);
 
   return (
     <div className="space-y-4">
       <p className="text-sm text-surface-600">
         Take orders, print KOT/bills over Bluetooth, and settle even when the internet is down.
-        Everything saves on this device and syncs automatically when you reconnect — with GST-safe,
-        never-duplicated order numbers.
+        Everything saves on this device and syncs automatically when you reconnect. Orders taken
+        offline are labelled with this device's letter (for example A-3) and get their real order
+        number when they sync, so the day's numbering never jumps.
       </p>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Status" value={online ? 'Online' : 'Offline'} tone={online ? 'green' : 'amber'} />
         <Stat label="Unsynced orders" value={unsynced} tone={unsynced ? 'amber' : 'default'} />
-        <Stat label="Reserved numbers left" value={lease ?? '—'} tone={lease != null && lease < 20 ? 'amber' : 'default'} />
+        <Stat label="This device" value={label ?? '—'} tone={label ? 'default' : 'amber'} />
         <Stat label="Saved on" value="This device" />
       </div>
 
@@ -50,9 +51,9 @@ export default function OfflineSection() {
         </button>
         <button
           type="button" className={btn} disabled={!online || busy}
-          onClick={async () => { setBusy(true); await ensureLease(true); await refresh(); setBusy(false); }}
+          onClick={async () => { setBusy(true); await ensureDeviceLabel(); await refresh(); setBusy(false); }}
         >
-          Refresh reserved numbers
+          Register this device
         </button>
         <button
           type="button" className={btn}

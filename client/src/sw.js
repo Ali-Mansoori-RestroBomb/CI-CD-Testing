@@ -2,8 +2,34 @@
 /// <reference lib="webworker" />
 import { precacheAndRoute, createHandlerBoundToURL } from 'workbox-precaching';
 import { registerRoute, NavigationRoute } from 'workbox-routing';
+import { CacheFirst } from 'workbox-strategies';
+import { ExpirationPlugin } from 'workbox-expiration';
 
 precacheAndRoute(self.__WB_MANIFEST);
+
+// Lazily-loaded bundles that vite.config.js deliberately keeps out of the precache
+// (PDF, canvas, charts, menu editor, settings) are cached the first time a screen
+// actually pulls one. So a till that only takes orders never downloads them, while a
+// device that has opened those screens still works offline afterwards.
+//
+// CacheFirst is safe here because the filenames are content-hashed — a given URL's
+// bytes never change, and a new build produces new URLs.
+registerRoute(
+  ({ request, url }) =>
+    url.origin === self.location.origin &&
+    url.pathname.includes('/assets/') &&
+    (request.destination === 'script' || request.destination === 'style'),
+  new CacheFirst({
+    cacheName: 'rb-lazy-assets',
+    plugins: [
+      new ExpirationPlugin({
+        maxEntries: 60,
+        maxAgeSeconds: 30 * 24 * 60 * 60,
+        purgeOnQuotaError: true, // a full disk must never break the POS
+      }),
+    ],
+  })
+);
 
 // SPA offline: serve the cached app shell for any navigation so a deep-link reload
 // (e.g. /qsr-pos) works with no network. API calls are fetches, not navigations, so

@@ -17,6 +17,7 @@ import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
 import SpotMapPage from './SpotMapPage.jsx';
 import CashDrawerReminderModal from '../../../components/CashDrawerReminderModal.jsx';
 import { useWakeLock } from '../../../hooks/useWakeLock.js';
+import { kitchenDisplayEnabled } from '../../../utils/kitchenDisplay.js';
 import {
   enterFullscreen,
   exitFullscreen,
@@ -100,7 +101,10 @@ export default function FullScreenPos() {
   // The board IS the point of a token system, so Flash POS always gets it; the
   // flag remains the opt-in for table-mode stores.
   const flashMode = restaurant?.settings?.fastOrderMode === 'takeaway';
-  const pickupBoardEnabled = Boolean(restaurant?.flags?.pickupBoard) || flashMode;
+  // The setting sits above both: an outlet on printed tickets has no board, even in
+  // Flash mode, where the tab is otherwise forced on.
+  const pickupBoardEnabled =
+    kitchenDisplayEnabled(restaurant) && (Boolean(restaurant?.flags?.pickupBoard) || flashMode);
   // A stale saved 'board' preference on a store without the flag falls back to POS.
   const activeView = view === 'board' && !pickupBoardEnabled ? 'pos' : view;
 

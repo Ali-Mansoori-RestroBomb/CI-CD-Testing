@@ -6,20 +6,19 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 // Headline success criteria: a full outage batch replays to unique orders, is idempotent,
 // and settle/cancel ops that target a still-offline order resolve correctly.
 describe('offline outage batch + settle/cancel replay', () => {
-  let mongod, Restaurant, MenuItem, Order, NumberLease, OfflineOpAudit, ctrl;
+  let mongod, Restaurant, MenuItem, Order, OfflineOpAudit, ctrl;
   before(async () => {
     mongod = await MongoMemoryServer.create();
     await mongoose.connect(mongod.getUri());
     Restaurant = (await import('../models/Restaurant.js')).default;
     MenuItem = (await import('../models/MenuItem.js')).default;
     Order = (await import('../models/Order.js')).default;
-    NumberLease = (await import('../models/NumberLease.js')).default;
     OfflineOpAudit = (await import('../models/OfflineOpAudit.js')).default;
     ctrl = await import('./offline.controller.js');
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
   beforeEach(async () => {
-    await Promise.all([Restaurant.deleteMany({}), MenuItem.deleteMany({}), Order.deleteMany({}), NumberLease.deleteMany({}), OfflineOpAudit.deleteMany({})]);
+    await Promise.all([Restaurant.deleteMany({}), MenuItem.deleteMany({}), Order.deleteMany({}), OfflineOpAudit.deleteMany({})]);
   });
 
   const noopIo = { to: () => ({ emit() {} }), emit() {}, of: () => ({ to: () => ({ emit() {} }) }) };

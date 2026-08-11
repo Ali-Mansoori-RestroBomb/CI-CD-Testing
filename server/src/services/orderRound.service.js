@@ -8,7 +8,7 @@
  */
 import Order from '../models/Order.js';
 import { buildOrderItems } from './orderItems.service.js';
-import { deductRecipeStock } from './inventory.service.js';
+import { routeOrderDeduction } from './v2/stockRouter.js';
 import { computeSessionBill } from './sessionBill.service.js';
 import { resyncSessionOrderTotals } from './sessionTotals.service.js';
 import { resolveOrderCombos } from './offer.service.js';
@@ -42,11 +42,21 @@ export async function addRoundToOrder(order, restaurant, { items } = {}) {
     zone: null, // counter/takeaway is always base zone
   });
 
-  // 2. Stock first — a failure here must abort before the items reach the bill.
-  await deductRecipeStock(
-    newLines.map((i) => ({ menuItemId: i.menuItemId, quantity: i.quantity })),
+  // 2. Stock first — a failure here aborts before the items reach the bill.
+  //    True ON V2 ONLY: applyOrderStock rethrows. The legacy path still cannot
+  //    throw, so for an outlet that has not been cut over this abort remains
+  //    aspirational — which is what the original version of this comment
+  //    claimed unconditionally, and why it was wrong. Do not restate it
+  //    unconditionally here. This is one of the three deduction call sites in
+  //    the slice that deliberately do NOT catch — the other two are the qty-bump
+  //    and added-line deductions in orderReconcile.service.js. Punch and cancel
+  //    do catch, because there the order is already committed.
+  //    partial: true — a round joins a bill that already paid for its packaging
+  //    and its bill-scope rules at punch, so neither engine charges them again.
+  await routeOrderDeduction(
+    { _id: order._id, orderType: order.orderType, items: newLines },
     restaurantId,
-    { orderId: order._id, referenceType: 'order' },
+    { referenceType: 'order', partial: true },
   );
 
   // 3. Append, each line stamped with the round it arrived in.
@@ -86,6 +96,7 @@ export async function addRoundToOrder(order, restaurant, { items } = {}) {
   const bill = computeSessionBill({}, [order.toObject()], restaurant?.settings?.gstRatePercent);
   order.subtotal = bill.rawSubtotal;
   order.total = bill.grandTotal;
+  order.roundOff = bill.roundOff;
 
   // 5. A token that was already plated has to go back in the queue, or the
   //    kitchen never sees the new round.

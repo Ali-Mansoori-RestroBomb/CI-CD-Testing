@@ -10,6 +10,8 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { getTodaySummary } from '../../api/todayReport.js';
 import { getLabels } from '../../utils/labels.js';
 import { DEFAULT_SELECTION } from '../../utils/reportDates.js';
+import usePullToRefresh from '../../hooks/usePullToRefresh.js';
+import PullIndicator from '../ui/PullIndicator.jsx';
 import KpiStrip from './todayReport/KpiStrip.jsx';
 import ChannelBreakdown from './todayReport/ChannelBreakdown.jsx';
 import PaymentBreakdown from './todayReport/PaymentBreakdown.jsx';
@@ -75,6 +77,8 @@ export default function TodayReportCard({ restaurantId, segment, timezone }) {
     }
   }, [restaurantId, selection, timezone]);
 
+  const pull = usePullToRefresh(fetchSummary);
+
   useEffect(() => {
     mounted.current = true;
     fetchSummary();
@@ -106,6 +110,7 @@ export default function TodayReportCard({ restaurantId, segment, timezone }) {
   if (loading && !data) {
     return (
       <section className="mb-8">
+        <PullIndicator state={pull.state} distance={pull.distance} />
         <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold text-gray-900">Today&apos;s report</h2>
           {picker}
@@ -122,6 +127,7 @@ export default function TodayReportCard({ restaurantId, segment, timezone }) {
   if (error && !data) {
     return (
       <section className="mb-8">
+        <PullIndicator state={pull.state} distance={pull.distance} />
         <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold text-gray-900">Today&apos;s report</h2>
           {picker}
@@ -136,6 +142,7 @@ export default function TodayReportCard({ restaurantId, segment, timezone }) {
 
   return (
     <section className="mb-8">
+      <PullIndicator state={pull.state} distance={pull.distance} />
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
         <div className="flex flex-wrap items-center gap-3 max-md:w-full max-md:justify-between">

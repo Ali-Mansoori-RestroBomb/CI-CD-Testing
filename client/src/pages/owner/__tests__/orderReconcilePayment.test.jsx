@@ -42,9 +42,21 @@ describe('OrderReconcilePanel payment method', () => {
 
   it('does not send paymentMethod when unchanged', async () => {
     render(<OrderReconcilePanel restaurantId="r1" order={baseOrder()} onCancel={() => {}} onSaved={() => {}} />);
+    // Edit something else first — a save with nothing changed no longer sends anything at
+    // all, because reconciling an untouched order still recomputes its total and can move
+    // it by a rounding paisa.
+    fireEvent.click(screen.getByRole('button', { name: /increase quantity/i }));
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
     await waitFor(() => expect(reconcileOrderMock).toHaveBeenCalled());
     expect(reconcileOrderMock.mock.calls[0][2].paymentMethod).toBeUndefined();
+  });
+
+  it('a save that changed nothing does not hit the server at all', async () => {
+    const onCancel = vi.fn();
+    render(<OrderReconcilePanel restaurantId="r1" order={baseOrder()} onCancel={onCancel} onSaved={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(onCancel).toHaveBeenCalled());
+    expect(reconcileOrderMock).not.toHaveBeenCalled();
   });
 
   it('hidden for unsettled orders', () => {

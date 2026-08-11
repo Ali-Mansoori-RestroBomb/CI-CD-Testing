@@ -2545,6 +2545,7 @@ export default function OrderScreen({
           item={pickerItem}
           effectivePrice={effectivePrice(pickerItem)}
           zoneVariant={isZoneMenuItem(pickerItem) ? zoneVariant : null}
+          channel={orderChannel}
           spotZone={spotZone}
           globalZoneCfg={globalZoneCfg}
           upsellItems={(pickerItem.upsellItemIds || [])

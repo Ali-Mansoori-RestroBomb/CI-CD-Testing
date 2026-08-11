@@ -32,6 +32,30 @@ export default defineConfig({
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+        /**
+         * Keep the heavy, non-counter bundles OUT of the precache.
+         *
+         * The precache is downloaded in full the moment a new build is detected, and
+         * every content hash changes on every deploy — so a 4.6 MB manifest meant each
+         * till re-pulled the whole app over the shop's mobile data, competing with live
+         * orders. None of the bundles below is reachable from Fast POS: PDF/canvas
+         * generation, the charting library, the menu editor and the settings screen.
+         *
+         * They are not lost — sw.js caches lazily-loaded assets on first use, so once a
+         * screen has been opened it works offline exactly as before. The difference is
+         * that a till which only ever takes orders no longer pays for them.
+         */
+        globIgnores: [
+          '**/jspdf*.js',
+          '**/index.es-*.js', // the jspdf ESM chunk — imported only by jspdf.plugin.autotable
+          '**/html2canvas*.js',
+          '**/CategoricalChart*.js',
+          '**/MenuFirst*.js',
+          '**/SettingsPage*.js',
+          // 404 KB PNG — 88% of every image we precache, for a logo shown on a screen
+          // you cannot reach without a network anyway. It should also be shrunk.
+          'brand/*.png',
+        ],
       },
     }),
   ],

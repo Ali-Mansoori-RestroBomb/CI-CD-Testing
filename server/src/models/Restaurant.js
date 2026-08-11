@@ -581,6 +581,26 @@ const RestaurantSchema = new Schema(
      * field. A future hardening pass should switch to SHA-256(token) at rest with raw token shown
      * only at pair-claim time (search for TODO(print-agent-v2) to find all touch points).
      */
+    /**
+     * Devices that may punch while offline, each with a short label (A, B, C…).
+     *
+     * This is an IDENTITY, not a reservation. It replaces NumberLease, which handed a
+     * device a contiguous block of order/token/invoice numbers carved out of the live
+     * counters — reserving 200 tokens advanced the day by 200, so the first real customer
+     * was called #201. A label reserves nothing, never expires, and re-registering the
+     * same deviceId returns the same letter.
+     */
+    offlineDevices: {
+      type: [{
+        _id: false,
+        deviceId: { type: String, required: true },
+        label: { type: String, required: true, maxlength: 4 },
+        registeredAt: { type: Date, default: Date.now },
+        lastSeenAt: { type: Date },
+      }],
+      default: [],
+    },
+
     printAgents: {
       type: [{
         _id: false,
@@ -670,6 +690,10 @@ const RestaurantSchema = new Schema(
       pickupBoard: { type: Boolean, default: false },
       /** Extended "9 Teas-style" daily cash report: GRAND TOTAL SALE + Float-kept/Cash-to-bank. Per-store opt-in. */
       dailyReportBankOut: { type: Boolean, default: false },
+      /** Cutover marker for the v2 inventory rewrite (Slice 2+). Set manually by a human after
+       *  reading migrate-inventory-v2.js's report — the migration script itself never sets this.
+       *  Its presence is also what migrate-inventory-v2.js's runMigration refuses to re-run against. */
+      inventoryV2: { type: Boolean, default: false },
       /**
        * Station-wise KOT printer routing (#30). OFF everywhere by default: a store
        * without this prints the one kitchen ticket it always did, regardless of what

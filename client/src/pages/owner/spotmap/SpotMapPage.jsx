@@ -18,6 +18,8 @@ import { useUiStore } from '../../../store/uiStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue, intakeChannel, SPOT_FILTERS, spotCounts, filterSpots } from './useSpotMapData.js';
 import { useSocket } from '../../../hooks/useSocket.js';
+import usePullToRefresh from '../../../hooks/usePullToRefresh.js';
+import PullIndicator from '../../../components/ui/PullIndicator.jsx';
 import { useParkedCarts } from './useParkedCarts.js';
 import SpotGrid from './SpotGrid.jsx';
 import FlashHome from './FlashHome.jsx';
@@ -81,6 +83,11 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const upiId = restaurant?.paymentConfig?.upiId || null;
 
   const { tables, menu, favorites, offers, loading, refresh, refreshTables } = useSpotMapData(restaurantId);
+
+  // Pull-to-refresh: this page hides the body scrollbar (see the fullscreen effect
+  // below), so the gesture must scope to the grid container itself, not the page.
+  const spotScrollRef = useRef(null);
+  const pull = usePullToRefresh(refresh, { scrollRef: spotScrollRef });
 
   // Live availability: when any item is flipped available/unavailable (toggle, stock, aggregator),
   // re-fetch the menu so the Fast POS grid greys/ungreys it immediately — no stale, no hard-refresh.
@@ -726,7 +733,8 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
         </div>
       )}
 
-      <div className="flex-1 min-h-0 overflow-y-auto bg-transparent md:bg-slate-50 rounded-none md:rounded-xl px-1.5 pt-2 pb-24 md:p-3 md:pb-3 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden">
+      <div ref={spotScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain bg-transparent md:bg-slate-50 rounded-none md:rounded-xl px-1.5 pt-2 pb-24 md:p-3 md:pb-3 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden">
+        <PullIndicator state={pull.state} distance={pull.distance} />
         {unpaidTakeawayOrders.length > 0 && (
           <div className="mb-3">
             <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {unpaidTakeawayOrders.length}</p>

@@ -46,9 +46,16 @@ export async function resyncSessionOrderTotals(restaurantId, sessionId, gstRateP
   const discountTotal = round2((bill.offerDiscountTotal || 0) + (bill.manualDiscountAmount || 0));
   const parts = distributeSessionTotals(orders, bill.grandTotal, discountTotal);
 
+  // roundOff belongs to the BILL, not to a round: put the whole bill's rounding on
+  // the first round and zero the rest, so Σ roundOff over a period equals the
+  // rounding actually applied. It used to keep each round's punch-time value, which
+  // is why Sales' "item sales + GST + round-off" did not add up to net sales.
   await Order.bulkWrite(
-    parts.map((p) => ({
-      updateOne: { filter: { _id: p._id }, update: { $set: { total: p.total, discountAmount: p.discountAmount } } },
+    parts.map((p, i) => ({
+      updateOne: {
+        filter: { _id: p._id },
+        update: { $set: { total: p.total, discountAmount: p.discountAmount, roundOff: i === 0 ? bill.roundOff : 0 } },
+      },
     })),
     { ordered: false },
   );

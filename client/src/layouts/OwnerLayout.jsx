@@ -21,6 +21,7 @@ import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import ShortcutsPanel from '../components/owner/ShortcutsPanel.jsx';
 import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
 import { loadCustom, buildKeyMap } from '../utils/shortcuts.js';
+import { kitchenDisplayEnabled } from '../utils/kitchenDisplay.js';
 import { useAuthStore } from '../store/authStore.js';
 import { hasPlanFeature, getSegmentPlanName } from '../config/plans.js';
 import { canAccessNavPath } from '../config/modules.js';
@@ -171,6 +172,9 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .filter((l) => !(isQsr && l.hideForQsr))
       .filter((l) => !(serviceMode === 'counter_token' && l.hideForCounterToken))
+      // An outlet on printed tickets has no board to link to. The mobile tab bar is
+      // built from this same filtered list, so the supervisor's /kitchen tab goes too.
+      .filter((l) => l.to !== '/kitchen' || kitchenDisplayEnabled(restaurant))
       .map((l) => ({
         ...l,
         to: isCafe && l.cafeTo ? l.cafeTo : l.to,

@@ -2,7 +2,7 @@ import axios from 'axios';
 import { installInventoryUnlock } from '../services/inventoryUnlock.js';
 import { useAuthStore } from '../store/authStore.js';
 import { useConnectionStore } from '../store/connectionStore.js';
-import { isCacheableGet, cacheReadResponse, readCache } from '../services/offlineCache.js';
+import { isCacheableGet, cacheReadResponse, readCache, cacheKey } from '../services/offlineCache.js';
 import { matchQueueable, queueWrite } from '../services/offlineOutbox.js';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
@@ -13,7 +13,23 @@ const axiosInstance = axios.create({
   withCredentials: true,
 });
 
-const isNetworkError = (err) => !err.response; // no HTTP response = offline / unreachable
+/**
+ * Did this request fail because the server was unreachable?
+ *
+ * "No HTTP response" alone is not enough. A request WE cancelled has no response
+ * either, and the POS cancels routinely — a screen unmounts, the user moves
+ * between views mid-flight. Treating those as an outage flipped the offline
+ * banner constantly and queued a duplicate of a write the server may well have
+ * already applied. Our own synthetic offline rejection is excluded too: the
+ * request interceptor has already dealt with it.
+ */
+const CANCELLED = new Set(['ERR_CANCELED', 'ERR_OFFLINE']);
+export const isNetworkError = (err) => {
+  if (!err || err.response) return false;
+  if (CANCELLED.has(err.code)) return false;
+  if (err.name === 'CanceledError' || err.name === 'AbortError') return false;
+  return true;
+};
 
 /**
  * Endpoints where a 401 is an ANSWER, not an expired session.
@@ -53,7 +69,7 @@ axiosInstance.interceptors.request.use(async (config) => {
     return config;
   }
   if (method === 'get' && isCacheableGet(config.url)) {
-    const cached = await readCache(config.url);
+    const cached = await readCache(cacheKey(config.url, config.params));
     if (cached != null) {
       config.adapter = () => Promise.resolve(cachedResponse(config, cached));
       return config;
@@ -68,7 +84,7 @@ axiosInstance.interceptors.response.use(
   (res) => {
     // Cache read GETs so the order screens render offline.
     if (res.config?.method === 'get' && isCacheableGet(res.config?.url)) {
-      cacheReadResponse(res.config.url, res.data);
+      cacheReadResponse(cacheKey(res.config.url, res.config.params), res.data);
     }
     return res;
   },
@@ -79,14 +95,18 @@ axiosInstance.interceptors.response.use(
     // Offline safety net: a queueable write that hit a network error (e.g. wifi dropped
     // before the health-ping flipped us offline) → queue it instead of losing the order.
     if (isNetworkError(err) && matchQueueable(cfg) && !cfg._skipOfflineQueue && !cfg._offlineReplay) {
-      useConnectionStore.getState().setOnline(false);
+      // Queue first — losing an order is the unrecoverable outcome, so that happens
+      // regardless. But do NOT declare the app offline off this one request: report
+      // it as a strike and let the health ping decide, or a single reset connection
+      // blanks the banner across every tab on the counter.
       const optimistic = await queueWrite(cfg);
+      useConnectionStore.getState().noteNetworkFailure();
       return queuedResponse(cfg, optimistic);
     }
 
     // Offline: serve a cached copy of read GETs instead of failing the screen.
     if (isNetworkError(err) && cfg.method === 'get' && isCacheableGet(url) && !cfg._skipOfflineQueue) {
-      const cached = await readCache(url);
+      const cached = await readCache(cacheKey(url, cfg.params));
       if (cached != null) {
         return { data: cached, status: 200, statusText: 'OK (offline cache)', headers: {}, config: cfg, _fromCache: true };
       }

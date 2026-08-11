@@ -14,6 +14,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { resolveZonePrice , resolveModifierPriceAdjust } from '../../../utils/zonePrice.js';
 import { modifierGroupsForVariant } from '../../../utils/variantModifiers.js';
+import { isChannelItem, channelVariant } from '../../../utils/channelPrice.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────────── */
 function XIcon({ className = 'w-5 h-5' }) {
@@ -55,6 +56,8 @@ function newLineId() {
  *   item            MenuItem (full model object)
  *   effectivePrice  number — pre-computed zone/offer/base price to use as
  *                   starting price when NOT showing the variant picker
+ *   channel         'dinein' | 'takeaway' — the order's mode; picks the channel
+ *                   price automatically and keeps it out of the picker
  *   zoneVariant     { key, label } | null — auto-selected zone variant when
  *                   variantType === 'zone' (passed from OrderScreen)
  *   onAdd(line)     called with the completed cart line
@@ -71,8 +74,16 @@ function newLineId() {
  *   • selectedModifiers shape: [{ modifierGroupId, optionId }] sent to server
  *   • server adds modifierTotal itself; we never send a modifier-inclusive price
  */
-export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onAdd, onClose, spotZone, globalZoneCfg, upsellItems = [] }) {
+export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, channel, onAdd, onClose, spotZone, globalZoneCfg, upsellItems = [] }) {
   const priceVariants = Array.isArray(item?.priceVariants) ? item.priceVariants : [];
+
+  // Dine-in / takeaway prices resolve from the ORDER's own mode, exactly like zone
+  // variants resolve from the spot — see utils/channelPrice.js. The callers already
+  // skip this sheet for a channel-only item, but 34 of Kill your cravings' 40 items
+  // ALSO carry a modifier group, so the sheet opened for the add-on and then rendered
+  // "Dine-in / Takeaway" as size pills next to it. Staff picked a channel per line and
+  // the mode toggle above did nothing.
+  const autoChannelVariant = isChannelItem(item) ? channelVariant(item, channel) : null;
 
   // Zone detection mirrors OrderScreen.isZoneMenuItem: covers both explicit
   // variantType:'zone' and legacy items whose keys are ac/non_ac.
@@ -82,8 +93,8 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
     item?.variantType === 'zone' ||
     (priceVariants.length > 0 && priceVariants.some((v) => v?.key === 'ac' || v?.key === 'non_ac'));
 
-  // Non-zone variant picker: only show when it is not a zone item AND length > 1
-  const showVariantPicker = priceVariants.length > 1 && !isZoneItem;
+  // Only real size/portion choices are pickable — never zone, never channel.
+  const showVariantPicker = priceVariants.length > 1 && !isZoneItem && !autoChannelVariant;
 
   /* ── selected variant ────────────────────────────────────────────────── */
   const [selectedVariant, setSelectedVariant] = useState(
@@ -116,10 +127,10 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, onA
   // The variant key/label to attach to the cart line
   const resolvedVariantKey = showVariantPicker
     ? selectedVariant?.key
-    : zoneVariant?.key;
+    : (autoChannelVariant?.key ?? zoneVariant?.key);
   const resolvedVariantLabel = showVariantPicker
     ? selectedVariant?.label
-    : zoneVariant?.label;
+    : (autoChannelVariant?.label ?? zoneVariant?.label);
 
   /* ── modifier groups, narrowed to the chosen size (#11) ───────────────── */
   // A Large cup offers only Large flavours. Options with no variantKeys are

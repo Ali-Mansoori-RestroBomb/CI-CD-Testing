@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import axios from '../../api/axiosInstance.js';
+import axios, { isNetworkError } from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { useSocket } from '../../hooks/useSocket.js';
@@ -17,7 +17,10 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
+import usePullToRefresh from '../../hooks/usePullToRefresh.js';
+import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import { dispatchPrint } from '../../services/printDispatcher.js';
+import { queuedOrders } from '../../services/offlineOrders.js';
 import OrderDetailDrawer from './OrderDetailDrawer.jsx';
 import KotReprintMenu from '../../components/owner/KotReprintMenu.jsx';
 import CancelOrderModal from '../../components/owner/CancelOrderModal.jsx';
@@ -33,6 +36,16 @@ import MobileSheet from '../../components/mobile/MobileSheet.jsx';
 import { ACTION_PRESETS, activePreset, presetLabel, PAYMENT_LABEL, METHOD_LABEL, METHOD_OPTIONS, SOURCE_LABEL } from './ordersFilters.js';
 
 const PAGE_SIZE = 25;
+
+/**
+ * Did this read fail because the device has no connection?
+ *
+ * Two shapes reach here: the request interceptor's synthetic ERR_OFFLINE (app knows
+ * it is offline and refused to touch the network) and a genuine network error that
+ * got past it (wifi dropped mid-flight). Neither is a reason to tell the user the
+ * orders failed to load.
+ */
+const isOfflineError = (err) => err?.code === 'ERR_OFFLINE' || isNetworkError(err);
 
 function getStatusOptions(labels) {
   return [
@@ -128,6 +141,27 @@ export function getNextAction(order) {
 const INTERNAL_REASON_LABEL = {
   staff_meal: 'Staff meal', complimentary: 'Complimentary', tasting: 'Tasting', owner: 'Owner', remake: 'Remake',
 };
+
+/**
+ * Marks a row that exists only on this device. Without it a queued punch is
+ * indistinguishable from a synced order, and staff reading the list have no way to
+ * tell what the kitchen and the accounts have actually received.
+ */
+function OfflineBadge({ order }) {
+  if (!order?.offlineQueued) return null;
+  return (
+    <span
+      title="Punched offline — will sync when this device reconnects"
+      className="ml-1 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700"
+    >
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+        strokeLinecap="round" aria-hidden="true">
+        <path d="M12 6v6l4 2" /><circle cx="12" cy="12" r="9" />
+      </svg>
+      Not synced
+    </span>
+  );
+}
 
 function InternalBadge({ order }) {
   if (!order?.internal?.isInternal) return null;
@@ -286,6 +320,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const focusConsumedRef = useRef(false);
 
   const [orders, setOrders] = useState([]);
+  const [queued, setQueued] = useState([]); // punched offline, not yet replayed
   const [total, setTotal] = useState(0);
   const [riders, setRiders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -325,8 +360,17 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     [datePreset, customStart, customEnd, restaurant]
   );
 
+  // Orders this device punched while offline. They exist only in the outbox until it
+  // reconnects, so they are re-read on every fetch and whenever the outbox drains.
+  const refreshQueued = useCallback(() => {
+    queuedOrders(restaurantId).then(setQueued).catch(() => setQueued([]));
+  }, [restaurantId]);
+
+  // Returns the promise: this is the callback handed to usePullToRefresh below, and
+  // the gesture races it against the 10s cap. Returning undefined settled the arrow
+  // on the 400ms floor while the list was still loading.
   const fetchOrders = useCallback(() => {
-    if (!restaurantId) return;
+    if (!restaurantId) return Promise.resolve();
     setLoading(true);
     const params = {
       limit: PAGE_SIZE,
@@ -341,14 +385,21 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       startDate, endDate,
       sortOrder,
     };
-    axios.get(`/restaurants/${restaurantId}/orders`, { params })
+    return axios.get(`/restaurants/${restaurantId}/orders`, { params })
       .then(({ data }) => {
         if (Array.isArray(data)) { setOrders(data); setTotal(data.length); }
         else { setOrders(data.orders || []); setTotal(data.total || 0); }
+        setError('');
       })
-      .catch(() => setError('Failed to load orders'))
-      .finally(() => setLoading(false));
+      // Being offline is not a load failure. The cached copy of this exact query (or,
+      // failing that, the queued-order overlay) is what the screen shows, and
+      // "Failed to load orders" printed over a list that is about to render the
+      // punches this device just took reads as data loss.
+      .catch((err) => { if (!isOfflineError(err)) setError('Failed to load orders'); })
+      .finally(() => { setLoading(false); refreshQueued(); });
   }, [restaurantId, statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
+
+  const pull = usePullToRefresh(fetchOrders);
 
   // Whole-order cancel (shared hook — settled-password gate + inventory restore).
   const cancel = useCancelOrder({ restaurantId, onCancelled: () => fetchOrders() });
@@ -386,6 +437,17 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     }
   }, [focusParam, orders, loading]);
 
+  // The outbox drained: the queued rows are now real orders on the server. Re-fetch so
+  // they arrive with their server-side totals, and drop the overlay that stood in for
+  // them. Only the spot map used to listen for this, so an operator sitting on the
+  // Orders tab when the wifi came back kept seeing the pre-outage list — the reconnect
+  // burst races the socket's own reconnect, so `order:new` cannot be relied on here.
+  useEffect(() => {
+    const onSynced = () => { fetchOrders(); fetchSummary(); refreshQueued(); };
+    window.addEventListener('rb-offline-synced', onSynced);
+    return () => window.removeEventListener('rb-offline-synced', onSynced);
+  }, [fetchOrders, fetchSummary, refreshQueued]);
+
   useEffect(() => {
     if (!socket || !restaurantId) return;
     const refresh = () => { fetchOrders(); fetchSummary(); };
@@ -419,15 +481,35 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     updateStatus(order._id, status);
   };
 
+  /**
+   * Queued orders belong in the operational view only: today, unfiltered, first page.
+   * A status/payment/date-filtered query is a question about what the SERVER holds,
+   * and injecting rows it has never seen would answer that question wrongly. The type
+   * tab is honoured rather than suppressed, so an offline delivery punch still shows
+   * under Delivery.
+   */
+  const visibleQueued = useMemo(() => {
+    const unfiltered = page === 0 && !statusFilter && !paymentFilter && !methodFilter
+      && !discountedOnly && !sourceFilter && !search && datePreset === 'today' && !isRoomOnlyPage;
+    if (!unfiltered) return [];
+    if (typeTab === 'all') return queued;
+    return queued.filter((o) => (o.orderType || 'counter') === typeTab);
+  }, [queued, page, statusFilter, paymentFilter, methodFilter, discountedOnly,
+      sourceFilter, search, datePreset, isRoomOnlyPage, typeTab]);
+
   // Orders list with a dine-in table's rounds merged into one row.
   // Group dine-in rounds into one bill, then sort by each row's own createdAt. A grouped
   // row's createdAt is its FIRST round (open time) — the same instant its Order # was set —
   // so the list reads in Order-# order instead of jumping when an old bill gets a late round.
   const displayOrders = useMemo(() => {
     const merged = mergeDineInBySession(orders);
+    // A queued row whose create has already replayed is now in `orders` too. The server
+    // copy wins: it carries the real total and the id every action needs.
+    const syncedOpIds = new Set(orders.map((o) => o.offline?.clientOpId).filter(Boolean));
+    const pending = visibleQueued.filter((q) => !syncedOpIds.has(q.clientOpId));
     const dir = sortOrder === 'asc' ? 1 : -1;
-    return merged.sort((a, b) => dir * (new Date(a.createdAt) - new Date(b.createdAt)));
-  }, [orders, sortOrder]);
+    return [...merged, ...pending].sort((a, b) => dir * (new Date(a.createdAt) - new Date(b.createdAt)));
+  }, [orders, visibleQueued, sortOrder]);
 
   const assignRider = (orderId, riderId) => {
     // riderId === null unassigns; '' is the placeholder option and means "no change".
@@ -587,6 +669,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
 
   return (
     <div className="px-0 py-0 md:min-h-screen md:px-8 md:py-8 lg:px-12 lg:py-10">
+      <PullIndicator state={pull.state} distance={pull.distance} />
       {/* Header — on mobile the app bar already shows the page title + the layout gives the
           gutter, so the big <h1> and its column collapse (max-md:hidden); search goes full-width. */}
       <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-end md:justify-between md:gap-0">
@@ -906,7 +989,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           <div className="space-y-4">
             {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
           </div>
-        ) : orders.length === 0 ? (
+        ) : displayOrders.length === 0 ? (
+          // displayOrders, not orders: during an outage the server list is empty but the
+          // queued punches are real orders, and "No orders yet" over them is a lie.
           filterChips.length > 0 || search ? (
             <EmptyState
               icon={<IconOrders />}
@@ -971,7 +1056,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                           {order.status?.replace(/_/g, ' ')}
                         </Badge>
-                        <InternalBadge order={order} /><RoundsTag order={order} />
+                        <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} />
                         <DynoSyncStatus order={order} />
                       </td>
                       <td className="px-4 py-3">
@@ -1055,7 +1140,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                       <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                         {order.status?.replace(/_/g, ' ')}
                       </Badge>
-                      <InternalBadge order={order} /><RoundsTag order={order} />
+                      <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} />
                       <DynoSyncStatus order={order} />
                     </div>
                   </div>

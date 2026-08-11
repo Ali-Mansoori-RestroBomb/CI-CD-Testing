@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
+import usePullToRefresh from '../../hooks/usePullToRefresh.js';
+import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import { channelFor, splitByChannel, hiddenHint, blockedNames, blockedMessage } from '../../utils/serviceTypes.js';
 import { isChannelItem, channelVariant, channelPrice } from '../../utils/channelPrice.js';
 import { useIsNarrow } from '../../hooks/useIsNarrow.js';
@@ -130,9 +132,12 @@ export default function QsrPosPage() {
     }).catch(() => {});
   }, [restaurantId]);
 
+  // Returns the promise — refreshPos below races these against the pull gesture's
+  // 10s cap, and an undefined return settled the arrow on the 400ms floor while the
+  // till was still waiting.
   const fetchTables = useCallback(() => {
-    if (!restaurantId || !isCafe) return;
-    axios
+    if (!restaurantId || !isCafe) return Promise.resolve();
+    return axios
       .get(`/restaurants/${restaurantId}/tables/for-order`)
       .then(({ data }) => setTables(Array.isArray(data) ? data : []))
       .catch(() => {});
@@ -143,8 +148,8 @@ export default function QsrPosPage() {
   // Incoming self-order-QR orders (customer phones) — a strip staff can settle
   // without leaving Fast POS. Fetch active counter orders + refresh on socket.
   const fetchIncoming = useCallback(() => {
-    if (!restaurantId) return;
-    axios
+    if (!restaurantId) return Promise.resolve();
+    return axios
       .get(`/restaurants/${restaurantId}/orders`, { params: { scope: 'counter', status: 'received,preparing,ready', limit: 50 } })
       .then(({ data }) => setIncomingOrders(incomingSelfOrders(data?.orders || [])))
       .catch(() => {});
@@ -166,6 +171,17 @@ export default function QsrPosPage() {
       socket.off('connect', fetchIncoming);
     };
   }, [socket, restaurantId, fetchIncoming]);
+
+  // Pull-to-refresh: /qsr-pos routes under OwnerLayout, whose AppLayout puts the page
+  // inside `<main class="flex-1 overflow-auto">` — the document itself never scrolls,
+  // the item grid does. So the gesture must scope to that container, not the page.
+  //
+  // allSettled, not all: both fetchers return real promises, so `all` would
+  // short-circuit on the first rejection and settle the indicator while the other
+  // request was still running. customer-pwa made the same call for the same reason.
+  const posScrollRef = useRef(null);
+  const refreshPos = useCallback(() => Promise.allSettled([fetchTables(), fetchIncoming()]), [fetchTables, fetchIncoming]);
+  const pull = usePullToRefresh(refreshPos, { scrollRef: posScrollRef });
 
   const settleIncoming = useCallback((orderId) => {
     if (!restaurantId || settlingId) return;
@@ -975,7 +991,8 @@ export default function QsrPosPage() {
           )}
 
           <div className="flex min-h-0 flex-1">
-            <div className="flex-1 overflow-y-auto p-3 pb-24 sm:p-4 md:pb-4">
+            <div ref={posScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-3 pb-24 sm:p-4 md:pb-4">
+              <PullIndicator state={pull.state} distance={pull.distance} />
               {filteredItems.length === 0 ? (
                 <p className="mt-8 text-center text-sm text-gray-400">
                   {query ? `No items match "${query}"` : 'No items in this category'}
@@ -1108,8 +1125,9 @@ export default function QsrPosPage() {
           {pickerItem && (
             <ItemPickerSheet
               item={pickerItem}
-              effectivePrice={pickerItem.price}
+              effectivePrice={channelPrice(pickerItem, pricingChannel) ?? pickerItem.price}
               zoneVariant={null}
+              channel={pricingChannel}
               spotZone={null}
               globalZoneCfg={null}
               onAdd={(line) => { addPickedLine(line); setPickerItem(null); }}
