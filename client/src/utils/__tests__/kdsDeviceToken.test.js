@@ -6,8 +6,12 @@
  * is only accepted on the one route the TV actually opens, and it comes out of
  * the address bar immediately.
  */
-import { describe, it, expect } from 'vitest';
-import { captureKdsDeviceToken, KDS_DEVICE_TOKEN_KEY } from '../kdsDeviceToken.js';
+import { describe, it, expect, afterEach } from 'vitest';
+import { captureKdsDeviceToken, clearKdsDeviceToken, KDS_DEVICE_TOKEN_KEY } from '../kdsDeviceToken.js';
+
+// A successful capture primes the module's memo of the stored token. These tests
+// capture into fake storages, so drop it rather than leave it pointing at one.
+afterEach(() => clearKdsDeviceToken());
 
 function fakeStorage() {
   const map = new Map();
@@ -24,10 +28,10 @@ function fakeHistory() {
   return { replaceState: (...args) => calls.push(args), calls };
 }
 
-function run({ pathname = '/kitchen', search = '', hash = '' } = {}) {
+function run({ pathname = '/kitchen', search = '', hash = '', user = null } = {}) {
   const storage = fakeStorage();
   const history = fakeHistory();
-  const token = captureKdsDeviceToken({ location: { pathname, search, hash }, storage, history });
+  const token = captureKdsDeviceToken({ location: { pathname, search, hash }, storage, history, user });
   return { token, storage, history };
 }
 
@@ -52,6 +56,23 @@ describe('captureKdsDeviceToken', () => {
     ['/superadmin/login'],
   ])('refuses a token arriving on %s', (pathname) => {
     const { token, storage, history } = run({ pathname, search: '?kdsToken=attacker-value' });
+
+    expect(token).toBeNull();
+    expect(storage.map.size).toBe(0);
+    expect(history.calls).toEqual([]);
+  });
+
+  /**
+   * A TV has no user, ever. Somebody with a session on /kitchen?kdsToken=… is a
+   * staff member who followed a link — and storing it would pin their browser to
+   * the device path the moment they logged out: every owner route redirecting to
+   * the board instead of to /login, with no way back short of clearing storage.
+   */
+  it('refuses a token while somebody is logged in, even on the board', () => {
+    const { token, storage, history } = run({
+      search: '?kdsToken=attacker-value',
+      user: { id: 'u1', role: 'owner', restaurantId: 'r-9' },
+    });
 
     expect(token).toBeNull();
     expect(storage.map.size).toBe(0);

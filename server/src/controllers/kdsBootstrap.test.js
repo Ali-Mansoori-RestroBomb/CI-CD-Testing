@@ -182,6 +182,16 @@ describe('KDS bootstrap', () => {
   });
 
   /**
+   * `printAgents[]` and `kdsDevices[]` live on the same document and both hold
+   * long-lived device tokens; `allowKdsDevice` matches only the second. A printer
+   * bridge on the counter PC is not a screen, and its token must not read one.
+   */
+  test('a print agent\'s token is not a screen\'s token', async () => {
+    const res = await get('print-agent-token-leak');
+    assert.equal(res.status, 401, JSON.stringify(res.body));
+  });
+
+  /**
    * Revocation is the only control a device token has — there is no expiry — so it
    * has to bite on the next request, not on the next restart.
    */

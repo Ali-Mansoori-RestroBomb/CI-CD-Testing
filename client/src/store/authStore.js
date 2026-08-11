@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import api from '../api/axiosInstance.js';
-import { KDS_DEVICE_TOKEN_KEY } from '../utils/kdsDeviceToken.js';
+import { clearKdsDeviceToken } from '../utils/kdsDeviceToken.js';
 
 // Persist the user so an offline reload stays logged in. The auth cookie itself lives
 // 7 days server-side; the only bug was treating a network error as "logged out".
@@ -44,14 +44,13 @@ export const useAuthStore = create((set) => ({
     saveUser(null);
     saveActiveBranch(null);
     /**
-     * Never present on a real staff browser — `captureKdsDeviceToken` only accepts
-     * the key on /kitchen, and a kitchen screen has no user and so never logs out.
-     * Cleared here for the one case where it could be: a staff member who opened a
-     * phished /kitchen?kdsToken=… link while logged in. That token is inert while
-     * they have a session, and dropping it on the way out stops their next
-     * logged-out visit turning into somebody else's kitchen board.
+     * Never present on a real staff browser — `captureKdsDeviceToken` refuses the
+     * key anywhere but /kitchen and refuses it outright while a user is logged in,
+     * and a kitchen screen has no user and so never logs out. Belt and braces for
+     * a token that reached storage before either of those guards existed: dropping
+     * it here stops the next logged-out visit turning into somebody else's board.
      */
-    try { localStorage.removeItem(KDS_DEVICE_TOKEN_KEY); } catch { /* ignore */ }
+    clearKdsDeviceToken();
     set({ user: null, activeBranch: null });
     try {
       await api.post('/restaurants/sessions/logout');

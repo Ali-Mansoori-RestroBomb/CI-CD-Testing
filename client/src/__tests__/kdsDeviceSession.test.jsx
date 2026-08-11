@@ -33,7 +33,8 @@ import axiosInstance from '../api/axiosInstance.js';
 import { useAuthStore } from '../store/authStore.js';
 import {
   KDS_DEVICE_TOKEN_KEY,
-  KDS_DEVICE_REMOVED_EVENT,
+  clearKdsDeviceToken,
+  loggedOutLandingPath,
 } from '../utils/kdsDeviceToken.js';
 import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import KdsDeviceLayout from '../layouts/KdsDeviceLayout.jsx';
@@ -54,7 +55,6 @@ const BOOTSTRAP = {
 let requests;      // every config that reached the transport
 let reply;         // (config) => { status, data } — per-test transport behaviour
 let originalAdapter;
-let removedEvents;
 // The store is a module singleton: a test that swaps `logout` for a spy would
 // leave the spy in place for every test after it.
 const realLogout = useAuthStore.getState().logout;
@@ -68,8 +68,6 @@ function unauthorized(config) {
 
 beforeEach(() => {
   requests = [];
-  removedEvents = 0;
-  window.addEventListener(KDS_DEVICE_REMOVED_EVENT, countRemoved);
   reply = () => ({ status: 200, data: {} });
   originalAdapter = axiosInstance.defaults.adapter;
   axiosInstance.defaults.adapter = async (config) => {
@@ -79,22 +77,22 @@ beforeEach(() => {
     return { status: res.status ?? 200, statusText: 'OK', data: res.data, headers: {}, config };
   };
   localStorage.clear();
+  clearKdsDeviceToken(); // also drops the module's memo of the stored token
   useAuthStore.setState({ user: null, logout: realLogout });
   io.mockClear();
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  window.removeEventListener(KDS_DEVICE_REMOVED_EVENT, countRemoved);
   axiosInstance.defaults.adapter = originalAdapter;
   localStorage.clear();
+  clearKdsDeviceToken();
   useAuthStore.setState({ user: null });
   vi.restoreAllMocks();
 });
 
-function countRemoved() { removedEvents += 1; }
-
 const pairScreen = () => localStorage.setItem(KDS_DEVICE_TOKEN_KEY, DEVICE_TOKEN);
+const storedToken = () => localStorage.getItem(KDS_DEVICE_TOKEN_KEY);
 const logIn = (user = HUMAN) => useAuthStore.setState({ user });
 const urls = () => requests.map((c) => c.url);
 const authHeaderFor = (url) =>
@@ -121,7 +119,15 @@ describe('the device token on the wire', () => {
 // ─────────────────────────────────────────────────────────────── a 401 on each path
 
 describe('a 401', () => {
-  it('says the screen was removed — it does not send a kitchen wall to /login', async () => {
+  /**
+   * A device token is refused by every route outside the eight-route allowlist, so
+   * a 401 on the device path is ambiguous unless it came from the bootstrap. It
+   * must therefore do nothing beyond handing the error back: no logout, no
+   * redirect, and above all no assumption that the screen was revoked. See the
+   * layout test that drives the real case — a normal kitchen action on a
+   * non-allowlisted route must not blank the board.
+   */
+  it('does not send a kitchen wall to /login, and does not log anyone out', async () => {
     pairScreen();
     const logout = vi.fn();
     useAuthStore.setState({ logout });
@@ -129,22 +135,21 @@ describe('a 401', () => {
 
     await expect(axiosInstance.get('/restaurants/r-9/orders')).rejects.toBeTruthy();
 
-    expect(removedEvents).toBe(1);
     expect(logout).not.toHaveBeenCalled();
+    expect(storedToken()).toBe(DEVICE_TOKEN); // not a revoke — the screen is still paired
   });
 
   /**
    * Every TV boot runs `restoreSession()`, which probes `/auth/me` — a route no
-   * device may call, so it 401s every single time. If that read as a revoke, a
-   * screen would announce itself removed the moment it started up.
+   * device may call, so it 401s every single time.
    */
-  it('from the boot probe for a staff session is not a removed screen', async () => {
+  it('from the boot probe for a staff session changes nothing', async () => {
     pairScreen();
     reply = (config) => unauthorized(config);
 
     await expect(axiosInstance.get('/auth/me')).rejects.toBeTruthy();
 
-    expect(removedEvents).toBe(0);
+    expect(storedToken()).toBe(DEVICE_TOKEN);
   });
 
   it('still logs a human out, exactly as before', async () => {
@@ -156,7 +161,27 @@ describe('a 401', () => {
     await expect(axiosInstance.get('/restaurants/r-9/orders')).rejects.toBeTruthy();
 
     expect(logout).toHaveBeenCalledTimes(1);
-    expect(removedEvents).toBe(0);
+  });
+});
+
+/**
+ * One home for "where does a browser with no session belong". Three guards ask it
+ * — ProtectedOwner, FullScreenPos and GroupLayout — and the last two were copies
+ * of the first that had drifted.
+ */
+describe('loggedOutLandingPath', () => {
+  it('sends a paired screen to the board', () => {
+    pairScreen();
+    expect(loggedOutLandingPath(null)).toBe('/kitchen');
+  });
+
+  it('sends everyone else to the login page', () => {
+    expect(loggedOutLandingPath(null)).toBe('/login');
+  });
+
+  it('sends a logged-in human to the login page even with a stray device token', () => {
+    pairScreen();
+    expect(loggedOutLandingPath(HUMAN)).toBe('/login');
   });
 });
 
@@ -179,7 +204,7 @@ describe('a stray device token never downgrades a human', () => {
     expect(authHeaderFor('/restaurants/r-9/orders')).toBeNull();
   });
 
-  it('leaves their 401 handling alone — still a logout, not a removed screen', async () => {
+  it('leaves their 401 handling alone — still a logout', async () => {
     pairScreen();
     logIn();
     const logout = vi.fn();
@@ -189,7 +214,6 @@ describe('a stray device token never downgrades a human', () => {
     await expect(axiosInstance.get('/restaurants/r-9/orders')).rejects.toBeTruthy();
 
     expect(logout).toHaveBeenCalledTimes(1);
-    expect(removedEvents).toBe(0);
   });
 
   it('leaves them on the page they asked for', () => {
@@ -419,22 +443,6 @@ describe('KdsDeviceLayout', () => {
     await waitFor(() => expect(screen.getByText('board:Test Kitchen/kot_only')).toBeInTheDocument());
   });
 
-  it('stops polling the moment the screen is removed', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    pairScreen();
-    reply = (config) => (config.url === '/kds/bootstrap' ? { status: 200, data: BOOTSTRAP } : { status: 200, data: {} });
-
-    renderDeviceLayout();
-    await waitFor(() => expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument());
-    const before = urls().length;
-
-    act(() => { window.dispatchEvent(new CustomEvent(KDS_DEVICE_REMOVED_EVENT)); });
-    await vi.advanceTimersByTimeAsync(5 * 61_000);
-
-    expect(screen.getByText(/screen was removed/i)).toBeInTheDocument();
-    expect(urls().length).toBe(before);
-  });
-
   it('says the screen was removed instead of retrying a revoked token forever', async () => {
     pairScreen();
     reply = (config) => unauthorized(config);
@@ -443,6 +451,92 @@ describe('KdsDeviceLayout', () => {
 
     await waitFor(() => expect(screen.getByText(/screen was removed/i)).toBeInTheDocument());
     expect(screen.queryByText(/^board:/)).not.toBeInTheDocument();
+  });
+
+  /**
+   * A dead credential left in storage would keep this browser on the device path
+   * across reloads — so a revoked TV would come back to this panel forever, and a
+   * staff browser that somehow held the token would never see /login again.
+   */
+  it('drops the stored token when the bootstrap says it is no longer paired', async () => {
+    pairScreen();
+    reply = (config) => unauthorized(config);
+
+    renderDeviceLayout();
+
+    await waitFor(() => expect(screen.getByText(/screen was removed/i)).toBeInTheDocument());
+    expect(storedToken()).toBeNull();
+  });
+
+  it('stops polling once the screen is removed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    pairScreen();
+    let paired = true;
+    reply = (config) => {
+      if (config.url !== '/kds/bootstrap') return { status: 200, data: {} };
+      return paired ? { status: 200, data: BOOTSTRAP } : unauthorized(config);
+    };
+
+    renderDeviceLayout();
+    await waitFor(() => expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument());
+
+    paired = false; // the owner revokes this screen from Settings
+    await vi.advanceTimersByTimeAsync(61_000);
+    await waitFor(() => expect(screen.getByText(/screen was removed/i)).toBeInTheDocument());
+
+    const after = urls().length;
+    await vi.advanceTimersByTimeAsync(5 * 61_000);
+    expect(urls().length).toBe(after);
+  });
+
+  /**
+   * The regression this whole fork exists to prevent. `assign-rider` is
+   * `requireOrdersTableMap` and deliberately NOT in the eight-route allowlist, so a
+   * device gets 401 — a normal kitchen action, not a revoke. Reading it as one
+   * would blank the board permanently, recoverable only by walking to the TV.
+   */
+  it('leaves the board alone when a non-allowlisted route 401s', async () => {
+    pairScreen();
+    reply = (config) => (config.url === '/kds/bootstrap' ? { status: 200, data: BOOTSTRAP } : { status: 200, data: {} });
+
+    renderDeviceLayout();
+    await waitFor(() => expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument());
+
+    reply = (config) => unauthorized(config);
+    await expect(
+      axiosInstance.patch('/restaurants/r-9/orders/o-1/assign-rider', { riderId: 'r1' }),
+    ).rejects.toBeTruthy();
+
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument();
+    expect(screen.queryByText(/screen was removed/i)).not.toBeInTheDocument();
+    expect(storedToken()).toBe(DEVICE_TOKEN);
+  });
+
+  /**
+   * A TV routinely boots before the wifi. Releasing the board on a failed first
+   * read would mount KitchenDisplay with no restaurant, and kitchenDisplayEnabled
+   * (null) is true — so a printed-tickets outlet would flash the live board on
+   * every cold boot.
+   */
+  it('holds the loader when the first read fails, rather than showing an empty board', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    pairScreen();
+    let reachable = false;
+    reply = (config) => {
+      if (config.url !== '/kds/bootstrap') return { status: 200, data: {} };
+      if (!reachable) { const e = new Error('Network Error'); e.config = config; return e; }
+      return { status: 200, data: BOOTSTRAP };
+    };
+
+    renderDeviceLayout();
+
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByText(/^board:/)).not.toBeInTheDocument();
+
+    reachable = true; // the wifi comes up
+    await vi.advanceTimersByTimeAsync(16_000);
+    await waitFor(() => expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument());
   });
 });
 

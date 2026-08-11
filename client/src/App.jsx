@@ -135,7 +135,10 @@ function App() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    captureKdsDeviceToken();
+    // The user is whatever the last session left in localStorage — which is exactly
+    // the signal wanted here: a browser that belongs to a person does not take a
+    // device token off a URL, however that URL reached it.
+    captureKdsDeviceToken({ user: useAuthStore.getState().user });
     useAuthStore.getState().restoreSession().finally(() => setReady(true));
   }, []);
 

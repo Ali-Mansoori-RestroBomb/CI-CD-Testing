@@ -5,7 +5,7 @@ import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { PageLoader } from '../components/ui/BrandLoader.jsx';
 import { useWakeLock } from '../hooks/useWakeLock.js';
-import { KDS_DEVICE_REMOVED_EVENT } from '../utils/kdsDeviceToken.js';
+import { clearKdsDeviceToken } from '../utils/kdsDeviceToken.js';
 
 /** How long to wait before trying the bootstrap again after a network failure. */
 const RETRY_MS = 15_000;
@@ -43,7 +43,6 @@ const POLL_MS = 60_000;
 export default function KdsDeviceLayout() {
   useWakeLock(); // a board that sleeps mid-service is the failure this feature exists to avoid
   const [restaurant, setRestaurant] = useState(null);
-  const [booted, setBooted] = useState(false);
   const [removed, setRemoved] = useState(false);
 
   useEffect(() => {
@@ -65,34 +64,44 @@ export default function KdsDeviceLayout() {
         })
         .catch((err) => {
           if (stopped) return;
-          // 401 means revoked, and a revoked token will never work again — the
-          // axios interceptor has already announced it, so stop rather than retry
-          // forever. Anything else is the network (a TV routinely boots before the
-          // wifi comes up), so keep trying on a slower clock.
-          if (err?.response?.status === 401) return;
+          /**
+           * This is the ONE 401 that means "this screen was revoked".
+           *
+           * A device token is refused by every route outside the eight-route
+           * allowlist, so a 401 from anywhere else is ambiguous and is left to the
+           * caller (see the interceptor in api/axiosInstance.js). The bootstrap is a
+           * route a paired screen is entitled to call, so its 401 has exactly one
+           * cause. The token is dropped as well as the board: leaving a dead
+           * credential in storage would keep this browser on the device path across
+           * reloads, so a reboot would return to this panel instead of to a login
+           * page a person could actually use.
+           */
+          if (err?.response?.status === 401) {
+            stopped = true;
+            clearKdsDeviceToken();
+            setRemoved(true);
+            return;
+          }
+          // Otherwise the network — a TV routinely boots before the wifi comes up.
           timer = setTimeout(read, RETRY_MS);
-        })
-        .finally(() => { if (!stopped) setBooted(true); });
+        });
     };
 
-    const stop = () => { stopped = true; clearTimeout(timer); };
-    const onRemoved = () => { stop(); setRemoved(true); };
-
-    // Listener first: the very first read is also the request most likely to come
-    // back 401 (a screen revoked while it was switched off), and its announcement
-    // must not land before anything is listening for it.
-    window.addEventListener(KDS_DEVICE_REMOVED_EVENT, onRemoved);
     read();
-    return () => {
-      window.removeEventListener(KDS_DEVICE_REMOVED_EVENT, onRemoved);
-      stop();
-    };
+    return () => { stopped = true; clearTimeout(timer); };
   }, []);
 
   // Unmounting the board takes its socket and its polling down with it, which is
   // what stops a revoked screen hammering a server that will only ever refuse it.
   if (removed) return <KdsScreenRemoved />;
-  if (!booted) return <PageLoader full />;
+  /**
+   * Gate on the DATA, not on "we tried once". A TV that boots before the wifi gets
+   * a failed first read; releasing the board then would mount `KitchenDisplay` with
+   * no restaurant, and `kitchenDisplayEnabled(null)` is true — so a printed-tickets
+   * outlet would flash the live board instead of `KitchenDisplayOff` on every cold
+   * boot, and `useKitchenOrders` would sit in its loading state until a retry lands.
+   */
+  if (!restaurant) return <PageLoader full />;
 
   return (
     <ProtectedOwner>

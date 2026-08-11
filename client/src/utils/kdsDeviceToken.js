@@ -15,7 +15,9 @@
  *      and bounces it off every other owner route.
  *   3. `layouts/KdsDeviceLayout.jsx` — the board's own shell: `GET /kds/bootstrap`
  *      (NOT `/restaurants/me`, which is the whole document and stays shut to a
- *      screen), the wake lock, and the "screen was removed" panel.
+ *      screen), the wake lock, and the "screen was removed" panel. It owns the
+ *      revocation decision too: the bootstrap is the ONE route whose 401 means
+ *      "not paired" rather than "not a route for devices".
  *   4. `hooks/useSocket.js` — connects with `auth: { kdsToken }`, the branch the
  *      handshake in `sockets/order.socket.js` already accepts.
  * Task 7 report: `.superpowers/sdd/2026-08-10-android-tv-kds/task-7-report.md`.
@@ -41,15 +43,27 @@ export const KDS_ROUTE = '/kitchen';
 
 /**
  * @param {object} [deps] injected wholesale so a test can drive this without
- *   touching the real location, storage or history.
+ *   touching the real location, storage or history. `user` is the current
+ *   auth-store user, passed in rather than imported so this module keeps its
+ *   zero dependencies (see the note at the top).
  * @returns {string|null} the captured token, or null when there was nothing to take.
  */
 export function captureKdsDeviceToken({
   location = window.location,
   storage = window.localStorage,
   history = window.history,
+  user = null,
 } = {}) {
   if (location.pathname !== KDS_ROUTE) return null;
+  /**
+   * A TV has no user, ever. Somebody with a session who opens
+   * `/kitchen?kdsToken=…` is a staff member who followed a link, and storing
+   * that token would pin their browser to the device path the moment they log
+   * out — every owner route redirecting to the board instead of to /login.
+   * `kdsDeviceSession` already refuses to SPEND a token while a user exists;
+   * this stops it being taken in the first place.
+   */
+  if (user) return null;
 
   const params = new URLSearchParams(location.search);
   const token = params.get('kdsToken');
@@ -61,6 +75,7 @@ export function captureKdsDeviceToken({
     // Private mode, or storage full. The TV re-sends the token on its next
     // launch, so the half that matters is getting it out of the URL below.
   }
+  cached = token;
 
   params.delete('kdsToken');
   const query = params.toString();
@@ -68,12 +83,44 @@ export function captureKdsDeviceToken({
   return token;
 }
 
+/**
+ * Memo of the stored token. `undefined` means "not read yet"; `null` means "read,
+ * and there isn't one".
+ *
+ * The board re-renders on a tick, and every render of `ProtectedOwner`,
+ * `OwnerRoot` and `useSocket` asks this question, as does every axios request.
+ * The value only changes when this module changes it — the token is written once
+ * at capture and dropped by `clearKdsDeviceToken` — so a synchronous
+ * `localStorage.getItem` on each of those is work for nothing.
+ */
+let cached;
+
 /** The stored device token, or null. Storage can throw in private mode. */
 export function readKdsDeviceToken(storage = window.localStorage) {
+  if (cached !== undefined) return cached;
   try {
-    return storage.getItem(KDS_DEVICE_TOKEN_KEY) || null;
+    cached = storage.getItem(KDS_DEVICE_TOKEN_KEY) || null;
   } catch {
-    return null;
+    cached = null;
+  }
+  return cached;
+}
+
+/**
+ * Forget the token, and forget that we read it.
+ *
+ * Called when the bootstrap says this screen is no longer paired — leaving a dead
+ * credential in storage would keep the browser on the device path across reloads,
+ * so a revoked TV would come back to the removed panel forever instead of to the
+ * login page a person could do something with — and on logout, for the phished
+ * staff browser described in `captureKdsDeviceToken`.
+ */
+export function clearKdsDeviceToken(storage = window.localStorage) {
+  cached = undefined;
+  try {
+    storage.removeItem(KDS_DEVICE_TOKEN_KEY);
+  } catch {
+    /* private mode — nothing was stored to remove */
   }
 }
 
@@ -95,21 +142,17 @@ export function kdsDeviceSession(user) {
 }
 
 /**
- * "This screen is no longer paired."
+ * Where a browser with no staff session belongs: a paired screen's board, or the
+ * login page.
  *
- * A device token has no expiry — revoking it from the dashboard is the only
- * control, so a 401 on the device path means exactly one thing, and the board has
- * to stop rather than retry a token that will never work again. Carried as a DOM
- * event because the axios interceptor that notices it and the layout that renders
- * it have no other connection, and because module-level state would outlive the
- * screen it described.
+ * One home for the rule, because there are three guards that answer it —
+ * `ProtectedOwner`, `FullScreenPos` and `GroupLayout` — and the last two were
+ * already copies of the first that had drifted. A login form over a kitchen pass
+ * is the outcome this exists to prevent, so it must not depend on which guard
+ * happens to fire.
+ *
+ * @param {object|null} user the current auth-store user
  */
-export const KDS_DEVICE_REMOVED_EVENT = 'rb:kds-device-removed';
-
-export function announceKdsDeviceRemoved() {
-  try {
-    window.dispatchEvent(new CustomEvent(KDS_DEVICE_REMOVED_EVENT));
-  } catch {
-    /* no window (SSR/tests) — nothing to tell */
-  }
+export function loggedOutLandingPath(user) {
+  return kdsDeviceSession(user) ? KDS_ROUTE : '/login';
 }
