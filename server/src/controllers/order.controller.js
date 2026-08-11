@@ -1856,6 +1856,11 @@ function buildCafeMakeNext(orders) {
 
   const entriesByKey = new Map();
   const orderIdToUnpreparedEntries = new Map();
+  // Already-prepared lines, per order — shown on the ticket's own card so a
+  // tick doesn't just make the row vanish. These NEVER feed entriesByKey /
+  // batches: pooling a drink that's already made would tell the barista to
+  // make it twice.
+  const orderIdToMadeEntries = new Map();
 
   for (const order of preparingOrders) {
     const items = order.items || [];
@@ -1863,6 +1868,22 @@ function buildCafeMakeNext(orders) {
       const item = items[i];
       const qty = item.quantity || 1;
       const prepared = item.preparedQty || 0;
+
+      if (prepared > 0) {
+        const madeEntry = {
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          itemIndex: i,
+          quantity: Math.min(prepared, qty),
+          name: item.name,
+          variantLabel: item.variantLabel,
+          variantKey: item.variantKey,
+          menuItemId: item.menuItemId,
+        };
+        if (!orderIdToMadeEntries.has(order._id)) orderIdToMadeEntries.set(order._id, []);
+        orderIdToMadeEntries.get(order._id).push(madeEntry);
+      }
+
       if (prepared >= qty) continue;
 
       const key = `${item.menuItemId}_${item.variantKey || ''}`;
@@ -1914,7 +1935,7 @@ function buildCafeMakeNext(orders) {
   const singleOrderEntries = [...orderIdToUnpreparedEntries.entries()]
     .map(([orderId, { order, entries }]) => {
       const notInBatch = entries.filter((e) => !batches.some((b) => b.key === e.key));
-      return { orderId, order, items: notInBatch };
+      return { orderId, order, items: notInBatch, madeItems: orderIdToMadeEntries.get(orderId) || [] };
     })
     .filter((x) => x.items.length > 0)
     .sort((a, b) => new Date(a.order.createdAt).getTime() - new Date(b.order.createdAt).getTime());
