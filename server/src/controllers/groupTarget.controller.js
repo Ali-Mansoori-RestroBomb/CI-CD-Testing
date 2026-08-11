@@ -53,8 +53,18 @@ export async function upsertTarget(req, res, next) {
       rid = String(restaurantId || '');
       const link = group.branches.find((b) => String(b.restaurantId) === rid);
       if (!link) return res.status(403).json({ error: 'Not a branch of your group.' });
+      // A franchise unit the chain only has read access to. Same rejection,
+      // same wording, as actGroupApproval — a chain-scope target still covers
+      // this branch (resolveTargets doesn't consider access); only a per-branch
+      // OVERRIDE is blocked.
+      if (link.access !== 'full') return res.status(403).json({ error: 'This branch is view-only for your group account.' });
     }
 
+    // Number(true) === 1, so a bare typeof guard is needed — Number() alone
+    // would happily store a boolean as a valid target.
+    if (typeof value === 'boolean') {
+      return res.status(400).json({ error: 'A target must be a number of 0 or more.' });
+    }
     const num = Number(value);
     if (value === null || value === '' || !Number.isFinite(num) || num < 0) {
       return res.status(400).json({ error: 'A target must be a number of 0 or more.' });
