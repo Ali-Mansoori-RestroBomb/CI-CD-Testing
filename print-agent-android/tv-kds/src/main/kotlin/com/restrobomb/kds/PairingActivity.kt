@@ -93,11 +93,14 @@ class PairingActivity : AppCompatActivity() {
 
             is PairingViewModel.State.Rejected -> {
                 status.text = state.message
-                codeInput.setText("")
+                // Left in place and selected rather than cleared: a mistyped character
+                // is the common case, and typing over a selection replaces it anyway.
                 codeInput.requestFocus()
+                codeInput.selectAll()
             }
 
             is PairingViewModel.State.Paired -> {
+                if (isFinishing) return@with
                 startActivity(Intent(this@PairingActivity, KdsActivity::class.java))
                 finish()
             }

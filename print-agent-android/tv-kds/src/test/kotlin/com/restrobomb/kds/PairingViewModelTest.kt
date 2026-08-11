@@ -160,16 +160,44 @@ class PairingViewModelTest {
     }
 
     @Test
-    fun `dismissing a rejection returns to the entry field`() = runTest {
-        val vm = PairingViewModel(newStore(), "1.0.0", "https://app.restrobomb.com", RecordingPoster { rejected })
+    fun `a second code can be entered after a rejection`() = runTest {
+        val store = newStore()
+        val poster = RecordingPoster { attempt -> if (attempt == 1) rejected else ok(token = "tok-2nd") }
+        val vm = PairingViewModel(store, "1.0.0", "https://app.restrobomb.com", poster)
         vm.start()
         advanceUntilIdle()
         vm.submit("BADBAD")
         advanceUntilIdle()
+        assertTrue(vm.state.value is PairingViewModel.State.Rejected)
 
-        vm.dismissRejection()
+        vm.submit("GOOD23")
+        advanceUntilIdle()
 
-        assertTrue("${vm.state.value}", vm.state.value is PairingViewModel.State.NeedsCode)
+        assertTrue("${vm.state.value}", vm.state.value is PairingViewModel.State.Paired)
+        assertEquals("tok-2nd", store.config()!!.token)
+    }
+
+    @Test
+    fun `coming back from the board mid-retry does not strand the claim`() = runTest {
+        // HOME during a retry loop, then back. onStart calls start() again; if that
+        // reset the state to NeedsCode the Pair button would be live but inert,
+        // because submit() refuses while a claim job is still running.
+        val poster = RecordingPoster { throw IOException("offline") }
+        val vm = PairingViewModel(newStore(), "1.0.0", "https://app.restrobomb.com", poster)
+        vm.start()
+        advanceUntilIdle()
+        vm.submit("ABC234")
+        testScheduler.advanceTimeBy(1_500)
+        assertTrue("${vm.state.value}", vm.state.value is PairingViewModel.State.Retrying)
+
+        vm.start()
+        testScheduler.advanceTimeBy(1)
+
+        assertTrue("${vm.state.value}", vm.state.value is PairingViewModel.State.Retrying)
+        // This poster never recovers, so stop the loop rather than let runTest drain
+        // an infinite retry at teardown.
+        vm.cancelClaim()
+        advanceUntilIdle()
     }
 
     // ---- network down -------------------------------------------------------
@@ -222,7 +250,9 @@ class PairingViewModelTest {
     // ---- revocation ---------------------------------------------------------
 
     @Test
-    fun `unpairing a revoked screen clears the token and returns to the code entry`() = runTest {
+    fun `a revoked screen unpaired at the TV comes back to the code entry`() = runTest {
+        // The production sequence: KdsActivity's "Unpair this screen" clears the store
+        // and returns to PairingActivity, whose onStart calls start() again.
         val store = newStore()
         store.deviceId()
         store.save("tok-revoked", "https://app.restrobomb.com")
@@ -231,7 +261,8 @@ class PairingViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.state.value is PairingViewModel.State.Paired)
 
-        vm.unpair()
+        store.clear()
+        vm.start()
         advanceUntilIdle()
 
         assertTrue("${vm.state.value}", vm.state.value is PairingViewModel.State.NeedsCode)

@@ -32,7 +32,8 @@
     <string name="status_retrying">Cannot reach the server (try %1$d). Retrying in %2$d seconds. This screen keeps trying on its own — nobody has to stand here.</string>
     <string name="device_id_label">Screen id: %1$s</string>
 
-    <string name="host_board_running">The kitchen board is open.</string>
+    <!-- True both while the board is opening and after someone backs out of it. -->
+    <string name="host_board_running">This screen is paired. The kitchen board runs in the browser.</string>
     <string name="host_no_browser">This TV has no browser that can show the board. Install Google Chrome from the Play Store, then open this app again.</string>
     <string name="open_board_button">Back to the board</string>
     <string name="unpair_button">Unpair this screen</string>

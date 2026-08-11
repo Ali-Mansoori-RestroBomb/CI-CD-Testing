@@ -70,11 +70,14 @@ class KdsActivity : AppCompatActivity() {
                 // anyone standing in the kitchen.
                 binding.hostMessage.text = getString(R.string.host_no_browser)
                 binding.openBoardButton.visibility = View.GONE
+                // The D-pad needs somewhere to land, or the remote appears dead.
+                binding.unpairButton.requestFocus()
                 return@launch
             }
 
             binding.hostMessage.text = getString(R.string.host_board_running)
             binding.openBoardButton.visibility = View.VISIBLE
+            binding.openBoardButton.requestFocus()
 
             val builder = TrustedWebActivityIntentBuilder(Uri.parse(boardUrl(config.serverUrl, config.token)))
                 .setDefaultColorSchemeParams(

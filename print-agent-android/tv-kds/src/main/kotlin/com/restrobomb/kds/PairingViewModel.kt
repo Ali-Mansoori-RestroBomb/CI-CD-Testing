@@ -64,8 +64,18 @@ class PairingViewModel(
     private var deviceId: String = ""
     private var claimJob: Job? = null
 
-    /** Read the stored token and decide where this launch goes. */
+    /**
+     * Read the stored token and decide where this launch goes.
+     *
+     * Runs on every onStart, not just the first, so returning from the board
+     * after an unpair lands on the entry field. That means it must not walk over
+     * a claim already in flight: someone presses HOME during a retry loop, comes
+     * back, and the screen would drop to NeedsCode with a Pair button that does
+     * nothing (submit() refuses while claimJob is alive).
+     */
     fun start() {
+        val current = _state.value
+        if (current !is State.Loading && current !is State.NeedsCode && current !is State.Paired) return
         viewModelScope.launch {
             deviceId = store.deviceId()
             val config = store.config()
@@ -140,25 +150,4 @@ class PairingViewModel(
         _state.value = State.NeedsCode(serverUrl, deviceId)
     }
 
-    /** Back to the entry field after a rejection. */
-    fun dismissRejection() {
-        if (_state.value is State.Rejected) _state.value = State.NeedsCode(serverUrl, deviceId)
-    }
-
-    /**
-     * Unpair this screen.
-     *
-     * The one recovery path on the TV itself. A screen revoked from the dashboard
-     * cannot be told so — the board runs in Chrome, and every device-scoped route
-     * is under /restaurants/:restaurantId/, an id the claim response never gives
-     * us — so someone standing at the TV unpairs it and enters a fresh code.
-     */
-    fun unpair() {
-        viewModelScope.launch {
-            claimJob?.cancel()
-            claimJob = null
-            store.clear()
-            _state.value = State.NeedsCode(serverUrl, deviceId)
-        }
-    }
 }
