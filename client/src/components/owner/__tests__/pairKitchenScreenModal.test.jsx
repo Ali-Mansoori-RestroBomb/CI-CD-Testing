@@ -1,4 +1,4 @@
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import PairKitchenScreenModal from '../PairKitchenScreenModal.jsx';
 
@@ -21,6 +21,21 @@ async function flush() {
   });
 }
 
+/**
+ * The modal opens on the name step now — the label is written onto the pairing
+ * session, so it has to be chosen before the code exists. Most tests do not care
+ * about the name, so this is the "just get me a code" path: submit the form
+ * empty, which is the single Enter keypress an operator who does not want to
+ * name the screen actually makes.
+ */
+async function getACode(deviceLabel = '') {
+  if (deviceLabel) {
+    fireEvent.change(screen.getByLabelText(/name this screen/i), { target: { value: deviceLabel } });
+  }
+  fireEvent.click(screen.getByRole('button', { name: /get a pairing code/i }));
+  await flush();
+}
+
 describe('PairKitchenScreenModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -40,6 +55,7 @@ describe('PairKitchenScreenModal', () => {
 
     render(<PairKitchenScreenModal open onClose={vi.fn()} onPaired={vi.fn()} restaurant={RESTAURANT} />);
     await flush();
+    await getACode();
 
     expect(screen.getByText('ABC-123')).toBeInTheDocument();
     expect(screen.getByText(/expires in 10:00/i)).toBeInTheDocument();
@@ -58,6 +74,7 @@ describe('PairKitchenScreenModal', () => {
 
     render(<PairKitchenScreenModal open onClose={vi.fn()} onPaired={vi.fn()} restaurant={RESTAURANT} />);
     await flush();
+    await getACode();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(screen.getByText(/expired/i)).toBeInTheDocument();
@@ -81,6 +98,7 @@ describe('PairKitchenScreenModal', () => {
 
     render(<PairKitchenScreenModal open onClose={onClose} onPaired={onPaired} restaurant={RESTAURANT} />);
     await flush();
+    await getACode();
     expect(onPaired).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
 
@@ -98,6 +116,8 @@ describe('PairKitchenScreenModal', () => {
     render(<PairKitchenScreenModal open onClose={vi.fn()} onPaired={vi.fn()} restaurant={KOT_ONLY_RESTAURANT} />);
     await flush();
 
+    // Before the code, not after — the point of the warning is that nobody walks
+    // to a wall with a code for a screen that will show nothing.
     expect(screen.getByText(/kot only|kitchen display is off/i)).toBeInTheDocument();
   });
 
@@ -109,8 +129,72 @@ describe('PairKitchenScreenModal', () => {
 
     render(<PairKitchenScreenModal open onClose={vi.fn()} onPaired={vi.fn()} restaurant={RESTAURANT} />);
     await flush();
+    await getACode();
 
     expect(screen.queryByText(/kitchen display is off/i)).not.toBeInTheDocument();
+  });
+
+  /**
+   * The label is the only thing that tells two TVs in one kitchen apart in the
+   * dashboard list, and it can only be set here: it is written onto the
+   * PairingSession and copied to the device when the TV claims the code.
+   */
+  it('sends the name the operator typed to the server', async () => {
+    startKdsPairing.mockResolvedValue({
+      pairingId: 'p1', shortCode: 'ABC-123', expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    listKdsDevices.mockResolvedValue({ devices: [], total: 0 });
+
+    render(<PairKitchenScreenModal open onClose={vi.fn()} onPaired={vi.fn()} restaurant={RESTAURANT} />);
+    await flush();
+    await getACode('  Pass TV  ');
+
+    expect(startKdsPairing).toHaveBeenCalledWith('Pass TV');
+    expect(screen.getByText('Pass TV')).toBeInTheDocument();
+  });
+
+  // Naming is optional. An empty field must not send an empty string, which the
+  // server would take as a label and store instead of falling back to its default.
+  it('sends no name at all when the operator just presses on', async () => {
+    startKdsPairing.mockResolvedValue({
+      pairingId: 'p1', shortCode: 'ABC-123', expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    listKdsDevices.mockResolvedValue({ devices: [], total: 0 });
+
+    render(<PairKitchenScreenModal open onClose={vi.fn()} onPaired={vi.fn()} restaurant={RESTAURANT} />);
+    await flush();
+    await getACode();
+
+    expect(startKdsPairing).toHaveBeenCalledWith(undefined);
+  });
+
+  // A code is a scarce, 10-minute, single-claim resource. Asking for one before
+  // the operator has said go would burn it while they are still typing a name.
+  it('asks for no code until the operator submits the name step', async () => {
+    startKdsPairing.mockResolvedValue({
+      pairingId: 'p1', shortCode: 'ABC-123', expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    listKdsDevices.mockResolvedValue({ devices: [], total: 0 });
+
+    render(<PairKitchenScreenModal open onClose={vi.fn()} onPaired={vi.fn()} restaurant={RESTAURANT} />);
+    await flush();
+
+    expect(startKdsPairing).not.toHaveBeenCalled();
+    expect(screen.queryByText('ABC-123')).not.toBeInTheDocument();
+  });
+
+  it('surfaces a refusal from the server instead of hanging on the name step', async () => {
+    startKdsPairing.mockRejectedValue({
+      response: { data: { error: 'Kitchen screens are not enabled for this restaurant' } },
+    });
+    listKdsDevices.mockResolvedValue({ devices: [], total: 0 });
+
+    render(<PairKitchenScreenModal open onClose={vi.fn()} onPaired={vi.fn()} restaurant={RESTAURANT} />);
+    await flush();
+    await getACode();
+
+    expect(screen.getByText(/not enabled for this restaurant/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /get a pairing code/i })).not.toBeDisabled();
   });
 
   it('renders nothing when closed', () => {

@@ -12,9 +12,17 @@ import { kitchenDisplayEnabled } from '../../utils/kitchenDisplay.js';
  * once the screen shows up it just closes, and the freshly-refreshed
  * PairedScreensList underneath is the confirmation.
  *
- * Flow: start pairing → render the code + a countdown to expiresAt → poll
- * listKdsDevices() every 3s → once the device count rises, the new screen
- * claimed the code → onPaired → onClose.
+ * Flow: name the screen → start pairing → render the code + a countdown to
+ * expiresAt → poll listKdsDevices() every 3s → once the device count rises, the
+ * new screen claimed the code → onPaired → onClose.
+ *
+ * The name step is why this does not start pairing the instant it opens. The
+ * label is written onto the PairingSession and copied to the device when the TV
+ * claims the code, so it can only be chosen BEFORE the code exists. Skipping it
+ * (Enter on an empty field) is one keystroke and the server falls back to
+ * "Kitchen screen" — the paired-screens list prints each screen's id underneath,
+ * which is what the TV shows on its own host screen, so two unnamed TVs are
+ * still tellable apart.
  *
  * Props:
  *   - open: bool
@@ -29,33 +37,44 @@ export default function PairKitchenScreenModal({ open, onClose, onPaired, restau
   const [session, setSession] = useState(null); // { pairingId, shortCode, expiresAt }
   const [error, setError] = useState(null);
   const [remainingSec, setRemainingSec] = useState(0);
+  const [deviceLabel, setDeviceLabel] = useState('');
+  const [starting, setStarting] = useState(false);
   const initialDeviceCount = useRef(0);
+  // Set on unmount and on close, so a start that is still in flight cannot write
+  // a code into a modal the operator has already dismissed.
+  const abandoned = useRef(false);
 
-  // Start pairing when the modal opens.
+  // Reset on every open/close, so reopening does not show the last code.
   useEffect(() => {
-    if (!open) {
-      setSession(null);
-      setError(null);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      try {
-        // Capture the current device count so we can detect a NEW screen appearing.
-        try {
-          const status = await listKdsDevices();
-          initialDeviceCount.current = status?.total || 0;
-        } catch {
-          initialDeviceCount.current = 0;
-        }
-        const s = await startKdsPairing();
-        if (!cancelled) setSession(s);
-      } catch (e) {
-        if (!cancelled) setError(e?.response?.data?.error || e.message);
-      }
-    })();
-    return () => { cancelled = true; };
+    abandoned.current = !open;
+    setSession(null);
+    setError(null);
+    setStarting(false);
+    if (!open) return undefined;
+    setDeviceLabel('');
+    return () => { abandoned.current = true; };
   }, [open]);
+
+  const begin = async () => {
+    if (starting || session) return;
+    setStarting(true);
+    setError(null);
+    try {
+      // Capture the current device count so we can detect a NEW screen appearing.
+      try {
+        const status = await listKdsDevices();
+        initialDeviceCount.current = status?.total || 0;
+      } catch {
+        initialDeviceCount.current = 0;
+      }
+      const s = await startKdsPairing(deviceLabel.trim() || undefined);
+      if (!abandoned.current) setSession(s);
+    } catch (e) {
+      if (!abandoned.current) setError(e?.response?.data?.error || e.message);
+    } finally {
+      if (!abandoned.current) setStarting(false);
+    }
+  };
 
   // Countdown.
   useEffect(() => {
@@ -129,6 +148,11 @@ export default function PairKitchenScreenModal({ open, onClose, onPaired, restau
 
         {session ? (
           <div className="space-y-4">
+            {deviceLabel.trim() && (
+              <div className="text-sm text-gray-700">
+                Pairing <span className="font-medium text-gray-900">{deviceLabel.trim()}</span>.
+              </div>
+            )}
             <div className="text-sm text-gray-700">Enter this code in the kitchen screen's TV app:</div>
             <div className="font-mono text-2xl font-bold tracking-wider bg-gray-100 px-4 py-2 rounded select-all text-center">
               {session.shortCode}
@@ -146,7 +170,39 @@ export default function PairKitchenScreenModal({ open, onClose, onPaired, restau
             </div>
           </div>
         ) : (
-          <div className="text-sm text-gray-500 py-4">Starting pairing session…</div>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => { e.preventDefault(); begin(); }}
+          >
+            <div>
+              <label htmlFor="kds-screen-name" className="block text-sm font-medium text-gray-700">
+                Name this screen <span className="font-normal text-gray-500">(optional)</span>
+              </label>
+              <input
+                id="kds-screen-name"
+                type="text"
+                autoFocus
+                maxLength={80}
+                value={deviceLabel}
+                onChange={(e) => setDeviceLabel(e.target.value)}
+                placeholder="Kitchen pass TV"
+                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+              />
+              {/* Said plainly, because the name cannot be changed afterwards — it is
+                  written onto the pairing code, not onto the screen. */}
+              <p className="mt-1 text-xs text-gray-500">
+                Shown in this list so you can tell your screens apart. Pick it now — it is
+                attached to the pairing code, so it cannot be changed later.
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={starting}
+              className="w-full rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {starting ? 'Getting a code…' : 'Get a pairing code'}
+            </button>
+          </form>
         )}
       </div>
     </div>

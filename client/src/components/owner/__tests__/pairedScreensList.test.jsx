@@ -23,6 +23,38 @@ describe('PairedScreensList', () => {
     expect(onRevoke).toHaveBeenCalledWith('tv-2');
   });
 
+  /**
+   * The TV prints "Screen id: <first 8>" on its own host screen. Without the same
+   * 8 characters here, two TVs paired without a label both render as "Kitchen
+   * screen" (the server's fallback) and Remove is a coin toss over which wall
+   * goes blank.
+   */
+  it('shows each screen id, the same 8 characters the TV prints on itself', () => {
+    const unlabelled = [
+      { deviceId: '3f7a91c2-aaaa-4bbb-8ccc-ddddeeeeffff', deviceLabel: 'Kitchen screen', connected: true },
+      { deviceId: '91b0e4d5-aaaa-4bbb-8ccc-ddddeeeeffff', deviceLabel: 'Kitchen screen', connected: false },
+    ];
+    render(<PairedScreensList devices={unlabelled} onRevoke={vi.fn()} />);
+
+    expect(screen.getByText(/screen id: 3f7a91c2$/i)).toBeInTheDocument();
+    expect(screen.getByText(/screen id: 91b0e4d5$/i)).toBeInTheDocument();
+  });
+
+  // Two identically-named rows must still be distinguishable to a screen reader,
+  // and to a test — the accessible name is the only thing that separates them.
+  it('names each Remove button by the screen id when the labels collide', () => {
+    const unlabelled = [
+      { deviceId: '3f7a91c2-aaaa', deviceLabel: 'Kitchen screen', connected: true },
+      { deviceId: '91b0e4d5-aaaa', deviceLabel: 'Kitchen screen', connected: false },
+    ];
+    const onRevoke = vi.fn();
+    render(<PairedScreensList devices={unlabelled} onRevoke={onRevoke} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /screen id 91b0e4d5/i }));
+
+    expect(onRevoke).toHaveBeenCalledWith('91b0e4d5-aaaa');
+  });
+
   it('says so when no screen is paired yet', () => {
     render(<PairedScreensList devices={[]} onRevoke={vi.fn()} />);
     expect(screen.getByText(/no kitchen screen paired/i)).toBeInTheDocument();
