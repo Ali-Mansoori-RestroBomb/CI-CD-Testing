@@ -91,6 +91,22 @@
             android:textColorHint="@color/text_muted"
             android:textSize="18sp" />
 
+        <!--
+          Directly under the field, because the cost of changing it is invisible
+          until the board is already on a wall: any origin other than the one in
+          asset_statements fails Digital Asset Links, and the TWA silently
+          degrades to a Custom Tab with a URL bar.
+        -->
+        <TextView
+            android:id="@+id/server_url_help"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:lineSpacingExtra="4dp"
+            android:text="@string/server_url_help"
+            android:textColor="@color/text_muted"
+            android:textSize="16sp" />
+
         <TextView
             android:id="@+id/device_id_label"
             android:layout_width="wrap_content"

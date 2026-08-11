@@ -25,6 +25,23 @@
     <string name="pairing_steps">1.  On the dashboard, open Settings → Kitchen screens → Pair a kitchen screen.\n2.  Type the code it shows (like F2K-9XQ) here.</string>
     <string name="code_hint">Code</string>
     <string name="server_url_hint">Server address</string>
+    <!--
+      The field exists for staging and self-hosted outlets, and the honest cost of
+      using it has to be stated where it is used. Digital Asset Links verify this
+      app's signing certificate against .well-known/assetlinks.json on the origin
+      the board is opened from, and asset_statements below names exactly one:
+      https://app.restrobomb.com. Any other address fails verification, so Chrome
+      declines to run a Trusted Web Activity and degrades to a Custom Tab — which
+      means a URL bar across the top of a kitchen wall, permanently. Nothing warns
+      about this at runtime; it just looks like a broken app.
+    -->
+    <string name="server_url_help">Leave this alone unless you were told to change it. The board only runs full-screen on app.restrobomb.com — any other address shows a browser address bar across the top of this screen, permanently.</string>
+
+    <!-- %1$s = the published version, e.g. "1.1.0". -->
+    <string name="update_available">Install KDS update (%1$s)</string>
+    <!-- %1$s = the APK URL, so someone can type it into another device if this TV
+         has nothing that can open a link. -->
+    <string name="update_no_handler">This TV has nothing that can open a download link. Install the update from another device: %1$s</string>
     <string name="pair_button">Pair this screen</string>
     <string name="cancel_button">Stop trying</string>
 
