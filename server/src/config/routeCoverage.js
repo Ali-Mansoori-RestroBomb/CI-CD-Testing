@@ -55,3 +55,48 @@ export function collectMountedPaths(app, prefix) {
   // mount path would discard them before any route inside was ever seen.
   return [...found].filter((p) => p.startsWith(prefix));
 }
+
+/**
+ * The ordered middleware/handler function names Express will actually run
+ * for one exact (path, method) pair — not what a route file's source text
+ * SAYS is mounted, what the live router will DO.
+ *
+ * Exists because a path-shape check (canAccessGroupPath / groupModuleForPath)
+ * can only prove a URL is refused; it says nothing about which middleware is
+ * actually wired to the matching route. A route accidentally mounted on the
+ * wrong gate array — e.g. `chainGate` swapped in for `ownerGate` — leaves
+ * every path-shape test green, because the path itself didn't move. This is
+ * the check that catches that class of mistake: it fails if the named
+ * middleware isn't in the stack, regardless of whether the URL is refused by
+ * some other, independent gate.
+ *
+ * @param {import('express').Express} app
+ * @param {string} routePath  the FULL assembled path (mount prefix included,
+ *   params as `:name`), e.g. '/api/v1/group/finance/targets/:tid/decision' —
+ *   same convention collectMountedPaths' return values use.
+ * @param {string} method
+ * @returns {string[]|null} handler names in registration order, or null if no
+ *   route matches that exact (path, method) pair.
+ */
+export function routeHandlerNames(app, routePath, method) {
+  const verb = String(method || 'GET').toLowerCase();
+  for (const layer of app._router.stack) {
+    if (layer.name !== 'router' || !layer.handle?.stack) continue;
+    const base = mountPath(layer);
+    for (const sub of layer.handle.stack) {
+      if (sub.route?.path && base + sub.route.path === routePath && sub.route.methods[verb]) {
+        return sub.route.stack.map((l) => l.name || '<anonymous>');
+      }
+      // A router mounted inside a router — see collectMountedPaths above.
+      if (sub.name === 'router' && sub.handle?.stack) {
+        const mid = mountPath(sub);
+        for (const leaf of sub.handle.stack) {
+          if (leaf.route?.path && base + mid + leaf.route.path === routePath && leaf.route.methods[verb]) {
+            return leaf.route.stack.map((l) => l.name || '<anonymous>');
+          }
+        }
+      }
+    }
+  }
+  return null;
+}

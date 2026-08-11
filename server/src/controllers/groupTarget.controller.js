@@ -154,8 +154,17 @@ export async function decideTarget(req, res, next) {
     } else {
       // new:false returns the PRE-image, which still carries the proposal — so
       // the audit records exactly the number that was rejected, with no
-      // separate read to go stale.
-      doc = await ChainTarget.findOneAndUpdate(filter, { $set: { pending: null } }, { new: false });
+      // separate read to go stale. Also re-stamps updatedBy/updatedByName: the
+      // row DID change (its updatedAt moves) and the owner IS who changed it —
+      // leaving those fields pointing at whoever last approved would attribute
+      // this reject's timestamp to the wrong person on the console. Unlike the
+      // approve branch above, this is a plain-object $set, so Mongoose casts
+      // actor.id to ObjectId itself — no explicit cast needed here.
+      doc = await ChainTarget.findOneAndUpdate(
+        filter,
+        { $set: { pending: null, updatedBy: actor.id, updatedByName: actor.name } },
+        { new: false }
+      );
       amount = doc?.pending?.value;
     }
     if (!doc) return res.status(404).json({ error: 'No open proposal for that target.' });

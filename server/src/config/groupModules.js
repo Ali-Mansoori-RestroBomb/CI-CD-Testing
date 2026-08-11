@@ -156,7 +156,16 @@ const OWNER_ONLY = [
   // the CFO holds that for expenses, so reusing it would let them approve their
   // own proposals. Only the id-bearing paths are listed — /group/finance/targets
   // itself stays on the `finance` module so a CFO can read and propose.
-  /^\/group\/finance\/targets\/[^/]+(\/|$)/,
+  //
+  // `[^/]*`, not `[^/]+`: a `+` requires a non-empty id segment, so a mangled
+  // double-slash path (`/group/finance/targets//decision` — the id segment
+  // empty) slipped past this regex and resolved to the `finance` module
+  // instead of OWNER_ONLY. Not exploitable — Express's own `:tid` matcher
+  // and requireChainOwner both still refuse it — but this gate should not
+  // depend on either of those to be correct on its own. Matches the shape
+  // `/group/members(\/|$)` and `/group/history(\/|$)` already use above,
+  // which have the same property because they have no id segment to guard.
+  /^\/group\/finance\/targets\/[^/]*(\/|$)/,
 ];
 
 /**

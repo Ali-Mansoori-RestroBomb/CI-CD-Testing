@@ -8,6 +8,8 @@ import ChainAuditLog from '../models/ChainAuditLog.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import { decideTarget, deleteTarget } from './groupTarget.controller.js';
 import { canAccessGroupPath } from '../config/groupModules.js';
+import app from '../app.js';
+import { routeHandlerNames } from '../config/routeCoverage.js';
 
 let mongod;
 let groupId;
@@ -60,12 +62,46 @@ test('approving promotes the proposal and clears it', async () => {
   assert.equal(row.pending, null);
 });
 
+test('the approve pipeline update actually casts updatedBy to an ObjectId', async () => {
+  // The approve branch writes via an aggregation-PIPELINE $set, which — unlike
+  // a plain-object $set — Mongoose does NOT schema-cast. Reading back through
+  // a hydrated document (ChainTarget.findById without .lean()) would mask a
+  // regression here, because Mongoose re-casts a valid-looking string back to
+  // an ObjectId on the way OUT too. .lean() bypasses that and returns exactly
+  // what is stored on disk, which is the only way this assertion can fail if
+  // the explicit cast in the controller is ever removed.
+  const t = await seedProposal();
+  await decideTarget(ownerReq(t._id, { action: 'approve' }), mockRes(), boom);
+  const row = await ChainTarget.findById(t._id).lean();
+  assert.ok(
+    row.updatedBy instanceof mongoose.Types.ObjectId,
+    `updatedBy should be an ObjectId, got ${typeof row.updatedBy}: ${row.updatedBy}`
+  );
+});
+
 test('rejecting drops the proposal and leaves the live target alone', async () => {
   const t = await seedProposal();
   await decideTarget(ownerReq(t._id, { action: 'reject' }), mockRes(), boom);
   const row = await ChainTarget.findById(t._id);
   assert.equal(row.value, 30);
   assert.equal(row.pending, null);
+});
+
+test('rejecting re-stamps updatedBy/updatedByName instead of leaving a stale attribution', async () => {
+  // Seed as if a PRIOR write had stamped a different name here — reproduces
+  // "the console shows the reject's timestamp attributed to whoever last
+  // approved" if the reject branch skips updatedBy/updatedByName. The row
+  // DOES change (updatedAt moves via schema timestamps) and the owner IS who
+  // changed it, so all three fields must agree after a reject too.
+  const t = await ChainTarget.create({
+    groupId, metric: 'foodCostPct', scope: 'chain', value: 30,
+    updatedBy: new mongoose.Types.ObjectId(), updatedByName: 'A Previous Owner',
+    pending: { value: 27, proposedByName: 'Priya', note: 'tighter' },
+  });
+  await decideTarget(ownerReq(t._id, { action: 'reject' }), mockRes(), boom);
+  const row = await ChainTarget.findById(t._id).lean();
+  assert.equal(row.updatedByName, 'Owner'); // RestaurantGroup.owner.name from beforeEach
+  assert.equal(String(row.updatedBy), String(groupId));
 });
 
 test('a second decision on the same proposal is told it is no longer pending', async () => {
@@ -76,6 +112,36 @@ test('a second decision on the same proposal is told it is no longer pending', a
   assert.equal(res.statusCode, 404);
   // And exactly one audit row for the one decision that actually happened.
   assert.equal(await ChainAuditLog.countDocuments({ groupId, action: 'target.approved' }), 1);
+});
+
+test('two simultaneous decisions on the same proposal produce exactly one winner', async () => {
+  // The plan's constraint: "Two tabs deciding the same proposal at once must
+  // produce exactly one winner, one honest 404, and exactly one audit row."
+  // Fired via Promise.all (not awaited sequentially) so both findOneAndUpdate
+  // calls are genuinely in flight against MongoDB at once — the atomicity
+  // guarantee under test lives in the filter (`pending: { $ne: null }`), not
+  // in JS's single-threaded scheduling. Which one wins is not deterministic,
+  // so only the invariant is asserted, never a specific winner — both calls
+  // use 'approve' so the assertion doesn't also have to account for which
+  // action happened to win.
+  const t = await seedProposal();
+  const resA = mockRes();
+  const resB = mockRes();
+  await Promise.all([
+    decideTarget(ownerReq(t._id, { action: 'approve' }), resA, boom),
+    decideTarget(ownerReq(t._id, { action: 'approve' }), resB, boom),
+  ]);
+
+  const codes = [resA.statusCode, resB.statusCode].sort((a, b) => a - b);
+  assert.deepEqual(codes, [200, 404], `expected exactly one 200 and one 404, got ${codes}`);
+  assert.equal(
+    await ChainAuditLog.countDocuments({ groupId, action: /^target\.(approved|rejected)$/ }),
+    1
+  );
+
+  const row = await ChainTarget.findById(t._id);
+  assert.equal(row.value, 27);
+  assert.equal(row.pending, null);
 });
 
 test('a bad action is a 400 and changes nothing', async () => {
@@ -150,4 +216,36 @@ test('the id-less targets route stays open to the finance module', () => {
   assert.equal(canAccessGroupPath(['finance:targets'], '/group/finance/targets', 'GET'), true);
   // View-only on targets is not a licence to write one.
   assert.equal(canAccessGroupPath(['finance:targets'], '/group/finance/targets', 'PUT'), false);
+});
+
+test('a mangled double-slash path is still refused, not silently exposed', () => {
+  // The OWNER_ONLY entry used to require [^/]+ — a non-empty id segment — so
+  // an empty one (a double slash) slipped past it entirely. Not exploitable
+  // in the real app (Express's own :tid matcher and requireChainOwner both
+  // still refuse it independently), but gate 1 should not depend on either
+  // of those to be correct on its own.
+  const mangled = '/group/finance/targets//decision';
+  assert.equal(canAccessGroupPath(['finance', 'finance:approve'], mangled, 'POST'), false);
+});
+
+test('requireChainOwner is actually wired into the live route stack, not just refused by path shape', () => {
+  // canAccessGroupPath (every test above this one) only proves the URL SHAPE
+  // is refused via groupModules' OWNER_ONLY list — it says nothing about
+  // which middleware Express actually runs for the matching route. Swapping
+  // ownerGate for chainGate on these two routes in group.routes.js leaves
+  // every test above this one green, because the path itself never moved.
+  // This is the test that would catch that mistake: it walks the LIVE router
+  // stack and fails if requireChainOwner isn't actually in it.
+  const decision = routeHandlerNames(app, '/api/v1/group/finance/targets/:tid/decision', 'POST');
+  const del = routeHandlerNames(app, '/api/v1/group/finance/targets/:tid', 'DELETE');
+  assert.ok(decision, 'POST .../decision route not found in the live router stack');
+  assert.ok(del, 'DELETE .../:tid route not found in the live router stack');
+  assert.ok(
+    decision.includes('requireChainOwner'),
+    `decision route stack was [${decision.join(', ')}] — requireChainOwner missing`
+  );
+  assert.ok(
+    del.includes('requireChainOwner'),
+    `delete route stack was [${del.join(', ')}] — requireChainOwner missing`
+  );
 });
