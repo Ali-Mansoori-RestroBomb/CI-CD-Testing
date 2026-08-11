@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import ChainTarget from '../models/ChainTarget.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import { FINANCE_METRICS, financeMetric } from '../config/financeMetrics.js';
@@ -107,5 +108,93 @@ export async function upsertTarget(req, res, next) {
     });
 
     res.json({ ok: true, target: targetPayload(doc), status: isOwner ? 'active' : 'pending' });
+  } catch (err) { next(err); }
+}
+
+/**
+ * The owner's ruling on an executive's proposal.
+ *
+ * Owner-only and NOT gated by `finance:approve`: the CFO holds that permission
+ * for expenses, so reusing it here would let them approve their own target
+ * changes. See OWNER_ONLY in config/groupModules.js and requireChainOwner.
+ */
+export async function decideTarget(req, res, next) {
+  try {
+    const groupId = req.user?.groupId;
+    if (!groupId) return res.status(404).json({ error: 'Group not found' });
+
+    const { action, note } = req.body || {};
+    if (action !== 'approve' && action !== 'reject') {
+      return res.status(400).json({ error: "action must be 'approve' or 'reject'." });
+    }
+
+    const actor = await resolveActor(req);
+    // Filtered on an OPEN proposal, so two tabs deciding at once produce exactly
+    // one winner and one honest 404 — never two audit rows for one decision.
+    // Same first-to-ack shape as actGroupApproval and the print-job queue.
+    const filter = { _id: req.params.tid, groupId, pending: { $ne: null } };
+
+    let doc;
+    let amount;
+    if (action === 'approve') {
+      // Pipeline-style updates ($set as an array element) skip Mongoose's
+      // schema-based casting entirely — unlike the plain-object $set upsertTarget
+      // uses, a raw string here would be written to an ObjectId field as a
+      // STRING, silently, with no error. Cast explicitly.
+      const actorId = actor.id ? new mongoose.Types.ObjectId(actor.id) : null;
+      // An aggregation-pipeline update so the promoted value comes from the
+      // document itself. Reading pending.value first and writing it back would
+      // approve a STALE number if a fresh proposal landed in between.
+      doc = await ChainTarget.findOneAndUpdate(
+        filter,
+        [{ $set: { value: '$pending.value', pending: null, updatedBy: actorId, updatedByName: actor.name } }],
+        { new: true }
+      );
+      amount = doc?.value;
+    } else {
+      // new:false returns the PRE-image, which still carries the proposal — so
+      // the audit records exactly the number that was rejected, with no
+      // separate read to go stale.
+      doc = await ChainTarget.findOneAndUpdate(filter, { $set: { pending: null } }, { new: false });
+      amount = doc?.pending?.value;
+    }
+    if (!doc) return res.status(404).json({ error: 'No open proposal for that target.' });
+
+    const def = financeMetric(doc.metric);
+    await record(req, {
+      groupId,
+      action: action === 'approve' ? 'target.approved' : 'target.rejected',
+      target: { type: 'target', id: doc._id, label: def?.label || doc.metric },
+      amount,
+      restaurantId: doc.restaurantId || null,
+      note: note || '',
+    });
+
+    const fresh = action === 'approve' ? doc : await ChainTarget.findById(doc._id);
+    res.json({ ok: true, target: fresh ? targetPayload(fresh) : null, status: action === 'approve' ? 'active' : 'unchanged' });
+  } catch (err) { next(err); }
+}
+
+/** Removing a target is the owner's call — an executive may propose, not clear. */
+export async function deleteTarget(req, res, next) {
+  try {
+    const groupId = req.user?.groupId;
+    if (!groupId) return res.status(404).json({ error: 'Group not found' });
+
+    // groupId in the FILTER, not checked afterwards: another chain's id must
+    // miss, not match-then-fail.
+    const doc = await ChainTarget.findOneAndDelete({ _id: req.params.tid, groupId });
+    if (!doc) return res.status(404).json({ error: 'Target not found.' });
+
+    const def = financeMetric(doc.metric);
+    await record(req, {
+      groupId,
+      action: 'target.cleared',
+      target: { type: 'target', id: doc._id, label: def?.label || doc.metric },
+      amount: doc.value ?? undefined,
+      restaurantId: doc.restaurantId || null,
+    });
+
+    res.json({ ok: true, id: String(doc._id) });
   } catch (err) { next(err); }
 }

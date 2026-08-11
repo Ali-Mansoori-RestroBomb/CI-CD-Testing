@@ -84,6 +84,11 @@ router.post('/group/finance/approvals/:rid/:expenseId', ...chainGate, actGroupAp
 router.get('/group/finance/targets', ...chainGate, groupTarget.listTargets);
 router.put('/group/finance/targets', ...chainGate, groupTarget.upsertTarget);
 
+// Owner-only, two independent gates: OWNER_ONLY in groupModules refuses
+// executives by path, requireChainOwner refuses them by identity.
+router.post('/group/finance/targets/:tid/decision', ...ownerGate, groupTarget.decideTarget);
+router.delete('/group/finance/targets/:tid', ...ownerGate, groupTarget.deleteTarget);
+
 // Marketing reads. On chainGate, not ownerGate — unlike member management and
 // history, this is delegable work: a CMO holding the `marketing` tick is
 // exactly who should reach these.

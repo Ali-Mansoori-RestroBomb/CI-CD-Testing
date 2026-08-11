@@ -152,6 +152,11 @@ const OWNER_ONLY = [
   // The record of who holds power belongs to the person who grants it. Same
   // tier as member management, and for the same reason.
   /^\/group\/history(\/|$)/,
+  // Deciding a target is the owner's alone. Deliberately NOT `finance:approve`:
+  // the CFO holds that for expenses, so reusing it would let them approve their
+  // own proposals. Only the id-bearing paths are listed — /group/finance/targets
+  // itself stays on the `finance` module so a CFO can read and propose.
+  /^\/group\/finance\/targets\/[^/]+(\/|$)/,
 ];
 
 /**
