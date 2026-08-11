@@ -65,7 +65,16 @@ export function enforceGroupPermissions(req, res, next) {
   // handing an executive with zero finance ticks the whole chain P&L. Safe to
   // lowercase because this value only ever feeds permission decisions: module
   // keys are lowercase and ids are matched with `[^/]+`, never by value.
-  const url = String(req.originalUrl || '').split('?')[0].toLowerCase();
+  //
+  // Repeated slashes are collapsed to one here too, ahead of both early
+  // returns below. Those returns fail OPEN (they call next(), which skips
+  // enforcement entirely — not just the owner-only check, all of it), so a
+  // doubled slash after the mount (`/api/v1//group/finance/pnl`) that survived
+  // to the `/group` check unnormalised would fail it and wave the request
+  // through with zero permissions applied. Normalising once, here, before
+  // either return, keeps this gate agreeing with groupModuleForPath /
+  // canAccessGroupPath in groupModules.js, which normalise the same way.
+  const url = String(req.originalUrl || '').split('?')[0].toLowerCase().replace(/\/{2,}/g, '/');
   if (!url.startsWith(MOUNT)) return next();
   const path = url.slice(MOUNT.length);
   if (!path.startsWith('/group')) return next();

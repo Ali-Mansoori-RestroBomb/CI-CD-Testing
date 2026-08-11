@@ -110,3 +110,51 @@ describe('mount ordering', () => {
     assert.equal(passed, true, 'no user means authenticate has not run yet');
   });
 });
+
+describe('doubled-slash path normalisation', () => {
+  // REGRESSION: `/api/v1//group/...` (a doubled slash right after the mount)
+  // left `path` as `//group/finance/pnl` before normalisation was added. That
+  // does not start with `/group`, so the middleware's OWN early return fired
+  // and called next() — not a narrower failure, ALL enforcement skipped, for
+  // an executive holding zero permissions.
+  test('a doubled slash after the mount is still refused for zero permissions', () => {
+    const user = { role: 'group_member', groupId: 'g1', groupPerms: [] };
+    const { passed, res } = run(user, '/api/v1//group/finance/pnl');
+    assert.equal(passed, false);
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body.code, 'GROUP_FORBIDDEN');
+    assert.equal(res.body.module, 'finance');
+  });
+
+  // Same doubled slash, but now landing on an OWNER_ONLY path. Even a CFO
+  // holding both `finance` and the `finance:approve` action key must not
+  // reach a target decision — that power belongs to the chain owner alone,
+  // and unnormalised input must not let the doubled slash resolve to the
+  // ordinary `finance` module instead of OWNER_ONLY.
+  test('a doubled slash into an owner-only target decision is refused even with finance + finance:approve', () => {
+    const user = {
+      role: 'group_member',
+      groupId: 'g1',
+      groupPerms: ['finance', 'finance:approve'],
+    };
+    const { passed, res } = run(user, '/api/v1//group/finance/targets/64ab00000000000000000099/decision', 'POST');
+    assert.equal(passed, false);
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body.code, 'CHAIN_OWNER_ONLY');
+    assert.equal(res.body.module, 'chain-owner');
+  });
+
+  test('an upper-cased path is still refused (no regression of the case-insensitivity fix)', () => {
+    const user = { role: 'group_member', groupId: 'g1', groupPerms: ['overview'] };
+    const { passed, res } = run(user, '/api/v1/GROUP/FINANCE/PNL');
+    assert.equal(passed, false);
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body.code, 'GROUP_FORBIDDEN');
+    assert.equal(res.body.module, 'finance');
+  });
+
+  test('a clean, correctly-permissioned path is still allowed', () => {
+    const user = { role: 'group_member', groupId: 'g1', groupPerms: ['finance:pnl'] };
+    assert.equal(run(user, '/api/v1/group/finance/pnl').passed, true);
+  });
+});
