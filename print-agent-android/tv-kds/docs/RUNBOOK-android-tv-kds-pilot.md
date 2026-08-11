@@ -371,6 +371,18 @@ Pairing is per-device and several screens will work, but the Settings list and t
 `kds:${rid}` broadcast were built with one in mind. Treat two TVs in one kitchen as
 a thing to try deliberately, not to assume.
 
+### 8e. Does the queue board fit without vertical scrolling?
+
+`CafeView.jsx` sizes the queue board with `minHeight: 'calc(100vh - 280px)'`, tuned for
+`AppLayout`'s 64px vertical padding. The device layout now adds `py-[5vh]` (about 108px
+at 1080p) on top, and the header, toggle, and stat stack already consume much of the
+280px allowance. The result may overflow the fold — and a TV has no scrollbar to recover
+with, and D-pad scrolling mid-service is not viable.
+
+**Test:** Open the Cafe or queue view on the TV and confirm all tickets fit within the
+screen bounds. If the board scrolls, `CafeView`'s height constant needs to widen to account
+for `KdsDeviceLayout`'s additional spacing.
+
 ---
 
 ## 9. Updating the APK — a narrow channel, by construction
