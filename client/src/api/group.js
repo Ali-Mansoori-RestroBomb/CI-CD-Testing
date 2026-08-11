@@ -49,6 +49,15 @@ export const getGroupOffers = () => axiosInstance.get('/group/offers').then((r) 
 export const createGroupOffer = (body) => axiosInstance.post('/group/offers', body).then((r) => r.data);
 export const toggleGroupOffers = (body) => axiosInstance.patch('/group/offers/toggle', body).then((r) => r.data);
 
+export const getChainReviews = (params = {}) =>
+  axiosInstance.get('/group/marketing/reviews', { params }).then((r) => r.data);
+export const getChainLeads = (params = {}) =>
+  axiosInstance.get('/group/marketing/leads', { params }).then((r) => r.data);
+export const getChainMarketingStats = () =>
+  axiosInstance.get('/group/marketing/stats').then((r) => r.data);
+export const getBranchMarketingStatus = () =>
+  axiosInstance.get('/group/marketing/status').then((r) => r.data);
+
 // Superadmin
 export const listGroups = () => axiosInstance.get('/superadmin/groups').then((r) => r.data);
 export const createGroup = (body) => axiosInstance.post('/superadmin/groups', body).then((r) => r.data);

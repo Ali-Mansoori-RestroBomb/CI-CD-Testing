@@ -7,7 +7,7 @@ import { visibleNavFor } from '../GroupLayout.jsx';
 describe('chain console nav', () => {
   test('the owner sees everything', () => {
     expect(visibleNavFor(null).map((i) => i.label)).toEqual([
-      'Overview', 'Reports', 'Finance', 'Offers', 'Branches', 'Team', 'History',
+      'Overview', 'Reports', 'Finance', 'Marketing', 'Offers', 'Branches', 'Team', 'History',
     ]);
   });
 
@@ -82,4 +82,12 @@ test('History is owner-only too', () => {
   expect(visibleNavFor(null).map((i) => i.label)).toContain('History');
   const everything = ['overview', 'reports', 'finance', 'finance:approve', 'offers', 'offers:publish', 'branches:enter'];
   expect(visibleNavFor({ permissions: everything }).map((i) => i.label)).not.toContain('History');
+});
+
+test('a CMO sees Marketing; a CFO does not', () => {
+  const cmo = ['overview', 'marketing', 'marketing:broadcast', 'offers'];
+  expect(visibleNavFor({ permissions: cmo }).map((i) => i.label)).toContain('Marketing');
+
+  const cfo = ['overview', 'finance', 'finance:approve', 'reports:expenses'];
+  expect(visibleNavFor({ permissions: cfo }).map((i) => i.label)).not.toContain('Marketing');
 });

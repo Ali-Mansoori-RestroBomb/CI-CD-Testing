@@ -42,6 +42,17 @@ const navItems = [
     ),
   },
   {
+    to: '/group/marketing',
+    label: 'Marketing',
+    permission: 'marketing',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
+        <path d="M3 11v2a1 1 0 0 0 1 1h3l4 4V6L7 10H4a1 1 0 0 0-1 1Z" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M16 9a3 3 0 0 1 0 6" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
     to: '/group/offers',
     label: 'Offers',
     permission: 'offers',
