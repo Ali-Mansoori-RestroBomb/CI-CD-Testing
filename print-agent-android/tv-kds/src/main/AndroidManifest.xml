@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Bring the board back after a power cut. Best-effort — see BootCompletedReceiver. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Without this the app is filtered off TV devices entirely. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -47,5 +49,14 @@
 
         <activity android:name=".KdsActivity" android:exported="false"
             android:screenOrientation="landscape" />
+
+        <receiver
+            android:name=".BootCompletedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

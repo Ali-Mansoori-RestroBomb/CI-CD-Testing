@@ -19,6 +19,14 @@ import kotlinx.coroutines.launch
  */
 internal object Backoff {
     const val MAX_MS = 30_000L
+
+    /**
+     * The claim limiter is 5 per minute per IP, and every screen in a kitchen
+     * shares one NAT IP. Seconds of backoff cannot clear that window, so a 429
+     * waits out the whole minute instead of hammering it and staying limited.
+     */
+    const val RATE_LIMIT_COOLDOWN_MS = 60_000L
+
     fun delayMs(attempt: Int): Long {
         require(attempt >= 1) { "attempt is 1-based" }
         if (attempt >= 6) return MAX_MS
@@ -34,9 +42,13 @@ internal object Backoff {
  *   [State.Paired]    — already paired; the activity goes straight to the board
  *   [State.NeedsCode] — not paired; show the entry field
  *   [State.Claiming]  — a code was submitted
- *   [State.Retrying]  — network down mid-claim; retrying on its own
- *   [State.Rejected]  — wrong / expired / already-used code; ask the dashboard
- *                       for a new one. Retrying cannot fix this, so it does not.
+ *   [State.Retrying]  — transient failure; retrying on its own, with a [RetryCause]
+ *                       so "no network" and "wrong address" do not read alike
+ *   [State.Rejected]  — the operator has to do something. Retrying cannot fix
+ *                       it, so it does not.
+ *
+ * No user-facing strings live here: states carry causes, and PairingActivity
+ * maps them to `strings.xml`.
  */
 class PairingViewModel(
     private val store: DeviceStore,
@@ -47,13 +59,29 @@ class PairingViewModel(
         { origin -> HttpPoster(origin)::post },
 ) : ViewModel() {
 
+    /** Why a claim is being retried. Each reads differently to the operator. */
+    enum class RetryCause { UNREACHABLE, RATE_LIMITED, NOT_OUR_SERVER }
+
+    /** Why a claim stopped. Each needs a different thing from the operator. */
+    sealed class Failure {
+        /** The server refused the code, in its own words. */
+        data class CodeRefused(val serverMessage: String) : Failure()
+
+        /**
+         * The origin is `http://`. Android blocks cleartext from targetSdk 28
+         * and this app ships no network-security config, so it can never
+         * connect — telling the operator to wait for a retry would be a lie.
+         */
+        data object InsecureOrigin : Failure()
+    }
+
     sealed class State {
         data object Loading : State()
         data class Paired(val config: DeviceConfig) : State()
         data class NeedsCode(val serverUrl: String, val deviceId: String) : State()
         data object Claiming : State()
-        data class Retrying(val attempt: Int, val nextRetryInMs: Long) : State()
-        data class Rejected(val message: String) : State()
+        data class Retrying(val attempt: Int, val nextRetryInMs: Long, val cause: RetryCause) : State()
+        data class Rejected(val failure: Failure) : State()
     }
 
     private val _state = MutableStateFlow<State>(State.Loading)
@@ -97,48 +125,65 @@ class PairingViewModel(
     /**
      * Submit the code the owner read off the dashboard.
      *
-     * Keeps retrying transient failures on its own; stops dead on a rejection.
+     * Keeps retrying transient failures on its own; stops dead when only the
+     * operator can move things forward.
      */
     fun submit(code: String) {
         if (claimJob?.isActive == true) return
         val trimmed = code.trim()
         if (trimmed.isEmpty()) return
 
+        if (!serverUrl.startsWith("https://", ignoreCase = true)) {
+            _state.value = State.Rejected(Failure.InsecureOrigin)
+            return
+        }
+
         claimJob = viewModelScope.launch {
             val api = PairingApi(posterFor(serverUrl))
             var attempt = 0
             while (true) {
                 _state.value = State.Claiming
-                val result = try {
+                val outcome = try {
                     api.claim(code = trimmed, deviceId = deviceId, appVersion = appVersion)
                 } catch (ce: CancellationException) {
                     throw ce
-                } catch (_: Throwable) {
-                    // Transient: unreachable server, 5xx, unparseable body. Wait and retry.
+                } catch (t: Throwable) {
                     attempt += 1
-                    val wait = Backoff.delayMs(attempt)
-                    _state.value = State.Retrying(attempt, wait)
+                    val cause = when (t) {
+                        is ClaimRateLimitedException -> RetryCause.RATE_LIMITED
+                        is NotOurServerException -> RetryCause.NOT_OUR_SERVER
+                        else -> RetryCause.UNREACHABLE
+                    }
+                    val wait = if (cause == RetryCause.RATE_LIMITED) {
+                        maxOf(Backoff.RATE_LIMIT_COOLDOWN_MS, Backoff.delayMs(attempt))
+                    } else {
+                        Backoff.delayMs(attempt)
+                    }
+                    _state.value = State.Retrying(attempt, wait, cause)
                     delay(wait)
                     continue
                 }
 
-                if (result == null) {
-                    // Definitive. The code is wrong, expired, or already claimed by
-                    // another screen — only a fresh code from the dashboard helps.
-                    _state.value = State.Rejected(
-                        "That code did not work. Start pairing again in the dashboard and enter the new code.",
-                    )
-                    return@launch
-                }
+                when (outcome) {
+                    is ClaimOutcome.Rejected -> {
+                        // Definitive. The code is wrong, expired, or already claimed by
+                        // another screen — only a fresh code from the dashboard helps.
+                        // The server's own wording says which.
+                        _state.value = State.Rejected(Failure.CodeRefused(outcome.serverMessage))
+                        return@launch
+                    }
 
-                // The operator's origin wins over the server's `serverUrl` echo. That echo
-                // is PUBLIC_API_BASE_URL/API_BASE_URL and falls back to a hardcoded host
-                // when neither is set (pairing.controller.js), which would point a
-                // correctly-configured TV at the wrong deployment. The print agent makes
-                // the same call for the same reason.
-                store.save(result.token, serverUrl)
-                _state.value = State.Paired(DeviceConfig(result.token, serverUrl, deviceId))
-                return@launch
+                    is ClaimOutcome.Paired -> {
+                        // The operator's origin wins over the server's `serverUrl` echo. That
+                        // echo is PUBLIC_API_BASE_URL/API_BASE_URL and falls back to a
+                        // hardcoded host when neither is set (pairing.controller.js), which
+                        // would point a correctly-configured TV at the wrong deployment. The
+                        // print agent makes the same call for the same reason.
+                        store.save(outcome.result.token, serverUrl)
+                        _state.value = State.Paired(DeviceConfig(outcome.result.token, serverUrl, deviceId))
+                        return@launch
+                    }
+                }
             }
         }
     }
@@ -149,5 +194,4 @@ class PairingViewModel(
         claimJob = null
         _state.value = State.NeedsCode(serverUrl, deviceId)
     }
-
 }

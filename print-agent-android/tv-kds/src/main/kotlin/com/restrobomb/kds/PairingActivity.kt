@@ -66,7 +66,14 @@ class PairingActivity : AppCompatActivity() {
         codeInput.isEnabled = entering
         serverUrlInput.isEnabled = entering
         pairButton.isEnabled = entering
-        cancelButton.visibility = if (state is PairingViewModel.State.Retrying) View.VISIBLE else View.GONE
+
+        // While a claim is in flight every entry control is disabled, and a disabled
+        // control cannot hold D-pad focus. "Stop trying" is then the only way out of
+        // an unbounded retry loop, so it must both appear AND take focus — on a TV
+        // there is no cursor, and an unfocused button is a button that does not exist.
+        val claiming = state is PairingViewModel.State.Claiming || state is PairingViewModel.State.Retrying
+        cancelButton.visibility = if (claiming) View.VISIBLE else View.GONE
+        if (claiming && !cancelButton.hasFocus()) cancelButton.requestFocus()
 
         when (state) {
             is PairingViewModel.State.Loading ->
@@ -84,17 +91,27 @@ class PairingActivity : AppCompatActivity() {
             is PairingViewModel.State.Claiming ->
                 status.text = getString(R.string.status_claiming)
 
-            is PairingViewModel.State.Retrying ->
-                status.text = getString(
-                    R.string.status_retrying,
-                    state.attempt,
-                    (state.nextRetryInMs / 1000).toInt(),
-                )
+            is PairingViewModel.State.Retrying -> {
+                val template = when (state.cause) {
+                    PairingViewModel.RetryCause.UNREACHABLE -> R.string.status_retrying_unreachable
+                    PairingViewModel.RetryCause.RATE_LIMITED -> R.string.status_retrying_rate_limited
+                    PairingViewModel.RetryCause.NOT_OUR_SERVER -> R.string.status_retrying_not_our_server
+                }
+                status.text = getString(template, state.attempt, (state.nextRetryInMs / 1000).toInt())
+            }
 
             is PairingViewModel.State.Rejected -> {
-                status.text = state.message
-                // Left in place and selected rather than cleared: a mistyped character
-                // is the common case, and typing over a selection replaces it anyway.
+                status.text = when (val failure = state.failure) {
+                    // The server's own words, so "expired", "already claimed" and
+                    // "not valid" stay distinguishable instead of collapsing into one
+                    // house-written sentence.
+                    is PairingViewModel.Failure.CodeRefused ->
+                        getString(R.string.rejected_code, failure.serverMessage)
+                    is PairingViewModel.Failure.InsecureOrigin ->
+                        getString(R.string.rejected_insecure_origin)
+                }
+                // The code is left in place and selected rather than cleared: a mistyped
+                // character is the common case, and typing over a selection replaces it.
                 codeInput.requestFocus()
                 codeInput.selectAll()
             }

@@ -19,7 +19,10 @@
     </string>
 
     <string name="pairing_title">Pair this kitchen screen</string>
-    <string name="pairing_steps">1.  On the dashboard, open Settings → Kitchen screens → Pair a kitchen screen.\n2.  Type the 6-character code it shows, here.</string>
+    <!-- The dashboard formats the code with a hyphen (formatShortCode: F2K9XQ -> F2K-9XQ),
+         so it shows the operator seven characters. Saying "6-character" here disagrees
+         with what they are looking at; showing the shape instead does not. -->
+    <string name="pairing_steps">1.  On the dashboard, open Settings → Kitchen screens → Pair a kitchen screen.\n2.  Type the code it shows (like F2K-9XQ) here.</string>
     <string name="code_hint">Code</string>
     <string name="server_url_hint">Server address</string>
     <string name="pair_button">Pair this screen</string>
@@ -28,9 +31,17 @@
     <string name="status_loading">Checking whether this screen is already paired…</string>
     <string name="status_enter_code">Waiting for a code.</string>
     <string name="status_claiming">Pairing…</string>
-    <!-- %1$d = attempt number, %2$d = seconds until the next try -->
-    <string name="status_retrying">Cannot reach the server (try %1$d). Retrying in %2$d seconds. This screen keeps trying on its own — nobody has to stand here.</string>
+    <!-- Retry copy. %1$d = attempt number, %2$d = seconds until the next try.
+         Three separate messages because the three causes need three different
+         things from the operator: nothing, patience, and a corrected address. -->
+    <string name="status_retrying_unreachable">Cannot reach the server (try %1$d). Retrying in %2$d seconds. This screen keeps trying on its own — nobody has to stand here.</string>
+    <string name="status_retrying_rate_limited">The server is limiting pairing attempts from this kitchen (try %1$d). Your code is probably fine — waiting %2$d seconds before trying again.</string>
+    <string name="status_retrying_not_our_server">Something answered at that address, but not a RestroBomb server (try %1$d). Check the server address below. Retrying in %2$d seconds.</string>
     <string name="device_id_label">Screen id: %1$s</string>
+
+    <!-- %1$s = the server's own words, e.g. "That code is not valid. Ask for a new one." -->
+    <string name="rejected_code">%1$s\n\nStart pairing again in the dashboard, then type the new code.</string>
+    <string name="rejected_insecure_origin">The server address must start with https://. This app cannot use a plain http:// address — Android blocks it.</string>
 
     <!-- True both while the board is opening and after someone backs out of it. -->
     <string name="host_board_running">This screen is paired. The kitchen board runs in the browser.</string>

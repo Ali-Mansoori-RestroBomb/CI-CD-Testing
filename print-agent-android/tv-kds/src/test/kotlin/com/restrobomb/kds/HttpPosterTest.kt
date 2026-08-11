@@ -97,7 +97,7 @@ class HttpPosterTest {
         assertTrue(fake.awaitRequest())
         assertEquals("POST /api/v1/kds/pair/claim HTTP/1.1", fake.requestLine)
         assertNotNull(result)
-        assertEquals("tok-1", result!!.token)
+        assertEquals("tok-1", (result as ClaimOutcome.Paired).result.token)
         // The server requires platform === 'android_tv' and 400s without it.
         assertTrue(fake.requestBody!!, fake.requestBody!!.contains("\"platform\":\"android_tv\""))
         assertTrue(fake.requestBody!!, fake.requestBody!!.contains("\"deviceId\":\"tv-1\""))
@@ -111,17 +111,41 @@ class HttpPosterTest {
         val result = PairingApi(HttpPoster(origin())::post)
             .claim(code = "BADBAD", deviceId = "tv-1", appVersion = "1.0.0")
 
-        assertNull("a 4xx body must reach PairingApi so it can answer null", result)
+        assertEquals(
+            "a 4xx body must reach PairingApi with the server's wording intact",
+            "That code is not valid. Ask for a new one.",
+            (result as ClaimOutcome.Rejected).serverMessage,
+        )
     }
 
     @Test
-    fun `a 429 from the claim rate limiter is also a rejection, not a retry storm`() = runBlocking {
+    fun `a 429 from the claim rate limiter is transient, not a dead code`() = runBlocking {
+        // The limiter is 5/min/IP and every screen in a kitchen shares one NAT IP, so
+        // pairing two TVs back to back trips it on a perfectly good code. Reporting
+        // that as "start pairing again in the dashboard" sends the operator round a
+        // loop whose only exit is a wait nobody told them about.
         serve(429, """{"error":"Too many requests"}""")
 
-        val result = PairingApi(HttpPoster(origin())::post)
-            .claim(code = "ABC234", deviceId = "tv-1", appVersion = "1.0.0")
+        try {
+            PairingApi(HttpPoster(origin())::post)
+                .claim(code = "ABC234", deviceId = "tv-1", appVersion = "1.0.0")
+            fail("a 429 must not be mistaken for a bad code")
+        } catch (expected: ClaimRateLimitedException) {
+            // The ViewModel waits out the limiter's window rather than hammering it.
+        }
+    }
 
-        assertNull(result)
+    @Test
+    fun `an empty 200 is not a bad code — it is the wrong address`() = runBlocking {
+        serve(200, "")
+
+        try {
+            PairingApi(HttpPoster(origin())::post)
+                .claim(code = "ABC234", deviceId = "tv-1", appVersion = "1.0.0")
+            fail("expected NotOurServerException")
+        } catch (expected: NotOurServerException) {
+            // Rendered as "check the address", not "no network".
+        }
     }
 
     @Test

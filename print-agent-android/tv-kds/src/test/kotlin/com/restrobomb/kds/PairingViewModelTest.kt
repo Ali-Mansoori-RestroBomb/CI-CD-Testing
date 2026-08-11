@@ -154,9 +154,89 @@ class PairingViewModelTest {
         vm.submit("BADBAD")
         advanceUntilIdle()
 
-        assertTrue("${vm.state.value}", vm.state.value is PairingViewModel.State.Rejected)
+        val state = vm.state.value
+        assertTrue("$state", state is PairingViewModel.State.Rejected)
+        // The server's wording reaches the screen: "expired" and "already claimed"
+        // need different things from the operator.
+        assertEquals(
+            "That code is not valid. Ask for a new one.",
+            ((state as PairingViewModel.State.Rejected).failure
+                as PairingViewModel.Failure.CodeRefused).serverMessage,
+        )
         assertEquals("one attempt, no retry loop", 1, poster.bodies.size)
         assertNull("nothing may be stored for a code the server refused", store.config())
+    }
+
+    @Test
+    fun `a rate-limited claim waits out the window instead of calling the code dead`() = runTest {
+        // 5/min/IP, and every screen in a kitchen shares one NAT IP — so pairing a
+        // second TV trips the limiter on a perfectly good code.
+        val poster = RecordingPoster { attempt ->
+            if (attempt == 1) throw ClaimRateLimitedException() else ok()
+        }
+        val store = newStore()
+        val vm = PairingViewModel(store, "1.0.0", "https://app.restrobomb.com", poster)
+        vm.start()
+        advanceUntilIdle()
+
+        val seen = mutableListOf<PairingViewModel.State>()
+        backgroundScope.launch(dispatcher) { vm.state.collect { seen += it } }
+
+        val startedAt = testScheduler.currentTime
+        vm.submit("ABC234")
+        advanceUntilIdle()
+
+        val retry = seen.filterIsInstance<PairingViewModel.State.Retrying>().single()
+        assertEquals(PairingViewModel.RetryCause.RATE_LIMITED, retry.cause)
+        assertEquals("seconds of backoff cannot clear a per-minute window", 60_000L, retry.nextRetryInMs)
+        assertEquals(60_000L, testScheduler.currentTime - startedAt)
+        assertTrue("${vm.state.value}", vm.state.value is PairingViewModel.State.Paired)
+        assertEquals("tok-1", store.config()!!.token)
+    }
+
+    @Test
+    fun `a wrong address does not read as no network`() = runTest {
+        val poster = RecordingPoster { attempt ->
+            // An nginx 404 page: something answered, but not our server.
+            if (attempt == 1) "<html>404</html>" else ok()
+        }
+        val vm = PairingViewModel(newStore(), "1.0.0", "https://app.restrobomb.com", poster)
+        vm.start()
+        advanceUntilIdle()
+
+        val seen = mutableListOf<PairingViewModel.State>()
+        backgroundScope.launch(dispatcher) { vm.state.collect { seen += it } }
+
+        vm.submit("ABC234")
+        advanceUntilIdle()
+
+        assertEquals(
+            PairingViewModel.RetryCause.NOT_OUR_SERVER,
+            seen.filterIsInstance<PairingViewModel.State.Retrying>().single().cause,
+        )
+    }
+
+    @Test
+    fun `an http origin is refused up front rather than retried forever`() = runTest {
+        // targetSdk 34 blocks cleartext and this app ships no network-security config,
+        // so an http:// address can never connect. Retrying it would be a lie, and the
+        // editable address field exists precisely so someone will type one.
+        val poster = RecordingPoster { ok() }
+        val vm = PairingViewModel(newStore(), "1.0.0", "https://app.restrobomb.com", poster)
+        vm.start()
+        advanceUntilIdle()
+
+        vm.setServerUrl("http://192.168.1.50:5000")
+        vm.submit("ABC234")
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertTrue("$state", state is PairingViewModel.State.Rejected)
+        assertTrue(
+            "$state",
+            (state as PairingViewModel.State.Rejected).failure is PairingViewModel.Failure.InsecureOrigin,
+        )
+        assertEquals("nothing should have gone on the wire", 0, poster.bodies.size)
     }
 
     @Test
