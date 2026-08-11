@@ -3,7 +3,7 @@ import { lazy, Suspense, useState, useEffect } from 'react';
 import { useAuthStore } from './store/authStore.js';
 import { useRestaurant } from './context/RestaurantContext.jsx';
 import { kitchenDisplayEnabled } from './utils/kitchenDisplay.js';
-import { captureKdsDeviceToken } from './lib/kdsDeviceToken.js';
+import { captureKdsDeviceToken } from './utils/kdsDeviceToken.js';
 import { PageLoader } from './components/ui/BrandLoader.jsx';
 import OwnerLogin from './pages/owner/OwnerLogin.jsx';
 // Eager: login, layouts, route gates, landing — needed for first paint / to host lazy children.
