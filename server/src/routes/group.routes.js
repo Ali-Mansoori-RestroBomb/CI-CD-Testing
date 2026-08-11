@@ -4,6 +4,7 @@ import { enforceGroupPermissions, requireChainOwner } from '../middleware/groupP
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
 import * as groupTeam from '../controllers/groupTeam.controller.js';
+import * as groupMarketing from '../controllers/groupMarketing.controller.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 
 const router = Router();
@@ -76,5 +77,13 @@ router.get('/group/finance/gst', ...chainGate, getGroupGst);
 router.get('/group/finance/cash', ...chainGate, getGroupCash);
 router.get('/group/finance/approvals', ...chainGate, getGroupApprovals);
 router.post('/group/finance/approvals/:rid/:expenseId', ...chainGate, actGroupApproval);
+
+// Marketing reads. On chainGate, not ownerGate — unlike member management and
+// history, this is delegable work: a CMO holding the `marketing` tick is
+// exactly who should reach these.
+router.get('/group/marketing/reviews', ...chainGate, groupMarketing.listChainReviews);
+router.get('/group/marketing/leads', ...chainGate, groupMarketing.listChainLeads);
+router.get('/group/marketing/stats', ...chainGate, groupMarketing.getChainMarketingStats);
+router.get('/group/marketing/status', ...chainGate, groupMarketing.getBranchMarketingStatus);
 
 export default router;
