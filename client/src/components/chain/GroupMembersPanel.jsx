@@ -4,70 +4,107 @@ import GroupMemberEditor from './GroupMemberEditor.jsx';
 import MemberHistory from './MemberHistory.jsx';
 import { accessAreas, canApproveExpenses, branchLabels } from './accessSummary.js';
 
-/** Shared so a 'safe' and a 'destructive' action are never the same weight. */
-const ACTION_BTN =
-  'inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium ' +
-  'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 cursor-pointer';
-
-function Chip({ children, tone = 'neutral', title }) {
-  const tones = {
-    neutral: 'bg-neutral-500/10 text-neutral-600 dark:text-neutral-300',
-    strong: 'bg-orange-500/10 text-orange-700 dark:text-orange-400',
-    money: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
-    view: 'bg-neutral-500/10 text-neutral-500',
-  };
-  return (
-    <span title={title} className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${tones[tone]}`}>
-      {children}
-    </span>
-  );
-}
+/**
+ * The chain's executives.
+ *
+ * ── Light only, deliberately ────────────────────────────────────────────────
+ * This file used to carry `dark:` variants, inherited from GroupsPage. Tailwind
+ * here has no `darkMode` key, so it defaults to `media` — those variants fire
+ * from the visitor's OS setting. Both shells (GroupLayout, SuperadminLayout)
+ * are hard light, so on a dark-mode machine the panel rendered white text on
+ * white and a black header bar inside a light page. Matching the shell is the
+ * fix; a real dark mode would have to start at the shell, not one table.
+ *
+ * Palette matches GroupLayout: gray-* surfaces, primary-* accent.
+ *
+ * @param basePath where the member routes live. Superadmin scopes by group id
+ *   in the URL; the chain console takes it from the token, so its base is just
+ *   '/group'. One component, two mounts — a second copy would drift.
+ */
 
 function IconUsers(props) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-      <circle cx="9" cy="7" r="4" />
-      <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9.5" cy="7" r="3.5" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.5a4 4 0 0 1 0 7" />
     </svg>
   );
 }
 
 function IconClock(props) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" {...props}>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 7v5l3 3" />
     </svg>
   );
 }
 
+function IconPlus(props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" {...props}>
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+/** Initials, so a list of people reads as people. */
+function Avatar({ name, email, muted }) {
+  const source = (name || email || '?').trim();
+  const initials = source.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  return (
+    <span
+      aria-hidden="true"
+      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+        muted ? 'bg-gray-100 text-gray-400' : 'bg-primary-50 text-primary-700'
+      }`}
+    >
+      {initials}
+    </span>
+  );
+}
+
 /**
- * The chain's executives, on the superadmin group detail.
+ * One granted area.
  *
- * Deactivating asks for confirmation INLINE rather than through
- * window.confirm: a browser dialog blocks every subsequent event, which
- * wedges automated checks and is easy to dismiss by reflex.
- *
- * @param basePath where the member routes live. Superadmin scopes by group id
- *   in the URL; the chain console takes it from the token, so its base is just
- *   '/group'. One component, two mounts — a second copy would drift.
+ * `full` is a solid chip, partial is outlined. The earlier version appended a
+ * bare "·" to mean partial, which read as a typo rather than a distinction —
+ * and leaned on colour alone, which rule §1 `color-not-only` forbids.
  */
+function AreaChip({ label, full }) {
+  return full ? (
+    <span className="inline-flex items-center rounded-md bg-primary-50 px-2 py-1 text-xs font-medium text-primary-700">
+      {label}
+    </span>
+  ) : (
+    <span
+      title={`Part of ${label}`}
+      className="inline-flex items-center rounded-md border border-dashed border-gray-300 px-2 py-1 text-xs font-medium text-gray-600"
+    >
+      {label} <span className="ml-1 font-normal text-gray-400">part</span>
+    </span>
+  );
+}
+
+const BTN =
+  'inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium ' +
+  'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2';
+
 export default function GroupMembersPanel({ groupId, branches = [], basePath, presets }) {
   const root = basePath || `/superadmin/groups/${groupId}`;
   // The history route exists only on the chain console — /group/history is
   // owner-only and 403s a superadmin token. Rendering the button on the admin
-  // console would ship a control that cannot work; a superadmin history view
-  // would need its own route, which is not in this slice.
+  // console would ship a control that cannot work.
   const isChainConsole = root === '/group';
   const [members, setMembers] = useState([]);
-  const [editing, setEditing] = useState(null);   // member object, or 'new'
-  const [confirming, setConfirming] = useState(null); // member _id
-  const [historyFor, setHistoryFor] = useState(null); // member _id whose history row is open
+  const [editing, setEditing] = useState(null);
+  const [confirming, setConfirming] = useState(null);
+  const [historyFor, setHistoryFor] = useState(null);
   const [error, setError] = useState('');
-  // Distinct from "loaded and empty". Without it, the moment before the fetch
-  // returns renders identically to "you have no executives", which is a
-  // different and much more alarming statement.
+  // Distinct from "loaded and empty" — otherwise the moment before the fetch
+  // returns reads as "you have no executives", a different and more alarming
+  // statement.
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -75,7 +112,7 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
       const { data } = await axios.get(`${root}/members`);
       setMembers(data.members || []);
     } catch {
-      setError('Could not load chain members.');
+      setError('Could not load your team.');
     } finally {
       setLoading(false);
     }
@@ -89,7 +126,7 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
       setConfirming(null);
       load();
     } catch {
-      setError('Could not deactivate that member.');
+      setError('Could not deactivate that person.');
     }
   };
 
@@ -98,171 +135,166 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
       await axios.post(`${root}/members/${id}/reactivate`);
       load();
     } catch {
-      setError('Could not reactivate that member.');
+      setError('Could not reactivate that person.');
     }
   };
 
   return (
-    <div className="mt-6">
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 flex items-center gap-1.5">
-          <IconUsers className="h-4 w-4" /> Chain team ({members.length})
-        </h3>
-        <button
-          type="button"
-          onClick={() => setEditing('new')}
-          className="px-3 py-1.5 text-sm rounded-md bg-orange-500 text-white hover:bg-orange-600"
-        >
-          Add member
-        </button>
+    <section>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+          <IconUsers className="h-4 w-4 text-gray-400" />
+          Chain team
+          {!loading && members.length > 0 && (
+            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">
+              {members.length}
+            </span>
+          )}
+        </h2>
+        {(!loading && members.length > 0) && (
+          <button
+            type="button"
+            onClick={() => setEditing('new')}
+            className={`${BTN} bg-primary-600 text-white hover:bg-primary-700 focus-visible:ring-primary-500`}
+          >
+            <IconPlus className="h-4 w-4" aria-hidden="true" />
+            Add member
+          </button>
+        )}
       </div>
 
       {error && (
-        <p role="alert" className="mb-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">
+        <p role="alert" className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
         </p>
       )}
 
       {loading ? (
-        // Reserves the row height so the table does not jump when data lands.
-        <div className="rounded-lg border border-neutral-200 p-4 dark:border-neutral-800" aria-busy="true" aria-label="Loading chain team">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="mb-3 flex items-center gap-3 last:mb-0">
-              <div className="h-9 w-9 animate-pulse rounded-full bg-neutral-200 dark:bg-neutral-800" />
-              <div className="flex-1 space-y-1.5">
-                <div className="h-3 w-40 animate-pulse rounded bg-neutral-200 dark:bg-neutral-800" />
-                <div className="h-2.5 w-64 animate-pulse rounded bg-neutral-100 dark:bg-neutral-800/60" />
+        <div className="space-y-px overflow-hidden rounded-lg border border-gray-200 bg-gray-100" aria-busy="true" aria-label="Loading team">
+          {[0, 1].map((i) => (
+            <div key={i} className="flex items-center gap-3 bg-white px-4 py-4">
+              <div className="h-9 w-9 animate-pulse rounded-full bg-gray-200" />
+              <div className="flex-1 space-y-2">
+                <div className="h-3 w-40 animate-pulse rounded bg-gray-200" />
+                <div className="h-2.5 w-56 animate-pulse rounded bg-gray-100" />
               </div>
             </div>
           ))}
         </div>
       ) : members.length === 0 ? (
-        /* An empty state that says what this is FOR and offers the next step,
-           rather than confirming the absence and stopping there. */
-        <div className="rounded-lg border border-dashed border-neutral-300 px-6 py-10 text-center dark:border-neutral-700">
-          <IconUsers className="mx-auto h-8 w-8 text-neutral-300 dark:text-neutral-600" />
-          <p className="mt-3 text-sm font-medium text-neutral-800 dark:text-neutral-200">No executives yet</p>
-          <p className="mx-auto mt-1 max-w-sm text-sm text-neutral-500">
-            Give your CFO, CMO or operations lead their own sign-in, with access to only the parts of
-            the chain they need. You stay the only person who can add or remove them.
+        <div className="rounded-lg border border-dashed border-gray-300 bg-white px-6 py-12 text-center">
+          <IconUsers className="mx-auto h-9 w-9 text-gray-300" />
+          <p className="mt-3 text-base font-semibold text-gray-900">No one on your team yet</p>
+          <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-gray-500">
+            Give your CFO, CMO or operations lead their own sign-in, with access to only the parts of the
+            chain they need. You stay the only person who can add or remove them.
           </p>
           <button
             type="button"
             onClick={() => setEditing('new')}
-            className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center rounded-md bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2"
+            className={`${BTN} mt-5 bg-primary-600 px-4 text-white hover:bg-primary-700 focus-visible:ring-primary-500`}
           >
-            Add your first executive
+            <IconPlus className="h-4 w-4" aria-hidden="true" />
+            Add your first person
           </button>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-800">
-          <table className="min-w-full divide-y divide-neutral-200 dark:divide-neutral-800 text-sm">
-            <thead className="bg-neutral-50 dark:bg-neutral-800/50">
-              <tr>
-                <th scope="col" className="px-4 py-2 text-left font-medium text-neutral-500">Person</th>
-                {/* Was a COUNT of branches, which answered nothing. This screen
-                    exists to say who can do what; it should say it. */}
-                <th scope="col" className="px-4 py-2 text-left font-medium text-neutral-500">Can access</th>
-                <th scope="col" className="px-4 py-2 text-left font-medium text-neutral-500">Branches</th>
-                <th scope="col" className="px-4 py-2 text-left font-medium text-neutral-500">Status</th>
-                <th scope="col" className="px-4 py-2 text-right font-medium text-neutral-500">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-              {members.map((m) => (
-                <Fragment key={m._id}>
-                <tr className={m.isActive ? '' : 'opacity-60'}>
-                  {/* Name, title and sign-in in one cell: they are one identity,
-                      and three columns of thin text scanned worse than one block. */}
-                  <td className="px-4 py-3 align-top">
-                    <div className="font-medium text-neutral-900 dark:text-neutral-100">
-                      {m.name || <span className="text-neutral-400">Unnamed</span>}
-                      {m.title && <span className="ml-2 text-xs font-normal text-neutral-500">{m.title}</span>}
+        <ul className="space-y-px overflow-hidden rounded-lg border border-gray-200 bg-gray-100">
+          {members.map((m) => {
+            const areas = accessAreas(m.permissions);
+            const bl = branchLabels(m.branches, branches);
+            const open = historyFor === m._id;
+            return (
+              <Fragment key={m._id}>
+                <li className="bg-white">
+                  <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:gap-4">
+                    <Avatar name={m.name} email={m.email} muted={!m.isActive} />
+
+                    {/* Identity */}
+                    <div className="min-w-0 sm:w-56 sm:shrink-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className={`font-semibold ${m.isActive ? 'text-gray-900' : 'text-gray-500'}`}>
+                          {m.name || 'Unnamed'}
+                        </span>
+                        {m.title && (
+                          <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-gray-600">
+                            {m.title}
+                          </span>
+                        )}
+                        {!m.isActive && (
+                          <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500">
+                            Deactivated
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 truncate text-sm text-gray-500" title={m.email || m.phone}>
+                        {m.email || m.phone}
+                      </p>
                     </div>
-                    <div className="mt-0.5 text-xs text-neutral-500">{m.email || m.phone}</div>
-                  </td>
 
-                  <td className="px-4 py-3 align-top">
-                    {(() => {
-                      const areas = accessAreas(m.permissions);
-                      if (!areas.length) return <span className="text-xs text-neutral-400">Nothing yet</span>;
-                      return (
-                        <div className="flex max-w-xs flex-wrap gap-1">
-                          {areas.map((a) => (
-                            <Chip key={a.key} tone={a.full ? 'strong' : 'neutral'} title={a.full ? `Full ${a.label}` : `Part of ${a.label}`}>
-                              {a.label}{!a.full && <span aria-hidden="true">·</span>}
-                            </Chip>
-                          ))}
-                          {/* Called out by name because it is the one chain power
-                              that moves money. A colour alone would not say it. */}
-                          {canApproveExpenses(m.permissions) && <Chip tone="money">Approves expenses</Chip>}
-                        </div>
-                      );
-                    })()}
-                  </td>
+                    {/* What they can actually do — the question this screen exists to answer. */}
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {areas.length === 0 ? (
+                          <span className="text-sm text-gray-400">No access yet</span>
+                        ) : (
+                          areas.map((a) => <AreaChip key={a.key} label={a.label} full={a.full} />)
+                        )}
+                        {canApproveExpenses(m.permissions) && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-3 w-3" aria-hidden="true">
+                              <path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                            Approves expenses
+                          </span>
+                        )}
+                      </div>
 
-                  <td className="px-4 py-3 align-top">
-                    {(() => {
-                      const bl = branchLabels(m.branches, branches);
-                      if (!bl.length) return <span className="text-xs text-neutral-400">None</span>;
-                      return (
-                        <div className="flex max-w-[14rem] flex-wrap gap-1">
-                          {bl.map((b) => (
-                            <Chip key={b.id} tone={b.viewOnly ? 'view' : 'neutral'} title={b.viewOnly ? 'View only' : 'Full access'}>
-                              {b.name}{b.viewOnly && ' · view'}
-                            </Chip>
-                          ))}
-                        </div>
-                      );
-                    })()}
-                  </td>
+                      <p className="text-xs text-gray-500">
+                        <span className="font-medium text-gray-600">Branches:</span>{' '}
+                        {bl.length === 0 ? (
+                          <span className="text-gray-400">none — chain console only</span>
+                        ) : (
+                          bl.map((b, i) => (
+                            <span key={b.id}>
+                              {i > 0 && ', '}
+                              <span className="text-gray-700">{b.name}</span>
+                              {b.viewOnly && <span className="text-gray-400"> (view)</span>}
+                            </span>
+                          ))
+                        )}
+                      </p>
+                    </div>
 
-                  <td className="px-4 py-3 align-top">
-                    <span
-                      className={`inline-flex px-2 py-0.5 rounded-full text-xs ${
-                        m.isActive
-                          ? 'bg-green-500/10 text-green-600'
-                          : 'bg-neutral-500/10 text-neutral-500'
-                      }`}
-                    >
-                      {m.isActive ? 'Active' : 'Inactive'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 align-top text-right">
-                    <div className="flex items-center justify-end gap-1">
+                    {/* Actions — safe on the left, destructive fenced off on the right. */}
+                    <div className="flex shrink-0 items-center gap-1 sm:justify-end">
                       <button
                         type="button"
                         onClick={() => setEditing(m)}
                         aria-label={`Edit access for ${m.name || m.email}`}
-                        className={`${ACTION_BTN} text-orange-600 hover:bg-orange-500/10 focus-visible:ring-orange-500`}
+                        className={`${BTN} text-primary-700 hover:bg-primary-50 focus-visible:ring-primary-500`}
                       >
                         Edit
                       </button>
-
                       {isChainConsole && (
                         <button
                           type="button"
                           onClick={() => setHistoryFor((id) => (id === m._id ? null : m._id))}
-                          aria-expanded={historyFor === m._id}
-                          aria-label={`${historyFor === m._id ? 'Hide' : 'Show'} history for ${m.name || m.email}`}
-                          className={`${ACTION_BTN} text-neutral-500 hover:bg-neutral-500/10 hover:text-neutral-700 focus-visible:ring-neutral-400 dark:hover:text-neutral-200`}
+                          aria-expanded={open}
+                          aria-label={`${open ? 'Hide' : 'Show'} history for ${m.name || m.email}`}
+                          className={`${BTN} text-gray-600 hover:bg-gray-100 focus-visible:ring-gray-400`}
                         >
                           <IconClock className="h-3.5 w-3.5" aria-hidden="true" />
                           History
                         </button>
                       )}
-
-                      {/* Destructive actions sit behind a divider, not inline with
-                          the safe ones. Same weight for Edit and Deactivate is how
-                          somebody removes their CFO by reflex. */}
-                      <span aria-hidden="true" className="mx-1 h-5 w-px bg-neutral-200 dark:bg-neutral-700" />
-
+                      <span aria-hidden="true" className="mx-1 h-5 w-px bg-gray-200" />
                       {m.isActive ? (
                         <button
                           type="button"
                           onClick={() => setConfirming(m._id)}
                           aria-label={`Deactivate ${m.name || m.email}`}
-                          className={`${ACTION_BTN} text-red-600 hover:bg-red-500/10 focus-visible:ring-red-500`}
+                          className={`${BTN} text-red-700 hover:bg-red-50 focus-visible:ring-red-500`}
                         >
                           Deactivate
                         </button>
@@ -271,57 +303,54 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
                           type="button"
                           onClick={() => reactivate(m._id)}
                           aria-label={`Reactivate ${m.name || m.email}`}
-                          className={`${ACTION_BTN} border border-neutral-300 text-neutral-700 hover:bg-neutral-50 focus-visible:ring-neutral-400 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800`}
+                          className={`${BTN} border border-gray-300 text-gray-700 hover:bg-gray-50 focus-visible:ring-gray-400`}
                         >
                           Reactivate
                         </button>
                       )}
                     </div>
-                  </td>
-                </tr>
-                {confirming === m._id && (
-                  <tr>
-                    <td colSpan={5} className="border-l-2 border-red-500 bg-red-50 px-4 py-3 dark:bg-red-500/10">
+                  </div>
+
+                  {confirming === m._id && (
+                    <div className="border-t border-red-200 bg-red-50 px-4 py-3">
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        {/* Says WHO, and what actually happens. "Confirm / Cancel"
-                            with no subject is how the wrong person gets removed. */}
-                        <p className="text-sm text-red-800 dark:text-red-300">
-                          Deactivate <strong>{m.name || m.email}</strong>? They will be signed out of every
-                          device immediately and will not be able to sign back in. Their history is kept, and
-                          you can reactivate them at any time.
+                        {/* Names the person and states the consequence. "Confirm /
+                            Cancel" with no subject is how the wrong person goes. */}
+                        <p className="text-sm text-red-800">
+                          Deactivate <strong>{m.name || m.email}</strong>? They are signed out of every device
+                          immediately and cannot sign back in. Their history is kept and you can reactivate
+                          them any time.
                         </p>
                         <div className="flex shrink-0 items-center gap-2">
                           <button
                             type="button"
                             onClick={() => setConfirming(null)}
-                            className={`${ACTION_BTN} border border-neutral-300 text-neutral-700 hover:bg-white focus-visible:ring-neutral-400 dark:border-neutral-600 dark:text-neutral-200`}
+                            className={`${BTN} border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 focus-visible:ring-gray-400`}
                           >
                             Cancel
                           </button>
                           <button
                             type="button"
                             onClick={() => deactivate(m._id)}
-                            className={`${ACTION_BTN} bg-red-600 text-white hover:bg-red-700 focus-visible:ring-red-500`}
+                            className={`${BTN} bg-red-600 text-white hover:bg-red-700 focus-visible:ring-red-500`}
                           >
                             Yes, deactivate
                           </button>
                         </div>
                       </div>
-                    </td>
-                  </tr>
-                )}
-                {historyFor === m._id && (
-                  <tr>
-                    <td colSpan={5} className="bg-neutral-50 px-4 py-3 dark:bg-neutral-900/40">
+                    </div>
+                  )}
+
+                  {open && (
+                    <div className="border-t border-gray-200 bg-gray-50 px-4 py-3">
                       <MemberHistory memberId={m._id} branches={branches} />
-                    </td>
-                  </tr>
-                )}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                    </div>
+                  )}
+                </li>
+              </Fragment>
+            );
+          })}
+        </ul>
       )}
 
       {editing && (
@@ -335,6 +364,6 @@ export default function GroupMembersPanel({ groupId, branches = [], basePath, pr
           presets={presets}
         />
       )}
-    </div>
+    </section>
   );
 }
