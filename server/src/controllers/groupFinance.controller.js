@@ -7,6 +7,8 @@ import { resolveBranchWindow } from '../utils/branchWindow.js';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import { record, resolveActor } from '../services/chainAudit.service.js';
+import ChainTarget from '../models/ChainTarget.js';
+import { daysInRange, resolveTargets, targetsForRow, combinedTargets } from '../services/chainTarget.service.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -47,6 +49,29 @@ export function branchPnlRow(row, current) {
   };
 }
 
+/**
+ * Hang the chain's targets off a P&L payload.
+ *
+ * Separated from the query so it can be tested without a database, and pure
+ * apart from writing onto the payload it is handed.
+ *
+ * `from`/`to` are the RESOLVED range — the same values the report was actually
+ * computed over — not `payload.range`, which keeps the caller's nulls so the
+ * screen can tell "today" from an explicit single-day pick.
+ */
+export function attachTargets(payload, targetRows, from, to) {
+  const days = daysInRange(from, to);
+  for (const b of payload.branches) {
+    // A branch that failed to compute gets nothing: a variance against a
+    // missing number is worse than a blank.
+    if (!b.live) continue;
+    b.targets = targetsForRow(b, resolveTargets(targetRows, b.restaurantId), days);
+  }
+  const liveBlocks = payload.branches.filter((b) => b.live).map((b) => b.targets || {});
+  payload.combined.targets = combinedTargets(liveBlocks, payload.combined);
+  return payload;
+}
+
 export async function buildPnlData(group, { from, to } = {}) {
   from = from ? String(from).trim() : null;
   to = to ? String(to).trim() : null;
@@ -67,7 +92,11 @@ export async function buildPnlData(group, { from, to } = {}) {
   combined.grossMarginPct = marginPct(combined.grossProfit, combined.revenue);
   combined.netMarginPct = marginPct(combined.netProfit, combined.revenue);
   combined.foodCostPct = marginPct(combined.cogs, combined.revenue);
-  return { range: { from, to }, combined, branches };
+  // One query for the whole group, resolved in memory. Deliberately NOT a
+  // forEachBranch fan-out: targets all live on one collection keyed by group,
+  // so fanning out would be N queries for data a single find already has.
+  const targetRows = await ChainTarget.find({ groupId: group._id }).lean();
+  return attachTargets({ range: { from, to }, combined, branches }, targetRows, f, t);
 }
 
 export async function getGroupPnl(req, res, next) {
