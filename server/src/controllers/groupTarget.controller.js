@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import ChainTarget from '../models/ChainTarget.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
-import { FINANCE_METRICS, financeMetric } from '../config/financeMetrics.js';
+import { financeMetric } from '../config/financeMetrics.js';
 import { record, resolveActor } from '../services/chainAudit.service.js';
 import { isChainMember } from '../middleware/groupPermissions.middleware.js';
 
@@ -31,7 +31,10 @@ export async function listTargets(req, res, next) {
     const groupId = req.user?.groupId;
     if (!groupId) return res.status(404).json({ error: 'Group not found' });
     const rows = await ChainTarget.find({ groupId }).lean();
-    res.json({ targets: rows.map(targetPayload), metrics: FINANCE_METRICS });
+    // The metric registry itself is served client-side from
+    // client/src/config/financeMetrics.js — the client never reads it off this
+    // response, so it isn't echoed back here.
+    res.json({ targets: rows.map(targetPayload) });
   } catch (err) { next(err); }
 }
 

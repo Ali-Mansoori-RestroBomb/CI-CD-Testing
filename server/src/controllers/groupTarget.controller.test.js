@@ -170,5 +170,4 @@ test('the list returns this group only', async () => {
   await listTargets(ownerReq(), res, boom);
   assert.equal(res.body.targets.length, 1);
   assert.equal(res.body.targets[0].value, 25000);
-  assert.ok(res.body.metrics.length >= 9);
 });

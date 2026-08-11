@@ -112,6 +112,21 @@ export const GROUP_MODULES = [
 const MODULE_BY_KEY = new Map(GROUP_MODULES.map((m) => [m.key, m]));
 
 /**
+ * Strip the query string and collapse repeated slashes, ONCE, before either
+ * the OWNER_ONLY regex test or the parts-based module lookup sees the path.
+ *
+ * `groupModuleForPath` derived its module from `split('/').filter(Boolean)`,
+ * which already tolerates `/group//finance/...` — but the OWNER_ONLY regexes
+ * ran against the raw (unnormalised) path, so `/group//finance/targets/<id>/decision`
+ * failed the OWNER_ONLY match while still resolving to the `finance` module,
+ * and `canAccessGroupPath` returned true for a CFO on an owner-only route.
+ * Normalising here, ahead of both checks, is what keeps them from disagreeing.
+ */
+function normalizeGroupPath(pathname) {
+  return String(pathname || '').split('?')[0].replace(/\/{2,}/g, '/');
+}
+
+/**
  * Every key an admin may store.
  *
  * `branches` and `offers` get no `:view` key: the branch list rides on
@@ -180,7 +195,7 @@ export const OWNER_ONLY_MODULE = 'chain-owner';
  * Unlike modules.js, null here means REFUSED (see the file header).
  */
 export function groupModuleForPath(pathname) {
-  const path = String(pathname || '').split('?')[0];
+  const path = normalizeGroupPath(pathname);
   const parts = path.split('/').filter(Boolean);
   if (parts[0] !== 'group' || !parts[1]) return null;
   if (OWNER_ONLY.some((rx) => rx.test(path))) return OWNER_ONLY_MODULE;
@@ -192,7 +207,7 @@ export function groupModuleForPath(pathname) {
 
 /** The sub-area inside the module, e.g. "pnl" for /group/finance/pnl. */
 function groupFeatureForPath(pathname) {
-  const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
+  const parts = normalizeGroupPath(pathname).split('/').filter(Boolean);
   if (parts[1] === 'summary') return 'summary';
   // /group/reports/export/:report needs the underlying report key too.
   if (parts[1] === 'reports' && parts[2] === 'export') return 'export';
@@ -201,7 +216,7 @@ function groupFeatureForPath(pathname) {
 
 /** @returns {boolean} may a member holding `permissions` make this request? */
 export function canAccessGroupPath(permissions, pathname, method = 'GET') {
-  const path = String(pathname || '').split('?')[0];
+  const path = normalizeGroupPath(pathname);
   if (ALWAYS_ALLOWED.some((rx) => rx.test(path))) return true;
   // Before the tick check, not after: no list of ticks can ever open these.
   if (OWNER_ONLY.some((rx) => rx.test(path))) return false;

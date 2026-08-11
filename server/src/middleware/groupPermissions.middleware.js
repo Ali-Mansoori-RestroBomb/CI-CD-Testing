@@ -47,7 +47,11 @@ export function requireChainOwner(req, res, next) {
   // already: fixing one copy would not fix the other.
   if (u?.groupId && !isChainMember(u)) return next();
   return res.status(403).json({
-    error: 'Only the chain owner can manage chain members.',
+    // Generic on purpose: this gate gets reused for target decisions as well as
+    // member management, and "manage chain members" was a wrong answer to give
+    // a CFO blocked on approving a target. Name no specific area here — say the
+    // same thing for whichever owner-only path tripped it.
+    error: 'Only the chain owner can do this.',
     code: 'CHAIN_OWNER_ONLY',
   });
 }
@@ -74,7 +78,10 @@ export function enforceGroupPermissions(req, res, next) {
   const modKey = groupModuleForPath(path);
   if (modKey === OWNER_ONLY_MODULE) {
     return res.status(403).json({
-      error: 'Only the chain owner can manage chain members.',
+      // Same wording as requireChainOwner, and for the same reason: this path
+      // covers member management AND target decisions, so the message must
+      // hold for both rather than naming either one.
+      error: 'Only the chain owner can do this.',
       code: 'CHAIN_OWNER_ONLY',
       module: modKey,
     });

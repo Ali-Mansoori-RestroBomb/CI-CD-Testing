@@ -82,6 +82,24 @@ describe('groupModules', () => {
     assert.equal(canAccessGroupPath(['overview'], '/group/branches/64ab/enter', 'POST'), false);
   });
 
+  test('redundant slashes cannot smuggle an owner-only target route past the CFO gate', () => {
+    // A CFO holds `finance` (read + propose), never the owner-only decision
+    // route. Before the fix, an extra slash anywhere ahead of `targets/<id>`
+    // made the OWNER_ONLY regex miss while the parts-based module lookup
+    // still resolved to `finance` — so canAccessGroupPath returned true.
+    const cfo = ['finance'];
+    assert.equal(canAccessGroupPath(cfo, '/group//finance/targets/64ab/decision', 'POST'), false);
+    assert.equal(canAccessGroupPath(cfo, '/group/finance//targets/64ab/decision', 'POST'), false);
+    assert.equal(canAccessGroupPath(cfo, '/group//finance/targets/64ab', 'DELETE'), false);
+    assert.equal(canAccessGroupPath(cfo, '/group/finance//targets/64ab', 'DELETE'), false);
+    assert.equal(groupModuleForPath('/group//finance/targets/64ab/decision'), 'chain-owner');
+    assert.equal(groupModuleForPath('/group/finance//targets/64ab/decision'), 'chain-owner');
+
+    // The clean, non-owner-only route stays open on both verbs it actually has.
+    assert.equal(canAccessGroupPath(cfo, '/group/finance/targets', 'GET'), true);
+    assert.equal(canAccessGroupPath(cfo, '/group/finance/targets', 'PUT'), true);
+  });
+
   test('no hollow ticks: every key governs at least one real path', () => {
     // A tick that enforces nothing is worse than no tick — the admin believes
     // they restricted something they did not.
