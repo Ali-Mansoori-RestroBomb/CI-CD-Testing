@@ -36,4 +36,17 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
         android:text="@string/unpair_button" />
+
+    <!--
+      Shown only when a newer KDS APK is published. It is a Button, not a banner
+      TextView like the print agent's, because a TV has no cursor: an update the
+      D-pad cannot reach is an update nobody can install.
+    -->
+    <Button
+        android:id="@+id/update_button"
+        style="@style/TvControl"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:visibility="gone" />
 </LinearLayout>

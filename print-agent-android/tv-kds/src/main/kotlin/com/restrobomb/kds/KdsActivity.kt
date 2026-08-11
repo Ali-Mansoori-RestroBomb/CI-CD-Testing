@@ -1,5 +1,6 @@
 package com.restrobomb.kds
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -26,6 +27,13 @@ import kotlinx.coroutines.launch
  * from the dashboard: the board runs inside Chrome and cannot report a 401 back
  * to us, and every device-scoped API route is under /restaurants/:restaurantId/,
  * an id the claim response never returns.
+ *
+ * The host screen is also where an APK update surfaces (see [UpdateChecker]).
+ * A launch is the only checkpoint this app gets — it has no socket, unlike the
+ * print agent — and the TWA covers the screen the moment the board opens, so the
+ * update button is only visible to someone who has backed out. That is a real
+ * limitation, and the pilot runbook says so rather than implying the wall
+ * announces its own updates.
  */
 class KdsActivity : AppCompatActivity() {
 
@@ -79,6 +87,8 @@ class KdsActivity : AppCompatActivity() {
             binding.openBoardButton.visibility = View.VISIBLE
             binding.openBoardButton.requestFocus()
 
+            checkForUpdate(config.serverUrl)
+
             val builder = TrustedWebActivityIntentBuilder(Uri.parse(boardUrl(config.serverUrl, config.token)))
                 .setDefaultColorSchemeParams(
                     CustomTabColorSchemeParams.Builder()
@@ -87,6 +97,36 @@ class KdsActivity : AppCompatActivity() {
                 )
             val twaLauncher = launcher ?: TwaLauncher(this@KdsActivity).also { launcher = it }
             twaLauncher.launch(builder, null, null, null)
+        }
+    }
+
+    /**
+     * Fire-and-forget. [UpdateChecker] returns null on every failure, so the worst
+     * case is that the button stays hidden — an app that refuses to open the board
+     * because it could not reach a version endpoint would be a far worse kitchen
+     * screen than one running last week's APK.
+     *
+     * Checked once per launch, which for a wall-mounted TV means roughly once per
+     * reboot. That is the correct cadence: there is nothing to poll for on a
+     * screen nobody is looking at, and the operator who backs out to this screen
+     * has just arrived to do maintenance.
+     */
+    private fun checkForUpdate(serverUrl: String) {
+        lifecycleScope.launch {
+            val info = UpdateChecker().check(serverUrl, BuildConfig.VERSION_NAME) ?: return@launch
+            binding.updateButton.text = getString(R.string.update_available, info.latestVersion)
+            binding.updateButton.visibility = View.VISIBLE
+            binding.updateButton.setOnClickListener {
+                // V1: hand the APK URL to whatever can open it and let the operator
+                // install. A TV with no such handler would crash on an unguarded
+                // startActivity, so the failure is caught and said out loud.
+                // TODO(update-v2): FileProvider + ACTION_INSTALL_PACKAGE.
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
+                } catch (t: ActivityNotFoundException) {
+                    binding.hostMessage.text = getString(R.string.update_no_handler, info.downloadUrl)
+                }
+            }
         }
     }
 

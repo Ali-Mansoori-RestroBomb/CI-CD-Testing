@@ -288,6 +288,12 @@ export async function claimKdsPairing(req, res, next) {
  * GET /api/v1/print-agent/version
  * Unauthenticated. Agents poll this on every socket connect to detect updates.
  * Versions and URLs are configured via env vars at deploy time.
+ *
+ * Three device kinds, one endpoint. `kds` is the Android TV board
+ * (`print-agent-android/tv-kds/`), which polls this on every launch — it has no
+ * socket, so a launch is its only checkpoint. It shares the endpoint rather than
+ * getting its own because the shape is identical and the TV already talks to this
+ * origin; splitting it would mean a second unauthenticated route to keep in step.
  */
 export function getAgentVersion(req, res) {
   res.json({
@@ -298,6 +304,10 @@ export function getAgentVersion(req, res) {
     android: {
       latest: process.env.PRINT_AGENT_ANDROID_VERSION || '0.0.0',
       url: process.env.PRINT_AGENT_ANDROID_URL || null,
+    },
+    kds: {
+      latest: process.env.PRINT_AGENT_KDS_VERSION || '0.0.0',
+      url: process.env.PRINT_AGENT_KDS_URL || null,
     },
   });
 }
