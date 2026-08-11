@@ -581,6 +581,26 @@ const RestaurantSchema = new Schema(
      * field. A future hardening pass should switch to SHA-256(token) at rest with raw token shown
      * only at pair-claim time (search for TODO(print-agent-v2) to find all touch points).
      */
+    /**
+     * Devices that may punch while offline, each with a short label (A, B, C…).
+     *
+     * This is an IDENTITY, not a reservation. It replaces NumberLease, which handed a
+     * device a contiguous block of order/token/invoice numbers carved out of the live
+     * counters — reserving 200 tokens advanced the day by 200, so the first real customer
+     * was called #201. A label reserves nothing, never expires, and re-registering the
+     * same deviceId returns the same letter.
+     */
+    offlineDevices: {
+      type: [{
+        _id: false,
+        deviceId: { type: String, required: true },
+        label: { type: String, required: true, maxlength: 4 },
+        registeredAt: { type: Date, default: Date.now },
+        lastSeenAt: { type: Date },
+      }],
+      default: [],
+    },
+
     printAgents: {
       type: [{
         _id: false,

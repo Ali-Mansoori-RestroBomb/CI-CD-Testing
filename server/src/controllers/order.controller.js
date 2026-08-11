@@ -1212,12 +1212,14 @@ export async function createManualOrder(req, res, next) {
     // save (E11000) so it can never double-create.
     if (req._offlineReplay && req.body?._offline) {
       const off = req.body._offline;
-      if (off.orderNumber) orderData.orderNumber = off.orderNumber; // pre-assigned → pre-save hook skips
-      if (off.tokenNumber != null) orderData.tokenNumber = off.tokenNumber;
+      // orderNumber and tokenNumber are NOT taken from the device: it left them alone so
+      // the pre-save hook assigns both from the live sequence here. The device's own
+      // label for this order ("A-3") is kept as provenance — it is what printed on the
+      // offline KOT, so it has to stay findable.
       orderData.offline = {
         clientOpId: off.clientOpId,
         deviceId: off.deviceId,
-        leaseId: off.leaseId,
+        ref: off.ref,
         origin: 'offline_device',
       };
       if (off.clientTs) orderData.placedAt = new Date(off.clientTs);

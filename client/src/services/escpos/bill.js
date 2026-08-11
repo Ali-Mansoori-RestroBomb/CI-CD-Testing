@@ -39,7 +39,11 @@ export function buildBillBytes(order, restaurant) {
   const p = new EscPos();
   header(p, restaurant);
   p.align('left').line(rule());
-  p.line(`Bill: ${order?.orderNumber || ''}`);
+  // Offline bill: no server number yet, so the device reference stands in. It stays on
+  // the order after sync, so this slip can always be matched back.
+  const offlineRef = order?.offlineRef || order?.offline?.ref;
+  p.line(`Bill: ${order?.orderNumber || offlineRef || ''}`);
+  if (order?.orderNumber && offlineRef) p.line(`Ref: ${offlineRef}`);
   if (order?.customerName) p.line(`Name: ${order.customerName}`);
   p.line(fmtTime(order?.createdAt, tz));
   const subtotal = items(p, order?.items);
