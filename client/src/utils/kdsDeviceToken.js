@@ -1,5 +1,5 @@
 /**
- * The Android TV KDS hands its device token to the web app on `?kdsToken=`.
+ * The Android TV KDS hands its device token to the web app on `#kdsToken=`.
  *
  * The TV runs a Trusted Web Activity over the `/kitchen` route (see
  * `print-agent-android/tv-kds/`, `BoardUrl.kt`). A TWA cannot set a request
@@ -7,6 +7,17 @@
  * touches a browser URL. It is taken out of the URL immediately, before
  * anything can read it back out of `location`, put it in a bookmark, or ship it
  * to an analytics tool.
+ *
+ * It rides in the FRAGMENT, not the query string, and that is the whole point:
+ * a fragment is never put on the wire. A query string is. `$request` in nginx's
+ * default `combined` log format is the URI *with* its query, and `$http_referer`
+ * carries the full document URL of whatever asked for each sub-resource — so a
+ * `?kdsToken=` hand-off writes the token into the access log once for the
+ * document and again for every asset fetched before the service worker takes
+ * over. The token has no expiry and revocation is its only control, so a
+ * plaintext copy sitting in a log with normal retention, in reach of any log
+ * shipper, is a durable second key to the board. The fragment costs nothing and
+ * never leaves the browser.
  *
  * What spends the token (Task 8), and where:
  *   1. `api/axiosInstance.js` — sends it as `Authorization: Bearer`, which is what
@@ -32,7 +43,7 @@ export const KDS_DEVICE_TOKEN_KEY = 'rb-kds-device-token';
  * The ONLY route a device token may arrive on.
  *
  * Without this check the function accepts a credential from any URL, so
- * `/login?kdsToken=<attacker-value>` would write an attacker-chosen string into
+ * `/login#kdsToken=<attacker-value>` would write an attacker-chosen string into
  * a staff member's localStorage under a credential key. That is inert today
  * because nothing reads the key — but piece 1 above turns it into a Bearer
  * token, and a phished link would then point a staff browser at a device
@@ -65,7 +76,11 @@ export function captureKdsDeviceToken({
    */
   if (user) return null;
 
-  const params = new URLSearchParams(location.search);
+  // The fragment, minus its leading '#'. `URLSearchParams` is the right parser
+  // even though a fragment is not formally a query string: it is exactly the
+  // `k=v&k=v` shape `BoardUrl.kt` writes, and it is what decodes the percent
+  // -encoding the TV applies.
+  const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   const token = params.get('kdsToken');
   if (!token) return null;
 
@@ -77,9 +92,12 @@ export function captureKdsDeviceToken({
   }
   cached = token;
 
+  // Out of the address bar before anything can bookmark it, read it back off
+  // `location`, or hand it to an analytics tag. The query string is untouched:
+  // the token was never in it.
   params.delete('kdsToken');
-  const query = params.toString();
-  history.replaceState({}, '', `${location.pathname}${query ? `?${query}` : ''}${location.hash}`);
+  const rest = params.toString();
+  history.replaceState({}, '', `${location.pathname}${location.search}${rest ? `#${rest}` : ''}`);
   return token;
 }
 
@@ -116,12 +134,21 @@ export function readKdsDeviceToken(storage = window.localStorage) {
  * staff browser described in `captureKdsDeviceToken`.
  */
 export function clearKdsDeviceToken(storage = window.localStorage) {
-  cached = undefined;
   try {
     storage.removeItem(KDS_DEVICE_TOKEN_KEY);
   } catch {
     /* private mode — nothing was stored to remove */
   }
+  /**
+   * `null` ("read, and there isn't one"), not `undefined` ("re-read storage next
+   * time"). The `removeItem` above can throw — private mode is the case this
+   * function already guards for — and `undefined` would then send the next read
+   * back to a storage that still holds the token. That resurrects a credential
+   * the server has already revoked, and puts the browser back on the device path:
+   * bootstrap 401 → clear → resurrect → 401, forever. Set after the try/catch so
+   * it holds on both paths.
+   */
+  cached = null;
 }
 
 /**

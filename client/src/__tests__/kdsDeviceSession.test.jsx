@@ -33,6 +33,7 @@ import axiosInstance from '../api/axiosInstance.js';
 import { useAuthStore } from '../store/authStore.js';
 import {
   KDS_DEVICE_TOKEN_KEY,
+  captureKdsDeviceToken,
   clearKdsDeviceToken,
   loggedOutLandingPath,
 } from '../utils/kdsDeviceToken.js';
@@ -91,7 +92,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const pairScreen = () => localStorage.setItem(KDS_DEVICE_TOKEN_KEY, DEVICE_TOKEN);
+/**
+ * Pair this browser the way a TV does — through the real capture path, off the
+ * `#kdsToken=` fragment the TWA opens the board with. Poking localStorage
+ * directly would leave the module's memo saying "read, and there isn't one"
+ * (`clearKdsDeviceToken` in beforeEach sets it, deliberately, so a revoked token
+ * can never be resurrected out of a storage that refused to delete it).
+ */
+const pairScreen = () => captureKdsDeviceToken({
+  location: { pathname: '/kitchen', search: '', hash: `#kdsToken=${DEVICE_TOKEN}` },
+  storage: localStorage,
+  history: { replaceState() {} },
+});
 const storedToken = () => localStorage.getItem(KDS_DEVICE_TOKEN_KEY);
 const logIn = (user = HUMAN) => useAuthStore.setState({ user });
 const urls = () => requests.map((c) => c.url);
