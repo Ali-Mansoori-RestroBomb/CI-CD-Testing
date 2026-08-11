@@ -103,6 +103,30 @@ describe('KDS pairing', () => {
     assert.equal((r.printAgents || []).length, 0, 'a screen must never land in printAgents');
   });
 
+  /**
+   * The TV has to be able to build an allowlisted URL of its own — every route a
+   * screen may call is `/restaurants/:restaurantId/...`, and pairing is the one
+   * moment it can learn which outlet it belongs to. Without this it can neither
+   * detect its own revocation nor read anything at all.
+   */
+  test('claim tells the screen which outlet it now belongs to', async () => {
+    const started = await request(app).post('/start').send({ deviceLabel: 'Kitchen TV' });
+    const res = await request(app).post('/claim')
+      .send({ code: started.body.shortCode, deviceId: 'tv-1', platform: 'android_tv' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.restaurantId, String(restaurant._id));
+  });
+
+  test('the idempotent re-claim carries the restaurant id too', async () => {
+    const started = await request(app).post('/start').send({});
+    const body = { code: started.body.shortCode, deviceId: 'tv-1', platform: 'android_tv' };
+    await request(app).post('/claim').send(body);
+    const second = await request(app).post('/claim').send(body);
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    assert.equal(second.body.restaurantId, String(restaurant._id),
+      'a TV that missed our first response must still learn its outlet on the retry');
+  });
+
   test('a print-agent code cannot be claimed as a screen', async () => {
     const s = await PairingSession.create({
       restaurantId: restaurant._id, shortCode: 'PRNT23', agentToken: 't',
@@ -245,6 +269,7 @@ describe('KDS pairing — mounted through the real app.js', () => {
     assert.equal(claimed.status, 200, JSON.stringify(claimed.body));
     assert.ok(claimed.body.token);
     assert.ok(claimed.body.serverUrl);
+    assert.equal(claimed.body.restaurantId, String(restaurant._id));
 
     const r = await Restaurant.findById(restaurant._id).lean();
     assert.equal(r.kdsDevices.length, 1);

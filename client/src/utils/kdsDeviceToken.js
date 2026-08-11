@@ -8,20 +8,20 @@
  * anything can read it back out of `location`, put it in a bookmark, or ship it
  * to an analytics tool.
  *
- * INCOMPLETE ON PURPOSE — this captures the token and nothing yet spends it. A
- * device token still cannot render the board, and four pieces are missing:
- *   1. `api/axiosInstance.js` sends cookies only, never `Authorization: Bearer`,
- *      which is what `allowKdsDevice` (server) reads.
- *   2. `ProtectedOwner` gates on a `user` from `/auth/me`; that route is not in
- *      the device allowlist, so a device bounces to `/login`.
- *   3. `OwnerLayout` fetches `/restaurants/me` for `RestaurantContext`; also not
- *      allowlisted, so `kitchenDisplayEnabled()` is false and the board renders
- *      `KitchenDisplayOff`. Fixing this needs a server decision: widen the
- *      allowlist, or add a KDS-scoped bootstrap route.
- *   4. `useSocket` connects with `auth: { token }` from `/auth/socket-token`;
- *      the device path needs `auth: { kdsToken }`, which the handshake in
- *      `sockets/order.socket.js` already accepts.
+ * What spends the token (Task 8), and where:
+ *   1. `api/axiosInstance.js` — sends it as `Authorization: Bearer`, which is what
+ *      `allowKdsDevice` (server) reads, and only when nobody is logged in.
+ *   2. `components/ProtectedOwner.jsx` — admits a device session to `/kitchen`
+ *      and bounces it off every other owner route.
+ *   3. `layouts/KdsDeviceLayout.jsx` — the board's own shell: `GET /kds/bootstrap`
+ *      (NOT `/restaurants/me`, which is the whole document and stays shut to a
+ *      screen), the wake lock, and the "screen was removed" panel.
+ *   4. `hooks/useSocket.js` — connects with `auth: { kdsToken }`, the branch the
+ *      handshake in `sockets/order.socket.js` already accepts.
  * Task 7 report: `.superpowers/sdd/2026-08-10-android-tv-kds/task-7-report.md`.
+ *
+ * This module deliberately imports nothing. It is read from the axios instance,
+ * which the auth store imports, so a dependency of its own would close a cycle.
  */
 
 export const KDS_DEVICE_TOKEN_KEY = 'rb-kds-device-token';
@@ -37,7 +37,7 @@ export const KDS_DEVICE_TOKEN_KEY = 'rb-kds-device-token';
  * session the attacker controls. The TWA only ever opens `/kitchen`, so
  * anything else is not the TV.
  */
-const KDS_ROUTE = '/kitchen';
+export const KDS_ROUTE = '/kitchen';
 
 /**
  * @param {object} [deps] injected wholesale so a test can drive this without
@@ -66,4 +66,50 @@ export function captureKdsDeviceToken({
   const query = params.toString();
   history.replaceState({}, '', `${location.pathname}${query ? `?${query}` : ''}${location.hash}`);
   return token;
+}
+
+/** The stored device token, or null. Storage can throw in private mode. */
+export function readKdsDeviceToken(storage = window.localStorage) {
+  try {
+    return storage.getItem(KDS_DEVICE_TOKEN_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Is this browser a paired kitchen screen, and if so what is its token?
+ *
+ * A staff session always wins, which is what keeps the device path a BRANCH
+ * rather than a new default: every caller passes the current user, and a logged-in
+ * human takes the same code path they took before this existed. It also closes the
+ * token-fixation hole from the other side — a token that somehow reached a staff
+ * browser's storage is never spent while somebody is logged in.
+ *
+ * @param {object|null} user the current auth-store user
+ * @returns {string|null} the device token, or null when this is not a screen
+ */
+export function kdsDeviceSession(user) {
+  if (user) return null;
+  return readKdsDeviceToken();
+}
+
+/**
+ * "This screen is no longer paired."
+ *
+ * A device token has no expiry — revoking it from the dashboard is the only
+ * control, so a 401 on the device path means exactly one thing, and the board has
+ * to stop rather than retry a token that will never work again. Carried as a DOM
+ * event because the axios interceptor that notices it and the layout that renders
+ * it have no other connection, and because module-level state would outlive the
+ * screen it described.
+ */
+export const KDS_DEVICE_REMOVED_EVENT = 'rb:kds-device-removed';
+
+export function announceKdsDeviceRemoved() {
+  try {
+    window.dispatchEvent(new CustomEvent(KDS_DEVICE_REMOVED_EVENT));
+  } catch {
+    /* no window (SSR/tests) — nothing to tell */
+  }
 }

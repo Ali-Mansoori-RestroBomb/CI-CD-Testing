@@ -4,6 +4,7 @@ import { useAuthStore } from '../store/authStore.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 import { isCacheableGet, cacheReadResponse, readCache } from '../services/offlineCache.js';
 import { matchQueueable, queueWrite } from '../services/offlineOutbox.js';
+import { kdsDeviceSession, announceKdsDeviceRemoved } from '../utils/kdsDeviceToken.js';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
 
@@ -59,6 +60,14 @@ const cachedResponse = (config, data) => ({ data, status: 200, statusText: 'OK (
 // leave XHRs pending forever, which would hang the UI). Serve cacheable reads from
 // IndexedDB, queue writes into the outbox, and fail everything else fast.
 axiosInstance.interceptors.request.use(async (config) => {
+  // A paired kitchen screen has no auth cookie and no user. It carries a device
+  // token instead, which is what `allowKdsDevice` (server) reads — and only ever
+  // when nobody is logged in, so a human's request is byte-for-byte unchanged.
+  const kdsToken = kdsDeviceSession(useAuthStore.getState().user);
+  if (kdsToken && !config.headers.Authorization) {
+    config.headers.Authorization = `Bearer ${kdsToken}`;
+  }
+
   if (config._skipOfflineQueue || config._offlineReplay) return config; // health ping etc. must probe
   if (useConnectionStore.getState().online) return config;
 
@@ -115,9 +124,17 @@ axiosInstance.interceptors.response.use(
     // Real 401 (server reachable, session invalid) → log out. Never on a network
     // error: offline must not force a logout.
     if (err.response?.status === 401 && !isAuthAnswer401(url)) {
-      useAuthStore.getState().logout();
-      const path = window.location.pathname;
-      window.location.href = path.startsWith('/superadmin') ? '/superadmin/login' : '/login';
+      // A kitchen screen has nobody to log in and no login to go back to. Its token
+      // has no expiry, so the only way it stops being accepted is a revoke from the
+      // dashboard — say that, once, and let the board stop. Sending an unattended
+      // wall screen to /login would leave a login form above a kitchen pass.
+      if (kdsDeviceSession(useAuthStore.getState().user)) {
+        announceKdsDeviceRemoved();
+      } else {
+        useAuthStore.getState().logout();
+        const path = window.location.pathname;
+        window.location.href = path.startsWith('/superadmin') ? '/superadmin/login' : '/login';
+      }
     }
     return Promise.reject(err);
   },

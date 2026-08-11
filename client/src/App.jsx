@@ -8,7 +8,7 @@ import { PageLoader } from './components/ui/BrandLoader.jsx';
 import OwnerLogin from './pages/owner/OwnerLogin.jsx';
 // Eager: login, layouts, route gates, landing — needed for first paint / to host lazy children.
 import SuperadminLogin from './pages/superadmin/SuperadminLogin.jsx';
-import OwnerLayout from './layouts/OwnerLayout.jsx';
+import OwnerRoot from './layouts/OwnerRoot.jsx';
 import GroupLayout from './layouts/GroupLayout.jsx';
 import ReportsLayout from './layouts/ReportsLayout.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
@@ -169,7 +169,10 @@ function App() {
           <Route path="offers" element={<Suspense fallback={<PageLoader />}><GroupOffers /></Suspense>} />
           <Route path="branches" element={<Suspense fallback={<PageLoader />}><GroupBranches /></Suspense>} />
         </Route>
-        <Route path="/" element={<OwnerLayout />}>
+        {/* OwnerRoot picks the dashboard shell or, for a paired kitchen screen, the
+            board's own shell. The child routes below are shared — a screen only ever
+            reaches `kitchen`, which ProtectedOwner enforces. */}
+        <Route path="/" element={<OwnerRoot />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="brain" element={<Suspense fallback={<PageLoader />}><BrainPage /></Suspense>} />

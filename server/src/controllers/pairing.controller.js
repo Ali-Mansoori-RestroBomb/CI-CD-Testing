@@ -257,7 +257,15 @@ export async function claimKdsPairing(req, res, next) {
           },
         },
       );
-      return res.json({ token: claimed.agentToken, serverUrl: publicServerUrl() });
+      return res.json({
+        token: claimed.agentToken,
+        serverUrl: publicServerUrl(),
+        // Which outlet this screen now belongs to. Every route a device may call is
+        // /restaurants/:restaurantId/..., and pairing is the only moment the TV can
+        // learn its own id — without it a screen cannot read a single thing, nor
+        // notice that it has been revoked.
+        restaurantId: String(claimed.restaurantId),
+      });
     }
 
     // Lost the race, or the code is wrong/expired. A retry from the SAME device is
@@ -266,7 +274,11 @@ export async function claimKdsPairing(req, res, next) {
       shortCode: code, deviceKind: 'kds', expiresAt: { $gt: now },
     }).lean();
     if (existing && existing.status === 'claimed' && existing.claimedByAgentId === deviceId) {
-      return res.json({ token: existing.agentToken, serverUrl: publicServerUrl() });
+      return res.json({
+        token: existing.agentToken,
+        serverUrl: publicServerUrl(),
+        restaurantId: String(existing.restaurantId),
+      });
     }
     return res.status(404).json({ error: 'That code is not valid. Ask for a new one.' });
   } catch (err) { next(err); }
