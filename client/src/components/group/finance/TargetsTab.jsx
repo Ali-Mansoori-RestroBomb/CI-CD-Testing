@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { FINANCE_METRICS } from '../../../config/financeMetrics.js';
 import { getGroupMe, getGroupTargets, putGroupTarget, decideGroupTarget, deleteGroupTarget } from '../../../api/group.js';
-import { Panel, SectionTitle, ReportHead, LoadingState, ErrorState } from '../reports/ui.jsx';
+import { Panel, SectionTitle, ReportHead, LoadingState, ErrorState, Figure } from '../reports/ui.jsx';
 
 function CheckIcon() {
   return (
@@ -116,7 +116,7 @@ export default function TargetsTab() {
             : 'Your changes go to the chain owner to approve.'}>
             Every metric
           </SectionTitle>
-          <ul className="divide-y divide-gray-100">
+          <ul className="divide-y divide-ledger-line">
             {FINANCE_METRICS.map((m) => {
               const row = chainRowFor(m.key);
               const current = displayValue(m, row?.value);
@@ -125,14 +125,14 @@ export default function TargetsTab() {
               return (
                 <li key={m.key} className="flex flex-wrap items-center gap-3 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-gray-900">{m.label}</p>
-                    <p className="text-xs text-gray-500">
+                    <p className="text-sm font-medium text-ledger-ink">{m.label}</p>
+                    <p className="text-xs text-ledger-muted">
                       {m.direction === 'min' ? 'Aim to stay above' : 'Aim to stay below'}
                       {' · '}
                       {m.kind === 'money' ? 'per day' : 'percentage'}
                     </p>
                     {row?.pending ? (
-                      <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                      <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-warning-50 px-2 py-0.5 text-[11px] font-semibold text-warning-700">
                         <ClockIcon />
                         {displayValue(m, row.pending.value)} proposed
                         {row.pending.proposedByName ? ` by ${row.pending.proposedByName}` : ''}
@@ -142,9 +142,11 @@ export default function TargetsTab() {
                   </div>
 
                   <div className="text-right">
-                    <p className="text-sm font-semibold text-gray-900">{current || <span className="text-gray-400">No target</span>}</p>
+                    <p className="text-sm">
+                      {current ? <Figure size="sm" className="font-semibold">{current}</Figure> : <span className="text-ledger-faint">No target</span>}
+                    </p>
                     {row?.value !== null && row?.value !== undefined ? (
-                      <p className="inline-flex items-center gap-1 text-[11px] text-green-700"><CheckIcon />Active</p>
+                      <p className="inline-flex items-center gap-1 text-[11px] text-success-700"><CheckIcon />Active</p>
                     ) : null}
                   </div>
 
@@ -160,7 +162,7 @@ export default function TargetsTab() {
                           value={draft ?? ''}
                           onChange={(e) => setDrafts((d) => ({ ...d, [m.key]: e.target.value }))}
                           placeholder={m.kind === 'money' ? 'amount' : '%'}
-                          className="w-28 rounded-md border border-gray-200 px-2 py-1.5 text-sm text-gray-900"
+                          className="w-28 rounded-md border border-ledger-line px-2 py-1.5 text-sm text-ledger-ink"
                         />
                         {m.kind === 'money' ? (
                           <>
@@ -169,7 +171,7 @@ export default function TargetsTab() {
                               id={`${inputId}-unit`}
                               value={units[m.key] || 'day'}
                               onChange={(e) => setUnits((u) => ({ ...u, [m.key]: e.target.value }))}
-                              className="rounded-md border border-gray-200 px-2 py-1.5 text-xs text-gray-700"
+                              className="rounded-md border border-ledger-line px-2 py-1.5 text-xs text-ledger-muted"
                             >
                               <option value="day">per day</option>
                               <option value="month">per month</option>
@@ -190,7 +192,7 @@ export default function TargetsTab() {
                           how a target ends up wrong by a factor of thirty with
                           nobody able to see where it happened. */}
                       {m.kind === 'money' && units[m.key] === 'month' && draft ? (
-                        <p className="text-[11px] text-gray-500">
+                        <p className="text-[11px] text-ledger-muted">
                           Saves as ₹{inrPlain(perDayValue(m, draft))} / day
                         </p>
                       ) : null}
@@ -203,11 +205,11 @@ export default function TargetsTab() {
                   {isOwner && row?.pending ? (
                     <div className="flex items-center gap-2">
                       <button type="button" disabled={busy === row.id} onClick={() => decide(row.id, 'approve')}
-                        className="rounded-md bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-40">
+                        className="rounded-md bg-success-50 px-3 py-1.5 text-xs font-semibold text-success-700 hover:bg-success-100 disabled:opacity-40">
                         Approve
                       </button>
                       <button type="button" disabled={busy === row.id} onClick={() => decide(row.id, 'reject')}
-                        className="rounded-md border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40">
+                        className="rounded-md bg-danger-50 px-3 py-1.5 text-xs font-semibold text-danger-700 hover:bg-danger-100 disabled:opacity-40">
                         Reject
                       </button>
                     </div>
@@ -215,7 +217,7 @@ export default function TargetsTab() {
 
                   {isOwner && row && row.value !== null && row.value !== undefined ? (
                     <button type="button" disabled={busy === row.id} onClick={() => clear(row.id)}
-                      className="text-xs font-medium text-red-600 hover:underline disabled:opacity-40">
+                      className="text-xs font-medium text-danger-600 hover:underline disabled:opacity-40">
                       Clear
                     </button>
                   ) : null}
@@ -224,7 +226,7 @@ export default function TargetsTab() {
             })}
           </ul>
           {branches.length > 1 ? (
-            <p className="mt-3 text-xs text-gray-500">
+            <p className="mt-3 text-xs text-ledger-muted">
               These apply to all {branches.length} branches, including any branch you open later.
             </p>
           ) : null}

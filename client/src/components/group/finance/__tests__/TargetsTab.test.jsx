@@ -10,7 +10,7 @@ vi.mock('../../../../api/group.js', () => ({
   getGroupMe: vi.fn(),
 }));
 
-import { getGroupTargets, putGroupTarget, decideGroupTarget, getGroupMe } from '../../../../api/group.js';
+import { getGroupTargets, putGroupTarget, decideGroupTarget, deleteGroupTarget, getGroupMe } from '../../../../api/group.js';
 import TargetsTab from '../TargetsTab.jsx';
 
 const OWNER = { member: null, branches: [{ restaurantId: 'r1', name: 'Andheri' }] };
@@ -66,6 +66,29 @@ describe('TargetsTab', () => {
     const approve = await screen.findByRole('button', { name: /approve/i });
     await userEvent.click(approve);
     await waitFor(() => expect(decideGroupTarget).toHaveBeenCalledWith('t1', 'approve', ''));
+  });
+
+  it('the owner can clear an active target', async () => {
+    getGroupTargets.mockResolvedValue({
+      targets: [{ id: 't1', metric: 'foodCostPct', scope: 'chain', restaurantId: null, value: 30, pending: null }],
+      metrics: [],
+    });
+    deleteGroupTarget.mockResolvedValue({ ok: true, id: 't1' });
+    render(<TargetsTab />);
+    const clearButton = await screen.findByRole('button', { name: /clear/i });
+    await userEvent.click(clearButton);
+    await waitFor(() => expect(deleteGroupTarget).toHaveBeenCalledWith('t1'));
+  });
+
+  it('an executive never sees a Clear control', async () => {
+    getGroupMe.mockResolvedValue(CFO);
+    getGroupTargets.mockResolvedValue({
+      targets: [{ id: 't1', metric: 'foodCostPct', scope: 'chain', restaurantId: null, value: 30, pending: null }],
+      metrics: [],
+    });
+    render(<TargetsTab />);
+    expect(await screen.findByText('Food cost')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /clear/i })).toBeNull();
   });
 
   it('saving a money target sends the per-day value, not the monthly one', async () => {

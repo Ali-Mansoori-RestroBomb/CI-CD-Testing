@@ -135,7 +135,7 @@ export default function GroupFinance() {
           <ActiveTab range={range} />
         </div>
 
-        {activeTabDef.key !== 'approvals' && (
+        {activeTabDef.key !== 'approvals' && activeTabDef.key !== 'targets' && (
           <p className="mt-8 text-center font-mono text-[11px] text-ledger-faint">Consolidated across all branches{tab === 'approvals' ? '' : ` · ${prettyRange(range)}`}</p>
         )}
       </div>
