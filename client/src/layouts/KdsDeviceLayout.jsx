@@ -106,7 +106,25 @@ export default function KdsDeviceLayout() {
   return (
     <ProtectedOwner>
       <RestaurantProvider restaurant={restaurant}>
-        <Outlet />
+        {/*
+          The board's page container. Every other route to /kitchen renders inside
+          `AppLayout`'s `px-4 py-4 pb-24 md:p-8 md:pb-8`; this layout is the first
+          thing in the product to render it without that, and `RailView` and
+          `CafeView` both open with a header row as their first child. Bare, that
+          row sits at y=0 — inside the overscan an older TV panel crops, which is
+          the same ~5% this branch already budgets 48dp for on the Android pairing
+          screen (`print-agent-android/tv-kds/.../layout/activity_pairing.xml`).
+
+          Viewport units rather than Tailwind's fixed scale because overscan is a
+          fraction of the panel, not a number of pixels: 5vw/5vh is 96×54px on a
+          1080p TV, which is Android's own leanback overscan margin (48dp × 27dp at
+          xhdpi) expressed in the units the web has. On a desktop browser it lands
+          near AppLayout's `p-8`, so a developer opening the board sees roughly
+          what a TV does.
+        */}
+        <div className="px-[5vw] py-[5vh]">
+          <Outlet />
+        </div>
       </RestaurantProvider>
     </ProtectedOwner>
   );
