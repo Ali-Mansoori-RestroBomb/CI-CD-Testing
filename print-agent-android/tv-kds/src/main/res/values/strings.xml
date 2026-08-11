@@ -1,0 +1,39 @@
+<resources>
+    <string name="app_name">RestroBomb KDS</string>
+
+    <!--
+      Digital Asset Links, app side. The site MUST be the origin the board is
+      served from — app.restrobomb.com, which nginx serves client/dist from and
+      proxies /api/ and /socket.io/ through (docs/nginx-restrobomb-example.conf).
+      Change this and you must change BuildConfig.DEFAULT_SERVER_URL and the
+      assetlinks.json hosted on that origin together, or the URL bar comes back.
+    -->
+    <string name="asset_statements" translatable="false">
+        [{
+        \"relation\": [\"delegate_permission/common.handle_all_urls\"],
+        \"target\": {
+        \"namespace\": \"web\",
+        \"site\": \"https://app.restrobomb.com\"
+        }
+        }]
+    </string>
+
+    <string name="pairing_title">Pair this kitchen screen</string>
+    <string name="pairing_steps">1.  On the dashboard, open Settings → Kitchen screens → Pair a kitchen screen.\n2.  Type the 6-character code it shows, here.</string>
+    <string name="code_hint">Code</string>
+    <string name="server_url_hint">Server address</string>
+    <string name="pair_button">Pair this screen</string>
+    <string name="cancel_button">Stop trying</string>
+
+    <string name="status_loading">Checking whether this screen is already paired…</string>
+    <string name="status_enter_code">Waiting for a code.</string>
+    <string name="status_claiming">Pairing…</string>
+    <!-- %1$d = attempt number, %2$d = seconds until the next try -->
+    <string name="status_retrying">Cannot reach the server (try %1$d). Retrying in %2$d seconds. This screen keeps trying on its own — nobody has to stand here.</string>
+    <string name="device_id_label">Screen id: %1$s</string>
+
+    <string name="host_board_running">The kitchen board is open.</string>
+    <string name="host_no_browser">This TV has no browser that can show the board. Install Google Chrome from the Play Store, then open this app again.</string>
+    <string name="open_board_button">Back to the board</string>
+    <string name="unpair_button">Unpair this screen</string>
+</resources>
