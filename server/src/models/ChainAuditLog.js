@@ -43,11 +43,17 @@ const ChainAuditLogSchema = new Schema({
       'member.reactivated', 'member.password_reset',
       'finance.approved', 'finance.rejected',
       'offer.published', 'offer.updated',
+      // Finance targets. `target.set` is the owner writing one directly;
+      // `target.proposed` is an executive asking. The audit document's own
+      // field is also called `target`, so a row reads
+      // { action: 'target.approved', target: { type: 'target', ... } } —
+      // repetitive, but unambiguous.
+      'target.set', 'target.proposed', 'target.approved', 'target.rejected', 'target.cleared',
     ],
   },
 
   target: {
-    type: { type: String, enum: ['member', 'expense', 'offer'], required: true },
+    type: { type: String, enum: ['member', 'expense', 'offer', 'target'], required: true },
     id: { type: Schema.Types.ObjectId, default: null },
     label: { type: String, default: '' },
   },
