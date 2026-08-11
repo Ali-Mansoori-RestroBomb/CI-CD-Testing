@@ -82,6 +82,16 @@ test('the chain total sums money targets when every branch is covered', () => {
   assert.equal(out.revenue.coveredBranches, 2);
 });
 
+test('the chain total can miss its summed money target', () => {
+  const blocks = [
+    { revenue: { target: 750000, kind: 'money', direction: 'min' } },
+    { revenue: { target: 300000, kind: 'money', direction: 'min' } },
+  ];
+  const out = combinedTargets(blocks, { revenue: 1000000 });
+  assert.equal(out.revenue.target, 1050000);
+  assert.equal(out.revenue.met, false); // 1,000,000 < 1,050,000, and higher is better
+});
+
 test('partial coverage yields no verdict — the total would flatter the chain', () => {
   // The chain total sums BOTH branches' revenue but the target covers one.
   const blocks = [{ revenue: { target: 750000, kind: 'money', direction: 'min' } }, {}];
@@ -112,6 +122,16 @@ test('ratio targets that agree across every branch compare directly', () => {
   const out = combinedTargets(blocks, { foodCostPct: 28.5 });
   assert.equal(out.foodCostPct.target, 30);
   assert.equal(out.foodCostPct.met, true);
+});
+
+test('a max-direction ratio target is missed when the chain actual sits above it', () => {
+  const blocks = [
+    { foodCostPct: { target: 30, kind: 'ratio', direction: 'max' } },
+    { foodCostPct: { target: 30, kind: 'ratio', direction: 'max' } },
+  ];
+  const out = combinedTargets(blocks, { foodCostPct: 31 });
+  assert.equal(out.foodCostPct.target, 30);
+  assert.equal(out.foodCostPct.met, false); // 31 > 30, and lower is better
 });
 
 test('no branch has a target, so the chain total says nothing at all', () => {
