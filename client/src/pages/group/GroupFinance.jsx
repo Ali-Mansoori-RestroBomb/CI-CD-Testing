@@ -3,6 +3,7 @@ import PnlTab from '../../components/group/finance/PnlTab.jsx';
 import GstTab from '../../components/group/finance/GstTab.jsx';
 import CashTab from '../../components/group/finance/CashTab.jsx';
 import ApprovalsTab from '../../components/group/finance/ApprovalsTab.jsx';
+import TargetsTab from '../../components/group/finance/TargetsTab.jsx';
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 function ymd(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
@@ -37,6 +38,7 @@ function TabIcon({ tab }) {
   if (tab === 'gst') return <svg {...common}><rect x="3" y="3" width="14" height="14" rx="2" /><path d="M7 10h6M7 13h4M7 7h6" /></svg>;
   if (tab === 'cash') return <svg {...common}><rect x="3" y="5" width="14" height="10" rx="2" /><circle cx="10" cy="10" r="2" /><path d="M5 8v0M15 12v0" /></svg>;
   if (tab === 'approvals') return <svg {...common}><path d="M8 4H5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3" /><rect x="7" y="3" width="6" height="3" rx="1" /><path d="M7 11l2 2 4-4" /></svg>;
+  if (tab === 'targets') return <svg {...common}><circle cx="10" cy="10" r="7" /><circle cx="10" cy="10" r="3" /><path d="M10 3v2M10 15v2M3 10h2M15 10h2" /></svg>;
   return <svg {...common}><rect x="3" y="5" width="14" height="10" rx="2" /></svg>;
 }
 
@@ -54,6 +56,7 @@ const TABS = [
   { key: 'gst', label: 'GST', Component: GstTab },
   { key: 'cash', label: 'Cash', Component: CashTab },
   { key: 'approvals', label: 'Approvals', Component: ApprovalsTab },
+  { key: 'targets', label: 'Targets', Component: TargetsTab },
 ];
 
 function prettyRange(range) {

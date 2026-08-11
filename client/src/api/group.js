@@ -45,6 +45,12 @@ export const getGroupApprovals = () => axiosInstance.get('/group/finance/approva
 export const actGroupApproval = (rid, expenseId, action, note) =>
   axiosInstance.post(`/group/finance/approvals/${rid}/${expenseId}`, { action, note }).then((r) => r.data);
 
+export const getGroupTargets = () => axiosInstance.get('/group/finance/targets').then((r) => r.data);
+export const putGroupTarget = (body) => axiosInstance.put('/group/finance/targets', body).then((r) => r.data);
+export const decideGroupTarget = (id, action, note) =>
+  axiosInstance.post(`/group/finance/targets/${id}/decision`, { action, note }).then((r) => r.data);
+export const deleteGroupTarget = (id) => axiosInstance.delete(`/group/finance/targets/${id}`).then((r) => r.data);
+
 export const getGroupOffers = () => axiosInstance.get('/group/offers').then((r) => r.data);
 export const createGroupOffer = (body) => axiosInstance.post('/group/offers', body).then((r) => r.data);
 export const toggleGroupOffers = (body) => axiosInstance.patch('/group/offers/toggle', body).then((r) => r.data);
