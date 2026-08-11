@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { FINANCE_METRICS } from '../../../config/financeMetrics.js';
 import { getGroupMe, getGroupTargets, putGroupTarget, decideGroupTarget, deleteGroupTarget } from '../../../api/group.js';
-import { Panel, SectionTitle, ReportHead, LoadingState, ErrorState, Figure } from '../reports/ui.jsx';
+import { Panel, SectionTitle, ReportHead, LoadingState, ErrorState, Figure, ViewOnlyTag } from '../reports/ui.jsx';
 
 function CheckIcon() {
   return (
@@ -46,6 +46,10 @@ export default function TargetsTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
+  // Which metrics have their per-branch override list expanded. Nine metrics
+  // × N branches on screen at once turns the one number that matters — the
+  // chain default — into a needle in a grid, so this stays closed by default.
+  const [open, setOpen] = useState({});
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -66,6 +70,8 @@ export default function TargetsTab() {
   const canPropose = isOwner || (member?.permissions || []).includes('finance');
 
   const chainRowFor = (key) => rows.find((r) => r.metric === key && r.scope === 'chain') || null;
+  const branchRowFor = (key, rid) =>
+    rows.find((r) => r.metric === key && r.scope === 'branch' && r.restaurantId === rid) || null;
 
   /** What a typed figure means once stored: money is always per-day. */
   const perDayValue = (metric, raw) => {
@@ -83,6 +89,18 @@ export default function TargetsTab() {
       await load();
     } catch (e) {
       setError(e?.response?.data?.error || e?.message || 'Could not save that target.');
+    } finally { setBusy(''); }
+  };
+
+  const saveBranch = async (metric, rid) => {
+    const dk = `${metric.key}:${rid}`;
+    setBusy(dk); setError('');
+    try {
+      await putGroupTarget({ metric: metric.key, scope: 'branch', restaurantId: rid, value: perDayValue(metric, drafts[dk]) });
+      setDrafts((d) => ({ ...d, [dk]: undefined }));
+      await load();
+    } catch (e) {
+      setError(e?.response?.data?.error || e?.message || 'Could not save that override.');
     } finally { setBusy(''); }
   };
 
@@ -123,103 +141,183 @@ export default function TargetsTab() {
               const draft = drafts[m.key];
               const inputId = `target-${m.key}`;
               return (
-                <li key={m.key} className="flex flex-wrap items-center gap-3 py-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-ledger-ink">{m.label}</p>
-                    <p className="text-xs text-ledger-muted">
-                      {m.direction === 'min' ? 'Aim to stay above' : 'Aim to stay below'}
-                      {' · '}
-                      {m.kind === 'money' ? 'per day' : 'percentage'}
-                    </p>
-                    {row?.pending ? (
-                      <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-warning-50 px-2 py-0.5 text-[11px] font-semibold text-warning-700">
-                        <ClockIcon />
-                        {displayValue(m, row.pending.value)} proposed
-                        {row.pending.proposedByName ? ` by ${row.pending.proposedByName}` : ''}
-                        {isOwner ? '' : ' — waiting for the owner'}
+                <li key={m.key} className="py-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-ledger-ink">{m.label}</p>
+                      <p className="text-xs text-ledger-muted">
+                        {m.direction === 'min' ? 'Aim to stay above' : 'Aim to stay below'}
+                        {' · '}
+                        {m.kind === 'money' ? 'per day' : 'percentage'}
                       </p>
-                    ) : null}
-                  </div>
-
-                  <div className="text-right">
-                    <p className="text-sm">
-                      {current ? <Figure size="sm" className="font-semibold">{current}</Figure> : <span className="text-ledger-faint">No target</span>}
-                    </p>
-                    {row?.value !== null && row?.value !== undefined ? (
-                      <p className="inline-flex items-center gap-1 text-[11px] text-success-700"><CheckIcon />Active</p>
-                    ) : null}
-                  </div>
-
-                  {canPropose ? (
-                    <div className="flex flex-col items-end gap-1">
-                      <div className="flex items-center gap-2">
-                        <label className="sr-only" htmlFor={inputId}>{`${m.label} target`}</label>
-                        <input
-                          id={inputId}
-                          type="number"
-                          min="0"
-                          inputMode="decimal"
-                          value={draft ?? ''}
-                          onChange={(e) => setDrafts((d) => ({ ...d, [m.key]: e.target.value }))}
-                          placeholder={m.kind === 'money' ? 'amount' : '%'}
-                          className="w-28 rounded-md border border-ledger-line px-2 py-1.5 text-sm text-ledger-ink"
-                        />
-                        {m.kind === 'money' ? (
-                          <>
-                            <label className="sr-only" htmlFor={`${inputId}-unit`}>{`${m.label} target period`}</label>
-                            <select
-                              id={`${inputId}-unit`}
-                              value={units[m.key] || 'day'}
-                              onChange={(e) => setUnits((u) => ({ ...u, [m.key]: e.target.value }))}
-                              className="rounded-md border border-ledger-line px-2 py-1.5 text-xs text-ledger-muted"
-                            >
-                              <option value="day">per day</option>
-                              <option value="month">per month</option>
-                            </select>
-                          </>
-                        ) : null}
-                        <button
-                          type="button"
-                          disabled={busy === m.key || draft === undefined || draft === ''}
-                          onClick={() => save(m)}
-                          className="rounded-md bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-700 disabled:opacity-40"
-                        >
-                          {`Save ${m.label}`}
-                        </button>
-                      </div>
-                      {/* Show the number that will actually be stored, before it
-                          is stored. A monthly figure silently divided by 30 is
-                          how a target ends up wrong by a factor of thirty with
-                          nobody able to see where it happened. */}
-                      {m.kind === 'money' && units[m.key] === 'month' && draft ? (
-                        <p className="text-[11px] text-ledger-muted">
-                          Saves as ₹{inrPlain(perDayValue(m, draft))} / day
+                      {row?.pending ? (
+                        <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-warning-50 px-2 py-0.5 text-[11px] font-semibold text-warning-700">
+                          <ClockIcon />
+                          {displayValue(m, row.pending.value)} proposed
+                          {row.pending.proposedByName ? ` by ${row.pending.proposedByName}` : ''}
+                          {isOwner ? '' : ' — waiting for the owner'}
                         </p>
                       ) : null}
                     </div>
-                  ) : null}
 
-                  {/* An executive never sees a control that will 403 — a primary
-                      action that dead-ends reads as broken software rather than
-                      as a boundary. Same rule as BranchStatusBoard. */}
-                  {isOwner && row?.pending ? (
-                    <div className="flex items-center gap-2">
-                      <button type="button" disabled={busy === row.id} onClick={() => decide(row.id, 'approve')}
-                        className="rounded-md bg-success-50 px-3 py-1.5 text-xs font-semibold text-success-700 hover:bg-success-100 disabled:opacity-40">
-                        Approve
-                      </button>
-                      <button type="button" disabled={busy === row.id} onClick={() => decide(row.id, 'reject')}
-                        className="rounded-md bg-danger-50 px-3 py-1.5 text-xs font-semibold text-danger-700 hover:bg-danger-100 disabled:opacity-40">
-                        Reject
-                      </button>
+                    <div className="text-right">
+                      <p className="text-sm">
+                        {current ? <Figure size="sm" className="font-semibold">{current}</Figure> : <span className="text-ledger-faint">No target</span>}
+                      </p>
+                      {row?.value !== null && row?.value !== undefined ? (
+                        <p className="inline-flex items-center gap-1 text-[11px] text-success-700"><CheckIcon />Active</p>
+                      ) : null}
                     </div>
-                  ) : null}
 
-                  {isOwner && row && row.value !== null && row.value !== undefined ? (
-                    <button type="button" disabled={busy === row.id} onClick={() => clear(row.id)}
-                      className="text-xs font-medium text-danger-600 hover:underline disabled:opacity-40">
-                      Clear
-                    </button>
+                    {canPropose ? (
+                      <div className="flex flex-col items-end gap-1">
+                        <div className="flex items-center gap-2">
+                          <label className="sr-only" htmlFor={inputId}>{`${m.label} target`}</label>
+                          <input
+                            id={inputId}
+                            type="number"
+                            min="0"
+                            inputMode="decimal"
+                            value={draft ?? ''}
+                            onChange={(e) => setDrafts((d) => ({ ...d, [m.key]: e.target.value }))}
+                            placeholder={m.kind === 'money' ? 'amount' : '%'}
+                            className="w-28 rounded-md border border-ledger-line px-2 py-1.5 text-sm text-ledger-ink"
+                          />
+                          {m.kind === 'money' ? (
+                            <>
+                              <label className="sr-only" htmlFor={`${inputId}-unit`}>{`${m.label} target period`}</label>
+                              <select
+                                id={`${inputId}-unit`}
+                                value={units[m.key] || 'day'}
+                                onChange={(e) => setUnits((u) => ({ ...u, [m.key]: e.target.value }))}
+                                className="rounded-md border border-ledger-line px-2 py-1.5 text-xs text-ledger-muted"
+                              >
+                                <option value="day">per day</option>
+                                <option value="month">per month</option>
+                              </select>
+                            </>
+                          ) : null}
+                          <button
+                            type="button"
+                            disabled={busy === m.key || draft === undefined || draft === ''}
+                            onClick={() => save(m)}
+                            className="rounded-md bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-700 disabled:opacity-40"
+                          >
+                            {`Save ${m.label}`}
+                          </button>
+                        </div>
+                        {/* Show the number that will actually be stored, before it
+                            is stored. A monthly figure silently divided by 30 is
+                            how a target ends up wrong by a factor of thirty with
+                            nobody able to see where it happened. */}
+                        {m.kind === 'money' && units[m.key] === 'month' && draft ? (
+                          <p className="text-[11px] text-ledger-muted">
+                            Saves as ₹{inrPlain(perDayValue(m, draft))} / day
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {/* An executive never sees a control that will 403 — a primary
+                        action that dead-ends reads as broken software rather than
+                        as a boundary. Same rule as BranchStatusBoard. */}
+                    {isOwner && row?.pending ? (
+                      <div className="flex items-center gap-2">
+                        <button type="button" disabled={busy === row.id} onClick={() => decide(row.id, 'approve')}
+                          className="rounded-md bg-success-50 px-3 py-1.5 text-xs font-semibold text-success-700 hover:bg-success-100 disabled:opacity-40">
+                          Approve
+                        </button>
+                        <button type="button" disabled={busy === row.id} onClick={() => decide(row.id, 'reject')}
+                          className="rounded-md bg-danger-50 px-3 py-1.5 text-xs font-semibold text-danger-700 hover:bg-danger-100 disabled:opacity-40">
+                          Reject
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {isOwner && row && row.value !== null && row.value !== undefined ? (
+                      <button type="button" disabled={busy === row.id} onClick={() => clear(row.id)}
+                        className="text-xs font-medium text-danger-600 hover:underline disabled:opacity-40">
+                        Clear
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {branches.length > 1 && canPropose ? (
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        onClick={() => setOpen((o) => ({ ...o, [m.key]: !o[m.key] }))}
+                        className="text-xs font-medium text-primary-700 hover:underline"
+                      >
+                        {`Override ${m.label} per branch`}
+                      </button>
+
+                      {/* Rendered only when asked for. Nine metrics × N branches
+                          on screen at once turns the one number that matters —
+                          the chain default — into a needle in a grid. */}
+                      {open[m.key] ? (
+                        <ul className="mt-2 space-y-2 rounded-lg border border-ledger-line bg-ledger-paper/60 p-3">
+                          {branches.map((b) => {
+                            const br = branchRowFor(m.key, b.restaurantId);
+                            const dk = `${m.key}:${b.restaurantId}`;
+                            const fieldId = `t-${m.key}-${b.restaurantId}`;
+                            const viewOnly = b.access === 'view';
+                            return (
+                              <li key={b.restaurantId} className="flex flex-wrap items-center gap-2">
+                                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                  <span className="truncate text-sm font-medium text-ledger-ink">{b.name}</span>
+                                  {viewOnly && <ViewOnlyTag />}
+                                </span>
+                                <span className="text-[11px] text-ledger-muted">
+                                  {br && br.value !== null && br.value !== undefined
+                                    ? `Overridden to ${displayValue(m, br.value)}`
+                                    : `Inherits ${displayValue(m, chainRowFor(m.key)?.value) || 'no target'}`}
+                                </span>
+                                {/* A view-only branch's target can't be overridden from this
+                                    console — the server refuses it independently — so no
+                                    input/Save is offered here; that would just 403. An
+                                    existing override can still be dropped back to default
+                                    below (that endpoint doesn't gate on branch access), so
+                                    a franchise unit demoted to view-only after having one
+                                    set isn't left stuck. */}
+                                {!viewOnly && canPropose ? (
+                                  <>
+                                    <label className="sr-only" htmlFor={fieldId}>{`${m.label} target for ${b.name}`}</label>
+                                    <input
+                                      id={fieldId}
+                                      type="number"
+                                      min="0"
+                                      inputMode="decimal"
+                                      value={drafts[dk] ?? ''}
+                                      onChange={(e) => setDrafts((d) => ({ ...d, [dk]: e.target.value }))}
+                                      className="w-24 rounded-md border border-ledger-line px-2 py-1 text-sm text-ledger-ink"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={busy === dk || !drafts[dk]}
+                                      onClick={() => saveBranch(m, b.restaurantId)}
+                                      className="rounded-md bg-primary-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-primary-700 disabled:opacity-40"
+                                    >
+                                      {`Save ${b.name}`}
+                                    </button>
+                                  </>
+                                ) : null}
+                                {isOwner && br ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy === br.id}
+                                    onClick={() => clear(br.id)}
+                                    className="text-xs font-medium text-ledger-muted hover:underline disabled:opacity-40"
+                                  >
+                                    {`Use the chain target for ${b.name}`}
+                                  </button>
+                                ) : null}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : null}
+                    </div>
                   ) : null}
                 </li>
               );
