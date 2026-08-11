@@ -39,6 +39,7 @@ export const GROUP_ROLE_PRESETS = {
     permissions: [
       'overview',
       'offers', 'offers:publish',
+      'marketing', 'marketing:broadcast',
       'reports:offers', 'reports:discounts', 'reports:sales', 'reports:leaderboard',
       'branches:enter',
     ],

@@ -58,6 +58,30 @@ export const GROUP_MODULES = [
     ],
   },
   {
+    key: 'marketing',
+    label: 'Marketing',
+    hint: 'Reviews, campaigns, content and leads across every branch',
+    segments: [
+      { key: 'reviews', label: 'Reviews' },
+      { key: 'campaigns', label: 'Campaigns' },
+      { key: 'content', label: 'Content calendar' },
+      { key: 'events', label: 'Events' },
+      { key: 'leads', label: 'Catering leads' },
+      { key: 'status', label: 'Branch connection status' },
+    ],
+    actions: [
+      {
+        key: 'broadcast',
+        label: 'Send campaigns to customers',
+        // Nothing matches it this slice — the surface has no writes yet. The
+        // key exists now so it is stable before anything can send, and so
+        // granting "read the reviews" never quietly grants "message 2,500
+        // people". Slice 2 adds the POST that this matches.
+        match: [['POST', /^\/group\/marketing\/broadcasts$/]],
+      },
+    ],
+  },
+  {
     key: 'offers',
     label: 'Chain offers',
     hint: 'Create and toggle offers across branches',
