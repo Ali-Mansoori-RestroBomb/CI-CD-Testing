@@ -44,7 +44,7 @@ function StatusPill({ connected }) {
  * from the feed alone, to a branch nobody has reviewed. This board is what
  * tells those two states apart, so it renders above the feed, not below it.
  */
-export default function BranchStatusBoard({ branches = [], reviewCounts = {}, onConnect }) {
+export default function BranchStatusBoard({ branches = [], reviewCounts = {}, onConnect, canConnect = false }) {
   if (!branches.length) {
     return (
       <section className="rounded-xl border border-gray-100 bg-white p-4">
@@ -88,17 +88,31 @@ export default function BranchStatusBoard({ branches = [], reviewCounts = {}, on
             </div>
 
             {!b.googleConnected ? (
-              <div className="flex flex-col items-end gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => onConnect?.(b)}
-                  className="flex items-center gap-1 rounded-md bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-700"
-                >
-                  Connect in {b.name}
-                  <ArrowRightIcon />
-                </button>
-                <span className="text-[10px] text-gray-400">Opens {b.name}&rsquo;s Kit</span>
-              </div>
+              /* The button only appears for someone who can finish the job.
+                 A CMO deliberately does NOT hold `marketing:google` — the
+                 preset withholds it so they cannot unlink the chain's Google
+                 Business accounts — and they enter branches on a strict
+                 allow-list, so the connect flow 403s for them. Showing them a
+                 primary CTA that dead-ends is worse than showing none: it
+                 reads as the software being broken rather than as a boundary.
+                 They get told who can do it instead. */
+              canConnect ? (
+                <div className="flex flex-col items-end gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onConnect?.(b)}
+                    className="flex items-center gap-1 rounded-md bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-700"
+                  >
+                    Connect in {b.name}
+                    <ArrowRightIcon />
+                  </button>
+                  <span className="text-[10px] text-gray-400">Opens {b.name}&rsquo;s Kit</span>
+                </div>
+              ) : (
+                <span className="max-w-[11rem] text-right text-[11px] leading-snug text-gray-500">
+                  Ask the chain owner to link this branch&rsquo;s Google account
+                </span>
+              )
             ) : null}
           </li>
         ))}

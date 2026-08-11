@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import {
   getChainReviews,
@@ -54,6 +55,9 @@ function fmtDate(iso) {
  * legible once you know which branches are actually reporting.
  */
 export default function GroupMarketing() {
+  const navigate = useNavigate();
+  // Only the chain owner can complete a Google connect — see BranchStatusBoard.
+  const isOwner = useAuthStore.getState().user?.role !== 'group_member';
   const [status, setStatus] = useState(null);
   const [stats, setStats] = useState(null);
   const [reviews, setReviews] = useState(null);
@@ -138,7 +142,7 @@ export default function GroupMarketing() {
         <p className="text-sm text-gray-500">Reviews and leads across every branch, in one feed.</p>
       </header>
 
-      <BranchStatusBoard branches={branches} reviewCounts={reviewCounts} onConnect={connect} />
+      <BranchStatusBoard branches={branches} reviewCounts={reviewCounts} onConnect={connect} canConnect={isOwner} />
 
       <section className="rounded-xl border border-gray-100 bg-white p-4">
         <h2 className="mb-3 text-sm font-semibold text-gray-900">This chain</h2>
