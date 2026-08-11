@@ -46,13 +46,44 @@ describe('the marketing area', () => {
     assert.ok(cmo.includes('marketing:broadcast'));
   });
 
-  test('no OTHER preset gains it by accident', () => {
+  test('no OTHER preset gains ANY marketing key by accident', () => {
+    // Originally this checked only `marketing:broadcast`, which left the other
+    // eight keys unguarded: a future edit adding bare `marketing` to the CFO
+    // would hand them every customer name and phone number in the chain, and
+    // this suite would still pass. The net has to cover the whole area, not
+    // just its loudest key.
     for (const name of ['cfo', 'coo', 'rnd']) {
-      assert.equal(
-        GROUP_ROLE_PRESETS[name].permissions.includes('marketing:broadcast'),
-        false,
-        `${name} must not be able to message every customer in the chain`
+      const leaked = GROUP_ROLE_PRESETS[name].permissions.filter((p) => p === 'marketing' || p.startsWith('marketing:'));
+      assert.deepEqual(
+        leaked, [],
+        `${name} gained marketing access: ${leaked.join(', ')} — chain-wide customer data is the CMO's, by design`
       );
     }
+  });
+
+  test('the CEO preset is checked too, deliberately', () => {
+    // The CEO is the group owner in practice (they hold no groupPerms at all,
+    // because the owner bypasses the chain gate). If a `ceo` preset is ever
+    // provisioned as a real member, marketing should be a decision, not
+    // something inherited from a preset nobody re-read.
+    const ceo = GROUP_ROLE_PRESETS.ceo.permissions.filter((p) => p === 'marketing' || p.startsWith('marketing:'));
+    assert.deepEqual(ceo, [], 'the ceo preset should not silently carry marketing');
+  });
+
+  test('reading marketing does not mean sending to customers', () => {
+    // The reason `broadcast` is a separate key at all, and the same shape as
+    // finance:approvals vs finance:approve and offers:view vs offers:publish.
+    // Pinned NOW, before slice 2 adds the route — so the write cannot land
+    // already reachable by a read-only tick.
+    const readOnly = ['marketing:view', 'marketing:reviews', 'marketing:leads', 'marketing:status'];
+    for (const key of readOnly) {
+      assert.equal(
+        canAccessGroupPath([key], '/group/marketing/broadcasts', 'POST'),
+        false,
+        `${key} must not be able to message the chain's customers`
+      );
+    }
+    // …and the key that IS for sending does open it.
+    assert.equal(canAccessGroupPath(['marketing:broadcast'], '/group/marketing/broadcasts', 'POST'), true);
   });
 });
