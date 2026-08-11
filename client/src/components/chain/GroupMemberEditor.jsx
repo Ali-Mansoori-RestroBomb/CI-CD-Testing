@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import axios from '../../api/axiosInstance.js';
 import ModuleAccessPicker from '../owner/ModuleAccessPicker.jsx';
+import { accessAreas, canApproveExpenses } from './accessSummary.js';
 
 const PRESETS = ['ceo', 'cfo', 'cmo', 'coo', 'rnd'];
 
@@ -27,6 +28,10 @@ export default function GroupMemberEditor({ groupId, branches, member, onSaved, 
   }));
   const [perms, setPerms] = useState(member?.permissions || []);
   const [grants, setGrants] = useState(member?.branches || []);
+  // Open by default when editing somebody whose access already exists — an
+  // owner opening an established executive almost certainly wants the detail.
+  // Closed for a new member, where the preset is the expected path.
+  const [showPicker, setShowPicker] = useState(() => Boolean(member && (member.permissions || []).length));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -140,9 +145,45 @@ export default function GroupMemberEditor({ groupId, branches, member, onSaved, 
         </div>
       </div>
 
-      <div>
-        <h5 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-2">Chain console access</h5>
-        <ModuleAccessPicker value={perms} onChange={setPerms} scope="group" />
+      {/* Progressive disclosure. The preset above already seeds a sensible tick
+          list, and most owners will pick "CFO" and stop — so the 5-module grid
+          starts folded, with a plain-English summary of what is actually
+          granted. The full builder is one click away and unchanged; hiding it
+          entirely would take away control, showing it always buries the
+          decision that matters under a wall of checkboxes. */}
+      <div className="rounded-md border border-neutral-200 dark:border-neutral-800">
+        <button
+          type="button"
+          onClick={() => setShowPicker((v) => !v)}
+          aria-expanded={showPicker}
+          className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 dark:hover:bg-neutral-800/50"
+        >
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold text-neutral-700 dark:text-neutral-300">
+              Chain console access
+            </span>
+            <span className="mt-0.5 block truncate text-xs text-neutral-500">
+              {(() => {
+                const areas = accessAreas(perms);
+                if (!areas.length) return 'Nothing selected — they will see an empty console';
+                const names = areas.map((a) => (a.full ? a.label : `${a.label} (part)`)).join(' · ');
+                return canApproveExpenses(perms) ? `${names} · can approve expenses` : names;
+              })()}
+            </span>
+          </span>
+          <svg
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+            aria-hidden="true"
+            className={`h-4 w-4 shrink-0 text-neutral-400 transition-transform duration-200 ${showPicker ? 'rotate-180' : ''}`}
+          >
+            <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        {showPicker && (
+          <div className="border-t border-neutral-200 p-3 dark:border-neutral-800">
+            <ModuleAccessPicker value={perms} onChange={setPerms} scope="group" />
+          </div>
+        )}
       </div>
 
       <div>
