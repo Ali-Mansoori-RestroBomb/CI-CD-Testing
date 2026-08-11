@@ -51,3 +51,22 @@ test('the audit log accepts the target vocabulary', () => {
   }
   assert.ok(ChainAuditLog.schema.path('target.type').enumValues.includes('target'));
 });
+
+test('the audit log keeps every pre-existing action and target.type value', () => {
+  // Rows already in the database carry these values. Extending the shared
+  // enum must never drop or rename one of them.
+  const actions = ChainAuditLog.schema.path('action').enumValues;
+  for (const a of [
+    'member.created', 'member.updated', 'member.deactivated',
+    'member.reactivated', 'member.password_reset',
+    'finance.approved', 'finance.rejected',
+    'offer.published', 'offer.updated',
+  ]) {
+    assert.ok(actions.includes(a), `pre-existing audit action "${a}" is missing`);
+  }
+
+  const targetTypes = ChainAuditLog.schema.path('target.type').enumValues;
+  for (const t of ['member', 'expense', 'offer']) {
+    assert.ok(targetTypes.includes(t), `pre-existing target.type "${t}" is missing`);
+  }
+});
