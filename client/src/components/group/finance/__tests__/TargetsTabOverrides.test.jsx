@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../../../../api/group.js', () => ({
@@ -92,5 +92,66 @@ describe('TargetsTab per-branch overrides', () => {
     expect(await screen.findByRole('button', { name: /save bandra/i })).toBeInTheDocument();
     // Clearing is owner-only on the server; a control that 403s reads as broken.
     expect(screen.queryByRole('button', { name: /use the chain target for bandra/i })).toBeNull();
+  });
+
+  // F3: `branches.length > 1` alone gated the disclosure — stranding a
+  // single-branch chain's own override with no way to see or clear it.
+  it('a one-branch chain can still see and clear its own branch override', async () => {
+    getGroupMe.mockResolvedValue({ member: null, branches: [{ restaurantId: 'r1', name: 'Andheri', access: 'full', isActive: true }] });
+    getGroupTargets.mockResolvedValue({
+      targets: [
+        { id: 'c1', metric: 'foodCostPct', scope: 'chain', restaurantId: null, value: 30, pending: null },
+        { id: 'b1', metric: 'foodCostPct', scope: 'branch', restaurantId: 'r1', value: 35, pending: null },
+      ],
+      metrics: [],
+    });
+    deleteGroupTarget.mockResolvedValue({ ok: true });
+    render(<TargetsTab />);
+    await screen.findByText('Food cost');
+    // The disclosure button must exist at all — this is what was missing.
+    await userEvent.click(screen.getByRole('button', { name: /override food cost per branch/i }));
+    expect(await screen.findByText(/overridden to 35%/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /use the chain target for andheri/i }));
+    await waitFor(() => expect(deleteGroupTarget).toHaveBeenCalledWith('b1'));
+  });
+
+  // F3: a branch-scope row whose branch left the group is otherwise never
+  // listed, never clearable, and silently reapplies if that branch rejoins.
+  it('the owner can see and clear a target left behind by a branch no longer in the chain', async () => {
+    getGroupTargets.mockResolvedValue({
+      targets: [
+        { id: 'c1', metric: 'foodCostPct', scope: 'chain', restaurantId: null, value: 30, pending: null },
+        { id: 'b1', metric: 'foodCostPct', scope: 'branch', restaurantId: 'r-gone', value: 40, pending: null },
+      ],
+      metrics: [],
+    });
+    deleteGroupTarget.mockResolvedValue({ ok: true });
+    render(<TargetsTab />);
+    await screen.findByText('Food cost');
+    await userEvent.click(screen.getByRole('button', { name: /override food cost per branch/i }));
+    const orphanRow = (await screen.findByText(/no longer in this chain/i)).closest('li');
+    expect(within(orphanRow).getByText(/was overridden to 40%/i)).toBeInTheDocument();
+    // The chain-level target (value 30) has its own "Clear" button too — scope
+    // to the orphaned row's own list item so this clicks the right one.
+    await userEvent.click(within(orphanRow).getByRole('button', { name: /^clear$/i }));
+    await waitFor(() => expect(deleteGroupTarget).toHaveBeenCalledWith('b1'));
+  });
+
+  it('an executive sees the orphaned branch row but gets no clear control for it', async () => {
+    getGroupMe.mockResolvedValue({ ...ME, member: { title: 'CFO', permissions: ['finance'], branches: [] } });
+    getGroupTargets.mockResolvedValue({
+      targets: [
+        { id: 'c1', metric: 'foodCostPct', scope: 'chain', restaurantId: null, value: 30, pending: null },
+        { id: 'b1', metric: 'foodCostPct', scope: 'branch', restaurantId: 'r-gone', value: 40, pending: null },
+      ],
+      metrics: [],
+    });
+    render(<TargetsTab />);
+    await screen.findByText('Food cost');
+    await userEvent.click(screen.getByRole('button', { name: /override food cost per branch/i }));
+    const orphanRow = (await screen.findByText(/no longer in this chain/i)).closest('li');
+    // Clearing is owner-only on the server; an executive must never see a
+    // control that will just 403.
+    expect(within(orphanRow).queryByRole('button')).toBeNull();
   });
 });

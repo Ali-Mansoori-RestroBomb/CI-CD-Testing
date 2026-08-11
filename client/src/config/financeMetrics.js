@@ -21,9 +21,8 @@ export const FINANCE_METRICS = [
 
 export const FINANCE_METRIC_KEYS = FINANCE_METRICS.map((m) => m.key);
 
-const BY_KEY = new Map(FINANCE_METRICS.map((m) => [m.key, m]));
-
-/** @returns {object|null} the metric definition, or null if the key is unknown. */
-export function financeMetric(key) {
-  return BY_KEY.get(String(key ?? '')) || null;
-}
+// No `financeMetric(key)` lookup here — the server's copy
+// (server/src/config/financeMetrics.js) is what every write path actually
+// enforces; this file exists only to label and format on the client, and
+// nothing on the client ever looked a metric up by key. PnlTab builds its own
+// small Map from FINANCE_METRICS where it needs one.

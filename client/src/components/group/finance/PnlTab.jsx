@@ -2,7 +2,15 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getGroupPnl, enterBranchApi, groupReportExportUrl } from '../../../api/group.js';
 import { useAuthStore } from '../../../store/authStore.js';
+import { FINANCE_METRICS } from '../../../config/financeMetrics.js';
 import { inr, StatBand, Panel, SectionTitle, CompareBars, LedgerTable, ExportBar, ReportHead, LoadingState, ErrorState } from '../reports/ui.jsx';
+
+// Nine metrics are targetable but the mirror is a plain array, not a map —
+// this is the one lookup every label on this screen goes through, so a metric
+// never reads under its raw key (`foodCost` instead of "Food cost") the way
+// the combined strip used to before it was wired to the registry.
+const METRIC_LABEL = new Map(FINANCE_METRICS.map((m) => [m.key, m.label]));
+const metricLabel = (key) => METRIC_LABEL.get(key) || key;
 
 function TargetMetIcon({ met }) {
   const common = { viewBox: '0 0 20 20', width: 12, height: 12, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
@@ -57,6 +65,30 @@ function TargetVerdict({ entry, showTarget = false }) {
       {showTarget ? <span className="font-normal text-ledger-muted">of {targetLabel}</span> : null}
       {entry.source === 'branch' ? <span className="font-normal text-ledger-muted">· branch target</span> : null}
     </span>
+  );
+}
+
+/**
+ * Every metric this branch has a target for, stacked in one cell.
+ *
+ * Nine metrics are targetable, and the server resolves all nine per branch —
+ * so a branch can hold one, two, or (rarely) several verdicts at once. Each is
+ * prefixed with the metric's label so the reader knows which number is being
+ * judged, rather than a single unlabelled row that only ever meant food cost.
+ * A column per metric was considered and rejected: the table already has six.
+ */
+function BranchTargets({ targets }) {
+  const entries = Object.entries(targets || {});
+  if (!entries.length) return null;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {entries.map(([key, entry]) => (
+        <div key={key} className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-ledger-faint">{metricLabel(key)}</span>
+          <TargetVerdict entry={entry} showTarget />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -116,7 +148,7 @@ export default function PnlTab({ range }) {
               <ul className="flex flex-wrap gap-x-6 gap-y-2">
                 {Object.entries(payload.combined.targets).map(([key, entry]) => (
                   <li key={key} className="flex items-center gap-2">
-                    <span className="text-xs text-ledger-muted">{key.replace(/Pct$/, '')}</span>
+                    <span className="text-xs text-ledger-muted">{metricLabel(key)}</span>
                     <TargetVerdict entry={entry} showTarget />
                   </li>
                 ))}
@@ -153,7 +185,7 @@ export default function PnlTab({ range }) {
                 inr(b.netProfit),
                 `${Number(b.netMarginPct || 0).toFixed(1)}%`,
                 `${Number(b.foodCostPct || 0).toFixed(1)}%`,
-                <TargetVerdict key={`${b.restaurantId}-t`} entry={b.targets?.foodCostPct} />,
+                <BranchTargets key={`${b.restaurantId}-t`} targets={b.targets} />,
               ])}
               empty="No P&L data for this window." />
           </Panel>

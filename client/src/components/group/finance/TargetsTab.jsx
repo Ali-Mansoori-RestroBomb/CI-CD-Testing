@@ -73,6 +73,15 @@ export default function TargetsTab() {
   const branchRowFor = (key, rid) =>
     rows.find((r) => r.metric === key && r.scope === 'branch' && r.restaurantId === rid) || null;
 
+  // A branch-scope target survives its branch leaving the group — nothing
+  // deletes it, so it silently reapplies if that branch rejoins later. It
+  // must stay visible (and, for the owner, clearable) even though it will
+  // never again match a row in `branches`.
+  const branchIds = new Set(branches.map((b) => b.restaurantId));
+  const orphanedRowsFor = (key) =>
+    rows.filter((r) => r.metric === key && r.scope === 'branch' && !branchIds.has(r.restaurantId));
+  const hasBranchRowFor = (key) => rows.some((r) => r.metric === key && r.scope === 'branch');
+
   /** What a typed figure means once stored: money is always per-day. */
   const perDayValue = (metric, raw) => {
     const n = Number(raw);
@@ -242,7 +251,14 @@ export default function TargetsTab() {
                     ) : null}
                   </div>
 
-                  {branches.length > 1 && canPropose ? (
+                  {/* branches.length > 1 alone stranded two cases: a one-branch
+                      chain that already has a branch-scope override (it would
+                      apply on the P&L with no way to see or clear it), and a
+                      branch-scope row whose branch later left the group (never
+                      listed, never clearable, silently reapplies if it rejoins).
+                      A metric's own branch-scope rows keep the disclosure open
+                      regardless of how many CURRENT branches there are. */}
+                  {(branches.length > 1 || hasBranchRowFor(m.key)) && canPropose ? (
                     <div className="mt-2">
                       <button
                         type="button"
@@ -315,6 +331,42 @@ export default function TargetsTab() {
                               </li>
                             );
                           })}
+                          {/* A branch-scope target whose branch is no longer in this
+                              chain. It resolves to nothing on any live P&L today —
+                              but it still exists, and would silently start applying
+                              again if that branch ever rejoined, so it stays visible
+                              and (owner only) clearable rather than vanishing from
+                              the editor the moment the branch left. */}
+                          {orphanedRowsFor(m.key).map((r) => (
+                            <li key={r.id} className="flex flex-wrap items-center gap-2">
+                              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                <span className="truncate text-sm font-medium text-ledger-faint">
+                                  Branch no longer in this chain
+                                </span>
+                              </span>
+                              <span className="text-[11px] text-ledger-muted">
+                                {r.value !== null && r.value !== undefined
+                                  ? `Was overridden to ${displayValue(m, r.value)}`
+                                  : r.pending
+                                    ? `${displayValue(m, r.pending.value)} still pending`
+                                    : 'No active target'}
+                              </span>
+                              {/* Owner only — the same "never render a control that
+                                  will 403" rule as everywhere else on this screen.
+                                  deleteTarget is owner-only, so an executive gets the
+                                  row without a button that would just fail. */}
+                              {isOwner ? (
+                                <button
+                                  type="button"
+                                  disabled={busy === r.id}
+                                  onClick={() => clear(r.id)}
+                                  className="text-xs font-medium text-danger-600 hover:underline disabled:opacity-40"
+                                >
+                                  Clear
+                                </button>
+                              ) : null}
+                            </li>
+                          ))}
                         </ul>
                       ) : null}
                     </div>

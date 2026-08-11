@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../../../../api/group.js', () => ({
@@ -38,8 +38,14 @@ describe('PnlTab target annotation', () => {
   it('states met and missed in words, not only in colour', async () => {
     getGroupPnl.mockResolvedValue(withTargets);
     renderTab();
-    expect(await screen.findByText(/on target/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/over target|under target/i).length).toBeGreaterThan(0);
+    const met = await screen.findByText(/on target/i);
+    const missed = screen.getAllByText(/over target|under target/i);
+    expect(missed.length).toBeGreaterThan(0);
+    // The label alone isn't the guard: the spec requires state carried by an
+    // icon AND a label, never colour alone. Without the icon assertion this
+    // test would still pass with TargetMetIcon deleted from the verdict.
+    expect(met.querySelector('svg')).toBeTruthy();
+    expect(missed[0].querySelector('svg')).toBeTruthy();
   });
 
   it('leads with the gap as a number, not only a percentage', async () => {
@@ -53,7 +59,22 @@ describe('PnlTab target annotation', () => {
   it('marks a branch whose target was overridden', async () => {
     getGroupPnl.mockResolvedValue(withTargets);
     renderTab();
-    expect(await screen.findByText(/branch target/i)).toBeInTheDocument();
+    // Bandra's target has source: 'branch' (an override); Andheri's has
+    // source: 'chain' (the default). Matching "branch target" ANYWHERE in the
+    // DOM would pass even if it were misattributed to Andheri, so scope each
+    // assertion to that branch's own Detail-table row. Both names also appear
+    // in the "By branch" bars above the table, so pick the match that sits in
+    // a <tr> rather than assuming there's only one.
+    const rowFor = async (name) => {
+      const matches = await screen.findAllByText(name);
+      const row = matches.map((el) => el.closest('tr')).find(Boolean);
+      if (!row) throw new Error(`No Detail table row found for "${name}"`);
+      return row;
+    };
+    const andheriRow = await rowFor('Andheri');
+    const bandraRow = await rowFor('Bandra');
+    expect(within(bandraRow).getByText(/branch target/i)).toBeInTheDocument();
+    expect(within(andheriRow).queryByText(/branch target/i)).toBeNull();
   });
 
   it('says how many branches a partial chain target covers, and gives no verdict', async () => {
