@@ -26,15 +26,31 @@ The cost of that honesty is real and accepted: connecting Google stays a two-cli
 
 ## 3. Server
 
-New routes under `/api/v1/group/marketing/*`, built on **`forEachBranch`** (`services/groupFanout.js`) — the same helper the chain reports already use. Reusing it matters for three reasons beyond DRY:
+New routes under `/api/v1/group/marketing/*`. **Two different mechanisms, chosen per operation** — an earlier draft of this spec said "built on `forEachBranch`" throughout, which is wrong for the reads and would have shipped broken pagination.
 
-- it already returns `{ restaurantId, name, city, access, value | error | skipped }` per branch, which is exactly the shape an aggregate view needs;
-- it already runs branches concurrently and turns a single branch's failure into `{ error }` rather than failing the whole request — one broken branch must not blank the chain feed;
-- **it already has a `writesOnly` mode that skips view-only branches** and reports them as `{ skipped: 'view-only' }`. A chain broadcast must not write to a branch the chain only has read access to, and that rule is already implemented and tested.
+### Reads: one `$in` query, not a fan-out
 
-### Reads
+`MarketingReview`, `CateringLead` and `MarketingScan` are plain collections keyed by `restaurantId`, and all three index it. The chain feed is therefore one query:
 
-Fan out, merge, tag each row with its branch, and surface per-branch failure rather than hiding it. A branch that errors appears in the response as an error, so the UI can say "Bandra could not be reached" instead of quietly showing 2 branches' reviews as if that were all of them.
+```js
+MarketingReview.find({ restaurantId: { $in: branchIds } }).sort({ createdAt: -1 }).skip(…).limit(…)
+```
+
+**Fanning out cannot paginate.** Taking 50 rows from each of three branches and merging gives 150 rows to sort and slice, and "page 2" has no coherent meaning — the second page of a merge is not the merge of second pages. A single `$in` sorts and pages the real chain feed, in one round trip instead of N.
+
+`forEachBranch` is right where the chain reports use it, because those invoke `runSalesReport` — a per-branch *computation*. A review feed is not a computation.
+
+Per-branch counts (the "Andheri 7 · Bandra 5" breakdown) come from one `$group` on `restaurantId`, again in a single query.
+
+### Writes: `forEachBranch` with `writesOnly`
+
+Here the fan-out is exactly right, and already does the hard part:
+
+- it returns `{ restaurantId, name, city, access, value | error | skipped }` per branch;
+- it runs branches concurrently and turns one branch's failure into `{ error }` rather than failing the request;
+- **its `writesOnly` mode skips view-only branches** and reports `{ skipped: 'view-only' }` — the precise rule a chain broadcast needs, already implemented and tested.
+
+Writes are slice 2; this is recorded here so the boundary is deliberate rather than discovered.
 
 ### Writes
 
