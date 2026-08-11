@@ -116,10 +116,18 @@ const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
  * An outlet on printed tickets has no board. /kitchen still resolves — it is
  * bookmarked on counter tablets and bound to the `k` shortcut — but it explains
  * itself instead of rendering an empty board or bouncing somewhere unexpected.
+ *
+ * `.kds-board` is the one hook every KDS view (RailView, CafeView, the generic
+ * fallback, KitchenDisplayOff) shares — see index.css's scoped `:focus-visible`
+ * rule, which targets D-pad-navigable focus rings at this subtree only.
  */
 function KitchenRoute() {
   const restaurant = useRestaurant();
-  return kitchenDisplayEnabled(restaurant) ? <KitchenDisplay /> : <KitchenDisplayOff />;
+  return (
+    <div className="kds-board">
+      {kitchenDisplayEnabled(restaurant) ? <KitchenDisplay /> : <KitchenDisplayOff />}
+    </div>
+  );
 }
 
 function App() {
