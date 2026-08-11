@@ -105,11 +105,15 @@ resolution simply falls through. This was an explicit requirement.
 `buildPnlData` returns a `combined` block alongside the branches. Its target is
 derived, and the two kinds derive differently:
 
-- **Money:** sum each live branch's resolved per-day target × days. If some
-  branches have no target, return `partial: true` and the count, so the UI can
-  say "target covers 3 of 5 branches" rather than implying a whole-chain number.
-- **Ratio:** a target only if **every live branch resolves to the same value**.
-  Otherwise return `mixed: true` and show no chain-level comparison.
+- **A verdict at all only when every live branch has a target for that metric.**
+  Otherwise return `partial: true` with the covered/total counts and no
+  comparison. The chain total sums *every* live branch, so measuring it against
+  a target that covers only some of them flatters the chain by exactly the
+  branches nobody set a target for — a chain "beating" a revenue target using
+  revenue from two outlets that were never in it.
+- **Money, full coverage:** sum each branch's resolved per-day target × days.
+- **Ratio, full coverage:** a target only if **every live branch resolves to the
+  same value**. Otherwise `mixed: true` and no comparison.
 
 Never average percentages across branches. The arithmetic mean of branch food-cost
 targets is not the chain's food-cost target — a revenue-weighted blend would be,
@@ -320,8 +324,9 @@ current behaviour of the P&L screen.
   exists; a branch added after the target inherits it with no write.
 - **Scaling:** a per-day money target over a 30-day range compares against
   `perDay × 30`; a ratio target compares unscaled over any range.
-- **Combined:** money sums and reports `partial` when a branch has no target;
-  ratio returns `mixed` when branches disagree and never averages them.
+- **Combined:** money sums under full coverage; `partial` with no verdict when
+  any live branch lacks the target; ratio returns `mixed` when branches disagree
+  and never averages them.
 - **Authorisation — bite-test each gate by reverting it:**
   - an executive with `finance` gets `pending`, not `active`
   - an executive holding `finance:approve` is still **403** on the decision route
