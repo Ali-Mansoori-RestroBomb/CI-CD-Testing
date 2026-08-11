@@ -3,6 +3,7 @@ import { authenticate, requireGroupContext } from '../middleware/auth.middleware
 import { enforceGroupPermissions, requireChainOwner } from '../middleware/groupPermissions.middleware.js';
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
+import * as groupTarget from '../controllers/groupTarget.controller.js';
 import * as groupTeam from '../controllers/groupTeam.controller.js';
 import * as groupMarketing from '../controllers/groupMarketing.controller.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
@@ -17,7 +18,7 @@ const router = Router();
  * customer is looking at. `:rid` covers branch entry, `:mid` the Team routes.
  * The superadmin router has carried the same guard since it was written.
  */
-router.use(validateObjectId('rid', 'mid'));
+router.use(validateObjectId('rid', 'mid', 'tid'));
 
 /**
  * Every chain-console route runs the same three gates, in this order:
@@ -77,6 +78,11 @@ router.get('/group/finance/gst', ...chainGate, getGroupGst);
 router.get('/group/finance/cash', ...chainGate, getGroupCash);
 router.get('/group/finance/approvals', ...chainGate, getGroupApprovals);
 router.post('/group/finance/approvals/:rid/:expenseId', ...chainGate, actGroupApproval);
+
+// Targets. Reads and proposals ride the `finance` module — a CFO holding it is
+// exactly who should reach these. The owner-only half is mounted below.
+router.get('/group/finance/targets', ...chainGate, groupTarget.listTargets);
+router.put('/group/finance/targets', ...chainGate, groupTarget.upsertTarget);
 
 // Marketing reads. On chainGate, not ownerGate — unlike member management and
 // history, this is delegable work: a CMO holding the `marketing` tick is

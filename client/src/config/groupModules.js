@@ -33,12 +33,13 @@ export const GROUP_MODULES = [
   {
     key: 'finance',
     label: 'Finance',
-    hint: 'P&L, GST, cash position, expense approvals',
+    hint: 'P&L, GST, cash position, expense approvals, targets',
     segments: [
       { key: 'pnl', label: 'Profit & loss' },
       { key: 'gst', label: 'GST' },
       { key: 'cash', label: 'Cash position' },
       { key: 'approvals', label: 'Expense approvals' },
+      { key: 'targets', label: 'Targets' },
     ],
     actions: [
       { key: 'approve', label: 'Approve or reject expenses' },
