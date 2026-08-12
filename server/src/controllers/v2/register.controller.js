@@ -244,16 +244,20 @@ export async function patchRegister(req, res, next) {
       if (u.counted !== undefined) {
         entry.counted = u.counted === null ? null : round3(u.counted);
         if (entry.counted === null) {
-          // NOT dead code, even though nothing today ever writes a non-null
-          // value into these three fields (buildRegisterBody only ever
-          // recomputes them transiently for the response). Task 6's submit
-          // freezes the computed variance/variancePercent/band onto the entry,
-          // so a closed register is a record of what was decided rather than
-          // something that re-derives on every read. Task 7's reopen then
-          // leaves those frozen figures in place while counts go back to
-          // editable — so clearing them here is what stops a re-opened,
-          // uncounted row from showing a stale band. Not reachable before
-          // Task 6 lands, which is why there is no test for this branch yet.
+          // NOT dead code, even though nothing today ever reads these three
+          // fields back out of storage: buildRegisterBody always recomputes
+          // variance/variancePercent/band transiently via computeVariance on
+          // every read, so a stale value sitting here could never actually
+          // reach a response — clearing them is not what protects a read.
+          // Task 6's submit freezes the computed figures onto the entry so a
+          // CLOSED register is a record of what was decided. Task 7's reopen
+          // then leaves those frozen figures in place while counts go back to
+          // editable, which is what can leave counted: null sitting next to a
+          // stale variance/band on disk. Clearing them here is about keeping
+          // the PERSISTED document self-consistent — an uncounted row should
+          // not carry a band in storage — not about what any current reader
+          // sees. Not reachable before Task 6 lands, which is why there is no
+          // test for this branch yet.
           entry.variance = null;
           entry.variancePercent = null;
           entry.band = null;
@@ -365,26 +369,59 @@ export async function submitRegister(req, res, next) {
  *     type, from any time). That is what makes the legacy version
  *     destructive wherever the invariant does not already hold, and it would
  *     remain wrong here even though the v2 invariant does hold, because it
- *     launders any drift into "correct" and destroys the evidence of it.
+ *     launders any drift into "correct" and destroys the evidence of it. It
+ *     is observably wrong on THIS data too, deletion aside: summing every row
+ *     for an ingredient after further movement has happened since the submit
+ *     counts the original, un-reversed delta once and never offsets it — see
+ *     test (c), which pins the correct figure against exactly that.
  *   - it does not write `stock` directly (legacy: `Ingredient.updateOne({
  *     $set: { currentStock } })`). Only applyStockChange may.
  *
  * The role check is first, before the register is even looked up, so a
  * non-owner cannot distinguish a register that exists from one that does not.
  *
- * Shared-referenceId subtlety: the reversal rows below are written with the
- * SAME referenceId (submission.submitId) as the rows they reverse — that is
- * intentional, the pair belongs to one generation. A naive
- * `StockLog.find({ referenceId })` on a LATER reopen could in principle pick
- * up an earlier generation's reversal rows too. It cannot in practice,
- * because (1) each submit mints a fresh submitId, so a later generation's
- * rows are never found by an earlier submitId, and (2) `reversedAt` is
- * stamped on this exact submission below, so the "latest submission with
- * reversedAt: null" selector above can never select this same submission —
- * and therefore this same submitId — again. A submission (and its submitId)
- * is queried by this handler at most once. Verified by test (f): submit,
- * reopen, submit, reopen — the second reopen reverses only the second
- * generation's -2, landing back on 5, not the first generation's rows.
+ * Concurrency: the submission is claimed with an atomic `findOneAndUpdate`
+ * BEFORE any stock is touched, so two simultaneous reopens cannot both
+ * reverse the same submission — the loser's filter no longer matches once the
+ * winner's update has landed, and it gets a 409. This is load-bearing in a
+ * way verifyLedgerInvariant cannot substitute for: two reversals of the same
+ * rows are each, individually, perfectly valid ledger entries, so the
+ * invariant holds right through a double-reversal — it is blind to this one.
+ * Only the claim prevents it. Same first-to-ack shape as getRegister's
+ * creation race and orderStockClaim.claimWholeOrderRestore elsewhere in this
+ * codebase. Verified by test (j): two concurrent reopens, exactly one 200 and
+ * one 409, stock lands on the single-reversal figure.
+ *
+ * Shared-referenceId subtlety: the reversal rows are written with the SAME
+ * referenceId (submission.submitId) as the rows they reverse — intentional,
+ * the pair belongs to one generation. Two things keep a later reopen from
+ * ever re-finding an earlier reversal:
+ *   1. Every submission mints its own submitId (submitRegister), so a later
+ *      generation's `StockLog.find({ referenceId })` structurally cannot
+ *      return an earlier generation's rows, original or reversal — different
+ *      id entirely.
+ *   2. Within one generation, the claim above stamps `reversedAt` on the
+ *      submission BEFORE this handler reads a single StockLog row, so the
+ *      "latest submission with reversedAt: null" selector can never select
+ *      an already-claimed submitId again while its claim stands.
+ * The one path where a submitId IS legitimately re-queried: applyStockChange
+ * throws after the claim above already succeeded. Left alone that would
+ * strand the register "reopened" while the original submit's stock effect is
+ * silently never undone — worse than the failure itself — so the claim is
+ * handed back (reversedAt cleared, status restored) and a retry can complete
+ * it, mirroring orderStockClaim's claim/release pairing. That retry is safe,
+ * not a double-reversal: applyStockChange validates every row before writing
+ * any of them, so the ordinary failure writes nothing and the retry finds the
+ * same, still-unreversed rows it would have found the first time. (A failure
+ * of the write itself, after some rows already landed, is the same narrow,
+ * already-documented interrupted-write risk applyStockChange's own module
+ * comment accepts — not one introduced here.) If the release update ALSO
+ * fails, the claim is stranded and needs a manual repair, the same residual
+ * risk releaseWholeOrderRestore's own comment accepts rather than solves.
+ *
+ * lastCountedAt is deliberately NOT reset here. A reversed count still means
+ * someone physically counted that shelf; reopening corrects the number, not
+ * the fact that a count happened.
  */
 export async function reopenRegister(req, res, next) {
   try {
@@ -396,39 +433,76 @@ export async function reopenRegister(req, res, next) {
     const date = parseRegisterDate(req.params.date);
     if (!date) return bad(res, 'Date must be YYYY-MM-DD');
 
-    const doc = await DailyStock.findOne({ restaurantId, date });
-    if (!doc) return res.status(404).json({ error: 'No register for that date' });
-    if (doc.status !== 'submitted') return bad(res, 'This register is not closed');
+    const existing = await DailyStock.findOne({ restaurantId, date })
+      .select('status submissions').lean();
+    if (!existing) return res.status(404).json({ error: 'No register for that date' });
+    if (existing.status !== 'submitted') return bad(res, 'This register is not closed');
 
-    const submission = [...doc.submissions].reverse().find((s) => !s.reversedAt);
-    if (!submission) return bad(res, 'Nothing to reverse');
+    const target = [...existing.submissions].reverse().find((s) => !s.reversedAt);
+    if (!target) return bad(res, 'Nothing to reverse');
 
-    const rows = await StockLog.find({
-      restaurantId,
-      referenceType: 'daily_stock',
-      referenceId: submission.submitId,
-    }).select('ingredientId quantity').lean();
-
-    if (rows.length) {
-      await applyStockChange(
-        restaurantId,
-        rows.map((r) => ({ ingredientId: r.ingredientId, delta: -r.quantity })),
-        {
-          type: 'adjustment',
-          referenceType: 'daily_stock',
-          referenceId: submission.submitId,
-          performedBy: req.user?.id,
-          note: `Reopened the ${req.params.date} register`,
+    // The claim: conditional on `status: 'submitted'` AND this exact
+    // submission still being unreversed. A concurrent winner flips both
+    // before a loser's own findOneAndUpdate is evaluated, so the loser's
+    // filter simply no longer matches — no stock work has happened for
+    // either caller yet.
+    const claimed = await DailyStock.findOneAndUpdate(
+      {
+        _id: existing._id,
+        status: 'submitted',
+        submissions: { $elemMatch: { submitId: target.submitId, reversedAt: null } },
+      },
+      {
+        $set: {
+          'submissions.$.reversedAt': new Date(),
+          'submissions.$.reversedBy': req.user?.id,
+          status: 'draft',
         },
-      );
+      },
+      { new: true },
+    );
+    if (!claimed) {
+      return res.status(409).json({ error: 'This register was already reopened' });
     }
 
-    submission.reversedAt = new Date();
-    submission.reversedBy = req.user?.id;
-    doc.status = 'draft';
-    await doc.save();
+    try {
+      const rows = await StockLog.find({
+        restaurantId,
+        referenceType: 'daily_stock',
+        referenceId: target.submitId,
+      }).select('ingredientId quantity').lean();
 
-    res.json({ ok: true, reversed: rows.length });
+      let applied = 0;
+      if (rows.length) {
+        ({ applied } = await applyStockChange(
+          restaurantId,
+          rows.map((r) => ({ ingredientId: r.ingredientId, delta: -r.quantity })),
+          {
+            type: 'adjustment',
+            referenceType: 'daily_stock',
+            referenceId: target.submitId,
+            performedBy: req.user?.id,
+            note: `Reopened the ${req.params.date} register`,
+          },
+        ));
+      }
+
+      return res.json({ ok: true, reversed: applied });
+    } catch (err) {
+      await DailyStock.updateOne(
+        { _id: existing._id, 'submissions.submitId': target.submitId },
+        {
+          $set: {
+            'submissions.$.reversedAt': null,
+            'submissions.$.reversedBy': null,
+            status: 'submitted',
+          },
+        },
+      ).catch((releaseErr) => {
+        console.error('[reopenRegister] could not release the reopen claim:', releaseErr.message);
+      });
+      throw err;
+    }
   } catch (err) {
     next(err);
   }

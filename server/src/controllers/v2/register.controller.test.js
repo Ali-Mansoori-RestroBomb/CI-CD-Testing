@@ -597,10 +597,26 @@ describe('reopenRegister', () => {
     // fold this into a full recomputation; this one must ignore it entirely.
     const other = await make({ name: 'Rice', countCadence: 'never' });
     await ledger.applyStockChange(RID, [{ ingredientId: other._id, delta: 99 }], { type: 'purchase' });
-    await submittedRegister();
+    const ing = await submittedRegister();
+
+    // Movement AFTER the submit, BEFORE the reopen — the case that actually
+    // discriminates. Stock is 4 (post-submit) going into this. A correct
+    // reopen writes a compensating +1 on top of whatever stock is NOW
+    // (4 + 7 = 11), landing on 12. A "whole-ledger recompute" — summing every
+    // row for the ingredient instead of writing a new compensating row, the
+    // shape you would get by bolting "don't delete" onto legacy's algorithm
+    // without otherwise fixing it — would instead sum 10 - 5 - 1 + 7 = 11: the
+    // original, un-reversed -1 counted once and never offset. Without this
+    // +7, test (a) alone cannot tell these two algorithms apart, because both
+    // happen to land on 5 when nothing moves in between.
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 7 }], { type: 'purchase' });
 
     await ctrl.reopenRegister(mockReq(), mockRes(), (e) => { throw e; });
     assert.equal((await Ingredient.findById(other._id).lean()).stock, 99, 'an untouched ingredient must not move');
+    assert.equal(
+      (await Ingredient.findById(ing._id).lean()).stock, 12,
+      'a compensating row on top of later movement (12), not a whole-ledger resum (11)',
+    );
     await assertInvariant();
   });
 
@@ -609,6 +625,7 @@ describe('reopenRegister', () => {
     await ctrl.reopenRegister(mockReq(), mockRes(), (e) => { throw e; });
     const doc = await DailyStock.findOne({ restaurantId: RID });
     assert.equal(doc.entries[0].counted, 4);
+    await assertInvariant();
   });
 
   it('(e) the submission is marked reversed', async () => {
@@ -616,6 +633,7 @@ describe('reopenRegister', () => {
     await ctrl.reopenRegister(mockReq(), mockRes(), (e) => { throw e; });
     const doc = await DailyStock.findOne({ restaurantId: RID });
     assert.ok(doc.submissions[0].reversedAt instanceof Date);
+    await assertInvariant();
   });
 
   it('(f) submit, reopen, submit, reopen — each reverses only its own generation', async () => {
@@ -651,6 +669,7 @@ describe('reopenRegister', () => {
     const res = mockRes();
     await ctrl.reopenRegister(mockReq({ role: 'manager' }), res, (e) => { throw e; });
     assert.equal(res.statusCode, 403);
+    await assertInvariant();
   });
 
   it('(i) the role check runs before anything else, so a non-owner learns nothing', async () => {
@@ -659,5 +678,37 @@ describe('reopenRegister', () => {
       mockReq({ role: 'cashier', params: { date: '2026-08-09' } }), res, (e) => { throw e; },
     );
     assert.equal(res.statusCode, 403, 'not the 404 an owner would get for a missing register');
+  });
+
+  it('(j) two concurrent reopens do not double-reverse — one wins, the other 409s', async () => {
+    // Unlike (h)/(i), this has to be a genuine race: two check-then-act calls
+    // fired sequentially would never collide, since the first would already
+    // have stamped reversedAt before the second even reads the doc. Promise.all
+    // fires both requests before either has committed anything, so both reach
+    // the atomic claim while the submission is still unreversed — only one
+    // findOneAndUpdate can win it.
+    const ing = await submittedRegister();
+
+    const fire = async () => {
+      const res = mockRes();
+      await ctrl.reopenRegister(mockReq(), res, (e) => { throw e; });
+      return res;
+    };
+    const [res1, res2] = await Promise.all([fire(), fire()]);
+
+    const statuses = [res1.statusCode, res2.statusCode].sort();
+    assert.deepEqual(statuses, [200, 409], 'exactly one caller wins the claim, the other is refused');
+
+    assert.equal(
+      (await Ingredient.findById(ing._id).lean()).stock, 5,
+      'reversed exactly once, not twice — a double-reversal would land on 6',
+    );
+
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.status, 'draft');
+    assert.equal(doc.submissions.length, 1);
+    assert.ok(doc.submissions[0].reversedAt instanceof Date);
+
+    await assertInvariant();
   });
 });
