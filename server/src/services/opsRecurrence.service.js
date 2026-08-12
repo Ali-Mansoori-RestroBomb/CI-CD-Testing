@@ -25,6 +25,19 @@ function parseYmd(ymd) {
   return d;
 }
 
+/**
+ * True for a real calendar date in 'YYYY-MM-DD' form.
+ *
+ * Exposed so callers outside this file (the ops-today endpoint, for one) can
+ * refuse an impossible date up front — '2026-02-30' round-trips through
+ * `Date.UTC` as March 2nd, so a shape-only regex accepts it and would go on
+ * to materialise and store a run for a date that never happened. Reuses
+ * `parseYmd` rather than duplicating its round-trip check.
+ */
+export function isValidYmd(ymd) {
+  return parseYmd(ymd) !== null;
+}
+
 export function appliesOn(recurrence, ymd) {
   const d = parseYmd(ymd);
   if (!d || !recurrence || !RECURRENCE_KINDS.includes(recurrence.kind)) return false;

@@ -175,6 +175,26 @@ export const requireInventoryAccess = [authenticate, requireRestaurantRole('owne
 /** Order list + status transitions: shared by the KDS (kitchen/supervisor) and the QSR counter (cashier collects → advances the order). */
 export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'), enforceModulePermissions];
 
+/**
+ * Daily operations checklist: viewing today's run and ticking a task.
+ *
+ * Wider than every other export above on purpose — building a process
+ * (`requireOwnerOrManager`, in ops.routes.js's `buildGate`) is owner/manager
+ * work, but DOING the checklist is not: the cashier counts the register, the
+ * kitchen preps stock, a captain runs the floor. This lists every non-custom
+ * `Staff.role` (see `STAFF_ROLES` in models/OpsProcess.js, which a task's
+ * `assignee.role` can already be set to) plus `owner` — anyone a task could
+ * be assigned to must be able to reach the endpoint that completes it, or
+ * assignment is decoration. A from-scratch custom role still goes through
+ * `enforceModulePermissions`'s strict allow-list, same as every other gate
+ * here — narrowing access is that layer's job, not this one's.
+ */
+export const requireOpsAccess = [
+  authenticate,
+  requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'),
+  enforceModulePermissions,
+];
+
 /** Any authenticated user with restaurantId (for GET /me). */
 export function requireRestaurantAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });

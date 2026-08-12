@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appliesOn, RECURRENCE_KINDS } from './opsRecurrence.service.js';
+import { appliesOn, isValidYmd, RECURRENCE_KINDS } from './opsRecurrence.service.js';
 
 // 2026-08-12 is a Wednesday (day 3). 2026-08-16 is a Sunday (day 0).
 
@@ -96,4 +96,25 @@ test('impossible dates are rejected: month 13', () => {
 test('valid leap day is accepted', () => {
   // 2028 is a leap year. Feb 29 should be valid and a daily task should apply.
   assert.equal(appliesOn({ kind: 'daily' }, '2028-02-29'), true);
+});
+
+// isValidYmd: the exported round-trip check the ops-today endpoint uses to
+// refuse an impossible date rather than silently falling back to today or
+// storing a run under a date that never happened.
+test('isValidYmd accepts a real calendar date', () => {
+  assert.equal(isValidYmd('2026-08-12'), true);
+  assert.equal(isValidYmd('2028-02-29'), true);
+});
+
+test('isValidYmd rejects an impossible date', () => {
+  assert.equal(isValidYmd('2026-02-30'), false);
+  assert.equal(isValidYmd('2026-02-29'), false); // not a leap year
+  assert.equal(isValidYmd('2026-13-01'), false);
+});
+
+test('isValidYmd rejects junk and malformed shapes', () => {
+  assert.equal(isValidYmd('not-a-date'), false);
+  assert.equal(isValidYmd(''), false);
+  assert.equal(isValidYmd(undefined), false);
+  assert.equal(isValidYmd(null), false);
 });

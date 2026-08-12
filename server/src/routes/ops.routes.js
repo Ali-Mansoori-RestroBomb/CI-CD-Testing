@@ -1,14 +1,17 @@
 import express from 'express';
+import multer from 'multer';
 import Restaurant from '../models/Restaurant.js';
-import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
+import { requireOwnerOrManager, requireOpsAccess } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 // Named `processCtrl`, not `process` — the brief's `import * as process`
 // shadows Node's global `process` object for the whole module scope. Harmless
 // today (nothing here reads `process.env`), but a footgun for whoever edits
 // this file next.
 import * as processCtrl from '../controllers/opsProcess.controller.js';
+import * as run from '../controllers/opsRun.controller.js';
 
 const router = express.Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 /**
  * Per-store opt-in. 404 rather than 403: a store without the flag should look
@@ -95,9 +98,41 @@ function buildGate(...idParams) {
   return [...requireOwnerOrManager, validateObjectId(...idParams), requireOutletMatch, requireOpsFlag];
 }
 
+/**
+ * Same chain, same order, as `buildGate` — but with `requireOpsAccess` in
+ * place of `requireOwnerOrManager`.
+ *
+ * Designing a process (above) is owner/manager work; DOING today's checklist
+ * is not — the cashier, kitchen and captain all tick tasks, so the routes
+ * below (Tasks 5/6) need every role a task can be assigned to, not just the
+ * two that can build one. `requireOutletMatch` and `requireOpsFlag` stay
+ * exactly as strict either way: widening who may tick a box never widens
+ * which outlet's boxes they may tick, or whether the outlet has ops at all.
+ */
+function buildAccessGate(...idParams) {
+  return [...requireOpsAccess, validateObjectId(...idParams), requireOutletMatch, requireOpsFlag];
+}
+
 router.get('/:restaurantId/ops/processes', ...buildGate('restaurantId'), processCtrl.listProcesses);
 router.post('/:restaurantId/ops/processes', ...buildGate('restaurantId'), processCtrl.createProcess);
 router.patch('/:restaurantId/ops/processes/:pid', ...buildGate('restaurantId', 'pid'), processCtrl.updateProcess);
 router.delete('/:restaurantId/ops/processes/:pid', ...buildGate('restaurantId', 'pid'), processCtrl.deleteProcess);
+
+router.get('/:restaurantId/ops/today', ...buildAccessGate('restaurantId'), run.getToday);
+router.post(
+  '/:restaurantId/ops/runs/:runId/entries/:taskId',
+  ...buildAccessGate('restaurantId', 'runId', 'taskId'),
+  run.tickEntry,
+);
+router.post(
+  '/:restaurantId/ops/photo',
+  ...buildAccessGate('restaurantId'),
+  (req, res, next) => upload.single('file')(req, res, (err) => {
+    if (err instanceof multer.MulterError) return res.status(400).json({ error: err.message });
+    if (err) return next(err);
+    next();
+  }),
+  run.uploadOpsPhoto,
+);
 
 export default router;

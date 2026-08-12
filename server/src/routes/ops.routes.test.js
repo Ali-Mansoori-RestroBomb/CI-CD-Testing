@@ -23,7 +23,7 @@ import request from 'supertest';
  * pattern `kdsRouteScope.test.js` uses to prove the KDS device's route scope.
  */
 describe('ops routes — the middleware chain, not just the controllers', () => {
-  let mongod, app, Restaurant, OpsProcess, Session, signToken;
+  let mongod, app, Restaurant, OpsProcess, OpsRun, Session, signToken;
   let restaurant, otherRestaurant, ownerToken;
 
   /** A real staff session: a signed JWT plus the Session row `authenticate` looks up. */
@@ -45,6 +45,7 @@ describe('ops routes — the middleware chain, not just the controllers', () => 
     await mongoose.connect(mongod.getUri());
     Restaurant = (await import('../models/Restaurant.js')).default;
     OpsProcess = (await import('../models/OpsProcess.js')).default;
+    OpsRun = (await import('../models/OpsRun.js')).default;
     Session = (await import('../models/Session.js')).default;
     ({ signToken } = await import('../services/auth.service.js'));
     app = (await import('../app.js')).default;
@@ -52,7 +53,7 @@ describe('ops routes — the middleware chain, not just the controllers', () => 
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
   beforeEach(async () => {
-    await Promise.all([Restaurant.deleteMany({}), OpsProcess.deleteMany({}), Session.deleteMany({})]);
+    await Promise.all([Restaurant.deleteMany({}), OpsProcess.deleteMany({}), OpsRun.deleteMany({}), Session.deleteMany({})]);
     restaurant = await Restaurant.create({
       name: 'Ops Cafe', slug: 'ops-' + Date.now() + Math.random().toString(36).slice(2, 6), orderType: 'delivery',
       owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
@@ -184,5 +185,84 @@ describe('ops routes — the middleware chain, not just the controllers', () => 
       .send({ name: 'Hijacked', tasks: [] });
     assert.equal(res.status, 403, JSON.stringify(res.body));
     assert.equal(await OpsProcess.countDocuments({ restaurantId: otherRestaurant._id }), 0);
+  });
+
+  // ---------------------------------------------------------------- Task 5:
+  // /ops/today and /ops/runs/:runId/entries/:taskId run on `buildAccessGate`
+  // (requireOpsAccess), not `buildGate` (requireOwnerOrManager) — a wider
+  // role gate is the whole point, since the checklist is ticked by whoever is
+  // on the floor. `requireOutletMatch` and `requireOpsFlag` are the SAME
+  // middleware either way, so the ordering guarantee above must hold for
+  // these routes too.
+  //
+  // Unlike opsProcess.controller.js, opsRun.controller.js has no inline
+  // `ownsRestaurant`-style check — tickEntry only ever filters `OpsRun` by
+  // the URL's restaurantId, never compares it to the caller's own
+  // `req.user.restaurantId`. That comparison is `requireOutletMatch`'s job
+  // alone here, so if it were missing from the gate a caller from outlet A
+  // could tick outlet B's real run just by putting B's id in the URL — there
+  // is no controller-level fallback to mask that the way there is for
+  // /ops/processes. That is also why the cross-tenant check below MUST use a
+  // flag-OFF target: a flag-ON target would make a correctly-ordered chain
+  // and a chain missing requireOutletMatch look the same failure mode from
+  // the outside (both would eventually reach the controller, which does not
+  // 403 on its own), so only flag-OFF actually distinguishes "outlet match
+  // ran first" from "it didn't."
+
+  test('a cashier — not just an owner or manager — can view today\'s checklist', async () => {
+    const cashierToken = await issueUserToken({
+      restaurantId: restaurant._id, role: 'cashier', id: new mongoose.Types.ObjectId(),
+    });
+    const res = await request(app)
+      .get(`/api/v1/restaurants/${restaurant._id}/ops/today`)
+      .set('Authorization', `Bearer ${cashierToken}`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+  });
+
+  test('a kitchen staff member can tick a task — that is the point of the wider gate', async () => {
+    const p = await OpsProcess.create({
+      restaurantId: restaurant._id,
+      name: 'Daily operations',
+      tasks: [{ label: 'Opening photo', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' } }],
+    });
+    const kitchenToken = await issueUserToken({
+      restaurantId: restaurant._id, role: 'kitchen', id: new mongoose.Types.ObjectId(),
+    });
+    const today = await request(app)
+      .get(`/api/v1/restaurants/${restaurant._id}/ops/today`)
+      .set('Authorization', `Bearer ${kitchenToken}`);
+    assert.equal(today.status, 200, JSON.stringify(today.body));
+    const run = await OpsRun.findOne({ processId: p._id });
+    const taskId = run.entries[0].taskId;
+
+    const res = await request(app)
+      .post(`/api/v1/restaurants/${restaurant._id}/ops/runs/${run._id}/entries/${taskId}`)
+      .set('Authorization', `Bearer ${kitchenToken}`)
+      .send({});
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal((await OpsRun.findById(run._id)).entries[0].status, 'done');
+  });
+
+  test("a cashier cannot reach another outlet's checklist when that outlet's ops flag is OFF", async () => {
+    const cashierToken = await issueUserToken({
+      restaurantId: restaurant._id, role: 'cashier', id: new mongoose.Types.ObjectId(),
+    });
+    const res = await request(app)
+      .get(`/api/v1/restaurants/${otherRestaurant._id}/ops/today`)
+      .set('Authorization', `Bearer ${cashierToken}`);
+    assert.equal(res.status, 403, JSON.stringify(res.body));
+  });
+
+  test("nobody can tick another outlet's task by putting its id in the URL, when that outlet's ops flag is OFF", async () => {
+    // otherRestaurant has no real run — none is needed. If requireOutletMatch
+    // ran (or ran before requireOpsFlag) this never reaches OpsRun.findOne at
+    // all, so a made-up but well-formed id proves the gate on its own.
+    const fakeRunId = new mongoose.Types.ObjectId();
+    const fakeTaskId = new mongoose.Types.ObjectId();
+    const res = await request(app)
+      .post(`/api/v1/restaurants/${otherRestaurant._id}/ops/runs/${fakeRunId}/entries/${fakeTaskId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({});
+    assert.equal(res.status, 403, JSON.stringify(res.body));
   });
 });
