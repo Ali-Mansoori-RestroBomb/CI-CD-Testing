@@ -32,6 +32,14 @@ covers that spine, and nothing else.
 - Menu Q&A and guest-assist ear-whisper (**S2**, extends the existing P5/P6 addendum).
 - Inventory by voice, and the multi-vendor supplier schema it needs (**S4**).
 - The Kotlin Android app (**separate spec, parallel track** — see "Client shell").
+- **Layer 3 in-session speaker lock** (`ACCEPT_HI` / `REJECT_LO` hysteresis, continuity window,
+  drop-on-ambiguous) — fully designed in the 2026-07-18 spec, still P2 there, deliberately not
+  pulled into S0. With own-phone/own-login the 1-to-1 verify already covers most of what the
+  lock was protecting against; the lock earns its complexity on a shared mic, which is now the
+  less common case.
+- **Dropping the 22s open window for floor commands** — that addressing change is P2 in the
+  2026-07-18 spec and stays there. S0 only adds the reply window described below, which is
+  additive and does not touch existing floor behaviour.
 
 ### Decomposition map
 
@@ -115,6 +123,22 @@ Carried forward from the 2026-07-18 addendum, now applied per person:
 Additional rule for status writes: **a chef can only change an order Chotu actually asked him
 about.** Ambient "ho gaya" with no matching open question does nothing.
 
+### The reply window
+
+Carried forward from the 2026-07-18 addendum, and load-bearing for the kitchen loop: **when
+Chotu himself just asked, the next utterance is taken as the answer without a wake word**, for a
+bounded window. Making Ramesh say "suno chotu" to answer a question Chotu just put to him would
+be absurd, and the addressee is unambiguous — Chotu asked a specific person a specific thing.
+
+The window does **not** weaken the strict gate: voiceprint and grammar still apply to the reply,
+and the reply must still match an open question addressed to that person. Only the wake
+requirement is lifted, and only until the window closes. After it closes, answering late needs
+the wake word like any other command.
+
+The July addendum used ~8s for a floor conversation. The kitchen wants longer — a chef with his
+hands in a tandoor does not answer in eight seconds — so the window is a per-question parameter
+rather than a global constant, defaulting to 90s for kitchen questions.
+
 ## Data model
 
 **Reused as-is:** `Order.status`, `settings.kitchen.stations[]`, `MenuItem.prepTime`,
@@ -129,11 +153,24 @@ about.** Ambient "ho gaya" with no matching open question does nothing.
   per station is the single biggest schema gap between what exists and this vision. S0 adds the
   field; S3 owns the routing logic and UI on top of it.
 
+**Correction to the 2026-07-18 spec.** That document specifies `Staff.voiceprint`. What actually
+shipped is `Restaurant.voiceEnrollments[]` carrying a `staffId` — the implementation is the
+source of truth and this spec follows it. Do not "fix" it back to the Staff model.
+
+That spec also said enrollment should happen "in the staff's real conditions — their earphones,
+some noise". The `channel` field added here is that instinct made explicit and enforceable.
+
 ## Voice output path
 
-Fixed phrases ("ready hai kya?", "shuru karo", confirmations) and earcons render **on-device**:
-free, instant, and they survive a wifi drop. Server TTS is reserved for lines carrying real
-content — item names, totals, delay messages.
+Fixed phrases ("ready hai kya?", "shuru karo", confirmations) and earcons play **from device
+cache**: free, instant, and they survive a wifi drop. Server TTS is reserved for lines carrying
+real content — item names, totals, delay messages.
+
+**Those cached phrases are pre-rendered with Bulbul once and bundled — NOT synthesised by the
+device's own TTS engine.** This carries forward the 2026-07-18 decision verbatim: the marginal
+cost is ₹0 either way, but system TTS is a different, more robotic voice on exactly the lines
+staff hear most, and "no quality regression" is a first-class requirement. Same voice
+everywhere, at no running cost.
 
 **Provider seam.** `providers/piper.js` is already a complete self-hosted TTS provider but is
 never selected — `tts.instance.js` hardcodes Sarvam. S0 makes the provider selectable, which is
@@ -233,6 +270,10 @@ voiceprint; guest audio is transcribe-and-discard, never stored.
   kitchen, on Sip & Kush only: false-wake count across a shift, wake hit-rate at the pass vs
   the tandoor, battery at hour 6, and whether anyone pulls the earpiece out. "Does it work"
   stays open until this runs, whatever the unit tests say.
+
+Carried forward from the 2026-07-18 spec and worth repeating because it is easy to skip: **all
+thresholds are tuned on held-out real pilot data, never on synthetic.** The current wake model's
+own README is a standing example of what synthetic-only evaluation is worth.
 
 ## Scope of S0
 

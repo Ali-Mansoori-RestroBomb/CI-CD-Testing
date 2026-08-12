@@ -52,11 +52,11 @@ The heart of S0. Everything else is plumbing around this. It is pure so the whol
 **Interfaces:**
 - Consumes: nothing.
 - Produces:
-  - `createQuestion({ id, askedOf, about, expecting, escalateTo, firstAskAt, baseGapSec })` → `State`
+  - `createQuestion({ id, askedOf, about, expecting, escalateTo, firstAskAt, baseGapSec, replyWindowSec })` → `State`
   - `step(state, event, now)` → `{ state, actions }`
   - `nextGapSec(asksUsed, baseGapSec)` → `number`
-  - `State` = `{ id, askedOf, about: { orderId, itemId }, expecting, phase: 'pending'|'asked'|'answered'|'escalated'|'cancelled', asksUsed, maxAsks, nextAskAt, escalateTo, baseGapSec }`
-  - `Event` = `{ type: 'ASK_DUE' } | { type: 'REPLY', from, intent } | { type: 'CANCEL' } | { type: 'SESSION_LOST' }`
+  - `State` = `{ id, askedOf, about: { orderId, itemId }, expecting, phase: 'pending'|'asked'|'answered'|'escalated'|'cancelled', asksUsed, maxAsks, nextAskAt, escalateTo, baseGapSec, replyWindowSec, replyOpenUntil }`
+  - `Event` = `{ type: 'ASK_DUE' } | { type: 'REPLY', from, intent, woken } | { type: 'CANCEL' } | { type: 'SESSION_LOST' }`
   - `Action` = `{ type: 'WHISPER', to, lineId, params }` | `{ type: 'ESCALATE', to, lineId, params }` | `{ type: 'WRITE', intent, about }` | `{ type: 'SCHEDULE', at }`
 
 - [ ] **Step 1: Write the failing test**
@@ -102,10 +102,38 @@ describe('asking', () => {
   });
 });
 
+describe('the reply window — answering a question Chotu just asked needs no wake word', () => {
+  it('an un-woken reply inside the window is accepted', () => {
+    const asked = step(base(), { type: 'ASK_DUE' }, T0).state;
+    const { state } = step(asked, { type: 'REPLY', from: 'chef1', intent: 'done', woken: false }, T0 + 10_000);
+    assert.equal(state.phase, 'answered', 'making him say "suno chotu" to answer would be absurd');
+  });
+
+  it('an un-woken reply AFTER the window closes is ignored', () => {
+    const asked = step(base(), { type: 'ASK_DUE' }, T0).state;
+    const late = T0 + 91_000; // default window is 90s
+    const { state, actions } = step(asked, { type: 'REPLY', from: 'chef1', intent: 'done', woken: false }, late);
+    assert.equal(state.phase, 'asked');
+    assert.equal(actions.some((a) => a.type === 'WRITE'), false, 'ambient talk must not write once the window shuts');
+  });
+
+  it('a WOKEN reply is accepted at any time, window or not', () => {
+    const asked = step(base(), { type: 'ASK_DUE' }, T0).state;
+    const { state } = step(asked, { type: 'REPLY', from: 'chef1', intent: 'done', woken: true }, T0 + 600_000);
+    assert.equal(state.phase, 'answered');
+  });
+
+  it('each re-ask reopens the window', () => {
+    let s = step(base(), { type: 'ASK_DUE' }, T0).state;
+    s = step(s, { type: 'ASK_DUE' }, T0 + 200_000).state;
+    assert.equal(s.replyOpenUntil, T0 + 200_000 + 90_000);
+  });
+});
+
 describe('replies', () => {
   it('a reply from the asked person satisfies the question and writes', () => {
     const asked = step(base(), { type: 'ASK_DUE' }, T0).state;
-    const { state, actions } = step(asked, { type: 'REPLY', from: 'chef1', intent: 'done' }, T0 + 5_000);
+    const { state, actions } = step(asked, { type: 'REPLY', from: 'chef1', intent: 'done', woken: true }, T0 + 5_000);
     assert.equal(state.phase, 'answered');
     assert.deepEqual(actions.find((a) => a.type === 'WRITE'), {
       type: 'WRITE', intent: 'done', about: { orderId: 'o1', itemId: 'i1' },
@@ -114,21 +142,21 @@ describe('replies', () => {
 
   it('a reply from someone else does NOT satisfy it', () => {
     const asked = step(base(), { type: 'ASK_DUE' }, T0).state;
-    const { state, actions } = step(asked, { type: 'REPLY', from: 'chef2', intent: 'done' }, T0 + 5_000);
+    const { state, actions } = step(asked, { type: 'REPLY', from: 'chef2', intent: 'done', woken: true }, T0 + 5_000);
     assert.equal(state.phase, 'asked', 'still waiting on the person actually asked');
     assert.equal(actions.length, 0);
   });
 
   it('a reply to a question that was never asked writes nothing', () => {
-    const { state, actions } = step(base(), { type: 'REPLY', from: 'chef1', intent: 'done' }, T0);
+    const { state, actions } = step(base(), { type: 'REPLY', from: 'chef1', intent: 'done', woken: true }, T0);
     assert.equal(state.phase, 'pending');
     assert.equal(actions.some((a) => a.type === 'WRITE'), false);
   });
 
   it('an answered question ignores further replies (idempotent)', () => {
     const asked = step(base(), { type: 'ASK_DUE' }, T0).state;
-    const answered = step(asked, { type: 'REPLY', from: 'chef1', intent: 'done' }, T0 + 1).state;
-    const { actions } = step(answered, { type: 'REPLY', from: 'chef1', intent: 'done' }, T0 + 2);
+    const answered = step(asked, { type: 'REPLY', from: 'chef1', intent: 'done', woken: true }, T0 + 1).state;
+    const { actions } = step(answered, { type: 'REPLY', from: 'chef1', intent: 'done', woken: true }, T0 + 2);
     assert.equal(actions.length, 0);
   });
 });
@@ -176,8 +204,17 @@ export function nextGapSec(asksUsed, baseGapSec) {
   return baseGapSec * Math.pow(2, Math.max(0, asksUsed - 1));
 }
 
+/**
+ * How long after Chotu asks a question the answer may arrive WITHOUT a wake
+ * word. The 2026-07-18 addendum used ~8s for a floor conversation; a chef with
+ * his hands in a tandoor does not answer in eight seconds, so it is a
+ * per-question parameter rather than a global constant.
+ */
+export const DEFAULT_REPLY_WINDOW_SEC = 90;
+
 export function createQuestion({
   id, askedOf, about, expecting, escalateTo = null, firstAskAt, baseGapSec = 60,
+  replyWindowSec = DEFAULT_REPLY_WINDOW_SEC,
 }) {
   return {
     id,
@@ -190,6 +227,8 @@ export function createQuestion({
     nextAskAt: firstAskAt,
     escalateTo: escalateTo ? String(escalateTo) : null,
     baseGapSec,
+    replyWindowSec,
+    replyOpenUntil: 0,
   };
 }
 
@@ -213,8 +252,10 @@ export function step(state, event, now) {
       if (state.asksUsed >= state.maxAsks) return escalate(state, 'escalate_no_answer');
       const asksUsed = state.asksUsed + 1;
       const nextAskAt = now + nextGapSec(asksUsed, state.baseGapSec) * 1000;
+      // Asking opens (or reopens) the window in which an answer needs no wake word.
+      const replyOpenUntil = now + state.replyWindowSec * 1000;
       return {
-        state: { ...state, phase: 'asked', asksUsed, nextAskAt },
+        state: { ...state, phase: 'asked', asksUsed, nextAskAt, replyOpenUntil },
         actions: [
           { type: 'WHISPER', to: state.askedOf, lineId: `ask_${state.expecting}`, params: { ...state.about } },
           { type: 'SCHEDULE', at: nextAskAt },
@@ -227,6 +268,10 @@ export function step(state, event, now) {
       // asked can be answered. Ambient "ho gaya" must never write.
       if (String(event.from) !== state.askedOf) return { state, actions: [] };
       if (state.phase !== 'asked') return { state, actions: [] };
+      // Chotu just asked, so the addressee is unambiguous and no wake word is
+      // needed — but only until the window shuts. After that, answering late is
+      // an ordinary command and takes the wake word like any other.
+      if (!event.woken && now > state.replyOpenUntil) return { state, actions: [] };
       return {
         state: { ...state, phase: 'answered' },
         actions: [{ type: 'WRITE', intent: event.intent, about: { ...state.about } }],
@@ -481,11 +526,16 @@ Expected: FAIL — cannot find module `../lines.js`
 /**
  * Everything Chotu can say, split by where it is rendered.
  *
- * `device: true` lines are fixed phrases the Android app has pre-rendered: free,
- * instant, and they still work when the kitchen wifi drops. Only lines carrying
- * real content (item names, totals, delays) cost a server TTS call. The kitchen
- * loop asks the same handful of questions all service, so this split is the
- * difference between affordable and not.
+ * `device: true` lines are fixed phrases rendered ONCE with Bulbul and bundled
+ * with the app: free at the point of use, instant, and they still work when the
+ * kitchen wifi drops. Bundled Bulbul rather than the device's own TTS engine on
+ * purpose — the cost is identical but system TTS is a different, more robotic
+ * voice on exactly the lines staff hear most, and "no quality regression" is a
+ * first-class requirement (2026-07-18 spec).
+ *
+ * Only lines carrying real content (item names, totals, delays) cost a live TTS
+ * call. The kitchen loop asks the same handful of questions all service, so this
+ * split is the difference between affordable and not.
  */
 export const LINES = {
   ask_item_ready:      { device: true,  text: () => 'Ready hai kya?' },
@@ -1011,7 +1061,7 @@ The impure driver that ties Tasks 1, 2 and 5 together: load due questions, apply
 
 **Interfaces:**
 - Consumes: `step`, `createQuestion` (Task 1); whisper service (Task 5).
-- Produces: `createDialogRunner({ store, whisperer, applyWrite, now })` → `{ ask(params), onReply({ from, intent, orderId }), tick() }`. `store` is `{ findDue(now), findOpenFor(staffId), save(state), create(state) }`.
+- Produces: `createDialogRunner({ store, whisperer, applyWrite, now })` → `{ ask(params), onReply({ from, intent, woken }), tick() }`. `store` is `{ findDue(now), findOpenFor(staffId), save(state), create(state) }`. `woken` says whether the utterance carried a wake word; the machine uses it to enforce the reply window.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1050,16 +1100,19 @@ describe('dialog runner', () => {
   });
 
   it('a reply from the asked person applies the write', async () => {
-    const q = { ...createQuestion({ id: 'q1', askedOf: 's1', about: { orderId: 'o1' }, expecting: 'item_ready', firstAskAt: T0 }), phase: 'asked', asksUsed: 1 };
+    const q = {
+      ...createQuestion({ id: 'q1', askedOf: 's1', about: { orderId: 'o1' }, expecting: 'item_ready', firstAskAt: T0 }),
+      phase: 'asked', asksUsed: 1, replyOpenUntil: T0 + 90_000,
+    };
     const h = harness({ questions: [q] });
-    await h.runner.onReply({ from: 's1', intent: 'done' });
+    await h.runner.onReply({ from: 's1', intent: 'done', woken: false });
     assert.equal(h.writes.length, 1);
     assert.deepEqual(h.writes[0].about, { orderId: 'o1' });
   });
 
   it('a reply with no open question writes nothing', async () => {
     const h = harness({ questions: [] });
-    await h.runner.onReply({ from: 's1', intent: 'done' });
+    await h.runner.onReply({ from: 's1', intent: 'done', woken: true });
     assert.equal(h.writes.length, 0);
   });
 });
@@ -1114,10 +1167,10 @@ export function createDialogRunner({ store, whisperer, applyWrite, now = () => D
     }
   }
 
-  async function onReply({ from, intent }) {
+  async function onReply({ from, intent, woken = false }) {
     const q = await store.findOpenFor(from);
     if (!q) return null; // ambient speech with no open question never writes
-    const { state, actions } = step(q, { type: 'REPLY', from, intent }, now());
+    const { state, actions } = step(q, { type: 'REPLY', from, intent, woken }, now());
     await store.save(state);
     await perform(actions);
     return state;

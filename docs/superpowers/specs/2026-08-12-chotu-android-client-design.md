@@ -96,8 +96,11 @@ mechanism as the app.
 
 Two paths, matching the S0 line catalogue:
 
-- **Device lines** — fixed phrases pre-rendered with Android `TextToSpeech` (hi-IN) and cached,
-  plus earcons. Free, instant, and they still work when kitchen wifi drops.
+- **Device lines** — fixed phrases **pre-rendered with Bulbul once and bundled as assets**, plus
+  earcons. Free at the point of use, instant, and they still work when kitchen wifi drops.
+  **Not** Android's own `TextToSpeech`: the marginal cost is the same, but system TTS is a
+  different, more robotic voice on the lines staff hear most often, and the 2026-07-18 spec made
+  "no quality regression" a first-class requirement. The bundled set refreshes with the app.
 - **Server lines** — base64 audio arriving on `voice:whisper`, played straight out.
 
 Both must duck or queue rather than overlap, mirroring the "one mouth" rule the web already has,
