@@ -21,10 +21,12 @@ export const SITE = {
     '9 Teas', 'K-Town', 'Kebabji', 'Suto', 'Hira', 'Zaatar', 'Vindhya', 'Sip & Kush',
   ],
   hero: {
-    headline: 'One system to run\nyour entire restaurant.',
-    sub: 'Billing, QR ordering, kitchen display, live inventory and AI insights — for cafes, QSRs and restaurants across India.',
+    eyebrow: 'The restaurant brain · 23 skills, always on',
+    headline: 'Every other POS\nhands you a report.\nOurs hands you',
+    headlineAccent: 'the fix.',
+    sub: 'Ranked by the rupees at stake, written the way your manager would say it — with the button that does it already attached.',
     ctaPrimary: 'Book a demo',
-    ctaSecondary: 'See how it works',
+    ctaSecondary: 'Watch the brain work',
   },
   trustLine: 'Running live in Mumbai’s cafes and restaurants',
   // Feature slider — each item is a problem the owner feels + how RestroBomb solves it.
