@@ -420,3 +420,137 @@ describe('patchRegister', () => {
     await assertInvariant();
   });
 });
+
+describe('submitRegister', () => {
+  async function openWith(stock, consumed) {
+    const ing = await make({ name: 'Paneer', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: stock }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    if (consumed) {
+      await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -consumed }], { type: 'consumption', referenceType: 'order' });
+    }
+    return ing;
+  }
+  const count = (ing, counted, extra = {}) => ctrl.patchRegister(
+    mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted, ...extra }] } }),
+    mockRes(), (e) => { throw e; },
+  );
+
+  it('(a) applies each count once and closes the register', async () => {
+    const ing = await openWith(10, 5);
+    await count(ing, 5);
+
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+
+    assert.equal(res.body.ok, true);
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 5);
+    assert.equal((await DailyStock.findOne({ restaurantId: RID })).status, 'submitted');
+    await assertInvariant();
+  });
+
+  it('(b) writes exactly ONE ledger row per counted ingredient, tagged with the submit id', async () => {
+    // DEVIATION FROM BRIEF: openWith(10, 5) + count(ing, 4) is a 20% variance
+    // (opening 10, theoretical usage 5, counted 4 -> actualUsage 6, variance 1,
+    // variancePercent 20) — red, per variance.js's own thresholds (verified via
+    // computeVariance directly). Without a varianceReason, submitRegister's own
+    // reason-gate (required by this same brief's "reason only on amber/red"
+    // constraint, and exercised by tests (f)/(g) below) correctly refuses the
+    // submit, so nothing is ever written — not a bug in the handler. Supplying
+    // a reason here is the minimal fix: it preserves this test's actual intent
+    // (one row, correctly tagged) without touching the counted figures or
+    // weakening the gate.
+    const ing = await openWith(10, 5);
+    await count(ing, 4, { varianceReason: 'measurement_error' });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+
+    const rows = await StockLog.find({ restaurantId: RID, referenceType: 'daily_stock' }).lean();
+    assert.equal(rows.length, 1);
+    assert.equal(String(rows[0].referenceId), String(res.body.submitId));
+    assert.equal(rows[0].type, 'adjustment');
+    await assertInvariant();
+  });
+
+  it('(c) a count matching the shelf writes no row, and is still a valid close', async () => {
+    const ing = await openWith(10, 5);
+    await count(ing, 5);   // stock is already 5
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(await StockLog.countDocuments({ restaurantId: RID, referenceType: 'daily_stock' }), 0);
+    assert.equal((await DailyStock.findOne({ restaurantId: RID })).status, 'submitted');
+    await assertInvariant();
+  });
+
+  it('(d) an uncounted row blocks the close and names what is missing', async () => {
+    await openWith(10, 5);
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /count/i);
+  });
+
+  it('(e) a green variance needs no reason — the legacy 0.01 tolerance demanded one', async () => {
+    const ing = await openWith(100, 50);
+    await count(ing, 49.5);   // 1% off
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    await assertInvariant();
+  });
+
+  it('(f) an amber variance without a reason is refused', async () => {
+    const ing = await openWith(100, 50);
+    await count(ing, 48);   // 4% off
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /reason/i);
+  });
+
+  it('(g) an amber variance WITH a reason closes', async () => {
+    const ing = await openWith(100, 50);
+    await count(ing, 48, { varianceReason: 'measurement_error' });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.amber, 1);
+    await assertInvariant();
+  });
+
+  it('(h) submitting stamps lastCountedAt, so the cadence stops asking', async () => {
+    const ing = await openWith(10, 5);
+    await count(ing, 5);
+    await ctrl.submitRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.ok(after.lastCountedAt instanceof Date);
+    await assertInvariant();
+  });
+
+  it('(i) an already-submitted register cannot be submitted twice', async () => {
+    const ing = await openWith(10, 5);
+    await count(ing, 5);
+    await ctrl.submitRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    await assertInvariant();
+  });
+
+  it('(j) the submission is recorded, unreversed', async () => {
+    // Same deviation as (b) above: this scenario is a 20% (red) variance, so a
+    // varianceReason is required for the submit to succeed at all. Unlike (b),
+    // this one actually moves stock (counted 4 against a shelf of 5), so the
+    // invariant check applies here per the standing rule — added even though
+    // the brief's own version of this test omitted it.
+    const ing = await openWith(10, 5);
+    await count(ing, 4, { varianceReason: 'measurement_error' });
+    await ctrl.submitRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.submissions.length, 1);
+    assert.equal(doc.submissions[0].reversedAt, null);
+    await assertInvariant();
+  });
+});

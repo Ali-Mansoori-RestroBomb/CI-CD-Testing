@@ -4,7 +4,8 @@ import StockLog from '../../models/v2/StockLog.js';
 import Ingredient from '../../models/v2/Ingredient.js';
 import Restaurant from '../../models/Restaurant.js';
 import { dueIngredients } from '../../services/v2/countDue.js';
-import { computeVariance } from '../../services/v2/variance.js';
+import { computeVariance, requiresReason } from '../../services/v2/variance.js';
+import { applyStockChange } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -266,6 +267,83 @@ export async function patchRegister(req, res, next) {
 
     await doc.save();
     res.json({ ok: true, ...(await buildRegisterBody(restaurantId, doc, req.params.date)) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /register/:date/submit — close the register.
+ *
+ * One applyStockChange for the whole register, so the ledger records a single
+ * coherent close rather than a scatter of keystrokes. Each row carries a
+ * freshly minted `submitId` as its referenceId, and that id is recorded on the
+ * document — which is what lets reopen reverse exactly this generation. Using
+ * the register's own _id instead would make a second reopen re-reverse the
+ * first submission's rows.
+ */
+export async function submitRegister(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const date = parseRegisterDate(req.params.date);
+    if (!date) return bad(res, 'Date must be YYYY-MM-DD');
+
+    const doc = await DailyStock.findOne({ restaurantId, date });
+    if (!doc) return res.status(404).json({ error: 'No register open for that date' });
+    if (doc.status === 'submitted') return bad(res, 'This register is already closed');
+
+    const body = await buildRegisterBody(restaurantId, doc, req.params.date);
+
+    const uncounted = body.rows.filter((r) => r.counted === null || r.counted === undefined);
+    if (uncounted.length) {
+      return bad(res, `Still to count: ${uncounted.map((r) => r.name).join(', ')}`);
+    }
+
+    // A reason is demanded only on amber and red — spec §4.1. The thresholds
+    // live in variance.js; never re-implement them here.
+    const needReason = body.rows.filter((r) => requiresReason(r.band) && !r.varianceReason);
+    if (needReason.length) {
+      return bad(res, `A reason is needed for: ${needReason.map((r) => r.name).join(', ')}`);
+    }
+
+    const submitId = new mongoose.Types.ObjectId();
+    const changes = body.rows.map((r) => ({ ingredientId: r.ingredientId, set: r.counted }));
+
+    const { applied } = await applyStockChange(restaurantId, changes, {
+      type: 'adjustment',
+      referenceType: 'daily_stock',
+      referenceId: submitId,
+      performedBy: req.user?.id,
+      note: `Daily register ${req.params.date}`,
+    });
+
+    // Freeze the computed figures onto the document, so the closed register is
+    // a record of what was decided rather than something that re-derives later.
+    for (const row of body.rows) {
+      const entry = doc.entries.find((e) => String(e.ingredientId) === row.ingredientId);
+      if (!entry) continue;
+      entry.purchases = row.purchases;
+      entry.theoretical = row.theoretical;
+      entry.variance = row.variance;
+      entry.variancePercent = row.variancePercent;
+      entry.band = row.band;
+    }
+    doc.status = 'submitted';
+    doc.submissions.push({ submitId, at: new Date(), by: req.user?.id });
+    await doc.save();
+
+    await Ingredient.updateMany(
+      { _id: { $in: body.rows.map((r) => r.ingredientId) }, restaurantId },
+      { $set: { lastCountedAt: new Date() } },
+    );
+
+    res.json({
+      ok: true,
+      applied,
+      submitId: String(submitId),
+      amber: body.summary.amber,
+      red: body.summary.red,
+    });
   } catch (err) {
     next(err);
   }

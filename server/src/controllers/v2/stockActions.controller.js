@@ -60,6 +60,16 @@ export async function countStock(req, res, next) {
       },
     );
 
+    // A count from the All stock screen IS a count — the register must not ask
+    // for this ingredient again until its cadence comes round. Slice 4 reads
+    // this field in services/v2/countDue.js. Stamped unconditionally, even when
+    // the count merely confirmed the shelf and applyStockChange wrote no row:
+    // "matches what's on the shelf" is still a count.
+    await Ingredient.updateOne(
+      { _id: ing._id, restaurantId },
+      { $set: { lastCountedAt: new Date() } },
+    );
+
     // `applyStockChange` resolves `set` against the row it reads at write time,
     // not against the `ing` this handler loaded earlier — so under a concurrent
     // count on the same ingredient, this handler's own read of `ing.stock` can

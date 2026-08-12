@@ -194,6 +194,15 @@ describe('countStock', () => {
     assert.equal(stored.stock, 4, 'the database must hold the counted figure');
     await assertInvariant();
   });
+
+  it('(k) a count stamps lastCountedAt so the register stops asking', async () => {
+    const ing = await make({ name: 'Paneer', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
+    await ctrl.countStock(mockReq(ing._id, { counted: 4 }), mockRes(), (e) => { throw e; });
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.ok(after.lastCountedAt instanceof Date);
+    await assertInvariant();
+  });
 });
 
 describe('addStock', () => {
