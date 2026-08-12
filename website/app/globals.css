@@ -35,6 +35,58 @@
   /* Type */
   --font-sans: var(--font-sans-src), ui-sans-serif, system-ui, sans-serif;
   --font-deva: var(--font-deva-src), ui-serif, Georgia, serif;
+
+  /* ── Legacy dark tokens — Wave 4 deletes these with the pages that use them.
+     Do not build anything new on them. ── */
+  --color-surface-base: #050505;
+  --color-surface-raised: #0d0d0d;
+  --color-surface-border: #1f1f1f;
+  --color-surface-elevated: #161616;
+  --color-text-primary: #f5f5f5;
+  --color-text-secondary: #a3a3a3;
+  --color-text-tertiary: #8a8a8a;
+  --color-text-inverse: #050505;
+  --color-ember-500: #d94a26;
+  --color-ember-600: #b53a1c;
+  --color-amber-500: #f59e0b;
+  --color-amber-400: #fbbf24;
+  --color-amber-300: #fcd34d;
+  --color-primary: var(--color-amber-500);
+  --color-primary-hover: var(--color-amber-400);
+  --color-success: #22c55e;
+  --color-danger: #ef4444;
+  --ease-snap: cubic-bezier(0.6, 0, 0.2, 1);
+  --duration-fast: 200ms;
+  --duration-base: 480ms;
+  --duration-slow: 900ms;
+  --font-heading: var(--font-sans-src), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-anton), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-instrument-serif), ui-serif, Georgia, serif;
+}
+
+/* Legacy tokens — kept as plain CSS custom properties for inner-page components
+   that still reference them. Migrated/deleted in a later hex-audit task. */
+:root {
+  --color-primary-50: #fff7ed;
+  --color-primary-100: #ffedd5;
+  --color-primary-200: #fed7aa;
+  --color-primary-300: #fdba74;
+  --color-primary-400: #fb923c;
+  --color-primary-500: #f97316;
+  --color-primary-600: #ea580c;
+  --color-primary-700: #c2410c;
+  --color-primary-800: #9a3412;
+  --color-primary-900: #7c2d12;
+
+  --color-surface: #fafafa;
+  --color-surface-secondary: #ffffff;
+
+  --color-dark: #000000;
+  --color-dark-surface: #0a0a0a;
+  --color-dark-card: #111111;
+  --color-dark-border: #161616;
+
+  --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
 }
 
 html { scroll-behavior: smooth; }
