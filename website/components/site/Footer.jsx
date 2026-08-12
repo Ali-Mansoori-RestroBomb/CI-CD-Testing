@@ -49,10 +49,11 @@ export default function SiteFooter() {
       <div className="mx-auto max-w-7xl px-6 py-16">
         <div className="grid gap-10 md:grid-cols-5">
           <div className="md:col-span-1">
-            <div className="flex items-center gap-2">
-              <img src="/logo-mark.svg" alt="RestroBomb" className="h-8 w-8" />
+            <div className="flex items-center gap-2.5">
+              <img src="/rb-mark.svg" alt="" aria-hidden="true" className="h-9 w-auto" />
               <span className="font-heading font-bold tracking-wide text-lg">RestroBomb</span>
             </div>
+            <p className="mt-3 text-sm italic text-paper/45">Your restaurant, thinking ahead.</p>
             <p className="mt-4 text-sm text-paper/60">{SITE.claim}</p>
           </div>
           {COLUMNS.map((col) => (
@@ -66,8 +67,11 @@ export default function SiteFooter() {
             </div>
           ))}
         </div>
-        <div className="mt-14 border-t border-white/10 pt-6 text-sm text-paper/50">
-          © 2026 RestroBomb · Made in Mumbai
+        <div className="mt-14 flex flex-col gap-2 border-t border-white/10 pt-6 text-sm text-paper/50 sm:flex-row sm:items-center sm:justify-between">
+          <span>© 2026 RestroBomb · Made in Mumbai</span>
+          <span>
+            A product of <span className="text-paper/75">Widski Technologies Pvt Ltd</span>
+          </span>
         </div>
       </div>
     </footer>

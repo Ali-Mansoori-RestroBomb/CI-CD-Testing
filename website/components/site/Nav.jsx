@@ -26,7 +26,7 @@ export default function SiteNav({ sticky = true }) {
       <header className={`${pos} z-50 w-full bg-paper/85 backdrop-blur border-b border-line`}>
         <nav className="mx-auto max-w-7xl h-16 px-4 sm:px-6 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2 text-ink">
-            <img src="/logo-mark.svg" alt="RestroBomb" className="h-8 w-8" />
+            <img src="/rb-mark-tile.svg" alt="" aria-hidden="true" className="h-8 w-auto" />
             <span className="font-serif text-2xl tracking-tight">RestroBomb</span>
           </Link>
           <ul className="hidden md:flex items-center gap-7 text-sm text-ink-soft">

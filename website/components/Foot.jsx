@@ -38,8 +38,11 @@ export default function Foot({ variant = "full" }) {
     return (
       <footer className="bg-surface-base border-t border-surface-border py-8">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-text-tertiary">
-          <img src="/logo-wordmark.svg" alt="RestroBomb" width="120" height="20" className="h-5 text-text-secondary" />
-          <span>© 2026 RestroBomb</span>
+          <div className="flex items-center gap-2">
+            <img src="/rb-mark.svg" alt="" aria-hidden="true" className="h-6 w-auto" />
+            <span className="font-medium text-text-secondary">RestroBomb</span>
+          </div>
+          <span>© 2026 RestroBomb · a product of Widski Technologies Pvt Ltd</span>
           <ul className="flex gap-6">
             {LEGAL_LINKS.map((link) => (
               <li key={link.href}>
@@ -62,8 +65,13 @@ export default function Foot({ variant = "full" }) {
           <FooterColumn title="Company" links={COMPANY_COLUMN} />
         </div>
         <div className="pt-8 border-t border-surface-border flex flex-col sm:flex-row items-center justify-between gap-4">
-          <img src="/logo-wordmark.svg" alt="RestroBomb" className="h-6 text-text-secondary" />
-          <span className="text-sm text-text-tertiary">© 2026 RestroBomb. Built for restaurants in India.</span>
+          <div className="flex items-center gap-2.5">
+            <img src="/rb-mark.svg" alt="" aria-hidden="true" className="h-7 w-auto" />
+            <span className="font-medium text-text-primary">RestroBomb</span>
+          </div>
+          <span className="text-sm text-text-tertiary">
+            © 2026 RestroBomb. Built for restaurants in India. · A product of Widski Technologies Pvt Ltd
+          </span>
         </div>
       </div>
     </footer>

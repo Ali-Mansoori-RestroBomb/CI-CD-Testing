@@ -41,7 +41,7 @@ export default function Nav({ variant = "transparent" }) {
       >
         <nav className="mx-auto max-w-7xl h-full px-4 sm:px-6 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2 text-text-primary">
-            <img src="/logo-mark.svg" alt="RestroBomb" className="h-8 w-8" />
+            <img src="/rb-mark.svg" alt="" aria-hidden="true" className="h-8 w-auto" />
             <span className="font-display tracking-wider text-lg hidden sm:inline">RESTROBOMB</span>
           </Link>
 

@@ -6,7 +6,7 @@
 
 const SITE_URL = "https://restrobomb.com";
 const ORG_NAME = "RestroBomb";
-const ORG_LOGO = `${SITE_URL}/logo-wordmark.svg`;
+const ORG_LOGO = `${SITE_URL}/rb-logo-primary.svg`;
 
 export function organizationSchema() {
   return {

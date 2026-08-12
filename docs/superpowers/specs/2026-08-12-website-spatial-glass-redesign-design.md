@@ -52,6 +52,29 @@ Replaces the `--color-paper` / `--color-ink` / Instrument Serif light theme in `
 ```
 Every panel is: `background: --sp-glass`, `backdrop-filter: blur(24px) saturate(170%)`, `border: 1px solid --sp-glass-hi`, `box-shadow: 0 26px 60px -24px rgba(0,0,0,.8), inset 0 1px 0 --sp-glass-inset`. Always pair `-webkit-backdrop-filter`.
 
+### Brand (from `RB_Primary logo.svg`)
+```
+--rb-ember:  #d35224   /* the "b", the wordmark's second half */
+--rb-cream:  #fbf4e2   /* the "r", the wordmark's first half */
+--rb-ink:    #111      /* the logo tile */
+```
+Tagline: **"Your restaurant, thinking ahead."** — already in the logo lockup, and it says the brain positioning in four words. It belongs in the footer and on the Chotu/Brain sections, not competing with the hero h1.
+
+The mesh and accents are anchored to `--rb-ember`, not the invented orange of the prototype. The hero h1 accent gradient becomes `linear-gradient(110deg, #FBF4E2, #F0A64A 38%, #D35224)` — cream into ember, straight off the wordmark.
+
+**Assets in `public/`:**
+
+| File | Contents | Use |
+|---|---|---|
+| `rb-logo-primary.svg` | Full lockup on the #111 tile, 1080² | Social, schema.org `logo`, anywhere needing the official asset |
+| `rb-logo.svg` | Same lockup, tile removed | Large lockup on dark surfaces |
+| `rb-mark.svg` | "rb" monogram alone, transparent (`viewBox="462 396 152 124"`) | Header and footer on **dark** surfaces — the whole glass site |
+| `rb-mark-tile.svg` | Monogram on a rounded #111 tile | Header on **light** surfaces — only the pages still on the old theme |
+
+The cream half of the monogram disappears on white, which is why the tile variant exists. Once every route is glass, `rb-mark-tile.svg` and the old `logo-mark.svg` / `logo-wordmark.svg` are deleted.
+
+**Open item:** `app/layout.js` declares `/logo-wordmark.svg` as the OpenGraph image at 1200×630. Facebook, WhatsApp and X do not render SVG OG images, so link previews are currently blank. Wave 1 exports a 1200×630 PNG from `rb-logo-primary.svg` and points `openGraph.images` at it.
+
 ### The mesh
 Four blurred radial orbs on the page base, drifting on 18–26s alternating ease-in-out loops, `filter: blur(84px)`, plus an SVG `feTurbulence` grain layer at 42% opacity. Colours: `#5B3BFF` indigo, `#00C2C7` aqua, `#FF7A3D` ember, `#FF3DAE` magenta.
 
@@ -63,7 +86,7 @@ Instrument Sans throughout (already loaded via `next/font`). Instrument Serif, A
 | Role | Spec |
 |---|---|
 | Hero h1 | 66px / 1.01 / -0.042em / 600, `linear-gradient(160deg,#fff 28%,rgba(255,255,255,.6))` clipped to text |
-| Hero h1 accent | `linear-gradient(110deg,#FFC46B,#FF7A3D 46%,#FF3DAE)` clipped |
+| Hero h1 accent | `linear-gradient(110deg,#FBF4E2,#F0A64A 38%,#D35224)` clipped — cream into brand ember |
 | Section h2 | 44px / 1.05 / -0.035em / 600 |
 | Eyebrow | 12px / .17em tracking / uppercase / 58% white |
 | Body | 16px / 1.62 / 70% white |
@@ -89,6 +112,16 @@ One component, `components/site/Nav.jsx`, rewritten. Replaces both the current n
 - Mobile: chips collapse to icons under 900px; below 720px the links move into a full-height glass sheet sliding from the right, CTA pinned at its base. Focus is trapped in the sheet and returned to the toggle on close.
 
 ---
+
+### Footer
+
+`components/site/Footer.jsx` keeps its four link columns and gains, in the brand column: the monogram + wordmark lockup, then the tagline *"Your restaurant, thinking ahead."* in italic at 45% white. The bottom rule splits left/right on desktop and stacks on mobile:
+
+```
+© 2026 RestroBomb · Made in Mumbai        A product of Widski Technologies Pvt Ltd
+```
+
+The legacy `components/Foot.jsx` (still serving `/privacy`, `/terms`, `/faq`, `/glossary` through `InnerPageLayout`) carries the same attribution in both its `minimal` and `full` variants until those routes migrate in Wave 4, at which point it is deleted.
 
 ## 5. Hero
 
