@@ -14,9 +14,15 @@ export const RECURRENCE_KINDS = ['daily', 'weekly', 'monthly', 'interval'];
 /** Parsed as UTC midnight so day arithmetic is whole days regardless of the
  *  process timezone. IST has no DST, so there is no hour to lose. */
 function parseYmd(ymd) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ymd || ''))) return null;
-  const t = Date.parse(`${ymd}T00:00:00Z`);
-  return Number.isNaN(t) ? null : new Date(t);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+  if (!m) return null;
+  const [y, mo, da] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const d = new Date(Date.UTC(y, mo - 1, da));
+  // Date.UTC rolls impossible dates forward (Feb 30 -> Mar 2) rather than
+  // failing, so shape-checking alone lets an impossible date silently return
+  // another day's answer. Round-tripping is what actually rejects it.
+  if (d.getUTCFullYear() !== y || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== da) return null;
+  return d;
 }
 
 export function appliesOn(recurrence, ymd) {

@@ -74,3 +74,26 @@ test('the exported kind list matches what the function actually handles', () => 
     assert.doesNotThrow(() => appliesOn({ kind }, '2026-08-12'));
   }
 });
+
+test('impossible dates are rejected: Feb 29 in non-leap year', () => {
+  // 2026 is not a leap year. A daily task applies every day, so if this
+  // returns true, the date was accepted when it shouldn't have been.
+  assert.equal(appliesOn({ kind: 'daily' }, '2026-02-29'), false);
+});
+
+test('impossible dates are rejected: Feb 30', () => {
+  assert.equal(appliesOn({ kind: 'daily' }, '2026-02-30'), false);
+});
+
+test('impossible dates are rejected: Sep 31', () => {
+  assert.equal(appliesOn({ kind: 'daily' }, '2026-09-31'), false);
+});
+
+test('impossible dates are rejected: month 13', () => {
+  assert.equal(appliesOn({ kind: 'daily' }, '2026-13-01'), false);
+});
+
+test('valid leap day is accepted', () => {
+  // 2028 is a leap year. Feb 29 should be valid and a daily task should apply.
+  assert.equal(appliesOn({ kind: 'daily' }, '2028-02-29'), true);
+});
