@@ -484,10 +484,12 @@ export async function createGroupOffers(req, res, next) {
   try {
     const group = await loadGroup(req);
     if (!group) return res.status(404).json({ error: 'Group not found' });
-    const { restaurantIds, ...offerBody } = req.body || {};
-    if (offerBody.type === 'combo' || offerBody.type === 'price_override' || (Array.isArray(offerBody.itemIds) && offerBody.itemIds.length)) {
-      return res.status(400).json({ error: 'Item-scoped offers must be created inside a branch.' });
-    }
+    // `spec` carries dish NAMES, never ids — see chainOfferResolver.service.js.
+    // This used to refuse combo/price_override/itemIds outright, because
+    // MenuItem ids are scoped to a restaurant and copying one across branches
+    // would attach the offer to a different dish. Resolving per branch removes
+    // the reason for the refusal rather than relaxing it.
+    const { restaurantIds, ...spec } = req.body || {};
     const requested = new Set((restaurantIds || []).map(String));
     const created = [], skipped = [], failed = [];
     const memberById = new Map(group.branches.map((b) => [String(b.restaurantId), b]));
@@ -495,8 +497,21 @@ export async function createGroupOffers(req, res, next) {
       const link = memberById.get(rid);
       if (!link) { skipped.push({ restaurantId: rid, reason: 'not-a-member' }); continue; }
       if (link.access === 'view') { skipped.push({ restaurantId: rid, reason: 'view-only' }); continue; }
-      try { const offer = await createOfferForRestaurant(rid, offerBody, req.user); created.push({ restaurantId: rid, offerId: String(offer._id) }); }
-      catch (e) { failed.push({ restaurantId: rid, error: e.message }); }
+
+      // This branch's own menu. Names in, this branch's ids out.
+      const items = await MenuItem.find({ restaurantId: rid }).select('_id name price').lean();
+      const { body, skip, matchedCount, missing } = resolveOfferForBranch(spec, items);
+      if (skip) { skipped.push({ restaurantId: rid, reason: skip.reason, missing: skip.missing }); continue; }
+
+      try {
+        const offer = await createOfferForRestaurant(rid, body, req.user);
+        created.push({ restaurantId: rid, offerId: String(offer._id), matched: matchedCount, missing });
+      } catch (e) {
+        // A combo priced above THIS branch's own item sum lands here, which is
+        // correct and worth reading: branch prices differ, so one chain combo
+        // price is not automatically valid everywhere.
+        failed.push({ restaurantId: rid, error: e.message });
+      }
     }
 
     if (created.length) {
@@ -504,7 +519,7 @@ export async function createGroupOffers(req, res, next) {
       // (Offer.js:8, required by offer.service.js), with an optional `code`.
       // `offerBody.name` does not exist on this schema; using it would always
       // fall through to the generic fallback and lose the real name.
-      const offerLabel = offerBody?.label || offerBody?.code || 'Chain offer';
+      const offerLabel = spec?.label || spec?.code || 'Chain offer';
       await record(req, {
         groupId: group._id,
         action: 'offer.published',
