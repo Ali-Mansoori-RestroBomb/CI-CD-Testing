@@ -35,6 +35,16 @@ function lineQuantity(line, ingredientUnit, variant) {
  *
  * A size-conditioned line does not fire on an order line with no size: an
  * unsized order cannot satisfy a size-specific rule.
+ *
+ * This honours `when.orderType` on purpose, and is deliberately NOT symmetric
+ * with `servableFromLines` in `services/v2/servable.js`, which ignores
+ * `when.orderType` entirely (a channel-conditioned line never constrains
+ * servability). This function asks "what did this order consume" — a
+ * takeaway box really was used, so it must be deducted for a takeaway order.
+ * `servableFromLines` asks "can the dish be sold at all" — running low on
+ * takeaway boxes must not mark the dish sold out for a dine-in table. Same
+ * field, two different questions, two different answers; do not "fix" one to
+ * match the other.
  */
 function conditionHolds(line, orderType, variant) {
   const when = line?.when;

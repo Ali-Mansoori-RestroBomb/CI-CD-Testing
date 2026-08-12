@@ -170,3 +170,73 @@ describe('servable', () => {
     assert.equal(await mod.servable(RID, menuItemId), 0);
   });
 });
+
+describe('servableFromLines with conditions', () => {
+  const ing = (id, stock, unit = 'piece') => [String(id), { stock, unit, isActive: true }];
+
+  it('(a) a channel-conditioned line NEVER constrains — a takeaway box must not darken a dine-in menu', () => {
+    const cake = new mongoose.Types.ObjectId();
+    const box = new mongoose.Types.ObjectId();
+    const map = new Map([ing(cake, 10, 'kg'), ing(box, 0)]);   // boxes are OUT
+
+    const n = mod.servableFromLines([
+      { ingredientId: cake, qty: 1, unit: 'kg' },
+      { ingredientId: box, qty: 1, unit: 'piece', when: { orderType: 'counter' } },
+    ], map);
+
+    assert.equal(n, 10, 'the dish is still sellable to someone eating in');
+  });
+
+  it('(b) an unconditioned line still constrains — the property that must not regress', () => {
+    const cake = new mongoose.Types.ObjectId();
+    const box = new mongoose.Types.ObjectId();
+    const map = new Map([ing(cake, 10, 'kg'), ing(box, 0)]);
+
+    const n = mod.servableFromLines([
+      { ingredientId: cake, qty: 1, unit: 'kg' },
+      { ingredientId: box, qty: 1, unit: 'piece' },
+    ], map);
+
+    assert.equal(n, 0, 'no condition means it always applies, so out of boxes means sold out');
+  });
+
+  it('(c) a size-conditioned line constrains only that size', () => {
+    const cake = new mongoose.Types.ObjectId();
+    const smallBowl = new mongoose.Types.ObjectId();
+    const map = new Map([ing(cake, 10, 'kg'), ing(smallBowl, 0)]);
+    const lines = [
+      { ingredientId: cake, qty: 1, unit: 'kg' },
+      { ingredientId: smallBowl, qty: 1, unit: 'piece', when: { variantKey: 'small' } },
+    ];
+
+    assert.equal(mod.servableFromLines(lines, map, { variantKey: 'small' }), 0, 'no small bowls, no Smalls');
+    assert.equal(mod.servableFromLines(lines, map, { variantKey: 'large' }), 10, 'Larges are unaffected');
+  });
+
+  it('(d) a size-conditioned line does not constrain an unsized ask', () => {
+    const cake = new mongoose.Types.ObjectId();
+    const smallBowl = new mongoose.Types.ObjectId();
+    const map = new Map([ing(cake, 10, 'kg'), ing(smallBowl, 0)]);
+
+    const n = mod.servableFromLines([
+      { ingredientId: cake, qty: 1, unit: 'kg' },
+      { ingredientId: smallBowl, qty: 1, unit: 'piece', when: { variantKey: 'small' } },
+    ], map, {});
+
+    assert.equal(n, 10);
+  });
+
+  it('(e) a missing ingredient on a NON-applying line does not force zero', () => {
+    // The early `return 0` for a missing ingredient must come after the
+    // condition check, or a deleted takeaway box would darken every channel.
+    const cake = new mongoose.Types.ObjectId();
+    const map = new Map([ing(cake, 10, 'kg')]);   // the box is not in the map at all
+
+    const n = mod.servableFromLines([
+      { ingredientId: cake, qty: 1, unit: 'kg' },
+      { ingredientId: new mongoose.Types.ObjectId(), qty: 1, unit: 'piece', when: { orderType: 'counter' } },
+    ], map);
+
+    assert.equal(n, 10);
+  });
+});

@@ -22,6 +22,20 @@ export function servableFromLines(lines, ingredientById, variant = {}) {
 
   let min = Infinity;
   for (const line of lines) {
+    // Sold-out is a property of the dish on the menu, not of one channel. A
+    // line that only applies to one order type must NEVER constrain
+    // availability: running out of takeaway boxes would otherwise mark the
+    // dish sold out for someone sitting at a table. A size-conditioned line
+    // constrains only the size being asked about.
+    //
+    // This is deliberately NOT symmetric with the deduction engine, which does
+    // honour orderType — see conditionHolds in services/v2/orderScopes.js.
+    // Deduction asks "what did this order consume"; this asks "can the dish be
+    // sold at all", and those have different answers.
+    const when = line.when;
+    if (when?.orderType) continue;
+    if (when?.variantKey && when.variantKey !== variant?.variantKey) continue;
+
     const ing = ingredientById.get(String(line.ingredientId));
     if (!ing || ing.isActive === false) return 0;
 
