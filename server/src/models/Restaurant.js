@@ -192,6 +192,14 @@ const RestaurantSchema = new Schema(
              * no station covers.
              */
             printerKey: { type: String, default: undefined },
+            /**
+             * The chefs actually on this station. `chefCount` above is a capacity
+             * number used for ETA maths; this is identity — it is what lets Chotu
+             * whisper a tandoor ticket to Ramesh rather than at a screen. Empty
+             * means nothing routes for this station, which is the safe default
+             * until the roster UI (S3) exists.
+             */
+            staffIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Staff' }], default: [] },
           }],
           default: undefined,
         },
@@ -729,6 +737,13 @@ const RestaurantSchema = new Schema(
       settleClosesOrder: { type: Boolean, default: false },
       posVoiceWakeWord: { type: Boolean, default: false },
       posVoiceBiometric: { type: Boolean, default: false },
+      /**
+       * Chotu's person-centric voice spine (S0): per-staff voice sessions,
+       * directed whisper, the dialog manager. OFF everywhere — a store without
+       * this behaves exactly as it does today, and with no station staffIds
+       * assigned nothing routes even when it is on.
+       */
+      posVoiceSpine: { type: Boolean, default: false },
     },
     // Per-staff/owner voice biometric enrollments (Sling voice L2 gate). `vector` is a
     // non-reversible speaker embedding (never raw audio); delivered to the client for
@@ -738,6 +753,16 @@ const RestaurantSchema = new Schema(
       staffId: { type: Schema.Types.ObjectId, ref: 'Staff', default: null },
       vector: { type: [Number], required: true },
       dim: { type: Number, required: true },
+      /**
+       * Which audio channel this voiceprint was captured on ('sco16k', 'mic16k', …).
+       *
+       * Speaker verification fails on MISMATCH, not on bandwidth: a print taken on
+       * a clean 16 kHz phone mic will false-reject when the same person is verified
+       * over an 8 kHz Bluetooth SCO link. Recording the channel lets one person hold
+       * a print per headset and be matched against the right one. 'unknown' is the
+       * legacy value for prints captured before this existed.
+       */
+      channel: { type: String, default: 'unknown' },
       enrolledAt: { type: Date, default: Date.now },
     }],
     // Mutable de-dup state for cash-register open/close reminders — the business-day
