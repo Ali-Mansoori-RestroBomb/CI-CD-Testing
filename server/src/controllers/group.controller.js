@@ -547,6 +547,52 @@ export async function getGroupOfferItems(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/**
+ * What each branch would match, before anything is published.
+ *
+ * `itemsSubtotal` is the sum of that branch's OWN prices for the matched
+ * dishes. createOfferForRestaurant requires comboPrice to be strictly below
+ * that sum, and branch prices differ — so a ₹99 combo can be valid in one
+ * branch and refused in another. Surfacing the number here turns that from a
+ * failed row after publishing into a decision before it.
+ */
+export async function previewGroupOfferMatch(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+
+    const names = Array.isArray(req.body?.names) ? req.body.names.filter((n) => String(n || '').trim()) : [];
+    const restaurantIds = Array.isArray(req.body?.restaurantIds) ? req.body.restaurantIds.map(String) : [];
+    if (!names.length) return res.status(400).json({ error: 'Pick at least one dish.' });
+    if (!restaurantIds.length) return res.status(400).json({ error: 'Select at least one branch.' });
+
+    const memberById = new Map(group.branches.map((b) => [String(b.restaurantId), b]));
+    for (const rid of restaurantIds) {
+      if (!memberById.has(rid)) return res.status(403).json({ error: 'Not a branch of your group.' });
+    }
+
+    const restos = await Restaurant.find({ _id: { $in: restaurantIds } }).select('name').lean();
+    const nameById = new Map(restos.map((r) => [String(r._id), r.name]));
+
+    const branches = [];
+    for (const rid of restaurantIds) {
+      const items = await MenuItem.find({ restaurantId: rid }).select('_id name price').lean();
+      const r = resolveItemNames(names, items);
+      branches.push({
+        restaurantId: rid,
+        name: nameById.get(rid) || 'Unknown branch',
+        access: memberById.get(rid).access,
+        matched: r.matched.map((m) => ({ name: m.name, price: m.price })),
+        missing: r.missing,
+        ambiguous: r.ambiguous,
+        itemsSubtotal: r.matched.reduce((s, m) => s + (Number(m.price) || 0), 0),
+      });
+    }
+
+    res.json({ branches });
+  } catch (err) { next(err); }
+}
+
 export async function buildPaymentsReport(group, { from, to } = {}) {
   from = from ? String(from).trim() : null;
   to = to ? String(to).trim() : null;

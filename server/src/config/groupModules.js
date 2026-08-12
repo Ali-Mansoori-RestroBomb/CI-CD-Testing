@@ -94,6 +94,12 @@ export const GROUP_MODULES = [
         match: [
           ['POST', /^\/group\/offers$/],
           ['PATCH', /^\/group\/offers\/toggle$/],
+          // Reads nothing but must be a POST — the dish-name list is too long
+          // for a query string, and every non-GET is treated as a write here.
+          // Listed so `offers:publish` alone reaches the match preview for the
+          // offer it is already allowed to publish; without this the role most
+          // likely to use the preview is the one refused it.
+          ['POST', /^\/group\/offers\/resolve-preview$/],
         ],
       },
     ],

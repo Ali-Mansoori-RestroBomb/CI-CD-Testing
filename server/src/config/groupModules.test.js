@@ -56,6 +56,14 @@ describe('groupModules', () => {
     );
   });
 
+  test('offers:publish alone reaches the match preview it needs', () => {
+    assert.equal(canAccessGroupPath(['offers:publish'], '/group/offers/resolve-preview', 'POST'), true);
+  });
+
+  test('a tick list without any offers grant does not reach the preview', () => {
+    assert.equal(canAccessGroupPath(['finance', 'reports'], '/group/offers/resolve-preview', 'POST'), false);
+  });
+
   test('viewing offers does not mean publishing them', () => {
     assert.equal(canAccessGroupPath(['offers:view'], '/group/offers', 'GET'), true);
     assert.equal(canAccessGroupPath(['offers:view'], '/group/offers', 'POST'), false);
