@@ -19,7 +19,7 @@
 - **No invented numbers.** Only figures from `data/stats.json` or values verifiable in the codebase. The brain chip reads "Brain awake" with no count.
 - **Copy register:** advisor card text is Hinglish, matching `sling-agentic-module/src/orchestrator/advisor.py` ("Paneer khatam — reorder karo, warna 6 dishes ruk jayengi").
 - **Feed header** reads "Sample day · Sip & Kush" — never "Live".
-- **Motion:** entrances `cubic-bezier(.22,1,.36,1)`; continuous loops linear; every continuous loop pauses on container hover; `prefers-reduced-motion: reduce` gets a static stack, not a slower loop.
+- **Motion:** entrances `cubic-bezier(.22,1,.36,1)`; **single-direction** continuous loops are linear, so there is no velocity jump at the wrap point (marquee, escalator); alternating oscillations that reverse rather than wrap may ease — the mesh orbs use `ease-in-out … alternate` deliberately. Every continuous loop pauses on container hover; `prefers-reduced-motion: reduce` gets a static result, not a slower loop.
 - **Test command:** `npm test` runs `node --test lib/*.test.js`. New tests must live in `lib/` to be picked up.
 - **Working directory:** `/Users/dashdub/Documents/SaaS/website/website` for all npm commands. Git commands run from `/Users/dashdub/Documents/SaaS/website`.
 - **Branch:** `feat/website-revamp`. Commit after every task.
@@ -192,6 +192,43 @@ body {
 ```
 
 Everything below the old light-theme block that belongs to the retired scrollytelling components (`.particles*`, `.scene-section`, `.lenis*`, `.wave-bar`, `.ribbon-drift`, `.panel-float`, `@keyframes steamRise/fadeUp/bounce-down`) stays for now — Wave 4 deletes it with those components. Do not delete it in this task; `app/blog` and the legacy inner pages still reference some of it.
+
+**Legacy tokens stay too.** 18 files across `/privacy`, `/terms`, `/faq`, `/glossary`, `/blog`, `/pricing` plus `components/Nav.jsx`, `components/Foot.jsx`, `components/ui/Button.jsx`, `BlogCard`, `BlogLayout`, `Breadcrumbs`, `ComparisonDeepDive`, `FaqSection`, `FeatureDeepDivePage`, `LeadForm`, `QuickAnswer` and `RoiCalculator` render off the old dark tokens. Those routes do not migrate until Wave 4, so deleting their tokens breaks live pages. Append this block to the new `@theme`, verbatim:
+
+```css
+  /* ── Legacy dark tokens — Wave 4 deletes these with the pages that use them.
+     Do not build anything new on them. ── */
+  --color-surface-base: #050505;
+  --color-surface-raised: #0d0d0d;
+  --color-surface-border: #1f1f1f;
+  --color-surface-elevated: #161616;
+  --color-text-primary: #f5f5f5;
+  --color-text-secondary: #a3a3a3;
+  --color-text-tertiary: #8a8a8a;
+  --color-text-inverse: #050505;
+  --color-ember-500: #d94a26;
+  --color-ember-600: #b53a1c;
+  --color-amber-500: #f59e0b;
+  --color-amber-400: #fbbf24;
+  --color-amber-300: #fcd34d;
+  --color-primary: var(--color-amber-500);
+  --color-primary-hover: var(--color-amber-400);
+  --color-success: #22c55e;
+  --color-danger: #ef4444;
+  --ease-snap: cubic-bezier(0.6, 0, 0.2, 1);
+  --duration-fast: 200ms;
+  --duration-base: 480ms;
+  --duration-slow: 900ms;
+  --font-heading: var(--font-sans-src), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-anton), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-instrument-serif), ui-serif, Georgia, serif;
+```
+
+The legacy `:root` block of plain custom properties (`--color-primary-50` … `--color-primary-900`, `--color-surface`, `--color-dark*`) also stays — it is read by inner-page components directly.
+
+**One exception: delete its `--font-sans` line.** Tailwind v4 compiles `@theme` into `@layer theme`, and unlayered declarations beat layered ones regardless of source order — so a plain `:root { --font-sans: var(--font-body) }` silently overrides the new `--font-sans` and leaves the whole site rendering in DM Sans. Nothing depends on it: the only consumer of the `font-sans` utility in the repo is `app/layout.js` itself. Every other legacy token is safe, because `--font-sans` is the only name that collides between the two blocks.
+
+Because these tokens survive, the three legacy fonts (`DM_Sans`, `Anton`, `Instrument_Serif`) stay declared in `app/layout.js` with their existing `variable` names, and their `.variable` classes stay on `<html>`. Step 1's grep will confirm consumers exist; it is there to catch the day they stop existing, not to license deleting them now.
 
 - [ ] **Step 4: Create the mesh backdrop component**
 
@@ -668,7 +705,7 @@ Create `components/site/AdvisorEscalator.jsx`:
 
 ```jsx
 'use client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ADVISOR_CARDS } from '../../data/advisorCards';
 
 const SEVERITY_CLASS = {
@@ -689,8 +726,23 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
   const [open, setOpen] = useState(null);
   const stage = useRef(null);
   const scrub = useRef(0);
+  const dialog = useRef(null);
+  const opener = useRef(null);
+
+  /* Dialog a11y: Escape must close it, so the listener goes on the document —
+     binding onKeyDown to the overlay div only fires when focus is already
+     inside it, and focus stays on the card that opened it. Focus moves into
+     the dialog on open and returns to that card on close. */
+  useEffect(() => {
+    if (!open) { opener.current?.focus(); return; }
+    dialog.current?.focus();
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(null); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
 
   const drag = useRef(null);
+  const moved = useRef(0);
 
   /** Walk the flight by `d` seconds of animation time. */
   const step = (d) => {
@@ -708,6 +760,7 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
   /** Drag does the same, horizontally — one card per ~120px pulled. */
   const onPointerDown = (e) => {
     drag.current = e.clientX;
+    moved.current = 0;
     setPaused(true);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -715,11 +768,19 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
     if (drag.current === null) return;
     const dx = e.clientX - drag.current;
     drag.current = e.clientX;
+    moved.current += Math.abs(dx);
     step(-dx * 0.03);
   };
+  /* Touch has no hover, so `mouseleave` never fires to un-pause after a swipe.
+     Without this, the first finger-swipe past the hero freezes the flight for
+     the rest of the session on every phone wide enough to render the 3D
+     (381-720px — which is most of them). Mouse keeps hover-pause semantics. */
   const onPointerUp = (e) => {
     drag.current = null;
-    e.currentTarget.releasePointerCapture(e.pointerId);
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (e.pointerType !== 'mouse') setPaused(false);
   };
 
   return (
@@ -746,7 +807,13 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
             type="button"
             className="rb-step glass rounded-[20px] px-4 py-3.5"
             style={{ '--i': i }}
-            onClick={() => setOpen(card)}
+            onClick={(e) => {
+              /* A scrub ends in a native click on the card it started over.
+                 Past ~8px of travel, treat it as a drag, not a tap. */
+              if (moved.current > 8) { moved.current = 0; return; }
+              opener.current = e.currentTarget;
+              setOpen(card);
+            }}
             onFocus={() => setPaused(true)}
             onBlur={() => setPaused(false)}
           >
@@ -768,12 +835,13 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
 
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
+          ref={dialog}
+          tabIndex={-1}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6 outline-none"
           role="dialog"
           aria-modal="true"
           aria-label={open.text}
           onClick={() => setOpen(null)}
-          onKeyDown={(e) => e.key === 'Escape' && setOpen(null)}
         >
           <div className="glass max-w-md rounded-3xl p-6" onClick={(e) => e.stopPropagation()}>
             <p className="text-[10px] uppercase tracking-[.14em] text-low">Behind this advice</p>
