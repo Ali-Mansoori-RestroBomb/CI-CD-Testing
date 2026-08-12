@@ -25,6 +25,22 @@ function LockIcon() {
   );
 }
 
+function CheckIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M16 6 8 15l-4-4" />
+    </svg>
+  );
+}
+
+function WarnIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="10" cy="10" r="7" /><path d="M10 6v5M10 14v.01" />
+    </svg>
+  );
+}
+
 function pad2(n) { return String(n).padStart(2, '0'); }
 function ymd(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
 function todayPlus(days) {
@@ -356,6 +372,40 @@ function CreateOfferPanel({ branches, onCreated }) {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {needsDishes && match && match.length > 0 && (
+        <div className="space-y-1.5 rounded-lg border border-gray-200 bg-white p-3">
+          <div className="text-sm font-medium text-gray-700">What each branch will get</div>
+          {match.map((b) => {
+            const short = b.missing.length > 0 || b.ambiguous.length > 0;
+            // A combo price must be strictly BELOW this branch's own price sum
+            // (createOfferForRestaurant enforces it), and branch prices differ —
+            // so the same ₹99 can be fine in one branch and refused in another.
+            const priceTooHigh = isCombo && comboPrice !== '' && b.matched.length > 0
+              && Number(comboPrice) >= b.itemsSubtotal;
+            return (
+              <div key={b.restaurantId} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                <span className="min-w-0 flex-1 truncate text-gray-800">{b.name}</span>
+                <span className={`inline-flex items-center gap-1 font-medium ${short ? 'text-amber-700' : 'text-green-700'}`}>
+                  {short ? <WarnIcon /> : <CheckIcon />}
+                  {`${b.matched.length} of ${picked.length} dishes`}
+                </span>
+                {b.missing.map((n) => (
+                  <span key={n} className="text-gray-500">{`missing \u201C${n}\u201D`}</span>
+                ))}
+                {b.ambiguous.map((n) => (
+                  <span key={n} className="text-gray-500">{`two dishes named \u201C${n}\u201D — rename one`}</span>
+                ))}
+                {priceTooHigh && (
+                  <span className="inline-flex items-center gap-1 font-medium text-red-700">
+                    <WarnIcon />{`combo price must be under \u20B9${b.itemsSubtotal} here`}
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
