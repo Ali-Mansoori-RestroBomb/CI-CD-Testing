@@ -1,0 +1,157 @@
+import mongoose from 'mongoose';
+import DailyStock from '../../models/v2/DailyStock.js';
+import StockLog from '../../models/v2/StockLog.js';
+import Ingredient from '../../models/v2/Ingredient.js';
+import Restaurant from '../../models/Restaurant.js';
+import { dueIngredients } from '../../services/v2/countDue.js';
+import { computeVariance } from '../../services/v2/variance.js';
+import { assertRestaurantMatch } from './stock.controller.js';
+
+const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
+
+function bad(res, message) {
+  return res.status(400).json({ error: message });
+}
+
+/** `YYYY-MM-DD` → a UTC midnight Date, or null. The register is keyed by calendar date. */
+export function parseRegisterDate(raw) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(raw || ''))) return null;
+  const d = new Date(`${raw}T00:00:00.000Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * The outlet's own IANA zone, falling back to countDue's default only when the
+ * restaurant genuinely has none set. countDue.js never reads Restaurant itself
+ * — its `timeZone` param merely defaults to 'Asia/Kolkata' — so "counted today"
+ * being a business-day question in the outlet's OWN calendar depends entirely
+ * on this call site resolving settings.timezone and passing it through.
+ */
+async function timeZoneFor(restaurantId) {
+  const r = await Restaurant.findById(restaurantId).select('settings.timezone').lean();
+  return r?.settings?.timezone || 'Asia/Kolkata';
+}
+
+/**
+ * Ledger movement for these ingredients since the register was opened.
+ *
+ * `waste` and `adjustment` are deliberately in neither bucket. Waste is stock
+ * leaving for a reason the operator already recorded, and an adjustment is a
+ * previous count — folding either into `theoretical` would let the register
+ * explain away the very discrepancies it exists to surface.
+ *
+ * @returns {Promise<Map<string, {purchases:number, theoretical:number}>>}
+ */
+async function movementSince(restaurantId, ingredientIds, since) {
+  const rows = await StockLog.aggregate([
+    {
+      $match: {
+        restaurantId: new mongoose.Types.ObjectId(String(restaurantId)),
+        ingredientId: { $in: ingredientIds.map((id) => new mongoose.Types.ObjectId(String(id))) },
+        createdAt: { $gte: since },
+        type: { $in: ['purchase', 'production', 'consumption'] },
+      },
+    },
+    {
+      $group: {
+        _id: { ingredientId: '$ingredientId', type: '$type' },
+        total: { $sum: '$quantity' },
+      },
+    },
+  ]);
+
+  const byId = new Map();
+  for (const r of rows) {
+    const key = String(r._id.ingredientId);
+    const acc = byId.get(key) || { purchases: 0, theoretical: 0 };
+    if (r._id.type === 'consumption') acc.theoretical += Math.abs(r.total);
+    else acc.purchases += r.total;
+    byId.set(key, acc);
+  }
+  return byId;
+}
+
+/**
+ * GET /register/:date — open the register, creating it on first call.
+ *
+ * `opening` is snapshotted once, at creation, and never re-read. Everything
+ * that moved before the snapshot is already inside it, which is why no
+ * historical stock reconstruction is needed: purchases and theoretical are
+ * simply the ledger since `createdAt`.
+ */
+export async function getRegister(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const date = parseRegisterDate(req.params.date);
+    if (!date) return bad(res, 'Date must be YYYY-MM-DD');
+
+    const timeZone = await timeZoneFor(restaurantId);
+
+    let doc = await DailyStock.findOne({ restaurantId, date });
+    if (!doc) {
+      const due = await dueIngredients(restaurantId, { now: new Date(), timeZone });
+      doc = await DailyStock.create({
+        restaurantId,
+        date,
+        entries: due.map((i) => ({
+          ingredientId: i._id,
+          location: i.location || 'unassigned',
+          unit: i.unit,
+          opening: round3(i.stock),
+          purchases: 0,
+          theoretical: 0,
+        })),
+      });
+    }
+
+    const ingredientIds = doc.entries.map((e) => e.ingredientId);
+    const [names, movement] = await Promise.all([
+      Ingredient.find({ _id: { $in: ingredientIds }, restaurantId }).select('name').lean(),
+      movementSince(restaurantId, ingredientIds, doc.createdAt),
+    ]);
+    const nameById = new Map(names.map((n) => [String(n._id), n.name]));
+
+    const rows = doc.entries.map((e) => {
+      const m = movement.get(String(e.ingredientId)) || { purchases: 0, theoretical: 0 };
+      const purchases = round3(m.purchases);
+      const theoretical = round3(m.theoretical);
+      const v = computeVariance({
+        opening: e.opening, purchases, theoretical, counted: e.counted,
+      });
+      return {
+        ingredientId: String(e.ingredientId),
+        name: nameById.get(String(e.ingredientId)) || '(deleted)',
+        unit: e.unit,
+        location: e.location || 'unassigned',
+        opening: round3(e.opening),
+        purchases,
+        theoretical,
+        expected: round3(e.opening + purchases - theoretical),
+        counted: e.counted,
+        variance: v.variance,
+        variancePercent: v.variancePercent,
+        band: v.band,
+        varianceReason: e.varianceReason,
+        varianceNote: e.varianceNote,
+      };
+    });
+
+    const totalActive = await Ingredient.countDocuments({ restaurantId, isActive: true });
+
+    res.json({
+      date: req.params.date,
+      status: doc.status,
+      rows,
+      locations: [...new Set(rows.map((r) => r.location))].sort(),
+      summary: {
+        due: rows.length,
+        total: totalActive,
+        counted: rows.filter((r) => r.counted !== null && r.counted !== undefined).length,
+        amber: rows.filter((r) => r.band === 'amber').length,
+        red: rows.filter((r) => r.band === 'red').length,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}

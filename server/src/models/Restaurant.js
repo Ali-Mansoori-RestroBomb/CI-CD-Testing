@@ -750,6 +750,16 @@ const RestaurantSchema = new Schema(
        * paired before the flag was turned off stays revocable.
        */
       tvKds: { type: Boolean, default: false },
+      /**
+       * The daily register (Slice 4 of the inventory v2 rewrite) ships DARK —
+       * spec §5.3. A second gate on top of `inventoryV2`: purchase orders,
+       * Suppliers and this register are enabled per outlet, because shipping
+       * them on for everyone is exactly how a four-screen product grows back
+       * into a twelve-tab one. Requires `inventoryV2` to also be on —
+       * requireDailyRegisterV2 is mounted after requireInventoryV2 for that
+       * reason, not enforced here.
+       */
+      dailyRegisterV2: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
