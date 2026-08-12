@@ -85,8 +85,6 @@
   --color-dark-surface: #0a0a0a;
   --color-dark-card: #111111;
   --color-dark-border: #161616;
-
-  --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
 }
 
 html { scroll-behavior: smooth; }
