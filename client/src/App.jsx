@@ -83,6 +83,7 @@ const InventoryReports = lazy(() => import('./pages/owner/inventory/InventoryRep
 const LogWaste = lazy(() => import('./pages/owner/inventory/LogWaste.jsx'));
 const PackagingRules = lazy(() => import('./pages/owner/inventory/PackagingRules.jsx'));
 const AllStockV2 = lazy(() => import('./pages/owner/inventory/v2/AllStockV2.jsx'));
+const DailyRegisterV2 = lazy(() => import('./pages/owner/inventory/v2/DailyRegisterV2.jsx'));
 const PrepToday = lazy(() => import('./pages/owner/PrepToday.jsx'));
 const ShiftReportsPage = lazy(() => import('./pages/owner/ShiftReportsPage.jsx'));
 const ExpensesPage = lazy(() => import('./pages/owner/expenses/ExpensesPage.jsx'));
@@ -243,7 +244,16 @@ function App() {
           <Route path="inventory/stock-links" element={<InventoryV2Gate v2={<div className="inv-fade"><StockLinkPage /></div>} legacy={<div className="inv-fade"><StockLinkPage /></div>} />} />
           <Route path="inventory/reports"    element={<InventoryV2Gate v2={<div className="inv-fade"><InventoryReports /></div>} legacy={<div className="inv-fade"><InventoryReports /></div>} />} />
           <Route path="inventory/packaging"  element={<InventoryV2Gate v2={<div className="inv-fade"><PackagingRules /></div>} legacy={<div className="inv-fade"><PackagingRules /></div>} />} />
-          <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
+          <Route
+            path="daily-stock"
+            element={(
+              <InventoryV2Gate
+                alsoRequiresFlag="dailyRegisterV2"
+                v2={<div className="inv-fade"><DailyRegisterV2 /></div>}
+                legacy={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />}
+              />
+            )}
+          />
           <Route path="prep-today" element={<PrepToday />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />
           <Route path="reports" element={<ReportsLayout />}>

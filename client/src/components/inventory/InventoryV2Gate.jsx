@@ -27,6 +27,13 @@ const STALL_MS = 6000;
  * file; using it here would let this gate deny outlets the API and the rest
  * of the dashboard would still serve, so it deliberately is not used.
  *
+ * `alsoRequiresFlag` is an optional second flag name (e.g. `dailyRegisterV2`)
+ * that must also be `true` for the v2 branch to render. It exists because a
+ * v2 screen can ship dark on top of `flags.inventoryV2` itself — an outlet
+ * already on v2 for everything else still gets the legacy screen for a route
+ * gated this way until its own flag is set. Every call site that omits the
+ * prop keeps switching on `flags.inventoryV2` alone, unchanged.
+ *
  * Returning null while `restaurant` is still loading matters: rendering the
  * legacy screen first and swapping would fire a round of legacy API calls on an
  * outlet that is on v2. That silence is only meant to cover a normal load,
@@ -37,7 +44,7 @@ const STALL_MS = 6000;
  * Silence past STALL_MS would make v2 outlets strictly worse than that, so
  * past the grace window this renders a retry instead of staying blank.
  */
-export default function InventoryV2Gate({ v2, legacy }) {
+export default function InventoryV2Gate({ v2, legacy, alsoRequiresFlag }) {
   const restaurant = useRestaurant();
   const refetchRestaurant = useRefetchRestaurant();
   const [stalled, setStalled] = useState(false);
@@ -87,5 +94,7 @@ export default function InventoryV2Gate({ v2, legacy }) {
     );
   }
 
-  return restaurant.flags?.inventoryV2 ? v2 : legacy;
+  const onV2 = restaurant.flags?.inventoryV2 === true;
+  const extraOk = !alsoRequiresFlag || restaurant.flags?.[alsoRequiresFlag] === true;
+  return onV2 && extraOk ? v2 : legacy;
 }

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useRestaurant } from '../../../../context/RestaurantContext.jsx';
-import { getRegister, patchRegister } from '../../../../api/registerV2.js';
+import { getRegister, patchRegister, submitRegister, reopenRegister } from '../../../../api/registerV2.js';
+import { useAuthStore } from '../../../../store/authStore.js';
 import RegisterRow from './RegisterRow.jsx';
+import RegisterSubmitBar from './RegisterSubmitBar.jsx';
 
 /** Today in the browser's own calendar, as YYYY-MM-DD. */
 function todayKey() {
@@ -31,17 +33,22 @@ function todayKey() {
  * renders that order and never re-sorts: a client sort is how that ordering
  * silently stops holding the moment a filter or tab gets added later.
  *
- * Counting a row (PATCH, via RegisterRow) saves here. Closing the register
- * (submit/reopen) is still a later task.
+ * Counting a row (PATCH, via RegisterRow) saves here. Submitting and
+ * reopening the register are handled by `RegisterSubmitBar` below, which is
+ * sticky at the foot of the screen for the same one-handed-in-the-walk-in
+ * reason the row list is grouped by shelf.
  */
 export default function DailyRegisterV2() {
   const restaurant = useRestaurant();
   const rid = restaurant?._id;
   const [date] = useState(todayKey);
 
+  const role = useAuthStore((s) => s.user?.role);
+
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!rid) return;
@@ -69,6 +76,32 @@ export default function DailyRegisterV2() {
       setError(err?.response?.data?.error || 'Could not save that count');
     }
   }, [rid, date]);
+
+  const close = useCallback(async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await submitRegister(rid, date);
+      await load();
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Could not close the register');
+    } finally {
+      setBusy(false);
+    }
+  }, [rid, date, load]);
+
+  const reopen = useCallback(async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await reopenRegister(rid, date);
+      await load();
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Could not reopen the register');
+    } finally {
+      setBusy(false);
+    }
+  }, [rid, date, load]);
 
   // Grouping, not sorting: the server has already decided both the group
   // order (`locations`) and each row's position within its group (`rows`).
@@ -123,6 +156,17 @@ export default function DailyRegisterV2() {
           </ul>
         </section>
       ))}
+
+      {data && (
+        <RegisterSubmitBar
+          summary={data.summary}
+          status={data.status}
+          busy={busy}
+          onSubmit={close}
+          onReopen={reopen}
+          isOwner={role === 'owner'}
+        />
+      )}
     </div>
   );
 }
