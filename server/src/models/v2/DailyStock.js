@@ -59,6 +59,20 @@ const DailyStockSchema = new Schema(
     status: { type: String, enum: ['draft', 'submitted'], default: 'draft' },
     entries: { type: [EntrySchema], default: [] },
     submissions: { type: [SubmissionSchema], default: [] },
+
+    /**
+     * The instant register.controller.js captured, BEFORE reading opening
+     * stock, that movement is measured from — deliberately distinct from
+     * Mongoose's own `createdAt`, which is only set once the document is
+     * actually written. Using `createdAt` as that boundary let a change land
+     * in the gap between the stock read and the write and fall into neither
+     * `opening` (already snapshotted) nor `theoretical` (dated before the
+     * boundary) — a phantom variance for stock that was correctly accounted
+     * for (Finding 5, whole-slice review). Optional so an old document from
+     * before this field existed falls back to `createdAt` (see
+     * buildRegisterBody) rather than breaking.
+     */
+    openedAt: { type: Date },
   },
   { timestamps: true },
 );

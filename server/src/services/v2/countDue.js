@@ -11,7 +11,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * the daily case). en-CA is the same trick gstReport.service.js's
  * `fmtDateInTZ` uses to get zero-padded ISO order straight out of Intl.
  */
-function ymdInTZ(date, timeZone) {
+export function ymdInTZ(date, timeZone) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(date);

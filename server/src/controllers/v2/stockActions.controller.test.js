@@ -203,6 +203,25 @@ describe('countStock', () => {
     assert.ok(after.lastCountedAt instanceof Date);
     await assertInvariant();
   });
+
+  it('(l) a count that CONFIRMS the shelf exactly still stamps lastCountedAt, even though no ledger row is written', async () => {
+    // Finding 8, whole-slice review: the comment's whole point is that a
+    // confirming count (zero delta, no ledger row) still stamps
+    // lastCountedAt — "matches what's on the shelf" is still a count. Test
+    // (k) above counts 4 against a stock of 5, a REAL delta, so it cannot
+    // catch an implementation that moved the updateOne inside
+    // `if (entries.length)`. This one counts the exact current stock.
+    const ing = await make({ name: 'Paneer', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
+    const before = await StockLog.countDocuments({ restaurantId: RID });
+
+    await ctrl.countStock(mockReq(ing._id, { counted: 5 }), mockRes(), (e) => { throw e; });
+
+    assert.equal(await StockLog.countDocuments({ restaurantId: RID }), before, 'a confirming count writes no ledger row');
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.ok(after.lastCountedAt instanceof Date, 'lastCountedAt must still be stamped unconditionally');
+    await assertInvariant();
+  });
 });
 
 describe('addStock', () => {

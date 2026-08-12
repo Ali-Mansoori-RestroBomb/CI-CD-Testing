@@ -3,7 +3,7 @@ import DailyStock, { VARIANCE_REASONS } from '../../models/v2/DailyStock.js';
 import StockLog from '../../models/v2/StockLog.js';
 import Ingredient from '../../models/v2/Ingredient.js';
 import Restaurant from '../../models/Restaurant.js';
-import { dueIngredients } from '../../services/v2/countDue.js';
+import { dueIngredients, ymdInTZ } from '../../services/v2/countDue.js';
 import { computeVariance, requiresReason } from '../../services/v2/variance.js';
 import { applyStockChange } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
@@ -84,15 +84,20 @@ async function movementSince(restaurantId, ingredientIds, since) {
 }
 
 /**
- * Build the response body from a register document. Shared by every handler so
- * the client sees one shape whatever it just did, and so the variance maths has
- * exactly one implementation.
+ * Build the response body from a register document. Shared by `getRegister`
+ * and `patchRegister` — the two handlers that hand a register's current state
+ * back to the client — so those two agree on one shape and the variance maths
+ * has exactly one implementation. `reopenRegister` never calls this (it works
+ * off a `.lean()` projection and returns a `{ ok, reversed }` summary of its
+ * own), and `submitRegister` computes its own `body` up front with this same
+ * function but then returns a DIFFERENT shape (`{ ok, applied, submitId,
+ * amber, red }`) — not every handler's response looks like this one's.
  */
 async function buildRegisterBody(restaurantId, doc, dateParam) {
   const ingredientIds = doc.entries.map((e) => e.ingredientId);
   const [names, movement, totalActive] = await Promise.all([
     Ingredient.find({ _id: { $in: ingredientIds }, restaurantId }).select('name').lean(),
-    movementSince(restaurantId, ingredientIds, doc.createdAt),
+    movementSince(restaurantId, ingredientIds, doc.openedAt || doc.createdAt),
     Ingredient.countDocuments({ restaurantId, isActive: true }),
   ]);
   const nameById = new Map(names.map((n) => [String(n._id), n.name]));
@@ -141,7 +146,25 @@ async function buildRegisterBody(restaurantId, doc, dateParam) {
  * `opening` is snapshotted once, at creation, and never re-read. Everything
  * that moved before the snapshot is already inside it, which is why no
  * historical stock reconstruction is needed: purchases and theoretical are
- * simply the ledger since `createdAt`.
+ * simply the ledger since `openedAt` — the instant captured immediately
+ * below, BEFORE `dueIngredients` does its own stock read, and persisted onto
+ * the document. It is deliberately not `doc.createdAt`: that timestamp is
+ * only set once the later `findOneAndUpdate` actually writes the document, so
+ * a change landing between the stock read and that write used to fall
+ * outside both `opening` (already snapshotted, so the change is invisible to
+ * it) and `theoretical` (dated before `createdAt`, so `movementSince` would
+ * exclude it too) — a phantom variance for stock that was correctly
+ * accounted for (Finding 5, whole-slice review).
+ *
+ * `:date` must also be the outlet's own current business day — Finding 6.
+ * The client derives its guess from the DEVICE's clock (`todayKey()` in
+ * DailyRegisterV2.jsx), which a laptop on the wrong region or an owner
+ * reviewing from another timezone gets wrong; nothing bounded it, so a
+ * mismatched guess would silently open a SECOND register (with today's due
+ * list and today's stock) filed under the wrong calendar date. Checked only
+ * on the CREATE path — an already-open register from a still-valid business
+ * day stays reachable for as long as it is open, so a session that starts
+ * before midnight and submits after it is not locked out mid-count.
  */
 export async function getRegister(req, res, next) {
   try {
@@ -153,7 +176,14 @@ export async function getRegister(req, res, next) {
 
     let doc = await DailyStock.findOne({ restaurantId, date });
     if (!doc) {
-      const due = await dueIngredients(restaurantId, { now: new Date(), timeZone });
+      const openedAt = new Date();
+
+      const today = ymdInTZ(openedAt, timeZone);
+      if (req.params.date !== today) {
+        return bad(res, `The register can only be opened for the outlet's current business day (${today}).`);
+      }
+
+      const due = await dueIngredients(restaurantId, { now: openedAt, timeZone });
       const entries = due.map((i) => ({
         ingredientId: i._id,
         location: i.location || 'unassigned',
@@ -176,7 +206,7 @@ export async function getRegister(req, res, next) {
       // loser rather than erroring, so both callers land on the SAME row.
       doc = await DailyStock.findOneAndUpdate(
         { restaurantId, date },
-        { $setOnInsert: { restaurantId, date, entries } },
+        { $setOnInsert: { restaurantId, date, entries, openedAt } },
         { upsert: true, new: true, setDefaultsOnInsert: true },
       );
     }
@@ -196,6 +226,24 @@ export async function getRegister(req, res, next) {
  *
  * Do not add a stock write here. If you find yourself wanting one, the bug is
  * elsewhere.
+ *
+ * Concurrency: the write is one atomic `findOneAndUpdate({ _id, status:
+ * 'draft' }, ...)` — the same conditional-write shape submit and reopen use
+ * — instead of the read-then-`doc.save()` this used to be (Finding 2,
+ * whole-slice review). A debounced save that lands in the instant
+ * submitRegister claims the register used to win a plain `doc.save()`
+ * unconditionally: submit reads count X, freezes X's variance and band, and
+ * closes; the in-flight patch would then write count Y onto the
+ * now-closed document with nothing to stop it — the invariant holds (Y is
+ * just sitting in a field, no stock moved), but the closed register, which
+ * exists to be "a record of what was decided", would report Y while the
+ * ledger moved X. Putting `status: 'draft'` in the SAME update that writes
+ * the counts closes the gap: if submit's claim lands first, this update
+ * matches nothing and the patch is refused with 409, not silently applied to
+ * a document that is no longer draft. The early `status === 'submitted'`
+ * check below stays too — it is the common case (already closed when this
+ * request arrived) and gives the friendlier 400 with the "reopen it" hint;
+ * the atomic guard is what catches the race the early check cannot see.
  */
 export async function patchRegister(req, res, next) {
   try {
@@ -240,10 +288,30 @@ export async function patchRegister(req, res, next) {
       }
     }
 
+    if (!matched.length) {
+      // Nothing real to write — every ingredientId in the payload was
+      // foreign to this register. No document changes, so there is nothing
+      // for an atomic guard to race against; just echo the current state.
+      return res.json({ ok: true, ...(await buildRegisterBody(restaurantId, doc, req.params.date)) });
+    }
+
+    // Build one atomic update: an `arrayFilters` entry per matched row that
+    // actually has a field to set, keyed by ingredientId (unique within a
+    // register's `entries`), so every row's fields land in the SAME
+    // `findOneAndUpdate` call that also guards on `status: 'draft'`. A row is
+    // skipped entirely (no arrayFilter, no $set path) if its update carries
+    // none of counted/varianceReason/varianceNote — MongoDB itself rejects an
+    // arrayFilters identifier that no $set path ever references, so an
+    // all-fields-undefined row must not mint one.
+    const arrayFilters = [];
+    const setOps = {};
+    let nextKey = 0;
     for (const [entry, u] of matched) {
+      const rowSet = {};
       if (u.counted !== undefined) {
-        entry.counted = u.counted === null ? null : round3(u.counted);
-        if (entry.counted === null) {
+        const counted = u.counted === null ? null : round3(u.counted);
+        rowSet.counted = counted;
+        if (counted === null) {
           // NOT dead code, even though nothing today ever reads these three
           // fields back out of storage: buildRegisterBody always recomputes
           // variance/variancePercent/band transiently via computeVariance on
@@ -258,19 +326,42 @@ export async function patchRegister(req, res, next) {
           // not carry a band in storage — not about what any current reader
           // sees. Not reachable before Task 6 lands, which is why there is no
           // test for this branch yet.
-          entry.variance = null;
-          entry.variancePercent = null;
-          entry.band = null;
+          rowSet.variance = null;
+          rowSet.variancePercent = null;
+          rowSet.band = null;
         }
       }
       if (u.varianceReason !== undefined) {
-        entry.varianceReason = u.varianceReason === '' ? null : u.varianceReason;
+        rowSet.varianceReason = u.varianceReason === '' ? null : u.varianceReason;
       }
-      if (u.varianceNote !== undefined) entry.varianceNote = u.varianceNote;
+      if (u.varianceNote !== undefined) {
+        rowSet.varianceNote = u.varianceNote;
+      }
+      if (!Object.keys(rowSet).length) continue;
+
+      const key = `e${nextKey++}`;
+      arrayFilters.push({ [`${key}.ingredientId`]: entry.ingredientId });
+      for (const [field, value] of Object.entries(rowSet)) {
+        setOps[`entries.$[${key}].${field}`] = value;
+      }
     }
 
-    await doc.save();
-    res.json({ ok: true, ...(await buildRegisterBody(restaurantId, doc, req.params.date)) });
+    if (!arrayFilters.length) {
+      // Every matched row's update was a no-op — none carried any of
+      // counted/varianceReason/varianceNote. Nothing to write.
+      return res.json({ ok: true, ...(await buildRegisterBody(restaurantId, doc, req.params.date)) });
+    }
+
+    const updated = await DailyStock.findOneAndUpdate(
+      { _id: doc._id, status: 'draft' },
+      { $set: setOps },
+      { new: true, arrayFilters },
+    );
+    if (!updated) {
+      return res.status(409).json({ error: 'This register was closed while you were editing. Reopen it to continue.' });
+    }
+
+    res.json({ ok: true, ...(await buildRegisterBody(restaurantId, updated, req.params.date)) });
   } catch (err) {
     next(err);
   }
@@ -287,18 +378,44 @@ export async function patchRegister(req, res, next) {
  * first submission's rows.
  *
  * Concurrency: closing is claimed atomically — `findOneAndUpdate({ status:
- * 'draft' }, { $set: { status: 'submitted' } })` — AFTER the uncounted-row and
- * reason gates but BEFORE any stock is touched. Two concurrent submits
- * against the same draft register both pass the gates (neither has written
- * anything yet), but only one claim can win; the loser gets 409 before
- * touching stock. The claim sits after the gates deliberately: a submit that
- * is going to be refused for a missing count or reason must not first take
- * the register out of draft and then hand it back — that would flicker
- * `status` for every other reader for no reason. If the work after a
- * successful claim throws, the claim is released (`status` back to `draft`)
- * so a retry can complete it — left un-released, the register would be
- * stranded "submitted" with no submissions entry to reopen against, which is
- * worse than the original failure.
+ * 'draft' }, { $set: { status: 'submitted' }, $push: { submissions: {...} }
+ * })` — AFTER the uncounted-row and reason gates but BEFORE any stock is
+ * touched. Two concurrent submits against the same draft register both pass
+ * the gates (neither has written anything yet), but only one claim can win;
+ * the loser gets 409 before touching stock. The claim sits after the gates
+ * deliberately: a submit that is going to be refused for a missing count or
+ * reason must not first take the register out of draft and then hand it
+ * back — that would flicker `status` for every other reader for no reason.
+ *
+ * Ordering of the claim, the submission record, and the stock change (Finding
+ * 4, whole-slice review): the submission is pushed onto `submissions` in the
+ * SAME atomic write that flips `status` to `submitted`, and BOTH happen
+ * BEFORE `applyStockChange` runs. Earlier this recorded the submission
+ * (`doc.submissions.push` + `doc.save()`) AFTER `applyStockChange` had
+ * already succeeded — so if that later save failed for any reason, the catch
+ * released `status` back to `draft`, but the ledger rows `applyStockChange`
+ * had already written were left carrying a `submitId` that nothing on the
+ * document named. Re-submitting minted a fresh `submitId` whose deltas were
+ * all zero (stock already matched what was counted), so the real movement
+ * became permanently unreachable — no `submissions` entry pointed reopen at
+ * it, ever. Recording the submission FIRST closes that: by the time any
+ * stock moves, the document already durably names the generation that is
+ * about to move it. This does mean the two failure windows now need
+ * different responses, not the same "release everything" catch as before:
+ *
+ *   - `applyStockChange` itself throws (nothing has moved): the claim is
+ *     fully released — `status` back to `draft` AND the just-pushed
+ *     `submissions` entry pulled back out — so the document ends up exactly
+ *     as if this attempt had never happened, and a retry starts clean. Safe
+ *     because there is nothing yet for that submission id to point at.
+ *   - freezing the display figures / stamping `lastCountedAt` throws AFTER
+ *     `applyStockChange` already succeeded: the claim is NOT released. Stock
+ *     has genuinely moved and the submission recording that is already
+ *     durable; releasing now would silently reopen the orphaning hole this
+ *     reordering exists to close. The register stays correctly `submitted`,
+ *     the movement stays fully discoverable via `submissions` for a manual
+ *     reopen, and the error is surfaced to the caller rather than swallowed
+ *     into a false "back to draft, try again".
  */
 export async function submitRegister(req, res, next) {
   try {
@@ -324,31 +441,55 @@ export async function submitRegister(req, res, next) {
       return bad(res, `A reason is needed for: ${needReason.map((r) => r.name).join(', ')}`);
     }
 
+    const submitId = new mongoose.Types.ObjectId();
+
     const claimed = await DailyStock.findOneAndUpdate(
       { _id: doc._id, status: 'draft' },
-      { $set: { status: 'submitted' } },
+      {
+        $set: { status: 'submitted' },
+        $push: { submissions: { submitId, at: new Date(), by: req.user?.id } },
+      },
       { new: true },
     );
     if (!claimed) {
       return res.status(409).json({ error: 'This register was already submitted' });
     }
 
-    const submitId = new mongoose.Types.ObjectId();
     const changes = body.rows.map((r) => ({ ingredientId: r.ingredientId, set: r.counted }));
 
+    let applied;
     try {
-      const { applied } = await applyStockChange(restaurantId, changes, {
+      ({ applied } = await applyStockChange(restaurantId, changes, {
         type: 'adjustment',
         referenceType: 'daily_stock',
         referenceId: submitId,
         performedBy: req.user?.id,
         note: `Daily register ${req.params.date}`,
+      }));
+    } catch (err) {
+      // Nothing has moved yet — hand the claim all the way back, including
+      // the submission record just pushed, so this looks like it never
+      // happened and a retry starts from a clean draft. Conditioned on
+      // `status: 'submitted'` for the same reason the claim itself is
+      // conditional — this must not blindly stamp `draft` over whatever a
+      // concurrent operation has done to the document since.
+      await DailyStock.updateOne(
+        { _id: claimed._id, status: 'submitted' },
+        { $set: { status: 'draft' }, $pull: { submissions: { submitId } } },
+      ).catch((releaseErr) => {
+        console.error('[submitRegister] could not release the submit claim:', releaseErr.message);
       });
+      throw err;
+    }
 
+    // Stock has moved and the submission is already durably recorded. From
+    // here on the claim must NOT be released on failure — see the function
+    // comment above.
+    try {
       // Freeze the computed figures onto the document, so the closed register is
       // a record of what was decided rather than something that re-derives later.
       for (const row of body.rows) {
-        const entry = doc.entries.find((e) => String(e.ingredientId) === row.ingredientId);
+        const entry = claimed.entries.find((e) => String(e.ingredientId) === row.ingredientId);
         if (!entry) continue;
         entry.purchases = row.purchases;
         entry.theoretical = row.theoretical;
@@ -356,31 +497,27 @@ export async function submitRegister(req, res, next) {
         entry.variancePercent = row.variancePercent;
         entry.band = row.band;
       }
-      doc.status = 'submitted';
-      doc.submissions.push({ submitId, at: new Date(), by: req.user?.id });
-      await doc.save();
+      await claimed.save();
 
       await Ingredient.updateMany(
         { _id: { $in: body.rows.map((r) => r.ingredientId) }, restaurantId },
         { $set: { lastCountedAt: new Date() } },
       );
-
-      return res.json({
-        ok: true,
-        applied,
-        submitId: String(submitId),
-        amber: body.summary.amber,
-        red: body.summary.red,
-      });
     } catch (err) {
-      await DailyStock.updateOne(
-        { _id: doc._id, status: 'submitted' },
-        { $set: { status: 'draft' } },
-      ).catch((releaseErr) => {
-        console.error('[submitRegister] could not release the submit claim:', releaseErr.message);
-      });
+      console.error(
+        '[submitRegister] stock moved and the close is recorded, but freezing the closed figures failed:',
+        err.message,
+      );
       throw err;
     }
+
+    return res.json({
+      ok: true,
+      applied,
+      submitId: String(submitId),
+      amber: body.summary.amber,
+      red: body.summary.red,
+    });
   } catch (err) {
     next(err);
   }

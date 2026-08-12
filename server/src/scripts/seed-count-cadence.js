@@ -113,10 +113,9 @@ export async function scoreIngredients(restaurantId, { now = new Date() } = {}) 
  * already carrying it is left untouched even where its score would
  * otherwise rank it `daily`.
  *
- * Dry run by default, matching every other script in this repo that mutates
- * data (see the `--apply` gate in backfill-order-gst.js) — nothing is
- * written unless `apply` is true. This function writes only `countCadence`;
- * it never touches
+ * Dry run by default (see the `--apply` gate in backfill-order-gst.js for the
+ * same convention elsewhere in this repo) — nothing is written unless `apply`
+ * is true. This function writes only `countCadence`; it never touches
  * `Ingredient.stock` (that field's only writer is stockLedger.service.js's
  * applyStockChange).
  *

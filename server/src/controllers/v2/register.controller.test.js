@@ -33,6 +33,25 @@ beforeEach(async () => {
 const RID = new mongoose.Types.ObjectId();
 const USER = new mongoose.Types.ObjectId();
 
+/**
+ * "Today" in Asia/Kolkata — the fallback timezone `timeZoneFor` resolves to
+ * for every test in this file that never creates its own Restaurant document
+ * (i.e. almost all of them). getRegister refuses to CREATE a register for any
+ * `:date` that is not the outlet's current business day (Finding 6,
+ * whole-slice review), so `mockReq`'s default date is computed fresh on every
+ * call — via the real, possibly-mocked `Date` — rather than a literal that
+ * would eventually be "yesterday" and fail that gate. Tests that mock the
+ * clock (`t.mock.timers.enable(...)`) get this same computation resolved
+ * against their mocked instant, since `new Date()` is what they patched.
+ * Tests that care about a SPECIFIC date unrelated to "today" pass an explicit
+ * `params.date` override, exactly as before.
+ */
+function todayInKolkata() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+}
+
 function mockRes() {
   return {
     body: null, statusCode: 200,
@@ -41,7 +60,7 @@ function mockRes() {
   };
 }
 const mockReq = (over = {}) => ({
-  params: { restaurantId: String(RID), date: '2026-08-11', ...(over.params || {}) },
+  params: { restaurantId: String(RID), date: todayInKolkata(), ...(over.params || {}) },
   query: over.query || {},
   body: over.body || {},
   user: { restaurantId: String(RID), id: String(USER), role: over.role || 'owner' },
@@ -255,6 +274,72 @@ describe('getRegister', () => {
     assert.deepEqual(ids1, ids2, 'both callers must see the SAME register, not two different ones');
     await assertInvariant();
   });
+
+  it('(n) an order punched between the opening snapshot and the register\'s own creation is not lost as a phantom variance', async () => {
+    // Finding 5, whole-slice review: `opening` came from dueIngredients()'s
+    // stock read; `since` was `doc.createdAt`, set by the LATER upsert. An
+    // order landing in that gap reduces stock AFTER `opening` was already
+    // captured (so `opening` misses it) but its StockLog row's createdAt
+    // sits BEFORE the old `since` (so `theoretical` missed it too) — a
+    // red-band variance exactly equal to the order, demanding a written
+    // reason for stock that was correctly accounted for.
+    //
+    // Mocking `findOneAndUpdate` (the upsert that creates the document)
+    // reproduces exactly that gap: the order is applied AFTER
+    // dueIngredients has already resolved (so `opening` is captured first,
+    // pre-order — matching the real code's ordering) but BEFORE the upsert
+    // sets whatever timestamp `since` is measured from. Under the fix,
+    // `openedAt` is captured even earlier than that — before dueIngredients
+    // runs at all — so the order's createdAt is always after it, and the
+    // order is correctly picked up by `theoretical` instead of falling
+    // through the gap.
+    const ing = await make({ name: 'Paneer', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 10 }], { type: 'purchase' });
+
+    const originalFOAU = DailyStock.findOneAndUpdate.bind(DailyStock);
+    const spy = mock.method(DailyStock, 'findOneAndUpdate', async (...args) => {
+      await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -3 }], { type: 'consumption', referenceType: 'order' });
+      return originalFOAU(...args);
+    });
+
+    let res;
+    try {
+      res = mockRes();
+      await ctrl.getRegister(mockReq(), res, (e) => { throw e; });
+    } finally {
+      spy.mock.restore();
+    }
+
+    assert.equal(res.body.rows[0].opening, 10, 'opening is the pre-order stock, as read');
+    assert.equal(res.body.rows[0].theoretical, 3, 'the order must land inside `since`, not before it');
+    assert.equal(res.body.rows[0].expected, 7, 'opening - theoretical, no phantom gap');
+    assert.equal(res.body.rows[0].counted, null, 'not yet counted — no variance to speak of at all');
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 7);
+    await assertInvariant();
+  });
+
+  it('(o) a :date that is not the outlet\'s current business day is refused, and no phantom register is created for it', async (t) => {
+    // Finding 6, whole-slice review: the client derives its guess for `:date`
+    // from the DEVICE's clock, which a laptop on the wrong region or an
+    // owner reviewing from another timezone gets wrong. parseRegisterDate
+    // only checks the STRING is a real calendar date — it has no bounds — so
+    // a mismatched guess used to silently open a SECOND register, seeded
+    // with today's due list and today's stock, filed under the wrong date.
+    const FIXED_NOW = new Date('2026-08-11T10:00:00.000Z'); // 15:30 IST — "today" (Asia/Kolkata, the fallback zone with no Restaurant doc) is 2026-08-11
+    t.mock.timers.enable({ apis: ['Date'], now: FIXED_NOW });
+
+    await make({ name: 'Paneer', countCadence: 'daily' });
+
+    const res = mockRes();
+    await ctrl.getRegister(mockReq({ params: { date: '2026-08-10' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.equal(await DailyStock.countDocuments({ restaurantId: RID }), 0, 'no register may be created for a date that is not today');
+
+    const res2 = mockRes();
+    await ctrl.getRegister(mockReq({ params: { date: '2026-08-11' } }), res2, (e) => { throw e; });
+    assert.equal(res2.statusCode, 200);
+    assert.equal(await DailyStock.countDocuments({ restaurantId: RID }), 1, 'today\'s own date opens normally');
+  });
 });
 
 describe('patchRegister', () => {
@@ -419,6 +504,65 @@ describe('patchRegister', () => {
     assert.equal(res.body.rows[0].counted, 3, 'the real row is saved even though the stranger row is garbage');
     await assertInvariant();
   });
+
+  it('(l) a submit landing between the read and the write is not silently overwritten — 409, not a stale save', async () => {
+    // Finding 2, whole-slice review: patchRegister used to check
+    // `doc.status === 'submitted'` against a document it had already read,
+    // then call `doc.save()` unconditionally. A debounced save landing in
+    // the instant submitRegister claims the register would sail straight
+    // through that stale in-memory check and overwrite the just-closed
+    // register with the losing count. The fix guards the WRITE itself with
+    // `status: 'draft'` in the same findOneAndUpdate, so this has to be
+    // proven with the read seeing 'draft' while the actual write finds
+    // 'submitted' — a genuine race, not just "already closed when the
+    // request arrived" (that case is covered by test (h), and still 400s).
+    const ing = await openRegisterWith(10);
+
+    const originalFindOne = DailyStock.findOne.bind(DailyStock);
+    const findOneSpy = mock.method(DailyStock, 'findOne', async (...args) => {
+      const doc = await originalFindOne(...args);
+      // The "concurrent submit" landing in the gap: flip status directly in
+      // the DB, exactly as submitRegister's atomic claim would, without
+      // touching the in-memory `doc` patchRegister is about to use — that
+      // stale in-memory copy is what would let a read-then-save
+      // implementation sail straight through.
+      if (doc) await DailyStock.updateOne({ _id: doc._id }, { $set: { status: 'submitted' } });
+      return doc;
+    });
+
+    const res = mockRes();
+    try {
+      await ctrl.patchRegister(
+        mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 4 }] } }),
+        res, (e) => { throw e; },
+      );
+    } finally {
+      findOneSpy.mock.restore();
+    }
+
+    assert.equal(res.statusCode, 409);
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.status, 'submitted', 'still submitted — the race, not this patch, closed it');
+    assert.equal(doc.entries[0].counted, null, 'the stale count from the losing patch must not land on the closed register');
+    await assertInvariant();
+  });
+
+  it('(m) a matched row whose update carries none of counted/varianceReason/varianceNote is a harmless no-op, not a 500', async () => {
+    // The atomic rewrite for Finding 2 builds one arrayFilters entry per row
+    // that has something to $set. A row that matches a real ingredient but
+    // supplies none of the three recognised fields must not mint an
+    // arrayFilters identifier with nothing referencing it — MongoDB itself
+    // rejects that shape.
+    const ing = await openRegisterWith(10);
+    const res = mockRes();
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id) }] } }),
+      res, (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.rows[0].counted, null);
+    await assertInvariant();
+  });
 });
 
 describe('submitRegister', () => {
@@ -437,14 +581,22 @@ describe('submitRegister', () => {
   );
 
   it('(a) applies each count once and closes the register', async () => {
-    const ing = await openWith(10, 5);
-    await count(ing, 5);
+    // Finding 9, whole-slice review: the brief's original version of this
+    // test counted exactly the current stock (openWith(10,5) leaves stock at
+    // 5, then count(ing, 5)) — a zero delta, so applyStockChange writes
+    // nothing and an implementation that omitted the call entirely would
+    // still pass. openWith(100, 50) leaves stock at 50; counting 49 is a
+    // real, non-zero -1 delta that stays green (2% off, under the 3%
+    // amber threshold) so no reason is needed. The zero-delta case is its
+    // own dedicated test — (c) below.
+    const ing = await openWith(100, 50);
+    await count(ing, 49);
 
     const res = mockRes();
     await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
 
     assert.equal(res.body.ok, true);
-    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 5);
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 49);
     assert.equal((await DailyStock.findOne({ restaurantId: RID })).status, 'submitted');
     await assertInvariant();
   });
@@ -490,6 +642,15 @@ describe('submitRegister', () => {
     await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
     assert.equal(res.statusCode, 400);
     assert.match(res.body.error, /count/i);
+    // Finding 3, whole-slice review: the claim must sit AFTER this gate. A
+    // "claim early" refactor would leave `status: 'submitted'` here with no
+    // submissions entry — patch would then refuse ("reopen it first") and
+    // reopen would refuse ("Nothing to reverse"), permanently bricking the
+    // register, with every OTHER assertion in this test still green.
+    assert.equal(
+      (await DailyStock.findOne({ restaurantId: RID })).status, 'draft',
+      'a refused submit must not have moved the register out of draft',
+    );
   });
 
   it('(e) a green variance needs no reason — the legacy 0.01 tolerance demanded one', async () => {
@@ -508,6 +669,13 @@ describe('submitRegister', () => {
     await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
     assert.equal(res.statusCode, 400);
     assert.match(res.body.error, /reason/i);
+    // Finding 3, whole-slice review — same reasoning as test (d): the claim
+    // must sit after the reason gate too, or a refusal here would brick the
+    // register exactly as a refusal for an uncounted row would.
+    assert.equal(
+      (await DailyStock.findOne({ restaurantId: RID })).status, 'draft',
+      'a refused submit must not have moved the register out of draft',
+    );
   });
 
   it('(g) an amber variance WITH a reason closes', async () => {
@@ -584,6 +752,88 @@ describe('submitRegister', () => {
     const doc = await DailyStock.findOne({ restaurantId: RID });
     assert.equal(doc.status, 'submitted');
     assert.equal(doc.submissions.length, 1, 'exactly one generation was recorded, not two');
+    await assertInvariant();
+  });
+
+  it('(l) if freezing the closed figures fails AFTER stock has already moved, the claim is NOT released — the submission stays discoverable for reopen', async () => {
+    // Finding 4, whole-slice review: submitRegister used to record the
+    // submission on the document (doc.submissions.push + doc.save()) AFTER
+    // applyStockChange had already succeeded. If that later save failed, the
+    // catch released status back to 'draft' while ledger rows for this
+    // submitId already existed — orphaned, since nothing on the document
+    // named them. The fix pushes the submission atomically with the claim,
+    // BEFORE any stock moves, so a failure at THIS later point (freezing the
+    // display figures / stamping lastCountedAt) must leave the submission
+    // recorded rather than release it — releasing now would reopen exactly
+    // the hole this reordering exists to close.
+    // count(ing, 5) (matching the shelf exactly) is deliberately NOT used
+    // here: a zero delta means applyStockChange writes no ledger row at all
+    // (see test (c) above), which would leave nothing for a mocked
+    // StockLog.insertMany / a reopen to act on and defeat the whole point of
+    // this test. 4.9 is a real, non-zero -0.1 delta that stays green (2%
+    // off, under the 3% amber threshold) so no reason is needed.
+    const ing = await openWith(10, 5);
+    await count(ing, 4.9);
+
+    const saveSpy = mock.method(DailyStock.prototype, 'save', async () => {
+      throw new Error('simulated freeze-figures failure');
+    });
+    try {
+      await assert.rejects(
+        () => ctrl.submitRegister(mockReq(), mockRes(), (e) => { throw e; }),
+        /simulated freeze-figures failure/,
+      );
+    } finally {
+      saveSpy.mock.restore();
+    }
+
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.status, 'submitted', 'the claim must NOT be released — stock already moved');
+    assert.equal(doc.submissions.length, 1, 'the submission must stay recorded, or reopen could never find it');
+    assert.equal(doc.submissions[0].reversedAt, null);
+
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 4.9, 'the count was applied despite the later failure');
+    await assertInvariant();
+
+    // Prove the submission is not just present but USABLE: a genuine reopen
+    // can find it and reverse it, back to the PRE-submit figure (5) — reopen
+    // reverses only this submission's own delta, not the original opening.
+    const res = mockRes();
+    await ctrl.reopenRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 5, 'reopen reverses the orphan-proof submission');
+    await assertInvariant();
+  });
+
+  it('(m) if applyStockChange itself fails, BEFORE anything moves, the claim (status AND the submission entry) is fully released so a retry starts clean', async () => {
+    const ing = await openWith(10, 5);
+    await count(ing, 4.9);   // a real delta — see the note on test (l)
+
+    const insertSpy = mock.method(StockLog, 'insertMany', async () => {
+      throw new Error('simulated ledger write failure');
+    });
+    try {
+      await assert.rejects(
+        () => ctrl.submitRegister(mockReq(), mockRes(), (e) => { throw e; }),
+        /simulated ledger write failure/,
+      );
+    } finally {
+      insertSpy.mock.restore();
+    }
+
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.status, 'draft', 'released back to draft — nothing moved');
+    assert.equal(doc.submissions.length, 0, 'the claimed-but-unused submission entry must not linger');
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 5, 'stock untouched');
+    await assertInvariant();
+
+    // A retry now completes normally.
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 4.9);
+    const doc2 = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc2.submissions.length, 1, 'exactly one generation — the failed attempt did not leave a fork');
     await assertInvariant();
   });
 });

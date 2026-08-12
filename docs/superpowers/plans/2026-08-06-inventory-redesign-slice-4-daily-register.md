@@ -3428,7 +3428,8 @@ Still open after this slice, and still blocking a v2 cutover for a purchasing ou
 1. Migrate, verify both abort gates, flip `flags.inventoryV2`.
 2. Run `node src/scripts/seed-count-cadence.js <restaurantId>` and read the dry run. The heuristic is a starting point, not a verdict — an owner who knows the kitchen should move a few lines before it is applied.
 3. Re-run with `--apply`.
-4. Only then set `flags.dailyRegisterV2`, and only for an outlet that actually wants a nightly ritual.
+4. **STOP — CUTOVER GATE (Finding 12, whole-slice review). Do not set `flags.dailyRegisterV2` on ANY outlet until this is closed.** `submitRegister` and `reopenRegister` (`server/src/controllers/v2/register.controller.js`) each claim their own register atomically before touching stock, which closes submit-vs-submit, reopen-vs-reopen, and a submit landing after a reopen's claim has already won. What is still open is the reverse interleaving: a submit that reads the register and computes its variance WHILE a reopen is mid-flight can apply its compensating change on top of stock the reopen has not finished reversing yet. `Ingredient.stock === Σ(StockLog.quantity)` holds throughout — this is a wrong number on that day's register, not ledger corruption — but it is real. Closing it needs a transaction or a shared lock spanning both handlers. The same gate is written into `server/src/middleware/requireDailyRegisterV2.js`, at the code that actually controls the flag.
+5. Only once that gate is closed, set `flags.dailyRegisterV2`, and only for an outlet that actually wants a nightly ritual.
 
 ## Manual verification, on Sip & Kush and `restrobomb_test` only
 
