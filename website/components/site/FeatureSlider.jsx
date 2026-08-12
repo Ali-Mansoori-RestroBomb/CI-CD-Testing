@@ -43,24 +43,24 @@ export default function FeatureSlider() {
               <button
                 onClick={() => setActive(i)}
                 className={`w-full rounded-2xl border px-5 py-4 text-left transition-all ${
-                  on ? 'border-ink/15 bg-paper-raised shadow-[0_10px_40px_-16px_rgba(20,20,15,0.25)]' : 'border-transparent hover:bg-paper-soft'
+                  on ? 'glass' : 'border-transparent hover:bg-white/5'
                 }`}
               >
                 <div className="flex items-center justify-between gap-3">
-                  <span className={`font-serif text-2xl ${on ? 'text-ink' : 'text-ink/50'}`}>{f.title}</span>
+                  <span className={`text-2xl ${on ? 'text-hi' : 'text-hi/50'}`}>{f.title}</span>
                   {f.comingSoon && (
-                    <span className="rounded-full bg-ink px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-paper">Coming soon</span>
+                    <span className="rounded-full bg-hi px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-void">Coming soon</span>
                   )}
-                  {!f.comingSoon && on && <IconArrowRight width={18} height={18} className="text-accent-strong" />}
+                  {!f.comingSoon && on && <IconArrowRight width={18} height={18} className="text-ember" />}
                 </div>
                 {on && (
                   <div className="mt-3 space-y-2 text-sm">
-                    <div className="flex items-start gap-2 text-ink-faint">
+                    <div className="flex items-start gap-2 text-low">
                       <IconX width={16} height={16} className="mt-0.5 shrink-0" />
                       <span>{f.problem}</span>
                     </div>
-                    <div className="flex items-start gap-2 text-ink">
-                      <IconCheck width={16} height={16} className="mt-0.5 shrink-0 text-accent-strong" />
+                    <div className="flex items-start gap-2 text-hi">
+                      <IconCheck width={16} height={16} className="mt-0.5 shrink-0 text-ember" />
                       <span className="font-medium">{f.solution}</span>
                     </div>
                   </div>

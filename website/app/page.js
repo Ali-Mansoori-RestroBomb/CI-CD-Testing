@@ -11,6 +11,7 @@ import Button from '../components/site/Button';
 import StatCounter from '../components/site/StatCounter';
 import SegmentCard from '../components/site/SegmentCard';
 import DemoForm from '../components/site/DemoForm';
+import GlassPanel from '../components/site/GlassPanel';
 
 export const metadata = {
   title: 'RestroBomb — One System to Run Your Entire Restaurant',
@@ -20,20 +21,16 @@ export const metadata = {
 
 export default function Home() {
   return (
-    <main className="bg-paper text-ink">
+    <main className="relative overflow-hidden bg-void text-hi">
       <SiteNav />
       <Hero />
 
-      {/* Marquee brand bar */}
-      <section className="py-14 border-y border-line">
-        <div className="mx-auto max-w-7xl">
-          <Marquee />
-        </div>
+      <section className="relative z-10 border-y border-glassline py-14">
+        <div className="mx-auto w-[min(1240px,93%)]"><Marquee /></div>
       </section>
 
-      {/* Feature slider */}
-      <section id="features" className="py-24 scroll-mt-8">
-        <div className="mx-auto max-w-6xl px-6">
+      <section id="features" className="relative z-10 scroll-mt-24 py-24">
+        <div className="mx-auto w-[min(1180px,93%)]">
           <Reveal>
             <SectionHeading
               eyebrow="Everything, one system"
@@ -45,26 +42,22 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Stats */}
-      <section className="py-16 bg-paper-soft border-y border-line">
-        <div className="mx-auto max-w-5xl px-6 grid grid-cols-3 gap-6">
-          {SITE.stats.map((s) => (
-            <Reveal key={s.label}><StatCounter {...s} /></Reveal>
-          ))}
+      <section className="relative z-10 border-y border-glassline py-16">
+        <div className="mx-auto grid w-[min(1000px,93%)] grid-cols-3 gap-6">
+          {SITE.stats.map((s) => (<Reveal key={s.label}><StatCounter {...s} /></Reveal>))}
         </div>
       </section>
 
-      {/* How it works */}
-      <section className="py-24">
-        <div className="mx-auto max-w-6xl px-6">
+      <section className="relative z-10 py-24">
+        <div className="mx-auto w-[min(1180px,93%)]">
           <Reveal><SectionHeading title={SITE.howItWorks.title} /></Reveal>
           <div className="grid gap-10 md:grid-cols-3">
             {SITE.howItWorks.steps.map((s, i) => (
               <Reveal key={s.title} delay={i * 120}>
                 <div>
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-ink font-serif text-xl text-paper">{i + 1}</span>
-                  <h3 className="mt-5 font-serif text-2xl text-ink">{s.title}</h3>
-                  <p className="mt-2 text-ink-faint">{s.desc}</p>
+                  <span className="glass flex h-11 w-11 items-center justify-center rounded-full text-lg font-semibold">{i + 1}</span>
+                  <h3 className="mt-5 text-2xl font-semibold tracking-[-.02em] text-hi">{s.title}</h3>
+                  <p className="mt-2 text-mid">{s.desc}</p>
                 </div>
               </Reveal>
             ))}
@@ -72,9 +65,8 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Segment fork */}
-      <section className="py-24 bg-paper-soft border-y border-line">
-        <div className="mx-auto max-w-6xl px-6">
+      <section className="relative z-10 border-y border-glassline py-24">
+        <div className="mx-auto w-[min(1180px,93%)]">
           <Reveal><SectionHeading title={SITE.fork.title} /></Reveal>
           <div className="grid gap-6 md:grid-cols-2">
             <Reveal><SegmentCard {...SITE.fork.cafes} /></Reveal>
@@ -83,26 +75,23 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Pricing anchor */}
-      <section className="py-20 text-center">
-        <div className="mx-auto max-w-3xl px-6">
+      <section className="relative z-10 py-20 text-center">
+        <div className="mx-auto w-[min(760px,93%)]">
           <Reveal>
-            <p className="font-serif text-3xl md:text-4xl text-ink">{SITE.pricingAnchor.line}</p>
+            <p className="text-3xl font-semibold tracking-[-.03em] text-hi md:text-4xl">{SITE.pricingAnchor.line}</p>
+            <p className="mt-3 text-mid">{SITE.pricingAnchor.note}</p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <Button href="/pricing" variant="secondary" track="home_pricing_anchor">See pricing</Button>
+              <Button href="/pricing" variant="ghost" track="home_pricing_anchor">See pricing</Button>
               <Button href="/book-demo" track="home_pricing_anchor_demo">Book a demo</Button>
             </div>
           </Reveal>
         </div>
       </section>
 
-      {/* Finale demo */}
-      <section className="relative overflow-hidden bg-paper py-24 border-t border-line">
-        <div className="relative mx-auto max-w-2xl px-6">
+      <section className="relative z-10 border-t border-glassline py-24">
+        <div className="mx-auto w-[min(680px,93%)]">
           <Reveal><SectionHeading title={SITE.finale.title} sub={SITE.finale.sub} /></Reveal>
-          <div className="rounded-3xl border border-line bg-paper-raised p-6 md:p-8 shadow-[0_30px_80px_-40px_rgba(20,20,15,0.3)]">
-            <DemoForm sourcePage="home_finale" />
-          </div>
+          <GlassPanel className="p-6 md:p-8"><DemoForm sourcePage="home_finale" /></GlassPanel>
         </div>
       </section>
 

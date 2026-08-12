@@ -27,10 +27,10 @@ export default function StatCounter({ value, suffix = '', label }) {
 
   return (
     <div ref={ref} className="text-center">
-      <div className="font-heading text-4xl md:text-5xl font-bold text-ink tabular-nums">
+      <div className="text-4xl md:text-5xl font-semibold text-hi tabular-nums">
         {display.toLocaleString('en-IN')}{suffix}
       </div>
-      <div className="mt-1 text-sm uppercase tracking-widest text-ink-faint">{label}</div>
+      <div className="mt-1 text-sm uppercase tracking-[.14em] text-low">{label}</div>
     </div>
   );
 }

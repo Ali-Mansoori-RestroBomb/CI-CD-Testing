@@ -7,11 +7,11 @@ import { IconWhatsApp, IconCheck } from './icons';
 export default function DemoForm({ sourcePage, tone = 'light' }) {
   const [form, setForm] = useState({ name: '', phone: '', city: '', segment: 'cafe', currentSoftware: '' });
   const [state, setState] = useState({ loading: false, error: '', done: false });
-  const dark = tone === 'dark';
-  const input = `w-full rounded-lg border px-4 py-3 outline-none transition-colors focus:border-accent ${
-    dark ? 'bg-white/5 border-white/15 text-paper placeholder-white/40' : 'bg-paper-raised border-line text-ink placeholder-ink-faint'
-  }`;
-  const label = `mb-1.5 block text-sm font-medium ${dark ? 'text-paper/80' : 'text-ink-soft'}`;
+  // placeholder:text-mid (not text-low) — the input sits on top of the finale
+  // GlassPanel's own translucent tint, so a placeholder any fainter than this
+  // drops under 4.5:1 once both alpha layers are composited (measured).
+  const input = 'w-full rounded-lg border px-4 py-3 outline-none transition-colors focus:border-ember bg-glass border-glassline text-hi placeholder:text-mid';
+  const label = 'mb-1.5 block text-sm font-medium text-mid';
   const set = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value }));
   const wa = waLink(SITE.whatsapp.number, SITE.whatsapp.prefill);
 
@@ -39,14 +39,14 @@ export default function DemoForm({ sourcePage, tone = 'light' }) {
   if (state.done) {
     return (
       <div className="text-center py-10">
-        <span className={`mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full ${dark ? 'bg-accent/20 text-accent' : 'bg-accent/15 text-accent-strong'}`}>
+        <span className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-ember/20 text-ember">
           <IconCheck width={32} height={32} />
         </span>
-        <h3 className={`text-2xl font-bold ${dark ? 'text-paper' : 'text-ink'}`}>Done &mdash; we&rsquo;ll call you today.</h3>
+        <h3 className="text-2xl font-bold text-hi">Done &mdash; we&rsquo;ll call you today.</h3>
         {wa && (
           <a href={wa} target="_blank" rel="noopener noreferrer"
              onClick={() => trackEvent('whatsapp_click', { sourcePage })}
-             className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[#25D366] px-6 py-3 font-semibold text-ink">
+             className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[#25D366] px-6 py-3 font-semibold text-hi">
             <IconWhatsApp /> Can&rsquo;t wait? WhatsApp us now
           </a>
         )}
@@ -77,8 +77,7 @@ export default function DemoForm({ sourcePage, tone = 'light' }) {
           {SITE.demoForm.outletTypes.map((o) => (
             <button type="button" key={o.value} onClick={() => setForm((p) => ({ ...p, segment: o.value }))}
               className={`rounded-full border px-4 py-2 text-sm transition-colors ${
-                form.segment === o.value ? 'border-accent bg-accent/15 font-semibold ' + (dark ? 'text-accent' : 'text-accent-strong')
-                : dark ? 'border-white/15 text-paper/80' : 'border-line text-ink-soft'
+                form.segment === o.value ? 'border-ember bg-ember/15 font-semibold text-ember' : 'border-glassline text-mid'
               }`}>
               {o.label}
             </button>
@@ -86,10 +85,10 @@ export default function DemoForm({ sourcePage, tone = 'light' }) {
         </div>
       </div>
       <button type="submit" disabled={state.loading}
-        className="w-full rounded-lg bg-accent py-4 text-lg font-semibold text-ink transition-colors hover:bg-accent-strong hover:text-paper disabled:opacity-60">
+        className="w-full rounded-lg bg-ember py-4 text-lg font-semibold text-hi transition-colors hover:bg-ember/90 disabled:opacity-60">
         {state.loading ? 'Booking…' : 'Book my demo'}
       </button>
-      <p className={`text-center text-xs ${dark ? 'text-paper/50' : 'text-ink-faint'}`}>15 minutes. No obligation. We call the same day.</p>
+      <p className="text-center text-xs text-low">15 minutes. No obligation. We call the same day.</p>
     </form>
   );
 }
