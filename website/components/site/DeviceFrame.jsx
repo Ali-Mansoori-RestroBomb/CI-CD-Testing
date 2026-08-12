@@ -8,11 +8,11 @@ export default function DeviceFrame({ kind = 'tablet', caption, children, classN
   return (
     <figure className={`mx-auto ${className}`}>
       <div className={`bg-ink shadow-2xl ${KIND[kind]}`}>
-        <div className="overflow-hidden rounded-[1.15rem] bg-paper-raised">
+        <div className="overflow-hidden rounded-[1.15rem] bg-void">
           {children}
         </div>
       </div>
-      {caption && <figcaption className="mt-3 text-center text-sm text-ink-faint">{caption}</figcaption>}
+      {caption && <figcaption className="mt-3 text-center text-sm text-low">{caption}</figcaption>}
     </figure>
   );
 }

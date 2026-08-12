@@ -1,4 +1,4 @@
-const TONES = { accent: 'bg-accent', ink: 'bg-ink', paper: 'bg-paper' };
+const TONES = { accent: 'bg-ember', ink: 'bg-ink', paper: 'bg-hi' };
 
 export default function Waveform({ bars = 24, tone = 'accent', animate = true, className = '' }) {
   return (
