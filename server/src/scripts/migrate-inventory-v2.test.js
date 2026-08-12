@@ -551,7 +551,7 @@ describe('migrateRecipes', () => {
 
       const res = await mig.migrateRecipes(RID);
       assert.ok(
-        (res.flagged || []).some((f) => f.reason === 'packaging_rule_variant_on_bill'),
+        (res.flagged || []).some((f) => f.reason === 'packaging_rule_variant_on_order_scope'),
         'refused with its own reason, not silently dropped and not migrated unconditionally',
       );
       assert.equal(await RecipeV2.countDocuments({ restaurantId: RID, scope: 'bill' }), 0,
@@ -572,7 +572,7 @@ describe('migrateRecipes', () => {
 
       const res = await mig.migrateRecipes(RID);
       assert.ok(
-        (res.flagged || []).some((f) => f.reason === 'packaging_rule_variant_on_bill'),
+        (res.flagged || []).some((f) => f.reason === 'packaging_rule_variant_on_order_scope'),
         'a variant condition on an order_type rule must refuse the same as on a bill rule',
       );
       assert.equal(await RecipeV2.countDocuments({ restaurantId: RID, scope: 'order_type' }), 0,
@@ -600,6 +600,30 @@ describe('migrateRecipes', () => {
       );
       assert.equal(await RecipeV2.countDocuments({ restaurantId: RID, scope: 'order_type' }), 0,
         'the order_type-scope rule must not have been created unconditionally');
+    });
+
+    it('(h2) an order-type condition on a BILL rule refuses — legacy ran it unconditionally, v2 would not', async () => {
+      // Unreachable through the app today (packagingRule.controller.js nulls
+      // orderTypeMatch whenever scope !== 'dish'), same caveat as (f2)/(h).
+      // But legacy packaging.service.js's `bill` branch never checks
+      // orderTypeMatch at all — it always ran on every order type — while the
+      // v2 engine DOES honour when.orderType uniformly (conditionHolds in
+      // orderScopes.js). Migrating this value would silently narrow what an
+      // outlet deducts, so the migration must refuse rather than guess.
+      const { legacy: ing } = await seedIngredient('Takeaway bag');
+      await PackagingRule.create({
+        restaurantId: RID, name: 'Bill order-type rule', active: true, scope: 'bill', match: '',
+        orderTypeMatch: 'delivery',
+        items: [{ ingredientId: ing._id, quantity: 1 }],
+      });
+
+      const res = await mig.migrateRecipes(RID);
+      assert.ok(
+        (res.flagged || []).some((f) => f.reason === 'packaging_rule_order_type_on_bill'),
+        'refused with its own reason, not silently narrowed to one order type',
+      );
+      assert.equal(await RecipeV2.countDocuments({ restaurantId: RID, scope: 'bill' }), 0,
+        'the bill-scope rule must not have been created with a narrowing condition');
     });
 
     it('(g) the Radhe shape migrates whole: 36 conditioned dish rules', async () => {

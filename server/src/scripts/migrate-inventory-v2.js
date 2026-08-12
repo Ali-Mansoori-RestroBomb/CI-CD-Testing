@@ -371,8 +371,9 @@ export async function migrateRecipes(restaurantId) {
     // condition sits on the LINE, so it is copied onto every line this rule
     // becomes.
     //
-    // Two cases still cannot be held, both rejected by RecipeSchema's
-    // pre('validate') hook (server/src/models/v2/Recipe.js:95-111):
+    // Three cases still cannot be held. The first two mirror RecipeSchema's
+    // pre('validate') hook (server/src/models/v2/Recipe.js) and are rejected
+    // for the schema's own reason — a condition that could never fire:
     //   - a variant condition on a bill or order_type rule — that rule is
     //     collected once per order with no variant in context (see the
     //     "Once per ORDER" resolution in orderScopes.js), so the line could
@@ -391,6 +392,21 @@ export async function migrateRecipes(restaurantId) {
     // only ever writes scope: 'dish' in the first place. But a migration must
     // not throw uncaught and leave a partial write if some future writer
     // produces one anyway.
+    //
+    // The third case is NOT a schema mirror — it is the one place the schema
+    // and legacy EXECUTION disagree. Legacy packaging.service.js's `bill`
+    // branch (computeDeltas) applies every item unconditionally and never
+    // reads `rule.orderTypeMatch` at all — only the `dish` branch checks it.
+    // So a bill-scope rule that somehow carries an `orderTypeMatch` (not
+    // reachable through today's writers, same caveat as above) has always
+    // deducted on every order type in production. The v2 engine, unlike
+    // legacy, DOES honour `when.orderType` uniformly across every scope
+    // (conditionHolds in orderScopes.js) — the schema allows it there on
+    // purpose, for a genuinely new "one bag, delivery only" rule (see
+    // Recipe.test.js (cond-h)). Migrating a legacy value into that field would
+    // silently narrow what a live outlet deducts — the bag would stop being
+    // bought for dine-in and counter orders it used to be bought for. Refusing
+    // is safer than guessing which behaviour the rule was actually relying on.
     const when = {
       orderType: pr.orderTypeMatch || null,
       variantKey: pr.variantMatch || null,
@@ -398,7 +414,7 @@ export async function migrateRecipes(restaurantId) {
     const scope = pr.scope === 'dish' ? 'item' : pr.scope; // 'bill' | 'order_type' | 'item'
     if (when.variantKey && (scope === 'bill' || scope === 'order_type')) {
       flagged.push({
-        reason: 'packaging_rule_variant_on_bill',
+        reason: 'packaging_rule_variant_on_order_scope',
         ref: String(pr.match || ''),
         detail: `Packaging rule applies to one size but is scoped per ${scope}, which is collected once per order with no size in context. Re-create it as a dish rule after cutover.`,
       });
@@ -409,6 +425,14 @@ export async function migrateRecipes(restaurantId) {
         reason: 'packaging_rule_order_type_on_order_type',
         ref: String(pr.match || ''),
         detail: `Packaging rule already matches order type "${pr.match}" via its own scope — an order-type condition on top of that is either redundant or a contradiction, and a contradiction would silently never fire. Remove the condition before migrating.`,
+      });
+      continue;
+    }
+    if (when.orderType && scope === 'bill') {
+      flagged.push({
+        reason: 'packaging_rule_order_type_on_bill',
+        ref: String(pr.match || ''),
+        detail: `Packaging rule is scoped per bill but carries an order-type condition. Legacy ran bill-scope rules unconditionally on every order type (packaging.service.js never checks orderTypeMatch for scope "bill") — migrating this condition would make the v2 engine honour it and silently stop deducting for other order types. Remove the condition before migrating, or re-create it as an order_type rule after cutover if the restriction is actually wanted.`,
       });
       continue;
     }
