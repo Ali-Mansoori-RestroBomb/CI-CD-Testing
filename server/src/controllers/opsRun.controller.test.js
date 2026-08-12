@@ -5,6 +5,8 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 
 import OpsProcess from '../models/OpsProcess.js';
 import OpsRun from '../models/OpsRun.js';
+import Staff from '../models/Staff.js';
+import Restaurant from '../models/Restaurant.js';
 import { getToday, tickEntry } from './opsRun.controller.js';
 
 let mongod;
@@ -14,10 +16,23 @@ const STAFF = new mongoose.Types.ObjectId();
 
 before(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
-beforeEach(async () => { await OpsProcess.deleteMany({}); await OpsRun.deleteMany({}); });
+beforeEach(async () => {
+  await Promise.all([
+    OpsProcess.deleteMany({}), OpsRun.deleteMany({}), Staff.deleteMany({}), Restaurant.deleteMany({}),
+  ]);
+  // A real Staff row behind the default `req()` user below — matching what a
+  // real staff JWT actually carries (see opsRun.controller.js's
+  // resolveActorName docblock: `authenticate` never puts `.name` on
+  // `req.user`). Every test that ticks through the default `req()` now
+  // exercises the genuine DB-lookup path rather than a name the token could
+  // never actually supply.
+  await Staff.create({ _id: STAFF, restaurantId: RID, name: 'Ramesh', role: 'supervisor', passwordHash: 'x', phone: '9000000001' });
+});
 
 const req = (over = {}) => ({
-  user: { id: String(STAFF), name: 'Ramesh', role: 'supervisor', restaurantId: String(RID) },
+  // No `.name` — a real staff JWT (auth.controller.js's `signToken`) never
+  // carries one. `doneByName` is resolved from the `Staff` row above instead.
+  user: { id: String(STAFF), role: 'supervisor', restaurantId: String(RID) },
   params: { restaurantId: String(RID) }, body: {}, query: { date: '2026-08-12' }, headers: {}, ...over,
 });
 function mockRes() {
@@ -154,4 +169,85 @@ test('an impossible date is refused, not silently stored', async () => {
   await getToday(req({ query: { date: '2026-02-30' } }), res, boom);
   assert.equal(res.statusCode, 400);
   assert.equal(await OpsRun.countDocuments({}), 0);
+});
+
+// ---------------------------------------------------------------- task-5
+// review, finding A (Critical): attribution must survive a token that
+// carries no `.name` — the real shape every staff and owner token has.
+
+test("a staff member's real name is looked up, even though their token carries none", async () => {
+  // A distinct staff member from the default `req()`'s — deliberately
+  // 'cashier', one of the roles requireOpsAccess just admitted, and one the
+  // Staff schema's own comment says is likely to have signed in by phone
+  // with no email at all. No email set here either, on purpose.
+  const cashier = await Staff.create({ restaurantId: RID, name: 'Priya', role: 'cashier', passwordHash: 'x', phone: '9000000002' });
+  const p = await seed([T()]);
+  await getToday(req(), mockRes(), boom);
+  const run = await OpsRun.findOne({ processId: p._id });
+  await tickEntry(req({
+    user: { id: String(cashier._id), role: 'cashier', restaurantId: String(RID) },
+    params: { restaurantId: String(RID), runId: String(run._id), taskId: String(run.entries[0].taskId) },
+  }), mockRes(), boom);
+  const after = await OpsRun.findById(run._id);
+  assert.equal(after.entries[0].doneByName, 'Priya');
+});
+
+test("an owner's real name is looked up from the restaurant, not a Staff row", async () => {
+  const restaurant = await Restaurant.create({
+    name: 'Owner Test Cafe', slug: 'owner-test-' + Date.now() + Math.random().toString(36).slice(2, 6),
+    owner: { name: 'Sahil Shah', email: `owner${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+  });
+  const p = await seed([T()], restaurant._id);
+  const ownerReq = (over = {}) => ({
+    user: { id: String(restaurant._id), role: 'owner', restaurantId: String(restaurant._id) },
+    params: { restaurantId: String(restaurant._id) }, body: {}, query: { date: '2026-08-12' }, headers: {}, ...over,
+  });
+  await getToday(ownerReq(), mockRes(), boom);
+  const run = await OpsRun.findOne({ processId: p._id });
+  await tickEntry(ownerReq({
+    params: { restaurantId: String(restaurant._id), runId: String(run._id), taskId: String(run.entries[0].taskId) },
+  }), mockRes(), boom);
+  const after = await OpsRun.findById(run._id);
+  assert.equal(after.entries[0].doneByName, 'Sahil Shah');
+});
+
+test("falls back to the token's email when no staff record matches", async () => {
+  const p = await seed([T()]);
+  await getToday(req(), mockRes(), boom);
+  const run = await OpsRun.findOne({ processId: p._id });
+  await tickEntry(req({
+    // A well-formed but unknown staff id — Staff.findById resolves to null.
+    user: { id: String(new mongoose.Types.ObjectId()), role: 'supervisor', restaurantId: String(RID), email: 'ghost@x.com' },
+    params: { restaurantId: String(RID), runId: String(run._id), taskId: String(run.entries[0].taskId) },
+  }), mockRes(), boom);
+  const after = await OpsRun.findById(run._id);
+  assert.equal(after.entries[0].doneByName, 'ghost@x.com');
+});
+
+// ---------------------------------------------------------------- task-5
+// review, finding B (Important): a controller-level tenant check, mirroring
+// opsProcess.controller.js's `ownsRestaurant`, independent of the route
+// chain's `requireOutletMatch`. Called directly (no Express, no route
+// middleware) — exactly the vector a route-level test can never cover.
+
+test("today refuses a caller whose own outlet differs from the URL", async () => {
+  const res = mockRes();
+  // req.user.restaurantId stays RID (the caller's own outlet); only the URL
+  // asks for OTHER_RID.
+  await getToday(req({ params: { restaurantId: String(OTHER_RID) } }), res, boom);
+  assert.equal(res.statusCode, 403);
+});
+
+test("ticking refuses a caller whose own outlet differs from the URL", async () => {
+  const res = mockRes();
+  // Well-formed but arbitrary ids — ownsRestaurant must refuse before
+  // OpsRun.findOne is ever reached, real run or not.
+  await tickEntry(req({
+    params: {
+      restaurantId: String(OTHER_RID),
+      runId: String(new mongoose.Types.ObjectId()),
+      taskId: String(new mongoose.Types.ObjectId()),
+    },
+  }), res, boom);
+  assert.equal(res.statusCode, 403);
 });

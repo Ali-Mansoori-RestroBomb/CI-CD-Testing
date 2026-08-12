@@ -47,8 +47,17 @@ function isValidId(id) {
  * Returns `false` (refuse) when `req.user.restaurantId` is null or absent,
  * not just when it mismatches — a session with no outlet at all must not
  * read as "matches everything" (finding E).
+ *
+ * EXPORTED (task-5 review, finding B): `opsRun.controller.js`'s `getToday`
+ * and `tickEntry` had no controller-level tenant check at all — unlike this
+ * file, they relied solely on the route chain's `requireOutletMatch`. That
+ * left a future reordering of the gate (or a caller of these exports outside
+ * Express entirely) able to silently reopen the exact IDOR this function
+ * exists to close. Reused here rather than copied a third time, so there is
+ * one implementation of "does the caller own this outlet" for the whole
+ * `ops` feature, not two that could drift apart.
  */
-function ownsRestaurant(req) {
+export function ownsRestaurant(req) {
   return req.user?.restaurantId != null && String(req.user.restaurantId) === String(req.params.restaurantId);
 }
 

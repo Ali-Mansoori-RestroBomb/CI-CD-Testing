@@ -1,9 +1,14 @@
 import crypto from 'crypto';
 import OpsProcess from '../models/OpsProcess.js';
 import OpsRun from '../models/OpsRun.js';
+import Restaurant from '../models/Restaurant.js';
+import Staff from '../models/Staff.js';
 import { materialiseAll } from '../services/opsRun.service.js';
 import { isValidYmd } from '../services/opsRecurrence.service.js';
 import { putPublicObject } from '../services/storage.service.js';
+// Reused rather than copied (task-5 review, finding B): one implementation
+// of "does the caller own this outlet" for the whole `ops` feature.
+import { ownsRestaurant } from './opsProcess.controller.js';
 
 const ALLOWED_PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
@@ -12,9 +17,47 @@ function todayIST() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 }
 
+/**
+ * The real name behind a tick, not the identity string in the JWT.
+ *
+ * `authenticate` (auth.middleware.js) never puts `.name` on `req.user`, and
+ * neither the owner nor staff token carries a name claim — check
+ * `auth.controller.js`'s `signToken({ id, restaurantId, email, role,
+ * modulePerms })` for staff, `signToken({ id, restaurantId, email, role })`
+ * for an owner. Both `Staff.name` and `Restaurant.owner.name` exist in the
+ * DB regardless. Left at `req.user?.email || ''`, `doneByName` would show an
+ * email for everyone and NOTHING for phone-only staff — the schema's own
+ * comment on `Staff.email` says a cashier or kitchen hand "reliably has a
+ * phone and often has no email," and cashier/kitchen/captain are exactly the
+ * roles `requireOpsAccess` newly admits to this endpoint. Attribution is the
+ * entire point of an ops log, so the name is resolved here at tick time
+ * instead of trusted from the token.
+ *
+ * An owner's identity is the `Restaurant` document itself — `id: restaurant.
+ * _id` is what `signToken` issues for the owner role (auth.controller.js) —
+ * so `owner.name` lives on that same document, not on a `Staff` row.
+ */
+async function resolveActorName(req) {
+  const id = req.user?.id;
+  if (!id) return req.user?.email || '';
+  if (req.user?.role === 'owner') {
+    const restaurant = await Restaurant.findById(id).select('owner.name').lean();
+    return restaurant?.owner?.name || req.user?.email || '';
+  }
+  const staff = await Staff.findById(id).select('name').lean();
+  return staff?.name || req.user?.email || '';
+}
+
 export async function getToday(req, res, next) {
   try {
     const restaurantId = String(req.params.restaurantId);
+    // Controller-level tenant check (task-5 review, finding B): the route
+    // chain's `requireOutletMatch` already enforces this, but this file's
+    // functions are exercised directly by unit tests with no Express in
+    // front of them (see opsRun.controller.test.js), and mirroring
+    // `opsProcess.controller.js`'s belt-and-braces pattern here means a
+    // future reordering of the route gate cannot silently reopen this.
+    if (!ownsRestaurant(req)) return res.status(403).json({ error: 'Forbidden' });
 
     // DEVIATION from the brief: the brief validated `?date=` with a shape-only
     // regex (`/^\d{4}-\d{2}-\d{2}$/`) and fell back to today's date on
@@ -61,8 +104,16 @@ export async function getToday(req, res, next) {
 export async function tickEntry(req, res, next) {
   try {
     const restaurantId = String(req.params.restaurantId);
+    // Controller-level tenant check (task-5 review, finding B) — see
+    // getToday's identical comment. Checked before the DB round-trip below,
+    // not after: a caller whose own outlet differs from the URL should never
+    // reach a query at all, cross-tenant run or not.
+    if (!ownsRestaurant(req)) return res.status(403).json({ error: 'Forbidden' });
+
     // restaurantId in the FILTER: another outlet's run must miss, not
-    // match-then-fail.
+    // match-then-fail. Kept alongside the check above, not replaced by it —
+    // this is what stops a caller whose OWN outlet matches the URL from
+    // reaching a run that, despite the URL, actually belongs to someone else.
     const run = await OpsRun.findOne({ _id: req.params.runId, restaurantId });
     if (!run) return res.status(404).json({ error: 'Run not found.' });
 
@@ -84,7 +135,7 @@ export async function tickEntry(req, res, next) {
 
     entry.status = 'done';
     entry.doneBy = req.user?.id || null;
-    entry.doneByName = req.user?.name || req.user?.email || '';
+    entry.doneByName = await resolveActorName(req);
     entry.doneAt = new Date();
     entry.note = note;
     entry.photoUrl = photoUrl;
