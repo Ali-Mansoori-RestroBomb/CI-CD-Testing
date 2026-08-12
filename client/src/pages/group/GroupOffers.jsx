@@ -255,7 +255,24 @@ function CreateOfferPanel({ branches, onCreated }) {
 function offerValueLabel(offer) {
   if (offer.type === 'percentage') return `Percentage · ${offer.value}%`;
   if (offer.type === 'fixed') return `Fixed · ₹${offer.value}`;
-  return `${offer.type} · ${offer.value}`;
+  // Neither of these has a `value` the owner set — a combo's saving is derived
+  // from branch prices — so the old fallback rendered "combo · undefined".
+  if (offer.type === 'combo') {
+    const n = (offer.comboItems || []).length;
+    return `Combo · ${n} ${n === 1 ? 'dish' : 'dishes'} · ₹${offer.comboPrice}`;
+  }
+  if (offer.type === 'price_override') {
+    const n = (offer.priceOverrides || []).length;
+    return `New price on ${n} ${n === 1 ? 'dish' : 'dishes'}`;
+  }
+  return offer.type;
+}
+
+/** "16:00–18:00", or '' when the offer runs all day. */
+function offerWindowLabel(offer) {
+  const w = offer.dailyWindow;
+  if (!w || w.start == null || w.end == null) return '';
+  return `${minutesToHhmm(w.start)}–${minutesToHhmm(w.end)}`;
 }
 
 function OfferRow({ branch, offer, onToggle, toggling }) {
@@ -264,7 +281,10 @@ function OfferRow({ branch, offer, onToggle, toggling }) {
     <div className="flex items-center justify-between gap-3 rounded-lg border border-gray-100 px-3 py-2">
       <div className="min-w-0">
         <div className="truncate text-sm font-medium text-gray-800">{offer.label}</div>
-        <div className="text-xs text-gray-500">{offerValueLabel(offer)}{offer.code ? ` · ${offer.code}` : ''}</div>
+        <div className="text-xs text-gray-500">
+          {offerValueLabel(offer)}{offer.code ? ` · ${offer.code}` : ''}
+          {offerWindowLabel(offer) ? <span className="ml-1 text-gray-400">{offerWindowLabel(offer)}</span> : null}
+        </div>
       </div>
       {readOnly ? (
         <span className="inline-flex items-center gap-1 text-xs text-gray-400">

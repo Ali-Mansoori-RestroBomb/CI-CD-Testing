@@ -474,7 +474,18 @@ export async function getGroupOffers(req, res, next) {
     if (!group) return res.status(404).json({ error: 'Group not found' });
     const rows = await forEachBranch(group, async (r) => {
       const offers = await Offer.find({ restaurantId: r._id }).sort({ startAt: -1 }).lean();
-      return offers.map((o) => ({ id: String(o._id), label: o.label, type: o.type, value: o.value, code: o.code || null, isActive: o.isActive, startAt: o.startAt, endAt: o.endAt }));
+      return offers.map((o) => ({
+        id: String(o._id), label: o.label, type: o.type, value: o.value,
+        code: o.code || null, isActive: o.isActive, startAt: o.startAt, endAt: o.endAt,
+        // Without these the list renders "combo · undefined" — a combo has no
+        // `value` the owner set, only a saving derived from branch prices.
+        comboItems: o.comboItems || null,
+        comboPrice: o.comboPrice ?? null,
+        priceOverrides: o.priceOverrides || null,
+        itemIds: o.itemIds || null,
+        dailyWindow: o.dailyWindow || null,
+        days: o.days || null,
+      }));
     });
     res.json({ branches: rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, access: row.access, offers: row.value || [] })) });
   } catch (err) { next(err); }
