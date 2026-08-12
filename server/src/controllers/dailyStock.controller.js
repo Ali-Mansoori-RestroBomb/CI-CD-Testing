@@ -6,6 +6,7 @@ import DailyStock from '../models/DailyStock.js';
 import StockLog from '../models/StockLog.js';
 import { brain } from '../services/brainClient.js';
 import { updateIngredientStock, recomputeAvailability } from '../services/stockMutator.service.js';
+import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 
 const DEFAULT_CATEGORIES = ['Dairy', 'Produce', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'];
 
@@ -335,6 +336,8 @@ export async function submitDailyStock(req, res, next) {
 
     // Trigger Brain inventory alert scan (fire-and-forget)
     brain.scanInventory({ restaurant_id: restaurantId }).catch(() => {});
+    // Tick the ops checklist's stock-check task, if this outlet has one (fire-and-forget).
+    markAutoSatisfied(restaurantId, 'stock_submitted');
   } catch (err) {
     next(err);
   }

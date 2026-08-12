@@ -8,6 +8,7 @@ import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { buildCloseReportFields, businessDayStartFor } from '../services/drawerClose.service.js';
+import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { orderTenderBuckets, isSplitTender } from '../utils/paymentTender.js';
 import { sumGstCollected } from '../services/gstCollected.service.js';
 import { resolveWindow } from './todayReport.controller.js';
@@ -64,6 +65,9 @@ export async function closeShift(req, res, next) {
     } else {
       report = await ShiftReport.create(reportFields);
     }
+
+    // Tick the ops checklist's day-close task, if this outlet has one (fire-and-forget).
+    markAutoSatisfied(restaurantId, 'day_closed');
 
     res.status(201).json(report);
   } catch (err) {

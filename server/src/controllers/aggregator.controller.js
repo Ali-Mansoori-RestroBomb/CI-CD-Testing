@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import DynoCatalog from '../models/DynoCatalog.js';
 import { bestMatches } from '../services/itemMatcher.service.js';
+import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 
 function resIdFor(restaurant, vendor) {
   return vendor === 'swiggy'
@@ -110,6 +111,9 @@ export async function resume(req, res) {
     { _id: r._id },
     { $set: { [`integrations.dyno.${vendor}.pausedUntil`]: null } }
   );
+  // Tick the ops checklist's aggregator task, if this outlet has one (fire-and-forget).
+  // req.params.rid is already tenant-scoped by requireOwnRestaurant (aggregator.routes.js).
+  markAutoSatisfied(req.params.rid, 'aggregator_live');
   res.json({ ok: true });
 }
 

@@ -5,6 +5,7 @@ import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import Ingredient from '../models/Ingredient.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
+import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { putPublicObject } from '../services/storage.service.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
@@ -126,6 +127,9 @@ export async function createExpense(req, res, next) {
     };
 
     const created = await Expense.create(doc);
+
+    // Tick the ops checklist's expense task, if this outlet has one (fire-and-forget).
+    markAutoSatisfied(restaurantId, 'expense_recorded');
 
     // Stock purchase → add each ingredient to inventory (traceable to this expense) and
     // refresh its cost. Best-effort: a stock failure must not undo the recorded cash.
