@@ -42,6 +42,25 @@ test('buildEntries snapshots the label rather than referencing the task', () => 
   assert.equal(entry.status, 'pending');
 });
 
+// task-7 review, Important 2: `auto` only ever turns true once the system
+// has actually fired — a task fed by a signal that HASN'T fired yet needs a
+// different field to be told apart from an ordinary hand-tickable one, since
+// tickEntry refuses it (opsRun.controller.js's `task.autoSource` lookup)
+// whether or not it has fired.
+test('buildEntries snapshots autoSource, so a not-yet-fired system task is still marked', () => {
+  const p = { tasks: [{ _id: 'a', label: 'Stock checked', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' }, autoSource: 'stock_submitted' }] };
+  const [entry] = buildEntries(p, '2026-08-12');
+  assert.equal(entry.autoSource, 'stock_submitted');
+  assert.equal(entry.status, 'pending');
+  assert.equal(entry.auto, false);
+});
+
+test('an ordinary task has no autoSource at all', () => {
+  const p = { tasks: [{ _id: 'a', label: 'Opening photo', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' } }] };
+  const [entry] = buildEntries(p, '2026-08-12');
+  assert.equal(entry.autoSource, undefined);
+});
+
 test('a run is created once for a date and reused after', async () => {
   const p = await seed([daily('Opening photo')]);
   const first = await materialiseRun(RID, p._id, '2026-08-12');

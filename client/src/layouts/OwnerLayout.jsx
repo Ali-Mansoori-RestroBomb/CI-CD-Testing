@@ -56,7 +56,20 @@ const NAV_GROUPS = [
     // Same role list as the server's requireOpsAccess (server/src/middleware/auth.middleware.js) —
     // building a checklist is owner/manager work, but DOING it is not. Flag-gated
     // (see the `flag: 'ops'` filter below): new feature, ships dark, Sip & Kush first.
-    { to: '/ops', label: 'Ops', flag: 'ops', roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'] },
+    //
+    // `notLanding` (task-7 review, Important 3): an accountant has no other
+    // link in this Live section, so before this flag existed, Live simply had
+    // zero links for that role and vanished from the sidebar entirely —
+    // `landingPathFor` fell through to the next non-empty group (Business,
+    // `/reports`). Once ops is flagged on for that outlet, Live gains this one
+    // link, becomes group[0] again, and `/ops` becomes its ONLY link — so
+    // flipping a per-outlet pilot flag silently relocated the accountant's
+    // home screen from Business to Ops. `notLanding` tells `landingPathFor`
+    // to keep walking past this link when picking a destination, while
+    // leaving it fully visible (and clickable) in both the sidebar and the
+    // mobile tab bar. See `landingPathFor` below and
+    // `opsNavFlag.test.jsx`'s landing-path-stability tests.
+    { to: '/ops', label: 'Ops', flag: 'ops', notLanding: true, roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'] },
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
@@ -228,6 +241,20 @@ export function allNavPaths() {
  */
 export function landingPathFor(restaurant, role, permissions) {
   const groups = buildSidebarGroups(restaurant, role, permissions);
+  // Skip `notLanding` links (task-7 review, Important 3) — a link can be
+  // visible in the sidebar without being a candidate destination for the
+  // auto-redirect. Without this, turning ON a per-outlet pilot flag for a
+  // link that happens to land first in some role's otherwise-empty group
+  // (the Ops tab for an accountant) silently relocates that role's home
+  // screen the moment the flag flips, which is exactly what "ships dark"
+  // is supposed to rule out.
+  for (const g of groups) {
+    const landing = g.links.find((l) => !l.notLanding);
+    if (landing) return landing.to;
+  }
+  // Every visible link, in every group, happens to be `notLanding` — land on
+  // the very first one anyway. A role stranded with no route at all is worse
+  // than one landing somewhere marked "not ideal for landing."
   return groups?.[0]?.links?.[0]?.to || null;
 }
 

@@ -7,7 +7,16 @@ export const tickOpsEntry = (rid, runId, taskId, body = {}) =>
 export const uploadOpsPhoto = (rid, file) => {
   const fd = new FormData();
   fd.append('file', file);
-  return axiosInstance.post(`/restaurants/${rid}/ops/photo`, fd).then((r) => r.data);
+  // Explicit header, not left to axios to infer (task-7 review, Critical 1):
+  // axiosInstance.js's instance carries a default `Content-Type:
+  // application/json` header, and axios's own transformRequest silently
+  // re-serialises a FormData body to a JSON string of its (empty) own
+  // enumerable properties when the resolved content type is JSON — the file
+  // never leaves the browser. Same pattern as expenses.js's uploadReceipt and
+  // connect.js's uploadImport, the two other FormData uploads in this client.
+  return axiosInstance
+    .post(`/restaurants/${rid}/ops/photo`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+    .then((r) => r.data);
 };
 
 export const listOpsProcesses = (rid) =>

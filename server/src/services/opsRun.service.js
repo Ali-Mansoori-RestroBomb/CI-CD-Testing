@@ -8,9 +8,13 @@ import { appliesOn } from './opsRecurrence.service.js';
  * Pure — no database — so every filtering and snapshotting rule is testable
  * with plain objects.
  *
- * Each entry SNAPSHOTS its task's label, phase and proof. Referencing the task
- * instead would mean renaming or deleting it rewrote history, and an operations
- * log that changes retroactively is worse than none.
+ * Each entry SNAPSHOTS its task's label, phase, proof and autoSource.
+ * Referencing the task instead would mean renaming or deleting it rewrote
+ * history, and an operations log that changes retroactively is worse than
+ * none. `autoSource` joins that snapshot for the same reason plus one more
+ * (task-7 review, Important 2): unlike `auto` (only ever true once the system
+ * has actually fired), `autoSource` is what lets a STILL-PENDING task be told
+ * apart from an ordinary hand-tickable one before that first firing.
  */
 export function buildEntries(process, ymd) {
   return (process.tasks || [])
@@ -23,6 +27,7 @@ export function buildEntries(process, ymd) {
       proof: t.proof || 'none',
       status: 'pending',
       auto: false,
+      autoSource: t.autoSource || undefined,
     }));
 }
 

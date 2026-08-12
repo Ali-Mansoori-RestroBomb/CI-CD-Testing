@@ -132,6 +132,29 @@ test('an auto-satisfied task cannot be ticked by a person', async () => {
   assert.equal((await OpsRun.findById(run._id)).entries[0].status, 'pending');
 });
 
+// task-7 review, Important 2: getToday's own entry projection dropped
+// autoSource, so a task fed by a signal that had not fired yet arrived at the
+// client as { status: 'pending', auto: false } — identical to an ordinary
+// hand-tickable task. The client rendered a "Mark done" button for it, and
+// tickEntry (the test above) 400s that exact click. This is the fix for
+// where the client actually gets to find out, before that click happens.
+test("today's entry for a not-yet-fired auto task still says which signal will complete it", async () => {
+  await seed([T({ autoSource: 'stock_submitted' })]);
+  const res = mockRes();
+  await getToday(req(), res, boom);
+  const entry = res.body.runs[0].entries[0];
+  assert.equal(entry.status, 'pending');
+  assert.equal(entry.auto, false);
+  assert.equal(entry.autoSource, 'stock_submitted');
+});
+
+test("today's entry for an ordinary task carries no autoSource", async () => {
+  await seed([T()]);
+  const res = mockRes();
+  await getToday(req(), res, boom);
+  assert.equal(res.body.runs[0].entries[0].autoSource, null);
+});
+
 test("a run belonging to another outlet cannot be ticked", async () => {
   const p = await seed([T()], OTHER_RID);
   const run = await OpsRun.create({

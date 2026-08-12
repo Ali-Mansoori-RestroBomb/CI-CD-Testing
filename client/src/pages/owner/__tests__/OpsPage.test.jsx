@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../../../api/ops.js', () => ({
@@ -26,7 +26,14 @@ import OpsPage from '../OpsPage.jsx';
 
 const entry = (over = {}) => ({
   taskId: 't1', label: 'Opening photo', phase: 'opening', proof: 'none',
-  status: 'pending', auto: false, doneByName: '', doneAt: null, note: '', photoUrl: '',
+  // `autoSource` (task-7 review, Important 2) is the field real server
+  // responses actually carry — `null` for an ordinary task, one of
+  // OpsProcess.AUTO_SOURCES (e.g. 'stock_submitted') for a system-fed one,
+  // snapshotted at materialisation regardless of whether it has fired yet
+  // (server/src/services/opsRun.service.js's buildEntries). `auto` stays
+  // alongside it — it only ever turns true once the system HAS fired — for
+  // fixtures that need to represent that already-completed state too.
+  status: 'pending', auto: false, autoSource: null, doneByName: '', doneAt: null, note: '', photoUrl: '',
   assignee: { kind: 'role', role: 'supervisor' }, ...over,
 });
 
@@ -41,15 +48,39 @@ beforeEach(() => {
 });
 
 describe('Ops today', () => {
-  it('groups tasks by phase', async () => {
+  // REWRITTEN (task-7 review, Important 4). The original version's three
+  // assertions all matched task LABELS ("Opening photo", "Closing clean"),
+  // never the phase headings — proved by mutation: replacing the `phases`
+  // memo with a single flat group (no sections, no counts, no ordering) left
+  // the original version green on all 3 of its assertions (see
+  // task-7-report.md's Round-2 section for the observed output). This
+  // version targets `<h2>` headings by ROLE (a task label is a `<p>`, so it
+  // can never satisfy `getByRole('heading', ...)`), and asserts the actual
+  // behaviour the test's own name promises: fixed ordering and a real
+  // done/total count per section.
+  it('groups tasks by phase, in the fixed order, with a real done/total count each', async () => {
     getOpsToday.mockResolvedValue(payload([
-      entry({ taskId: 't1', label: 'Opening photo', phase: 'opening' }),
-      entry({ taskId: 't2', label: 'Closing clean', phase: 'closing' }),
+      // Deliberately out of PHASE_ORDER (closing, opening, during) — the
+      // rendered order must come from the fixed order, not input order.
+      entry({ taskId: 't1', label: 'Closing clean', phase: 'closing', status: 'done', doneByName: 'Ramesh' }),
+      entry({ taskId: 't2', label: 'Opening photo', phase: 'opening' }),
+      entry({ taskId: 't3', label: 'Midday stock check', phase: 'during' }),
     ]));
     render(<OpsPage />);
-    expect(await screen.findByText(/opening/i)).toBeInTheDocument();
-    expect(screen.getByText(/closing/i)).toBeInTheDocument();
-    expect(screen.getByText('Opening photo')).toBeInTheDocument();
+
+    const headings = await screen.findAllByRole('heading', { level: 2 });
+    expect(headings.map((h) => h.textContent)).toEqual(['Opening', 'During the day', 'Closing']);
+
+    // Each task renders under ITS OWN section, not just somewhere on the page.
+    expect(within(screen.getByTestId('ops-phase-opening')).getByText('Opening photo')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ops-phase-during')).getByText('Midday stock check')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ops-phase-closing')).getByText('Closing clean')).toBeInTheDocument();
+
+    // Real per-phase counts: Closing has its one task done; the other two
+    // sections have their one task still pending.
+    expect(within(screen.getByTestId('ops-phase-closing')).getByText('1/1')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ops-phase-opening')).getByText('0/1')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ops-phase-during')).getByText('0/1')).toBeInTheDocument();
   });
 
   it('ticks a plain task', async () => {
@@ -63,7 +94,12 @@ describe('Ops today', () => {
 
   it('shows a system-completed task as done by the system, with no button', async () => {
     getOpsToday.mockResolvedValue(payload([
-      entry({ status: 'done', auto: true, doneByName: 'System', label: 'Stock checked' }),
+      // `autoSource` added alongside the brief's original `auto: true` fixture
+      // (task-7 review, Important 2) — real server data always carries both
+      // together once a task has actually been auto-satisfied (see
+      // opsAutoSatisfy.service.js), and it is `autoSource`, not `auto`, that
+      // the page's "Completed automatically" copy now keys off.
+      entry({ status: 'done', auto: true, autoSource: 'stock_submitted', doneByName: 'System', label: 'Stock checked' }),
     ]));
     render(<OpsPage />);
     expect(await screen.findByText(/system/i)).toBeInTheDocument();
@@ -72,14 +108,23 @@ describe('Ops today', () => {
 
   // ADDITION beyond the brief's Step 2 listing (documented in task-7-report.md,
   // Step 7). The test above pairs `auto: true` with `status: 'done'`, so its
-  // "no button" assertion is satisfied by the `isDone` branch alone — the
-  // Step 7 bite test (drop the `auto` branch, keep the `isDone` one) proved
-  // this stays green. This case isolates the actual rule ("no button for an
-  // AUTO task, whether or not it has run yet") by using a still-*pending*
-  // auto task, which only the `entry.auto` branch can suppress.
+  // "no button" assertion was satisfied by the `isDone` branch alone — the
+  // Step 7 bite test (drop the `auto`-only branch, keep the `isDone` one)
+  // proved this stayed green.
+  //
+  // RETARGETED (task-7 review, Minor 9): this case originally used `{ auto:
+  // true, status: 'pending' }` to isolate the rule — but the server can NEVER
+  // produce that combination (`auto` only turns true once
+  // opsAutoSatisfy.service.js has actually fired, at which point it also sets
+  // `status: 'done'` in the same update). The real gap this needs to cover is
+  // `getToday`'s own entry projection dropping `autoSource` for a task that
+  // HASN'T fired yet (task-7 review, Important 2) — i.e. `{ status: 'pending',
+  // autoSource: 'stock_submitted', auto: false }`, exactly what
+  // opsRun.controller.test.js's "today's entry for a not-yet-fired auto task
+  // still says which signal will complete it" now proves getToday sends.
   it('gives a still-pending auto task no button either', async () => {
     getOpsToday.mockResolvedValue(payload([
-      entry({ status: 'pending', auto: true, label: 'Stock checked' }),
+      entry({ status: 'pending', autoSource: 'stock_submitted', label: 'Stock checked' }),
     ]));
     render(<OpsPage />);
     expect(await screen.findByText('Stock checked')).toBeInTheDocument();
@@ -92,6 +137,26 @@ describe('Ops today', () => {
     ]));
     render(<OpsPage />);
     expect(await screen.findByText(/Ramesh/)).toBeInTheDocument();
+  });
+
+  // ADDITION (task-7 review, Minor 8): the brief's test above only checks
+  // `/Ramesh/` — its own name promises "and when", but nothing in the
+  // assertions would notice if `formatDoneAt` returned `''` unconditionally.
+  // The expected time string is computed here with the SAME call OpsPage.jsx
+  // makes (`toLocaleTimeString('en-IN', { hour: '2-digit', minute:
+  // '2-digit', hour12: true })`) rather than hard-coded, so this does not
+  // depend on which timezone happens to run the suite — it still catches the
+  // actual reported gap (an empty/missing time) and any case where the "at
+  // <time>" fragment simply never renders.
+  it('names who completed a task and when — the time itself actually renders', async () => {
+    const doneAt = '2026-08-12T04:30:00.000Z';
+    getOpsToday.mockResolvedValue(payload([
+      entry({ status: 'done', doneByName: 'Ramesh', doneAt }),
+    ]));
+    render(<OpsPage />);
+    await screen.findByText(/Ramesh/);
+    const expectedTime = new Date(doneAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+    expect(screen.getByText((content) => content.includes(expectedTime))).toBeInTheDocument();
   });
 
   it('tells you when there is nothing to do rather than showing a blank page', async () => {
@@ -107,5 +172,42 @@ describe('Ops today', () => {
     render(<OpsPage />);
     await user.click(await screen.findByRole('button', { name: /mark opening photo done/i }));
     expect(await screen.findByText(/needs a photo/i)).toBeInTheDocument();
+  });
+
+  // ADDITION (task-7 review, Important 5): a done photo-proof task uploaded
+  // and ticked, but nothing ever showed the photo again — write-only proof
+  // defeats the point of a proof a manager can check up on later.
+  it('shows the photo for a completed photo-proof task', async () => {
+    getOpsToday.mockResolvedValue(payload([
+      entry({ proof: 'photo', status: 'done', doneByName: 'Priya', photoUrl: 'https://cdn.example/opening.jpg' }),
+    ]));
+    render(<OpsPage />);
+    const link = await screen.findByRole('link', { name: /view photo/i });
+    expect(link).toHaveAttribute('href', 'https://cdn.example/opening.jpg');
+    expect(screen.getByRole('img', { name: /proof photo/i })).toHaveAttribute('src', 'https://cdn.example/opening.jpg');
+  });
+
+  // ADDITION (task-7 review, Minor 12): with more than one process running
+  // today, a merged phase view gives no hint which checklist a task came
+  // from unless the process name is shown.
+  it('tags each task with its process name when more than one process runs today', async () => {
+    getOpsToday.mockResolvedValue({
+      date: '2026-08-12',
+      runs: [
+        { id: 'r1', processId: 'p1', processName: 'Daily operations', entries: [entry({ taskId: 't1', label: 'Opening photo' })] },
+        { id: 'r2', processId: 'p2', processName: 'Weekly deep clean', entries: [entry({ taskId: 't2', label: 'Scrub the fryer', phase: 'closing' })] },
+      ],
+    });
+    render(<OpsPage />);
+    await screen.findByText('Opening photo');
+    expect(screen.getByText('Daily operations')).toBeInTheDocument();
+    expect(screen.getByText('Weekly deep clean')).toBeInTheDocument();
+  });
+
+  it('tags nothing when only one process runs today', async () => {
+    getOpsToday.mockResolvedValue(payload([entry()]));
+    render(<OpsPage />);
+    await screen.findByText('Opening photo');
+    expect(screen.queryByText('Daily operations')).toBeNull();
   });
 });

@@ -195,11 +195,14 @@ export const MODULE_NAV_PATHS = {
   // /aggregator is its own module now; it was filed under settings here.
   aggregator: ['/aggregator'],
   settings: ['/settings', '/connect/import', '/support', '/launchpad'],
-  // No nav pages yet — the builder API landed (restaurant-operations Task 4)
-  // ahead of the UI (Tasks 7-8). An empty list is still a truthy value, so
-  // the "every module has a nav path list" guard passes without claiming a
-  // page that does not exist yet.
-  ops: [],
+  // task-7 review, Minor 14: this was `[]` while only the builder API existed
+  // (restaurant-operations Task 4), before the UI (Task 7) landed. Left empty
+  // after the UI shipped, `/ops` fell through canAccessNavPath's "unmapped
+  // path" branch — fine (fail-open, `!strict`) for a built-in role, but a
+  // from-scratch custom role runs `strict: true`, where an unmapped path is
+  // HIDDEN. An owner could tick the `ops` box for a custom role and the
+  // member would still never see the tab, with no way to grant it.
+  ops: ['/ops'],
 };
 
 /**

@@ -13,14 +13,16 @@ import { IconClipboardList } from '../../components/icons/index.jsx';
 const todayYmd = () => new Date().toLocaleDateString('en-CA'); // browser-local 'YYYY-MM-DD'
 
 const PHASE_ORDER = ['opening', 'during', 'closing'];
-// "Start of day" / "End of day" rather than the more obvious "Opening" /
-// "Closing": a task titled "Opening photo" or "Closing clean" (both real
-// examples from this outlet's own checklist) sits in the SAME phase as its
-// heading, and a heading spelled the same way collides with it under the
-// text-matching rule React Testing Library's getByText uses (own direct-text
-// per node — see task-7-report.md for the reproduction). Wording the heading
-// differently keeps both readable and independently findable.
-const PHASE_LABEL = { opening: 'Start of day', during: 'During the day', closing: 'End of day' };
+// Brief's own wording (task-7 brief, Step 4): "Opening / During the day /
+// Closing". An earlier draft renamed these to "Start of day"/"End of day" to
+// dodge a getByText collision with a task labelled "Opening photo"/"Closing
+// clean" sitting in the same phase — but that was a workaround for a loose
+// test QUERY, not a real naming conflict, and it left the copy answering to
+// the test instead of the other way round (task-7 review, Important 4). The
+// test now targets `<h2>` elements specifically via `getByRole('heading',
+// ...)`, which a task label can never match, so the collision this dodged is
+// gone and the copy is back to the brief's own words.
+const PHASE_LABEL = { opening: 'Opening', during: 'During the day', closing: 'Closing' };
 
 function formatDoneAt(iso) {
   if (!iso) return '';
@@ -36,7 +38,11 @@ function assigneeLabel(assignee) {
   return 'Anyone';
 }
 
-/** Icon: clipboard with a check — inline SVG, no icon library, matching this page's task rows. */
+/**
+ * Icon: a checkmark (not a clipboard — the path below is only the tick
+ * itself; that docblock said otherwise until task-7 review, Minor 13). Inline
+ * SVG, no icon library, shown next to a completed task's label.
+ */
 function IconCheck() {
   return (
     <svg className="h-5 w-5 shrink-0 text-success-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
@@ -45,16 +51,35 @@ function IconCheck() {
   );
 }
 
+/** Icon: a small picture frame, for a done photo-proof task's thumbnail link. */
+function IconPhoto() {
+  return (
+    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <circle cx="9" cy="10" r="1.5" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M21 16l-5.5-5.5a1.5 1.5 0 00-2.12 0L5 19" />
+    </svg>
+  );
+}
+
 /** One task row inside a phase card — label, who it's for, status, and the tick control. */
-function TaskRow({ entry, onComplete, submitting, rowError }) {
+function TaskRow({ entry, onComplete, submitting, rowError, showProcessName }) {
   const [note, setNote] = useState('');
   const [photoFile, setPhotoFile] = useState(null);
   const isDone = entry.status === 'done';
-  // The whole point of `auto` is that offering a control the server will 400 on
-  // reads as broken software (task-7 brief). Gated independently of `status` so
-  // the bite test (Step 7 — drop this and render the button unconditionally)
-  // has something real to break: see task-7-report.md.
-  const canTick = !isDone && !entry.auto;
+  // `autoSource`, not `auto` (task-7 review, Important 2): `auto` only ever
+  // turns true once the system has actually fired, so a task fed by a signal
+  // that HASN'T fired yet (still `status: 'pending'`) was indistinguishable
+  // from an ordinary hand-tickable one and rendered a button the server
+  // 400s. `autoSource` is snapshotted onto the entry at materialisation
+  // regardless of whether it has fired (opsRun.service.js's buildEntries,
+  // opsRun.controller.js's getToday) — it is set the whole time this task is
+  // system-fed, done or not, so it is what actually needs checking here. The
+  // whole point of it is that offering a control the server will 400 on reads
+  // as broken software (task-7 brief). Gated independently of `status` so the
+  // bite test (Step 7 — drop this and render the button unconditionally) has
+  // something real to break: see task-7-report.md.
+  const canTick = !isDone && !entry.autoSource;
   const noteId = `ops-note-${entry.taskId}`;
   const photoId = `ops-photo-${entry.taskId}`;
 
@@ -70,10 +95,16 @@ function TaskRow({ entry, onComplete, submitting, rowError }) {
           <p className="font-medium text-gray-900">{entry.label}</p>
         </div>
         <p className="mt-0.5 text-xs text-gray-500">For: {assigneeLabel(entry.assignee)}</p>
+        {/* More than one process is running today (task-7 review, Minor 12):
+            the phase view merges every process's tasks into one section, so
+            without this a task gives no hint which checklist it came from. */}
+        {showProcessName && entry.processName && (
+          <p className="mt-0.5 text-xs text-gray-400">{entry.processName}</p>
+        )}
 
         {isDone && (
           <p className="mt-1 text-xs text-gray-500">
-            {entry.auto ? (
+            {entry.autoSource ? (
               <>Completed automatically by the system{entry.doneAt && ` at ${formatDoneAt(entry.doneAt)}`}</>
             ) : (
               <>
@@ -84,6 +115,24 @@ function TaskRow({ entry, onComplete, submitting, rowError }) {
           </p>
         )}
         {entry.note && <p className="mt-1 text-xs italic text-gray-500">&quot;{entry.note}&quot;</p>}
+        {/* Photo proof was write-only until task-7 review, Important 5: the
+            upload landed and ticked the task, but nothing ever showed the
+            photo again — defeating the point of a proof a manager can check
+            up on later. A thumbnail link is enough; the full image lives at
+            the URL a click opens. */}
+        {isDone && entry.proof === 'photo' && entry.photoUrl && (
+          <a
+            href={entry.photoUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-2 inline-flex items-center gap-2 rounded-lg border border-gray-200 p-1 hover:border-primary-300"
+          >
+            <img src={entry.photoUrl} alt={`Proof photo for ${entry.label}`} className="h-14 w-14 rounded object-cover" />
+            <span className="inline-flex items-center gap-1 pr-2 text-xs font-medium text-primary-700">
+              <IconPhoto /> View photo
+            </span>
+          </a>
+        )}
 
         {canTick && entry.proof === 'note' && (
           <div className="mt-2">
@@ -119,7 +168,7 @@ function TaskRow({ entry, onComplete, submitting, rowError }) {
       <div className="shrink-0">
         {isDone ? (
           <Badge variant="success">Done</Badge>
-        ) : entry.auto ? (
+        ) : entry.autoSource ? (
           <Badge variant="info">Automatic</Badge>
         ) : (
           <Button
@@ -154,6 +203,13 @@ export default function OpsPage() {
   const [submitting, setSubmitting] = useState({});
 
   const load = useCallback(() => {
+    // Same guard as the sibling this page's restaurantId sourcing was copied
+    // from (ComplaintsPage.jsx:48) — task-7 review, Minor 10. Without it, a
+    // render before the auth store has hydrated fires
+    // `GET /restaurants/undefined/ops/today`. The effect below re-runs once
+    // `restaurantId` becomes truthy, since it is one of `load`'s own
+    // dependencies.
+    if (!restaurantId) return;
     setLoading(true);
     setPageError('');
     getOpsToday(restaurantId, date)
@@ -190,6 +246,15 @@ export default function OpsPage() {
     const rest = [...byPhase.entries()].filter(([p]) => !PHASE_ORDER.includes(p));
     return [...known, ...rest];
   }, [taggedEntries]);
+
+  // More than one process running today (task-7 review, Minor 12) — only
+  // then does a per-task process tag earn its place; a single-process outlet
+  // (the common case) would just see its own process name repeated on every
+  // row for no reason.
+  const showProcessName = useMemo(
+    () => new Set(runs.map((r) => r.processName)).size > 1,
+    [runs],
+  );
 
   const handleComplete = async (entry, { note, photoFile }) => {
     const key = `${entry.runId}:${entry.taskId}`;
@@ -270,23 +335,32 @@ export default function OpsPage() {
       ) : (
         <div className="space-y-4">
           {phases.map(([phase, entries]) => (
-            <Card key={phase} padding="none" className="overflow-hidden">
-              <div className="flex items-center justify-between border-b border-gray-100 bg-surface-50 px-4 py-3">
-                <h2 className="text-sm font-semibold text-gray-900">{PHASE_LABEL[phase] || phase}</h2>
-                <span className="text-xs font-medium text-gray-500">{doneCount(entries)}/{entries.length}</span>
-              </div>
-              <div className="px-4">
-                {entries.map((entry) => (
-                  <TaskRow
-                    key={`${entry.runId}:${entry.taskId}`}
-                    entry={entry}
-                    submitting={!!submitting[`${entry.runId}:${entry.taskId}`]}
-                    rowError={rowErrors[`${entry.runId}:${entry.taskId}`]}
-                    onComplete={handleComplete}
-                  />
-                ))}
-              </div>
-            </Card>
+            // The outer div (not Card, which does not forward arbitrary
+            // props) carries data-testid (task-7 review, Important 4): a
+            // stable, semantic hook for tests to scope assertions to ONE
+            // phase section — the heading text alone is ambiguous once two
+            // phases can share a word (e.g. a future "Opening checks" task
+            // inside "Closing").
+            <div key={phase} data-testid={`ops-phase-${phase}`}>
+              <Card padding="none" className="overflow-hidden">
+                <div className="flex items-center justify-between border-b border-gray-100 bg-surface-50 px-4 py-3">
+                  <h2 className="text-sm font-semibold text-gray-900">{PHASE_LABEL[phase] || phase}</h2>
+                  <span className="text-xs font-medium text-gray-500">{doneCount(entries)}/{entries.length}</span>
+                </div>
+                <div className="px-4">
+                  {entries.map((entry) => (
+                    <TaskRow
+                      key={`${entry.runId}:${entry.taskId}`}
+                      entry={entry}
+                      submitting={!!submitting[`${entry.runId}:${entry.taskId}`]}
+                      rowError={rowErrors[`${entry.runId}:${entry.taskId}`]}
+                      onComplete={handleComplete}
+                      showProcessName={showProcessName}
+                    />
+                  ))}
+                </div>
+              </Card>
+            </div>
           ))}
         </div>
       )}

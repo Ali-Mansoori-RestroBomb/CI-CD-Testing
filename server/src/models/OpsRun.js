@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { OPS_PHASES, OPS_PROOFS } from './OpsProcess.js';
+import { OPS_PHASES, OPS_PROOFS, AUTO_SOURCES } from './OpsProcess.js';
 
 const { Schema } = mongoose;
 
@@ -24,6 +24,20 @@ const EntrySchema = new Schema({
   /** True when a system signal marked it, so the UI can say the system did it
    *  rather than a person. */
   auto: { type: Boolean, default: false },
+
+  /**
+   * Also SNAPSHOTTED (task-7 review, Important 2), same reasoning as label/
+   * phase/proof above — but this one exists for a PENDING entry, not a done
+   * one. `auto` only ever turns true once `opsAutoSatisfy.service.js` has
+   * actually fired, so a task that is fed by a signal but hasn't happened yet
+   * arrives at the client as indistinguishable from an ordinary hand-tickable
+   * task ({ status: 'pending', auto: false } either way). `getToday`'s
+   * consumer needs to know a task IS system-fed before that first firing, to
+   * withhold the tick button — `tickEntry` already refuses it
+   * (`task.autoSource`, looked up from `OpsProcess.tasks`), so a button that
+   * appears anyway is a real 400, not a hypothetical one.
+   */
+  autoSource: { type: String, enum: AUTO_SOURCES, default: undefined },
 }, { _id: false });
 
 const OpsRunSchema = new Schema({

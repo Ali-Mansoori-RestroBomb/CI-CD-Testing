@@ -93,6 +93,13 @@ export async function getToday(req, res, next) {
         entries: r.entries.map((e) => ({
           taskId: String(e.taskId), label: e.label, phase: e.phase, proof: e.proof,
           assignee: e.assignee || null, status: e.status, auto: e.auto,
+          // Task-7 review, Important 2: without this, a still-PENDING
+          // system-fed task (autoSource set on the task, but the signal
+          // hasn't fired yet — `auto` stays false until it does) arrives
+          // indistinguishable from an ordinary hand-tickable one. The client
+          // needs this to withhold the tick button; `tickEntry` already
+          // refuses the same task server-side via `task.autoSource`.
+          autoSource: e.autoSource || null,
           doneByName: e.doneByName || '', doneAt: e.doneAt || null,
           note: e.note || '', photoUrl: e.photoUrl || '',
         })),

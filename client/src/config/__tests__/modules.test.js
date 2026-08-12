@@ -37,6 +37,22 @@ describe('canAccessNavPath', () => {
     // stays reachable rather than vanishing mid-service.
     expect(canAccessNavPath(['orders'], '/some-new-page')).toBe(true);
   });
+
+  // task-7 review, Minor 14: /ops was mapped to no module (`ops: []`), so a
+  // from-scratch custom role (`strict: true`, where an unmapped path is
+  // HIDDEN rather than waved through) could never reach /ops even with the
+  // `ops` box ticked — the owner had no way to grant the page at all.
+  it('a strict (from-scratch custom) role reaches /ops only once the ops module is ticked', () => {
+    expect(canAccessNavPath(['ops'], '/ops', { strict: true })).toBe(true);
+    expect(canAccessNavPath(['orders'], '/ops', { strict: true })).toBe(false);
+    expect(canAccessNavPath([], '/ops', { strict: true })).toBe(false);
+  });
+
+  it('a non-strict (built-in) role reaches /ops unless ops is explicitly withheld', () => {
+    expect(canAccessNavPath(['orders'], '/ops')).toBe(false);
+    expect(canAccessNavPath(['orders', 'ops'], '/ops')).toBe(true);
+    expect(canAccessNavPath([], '/ops')).toBe(true);
+  });
 });
 
 describe('nav filtering', () => {
@@ -53,6 +69,21 @@ describe('nav filtering', () => {
     const before = buildSidebarGroups(RESTAURANT, 'manager');
     const after = buildSidebarGroups(RESTAURANT, 'manager', []);
     expect(JSON.stringify(after)).toBe(JSON.stringify(before));
+  });
+
+  // task-7 review, Minor 14, end to end through buildSidebarGroups (not just
+  // the canAccessNavPath unit above): a from-scratch custom role granted the
+  // `ops` tick, at an outlet with the ops flag on, must actually see /ops —
+  // and one that was never granted it must not, even with the flag on.
+  it('a custom role sees /ops only when both the flag is on and the module is ticked', () => {
+    const opsOn = { ...RESTAURANT, flags: { ops: true } };
+    const granted = buildSidebarGroups(opsOn, 'custom', ['ops'])
+      .flatMap((g) => g.links).map((l) => l.to);
+    expect(granted).toContain('/ops');
+
+    const notGranted = buildSidebarGroups(opsOn, 'custom', ['orders'])
+      .flatMap((g) => g.links).map((l) => l.to);
+    expect(notGranted).not.toContain('/ops');
   });
 
   it('a restricted member still gets a landing page they can open', () => {
