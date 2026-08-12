@@ -943,14 +943,17 @@ export default function Hero() {
             <Button href="#features" variant="ghost" track="home_hero_how">{hero.ctaSecondary}</Button>
           </div>
 
+          {/* A <dl> group may contain only <dt> then <dd> — a trailing <p> is invalid
+              markup, and a visible label beside an sr-only <dt> makes screen readers
+              announce it twice. So the label IS the <dt>, and flex-col-reverse puts the
+              number on top visually while keeping <dt> first in the DOM. */}
           <dl className="mt-11 flex flex-wrap gap-9">
             {stats.map((s) => (
-              <div key={s.label}>
-                <dt className="sr-only">{s.label}</dt>
-                <dd className="text-[30px] font-semibold tracking-[-.03em] tabular-nums">
+              <div key={s.label} className="flex flex-col-reverse">
+                <dt className="mt-1 text-[11.5px] text-low">{s.label}</dt>
+                <dd className="text-[30px] font-semibold tracking-[-.03em] tabular-nums text-hi">
                   {s.value.toLocaleString('en-IN')}{s.suffix}
                 </dd>
-                <p className="mt-1 text-[11.5px] text-low">{s.label}</p>
               </div>
             ))}
           </dl>
