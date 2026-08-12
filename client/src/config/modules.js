@@ -147,6 +147,18 @@ export const MODULES = [
     ],
     actions: [],
   },
+  {
+    key: 'ops',
+    label: 'Operations',
+    hint: 'Daily processes, checklists and their history',
+    segments: [
+      { key: 'processes', label: 'Build processes' },
+      { key: 'today', label: "Today's tasks" },
+    ],
+    actions: [
+      { key: 'tick', label: 'Complete tasks' },
+    ],
+  },
 ];
 
 export const MODULE_KEYS = MODULES.map((m) => m.key);
@@ -181,6 +193,11 @@ export const MODULE_NAV_PATHS = {
   // /aggregator is its own module now; it was filed under settings here.
   aggregator: ['/aggregator'],
   settings: ['/settings', '/connect/import', '/support', '/launchpad'],
+  // No nav pages yet — the builder API landed (restaurant-operations Task 4)
+  // ahead of the UI (Tasks 7-8). An empty list is still a truthy value, so
+  // the "every module has a nav path list" guard passes without claiming a
+  // page that does not exist yet.
+  ops: [],
 };
 
 /**

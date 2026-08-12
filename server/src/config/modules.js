@@ -184,6 +184,20 @@ export const MODULES = [
     ],
     actions: [],
   },
+  {
+    key: 'ops',
+    label: 'Operations',
+    hint: 'Daily processes, checklists and their history',
+    segments: [
+      { key: 'processes', label: 'Build processes' },
+      { key: 'today', label: "Today's tasks" },
+    ],
+    actions: [
+      { key: 'tick', label: 'Complete tasks', match: [
+        ['POST', /^\/[^/]+\/ops\/runs\/[^/]+\/entries\/[^/]+$/],
+      ] },
+    ],
+  },
 ];
 
 export const MODULE_KEYS = MODULES.map((m) => m.key);
