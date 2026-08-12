@@ -6,7 +6,11 @@
 
 const SITE_URL = "https://restrobomb.com";
 const ORG_NAME = "RestroBomb";
-const ORG_LOGO = `${SITE_URL}/rb-logo-primary.svg`;
+// rb-logo-primary.svg's tagline is live text in a custom font (Riope) that
+// isn't installed wherever renders this — garbles wherever the font falls
+// back. /og.png is a PNG raster of just the monogram+wordmark, no font
+// dependency. See scripts/make-og.mjs for how it's generated.
+const ORG_LOGO = `${SITE_URL}/og.png`;
 
 export function organizationSchema() {
   return {
@@ -15,7 +19,7 @@ export function organizationSchema() {
     "@id": `${SITE_URL}/#organization`,
     name: ORG_NAME,
     url: SITE_URL,
-    logo: { "@type": "ImageObject", url: ORG_LOGO, width: 240, height: 32 },
+    logo: { "@type": "ImageObject", url: ORG_LOGO, width: 1200, height: 630 },
     description:
       "India's restaurant management platform: QR scan-to-order, real-time kitchen display, AI-powered analytics. Plans from ₹999/month.",
     areaServed: { "@type": "Country", name: "India" },
