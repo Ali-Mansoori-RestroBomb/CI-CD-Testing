@@ -20,6 +20,7 @@ export default function SiteNav() {
   const sheet = useRef(null);
   const toggle = useRef(null);
   const hasOpened = useRef(false);
+  const platformTrigger = useRef(null);
 
   useEffect(() => {
     const onScroll = () => setTight(window.scrollY > 40);
@@ -77,9 +78,15 @@ export default function SiteNav() {
               onMouseEnter={() => setPlatformOpen(true)}
               onMouseLeave={() => setPlatformOpen(false)}
               onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setPlatformOpen(false); }}
-              onKeyDown={(e) => { if (e.key === 'Escape') setPlatformOpen(false); }}
+              onKeyDown={(e) => {
+                /* Refocus the trigger explicitly: closing the panel hides the
+                   focused link's ancestor, and the browser drops focus to
+                   <body> rather than anywhere useful. */
+                if (e.key === 'Escape') { setPlatformOpen(false); platformTrigger.current?.focus(); }
+              }}
             >
               <button
+                ref={platformTrigger}
                 type="button"
                 aria-expanded={platformOpen}
                 aria-controls="platform-menu"
