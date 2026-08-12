@@ -18,6 +18,13 @@
  *   11. Restaurant still null after the grace window → a retry state, not a
  *       permanent blank page (Finding 7, whole-branch review); Retry calls
  *       refetchRestaurant()
+ *   12. `alsoRequiresFlag` set, flag on but the extra flag absent → legacy
+ *       (the dark-ship case: an outlet already on v2 for everything else
+ *       must still get the legacy screen for a route gated on a second,
+ *       not-yet-flipped flag — task 11 review, Finding A)
+ *   13. `alsoRequiresFlag` set and the extra flag also true → v2 (the mirror
+ *       of 12, proving the prop actually gates rather than always falling
+ *       through to legacy)
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -170,5 +177,26 @@ describe('InventoryV2Gate', () => {
     // and clobber the now-loaded screen.
     act(() => { vi.advanceTimersByTime(6000); });
     expect(screen.getByText('LEGACY SCREEN')).toBeInTheDocument();
+  });
+
+  // Task 11 review, Finding A: the register ships dark on top of
+  // flags.inventoryV2 itself. Nothing previously exercised
+  // `alsoRequiresFlag` through the gate — the only two spots in the client
+  // suite mentioning dailyRegisterV2 mock useRestaurant directly on the
+  // screen and bypass this component entirely, and routeWiring.test.jsx
+  // renders screens directly and never touches the /daily-stock route. This
+  // pair closes that gap.
+  it('with alsoRequiresFlag set, renders legacy when the base flag is on but the extra flag is not — the dark-ship case', () => {
+    mockRestaurant = withPlan({ flags: { inventoryV2: true } }); // no dailyRegisterV2
+    render(<InventoryV2Gate v2={V2} legacy={LEGACY} alsoRequiresFlag="dailyRegisterV2" />);
+    expect(screen.getByText('LEGACY SCREEN')).toBeInTheDocument();
+    expect(screen.queryByText('V2 SCREEN')).not.toBeInTheDocument();
+  });
+
+  it('with alsoRequiresFlag set, renders v2 once both flags are on', () => {
+    mockRestaurant = withPlan({ flags: { inventoryV2: true, dailyRegisterV2: true } });
+    render(<InventoryV2Gate v2={V2} legacy={LEGACY} alsoRequiresFlag="dailyRegisterV2" />);
+    expect(screen.getByText('V2 SCREEN')).toBeInTheDocument();
+    expect(screen.queryByText('LEGACY SCREEN')).not.toBeInTheDocument();
   });
 });
