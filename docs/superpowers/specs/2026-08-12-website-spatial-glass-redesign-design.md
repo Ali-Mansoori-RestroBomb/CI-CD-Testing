@@ -169,9 +169,13 @@ The hero shows numbers. Each needs a source or a change:
 
 ## 7. Site rollout — 20 routes
 
-**Wave 1 — system + homepage.** Tokens in `globals.css`; `Nav`, `Footer`, `Button`, `SectionHeading`, `Reveal`, `StickyDemoBar`, `DemoForm`, `PlanCard`, `SegmentCard`, `Marquee`, `StatCounter`, `FeatureSlider` restyled to glass; `AnnouncementBar` deleted; `GradientWave`, `HeroVisual`, `Waveform`, `DeviceFrame`, `panels.jsx` retired or rebuilt; new `AdvisorEscalator`, `MeshBackdrop`, `GlassPanel`, `BrainChip`, `ChotuChip`. Homepage sections below the hero become: ecosystem constellation → the escalator's explainer → night-shift dial → "it acts" risk-gate demo → segment fork → pricing anchor → demo form.
+**Wave 1 — system + homepage + the shared shell.** Tokens in `globals.css`; `Nav`, `Footer`, `Button`, `SectionHeading`, `Reveal`, `StickyDemoBar`, `DemoForm`, `PlanCard`, `SegmentCard`, `Marquee`, `StatCounter`, `FeatureSlider`, `panels.jsx` restyled to glass; `AnnouncementBar`, `GradientWave` and `HeroVisual` deleted; new `AdvisorEscalator`, `MeshBackdrop`, `GlassPanel`, `BrainChip`, `ChotuChip`. The homepage keeps its existing section order — marquee, feature slider, stats, how-it-works, segment fork, pricing anchor, demo form — restyled, not rebuilt.
 
-**Wave 2 — commercial pages.** `/pricing`, `/for/cafes`, `/for/restaurants`, `/book-demo`. These convert; they get full attention, including a glass `PlanCard` with the highlight plan lifted on a stronger shadow.
+`SiteNav` and `SiteFooter` are imported by `/`, `/book-demo`, `/for/cafes` and `/for/restaurants`, so converting them half-migrates those three routes the moment the header lands. Wave 1 therefore also converts those page shells, ahead of the boundary originally drawn here. The alternative — a temporary light/glass switch on the shared components — buys nothing and doubles the styling surface.
+
+**Wave 1.5 — the brain sections.** The ecosystem constellation, the night-shift dial and the "it acts" risk-gate demo. These are new components, not restyles, and they are worth writing only once the hero has been judged at real size on real hardware. Own spec section, own plan.
+
+**Wave 2 — commercial pages.** `/pricing` only, now that `/book-demo` and `/for/*` land in Wave 1 — including a glass `PlanCard` with the highlight plan lifted on a stronger shadow.
 
 **Wave 3 — feature pages.** `/features/{qr-ordering,kitchen-display,inventory,ai-engine,analytics}` via `FeatureDeepDivePage`. `/features/ai-engine` becomes the brain's home and inherits the escalator at full width.
 
