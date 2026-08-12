@@ -1,4 +1,4 @@
-import { describe, it, before, after, beforeEach } from 'node:test';
+import { describe, it, before, after, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -553,6 +553,39 @@ describe('submitRegister', () => {
     assert.equal(doc.submissions[0].reversedAt, null);
     await assertInvariant();
   });
+
+  it('(k) two concurrent submits do not both close the register — one wins, the other 409s', async () => {
+    // Same shape as reopenRegister's (j): sequential awaits could never
+    // collide here, since the first submit's claim would already have
+    // flipped status away from 'draft' before the second even reads the
+    // doc. Promise.all fires both requests before either has committed
+    // anything, so both pass the uncounted/reason gates and both reach the
+    // atomic claim while status is still 'draft' — only one findOneAndUpdate
+    // can win it. This is the concurrent-submit guard deferred from Task 6,
+    // closed by the same claim that also narrows the reopen-vs-submit window.
+    const ing = await openWith(10, 5);
+    await count(ing, 4, { varianceReason: 'measurement_error' });
+
+    const fire = async () => {
+      const res = mockRes();
+      await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+      return res;
+    };
+    const [res1, res2] = await Promise.all([fire(), fire()]);
+
+    const statuses = [res1.statusCode, res2.statusCode].sort();
+    assert.deepEqual(statuses, [200, 409], 'exactly one caller closes the register, the other is refused');
+
+    assert.equal(
+      (await Ingredient.findById(ing._id).lean()).stock, 4,
+      'the count was applied exactly once, not twice',
+    );
+
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.status, 'submitted');
+    assert.equal(doc.submissions.length, 1, 'exactly one generation was recorded, not two');
+    await assertInvariant();
+  });
 });
 
 describe('reopenRegister', () => {
@@ -709,6 +742,53 @@ describe('reopenRegister', () => {
     assert.equal(doc.submissions.length, 1);
     assert.ok(doc.submissions[0].reversedAt instanceof Date);
 
+    await assertInvariant();
+  });
+
+  it('(k) if the reversal fails after the claim, the claim is released so a retry can complete it', async () => {
+    // StockLog.insertMany is a plain static method on a Mongoose model, so
+    // mock.method() can intercept it directly — same pattern as
+    // stockMutator.service.test.js. It is the first write applyStockChange
+    // makes (ledger before stock cache), and it runs after every row has
+    // already passed validateSync, so failing it here simulates the
+    // "writes nothing" case the release-on-failure comment in
+    // reopenRegister actually promises.
+    const ing = await submittedRegister();
+    const priorStock = (await Ingredient.findById(ing._id).lean()).stock;
+    assert.equal(priorStock, 4);
+
+    const insertSpy = mock.method(StockLog, 'insertMany', async () => {
+      throw new Error('simulated ledger write failure');
+    });
+    try {
+      await assert.rejects(
+        () => ctrl.reopenRegister(mockReq(), mockRes(), (e) => { throw e; }),
+        /simulated ledger write failure/,
+      );
+
+      const doc = await DailyStock.findOne({ restaurantId: RID });
+      assert.equal(doc.status, 'submitted', 'the claim is handed back, not left stranded');
+      assert.equal(doc.submissions[0].reversedAt, null, 'the submission is unclaimed again');
+      assert.equal(
+        (await Ingredient.findById(ing._id).lean()).stock, priorStock,
+        'a failed reversal must not move stock at all',
+      );
+      await assertInvariant();
+    } finally {
+      insertSpy.mock.restore();
+    }
+
+    // The mock is restored — a real retry must now complete the reversal
+    // exactly as if the failed attempt had never happened.
+    const res = mockRes();
+    await ctrl.reopenRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 5, 'the retry completes the reversal');
+
+    const doc2 = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc2.status, 'draft');
+    assert.equal(doc2.submissions.length, 1, 'still one generation — the failed attempt did not fork a second one');
+    assert.ok(doc2.submissions[0].reversedAt instanceof Date);
     await assertInvariant();
   });
 });

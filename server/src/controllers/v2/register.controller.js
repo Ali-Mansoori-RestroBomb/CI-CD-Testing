@@ -285,6 +285,20 @@ export async function patchRegister(req, res, next) {
  * document — which is what lets reopen reverse exactly this generation. Using
  * the register's own _id instead would make a second reopen re-reverse the
  * first submission's rows.
+ *
+ * Concurrency: closing is claimed atomically — `findOneAndUpdate({ status:
+ * 'draft' }, { $set: { status: 'submitted' } })` — AFTER the uncounted-row and
+ * reason gates but BEFORE any stock is touched. Two concurrent submits
+ * against the same draft register both pass the gates (neither has written
+ * anything yet), but only one claim can win; the loser gets 409 before
+ * touching stock. The claim sits after the gates deliberately: a submit that
+ * is going to be refused for a missing count or reason must not first take
+ * the register out of draft and then hand it back — that would flicker
+ * `status` for every other reader for no reason. If the work after a
+ * successful claim throws, the claim is released (`status` back to `draft`)
+ * so a retry can complete it — left un-released, the register would be
+ * stranded "submitted" with no submissions entry to reopen against, which is
+ * worse than the original failure.
  */
 export async function submitRegister(req, res, next) {
   try {
@@ -310,44 +324,63 @@ export async function submitRegister(req, res, next) {
       return bad(res, `A reason is needed for: ${needReason.map((r) => r.name).join(', ')}`);
     }
 
+    const claimed = await DailyStock.findOneAndUpdate(
+      { _id: doc._id, status: 'draft' },
+      { $set: { status: 'submitted' } },
+      { new: true },
+    );
+    if (!claimed) {
+      return res.status(409).json({ error: 'This register was already submitted' });
+    }
+
     const submitId = new mongoose.Types.ObjectId();
     const changes = body.rows.map((r) => ({ ingredientId: r.ingredientId, set: r.counted }));
 
-    const { applied } = await applyStockChange(restaurantId, changes, {
-      type: 'adjustment',
-      referenceType: 'daily_stock',
-      referenceId: submitId,
-      performedBy: req.user?.id,
-      note: `Daily register ${req.params.date}`,
-    });
+    try {
+      const { applied } = await applyStockChange(restaurantId, changes, {
+        type: 'adjustment',
+        referenceType: 'daily_stock',
+        referenceId: submitId,
+        performedBy: req.user?.id,
+        note: `Daily register ${req.params.date}`,
+      });
 
-    // Freeze the computed figures onto the document, so the closed register is
-    // a record of what was decided rather than something that re-derives later.
-    for (const row of body.rows) {
-      const entry = doc.entries.find((e) => String(e.ingredientId) === row.ingredientId);
-      if (!entry) continue;
-      entry.purchases = row.purchases;
-      entry.theoretical = row.theoretical;
-      entry.variance = row.variance;
-      entry.variancePercent = row.variancePercent;
-      entry.band = row.band;
+      // Freeze the computed figures onto the document, so the closed register is
+      // a record of what was decided rather than something that re-derives later.
+      for (const row of body.rows) {
+        const entry = doc.entries.find((e) => String(e.ingredientId) === row.ingredientId);
+        if (!entry) continue;
+        entry.purchases = row.purchases;
+        entry.theoretical = row.theoretical;
+        entry.variance = row.variance;
+        entry.variancePercent = row.variancePercent;
+        entry.band = row.band;
+      }
+      doc.status = 'submitted';
+      doc.submissions.push({ submitId, at: new Date(), by: req.user?.id });
+      await doc.save();
+
+      await Ingredient.updateMany(
+        { _id: { $in: body.rows.map((r) => r.ingredientId) }, restaurantId },
+        { $set: { lastCountedAt: new Date() } },
+      );
+
+      return res.json({
+        ok: true,
+        applied,
+        submitId: String(submitId),
+        amber: body.summary.amber,
+        red: body.summary.red,
+      });
+    } catch (err) {
+      await DailyStock.updateOne(
+        { _id: doc._id, status: 'submitted' },
+        { $set: { status: 'draft' } },
+      ).catch((releaseErr) => {
+        console.error('[submitRegister] could not release the submit claim:', releaseErr.message);
+      });
+      throw err;
     }
-    doc.status = 'submitted';
-    doc.submissions.push({ submitId, at: new Date(), by: req.user?.id });
-    await doc.save();
-
-    await Ingredient.updateMany(
-      { _id: { $in: body.rows.map((r) => r.ingredientId) }, restaurantId },
-      { $set: { lastCountedAt: new Date() } },
-    );
-
-    res.json({
-      ok: true,
-      applied,
-      submitId: String(submitId),
-      amber: body.summary.amber,
-      red: body.summary.red,
-    });
   } catch (err) {
     next(err);
   }
