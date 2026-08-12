@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { listOpsProcesses, createOpsProcess, updateOpsProcess, deleteOpsProcess } from '../../api/ops.js';
 import { listStaffNames } from '../../api/staff.js';
 import Card from '../ui/Card.jsx';
@@ -147,19 +147,34 @@ function IconTrash({ className = 'h-4 w-4' }) {
 }
 
 /** One task row: label, phase, assignee, proof, an optional system signal, and its RecurrenceEditor. */
-function TaskRow({ task, staff, onChange, onRemove }) {
-  const label = task.label || 'task';
+function TaskRow({ task, index, staff, onChange, onRemove }) {
+  const taskLabelId = useId();
+  // Falls back to a 1-based row NUMBER, not the bare word "task" (task-8
+  // review round 2, Minor 8): two freshly-added blank rows both had
+  // `task.label || 'task'` before this fix, so their Remove/Assign controls
+  // shared the exact accessible names "Remove task" / "Assign task to" —
+  // acting on either row was ambiguous to anything that queries by name
+  // (a screen reader, or this feature's own tests).
+  const label = task.label || `task ${index}`;
 
   // The picker offers the six concrete roles (never `custom` — it names no
   // actual job) plus every named person from listStaffNames. But a task can
   // arrive carrying a value neither list contains: a role of `custom` set
   // some other way, or a staff member who has since left (listStaffNames only
-  // returns `isActive` staff). A <select> whose `value` matches none of its
-  // <option>s silently shows nothing selected — so an owner who saves this
-  // row untouched would silently reassign it. The fix is to render whatever
-  // value the task actually carries as an extra option when it is not
-  // otherwise in the list, never to drop or normalise it (task-8 brief,
-  // "things the brief does not tell you", point 2).
+  // returns `isActive` staff). A <select> whose controlled `value` matches
+  // none of its <option>s does NOT quietly reassign the underlying data —
+  // React never fires `onChange` on its own, so `task.assignee` in state (and
+  // therefore the save payload) stays exactly what it was. CORRECTED (task-8
+  // review round 2, Minor 11 — the original version of this comment claimed
+  // "an owner who saves this row untouched would silently reassign it",
+  // which overstates it and was wrong): the real damage is DISPLAY only —
+  // per the HTML spec a `<select>` with no matching `<option>` reports
+  // `selectedIndex = -1` (`.value` reads back as `''`); this run's own bite
+  // test observed happy-dom instead falling back to showing the FIRST listed
+  // option as selected. Either way, an owner looking at the row sees the
+  // wrong (or no) assignee, which is reason enough to render the real value
+  // as an extra option rather than let the control lie about what the row
+  // actually holds — the guard stays, just for the accurate reason.
   const currentAssignee = assigneeValue(task.assignee);
   const knownAssigneeValues = new Set([
     ...ROLES.map((r) => `role:${r}`),
@@ -174,8 +189,15 @@ function TaskRow({ task, staff, onChange, onRemove }) {
     <div className="rounded-lg border border-gray-200 p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1">
-          <label className={labelClass}>Task</label>
+          {/* `htmlFor`/`id` pair, matching the new-process name input below
+              (task-8 review round 2, Minor 7) — before this fix the label
+              text existed but was never programmatically associated with
+              anything: no `htmlFor`, didn't wrap the input, and the input
+              carried no `id`/`aria-label` of its own, so this was the one
+              control on the row with no accessible name at all. */}
+          <label htmlFor={taskLabelId} className={labelClass}>Task</label>
           <input
+            id={taskLabelId}
             type="text"
             value={task.label}
             onChange={(e) => onChange({ label: e.target.value })}
@@ -301,10 +323,11 @@ function ProcessCard({ process, staff, onChangeTask, onAddTask, onRemoveTask, on
         {visibleTasks.length === 0 ? (
           <p className="text-sm text-gray-500">No tasks yet. Add one below.</p>
         ) : (
-          visibleTasks.map((task) => (
+          visibleTasks.map((task, idx) => (
             <TaskRow
               key={task._key}
               task={task}
+              index={idx + 1}
               staff={staff}
               onChange={(patch) => onChangeTask(task._key, patch)}
               onRemove={() => onRemoveTask(task._key)}
@@ -346,6 +369,15 @@ export default function OpsBuilder({ restaurantId }) {
   const [savingId, setSavingId] = useState(null);
   const [saveErrors, setSaveErrors] = useState({});
   const [savedFlash, setSavedFlash] = useState({});
+  // Keyed by process id, so a second Save on the same process replaces its
+  // own pending timer rather than stacking one, and every pending timer is
+  // cleared on unmount (task-8 review round 2, Minor 10 — leaving the Build
+  // tab within the 2.5s flash window used to fire `setSavedFlash` on an
+  // already-unmounted tree).
+  const savedFlashTimers = useRef({});
+  useEffect(() => () => {
+    Object.values(savedFlashTimers.current).forEach(clearTimeout);
+  }, []);
 
   const load = useCallback(() => {
     if (!restaurantId) return;
@@ -396,10 +428,24 @@ export default function OpsBuilder({ restaurantId }) {
   };
 
   const handleSave = async (process) => {
+    const visible = process.tasks.filter((t) => !t._removed);
+    // Client-side check before the network call, not a substitute for the
+    // server's own validation (task-8 review round 2, Minor 9): without
+    // this, "Add task" leaves `label: ''` with nothing stopping Save, and
+    // the controller's `e.message` comes back verbatim — the owner would see
+    // `OpsProcess validation failed: tasks.0.label: Path \`label\` is
+    // required.` in the Alert. Naming which row is blank (1-based, matching
+    // the numbering Minor 8 gives an unlabelled row's other controls) is
+    // something the raw Mongoose message never did either.
+    const blankIndex = visible.findIndex((t) => !t.label || !t.label.trim());
+    if (blankIndex !== -1) {
+      setSaveErrors((prev) => ({ ...prev, [process._id]: `Task ${blankIndex + 1} needs a label before this can be saved.` }));
+      return;
+    }
     setSavingId(process._id);
     setSaveErrors((prev) => ({ ...prev, [process._id]: '' }));
     try {
-      const tasks = process.tasks.filter((t) => !t._removed).map(taskToPayload);
+      const tasks = visible.map(taskToPayload);
       const res = await updateOpsProcess(restaurantId, process._id, {
         name: process.name,
         isActive: process.isActive,
@@ -408,7 +454,11 @@ export default function OpsBuilder({ restaurantId }) {
       const updated = res?.process;
       setProcesses((prev) => prev.map((p) => (p._id === process._id ? hydrateProcess(updated || { ...process, tasks }) : p)));
       setSavedFlash((prev) => ({ ...prev, [process._id]: true }));
-      setTimeout(() => setSavedFlash((prev) => ({ ...prev, [process._id]: false })), 2500);
+      clearTimeout(savedFlashTimers.current[process._id]);
+      savedFlashTimers.current[process._id] = setTimeout(
+        () => setSavedFlash((prev) => ({ ...prev, [process._id]: false })),
+        2500,
+      );
     } catch (err) {
       setSaveErrors((prev) => ({ ...prev, [process._id]: err?.response?.data?.error || 'Could not save this process.' }));
     } finally {

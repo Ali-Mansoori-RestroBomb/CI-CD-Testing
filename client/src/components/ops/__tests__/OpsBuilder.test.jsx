@@ -8,8 +8,17 @@ vi.mock('../../../api/ops.js', () => ({
   updateOpsProcess: vi.fn(),
   deleteOpsProcess: vi.fn(),
 }));
+// ADDED (task-8 review round 2, Important 3): the brief's own test file never
+// mocked this, so `staff` was always `[]` and the "Team member" optgroup
+// never rendered during any test — "lets a task be assigned to a role or a
+// named person" was asserting only the role half of its own name. A real
+// resolved person is required for that assertion to mean anything.
+vi.mock('../../../api/staff.js', () => ({
+  listStaffNames: vi.fn(),
+}));
 
-import { listOpsProcesses, createOpsProcess, updateOpsProcess } from '../../../api/ops.js';
+import { listOpsProcesses, createOpsProcess, updateOpsProcess, deleteOpsProcess } from '../../../api/ops.js';
+import { listStaffNames } from '../../../api/staff.js';
 import OpsBuilder from '../OpsBuilder.jsx';
 
 const PROCESS = {
@@ -22,6 +31,11 @@ beforeEach(() => {
   listOpsProcesses.mockResolvedValue({ processes: [PROCESS] });
   createOpsProcess.mockResolvedValue({ process: PROCESS });
   updateOpsProcess.mockResolvedValue({ process: PROCESS });
+  deleteOpsProcess.mockResolvedValue({ ok: true });
+  // listStaffNames returns the raw axios response (see client/src/api/staff.js
+  // and BogusPunchSheet.jsx's own `.then(({ data }) => …)`), not `.data`
+  // already unwrapped — matching that shape here, not inventing a new one.
+  listStaffNames.mockResolvedValue({ data: [{ _id: 's1', name: 'Priya', role: 'cashier' }] });
 });
 
 describe('OpsBuilder', () => {
@@ -54,8 +68,17 @@ describe('OpsBuilder', () => {
     render(<OpsBuilder restaurantId="r1" />);
     await screen.findByDisplayValue('Opening photo');
     const assignee = screen.getByLabelText(/assign opening photo to/i);
-    const values = Array.from(assignee.querySelectorAll('option')).map((o) => o.value);
-    expect(values).toEqual(expect.arrayContaining(['role:supervisor', 'role:kitchen']));
+    // FIXED (task-8 review round 2, Important 3): `listStaffNames` is now
+    // mocked with a real person (`beforeEach` above) — before this fix
+    // `staff` was always `[]`, so 'staff:s1' could never appear here and the
+    // named-person half of this test's own name went unchecked. Verified by
+    // mutation: wrapping the "Team member" optgroup in `false &&` left this
+    // assertion (as it was written before) green; it now fails under the
+    // same mutation — see task-8-report.md's round-2 section.
+    await waitFor(() => {
+      const values = Array.from(assignee.querySelectorAll('option')).map((o) => o.value);
+      expect(values).toEqual(expect.arrayContaining(['role:supervisor', 'role:kitchen', 'staff:s1']));
+    });
   });
 
   it('marks a task fed by a system signal as not hand-ticked', async () => {
@@ -65,6 +88,12 @@ describe('OpsBuilder', () => {
     }] });
     render(<OpsBuilder restaurantId="r1" />);
     expect(await screen.findByText(/ticked by the system/i)).toBeInTheDocument();
+    // FIXED (task-8 review round 2, Important 3): the copy alone was the
+    // whole assertion before this — deleting `disabled={!!task.autoSource}`
+    // left the original version green. Proof is meaningless when no one
+    // taps the task by hand, so the control has to actually be disabled,
+    // not just captioned as if it were.
+    expect(screen.getByLabelText(/proof for stock checked/i)).toBeDisabled();
   });
 });
 
@@ -130,5 +159,76 @@ describe('OpsBuilder — the landmine (task-8 review)', () => {
     await waitFor(() => expect(updateOpsProcess).toHaveBeenCalledWith('r1', 'p3', expect.objectContaining({
       tasks: [expect.objectContaining({ _id: 'tc', assignee: { kind: 'role', role: 'custom' } })],
     })));
+  });
+});
+
+// ADDITIONS beyond the brief — task-8 review round 2, Important 4 and 6.
+describe('OpsBuilder — order and the Add-task path (task-8 review round 2)', () => {
+  // Important 4: `order` round-trips (`taskToPayload`'s `order: t.order ?? i`)
+  // but nothing guarded it — `order: i` (the array position, recomputed at
+  // save time) left every existing test green, because no fixture anywhere
+  // carried an `order` that disagreed with its own position in the array.
+  // Two tasks whose `order` is deliberately NOT their array index make that
+  // distinction something an assertion can actually depend on.
+  const OUT_OF_ORDER_PROCESS = {
+    _id: 'p4', name: 'Order process', isActive: true,
+    tasks: [
+      { _id: 'x1', label: 'First by position', phase: 'opening', proof: 'none', order: 5, recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' } },
+      { _id: 'x2', label: 'Second by position', phase: 'closing', proof: 'none', order: 2, recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' } },
+    ],
+  };
+
+  it("round-trips each existing task's order unchanged, not its array position", async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [OUT_OF_ORDER_PROCESS] });
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('First by position');
+    await user.click(screen.getByRole('button', { name: /save order process/i }));
+    await waitFor(() => expect(updateOpsProcess).toHaveBeenCalledWith('r1', 'p4', expect.objectContaining({
+      tasks: expect.arrayContaining([
+        expect.objectContaining({ _id: 'x1', order: 5 }),
+        expect.objectContaining({ _id: 'x2', order: 2 }),
+      ]),
+    })));
+  });
+
+  // Important 6 (the reviewer's own correction of the Step-8 coupling point):
+  // `filter(t => t._id)` does not resurrect a removed row here — it drops a
+  // NEWLY ADDED one, which has no `_id` yet. That is splice-independent (it
+  // doesn't depend on how Remove is implemented) and it's the first bug an
+  // owner would actually hit: type a new task, hit Save, and it silently
+  // never reaches the server. The tombstone-based Step-8 test cannot catch
+  // this — this one does.
+  it('keeps a newly added task in the save payload alongside an existing one', async () => {
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Opening photo');
+    await user.click(screen.getByRole('button', { name: /add task/i }));
+    // Two inputs now share the accessible name "Task" (the existing row and
+    // the fresh blank one) — DOM order follows array order, so the new row
+    // (appended) is the last match.
+    const taskInputs = screen.getAllByLabelText(/^task$/i);
+    await user.type(taskInputs[taskInputs.length - 1], 'Wipe counters');
+    await user.click(screen.getByRole('button', { name: /save daily operations/i }));
+    await waitFor(() => expect(updateOpsProcess).toHaveBeenCalledWith('r1', 'p1', expect.objectContaining({
+      tasks: expect.arrayContaining([
+        expect.objectContaining({ _id: 't1', label: 'Opening photo' }),
+        expect.objectContaining({ label: 'Wipe counters' }),
+      ]),
+    })));
+    // The new task must not have grown an `_id` from nowhere.
+    const call = updateOpsProcess.mock.calls.find((c) => c[1] === 'p1');
+    const newTaskSent = call[2].tasks.find((t) => t.label === 'Wipe counters');
+    expect(newTaskSent._id).toBeUndefined();
+  });
+
+  it('deletes a process', async () => {
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByText('Daily operations');
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await user.click(screen.getByRole('button', { name: /delete daily operations/i }));
+    await waitFor(() => expect(deleteOpsProcess).toHaveBeenCalledWith('r1', 'p1'));
+    await waitFor(() => expect(screen.queryByText('Daily operations')).toBeNull());
   });
 });

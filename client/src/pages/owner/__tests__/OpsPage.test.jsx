@@ -6,6 +6,14 @@ vi.mock('../../../api/ops.js', () => ({
   getOpsToday: vi.fn(),
   tickOpsEntry: vi.fn(),
   uploadOpsPhoto: vi.fn(),
+  // ADDED (task-8 review round 2, Important 5): OpsPage.jsx now statically
+  // renders <OpsBuilder> on the Build tab, and OpsBuilder imports these four
+  // from this same module — unmocked, clicking Build would call `undefined`
+  // as a function the moment the tab actually mounted it.
+  listOpsProcesses: vi.fn(),
+  createOpsProcess: vi.fn(),
+  updateOpsProcess: vi.fn(),
+  deleteOpsProcess: vi.fn(),
 }));
 
 // DEVIATION from the brief's Step 2 listing (documented in task-7-report.md):
@@ -17,11 +25,23 @@ vi.mock('../../../api/ops.js', () => ({
 // `undefined` (Jest/Vitest's own definition of that matcher — see
 // @vitest/expect's `Anything.asymmetricMatch`, `other != null`), reproduced
 // verbatim (`Received: [undefined, "r1", "t1", {}]`) before this mock was added.
+//
+// EXTENDED (task-8 review round 2, Important 5): `role` is now mutable via
+// `vi.hoisted` rather than baked into the factory — every existing test in
+// this file still gets `role: 'owner'` (the default below is unchanged), but
+// the new "Build tab" describe block can swap it per test to actually
+// exercise the non-owner branch, which no test here ever had before. `let`
+// declared inside `vi.hoisted` so it is safe to reference from within the
+// (separately hoisted) `vi.mock` factory below.
+const { getMockUser, setMockUser } = vi.hoisted(() => {
+  let user = { restaurantId: 'rest1', role: 'owner' };
+  return { getMockUser: () => user, setMockUser: (u) => { user = u; } };
+});
 vi.mock('../../../store/authStore.js', () => ({
-  useAuthStore: (sel) => sel({ user: { restaurantId: 'rest1', role: 'owner' } }),
+  useAuthStore: (sel) => sel({ user: getMockUser() }),
 }));
 
-import { getOpsToday, tickOpsEntry } from '../../../api/ops.js';
+import { getOpsToday, tickOpsEntry, listOpsProcesses } from '../../../api/ops.js';
 import OpsPage from '../OpsPage.jsx';
 
 const entry = (over = {}) => ({
@@ -45,6 +65,11 @@ const payload = (entries) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   tickOpsEntry.mockResolvedValue({ ok: true });
+  listOpsProcesses.mockResolvedValue({ processes: [] });
+  // Reset to the default every test in this file (before this round) relied
+  // on implicitly — a test that calls `setMockUser` must not leak its role
+  // into whichever test runs next.
+  setMockUser({ restaurantId: 'rest1', role: 'owner' });
 });
 
 describe('Ops today', () => {
@@ -209,5 +234,32 @@ describe('Ops today', () => {
     render(<OpsPage />);
     await screen.findByText('Opening photo');
     expect(screen.queryByText('Daily operations')).toBeNull();
+  });
+});
+
+// ADDITION beyond the brief (task-8 review round 2, Important 5): every test
+// above only ever exercised `role: 'owner'`, and none of them clicked the
+// Build tab — so both "the Build tab actually renders the builder" and "a
+// cashier never sees it" had zero coverage. Proved by mutation before this
+// fix existed: deleting the whole Build tab passed every OpsPage.test.jsx
+// case, and so did deleting the `canBuild` role check — see task-8-report.md.
+describe('Build tab (task-8 review round 2, Important 5)', () => {
+  it('shows an owner the Build tab, and clicking it renders the process builder', async () => {
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    const user = userEvent.setup();
+    render(<OpsPage />);
+    await user.click(await screen.findByRole('button', { name: 'Build' }));
+    // OpsBuilder-specific content, not a generic placeholder — proves the
+    // real component mounted, not just that the tab visually switched.
+    expect(await screen.findByRole('button', { name: /new process/i })).toBeInTheDocument();
+  });
+
+  it('hides the Build tab from a cashier entirely', async () => {
+    setMockUser({ restaurantId: 'rest1', role: 'cashier' });
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    render(<OpsPage />);
+    await screen.findByText(/no operations/i);
+    expect(screen.queryByRole('button', { name: 'Build' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Today' })).toBeNull();
   });
 });
