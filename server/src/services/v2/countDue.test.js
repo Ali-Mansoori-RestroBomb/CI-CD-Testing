@@ -63,6 +63,18 @@ describe('isDue', () => {
     assert.equal(due.isDue({ countCadence: 'daily', lastCountedAt: acrossMidnight }, NOW, TZ), true);
   });
 
+  it('(d3) crossed UTC midnight but stayed inside the same IST business day is NOT due — catches a UTC-calendar-day (or UTC-host local-day) stand-in for the business-day rule', () => {
+    // 2026-08-10T20:00:00.000Z == 01:30 IST on Aug 11 — a different UTC calendar
+    // date (Aug 10) from NOW's (Aug 11), but the same IST business day as NOW
+    // (2026-08-11 IST), which starts at 2026-08-10T18:30:00.000Z. `(d2)` alone
+    // cannot catch a naive "compare UTC calendar dates" check, because its own
+    // last/now UTC dates happen to differ too, same as the IST business days —
+    // it agrees with the correct rule for the wrong reason. This is the mirror
+    // case: UTC dates disagree while the IST business day agrees.
+    const crossedUtcMidnight = new Date('2026-08-10T20:00:00.000Z');
+    assert.equal(due.isDue({ countCadence: 'daily', lastCountedAt: crossedUtcMidnight }, NOW, TZ), false);
+  });
+
   it('(e) weekly is due at 7 days, not before', () => {
     assert.equal(due.isDue({ countCadence: 'weekly', lastCountedAt: daysBefore(6) }, NOW, TZ), false);
     assert.equal(due.isDue({ countCadence: 'weekly', lastCountedAt: daysBefore(7) }, NOW, TZ), true);
