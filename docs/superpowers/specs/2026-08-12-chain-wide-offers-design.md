@@ -163,9 +163,14 @@ offer nobody can read in the list is not shipped.
 
 Constraints, all house rules already in force on this branch: **no `dark:` classes**
 (Tailwind here defaults to `media`, so `dark:` fires from the visitor's OS while both
-console shells are hard light); real inline `<svg>` icons, never emoji; the
-`ledger-*` / `success-*` / `warning-*` / `danger-*` palette its sibling tabs use, and
-every class verified present in `client/tailwind.config.js`.
+console shells are hard light); real inline `<svg>` icons, never emoji; and every
+class verified present in `client/tailwind.config.js`.
+
+**Match the palette of the file being edited, not a global rule.** `GroupOffers.jsx`
+is `gray-*` / `primary-*` throughout; the Finance tabs are `ledger-*`. Those are two
+separate pages, and each is internally consistent. Applying the Finance palette here
+would produce exactly the mixed-token defect that the Targets tab had to be restyled
+to fix — the same mistake, pointed the other way.
 
 Delete the line `Item & combo offers are set inside a branch.`
 (`GroupOffers.jsx:130`) — it stops being true.
