@@ -172,4 +172,33 @@ describe('line conditions', () => {
       await Recipe.deleteOne({ _id: doc._id });
     }
   });
+
+  it('(cond-j) an order-type condition on a PRODUCTION-scoped line is refused — production is never checked against an order', async () => {
+    await assert.rejects(
+      () => Recipe.create({
+        restaurantId: RID, scope: 'production', match: String(new mongoose.Types.ObjectId()),
+        lines: [line({ when: { orderType: 'delivery' } })],
+      }),
+      (err) => /production/i.test(err.message),
+    );
+  });
+
+  it('(cond-k) a variant condition on a PRODUCTION-scoped line is refused for the same reason', async () => {
+    await assert.rejects(
+      () => Recipe.create({
+        restaurantId: RID, scope: 'production', match: String(new mongoose.Types.ObjectId()),
+        lines: [line({ when: { variantKey: 'small' } })],
+      }),
+      (err) => /production/i.test(err.message),
+    );
+  });
+
+  it('(cond-l) an unconditioned line on a PRODUCTION-scoped rule is still fine', async () => {
+    const doc = await Recipe.create({
+      restaurantId: RID, scope: 'production', match: String(new mongoose.Types.ObjectId()),
+      lines: [line()],
+    });
+    assert.equal(doc.lines[0].when.orderType, null);
+    assert.equal(doc.lines[0].when.variantKey, null);
+  });
 });
