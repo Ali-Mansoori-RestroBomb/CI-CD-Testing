@@ -1060,8 +1060,11 @@ const PLATFORM_LINKS = [
 export default function SiteNav() {
   const [open, setOpen] = useState(false);
   const [tight, setTight] = useState(false);
+  const [platformOpen, setPlatformOpen] = useState(false);
   const sheet = useRef(null);
   const toggle = useRef(null);
+  const hasOpened = useRef(false);
+  const platformTrigger = useRef(null);
 
   useEffect(() => {
     const onScroll = () => setTight(window.scrollY > 40);
@@ -1071,9 +1074,16 @@ export default function SiteNav() {
   }, []);
 
   /* Sheet a11y (spec §4): Escape closes, Tab is trapped inside, focus returns
-     to the toggle on close. */
+     to the toggle on close. `hasOpened` exists because this effect also runs on
+     mount with open=false — without the guard, every page load below the lg
+     breakpoint silently moves focus to the hamburger before the user has read
+     anything, and a screen reader opens with "Open menu, button". */
   useEffect(() => {
-    if (!open) { toggle.current?.focus(); return; }
+    if (!open) {
+      if (hasOpened.current) toggle.current?.focus();
+      return;
+    }
+    hasOpened.current = true;
     const el = sheet.current;
     const focusables = el.querySelectorAll('a[href], button');
     focusables[0]?.focus();
@@ -1102,9 +1112,37 @@ export default function SiteNav() {
 
           <ul className="hidden items-center gap-7 text-[13px] text-mid lg:flex">
             <li><Link href="#brain" className="text-hi transition-colors hover:text-hi">The Brain</Link></li>
-            <li className="group relative">
-              <button className="transition-colors hover:text-hi">Platform</button>
-              <div className="glass invisible absolute left-1/2 top-full mt-3 w-[420px] -translate-x-1/2 rounded-3xl p-2 opacity-0 transition-all group-hover:visible group-hover:opacity-100">
+            {/* A hover-only panel puts all six platform links out of reach of a
+                keyboard at desktop widths, where the mobile sheet is hidden. So
+                this is a real disclosure: hover opens it for pointer users, click
+                and Enter/Space open it for everyone, Escape closes it, and moving
+                focus out of the group closes it too. */}
+            <li
+              className="relative"
+              onMouseEnter={() => setPlatformOpen(true)}
+              onMouseLeave={() => setPlatformOpen(false)}
+              onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setPlatformOpen(false); }}
+              onKeyDown={(e) => {
+                /* Refocus the trigger explicitly: closing the panel hides the
+                   focused link's ancestor, and the browser drops focus to
+                   <body> rather than anywhere useful. */
+                if (e.key === 'Escape') { setPlatformOpen(false); platformTrigger.current?.focus(); }
+              }}
+            >
+              <button
+                ref={platformTrigger}
+                type="button"
+                aria-expanded={platformOpen}
+                aria-controls="platform-menu"
+                onClick={() => setPlatformOpen((v) => !v)}
+                className="transition-colors hover:text-hi"
+              >
+                Platform
+              </button>
+              <div
+                id="platform-menu"
+                className={`glass absolute left-1/2 top-full mt-3 w-[420px] -translate-x-1/2 rounded-3xl p-2 transition-all ${platformOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}
+              >
                 {PLATFORM_LINKS.map((l) => (
                   <Link key={l.href} href={l.href} className="block rounded-2xl px-3 py-2.5 hover:bg-glass">
                     <span className="block text-[13.5px] text-hi">{l.label}</span>
@@ -1321,7 +1359,16 @@ Change the number wrapper to `text-4xl md:text-5xl font-semibold text-hi tabular
 In `app/page.js`, wrap the whole page in the mesh and convert each section band. The full replacement for the `<main>` element:
 
 ```jsx
-    <main className="relative overflow-hidden bg-void text-hi">
+    /* No `overflow-hidden` here. `<main>` sits between the document scroller and
+       the sticky header, and any ancestor with a non-visible overflow becomes the
+       sticky element's containing scroller — which never scrolls, so the nav stops
+       pinning and scrolls away with the page. Measured: header top -1500 after a
+       1500px scroll with overflow:hidden, 0 with overflow:visible. globals.css
+       carries the same warning about <body>. Clip on the child that overflows —
+       Hero and the escalator already do.
+       (Plain JS block comment, not {'{/* */}'} — a JSX comment does not parse
+       before the root element inside `return (...)`.) */
+    <main className="relative bg-void text-hi">
       <SiteNav />
       <Hero />
 
@@ -1416,7 +1463,9 @@ cd /Users/dashdub/Documents/SaaS/website/website && npm run build 2>&1 | tail -5
 
 On `http://localhost:3000/`, in DevTools:
 1. Count elements with `backdrop-filter` in the first viewport — must be **≤ 8**. If over, drop `.glass` to a plain `bg-white/5` on the least important surfaces (the "how it works" numerals first).
-2. Sample body text against the mesh at its lightest point with the contrast picker — must be ≥ 4.5:1. Where it fails, add `glass-strong`.
+2. Sample body text against the mesh at its lightest point with the contrast picker — must be ≥ 4.5:1.
+
+   **When it fails, darken the panel or brighten the text — do NOT reach for `glass-strong`.** This system is light text on dark glass, and `glass-strong` raises the panel's white opacity, moving the background *toward* the text colour and lowering contrast. Measured on the demo form: the failing placeholder was 4.07:1, `glass-strong` made it worse, and bumping the token from `text-low` to `text-mid` fixed it at 6.35:1. `glass-strong` is only correct for dark text on a light surface, which this wave has none of.
 
 - [ ] **Step 8: Commit**
 
