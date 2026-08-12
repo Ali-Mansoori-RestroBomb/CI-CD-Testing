@@ -55,6 +55,8 @@ const IngredientSchema = new Schema(
       enum: ['daily', 'weekly', 'monthly', 'never'],
       default: 'weekly',
     },
+    /** Set by a register submit or by the All-stock "Count it" action. Drives cadence. */
+    lastCountedAt: { type: Date, default: null },
 
     isPackaging: { type: Boolean, default: false },
     stock: { type: Number, default: 0 },

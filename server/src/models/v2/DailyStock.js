@@ -1,0 +1,69 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+/**
+ * The register's own reason vocabulary. Deliberately NOT the Log-waste list —
+ * these are the words `server/src/models/DailyStock.js` already uses for a
+ * variance, and staff know them. Verified against that file.
+ */
+const VARIANCE_REASONS = [
+  'wastage', 'theft', 'spillage', 'measurement_error',
+  'unrecorded_usage', 'received_unlogged', 'other',
+];
+
+const EntrySchema = new Schema(
+  {
+    ingredientId: { type: Schema.Types.ObjectId, ref: 'IngredientV2', required: true },
+    location: { type: String, default: 'unassigned', trim: true },
+    unit: { type: String },
+
+    /** Snapshotted when the register was opened, so a late delivery cannot rewrite history. */
+    opening: { type: Number, default: 0 },
+    purchases: { type: Number, default: 0 },
+    theoretical: { type: Number, default: 0 },
+
+    // null, not 0 — an uncounted row and a row counted as empty are different facts.
+    counted: { type: Number, default: null },
+    variance: { type: Number, default: null },
+    variancePercent: { type: Number, default: null },
+    band: { type: String, enum: ['green', 'amber', 'red', null], default: null },
+
+    varianceReason: { type: String, enum: [...VARIANCE_REASONS, null], default: null },
+    varianceNote: { type: String, maxlength: 200, default: null },
+  },
+  { _id: true },
+);
+
+/**
+ * One submit generation. A register can be submitted, reopened and submitted
+ * again; reopen must reverse exactly the rows THIS generation wrote, so each
+ * submit mints its own id and the ledger rows carry it as `referenceId`.
+ * Reversing by register id instead would double-reverse on the second reopen.
+ */
+const SubmissionSchema = new Schema(
+  {
+    submitId: { type: Schema.Types.ObjectId, required: true },
+    at: { type: Date, required: true },
+    by: { type: Schema.Types.ObjectId, ref: 'User' },
+    reversedAt: { type: Date, default: null },
+    reversedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  },
+  { _id: false },
+);
+
+const DailyStockSchema = new Schema(
+  {
+    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
+    date: { type: Date, required: true },
+    status: { type: String, enum: ['draft', 'submitted'], default: 'draft' },
+    entries: { type: [EntrySchema], default: [] },
+    submissions: { type: [SubmissionSchema], default: [] },
+  },
+  { timestamps: true },
+);
+
+DailyStockSchema.index({ restaurantId: 1, date: 1 }, { unique: true });
+
+export { VARIANCE_REASONS };
+export default mongoose.model('DailyStockV2', DailyStockSchema, 'dailystocks_v2');
