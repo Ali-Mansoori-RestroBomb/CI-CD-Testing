@@ -750,6 +750,8 @@ const RestaurantSchema = new Schema(
        * paired before the flag was turned off stays revocable.
        */
       tvKds: { type: Boolean, default: false },
+      /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
+      ops: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
