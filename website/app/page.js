@@ -21,7 +21,14 @@ export const metadata = {
 
 export default function Home() {
   return (
-    <main className="relative overflow-hidden bg-void text-hi">
+    /* No `overflow-hidden` here. `<main>` sits between the document scroller and
+       the sticky header, and any ancestor with a non-visible overflow becomes the
+       sticky element's containing scroller — which never scrolls, so the nav stops
+       pinning and scrolls away with the page. Measured: header top -1500 after a
+       1500px scroll with overflow:hidden, 0 with overflow:visible. globals.css
+       carries the same warning about <body>. Clip on the child that overflows —
+       Hero and the escalator already do. */
+    <main className="relative bg-void text-hi">
       <SiteNav />
       <Hero />
 
