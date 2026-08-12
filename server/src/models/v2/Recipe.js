@@ -11,12 +11,31 @@ const VariantQtySchema = new Schema(
   { _id: false },
 );
 
+/**
+ * Whether a line applies at all — spec §2 of the rule-conditions design.
+ *
+ * Distinct from `variants`, which says how MUCH per size. This says WHETHER,
+ * for one order type or one size. Both null means always, which is what every
+ * line written before this field existed means, so nothing needs backfilling.
+ *
+ * There is no `takeaway`: Order.orderType is dine_in | delivery | counter, and
+ * takeaway is counter. Verified against server/src/models/Order.js:99.
+ */
+const WhenSchema = new Schema(
+  {
+    orderType: { type: String, enum: ['dine_in', 'delivery', 'counter', null], default: null },
+    variantKey: { type: String, default: null },
+  },
+  { _id: false },
+);
+
 const LineSchema = new Schema(
   {
     ingredientId: { type: Schema.Types.ObjectId, ref: 'IngredientV2', required: true },
     qty: { type: Number, required: true },
     unit: { type: String },
     variants: { type: [VariantQtySchema], default: undefined },
+    when: { type: WhenSchema, default: () => ({}) },
   },
   { _id: false },
 );
@@ -59,6 +78,37 @@ const RecipeSchema = new Schema(
   },
   { timestamps: true },
 );
+
+/**
+ * Refuse a condition that could never fire.
+ *
+ * `bill` and `order_type` rules are collected once per ORDER with no variant in
+ * context — see the "Once per ORDER" block in services/v2/orderScopes.js — so a
+ * line inside one of them carrying `when.variantKey` can never match. Saving it
+ * would leave the owner with a rule they believe is active and which silently
+ * does nothing, which is worse than a rejection.
+ *
+ * `when.orderType` on an `order_type` rule is refused too: the rule's own
+ * `match` already names the order type, so the field is either redundant or a
+ * contradiction, and neither is worth storing.
+ */
+RecipeSchema.pre('validate', function validateLineConditions(next) {
+  const scope = this.scope;
+  for (const line of this.lines || []) {
+    const when = line.when || {};
+    if (when.variantKey && (scope === 'bill' || scope === 'order_type')) {
+      return next(new Error(
+        `A variant condition cannot be used on a ${scope} rule — it is collected once per order, with no variant in context, so the line would never fire.`,
+      ));
+    }
+    if (when.orderType && scope === 'order_type') {
+      return next(new Error(
+        'An order-type condition is redundant on an order_type rule — the rule already matches one order type.',
+      ));
+    }
+  }
+  return next();
+});
 
 RecipeSchema.index({ restaurantId: 1, scope: 1, match: 1 }, { unique: true });
 RecipeSchema.index({ restaurantId: 1, 'lines.ingredientId': 1 });
