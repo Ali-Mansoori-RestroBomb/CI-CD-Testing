@@ -22,6 +22,29 @@ function lineQuantity(line, ingredientUnit, variant) {
 }
 
 /**
+ * Does this line's condition hold for the order and the ordered line?
+ *
+ * A null condition means always, which is what every line written before the
+ * field existed means — so an unconditioned line must behave exactly as it did
+ * before this function existed. That property is the one to protect.
+ *
+ * `.lean()` (used below to load rules) does not apply Mongoose schema
+ * defaults, so a line saved before `RecipeV2.lines[].when` existed comes back
+ * with `when === undefined`, not `{ orderType: null, variantKey: null }` — the
+ * `!when` check guards that case, not just its subfields.
+ *
+ * A size-conditioned line does not fire on an order line with no size: an
+ * unsized order cannot satisfy a size-specific rule.
+ */
+function conditionHolds(line, orderType, variant) {
+  const when = line?.when;
+  if (!when) return true;
+  if (when.orderType && when.orderType !== orderType) return false;
+  if (when.variantKey && when.variantKey !== variant?.variantKey) return false;
+  return true;
+}
+
+/**
  * Everything one order consumes, across every rule scope it touches.
  *
  * An order can hit five scopes: `item` and `category` per line, `option` per
@@ -112,6 +135,7 @@ export async function collectOrderDeltas(order, restaurantId, opts = {}) {
     if (!rule || !(rule.lines || []).length || multiplier <= 0) return;
     const yieldVal = Number(rule.yield) || 1;
     for (const line of rule.lines) {
+      if (!conditionHolds(line, order?.orderType, variant)) continue;
       const id = String(line.ingredientId);
       const per = lineQuantity(line, unitById.get(id), variant);
       if (per <= 0) continue;
