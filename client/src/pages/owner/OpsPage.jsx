@@ -9,6 +9,7 @@ import Badge from '../../components/ui/Badge.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconClipboardList } from '../../components/icons/index.jsx';
+import OpsBuilder from '../../components/ops/OpsBuilder.jsx';
 
 const todayYmd = () => new Date().toLocaleDateString('en-CA'); // browser-local 'YYYY-MM-DD'
 
@@ -194,6 +195,14 @@ function TaskRow({ entry, onComplete, submitting, rowError, showProcessName }) {
 export default function OpsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
+  // The builder is owner/manager work — the server already refuses anyone
+  // else on every ops/processes write route (opsProcess.controller.js's
+  // `ownsRestaurant` sits behind the route-level role gate), so this is not
+  // a second enforcement layer. It exists so the UI itself never implies a
+  // cashier or kitchen account can use it (task-8 brief, "things the brief
+  // does not tell you", point 4): the tab simply isn't offered.
+  const canBuild = user?.role === 'owner' || user?.role === 'manager';
+  const [activeTab, setActiveTab] = useState('today');
 
   const [date, setDate] = useState(todayYmd);
   const [runs, setRuns] = useState([]);
@@ -295,74 +304,107 @@ export default function OpsPage() {
   const doneCount = (entries) => entries.filter((e) => e.status === 'done').length;
 
   return (
-    <div className="mx-auto max-w-2xl">
+    // Wider on Build: a task row (label + phase + assignee + proof + system
+    // signal + the RecurrenceEditor) needs real horizontal room, where
+    // Today's phase list reads better narrow and centered like a phone
+    // screen (max-w-2xl, unchanged from task-7).
+    <div className={`mx-auto ${activeTab === 'build' ? 'max-w-4xl' : 'max-w-2xl'}`}>
       <PageHeader
         title="Operations"
-        description="Today's checklist for the outlet."
+        description={activeTab === 'build' ? 'Set up the daily checklist staff will tick off.' : "Today's checklist for the outlet."}
       />
 
-      <div className="mb-5 flex items-center gap-2">
-        <label htmlFor="ops-date-picker" className="shrink-0 text-sm font-medium text-gray-700">
-          Date
-        </label>
-        <input
-          id="ops-date-picker"
-          type="date"
-          value={date}
-          max={todayYmd()}
-          onChange={(e) => setDate(e.target.value)}
-          className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
-        />
-      </div>
-
-      {pageError && (
-        <Alert variant="error" className="mb-6">
-          {pageError}
-        </Alert>
+      {canBuild && (
+        <div className="mb-5 flex gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('today')}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              activeTab === 'today' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            Today
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('build')}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              activeTab === 'build' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            Build
+          </button>
+        </div>
       )}
 
-      {loading ? (
-        <div className="space-y-4">
-          <SkeletonCard />
-          <SkeletonCard />
-        </div>
-      ) : phases.length === 0 && !pageError ? (
-        <EmptyState
-          icon={<IconClipboardList />}
-          title="No operations set up yet."
-          description="Ask the owner to set up a daily checklist from Settings."
-        />
+      {activeTab === 'build' ? (
+        <OpsBuilder restaurantId={restaurantId} />
       ) : (
-        <div className="space-y-4">
-          {phases.map(([phase, entries]) => (
-            // The outer div (not Card, which does not forward arbitrary
-            // props) carries data-testid (task-7 review, Important 4): a
-            // stable, semantic hook for tests to scope assertions to ONE
-            // phase section — the heading text alone is ambiguous once two
-            // phases can share a word (e.g. a future "Opening checks" task
-            // inside "Closing").
-            <div key={phase} data-testid={`ops-phase-${phase}`}>
-              <Card padding="none" className="overflow-hidden">
-                <div className="flex items-center justify-between border-b border-gray-100 bg-surface-50 px-4 py-3">
-                  <h2 className="text-sm font-semibold text-gray-900">{PHASE_LABEL[phase] || phase}</h2>
-                  <span className="text-xs font-medium text-gray-500">{doneCount(entries)}/{entries.length}</span>
-                </div>
-                <div className="px-4">
-                  {entries.map((entry) => (
-                    <TaskRow
-                      key={`${entry.runId}:${entry.taskId}`}
-                      entry={entry}
-                      submitting={!!submitting[`${entry.runId}:${entry.taskId}`]}
-                      rowError={rowErrors[`${entry.runId}:${entry.taskId}`]}
-                      onComplete={handleComplete}
-                      showProcessName={showProcessName}
-                    />
-                  ))}
-                </div>
-              </Card>
+        <>
+          <div className="mb-5 flex items-center gap-2">
+            <label htmlFor="ops-date-picker" className="shrink-0 text-sm font-medium text-gray-700">
+              Date
+            </label>
+            <input
+              id="ops-date-picker"
+              type="date"
+              value={date}
+              max={todayYmd()}
+              onChange={(e) => setDate(e.target.value)}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+            />
+          </div>
+
+          {pageError && (
+            <Alert variant="error" className="mb-6">
+              {pageError}
+            </Alert>
+          )}
+
+          {loading ? (
+            <div className="space-y-4">
+              <SkeletonCard />
+              <SkeletonCard />
             </div>
-          ))}
-        </div>
+          ) : phases.length === 0 && !pageError ? (
+            <EmptyState
+              icon={<IconClipboardList />}
+              title="No operations set up yet."
+              description="Ask the owner to set up a daily checklist from Settings."
+            />
+          ) : (
+            <div className="space-y-4">
+              {phases.map(([phase, entries]) => (
+                // The outer div (not Card, which does not forward arbitrary
+                // props) carries data-testid (task-7 review, Important 4): a
+                // stable, semantic hook for tests to scope assertions to ONE
+                // phase section — the heading text alone is ambiguous once two
+                // phases can share a word (e.g. a future "Opening checks" task
+                // inside "Closing").
+                <div key={phase} data-testid={`ops-phase-${phase}`}>
+                  <Card padding="none" className="overflow-hidden">
+                    <div className="flex items-center justify-between border-b border-gray-100 bg-surface-50 px-4 py-3">
+                      <h2 className="text-sm font-semibold text-gray-900">{PHASE_LABEL[phase] || phase}</h2>
+                      <span className="text-xs font-medium text-gray-500">{doneCount(entries)}/{entries.length}</span>
+                    </div>
+                    <div className="px-4">
+                      {entries.map((entry) => (
+                        <TaskRow
+                          key={`${entry.runId}:${entry.taskId}`}
+                          entry={entry}
+                          submitting={!!submitting[`${entry.runId}:${entry.taskId}`]}
+                          rowError={rowErrors[`${entry.runId}:${entry.taskId}`]}
+                          onComplete={handleComplete}
+                          showProcessName={showProcessName}
+                        />
+                      ))}
+                    </div>
+                  </Card>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
