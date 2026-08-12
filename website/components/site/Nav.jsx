@@ -16,8 +16,10 @@ const PLATFORM_LINKS = [
 export default function SiteNav() {
   const [open, setOpen] = useState(false);
   const [tight, setTight] = useState(false);
+  const [platformOpen, setPlatformOpen] = useState(false);
   const sheet = useRef(null);
   const toggle = useRef(null);
+  const hasOpened = useRef(false);
 
   useEffect(() => {
     const onScroll = () => setTight(window.scrollY > 40);
@@ -27,9 +29,16 @@ export default function SiteNav() {
   }, []);
 
   /* Sheet a11y (spec §4): Escape closes, Tab is trapped inside, focus returns
-     to the toggle on close. */
+     to the toggle on close. `hasOpened` exists because this effect also runs on
+     mount with open=false — without the guard, every page load below the lg
+     breakpoint silently moves focus to the hamburger before the user has read
+     anything, and a screen reader opens with "Open menu, button". */
   useEffect(() => {
-    if (!open) { toggle.current?.focus(); return; }
+    if (!open) {
+      if (hasOpened.current) toggle.current?.focus();
+      return;
+    }
+    hasOpened.current = true;
     const el = sheet.current;
     const focusables = el.querySelectorAll('a[href], button');
     focusables[0]?.focus();
@@ -58,9 +67,31 @@ export default function SiteNav() {
 
           <ul className="hidden items-center gap-7 text-[13px] text-mid lg:flex">
             <li><Link href="#brain" className="text-hi transition-colors hover:text-hi">The Brain</Link></li>
-            <li className="group relative">
-              <button className="transition-colors hover:text-hi">Platform</button>
-              <div className="glass invisible absolute left-1/2 top-full mt-3 w-[420px] -translate-x-1/2 rounded-3xl p-2 opacity-0 transition-all group-hover:visible group-hover:opacity-100">
+            {/* A hover-only panel puts all six platform links out of reach of a
+                keyboard at desktop widths, where the mobile sheet is hidden. So
+                this is a real disclosure: hover opens it for pointer users, click
+                and Enter/Space open it for everyone, Escape closes it, and moving
+                focus out of the group closes it too. */}
+            <li
+              className="relative"
+              onMouseEnter={() => setPlatformOpen(true)}
+              onMouseLeave={() => setPlatformOpen(false)}
+              onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setPlatformOpen(false); }}
+              onKeyDown={(e) => { if (e.key === 'Escape') setPlatformOpen(false); }}
+            >
+              <button
+                type="button"
+                aria-expanded={platformOpen}
+                aria-controls="platform-menu"
+                onClick={() => setPlatformOpen((v) => !v)}
+                className="transition-colors hover:text-hi"
+              >
+                Platform
+              </button>
+              <div
+                id="platform-menu"
+                className={`glass absolute left-1/2 top-full mt-3 w-[420px] -translate-x-1/2 rounded-3xl p-2 transition-all ${platformOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}
+              >
                 {PLATFORM_LINKS.map((l) => (
                   <Link key={l.href} href={l.href} className="block rounded-2xl px-3 py-2.5 hover:bg-glass">
                     <span className="block text-[13.5px] text-hi">{l.label}</span>
