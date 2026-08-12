@@ -33,6 +33,28 @@ function todayPlus(days) {
   return ymd(d);
 }
 
+/** "16:30" → 990. Empty or malformed → null, so a blank input sends nothing. */
+function hhmmToMinutes(hhmm) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return h * 60 + min;
+}
+
+/** 990 → "16:30". */
+function minutesToHhmm(mins) {
+  if (mins == null) return '';
+  return `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`;
+}
+
+const WEEKDAYS = [
+  { value: 1, label: 'Mon' }, { value: 2, label: 'Tue' }, { value: 3, label: 'Wed' },
+  { value: 4, label: 'Thu' }, { value: 5, label: 'Fri' }, { value: 6, label: 'Sat' },
+  { value: 0, label: 'Sun' },
+];
+
 const OFFER_TYPES = [
   { key: 'percentage', label: 'Percentage off' },
   { key: 'fixed', label: 'Fixed amount off' },
@@ -45,6 +67,11 @@ function CreateOfferPanel({ branches, onCreated }) {
   const [code, setCode] = useState('');
   const [startAt, setStartAt] = useState(todayPlus(0));
   const [endAt, setEndAt] = useState(todayPlus(7));
+  const [minOrderAmount, setMinOrderAmount] = useState('');
+  const [maxUses, setMaxUses] = useState('');
+  const [windowStart, setWindowStart] = useState('');
+  const [windowEnd, setWindowEnd] = useState('');
+  const [days, setDays] = useState([]);
   const [selected, setSelected] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -69,10 +96,19 @@ function CreateOfferPanel({ branches, onCreated }) {
         code: code.trim() || undefined,
         startAt,
         endAt,
+        minOrderAmount: minOrderAmount === '' ? undefined : Number(minOrderAmount),
+        maxUses: maxUses === '' ? undefined : Number(maxUses),
+        // Both ends or neither — a half-open window is not a window, and the
+        // model would store a start with no end that nothing knows how to read.
+        dailyWindow: hhmmToMinutes(windowStart) != null && hhmmToMinutes(windowEnd) != null
+          ? { start: hhmmToMinutes(windowStart), end: hhmmToMinutes(windowEnd) }
+          : undefined,
+        days: days.length ? [...days].sort((a, b) => a - b) : undefined,
         restaurantIds: selected,
       });
       setResult(res);
       setLabel(''); setValue(''); setCode(''); setSelected([]);
+      setMinOrderAmount(''); setMaxUses(''); setWindowStart(''); setWindowEnd(''); setDays([]);
       onCreated?.();
     } catch (err) {
       setError(err?.response?.data?.error || 'Failed to create offer');
@@ -125,9 +161,55 @@ function CreateOfferPanel({ branches, onCreated }) {
           <input type="date" value={endAt} onChange={(e) => setEndAt(e.target.value)}
             className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100" />
         </label>
+
+        <label className="text-sm">
+          <span className="mb-1 block text-gray-600">Minimum order (optional)</span>
+          <input type="number" min="0" value={minOrderAmount} onChange={(e) => setMinOrderAmount(e.target.value)} placeholder="e.g. 500"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100" />
+        </label>
+
+        <label className="text-sm">
+          <span className="mb-1 block text-gray-600">Max uses (optional)</span>
+          <input type="number" min="0" value={maxUses} onChange={(e) => setMaxUses(e.target.value)} placeholder="e.g. 100"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100" />
+        </label>
+
+        <label className="text-sm">
+          <span className="mb-1 block text-gray-600">Active from (optional)</span>
+          <input type="time" value={windowStart} onChange={(e) => setWindowStart(e.target.value)}
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100" />
+        </label>
+
+        <label className="text-sm">
+          <span className="mb-1 block text-gray-600">Active until (optional)</span>
+          <input type="time" value={windowEnd} onChange={(e) => setWindowEnd(e.target.value)}
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100" />
+        </label>
       </div>
 
-      <p className="text-xs text-gray-400">Item & combo offers are set inside a branch.</p>
+      <div>
+        <div className="mb-1.5 text-sm font-medium text-gray-700">Days (optional — leave empty for every day)</div>
+        <div className="flex flex-wrap gap-1.5">
+          {WEEKDAYS.map((d) => {
+            const on = days.includes(d.value);
+            return (
+              <button
+                key={d.value}
+                type="button"
+                onClick={() => setDays((prev) => (on ? prev.filter((x) => x !== d.value) : [...prev, d.value]))}
+                aria-pressed={on}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                  on ? 'border-primary-400 bg-primary-50 text-primary-700' : 'border-gray-300 bg-white text-gray-600'
+                }`}
+              >
+                {d.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <p className="text-xs text-gray-400">Item &amp; combo offers are set inside a branch.</p>
 
       <div>
         <div className="mb-1.5 text-sm font-medium text-gray-700">Branches</div>
