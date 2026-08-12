@@ -1,0 +1,43 @@
+/**
+ * The first consumer of the dialog spine, deliberately thin.
+ *
+ * A ticket lands, we pick a chef who is actually free on that station, and we
+ * ask them once the dish could plausibly BE ready — asking at punch time would
+ * just teach them to ignore Chotu, which is the failure mode that kills voice
+ * in a kitchen.
+ *
+ * Full station rostering, load-aware routing and re-assignment are S3. This is
+ * only enough to prove the loop end to end.
+ */
+export function createKitchenConsumer({
+  runner, findStationChefs, findSessionStatus, predictRemainingSec, now = () => Date.now(),
+}) {
+  /** First chef on the station whose session says free. null if nobody is. */
+  async function pickChef(restaurantId, stationName) {
+    const chefs = await findStationChefs(restaurantId, stationName);
+    for (const id of chefs || []) {
+      if ((await findSessionStatus(id)) === 'free') return id;
+    }
+    return null;
+  }
+
+  async function onTicket({ restaurantId, orderId, itemId, stationName, headChefId }) {
+    const chef = await pickChef(restaurantId, stationName);
+    const remainingSec = await predictRemainingSec({ restaurantId, orderId, itemId });
+    return runner.ask({
+      // Stable per order+item so re-punching the same ticket cannot open a
+      // second question about the same dish.
+      id: `${orderId}:${itemId}`,
+      restaurantId,
+      // Nobody free → the head chef is asked directly rather than a ticket
+      // going to someone on break and rotting there.
+      askedOf: chef || headChefId,
+      about: { orderId, itemId },
+      expecting: 'item_ready',
+      escalateTo: headChefId,
+      firstAskAt: now() + remainingSec * 1000,
+    });
+  }
+
+  return { onTicket, pickChef };
+}
