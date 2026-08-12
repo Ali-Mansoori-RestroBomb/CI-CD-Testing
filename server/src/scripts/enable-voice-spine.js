@@ -1,0 +1,59 @@
+/**
+ * Arm Chotu's person-centric voice spine for one restaurant by name.
+ *
+ *   node src/scripts/enable-voice-spine.js "<name substring>"          # dry run
+ *   node src/scripts/enable-voice-spine.js "<name substring>" --apply  # write
+ *
+ * Sets flags.posVoiceSpine = true. Staff phones can then register a voice session
+ * and Chotu can whisper to individuals. With no station staffIds configured
+ * nothing routes, so this is safe to arm before the roster exists. Idempotent.
+ * Pilot on Sip & Kush ONLY.
+ */
+import 'dotenv/config';
+import mongoose from 'mongoose';
+import Restaurant from '../models/Restaurant.js';
+
+const name = process.argv[2];
+const apply = process.argv.includes('--apply');
+if (!name) {
+  console.error('Usage: node src/scripts/enable-voice-spine.js "<name>" [--apply]');
+  process.exit(1);
+}
+const uri = process.env.MONGODB_URI;
+if (!uri) { console.error('MONGODB_URI required (server/.env)'); process.exit(1); }
+
+await mongoose.connect(uri);
+const rx = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+const matches = await Restaurant.find({ name: rx })
+  .select('name flags settings.kitchen.stations')
+  .lean();
+
+if (!matches.length) {
+  console.log('NOT FOUND matching:', name);
+  await mongoose.disconnect();
+  process.exit(1);
+}
+if (matches.length > 1) {
+  console.log(`Multiple matches (${matches.length}) — refine the name:`);
+  matches.forEach((m) => console.log(`  - ${m.name}  | id: ${m._id}`));
+  await mongoose.disconnect();
+  process.exit(1);
+}
+
+const r = matches[0];
+const stations = r.settings?.kitchen?.stations || [];
+const withChefs = stations.filter((s) => (s.staffIds || []).length).length;
+console.log(`Found: ${r.name}  | id: ${r._id}`);
+console.log(`  current: posVoiceSpine = ${r.flags?.posVoiceSpine} | posVoiceWakeWord = ${r.flags?.posVoiceWakeWord}`);
+console.log(`  stations: ${stations.length} total, ${withChefs} with named chefs`);
+if (!withChefs) {
+  console.log('  NOTE: no station has staffIds — nothing will route until chefs are assigned.');
+}
+
+if (!apply) {
+  console.log('\n(dry run — re-run with --apply to set flags.posVoiceSpine = true)');
+} else {
+  await Restaurant.updateOne({ _id: r._id }, { $set: { 'flags.posVoiceSpine': true } });
+  console.log(`\nAPPLIED: voice spine armed for ${r.name}.`);
+}
+await mongoose.disconnect();
