@@ -223,7 +223,10 @@ describe('migrateRecipes', () => {
     assert.equal(await RecipeV2.countDocuments({ scope: 'item' }), 0);
   });
 
-  it('(c2) a conditional PackagingRule is flagged, not migrated', async () => {
+  it('(c2) a conditional PackagingRule now migrates onto the line, instead of being flagged', async () => {
+    // Superseded by Task 4: a v2 line carries its own `when`, so this dish-scoped,
+    // order-type-conditioned rule converts. `packaging_rule_conditional` no longer
+    // fires for anything — see the 'conditioned packaging rules' suite below.
     const { v2 } = await seedIngredient('Waffle box');
     const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Waffle', price: 150 });
     await PackagingRule.create({
@@ -232,10 +235,12 @@ describe('migrateRecipes', () => {
       items: [{ ingredientId: v2.legacyId, quantity: 1 }],
     });
     const res = await mig.migrateRecipes(RID);
-    assert.equal(res.created, 0);
-    assert.equal(res.flagged.length, 1);
-    assert.equal(res.flagged[0].reason, 'packaging_rule_conditional');
-    assert.equal(await RecipeV2.countDocuments({}), 0);
+    assert.equal(res.created, 1);
+    assert.equal(res.flagged.length, 0);
+    const r = await RecipeV2.findOne({ scope: 'item', match: String(mi._id) }).lean();
+    assert.ok(r, 'the rule migrated instead of being refused');
+    assert.equal(r.lines[0].when.orderType, 'dine_in');
+    assert.equal(r.lines[0].when.variantKey, null);
   });
 
   it('(c3) a link whose ingredient never migrated is dropped, not flagged', async () => {
@@ -452,6 +457,129 @@ describe('migrateRecipes', () => {
     assert.equal(res.partial.length, 1);
     assert.match(res.partial[0].detail, /2 of its 3 lines/);
   });
+
+  describe('conditioned packaging rules', () => {
+    it('(a) a variant-conditioned dish rule migrates onto the line', async () => {
+      const { legacy: ing } = await seedIngredient('Small bowl');
+      const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Bowl cake', price: 150 });
+      await PackagingRule.create({
+        restaurantId: RID, name: 'Bowl cake small', active: true, scope: 'dish', match: String(mi._id),
+        variantMatch: 'small',
+        items: [{ ingredientId: ing._id, quantity: 1 }],
+      });
+
+      await mig.migrateRecipes(RID);
+
+      const rule = await RecipeV2.findOne({ restaurantId: RID, scope: 'item', match: String(mi._id) }).lean();
+      assert.ok(rule, 'the rule migrated instead of being refused');
+      assert.equal(rule.lines[0].when.variantKey, 'small');
+      assert.equal(rule.lines[0].when.orderType, null);
+    });
+
+    it('(b) an order-type-conditioned dish rule migrates onto the line', async () => {
+      const { legacy: ing } = await seedIngredient('Carry bag');
+      const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Waffle', price: 150 });
+      await PackagingRule.create({
+        restaurantId: RID, name: 'Waffle carry bag', active: true, scope: 'dish', match: String(mi._id),
+        orderTypeMatch: 'delivery',
+        items: [{ ingredientId: ing._id, quantity: 1 }],
+      });
+
+      await mig.migrateRecipes(RID);
+
+      const rule = await RecipeV2.findOne({ restaurantId: RID, scope: 'item', match: String(mi._id) }).lean();
+      assert.equal(rule.lines[0].when.orderType, 'delivery');
+    });
+
+    it('(c) the condition is copied onto EVERY line the rule converts into', async () => {
+      const { legacy: bowl } = await seedIngredient('Small bowl');
+      const { legacy: lid } = await seedIngredient('Small lid');
+      const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Bowl cake', price: 150 });
+      await PackagingRule.create({
+        restaurantId: RID, name: 'Bowl cake small kit', active: true, scope: 'dish', match: String(mi._id),
+        variantMatch: 'small',
+        items: [
+          { ingredientId: bowl._id, quantity: 1 },
+          { ingredientId: lid._id, quantity: 1 },
+        ],
+      });
+
+      await mig.migrateRecipes(RID);
+
+      const rule = await RecipeV2.findOne({ restaurantId: RID, scope: 'item', match: String(mi._id) }).lean();
+      assert.equal(rule.lines.length, 2);
+      assert.ok(rule.lines.every((l) => l.when.variantKey === 'small'));
+    });
+
+    it('(d) an unconditioned rule still migrates with no condition', async () => {
+      const { legacy: ing } = await seedIngredient('Napkin');
+      const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Anything', price: 10 });
+      await PackagingRule.create({
+        restaurantId: RID, name: 'Napkin rule', active: true, scope: 'dish', match: String(mi._id),
+        items: [{ ingredientId: ing._id, quantity: 1 }],
+      });
+
+      await mig.migrateRecipes(RID);
+
+      const rule = await RecipeV2.findOne({ restaurantId: RID, scope: 'item', match: String(mi._id) }).lean();
+      assert.equal(rule.lines[0].when.orderType, null);
+      assert.equal(rule.lines[0].when.variantKey, null);
+    });
+
+    it('(e) NOTHING is flagged packaging_rule_conditional any more', async () => {
+      const { legacy: ing } = await seedIngredient('Small bowl');
+      const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Bowl cake', price: 150 });
+      await PackagingRule.create({
+        restaurantId: RID, name: 'Bowl cake small counter', active: true, scope: 'dish', match: String(mi._id),
+        variantMatch: 'small', orderTypeMatch: 'counter',
+        items: [{ ingredientId: ing._id, quantity: 1 }],
+      });
+
+      const res = await mig.migrateRecipes(RID);
+      assert.equal(
+        (res.flagged || []).some((f) => f.reason === 'packaging_rule_conditional'), false,
+      );
+    });
+
+    it('(f) a variant condition on a BILL rule still refuses — the model cannot hold it', async () => {
+      const { legacy: ing } = await seedIngredient('Small bag');
+      await PackagingRule.create({
+        restaurantId: RID, name: 'Bill bag rule', active: true, scope: 'bill', match: '',
+        variantMatch: 'small',
+        items: [{ ingredientId: ing._id, quantity: 1 }],
+      });
+
+      const res = await mig.migrateRecipes(RID);
+      assert.ok(
+        (res.flagged || []).some((f) => f.reason === 'packaging_rule_variant_on_bill'),
+        'refused with its own reason, not silently dropped and not migrated unconditionally',
+      );
+      assert.equal(await RecipeV2.countDocuments({ restaurantId: RID, scope: 'bill' }), 0,
+        'the bill-scope rule must not have been created unconditionally');
+    });
+
+    it('(g) the Radhe shape migrates whole: 36 conditioned dish rules', async () => {
+      const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Bowl cake', price: 150 });
+      for (let i = 0; i < 36; i += 1) {
+        const { legacy: ing } = await seedIngredient(`Container ${i}`);
+        await PackagingRule.create({
+          restaurantId: RID, name: `Container rule ${i}`, active: true, scope: 'dish', match: String(mi._id),
+          variantMatch: i % 2 === 0 ? 'small' : 'medium',
+          items: [{ ingredientId: ing._id, quantity: 1 }],
+        });
+      }
+
+      const res = await mig.migrateRecipes(RID);
+      assert.equal((res.flagged || []).filter((f) => /packaging/.test(f.reason)).length, 0);
+
+      // All 36 rules target the same (scope: 'item', match: mi._id) key, so they
+      // must MERGE into one RecipeV2 document rather than the last write winning.
+      const rule = await RecipeV2.findOne({ restaurantId: RID, scope: 'item', match: String(mi._id) }).lean();
+      assert.equal(rule.lines.length, 36, 'every merged call must append, not replace');
+      assert.equal(rule.lines.filter((l) => l.when.variantKey === 'small').length, 18);
+      assert.equal(rule.lines.filter((l) => l.when.variantKey === 'medium').length, 18);
+    });
+  });
 });
 
 describe('migrateLedger', () => {
@@ -568,19 +696,26 @@ describe('migrateLedger', () => {
 });
 
 describe('runMigration', () => {
-  let LegacyStockLog, RecipeV2, MenuItem, LegacyRecipe;
+  let LegacyStockLog, RecipeV2, MenuItem, LegacyRecipe, PackagingRule;
 
   before(async () => {
     LegacyStockLog = (await import('../models/StockLog.js')).default;
     RecipeV2 = (await import('../models/v2/Recipe.js')).default;
     MenuItem = (await import('../models/MenuItem.js')).default;
     LegacyRecipe = (await import('../models/Recipe.js')).default;
+    PackagingRule = (await import('../models/PackagingRule.js')).default;
   });
 
   beforeEach(async () => {
     await Promise.all([
       LegacyStockLog.deleteMany({}), RecipeV2.deleteMany({}),
       MenuItem.deleteMany({}), LegacyRecipe.deleteMany({}),
+      // The 'conditioned packaging rules' suite (nested inside migrateRecipes)
+      // is the last thing to run before this describe and leaves PackagingRule
+      // documents behind — nothing runs after its last test to clean them up.
+      // Without this, ruleCount.expected below silently counts leftover rules
+      // from a completely different test.
+      PackagingRule.deleteMany({}),
     ]);
   });
 

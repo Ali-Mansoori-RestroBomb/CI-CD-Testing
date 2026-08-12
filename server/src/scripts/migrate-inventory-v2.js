@@ -365,18 +365,34 @@ export async function migrateRecipes(restaurantId) {
 
   // 3. PackagingRule → scope bill | order_type | item
   for (const pr of await PackagingRule.find({ restaurantId: rid, active: true }).lean()) {
-    // A v2 recipe line has no condition field, so a rule that only applies to
-    // one order type or one variant cannot be expressed. Flag rather than
-    // migrate it as unconditional, which would over-deduct on every sale.
-    if (pr.orderTypeMatch || pr.variantMatch) {
+    // A v2 recipe line now carries its own condition (Task 1's `lines[].when`),
+    // so a rule that applies to one order type or one size converts rather
+    // than being refused. The legacy condition sits on the RULE and the v2
+    // condition sits on the LINE, so it is copied onto every line this rule
+    // becomes.
+    //
+    // One case still cannot be held: a variant condition on a bill or
+    // order_type rule. RecipeSchema's pre('validate') hook rejects
+    // `when.variantKey` on such a rule (server/src/models/v2/Recipe.js:95-111)
+    // because it is collected once per order with no variant in context — see
+    // the "Once per ORDER" resolution in orderScopes.js — so the line could
+    // never fire. That hook is document middleware and does NOT run on the
+    // `updateOne`/`$push` merge path below, so this check is done explicitly
+    // here rather than relied upon to reject it downstream.
+    const when = {
+      orderType: pr.orderTypeMatch || null,
+      variantKey: pr.variantMatch || null,
+    };
+    const scope = pr.scope === 'dish' ? 'item' : pr.scope; // 'bill' | 'order_type' | 'item'
+    if (when.variantKey && (scope === 'bill' || scope === 'order_type')) {
       flagged.push({
-        reason: 'packaging_rule_conditional',
+        reason: 'packaging_rule_variant_on_bill',
         ref: String(pr.match || ''),
-        detail: `Packaging rule carries a ${pr.orderTypeMatch ? 'order-type' : 'variant'} condition that v2 recipes cannot express. Re-create it as a scoped rule after cutover.`,
+        detail: `Packaging rule applies to one size but is scoped per ${scope}, which is collected once per order with no size in context. Re-create it as a dish rule after cutover.`,
       });
       continue;
     }
-    const lines = mapLines(pr.items || [], idMap);
+    const lines = mapLines(pr.items || [], idMap).map((l) => ({ ...l, when }));
     if (!lines.length) {
       dropped.push({
         reason: 'ingredient_not_migrated',
@@ -385,7 +401,6 @@ export async function migrateRecipes(restaurantId) {
       });
       continue;
     }
-    const scope = pr.scope === 'dish' ? 'item' : pr.scope; // 'bill' | 'order_type' | 'item'
     await upsert(scope, pr.scope === 'bill' ? '' : String(pr.match || ''), lines, 1, 'packaging_rule', pr._id);
     const lost = (pr.items || []).length - lines.length;
     if (lost > 0) {
