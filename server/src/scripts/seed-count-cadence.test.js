@@ -91,11 +91,15 @@ describe('scoreIngredients', () => {
     assert.equal(rows[0].cadence, 'monthly');
   });
 
-  it('(f) packaging is monthly whatever it scores', async () => {
-    await ingredientConsuming('Carry bag', 5, 4000, { isPackaging: true });
-    await ingredientConsuming('Paneer', 300, 1);
+  it('(f) packaging is monthly whatever it scores, and does not dilute a real candidate\'s rank', async () => {
+    await ingredientConsuming('Carry bag', 5, 4000, { isPackaging: true }); // score 20000
+    await ingredientConsuming('Paneer', 300, 1); // score 300
     const rows = await seed.scoreIngredients(RID, { now: NOW });
     assert.equal(rows.find((r) => r.name === 'Carry bag').cadence, 'monthly');
+    // Carry bag can never land daily/weekly (it's packaging), so it must not
+    // occupy a percentile slot that would otherwise go to Paneer — the only
+    // genuine candidate in the pool.
+    assert.equal(rows.find((r) => r.name === 'Paneer').cadence, 'daily');
   });
 
   it('(g) never is NEVER assigned by the heuristic — it is an operator opt-out', async () => {

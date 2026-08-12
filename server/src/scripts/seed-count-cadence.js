@@ -39,7 +39,7 @@ export async function scoreIngredients(restaurantId, { now = new Date() } = {}) 
   const since = new Date(now.getTime() - WINDOW_DAYS * 24 * 60 * 60 * 1000);
 
   const ingredients = await Ingredient.find({ restaurantId: rid, isActive: true })
-    .select('name cost isPackaging')
+    .select('name cost isPackaging countCadence')
     .lean();
   if (!ingredients.length) return [];
 
@@ -54,31 +54,54 @@ export async function scoreIngredients(restaurantId, { now = new Date() } = {}) 
     ingredientId: String(ing._id),
     name: ing.name,
     isPackaging: !!ing.isPackaging,
+    isNever: ing.countCadence === 'never',
     score: Math.round((Number(ing.cost) || 0) * (consumedById.get(String(ing._id)) || 0) * 100) / 100,
   }));
 
-  // Rank descending by score; a stable name tie-break keeps output deterministic.
-  scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  // Partition BEFORE ranking. An ingredient that is packaging, scored
+  // nothing in the window, or is already opted out with `never` can never
+  // land on `daily` or `weekly` — including it in the pool would still
+  // consume a percentile slot, pushing a genuine fast mover down a band.
+  // (task-8 review, Finding B: a cloud kitchen with forty packaging SKUs and
+  // twenty food items would otherwise spend most of its daily/weekly slots
+  // on packaging that then gets overridden anyway, leaving almost nothing
+  // genuinely counted daily.) Only genuine candidates compete for the bands.
+  const setAside = [];
+  const candidates = [];
+  for (const row of scored) {
+    if (row.isNever) {
+      // Not a new assignment — carrying forward the operator's existing
+      // opt-out so it is reported accurately, not silently overridden.
+      setAside.push({ ...row, cadence: 'never' });
+    } else if (row.isPackaging || row.score <= 0) {
+      setAside.push({ ...row, cadence: 'monthly' });
+    } else {
+      candidates.push(row);
+    }
+  }
 
-  const n = scored.length;
+  // Rank descending by score; a stable name tie-break keeps output deterministic.
+  candidates.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+
+  const n = candidates.length;
   const dailyCutoff = Math.ceil(n * DAILY_TOP);
   const weeklyCutoff = Math.ceil(n * WEEKLY_TOP);
 
-  return scored.map((row, index) => {
+  const banded = candidates.map((row, index) => {
     let cadence;
-    if (row.score <= 0 || row.isPackaging) {
-      // Nothing moved in the window, or it's packaging — neither earns a
-      // frequent count, whatever rank it would otherwise land on.
-      cadence = 'monthly';
-    } else if (index < dailyCutoff) {
+    if (index < dailyCutoff) {
       cadence = 'daily';
     } else if (index < weeklyCutoff) {
       cadence = 'weekly';
     } else {
       cadence = 'monthly';
     }
-    return { ingredientId: row.ingredientId, name: row.name, score: row.score, cadence };
+    return { ...row, cadence };
   });
+
+  return [...banded, ...setAside].map((row) => (
+    { ingredientId: row.ingredientId, name: row.name, score: row.score, cadence: row.cadence }
+  ));
 }
 
 /**
@@ -90,9 +113,10 @@ export async function scoreIngredients(restaurantId, { now = new Date() } = {}) 
  * already carrying it is left untouched even where its score would
  * otherwise rank it `daily`.
  *
- * Dry run by default, matching every other script in this repo (see the
- * CLI block of migrate-inventory-v2.js) — nothing is written unless `apply`
- * is true. This function writes only `countCadence`; it never touches
+ * Dry run by default, matching every other script in this repo that mutates
+ * data (see the `--apply` gate in backfill-order-gst.js) — nothing is
+ * written unless `apply` is true. This function writes only `countCadence`;
+ * it never touches
  * `Ingredient.stock` (that field's only writer is stockLedger.service.js's
  * applyStockChange).
  *
@@ -136,7 +160,8 @@ export async function seedCadence(restaurantId, { apply = false, now = new Date(
 
 /* ─── CLI ─────────────────────────────────────────────────────────────────
  * node src/scripts/seed-count-cadence.js <restaurantId> [--apply]
- * Dry run unless --apply is passed, matching every other script in this repo.
+ * Dry run unless --apply is passed (see the `--apply` gate in
+ * backfill-order-gst.js for the same convention elsewhere in this repo).
  */
 if (import.meta.url === `file://${process.argv[1]}`) {
   const restaurantId = process.argv[2];
