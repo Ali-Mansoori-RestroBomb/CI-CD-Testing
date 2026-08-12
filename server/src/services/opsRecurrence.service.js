@@ -1,0 +1,56 @@
+/**
+ * Does a task with this recurrence appear on this date?
+ *
+ * Pure: no database, no models, no clock. The date is always a 'YYYY-MM-DD'
+ * business date in IST, matching how the rest of the product handles days.
+ *
+ * Recurrence answers WHICH DAYS. The task's `phase` answers when in the day.
+ * Keeping them separate is what makes "deep clean every Sunday at closing" two
+ * ordinary fields rather than a special case.
+ */
+
+export const RECURRENCE_KINDS = ['daily', 'weekly', 'monthly', 'interval'];
+
+/** Parsed as UTC midnight so day arithmetic is whole days regardless of the
+ *  process timezone. IST has no DST, so there is no hour to lose. */
+function parseYmd(ymd) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ymd || ''))) return null;
+  const t = Date.parse(`${ymd}T00:00:00Z`);
+  return Number.isNaN(t) ? null : new Date(t);
+}
+
+export function appliesOn(recurrence, ymd) {
+  const d = parseYmd(ymd);
+  if (!d || !recurrence || !RECURRENCE_KINDS.includes(recurrence.kind)) return false;
+
+  // A startDate holds the task back on every kind, not just interval.
+  if (recurrence.startDate) {
+    const start = parseYmd(recurrence.startDate);
+    if (!start || d < start) return false;
+  }
+
+  if (recurrence.kind === 'daily') return true;
+
+  if (recurrence.kind === 'weekly') {
+    const days = Array.isArray(recurrence.daysOfWeek) ? recurrence.daysOfWeek : [];
+    // Empty means NONE. Failing open would put the task on all seven days,
+    // which is the opposite of what an empty selection means.
+    return days.includes(d.getUTCDay());
+  }
+
+  if (recurrence.kind === 'monthly') {
+    const days = Array.isArray(recurrence.daysOfMonth) ? recurrence.daysOfMonth : [];
+    // Not clamped to the last day of the month: a task placed on the 31st
+    // simply does not occur in September. Clamping would silently move a date
+    // the owner chose. The builder warns instead.
+    return days.includes(d.getUTCDate());
+  }
+
+  // interval
+  const n = Number(recurrence.everyNDays);
+  if (!Number.isInteger(n) || n < 1) return false;
+  const start = parseYmd(recurrence.startDate);
+  if (!start) return false;
+  const diff = Math.round((d - start) / 86400000);
+  return diff >= 0 && diff % n === 0;
+}
