@@ -36,6 +36,7 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
   }, [open]);
 
   const drag = useRef(null);
+  const moved = useRef(0);
 
   /** Walk the flight by `d` seconds of animation time. */
   const step = (d) => {
@@ -53,6 +54,7 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
   /** Drag does the same, horizontally — one card per ~120px pulled. */
   const onPointerDown = (e) => {
     drag.current = e.clientX;
+    moved.current = 0;
     setPaused(true);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -60,11 +62,19 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
     if (drag.current === null) return;
     const dx = e.clientX - drag.current;
     drag.current = e.clientX;
+    moved.current += Math.abs(dx);
     step(-dx * 0.03);
   };
+  /* Touch has no hover, so `mouseleave` never fires to un-pause after a swipe.
+     Without this, the first finger-swipe past the hero freezes the flight for
+     the rest of the session on every phone wide enough to render the 3D
+     (381-720px — which is most of them). Mouse keeps hover-pause semantics. */
   const onPointerUp = (e) => {
     drag.current = null;
-    e.currentTarget.releasePointerCapture(e.pointerId);
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (e.pointerType !== 'mouse') setPaused(false);
   };
 
   return (
@@ -91,7 +101,13 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
             type="button"
             className="rb-step glass rounded-[20px] px-4 py-3.5"
             style={{ '--i': i }}
-            onClick={(e) => { opener.current = e.currentTarget; setOpen(card); }}
+            onClick={(e) => {
+              /* A scrub ends in a native click on the card it started over.
+                 Past ~8px of travel, treat it as a drag, not a tap. */
+              if (moved.current > 8) { moved.current = 0; return; }
+              opener.current = e.currentTarget;
+              setOpen(card);
+            }}
             onFocus={() => setPaused(true)}
             onBlur={() => setPaused(false)}
           >
