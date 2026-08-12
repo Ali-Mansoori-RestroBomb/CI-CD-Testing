@@ -5,6 +5,10 @@ import { RIDER_COOKIE } from '../services/cookieAuth.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
+import StaffVoiceSession from '../models/StaffVoiceSession.js';
+import { attachVoiceSession, createVoiceSessionStore } from './voiceSession.socket.js';
+
+const voiceSessionStore = createVoiceSessionStore(StaffVoiceSession);
 
 let _io = null;
 
@@ -130,6 +134,17 @@ export function attachOrderSocket(io) {
           socket.data.screen = null;
         }
       });
+
+      // Chotu's person-centric spine. The rooms above address a SCREEN; this
+      // addresses the PERSON holding the phone. Registration is opt-in from the
+      // client, so a staff member who never sends voice:register is unaffected.
+      if (payload.id) {
+        attachVoiceSession(socket, {
+          staffId: String(payload.id),
+          restaurantId: rid,
+          sessions: voiceSessionStore,
+        });
+      }
       return;
     }
 
