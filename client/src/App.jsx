@@ -14,6 +14,7 @@ import ReportsLayout from './layouts/ReportsLayout.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
 import InventoryRouteGate from './pages/owner/InventoryRouteGate.jsx';
 import InventoryV2Gate from './components/inventory/InventoryV2Gate.jsx';
+import DailyStockGate from './components/inventory/DailyStockGate.jsx';
 import SpotMapRouteGate from './pages/owner/SpotMapRouteGate.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 
@@ -247,7 +248,7 @@ function App() {
           <Route
             path="daily-stock"
             element={(
-              <InventoryV2Gate
+              <DailyStockGate
                 alsoRequiresFlag="dailyRegisterV2"
                 v2={<div className="inv-fade"><DailyRegisterV2 /></div>}
                 legacy={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />}
