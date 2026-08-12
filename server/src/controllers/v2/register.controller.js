@@ -205,9 +205,26 @@ export async function patchRegister(req, res, next) {
     const updates = req.body?.entries;
     if (!Array.isArray(updates)) return bad(res, 'entries array required');
 
-    // Validate everything before writing anything, so a bad reason on the
-    // fourth row cannot leave the first three saved.
+    const doc = await DailyStock.findOne({ restaurantId, date });
+    if (!doc) return res.status(404).json({ error: 'No register open for that date' });
+    if (doc.status === 'submitted') {
+      return bad(res, 'This register is closed. Reopen it before editing.');
+    }
+
+    // Resolve which updates actually belong to this register BEFORE validating
+    // any of them. An ingredient not on tonight's sheet is ignored, not an
+    // error, so a garbage payload for a foreign/untracked ingredientId must
+    // not 400 an otherwise-valid patch to the real rows — it's simply never
+    // looked at.
+    const matched = [];
     for (const u of updates) {
+      const entry = doc.entries.find((e) => String(e.ingredientId) === String(u.ingredientId));
+      if (entry) matched.push([entry, u]);
+    }
+
+    // Validate everything before writing anything, so a bad reason on the
+    // fourth REAL row cannot leave the first three saved.
+    for (const [, u] of matched) {
       if (u.counted !== undefined && u.counted !== null) {
         const n = Number(u.counted);
         if (!Number.isFinite(n)) return bad(res, 'Counts must be numbers');
@@ -217,20 +234,25 @@ export async function patchRegister(req, res, next) {
           && !VARIANCE_REASONS.includes(u.varianceReason)) {
         return bad(res, 'Pick a reason from the list');
       }
+      if (u.varianceNote !== undefined && u.varianceNote !== null && String(u.varianceNote).length > 200) {
+        return bad(res, 'Note must be 200 characters or fewer');
+      }
     }
 
-    const doc = await DailyStock.findOne({ restaurantId, date });
-    if (!doc) return res.status(404).json({ error: 'No register open for that date' });
-    if (doc.status === 'submitted') {
-      return bad(res, 'This register is closed. Reopen it before editing.');
-    }
-
-    for (const u of updates) {
-      const entry = doc.entries.find((e) => String(e.ingredientId) === String(u.ingredientId));
-      if (!entry) continue; // not on this register — silently ignored, not an error
+    for (const [entry, u] of matched) {
       if (u.counted !== undefined) {
         entry.counted = u.counted === null ? null : round3(u.counted);
         if (entry.counted === null) {
+          // NOT dead code, even though nothing today ever writes a non-null
+          // value into these three fields (buildRegisterBody only ever
+          // recomputes them transiently for the response). Task 6's submit
+          // freezes the computed variance/variancePercent/band onto the entry,
+          // so a closed register is a record of what was decided rather than
+          // something that re-derives on every read. Task 7's reopen then
+          // leaves those frozen figures in place while counts go back to
+          // editable — so clearing them here is what stops a re-opened,
+          // uncounted row from showing a stale band. Not reachable before
+          // Task 6 lands, which is why there is no test for this branch yet.
           entry.variance = null;
           entry.variancePercent = null;
           entry.band = null;

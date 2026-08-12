@@ -315,6 +315,7 @@ describe('patchRegister', () => {
     doc = await DailyStock.findOne({ restaurantId: RID });
     assert.equal(doc.entries[0].counted, null);
     assert.equal(doc.entries[0].band, null);
+    await assertInvariant();
   });
 
   it('(d) the reason and note are saved', async () => {
@@ -326,6 +327,7 @@ describe('patchRegister', () => {
     const doc = await DailyStock.findOne({ restaurantId: RID });
     assert.equal(doc.entries[0].varianceReason, 'theft');
     assert.equal(doc.entries[0].varianceNote, 'back door open');
+    await assertInvariant();
   });
 
   it('(e) an unknown variance reason is refused before anything is written', async () => {
@@ -338,6 +340,7 @@ describe('patchRegister', () => {
     assert.equal(res.statusCode, 400);
     const doc = await DailyStock.findOne({ restaurantId: RID });
     assert.equal(doc.entries[0].counted, null, 'nothing may be saved on a rejected patch');
+    await assertInvariant();
   });
 
   it('(f) a negative count is refused', async () => {
@@ -348,6 +351,7 @@ describe('patchRegister', () => {
       res, (e) => { throw e; },
     );
     assert.equal(res.statusCode, 400);
+    await assertInvariant();
   });
 
   it('(g) an ingredient that is not on this register is ignored, not an error', async () => {
@@ -360,6 +364,7 @@ describe('patchRegister', () => {
     );
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.rows.length, 1);
+    await assertInvariant();
   });
 
   it('(h) a submitted register refuses edits until it is reopened', async () => {
@@ -371,6 +376,7 @@ describe('patchRegister', () => {
     );
     assert.equal(res.statusCode, 400);
     assert.match(res.body.error, /reopen/i);
+    await assertInvariant();
   });
 
   it('(i) a register that does not exist yet is a 404, not a silent create', async () => {
@@ -379,5 +385,38 @@ describe('patchRegister', () => {
       mockReq({ params: { date: '2026-08-09' }, body: { entries: [] } }), res, (e) => { throw e; },
     );
     assert.equal(res.statusCode, 404);
+  });
+
+  it('(j) an over-length variance note is refused with a clean 400, not a 500 from Mongoose', async () => {
+    const ing = await openRegisterWith(10);
+    const res = mockRes();
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 2, varianceNote: 'x'.repeat(201) }] } }),
+      res, (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 400);
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.entries[0].counted, null, 'nothing may be saved on a rejected patch');
+    await assertInvariant();
+  });
+
+  it('(k) a garbage payload for an ingredient not on this register does not 400 a valid patch to a real row', async () => {
+    const ing = await openRegisterWith(10);
+    const stranger = await make({ name: 'Rice', countCadence: 'never' });
+    const res = mockRes();
+    await ctrl.patchRegister(
+      mockReq({
+        body: {
+          entries: [
+            { ingredientId: String(ing._id), counted: 3 },
+            { ingredientId: String(stranger._id), counted: -999, varianceReason: 'not_a_real_reason' },
+          ],
+        },
+      }),
+      res, (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.rows[0].counted, 3, 'the real row is saved even though the stranger row is garbage');
+    await assertInvariant();
   });
 });
