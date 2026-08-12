@@ -748,7 +748,7 @@ describe('conditioned packaging rules', () => {
 
     const report = await runMigration(RID);
     assert.ok(
-      (report.flagged || []).some((f) => f.reason === 'packaging_rule_variant_on_bill'),
+      (report.flagged || []).some((f) => f.reason === 'packaging_rule_variant_on_order_scope'),
       'refused with its own reason, not silently dropped and not migrated unconditionally',
     );
   });
@@ -812,7 +812,7 @@ with:
     const v2Scope = scopeForPackagingRule(pr);   // dish → item, bill → bill, order_type → order_type
     if (when.variantKey && (v2Scope === 'bill' || v2Scope === 'order_type')) {
       flagged.push({
-        reason: 'packaging_rule_variant_on_bill',
+        reason: 'packaging_rule_variant_on_order_scope',
         ref: String(pr.match || ''),
         detail: `Packaging rule applies to one size but is scoped per ${v2Scope}, which is collected once per order with no size in context. Re-create it as a dish rule after cutover.`,
       });
