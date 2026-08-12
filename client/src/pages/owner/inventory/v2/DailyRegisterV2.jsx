@@ -77,7 +77,11 @@ export default function DailyRegisterV2() {
         <p data-testid="showing-count" className="mt-1 text-xs text-slate-500">
           Showing {data.summary.due} of {data.summary.total}
           {' · '}
-          <Link to="/inventory/stock" className="inline-block py-1 -my-1 underline">
+          {/* No explicit tap-target sizing here: this is an inline text link
+              inside a caption, which WCAG 2.5.5/2.5.8's own inline exception
+              excludes from the 44px minimum — unlike the row list items
+              below, which are the real tap targets on this screen. */}
+          <Link to="/inventory/stock" className="underline">
             see all
           </Link>
         </p>
