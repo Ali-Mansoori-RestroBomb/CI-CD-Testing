@@ -52,6 +52,17 @@ describe('isDue', () => {
     assert.equal(due.isDue({ countCadence: 'daily', lastCountedAt: lateToday }, NOW, TZ), false);
   });
 
+  it('(d2) less than 24h ago but across the IST midnight boundary IS due — the actual discriminator against a naive elapsed-time check', () => {
+    // 2026-08-10T16:00:00.000Z == 21:30 IST the PREVIOUS evening, ~22.5h before NOW.
+    // NOW's business day (2026-08-11 IST) starts at 2026-08-10T18:30:00.000Z; this
+    // lastCountedAt is before that boundary, so it belongs to the prior business day
+    // even though under 24 raw hours have elapsed. A `now - last < 24h` check would
+    // wrongly answer "not due" here — see the countDue.test.js discrimination check
+    // in task-3-report.md for the empirical proof.
+    const acrossMidnight = new Date('2026-08-10T16:00:00.000Z');
+    assert.equal(due.isDue({ countCadence: 'daily', lastCountedAt: acrossMidnight }, NOW, TZ), true);
+  });
+
   it('(e) weekly is due at 7 days, not before', () => {
     assert.equal(due.isDue({ countCadence: 'weekly', lastCountedAt: daysBefore(6) }, NOW, TZ), false);
     assert.equal(due.isDue({ countCadence: 'weekly', lastCountedAt: daysBefore(7) }, NOW, TZ), true);
