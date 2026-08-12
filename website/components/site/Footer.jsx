@@ -45,33 +45,33 @@ const COLUMNS = [
 
 export default function SiteFooter() {
   return (
-    <footer className="bg-ink text-paper">
-      <div className="mx-auto max-w-7xl px-6 py-16">
+    <footer className="relative mt-24 border-t border-glassline">
+      <div className="mx-auto w-[min(1240px,93%)] py-16">
         <div className="grid gap-10 md:grid-cols-5">
           <div className="md:col-span-1">
             <div className="flex items-center gap-2.5">
               <img src="/rb-mark.svg" alt="" aria-hidden="true" className="h-9 w-auto" />
-              <span className="font-heading font-bold tracking-wide text-lg">RestroBomb</span>
+              <span className="text-lg font-semibold tracking-[-.02em]">RestroBomb</span>
             </div>
-            <p className="mt-3 text-sm italic text-paper/45">Your restaurant, thinking ahead.</p>
-            <p className="mt-4 text-sm text-paper/60">{SITE.claim}</p>
+            <p className="mt-3 text-sm italic text-low">Your restaurant, thinking ahead.</p>
+            <p className="mt-4 text-sm text-mid">{SITE.claim}</p>
           </div>
           {COLUMNS.map((col) => (
             <div key={col.heading}>
-              <h3 className="text-sm font-semibold uppercase tracking-widest text-paper/50">{col.heading}</h3>
+              <h3 className="text-[11px] font-semibold uppercase tracking-[.14em] text-low">{col.heading}</h3>
               <ul className="mt-4 space-y-2 text-sm">
                 {col.links.map((l) => (
-                  <li key={l.href}><Link href={l.href} className="text-paper/80 hover:text-accent transition-colors">{l.label}</Link></li>
+                  <li key={l.href}>
+                    <Link href={l.href} className="text-mid transition-colors hover:text-hi">{l.label}</Link>
+                  </li>
                 ))}
               </ul>
             </div>
           ))}
         </div>
-        <div className="mt-14 flex flex-col gap-2 border-t border-white/10 pt-6 text-sm text-paper/50 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-14 flex flex-col gap-2 border-t border-glassline pt-6 text-sm text-low sm:flex-row sm:items-center sm:justify-between">
           <span>© 2026 RestroBomb · Made in Mumbai</span>
-          <span>
-            A product of <span className="text-paper/75">Widski Technologies Pvt Ltd</span>
-          </span>
+          <span>A product of <span className="text-mid">Widski Technologies Pvt Ltd</span></span>
         </div>
       </div>
     </footer>
