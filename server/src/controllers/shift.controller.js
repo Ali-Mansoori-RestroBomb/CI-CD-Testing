@@ -66,8 +66,19 @@ export async function closeShift(req, res, next) {
       report = await ShiftReport.create(reportFields);
     }
 
-    // Tick the ops checklist's day-close task, if this outlet has one (fire-and-forget).
-    markAutoSatisfied(restaurantId, 'day_closed');
+    // Tick the ops checklist's day-close task for the BUSINESS day this drawer
+    // covers (shiftStart), not the calendar day the close click happened to land
+    // on. Most restaurants close after midnight — a close at 00:20 IST closing a
+    // drawer whose window started yesterday must tick YESTERDAY's run. Ticking
+    // today's instead would be silently wrong forever: an autoSource task can't
+    // be hand-ticked (opsRun.controller.js), so today's own day_closed entry
+    // would sit pending with no way to close it out. businessDayStartFor +
+    // businessDayOffsetMinutes are the same tools this module already uses
+    // (openShift, listShifts, getDailyReport) to answer "which day is this".
+    const businessDayRest = await Restaurant.findById(restaurantId).select('settings.businessDayStart').lean();
+    const businessDate = businessDayStartFor(shiftStart, businessDayOffsetMinutes(businessDayRest))
+      .toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    markAutoSatisfied(restaurantId, 'day_closed', { date: businessDate });
 
     res.status(201).json(report);
   } catch (err) {

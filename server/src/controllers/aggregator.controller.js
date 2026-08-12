@@ -107,13 +107,18 @@ export async function resume(req, res) {
   const r = await Restaurant.findById(req.params.rid).lean();
   const resId = resIdFor(r, vendor);
   if (!resId) return res.status(400).json({ error: 'not configured' });
+  // Read before overwriting: Resume on a vendor that was never (or no longer)
+  // paused is a no-op write, and must not tick "aggregator live" — the checklist
+  // item means the outlet brought a paused channel back, not that this endpoint
+  // was merely called.
+  const wasPaused = !!r?.integrations?.dyno?.[vendor]?.pausedUntil;
   await Restaurant.updateOne(
     { _id: r._id },
     { $set: { [`integrations.dyno.${vendor}.pausedUntil`]: null } }
   );
   // Tick the ops checklist's aggregator task, if this outlet has one (fire-and-forget).
   // req.params.rid is already tenant-scoped by requireOwnRestaurant (aggregator.routes.js).
-  markAutoSatisfied(req.params.rid, 'aggregator_live');
+  if (wasPaused) markAutoSatisfied(req.params.rid, 'aggregator_live');
   res.json({ ok: true });
 }
 

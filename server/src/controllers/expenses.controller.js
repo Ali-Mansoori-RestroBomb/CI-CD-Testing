@@ -128,8 +128,15 @@ export async function createExpense(req, res, next) {
 
     const created = await Expense.create(doc);
 
-    // Tick the ops checklist's expense task, if this outlet has one (fire-and-forget).
-    markAutoSatisfied(restaurantId, 'expense_recorded');
+    // Tick the ops checklist's expense task — only for an actual, already-approved
+    // expense: `type` here also covers 'withdrawal' and 'deposit' (neither is "an
+    // expense"), and a still-pending entry (M2 approval gate above) might yet be
+    // REJECTED. There is no un-tick for an autoSource task, so a signal that fires
+    // on the wrong type or before approval would be a permanent false positive.
+    // (fire-and-forget)
+    if (type === 'expense' && approval.status === 'approved') {
+      markAutoSatisfied(restaurantId, 'expense_recorded');
+    }
 
     // Stock purchase → add each ingredient to inventory (traceable to this expense) and
     // refresh its cost. Best-effort: a stock failure must not undo the recorded cash.
