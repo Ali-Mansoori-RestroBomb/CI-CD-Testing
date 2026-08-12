@@ -18,6 +18,7 @@ import SpotMapPage from './SpotMapPage.jsx';
 import CashDrawerReminderModal from '../../../components/CashDrawerReminderModal.jsx';
 import { useWakeLock } from '../../../hooks/useWakeLock.js';
 import { kitchenDisplayEnabled } from '../../../utils/kitchenDisplay.js';
+import { loggedOutLandingPath } from '../../../utils/kdsDeviceToken.js';
 import {
   enterFullscreen,
   exitFullscreen,
@@ -126,8 +127,11 @@ export default function FullScreenPos() {
     return unsub;
   }, []);
 
-  // Mirror ProtectedOwner's auth guard — replicate OwnerLayout's no-auth behaviour exactly
-  if (!user) return <Navigate to="/login" replace />;
+  // Mirror ProtectedOwner's auth guard — replicate OwnerLayout's no-auth behaviour exactly.
+  // `loggedOutLandingPath` is that guard's own answer, shared rather than copied: the copy
+  // had already drifted, and it is the one rule ("never a login form over a kitchen pass")
+  // that must not depend on which guard happens to fire.
+  if (!user) return <Navigate to={loggedOutLandingPath(user)} replace />;
   if (!user.restaurantId) return <Navigate to="/login" replace />;
 
   if (!restaurant) {

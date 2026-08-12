@@ -16,6 +16,7 @@ import { computeRecipeCost } from '../utils/recipeCost.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
+import { staffRoom } from '../sockets/rooms.js';
 
 /**
  * Every one of these paths raises or lowers LEGACY ingredient stock: PO
@@ -1055,7 +1056,9 @@ export async function stockTake(req, res, next) {
 function emitParAccepted(restaurantId, payload) {
   try {
     const io = getIO();
-    if (io) io.to(`restaurant:${restaurantId}`).emit('inventory:par_accepted', payload);
+    // Staff room: inventory is one of the areas the KDS device token is refused
+    // over HTTP, so the push channel must not hand it over either.
+    if (io) io.to(staffRoom(restaurantId)).emit('inventory:par_accepted', payload);
   } catch (_) { /* socket failures must not break the request */ }
 }
 

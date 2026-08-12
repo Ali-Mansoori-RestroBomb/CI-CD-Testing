@@ -622,6 +622,31 @@ const RestaurantSchema = new Schema(
       }],
       default: [],
     },
+    /**
+     * Paired kitchen screens (Android TV). Deliberately NOT reused from printAgents[]:
+     * the two kinds are listed, authorised and revoked differently, and printerKeys is
+     * meaningless for a screen. Shapes mirror each other so one Settings component can
+     * render both.
+     *
+     * Security note: token is plaintext for parity with printAgents[].token.
+     * TODO(print-agent-v2): hash at rest alongside that migration.
+     */
+    kdsDevices: {
+      type: [{
+        _id: false,
+        token: { type: String, required: true },
+        // Required: the claim endpoint always supplies it and nothing else writes
+        // kdsDevices. Without it, deviceAuth's req.user.id becomes 'kds:undefined'
+        // and revocation (which $pulls by deviceId) can't target the row.
+        deviceId: { type: String, required: true },
+        deviceLabel: { type: String, maxlength: 80 },
+        platform: { type: String, enum: ['android_tv'] },
+        version: { type: String, maxlength: 64 },
+        lastSeenAt: { type: Date },
+        createdAt: { type: Date, default: Date.now },
+      }],
+      default: undefined,
+    },
     isTestStore: { type: Boolean, default: false },
     healthScore: { type: Number, default: null },
     healthScoreHistory: [{
@@ -716,6 +741,15 @@ const RestaurantSchema = new Schema(
        * punches are never closed this way; dine-in is closed by markBillDone.
        */
       settleClosesOrder: { type: Boolean, default: false },
+      /**
+       * Android TV kitchen-screen pairing (Settings → Kitchen & printing →
+       * Kitchen screens). OFF everywhere by default per the standing rollout
+       * rule — new features ship flag-gated, Sip & Kush first. Gates both the
+       * Settings section (client) and POST .../kds/pair/start (server); the
+       * claim and revoke endpoints are deliberately NOT gated, so a screen
+       * paired before the flag was turned off stays revocable.
+       */
+      tvKds: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
@@ -800,6 +834,16 @@ const RestaurantSchema = new Schema(
 /** Multikey index on printAgents[].token for fast socket-auth lookup.
  *  Sparse — only restaurants with paired devices are indexed. */
 RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
+
+/** Unique multikey index on kdsDevices[].token — allowKdsDevice resolves this token
+ *  to a tenant on every request a kitchen screen makes, so a collision (e.g. a
+ *  restaurant doc cloned for a demo/chain-branch seed, carrying its kdsDevices
+ *  along) would silently authenticate a TV in outlet A as outlet B. Unique turns
+ *  that into a loud write-time failure instead. Mirrors connectAgents.token, the
+ *  corrected precedent for this exact class of credential — NOT printAgents.token,
+ *  which stayed non-unique for historical reasons.
+ *  Sparse — only restaurants with paired screens are indexed. */
+RestaurantSchema.index({ 'kdsDevices.token': 1 }, { unique: true, sparse: true });
 
 /** Connect: unique multikey index on connectAgents[].token — collisions across tenants must fail loudly at write time. */
 RestaurantSchema.index({ 'connectAgents.token': 1 }, { unique: true, sparse: true });
