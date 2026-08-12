@@ -1,5 +1,4 @@
 import { SITE } from '../data/site';
-import AnnouncementBar from '../components/site/AnnouncementBar';
 import SiteNav from '../components/site/Nav';
 import SiteFooter from '../components/site/Footer';
 import StickyDemoBar from '../components/site/StickyDemoBar';
@@ -22,8 +21,7 @@ export const metadata = {
 export default function Home() {
   return (
     <main className="bg-paper text-ink">
-      <AnnouncementBar />
-      <SiteNav tone="light" sticky={false} />
+      <SiteNav />
       <Hero />
 
       {/* Marquee brand bar */}
