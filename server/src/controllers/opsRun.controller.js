@@ -79,31 +79,46 @@ export async function getToday(req, res, next) {
     }
 
     const runs = await materialiseAll(restaurantId, date);
-    const names = new Map(
-      (await OpsProcess.find({ restaurantId }).select('name').lean())
-        .map((p) => [String(p._id), p.name]),
-    );
+    // `tasks`, not just `name` (task-7 review round 3): `materialiseRun` uses
+    // `$setOnInsert`, so a run materialised before autoSource-snapshotting
+    // existed is never rebuilt — its entries permanently lack `autoSource`,
+    // which resurrects the exact bug Important 2 fixed (a pending system-fed
+    // task reads as ordinary and hand-tickable, and 400s the moment someone
+    // tries). The entry's own snapshot stays authoritative when present
+    // (renaming/deleting a task must not rewrite what an old run says
+    // happened — same rule as label/phase/proof); this only fills the hole
+    // for a run that predates the snapshot.
+    const processes = await OpsProcess.find({ restaurantId }).select('name tasks').lean();
+    const names = new Map(processes.map((p) => [String(p._id), p.name]));
+    const processById = new Map(processes.map((p) => [String(p._id), p]));
 
     res.json({
       date,
-      runs: runs.map((r) => ({
-        id: String(r._id),
-        processId: String(r.processId),
-        processName: names.get(String(r.processId)) || 'Process',
-        entries: r.entries.map((e) => ({
-          taskId: String(e.taskId), label: e.label, phase: e.phase, proof: e.proof,
-          assignee: e.assignee || null, status: e.status, auto: e.auto,
-          // Task-7 review, Important 2: without this, a still-PENDING
-          // system-fed task (autoSource set on the task, but the signal
-          // hasn't fired yet — `auto` stays false until it does) arrives
-          // indistinguishable from an ordinary hand-tickable one. The client
-          // needs this to withhold the tick button; `tickEntry` already
-          // refuses the same task server-side via `task.autoSource`.
-          autoSource: e.autoSource || null,
-          doneByName: e.doneByName || '', doneAt: e.doneAt || null,
-          note: e.note || '', photoUrl: e.photoUrl || '',
-        })),
-      })),
+      runs: runs.map((r) => {
+        const liveTasks = new Map(
+          (processById.get(String(r.processId))?.tasks || []).map((t) => [String(t._id), t]),
+        );
+        return {
+          id: String(r._id),
+          processId: String(r.processId),
+          processName: names.get(String(r.processId)) || 'Process',
+          entries: r.entries.map((e) => ({
+            taskId: String(e.taskId), label: e.label, phase: e.phase, proof: e.proof,
+            assignee: e.assignee || null, status: e.status, auto: e.auto,
+            // Task-7 review, Important 2: without this, a still-PENDING
+            // system-fed task (autoSource set on the task, but the signal
+            // hasn't fired yet — `auto` stays false until it does) arrives
+            // indistinguishable from an ordinary hand-tickable one. The
+            // client needs this to withhold the tick button; `tickEntry`
+            // already refuses the same task server-side via
+            // `task.autoSource`. Falls back to the LIVE task's autoSource
+            // (round 3) only when the entry's own snapshot has none.
+            autoSource: e.autoSource || liveTasks.get(String(e.taskId))?.autoSource || null,
+            doneByName: e.doneByName || '', doneAt: e.doneAt || null,
+            note: e.note || '', photoUrl: e.photoUrl || '',
+          })),
+        };
+      }),
     });
   } catch (err) { next(err); }
 }

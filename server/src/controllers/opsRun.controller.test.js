@@ -155,6 +155,50 @@ test("today's entry for an ordinary task carries no autoSource", async () => {
   assert.equal(res.body.runs[0].entries[0].autoSource, null);
 });
 
+// task-7 review, round 3: `materialiseRun` upserts with `$setOnInsert`, so a
+// run that already exists on disk is never rebuilt — a run materialised
+// before autoSource-snapshotting existed permanently has entries with no
+// `autoSource` of their own. Without a fallback, that resurrects Important
+// 2's exact bug for every run created before this deploy: the client renders
+// a button for a system-fed task, and tickEntry 400s it. Constructed here by
+// writing a run's entry directly (bypassing buildEntries entirely), the same
+// way "a run belonging to another outlet cannot be ticked" below does —
+// exactly what a pre-fix `$setOnInsert` would have written.
+test("a legacy run's entry falls back to the live task's autoSource when its own snapshot has none", async () => {
+  const p = await seed([T({ autoSource: 'stock_submitted' })]);
+  const legacyRun = await OpsRun.create({
+    restaurantId: RID, processId: p._id, date: '2026-08-12',
+    // No `autoSource` field at all — the exact shape buildEntries wrote
+    // before this feature existed.
+    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', phase: 'opening', proof: 'none' }],
+  });
+  const res = mockRes();
+  await getToday(req(), res, boom);
+  const run = res.body.runs.find((r) => r.id === String(legacyRun._id));
+  assert.equal(run.entries[0].autoSource, 'stock_submitted');
+  // The legacy run itself is untouched on disk — this is a read-time
+  // fallback, not a backfill (the brief for this fix forbids rebuilding
+  // existing runs; `$setOnInsert` stays exactly as strict as before).
+  const onDisk = await OpsRun.findById(legacyRun._id);
+  assert.equal(onDisk.entries[0].autoSource, undefined);
+});
+
+test("a legacy run's entry keeps its OWN autoSource when it has one, even if the live task's differs", async () => {
+  // The snapshot must stay authoritative once it exists — the whole reason
+  // label/phase/proof/autoSource are snapshotted at all (task-7 review,
+  // Important 2's docblock) is that a task edited later must not rewrite
+  // what an old run's entry already says happened.
+  const p = await seed([T({ autoSource: 'stock_submitted' })]);
+  const run = await OpsRun.create({
+    restaurantId: RID, processId: p._id, date: '2026-08-12',
+    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', phase: 'opening', proof: 'none', autoSource: 'waste_logged' }],
+  });
+  const res = mockRes();
+  await getToday(req(), res, boom);
+  const returned = res.body.runs.find((r) => r.id === String(run._id));
+  assert.equal(returned.entries[0].autoSource, 'waste_logged');
+});
+
 test("a run belonging to another outlet cannot be ticked", async () => {
   const p = await seed([T()], OTHER_RID);
   const run = await OpsRun.create({
