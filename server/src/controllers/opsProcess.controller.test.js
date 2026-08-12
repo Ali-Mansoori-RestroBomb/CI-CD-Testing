@@ -173,3 +173,26 @@ test("a caller cannot delete another outlet's process by changing the URL id", a
   assert.equal(res.statusCode, 403);
   assert.ok(await OpsProcess.findById(p._id));
 });
+
+// --- Fail-closed on a missing outlet claim (task-4 review, finding E) ------
+//
+// `ownsRestaurant` reads `req.user.restaurantId`. A session with none at all
+// (rather than one that simply mismatches the URL) must not fall through by
+// accident — `!= null` is doing real work in `String(req.user.restaurantId)
+// === String(req.params.restaurantId)`, since `String(null)` is the literal
+// string "null", not a value that could ever equal a real ObjectId string, so
+// this was already correct by inspection. This pins it so a future refactor
+// (e.g. switching to `??` somewhere, or comparing before the null check) can't
+// silently reopen it.
+
+test('a session with no restaurantId at all is refused, not treated as a match', async () => {
+  const res = mockRes();
+  await listProcesses(req({ user: { id: String(new mongoose.Types.ObjectId()), role: 'owner', restaurantId: null } }), res, boom);
+  assert.equal(res.statusCode, 403);
+});
+
+test('a session with restaurantId simply absent (undefined) is refused the same way', async () => {
+  const res = mockRes();
+  await listProcesses(req({ user: { id: String(new mongoose.Types.ObjectId()), role: 'owner' } }), res, boom);
+  assert.equal(res.statusCode, 403);
+});

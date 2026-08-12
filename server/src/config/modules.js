@@ -188,9 +188,16 @@ export const MODULES = [
     key: 'ops',
     label: 'Operations',
     hint: 'Daily processes, checklists and their history',
+    // Fixed by task-4 review (finding B): this used to list 'processes' and
+    // 'today' as segments, but `moduleForPath` keys off `parts[1]` — the
+    // FIRST path segment after the restaurant id — which for every /ops/*
+    // route (processes, today, and Tasks 5/6's runs/entries) is always
+    // literally 'ops'. 'processes'/'today' could never be looked up, so the
+    // permission lookup missed every time and the tick-box enforced nothing.
+    // Mirrors `inventory` below: one top-level mount, one segment, same key
+    // as the module itself.
     segments: [
-      { key: 'processes', label: 'Build processes' },
-      { key: 'today', label: "Today's tasks" },
+      { key: 'ops', label: 'Operations' },
     ],
     actions: [
       { key: 'tick', label: 'Complete tasks', match: [

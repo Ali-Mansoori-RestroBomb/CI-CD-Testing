@@ -35,6 +35,18 @@ function isValidId(id) {
  * this: both call the controller with `params.restaurantId` and
  * `user.restaurantId` already equal to RID, so neither exercises a caller
  * whose own outlet differs from the one in the URL.
+ *
+ * UPDATE (task-4 review, finding A): the primary enforcement of this now
+ * lives one layer up, as `requireOutletMatch` in `ops.routes.js`, mounted in
+ * every route's gate so a route added later (Tasks 5/6) inherits it whether
+ * or not its controller remembers to call this function. The check stays
+ * here too, deliberately: `opsProcess.controller.test.js` calls these
+ * exports directly, with no Express and no route chain, so this is what
+ * makes the guarantee testable — and what protects any future caller of
+ * these functions that isn't the Express router (a script, another service).
+ * Returns `false` (refuse) when `req.user.restaurantId` is null or absent,
+ * not just when it mismatches — a session with no outlet at all must not
+ * read as "matches everything" (finding E).
  */
 function ownsRestaurant(req) {
   return req.user?.restaurantId != null && String(req.user.restaurantId) === String(req.params.restaurantId);

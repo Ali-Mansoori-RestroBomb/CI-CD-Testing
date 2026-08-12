@@ -1,6 +1,6 @@
 import express from 'express';
 import Restaurant from '../models/Restaurant.js';
-import { authenticate } from '../middleware/auth.middleware.js';
+import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 // Named `processCtrl`, not `process` — the brief's `import * as process`
 // shadows Node's global `process` object for the whole module scope. Harmless
@@ -13,6 +13,12 @@ const router = express.Router();
 /**
  * Per-store opt-in. 404 rather than 403: a store without the flag should look
  * like the feature does not exist, not like it exists and is refused.
+ *
+ * Must run AFTER `requireOutletMatch` (finding D, task-4 review). This reads
+ * the TARGET outlet's own flag state, so a caller who does not belong to that
+ * outlet must be refused before this ever runs — otherwise the 404-vs-403
+ * split becomes an oracle: a cross-tenant caller could tell whether another
+ * store has ops enabled just from the status code they get back.
  */
 export async function requireOpsFlag(req, res, next) {
   try {
@@ -20,6 +26,39 @@ export async function requireOpsFlag(req, res, next) {
     if (!r?.flags?.ops) return res.status(404).json({ error: 'Not found' });
     next();
   } catch (err) { next(err); }
+}
+
+/**
+ * The caller's OWN outlet (from their JWT, `req.user.restaurantId`) must be
+ * the one named in the URL.
+ *
+ * Findings A + C + D from the task-4 review, all the same root cause: the
+ * original gate was `[authenticate, requireOpsFlag]`, composed by hand rather
+ * than reusing what the rest of the codebase already has for this. Three
+ * things were missing as a result:
+ *   - a role gate (any authenticated staff member, cashier included, could
+ *     hit these — fixed below by using `requireOwnerOrManager`, the
+ *     pre-composed export every other owner/manager-only route file uses,
+ *     rather than assembling a bespoke one);
+ *   - this outlet-match check, hoisted here from `opsProcess.controller.js`'s
+ *     `ownsRestaurant` so a route added later (Tasks 5/6 add `/ops/runs/...`
+ *     and `/ops/today` to this same file) inherits it BY CONSTRUCTION — a
+ *     controller that forgets to call `ownsRestaurant` is an IDOR again, a
+ *     route added to `buildGate` below cannot forget it;
+ *   - the ordering in finding D — see `requireOpsFlag`'s docblock.
+ *
+ * `opsProcess.controller.js` keeps its own `ownsRestaurant` check too. That
+ * is deliberate, not leftover: `opsProcess.controller.test.js` calls these
+ * controllers directly, with no Express and no route chain in front of them,
+ * so the controller-level check is what makes that check testable at all.
+ * This middleware is what makes it true for real traffic regardless of
+ * whether any given controller remembered to check.
+ */
+export function requireOutletMatch(req, res, next) {
+  if (req.user?.restaurantId == null || String(req.user.restaurantId) !== String(req.params.restaurantId)) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+  next();
 }
 
 /**
@@ -34,19 +73,31 @@ export async function requireOpsFlag(req, res, next) {
  *
  * Attached per-route instead, so it runs after Express has matched
  * `:restaurantId`/`:pid` and genuinely validates them — before
- * `requireOpsFlag`'s own `findById` (which would otherwise CastError on a
- * malformed id) and before the controller. Nothing about tenancy depends on
- * this either way: every controller query already scopes by `restaurantId`
- * in its filter (see opsProcess.controller.js), and that layer also guards
- * against a malformed id independently, since it is unit-tested by calling
- * the controllers directly, bypassing this router entirely.
+ * `requireOutletMatch` and `requireOpsFlag`'s own `findById` (which would
+ * otherwise CastError on a malformed id) and before the controller. Nothing
+ * about tenancy depends on this either way: every controller query already
+ * scopes by `restaurantId` in its filter (see opsProcess.controller.js), and
+ * that layer also guards against a malformed id independently, since it is
+ * unit-tested by calling the controllers directly, bypassing this router
+ * entirely.
  */
-const withRestaurantId = validateObjectId('restaurantId');
-const withProcessIds = validateObjectId('restaurantId', 'pid');
 
-router.get('/:restaurantId/ops/processes', authenticate, withRestaurantId, requireOpsFlag, processCtrl.listProcesses);
-router.post('/:restaurantId/ops/processes', authenticate, withRestaurantId, requireOpsFlag, processCtrl.createProcess);
-router.patch('/:restaurantId/ops/processes/:pid', authenticate, withProcessIds, requireOpsFlag, processCtrl.updateProcess);
-router.delete('/:restaurantId/ops/processes/:pid', authenticate, withProcessIds, requireOpsFlag, processCtrl.deleteProcess);
+/**
+ * Every `/ops/processes` route, built from the pieces above. `idParams` picks
+ * which path params `validateObjectId` checks — `restaurantId` alone for the
+ * collection routes, plus `pid` for the single-process ones.
+ *
+ * Order is load-bearing (finding D): role/tenant identity first
+ * (`requireOwnerOrManager`), then id shape, then outlet match, then the
+ * flag check that reads the TARGET outlet's own state last of all.
+ */
+function buildGate(...idParams) {
+  return [...requireOwnerOrManager, validateObjectId(...idParams), requireOutletMatch, requireOpsFlag];
+}
+
+router.get('/:restaurantId/ops/processes', ...buildGate('restaurantId'), processCtrl.listProcesses);
+router.post('/:restaurantId/ops/processes', ...buildGate('restaurantId'), processCtrl.createProcess);
+router.patch('/:restaurantId/ops/processes/:pid', ...buildGate('restaurantId', 'pid'), processCtrl.updateProcess);
+router.delete('/:restaurantId/ops/processes/:pid', ...buildGate('restaurantId', 'pid'), processCtrl.deleteProcess);
 
 export default router;

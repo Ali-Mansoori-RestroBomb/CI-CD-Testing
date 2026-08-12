@@ -151,9 +151,11 @@ export const MODULES = [
     key: 'ops',
     label: 'Operations',
     hint: 'Daily processes, checklists and their history',
+    // See server/src/config/modules.js for why this is a single 'ops'
+    // segment, not 'processes'/'today' — moduleForPath keys off the first
+    // path segment, which is always 'ops' for every route under /ops/*.
     segments: [
-      { key: 'processes', label: 'Build processes' },
-      { key: 'today', label: "Today's tasks" },
+      { key: 'ops', label: 'Operations' },
     ],
     actions: [
       { key: 'tick', label: 'Complete tasks' },
