@@ -485,3 +485,34 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
   }
   return { intent: null };
 }
+
+// ── Availability ────────────────────────────────────────────────────────────
+// Deliberately narrow. In a hot kitchen nobody walks to a screen to tick a box,
+// so breaks are DECLARED by voice — but a regex that reaches too far would
+// swallow ordinary talk and take a chef off the board mid-service.
+const BREAK_RE = /\b(break|chai|khana|lunch)\b.*\b(ja|le|pe|peene)\b|\bbreak\b/i;
+const BACK_RE = /\b(wapas|wapis)\s*(aa\s*)?(gaya|gayi|aagaya)\b|\bfree\s+hoon\b/i;
+
+/**
+ * "break pe ja raha hoon" / "wapas aa gaya" → a status change, else null.
+ *
+ * Coming back is checked first so "break se wapas aa gaya" reads as free rather
+ * than matching the word break and putting them straight back on a break.
+ */
+export function parseAvailability(transcript) {
+  const t = String(transcript || '').toLowerCase();
+  if (BACK_RE.test(t)) return { status: 'free' };
+  if (BREAK_RE.test(t)) return { status: 'break' };
+  return null;
+}
+
+/**
+ * The derived half of availability. A chef with questions in flight is busy
+ * whether or not anyone said so — but a DECLARED break, or a phone that has
+ * gone away, always wins. Routing a ticket to someone who has stepped out is
+ * the failure that makes a kitchen stop trusting the whole thing.
+ */
+export function effectiveStatus(declared, openQuestionCount = 0) {
+  if (declared === 'break' || declared === 'away') return declared;
+  return openQuestionCount > 0 ? 'busy' : 'free';
+}
