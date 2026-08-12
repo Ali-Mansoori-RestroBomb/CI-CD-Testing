@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticate, requireGroupContext } from '../middleware/auth.middleware.js';
 import { enforceGroupPermissions, requireChainOwner } from '../middleware/groupPermissions.middleware.js';
-import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
+import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupOfferItems, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
 import * as groupTarget from '../controllers/groupTarget.controller.js';
 import * as groupTeam from '../controllers/groupTeam.controller.js';
@@ -51,6 +51,9 @@ router.get('/group/reports/export/:report', ...chainGate, exportGroupReport);
 router.get('/group/offers', ...chainGate, getGroupOffers);
 router.post('/group/offers', ...chainGate, createGroupOffers);
 router.patch('/group/offers/toggle', ...chainGate, toggleGroupOffers);
+// The chain console could not read a branch menu before this — the offer form
+// needs dishes to pick from. Names picked here are what travel back on create.
+router.get('/group/offers/items', ...chainGate, getGroupOfferItems);
 
 /**
  * The chain owner's Team screen. Two independent gates: OWNER_ONLY in

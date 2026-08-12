@@ -10,7 +10,9 @@ import { resolveBranchWindow } from '../utils/branchWindow.js';
 import { forEachBranch } from '../services/groupFanout.js';
 import { computeExpenseSummary } from '../utils/expenseSummary.js';
 import Offer from '../models/Offer.js';
+import MenuItem from '../models/MenuItem.js';
 import { createOfferForRestaurant } from '../services/offer.service.js';
+import { resolveItemNames, resolveOfferForBranch } from '../services/chainOfferResolver.service.js';
 import { runSalesReport } from '../services/salesReport.service.js';
 import { SALES_TYPES, mergeSalesByType } from '../utils/salesMerge.js';
 import { computeOfferReport } from '../utils/offerReport.js';
@@ -511,6 +513,37 @@ export async function createGroupOffers(req, res, next) {
     }
 
     res.status(created.length ? 201 : 200).json({ created, skipped, failed });
+  } catch (err) { next(err); }
+}
+
+/**
+ * One branch's menu, so the chain form has dishes to pick from.
+ *
+ * The chain console had no way to read a branch menu before this. Names picked
+ * here are what travel to createGroupOffers — the ids are never sent back up,
+ * because they only mean anything inside this one branch.
+ */
+export async function getGroupOfferItems(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const rid = String(req.query.rid || '');
+    if (!rid) return res.status(400).json({ error: 'rid is required.' });
+
+    // Membership checked before the query, not after: another chain's branch
+    // must miss, not match-then-fail. Same check actGroupApproval makes.
+    const link = group.branches.find((b) => String(b.restaurantId) === rid);
+    if (!link) return res.status(403).json({ error: 'Not a branch of your group.' });
+
+    const items = await MenuItem.find({ restaurantId: rid })
+      .select('_id name price category')
+      .sort({ name: 1 })
+      .lean();
+
+    res.json({
+      restaurantId: rid,
+      items: items.map((i) => ({ id: String(i._id), name: i.name, price: i.price, category: i.category || null })),
+    });
   } catch (err) { next(err); }
 }
 

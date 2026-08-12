@@ -65,7 +65,7 @@ export const GROUP_MODULES = [
     key: 'offers',
     label: 'Chain offers',
     hint: 'Create and toggle offers across branches',
-    segments: [],
+    segments: [{ key: 'items', label: 'Browse branch menus' }],
     actions: [
       { key: 'publish', label: 'Create and toggle offers' },
     ],
