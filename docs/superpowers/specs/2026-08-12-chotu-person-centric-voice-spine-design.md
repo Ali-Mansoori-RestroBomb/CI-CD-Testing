@@ -185,12 +185,32 @@ Form factor: **boom-arm ear-hook, single ear.** The boom puts the mic near the m
 what makes speech usable at 85–95 dB. Single ear is mandatory — the captain must still hear the
 guest and the chef must hear the kitchen.
 
-**Hard requirement: HFP 1.6 with mSBC / wideband speech (16 kHz).** When Android uses a
-headset mic it switches to the Hands-Free Profile; classic HFP is 8 kHz narrowband. The wake
-model is trained at 16 kHz (`n_fft=512, hop=160, 32 mels, 1.0 s window`) and `wakeWord.js`
-feeds it 16 kHz PCM. Upsampled 8 kHz audio does not match the training distribution and
-degrades both wake detection and the biometric. This must be verified on a real unit, not from
-a spec sheet — visually identical generic units vary widely.
+**Strongly preferred: HFP 1.6 with mSBC / wideband speech (16 kHz).** When Android uses a
+headset mic it switches to the Hands-Free Profile; classic HFP (CVSD) is 8 kHz narrowband. The
+wake model is trained at 16 kHz (`n_fft=512, hop=160, 32 mels, 1.0 s window`) and `wakeWord.js`
+feeds it 16 kHz PCM, so narrowband audio does not match the training distribution.
+
+**Verification test.** Do not trust the listing or `adb` output — visually identical generic
+units differ. Record a few seconds through the headset over SCO and inspect the spectrogram:
+energy stopping dead at ~4 kHz means CVSD narrowband; energy up to ~8 kHz means mSBC wideband.
+Unambiguous and device-agnostic.
+
+**Three mitigations make narrowband a degradation rather than a failure. Do all three.**
+
+1. **Match the channel for enrollment.** Speaker verification fails on *mismatch*, not on
+   bandwidth. Enrolling on a clean 16 kHz phone mic and verifying over an 8 kHz SCO link shifts
+   the embedding and collapses cosine similarity into false rejects. Therefore **enrollment
+   happens over the headset, on the same channel used to verify.** `voiceEnrollments[]` is
+   already an array with labels, so a staff member can hold one voiceprint per headset/channel
+   and re-enroll in seconds after a device change. Costs nothing.
+2. **Band-limit augmentation in wake training.** Add a low-pass-to-4 kHz-and-resample-up
+   augmentation to `tools/wakeword/gen_data.py` so the model learns both wideband and narrowband
+   "Suno Chotu" and stops caring which link it gets. Small change to an existing file, one run
+   on an existing pipeline — and it rides along with the proper retrain the current overfit
+   model needs before the pilot anyway.
+3. **Detect at runtime.** The Kotlin app queries the actual SCO sample rate when the link opens
+   and logs it, so the field tells you which units really negotiate mSBC instead of you
+   inferring it from poor accuracy.
 
 Also verify: real dual-mic / CVC noise cancellation, battery sized for a full shift with a
 continuously open SCO link, and grease/heat tolerance.
@@ -216,8 +236,10 @@ voiceprint; guest audio is transcribe-and-discard, never stored.
 
 ## Scope of S0
 
-**In:** staff voice sessions; per-staff self-enroll and 1-to-1 verify; directed whisper with
-priority and deferral; the dialog manager; the TTS provider seam; the station→chef schema field.
+**In:** staff voice sessions; per-staff self-enroll and 1-to-1 verify (**enrolled over the
+headset**, per the channel-matching rule above); directed whisper with priority and deferral;
+the dialog manager; the TTS provider seam; the station→chef schema field; the band-limit
+augmentation in wake training.
 
 Plus **one thin kitchen consumer** so the slice is demonstrable end to end: a single named
 station, one question type ("ready hai kya?"), one status write, one escalation.
@@ -230,6 +252,8 @@ and the Kotlin app (parallel spec).
 1. **Wake accuracy at 90 dB is unproven.** The current model's eval is same-distribution and
    overfit by its own README; `tools/wakeword/metrics.md` is additionally stale (it documents
    the 57 KB baseline, while the shipped model is 1.1 MB after three retrains). Kitchen-noise
-   performance is genuinely unknown until measured.
+   performance is genuinely unknown until measured. The retrain that fixes this is also where
+   the band-limit augmentation lands, and it should regenerate `metrics.md` — real kitchen
+   negatives and a held-out speaker are what make the numbers trustworthy.
 2. **Always-on SCO battery** — accepted, but unvalidated against a real 10–12 hour shift.
 3. **Per-person hardware cost** — one headset per staff member, plus spares.
