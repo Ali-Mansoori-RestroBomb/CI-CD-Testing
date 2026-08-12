@@ -371,14 +371,26 @@ export async function migrateRecipes(restaurantId) {
     // condition sits on the LINE, so it is copied onto every line this rule
     // becomes.
     //
-    // One case still cannot be held: a variant condition on a bill or
-    // order_type rule. RecipeSchema's pre('validate') hook rejects
-    // `when.variantKey` on such a rule (server/src/models/v2/Recipe.js:95-111)
-    // because it is collected once per order with no variant in context — see
-    // the "Once per ORDER" resolution in orderScopes.js — so the line could
-    // never fire. That hook is document middleware and does NOT run on the
-    // `updateOne`/`$push` merge path below, so this check is done explicitly
-    // here rather than relied upon to reject it downstream.
+    // Two cases still cannot be held, both rejected by RecipeSchema's
+    // pre('validate') hook (server/src/models/v2/Recipe.js:95-111):
+    //   - a variant condition on a bill or order_type rule — that rule is
+    //     collected once per order with no variant in context (see the
+    //     "Once per ORDER" resolution in orderScopes.js), so the line could
+    //     never fire.
+    //   - an order-type condition on an order_type rule — that rule already
+    //     matches one order type via its own `match`, so a line-level
+    //     order-type condition on top of it is redundant at best and, if it
+    //     names a different order type, a contradiction that would silently
+    //     never fire at worst.
+    // That hook is document middleware and does NOT run on the
+    // `updateOne`/`$push` merge path below, so both checks are done
+    // explicitly here rather than relied upon to reject them downstream.
+    // Neither combination is reachable through either writer of PackagingRule
+    // today: packagingRule.controller.js nulls variantMatch/orderTypeMatch
+    // whenever scope !== 'dish' (create and update), and setup-radhe-packaging.js
+    // only ever writes scope: 'dish' in the first place. But a migration must
+    // not throw uncaught and leave a partial write if some future writer
+    // produces one anyway.
     const when = {
       orderType: pr.orderTypeMatch || null,
       variantKey: pr.variantMatch || null,
@@ -389,6 +401,14 @@ export async function migrateRecipes(restaurantId) {
         reason: 'packaging_rule_variant_on_bill',
         ref: String(pr.match || ''),
         detail: `Packaging rule applies to one size but is scoped per ${scope}, which is collected once per order with no size in context. Re-create it as a dish rule after cutover.`,
+      });
+      continue;
+    }
+    if (when.orderType && scope === 'order_type') {
+      flagged.push({
+        reason: 'packaging_rule_order_type_on_order_type',
+        ref: String(pr.match || ''),
+        detail: `Packaging rule already matches order type "${pr.match}" via its own scope — an order-type condition on top of that is either redundant or a contradiction, and a contradiction would silently never fire. Remove the condition before migrating.`,
       });
       continue;
     }

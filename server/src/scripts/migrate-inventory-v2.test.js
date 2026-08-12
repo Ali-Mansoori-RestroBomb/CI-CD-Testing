@@ -558,6 +558,50 @@ describe('migrateRecipes', () => {
         'the bill-scope rule must not have been created unconditionally');
     });
 
+    it('(f2) a variant condition on an ORDER_TYPE rule also refuses — the guard is not bill-only', async () => {
+      // Unreachable through the app today (packagingRule.controller.js nulls
+      // variantMatch/orderTypeMatch whenever scope !== 'dish'), but the guard
+      // checks `scope === 'bill' || scope === 'order_type'` and only the bill
+      // half was pinned by a test — this closes that gap.
+      const { legacy: ing } = await seedIngredient('Delivery bag');
+      await PackagingRule.create({
+        restaurantId: RID, name: 'Order-type variant rule', active: true, scope: 'order_type', match: 'delivery',
+        variantMatch: 'small',
+        items: [{ ingredientId: ing._id, quantity: 1 }],
+      });
+
+      const res = await mig.migrateRecipes(RID);
+      assert.ok(
+        (res.flagged || []).some((f) => f.reason === 'packaging_rule_variant_on_bill'),
+        'a variant condition on an order_type rule must refuse the same as on a bill rule',
+      );
+      assert.equal(await RecipeV2.countDocuments({ restaurantId: RID, scope: 'order_type' }), 0,
+        'the order_type-scope rule must not have been created unconditionally');
+    });
+
+    it('(h) an order-type condition on an ORDER_TYPE rule refuses — redundant with its own scope', async () => {
+      // Also unreachable through the app today, for the same reason as (f2).
+      // An order_type rule's `match` already names the order type, so a
+      // line-level order-type condition on top of it can only be redundant or
+      // a silent contradiction — RecipeSchema's validator rejects it, and the
+      // migration must refuse it rather than let RecipeV2.create() throw
+      // uncaught mid-run.
+      const { legacy: ing } = await seedIngredient('Dine-in tray');
+      await PackagingRule.create({
+        restaurantId: RID, name: 'Order-type redundant rule', active: true, scope: 'order_type', match: 'delivery',
+        orderTypeMatch: 'delivery',
+        items: [{ ingredientId: ing._id, quantity: 1 }],
+      });
+
+      const res = await mig.migrateRecipes(RID);
+      assert.ok(
+        (res.flagged || []).some((f) => f.reason === 'packaging_rule_order_type_on_order_type'),
+        'refused with its own reason, not silently dropped and not migrated unconditionally',
+      );
+      assert.equal(await RecipeV2.countDocuments({ restaurantId: RID, scope: 'order_type' }), 0,
+        'the order_type-scope rule must not have been created unconditionally');
+    });
+
     it('(g) the Radhe shape migrates whole: 36 conditioned dish rules', async () => {
       const mi = await MenuItem.create({ restaurantId: RID, category: 'Test', name: 'Bowl cake', price: 150 });
       for (let i = 0; i < 36; i += 1) {
