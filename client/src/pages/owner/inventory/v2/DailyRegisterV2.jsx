@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useRestaurant } from '../../../../context/RestaurantContext.jsx';
-import { getRegister } from '../../../../api/registerV2.js';
-import { fmt } from './format.js';
+import { getRegister, patchRegister } from '../../../../api/registerV2.js';
+import RegisterRow from './RegisterRow.jsx';
 
 /** Today in the browser's own calendar, as YYYY-MM-DD. */
 function todayKey() {
@@ -31,9 +31,8 @@ function todayKey() {
  * renders that order and never re-sorts: a client sort is how that ordering
  * silently stops holding the moment a filter or tab gets added later.
  *
- * Read-only for now — counting a row (PATCH) and closing the register
- * (submit/reopen) are a later task; this screen only opens the register and
- * shows what is due.
+ * Counting a row (PATCH, via RegisterRow) saves here. Closing the register
+ * (submit/reopen) is still a later task.
  */
 export default function DailyRegisterV2() {
   const restaurant = useRestaurant();
@@ -59,6 +58,17 @@ export default function DailyRegisterV2() {
   }, [rid, date]);
 
   useEffect(() => { load(); }, [load]);
+
+  const saveEntry = useCallback(async (entry) => {
+    if (!rid) return;
+    setError('');
+    try {
+      const res = await patchRegister(rid, date, { entries: [entry] });
+      setData((prev) => ({ ...prev, ...res.data }));
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Could not save that count');
+    }
+  }, [rid, date]);
 
   // Grouping, not sorting: the server has already decided both the group
   // order (`locations`) and each row's position within its group (`rows`).
@@ -108,20 +118,7 @@ export default function DailyRegisterV2() {
           </h2>
           <ul className="space-y-2">
             {rows.map((row) => (
-              <li
-                key={row.ingredientId}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2"
-              >
-                <div className="flex min-h-[44px] items-center justify-between gap-3">
-                  <span className="truncate text-sm font-medium text-slate-900">{row.name}</span>
-                  <span
-                    data-testid={`expected-${row.ingredientId}`}
-                    className="shrink-0 text-xs text-slate-500"
-                  >
-                    should be {fmt(row.expected)} {row.unit}
-                  </span>
-                </div>
-              </li>
+              <RegisterRow key={row.ingredientId} row={row} onSave={saveEntry} />
             ))}
           </ul>
         </section>
