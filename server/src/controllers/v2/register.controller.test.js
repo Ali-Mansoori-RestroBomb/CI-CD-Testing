@@ -256,3 +256,128 @@ describe('getRegister', () => {
     await assertInvariant();
   });
 });
+
+describe('patchRegister', () => {
+  async function openRegisterWith(stock = 10) {
+    const ing = await make({ name: 'Paneer', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: stock }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    return ing;
+  }
+
+  it('(a) saves a count and returns the recomputed band, without moving stock', async () => {
+    const ing = await openRegisterWith(10);
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -5 }], { type: 'consumption', referenceType: 'order' });
+    const before = (await Ingredient.findById(ing._id).lean()).stock;
+
+    const res = mockRes();
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 4 }] } }),
+      res, (e) => { throw e; },
+    );
+
+    assert.equal(res.body.rows[0].counted, 4);
+    assert.equal(res.body.rows[0].band, 'red');
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, before, 'a patch must not move stock');
+    await assertInvariant();
+  });
+
+  it('(b) writes NO ledger row — this is the per-keystroke bug the slice removes', async () => {
+    const ing = await openRegisterWith(10);
+    const before = await StockLog.countDocuments({ restaurantId: RID });
+
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 9 }] } }),
+      mockRes(), (e) => { throw e; },
+    );
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 9.5 }] } }),
+      mockRes(), (e) => { throw e; },
+    );
+
+    assert.equal(await StockLog.countDocuments({ restaurantId: RID }), before);
+    await assertInvariant();
+  });
+
+  it('(c) a null count clears the entry, and is not the same as zero', async () => {
+    const ing = await openRegisterWith(10);
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 0 }] } }),
+      mockRes(), (e) => { throw e; },
+    );
+    let doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.entries[0].counted, 0);
+
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: null }] } }),
+      mockRes(), (e) => { throw e; },
+    );
+    doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.entries[0].counted, null);
+    assert.equal(doc.entries[0].band, null);
+  });
+
+  it('(d) the reason and note are saved', async () => {
+    const ing = await openRegisterWith(10);
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 2, varianceReason: 'theft', varianceNote: 'back door open' }] } }),
+      mockRes(), (e) => { throw e; },
+    );
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.entries[0].varianceReason, 'theft');
+    assert.equal(doc.entries[0].varianceNote, 'back door open');
+  });
+
+  it('(e) an unknown variance reason is refused before anything is written', async () => {
+    const ing = await openRegisterWith(10);
+    const res = mockRes();
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 2, varianceReason: 'cooking_error' }] } }),
+      res, (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 400);
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.entries[0].counted, null, 'nothing may be saved on a rejected patch');
+  });
+
+  it('(f) a negative count is refused', async () => {
+    const ing = await openRegisterWith(10);
+    const res = mockRes();
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: -1 }] } }),
+      res, (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 400);
+  });
+
+  it('(g) an ingredient that is not on this register is ignored, not an error', async () => {
+    await openRegisterWith(10);
+    const stranger = await make({ name: 'Rice', countCadence: 'never' });
+    const res = mockRes();
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(stranger._id), counted: 3 }] } }),
+      res, (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.rows.length, 1);
+  });
+
+  it('(h) a submitted register refuses edits until it is reopened', async () => {
+    await openRegisterWith(10);
+    await DailyStock.updateOne({ restaurantId: RID }, { $set: { status: 'submitted' } });
+    const res = mockRes();
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [] } }), res, (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /reopen/i);
+  });
+
+  it('(i) a register that does not exist yet is a 404, not a silent create', async () => {
+    const res = mockRes();
+    await ctrl.patchRegister(
+      mockReq({ params: { date: '2026-08-09' }, body: { entries: [] } }), res, (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 404);
+  });
+});

@@ -44,5 +44,6 @@ router.delete('/ingredients/:ingredientId', ...guards, ingredients.deleteIngredi
 const registerGuards = [...guards, requireDailyRegisterV2];
 
 router.get('/register/:date', ...registerGuards, register.getRegister);
+router.patch('/register/:date', ...registerGuards, register.patchRegister);
 
 export default router;

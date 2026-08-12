@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import DailyStock from '../../models/v2/DailyStock.js';
+import DailyStock, { VARIANCE_REASONS } from '../../models/v2/DailyStock.js';
 import StockLog from '../../models/v2/StockLog.js';
 import Ingredient from '../../models/v2/Ingredient.js';
 import Restaurant from '../../models/Restaurant.js';
@@ -83,6 +83,58 @@ async function movementSince(restaurantId, ingredientIds, since) {
 }
 
 /**
+ * Build the response body from a register document. Shared by every handler so
+ * the client sees one shape whatever it just did, and so the variance maths has
+ * exactly one implementation.
+ */
+async function buildRegisterBody(restaurantId, doc, dateParam) {
+  const ingredientIds = doc.entries.map((e) => e.ingredientId);
+  const [names, movement, totalActive] = await Promise.all([
+    Ingredient.find({ _id: { $in: ingredientIds }, restaurantId }).select('name').lean(),
+    movementSince(restaurantId, ingredientIds, doc.createdAt),
+    Ingredient.countDocuments({ restaurantId, isActive: true }),
+  ]);
+  const nameById = new Map(names.map((n) => [String(n._id), n.name]));
+
+  const rows = doc.entries.map((e) => {
+    const m = movement.get(String(e.ingredientId)) || { purchases: 0, theoretical: 0 };
+    const purchases = round3(m.purchases);
+    const theoretical = round3(m.theoretical);
+    const v = computeVariance({ opening: e.opening, purchases, theoretical, counted: e.counted });
+    return {
+      ingredientId: String(e.ingredientId),
+      name: nameById.get(String(e.ingredientId)) || '(deleted)',
+      unit: e.unit,
+      location: e.location || 'unassigned',
+      opening: round3(e.opening),
+      purchases,
+      theoretical,
+      expected: round3(e.opening + purchases - theoretical),
+      counted: e.counted,
+      variance: v.variance,
+      variancePercent: v.variancePercent,
+      band: v.band,
+      varianceReason: e.varianceReason,
+      varianceNote: e.varianceNote,
+    };
+  });
+
+  return {
+    date: dateParam,
+    status: doc.status,
+    rows,
+    locations: [...new Set(rows.map((r) => r.location))].sort(),
+    summary: {
+      due: rows.length,
+      total: totalActive,
+      counted: rows.filter((r) => r.counted !== null && r.counted !== undefined).length,
+      amber: rows.filter((r) => r.band === 'amber').length,
+      red: rows.filter((r) => r.band === 'red').length,
+    },
+  };
+}
+
+/**
  * GET /register/:date — open the register, creating it on first call.
  *
  * `opening` is snapshotted once, at creation, and never re-read. Everything
@@ -128,53 +180,70 @@ export async function getRegister(req, res, next) {
       );
     }
 
-    const ingredientIds = doc.entries.map((e) => e.ingredientId);
-    const [names, movement] = await Promise.all([
-      Ingredient.find({ _id: { $in: ingredientIds }, restaurantId }).select('name').lean(),
-      movementSince(restaurantId, ingredientIds, doc.createdAt),
-    ]);
-    const nameById = new Map(names.map((n) => [String(n._id), n.name]));
+    res.json(await buildRegisterBody(restaurantId, doc, req.params.date));
+  } catch (err) {
+    next(err);
+  }
+}
 
-    const rows = doc.entries.map((e) => {
-      const m = movement.get(String(e.ingredientId)) || { purchases: 0, theoretical: 0 };
-      const purchases = round3(m.purchases);
-      const theoretical = round3(m.theoretical);
-      const v = computeVariance({
-        opening: e.opening, purchases, theoretical, counted: e.counted,
-      });
-      return {
-        ingredientId: String(e.ingredientId),
-        name: nameById.get(String(e.ingredientId)) || '(deleted)',
-        unit: e.unit,
-        location: e.location || 'unassigned',
-        opening: round3(e.opening),
-        purchases,
-        theoretical,
-        expected: round3(e.opening + purchases - theoretical),
-        counted: e.counted,
-        variance: v.variance,
-        variancePercent: v.variancePercent,
-        band: v.band,
-        varianceReason: e.varianceReason,
-        varianceNote: e.varianceNote,
-      };
-    });
+/**
+ * PATCH /register/:date — save counts and reasons. Moves NO stock.
+ *
+ * Legacy `patchDailyStock` called the stock mutator on every save, so typing
+ * "4" and then "4.2" moved stock twice and left two ledger rows behind. The
+ * register is a worksheet: it touches stock exactly once, at submit.
+ *
+ * Do not add a stock write here. If you find yourself wanting one, the bug is
+ * elsewhere.
+ */
+export async function patchRegister(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const date = parseRegisterDate(req.params.date);
+    if (!date) return bad(res, 'Date must be YYYY-MM-DD');
 
-    const totalActive = await Ingredient.countDocuments({ restaurantId, isActive: true });
+    const updates = req.body?.entries;
+    if (!Array.isArray(updates)) return bad(res, 'entries array required');
 
-    res.json({
-      date: req.params.date,
-      status: doc.status,
-      rows,
-      locations: [...new Set(rows.map((r) => r.location))].sort(),
-      summary: {
-        due: rows.length,
-        total: totalActive,
-        counted: rows.filter((r) => r.counted !== null && r.counted !== undefined).length,
-        amber: rows.filter((r) => r.band === 'amber').length,
-        red: rows.filter((r) => r.band === 'red').length,
-      },
-    });
+    // Validate everything before writing anything, so a bad reason on the
+    // fourth row cannot leave the first three saved.
+    for (const u of updates) {
+      if (u.counted !== undefined && u.counted !== null) {
+        const n = Number(u.counted);
+        if (!Number.isFinite(n)) return bad(res, 'Counts must be numbers');
+        if (n < 0) return bad(res, 'A count cannot be negative');
+      }
+      if (u.varianceReason !== undefined && u.varianceReason !== null && u.varianceReason !== ''
+          && !VARIANCE_REASONS.includes(u.varianceReason)) {
+        return bad(res, 'Pick a reason from the list');
+      }
+    }
+
+    const doc = await DailyStock.findOne({ restaurantId, date });
+    if (!doc) return res.status(404).json({ error: 'No register open for that date' });
+    if (doc.status === 'submitted') {
+      return bad(res, 'This register is closed. Reopen it before editing.');
+    }
+
+    for (const u of updates) {
+      const entry = doc.entries.find((e) => String(e.ingredientId) === String(u.ingredientId));
+      if (!entry) continue; // not on this register — silently ignored, not an error
+      if (u.counted !== undefined) {
+        entry.counted = u.counted === null ? null : round3(u.counted);
+        if (entry.counted === null) {
+          entry.variance = null;
+          entry.variancePercent = null;
+          entry.band = null;
+        }
+      }
+      if (u.varianceReason !== undefined) {
+        entry.varianceReason = u.varianceReason === '' ? null : u.varianceReason;
+      }
+      if (u.varianceNote !== undefined) entry.varianceNote = u.varianceNote;
+    }
+
+    await doc.save();
+    res.json({ ok: true, ...(await buildRegisterBody(restaurantId, doc, req.params.date)) });
   } catch (err) {
     next(err);
   }
