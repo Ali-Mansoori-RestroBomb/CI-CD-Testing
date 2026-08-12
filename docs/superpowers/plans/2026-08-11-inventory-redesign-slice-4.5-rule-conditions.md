@@ -486,7 +486,7 @@ The rules:
 
 `servable()` has no order-type argument and should not gain one: sold-out is a property of the dish on the menu, not of a channel. Ignoring `when.orderType` entirely is the correct reading, not a shortcut.
 
-`servableAnyVariant` and `servableAnyVariantDetail` fold over every variant descriptor, so a variant-conditioned line naturally constrains only the descriptor it names once `servableFromLines` respects the variant it was passed.
+`servableAnyVariant` and `servableAnyVariantDetail` fold over every variant descriptor once `servableFromLines` respects the variant it was passed. That fold is not automatic: `variantDescriptors` has to be told about every size a line's `when.variantKey` names, not only the ones some other line's `variants[]` happens to declare, or a variant-conditioned line constrains only the descriptors it can see — which, for a rule with no `variants[]` at all, is none, and the line silently never constrains anything.
 
 - [ ] **Step 1: Write the failing test**
 
