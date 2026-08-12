@@ -30,6 +30,41 @@ export function bestMatch(vec, enrollments, threshold) {
   return best && best.score >= threshold ? best : null;
 }
 
+/**
+ * "Is this really the person logged into this phone?" — a 1-to-1 verify.
+ *
+ * With own-phone/own-login the SESSION already answers WHO this is, so searching
+ * every voiceprint in the restaurant (bestMatch, above) only adds false-accept
+ * risk. This narrows the question to one person, which is far more accurate at
+ * the same threshold.
+ *
+ * Same-channel prints win because speaker verification fails on channel
+ * MISMATCH, not on bandwidth: a print captured on a clean phone mic scores badly
+ * against audio arriving over an 8 kHz Bluetooth SCO link, even for the same
+ * person. Falls back to any of their prints when none match, since a weaker
+ * comparison beats no comparison.
+ *
+ * No enrollment for this person → ok:true. They are NOT blocked from working:
+ * the wake word (L1) still applies, and the print is a hardening step rather
+ * than a licence to use the system.
+ */
+export function verifyOwner(vec, enrollments, { staffId, channel, threshold }) {
+  const mine = (enrollments || []).filter(
+    (e) => e?.vector?.length && String(e.staffId) === String(staffId),
+  );
+  if (!mine.length) return { ok: true, score: 1, matchedChannel: null };
+
+  const sameChannel = mine.filter((e) => e.channel === channel);
+  const pool = sameChannel.length ? sameChannel : mine;
+
+  let best = null;
+  for (const e of pool) {
+    const score = cosine(vec, e.vector);
+    if (!best || score > best.score) best = { score, matchedChannel: e.channel ?? null };
+  }
+  return { ok: best.score >= threshold, score: best.score, matchedChannel: best.matchedChannel };
+}
+
 async function defaultCreateSession(modelUrl) {
   return ort.InferenceSession.create(modelUrl, { executionProviders: ['wasm'] });
 }
