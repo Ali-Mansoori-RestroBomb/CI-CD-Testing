@@ -359,14 +359,38 @@ Expected: PASS (4/4)
 
 - [ ] **Step 5: Register the routes**
 
-In `server/src/routes/pairing.routes.js`, mirroring the print-agent lines already there:
+In `server/src/routes/pairing.routes.js`, alongside the print-agent routers already there. The existing routers are mounted under `/api/v1/restaurants/me/print-agent` and `/api/v1/print-agent`, so KDS pairing needs **its own two routers** — a kitchen screen must not be paired through a `print-agent` URL:
 
 ```js
-restaurantPairingRouter.post('/kds/pair/start', requireOwnerOrManager, startKdsPairing);
-publicPairingRouter.post('/kds/pair/claim', claimRateLimit, claimKdsPairing);
+const CLAIM_RATE_LIMIT = {
+  windowMs: 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'too_many_requests' },
+};
+const claimRateLimit = rateLimit(CLAIM_RATE_LIMIT);
+const kdsClaimRateLimit = rateLimit(CLAIM_RATE_LIMIT);
+
+/** Authenticated start — mounted under /api/v1/restaurants/me/kds in app.js */
+export const restaurantKdsRouter = express.Router();
+restaurantKdsRouter.post('/pair/start', requireOwnerOrManager, startKdsPairing);
+
+/** Public claim — mounted under /api/v1/kds in app.js */
+export const publicKdsRouter = express.Router();
+publicKdsRouter.post('/pair/claim', kdsClaimRateLimit, claimKdsPairing);
 ```
 
-Add `startKdsPairing, claimKdsPairing` to the existing import from `../controllers/pairing.controller.js`.
+Separate limiter instances so a print agent retrying its claim cannot spend a TV's budget — both sit behind one restaurant NAT IP.
+
+Add `startKdsPairing, claimKdsPairing` to the existing import from `../controllers/pairing.controller.js`, and mount the new routers in `server/src/app.js` next to the existing pairing mounts (~lines 325-326):
+
+```js
+app.use('/api/v1/restaurants/me/kds', restaurantKdsRouter);
+app.use('/api/v1/kds', publicKdsRouter);
+```
+
+Final paths: `POST /api/v1/restaurants/me/kds/pair/start` and `POST /api/v1/kds/pair/claim` — matching the Interfaces block above, which Tasks 5 and 7 code against.
 
 - [ ] **Step 6: Confirm print-agent pairing still passes**
 
@@ -1029,3 +1053,85 @@ git commit -m "feat(kds): Android TV app — pair once, then the board"
 **Type consistency:** `deviceId` is used throughout (never `agentId`) for screens; `ClaimResult { token, serverUrl }` matches the server's `{ token, serverUrl }`; `allowKdsDevice` is the single exported middleware name.
 
 **Known risk:** Step 6 of Task 7 introduces a `?kdsToken=` handoff into the web app — the only place the device token touches the browser. It must be stripped from the URL immediately and never logged. If that feels too loose at implementation time, the alternative is a TWA-injected header via a custom Chrome service, which is more work but keeps the token out of any URL.
+
+---
+
+### Task 8: A device session in the browser
+
+Added after Task 7, which found that a paired TV pairs, stores its token, opens the TWA — and sees the login page. The dashboard's auth is cookie-based end to end, so nothing on the client spends the device token. This task closes that.
+
+**Files:**
+- Create: `server/src/routes/kdsBootstrap.routes.js`
+- Create: `server/src/controllers/kdsBootstrap.controller.js`
+- Create: `server/src/controllers/kdsBootstrap.test.js`
+- Modify: `server/src/controllers/pairing.controller.js` (`claimKdsPairing` response)
+- Modify: `server/src/app.js` (mount the bootstrap router)
+- Modify: `client/src/api/axiosInstance.js` (Bearer for a device session)
+- Modify: `client/src/App.jsx` (`captureKdsDeviceToken` already exists — export a reader)
+- Modify: the `ProtectedOwner` guard and `OwnerLayout` restaurant bootstrap
+- Modify: `client/src/hooks/useSocket.js` (or wherever `auth: { token }` is built)
+- Test: `client/src/__tests__/kdsDeviceSession.test.jsx`
+
+**Interfaces:**
+- Consumes: `allowKdsDevice` / `kdsScreenOr` (Task 3-4); `captureKdsDeviceToken` and the `rb-kds-device-token` localStorage key (Task 7); the `kdsToken` socket handshake branch (Task 4).
+- Produces: `GET /api/v1/kds/bootstrap` → the minimal restaurant shape the board needs; `claimKdsPairing` response gains `restaurantId`.
+
+**The security boundary this task must not breach.** The eight-route allowlist exists so a TV lifted from a kitchen is not a way into the books. `/restaurants/me` returns the entire restaurant document — plan tier, integration state, every setting — so it must **not** be added to the allowlist. The bootstrap route returns only what `/kitchen` actually reads, and nothing else.
+
+- [ ] **Step 1: Write the failing server test**
+
+Determine what the board genuinely needs by reading what `KitchenDisplay.jsx`, `RailView.jsx`, `CafeView.jsx` and `kitchenDisplayEnabled()` consume from `RestaurantContext` — do not guess, and do not copy the whole document "to be safe". Write the test to assert the response contains exactly those fields and, explicitly, that it does **not** contain `plan`, `integrations`, `printAgents`, `kdsDevices`, `paymentGateway` or any other credential-bearing field.
+
+```js
+// server/src/controllers/kdsBootstrap.test.js — shape of the assertions
+test('a paired screen gets only what the board reads', async () => {
+  const res = await request(app).get('/api/v1/kds/bootstrap')
+    .set('Authorization', `Bearer ${deviceToken}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.name, 'Test Kitchen');
+  for (const secret of ['plan', 'integrations', 'printAgents', 'kdsDevices', 'paymentGateway', 'settings.paymentGateway']) {
+    assert.equal(res.body[secret], undefined, `${secret} must not reach a screen`);
+  }
+});
+
+test('a staff JWT is refused — this route is for devices', async () => {
+  const res = await request(app).get('/api/v1/kds/bootstrap')
+    .set('Authorization', `Bearer ${ownerJwt}`);
+  assert.equal(res.status, 401);
+});
+```
+
+- [ ] **Step 2: Run it, watch it fail**
+
+Run: `cd server && node --test src/controllers/kdsBootstrap.test.js`
+Expected: FAIL — the route does not exist, so every case 404s.
+
+- [ ] **Step 3: Build the route**
+
+Mount it under `/api/v1/kds` beside the existing claim route, guarded so only a device reaches it. Project the fields in the Mongo query itself rather than fetching the document and deleting keys — a projection cannot leak a field somebody adds to the schema later, and a delete-list can.
+
+- [ ] **Step 4: Add `restaurantId` to the claim response**
+
+Task 7 found the TV cannot detect its own revocation because it has no restaurant id to build an allowlisted URL with. Add it to `claimKdsPairing`'s response. Update the existing claim tests to assert it.
+
+- [ ] **Step 5: Run both server suites**
+
+Run: `cd server && node --test src/controllers/kdsBootstrap.test.js src/controllers/kdsPairing.test.js`
+Expected: PASS.
+
+- [ ] **Step 6: Write the failing client test**
+
+Cover: axios attaches `Authorization: Bearer <device token>` when a device token is stored and no staff session exists; it does **not** attach one for a logged-in human; `ProtectedOwner` admits a device session to `/kitchen` and still bounces it from every other owner route; the socket connects with `auth: { kdsToken }` on the device path; and a 401 on a device request shows "This screen was removed" rather than redirecting to `/login`.
+
+- [ ] **Step 7: Run it, watch it fail; then implement; then run it again**
+
+Run: `cd client && npx vitest run src/__tests__/kdsDeviceSession.test.jsx`
+
+The device path must be a **branch**, not a new default: a logged-in human's request path, guard behaviour and socket auth must be byte-identical to today. Assert that, don't assume it.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add server/src/routes/kdsBootstrap.routes.js server/src/controllers/kdsBootstrap.controller.js server/src/controllers/kdsBootstrap.test.js server/src/controllers/pairing.controller.js server/src/app.js client/src/api/axiosInstance.js client/src/App.jsx client/src/hooks/useSocket.js client/src/__tests__/kdsDeviceSession.test.jsx
+git commit -m "feat(kds): a paired screen can actually render the board"
+```

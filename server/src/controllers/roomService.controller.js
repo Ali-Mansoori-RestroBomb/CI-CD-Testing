@@ -8,6 +8,7 @@ import { sendPushForNewOrder } from '../services/push.service.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
 import { restoreOrderStock } from './orderApproval.controller.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 async function getRestaurantWithSlug(restaurantId, select = 'name slug') {
   const restaurant = await Restaurant.findById(restaurantId).select(select).lean();
@@ -132,7 +133,7 @@ export async function approveOrder(req, res, next) {
     const io = req.app.get('io');
     if (io) {
       const payload = order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:new', payload);
+      emitToBoards(io, restaurantId, 'order:new', payload);
       io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
     }
     sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));

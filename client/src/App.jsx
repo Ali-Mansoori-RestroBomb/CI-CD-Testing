@@ -3,11 +3,12 @@ import { lazy, Suspense, useState, useEffect } from 'react';
 import { useAuthStore } from './store/authStore.js';
 import { useRestaurant } from './context/RestaurantContext.jsx';
 import { kitchenDisplayEnabled } from './utils/kitchenDisplay.js';
+import { captureKdsDeviceToken } from './utils/kdsDeviceToken.js';
 import { PageLoader } from './components/ui/BrandLoader.jsx';
 import OwnerLogin from './pages/owner/OwnerLogin.jsx';
 // Eager: login, layouts, route gates, landing — needed for first paint / to host lazy children.
 import SuperadminLogin from './pages/superadmin/SuperadminLogin.jsx';
-import OwnerLayout from './layouts/OwnerLayout.jsx';
+import OwnerRoot from './layouts/OwnerRoot.jsx';
 import GroupLayout from './layouts/GroupLayout.jsx';
 import ReportsLayout from './layouts/ReportsLayout.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
@@ -116,16 +117,28 @@ const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
  * An outlet on printed tickets has no board. /kitchen still resolves — it is
  * bookmarked on counter tablets and bound to the `k` shortcut — but it explains
  * itself instead of rendering an empty board or bouncing somewhere unexpected.
+ *
+ * `.kds-board` is the one hook every KDS view (RailView, CafeView, the generic
+ * fallback, KitchenDisplayOff) shares — see index.css's scoped `:focus-visible`
+ * rule, which targets D-pad-navigable focus rings at this subtree only.
  */
 function KitchenRoute() {
   const restaurant = useRestaurant();
-  return kitchenDisplayEnabled(restaurant) ? <KitchenDisplay /> : <KitchenDisplayOff />;
+  return (
+    <div className="kds-board">
+      {kitchenDisplayEnabled(restaurant) ? <KitchenDisplay /> : <KitchenDisplayOff />}
+    </div>
+  );
 }
 
 function App() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    // The user is whatever the last session left in localStorage — which is exactly
+    // the signal wanted here: a browser that belongs to a person does not take a
+    // device token off a URL, however that URL reached it.
+    captureKdsDeviceToken({ user: useAuthStore.getState().user });
     useAuthStore.getState().restoreSession().finally(() => setReady(true));
   }, []);
 
@@ -159,7 +172,10 @@ function App() {
           <Route path="offers" element={<Suspense fallback={<PageLoader />}><GroupOffers /></Suspense>} />
           <Route path="branches" element={<Suspense fallback={<PageLoader />}><GroupBranches /></Suspense>} />
         </Route>
-        <Route path="/" element={<OwnerLayout />}>
+        {/* OwnerRoot picks the dashboard shell or, for a paired kitchen screen, the
+            board's own shell. The child routes below are shared — a screen only ever
+            reaches `kitchen`, which ProtectedOwner enforces. */}
+        <Route path="/" element={<OwnerRoot />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="brain" element={<Suspense fallback={<PageLoader />}><BrainPage /></Suspense>} />

@@ -16,12 +16,17 @@ __pycache__/
 .superpowers/
 data/scraped/
 
-# Android print agent
+# Android print agent + Android TV KDS
 /print-agent-android/.gradle/
 /print-agent-android/app/build/
+/print-agent-android/tv-kds/build/
 /print-agent-android/local.properties
 /print-agent-android/keystore.properties
 /print-agent-android/*.keystore
+# The TV KDS release keystore. Unlike the print agent's, losing it is not
+# recoverable by rebuilding: the SHA-256 in assetlinks.json is derived from it,
+# so a new key means editing that file AND reinstalling on every paired TV.
+/print-agent-android/*.jks
 /print-agent-android/restrobomb-print-agent.keystore
 
 # SDD scratch (briefs/reports/diffs)

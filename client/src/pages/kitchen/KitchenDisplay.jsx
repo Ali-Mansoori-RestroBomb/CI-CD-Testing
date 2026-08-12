@@ -25,7 +25,10 @@ import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx
 export default function KitchenDisplay() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
-  const restaurantId = user?.restaurantId;
+  // A paired kitchen screen has no user to take the id from — it comes from the
+  // device token instead, via /kds/bootstrap. A human always has user.restaurantId
+  // (ProtectedOwner guarantees it), so the fallback never fires for one.
+  const restaurantId = user?.restaurantId || restaurant?._id;
   const socket = useSocket();
 
   const kitchenSettings = restaurant?.settings?.kitchen;
@@ -77,7 +80,10 @@ export default function KitchenDisplay() {
   // Push notification registration
   useEffect(() => {
     const KEY = 'rb-kds-push-registered';
-    if (localStorage.getItem(KEY) || !restaurantId) return;
+    // `!user` is the paired-screen case: a push subscription belongs to a person,
+    // and prompting for notification permission on an unattended TV — with no one
+    // to answer and nowhere for the notification to go — is not a thing to do.
+    if (localStorage.getItem(KEY) || !restaurantId || !user) return;
     import('../../utils/ownerPush.js').then(async ({ subscribeDashboardPush, isPushSupported }) => {
       if (!isPushSupported()) return;
       try {

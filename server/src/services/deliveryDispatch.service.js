@@ -10,6 +10,7 @@
 import { getOrderPushContext, sendPushForOrder } from './push.service.js';
 import { recordOrderAudit } from './orderAudit.service.js';
 import { notifyRider } from './riderNotify.service.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 /** Statuses from which a run may still be sent out. */
 const DISPATCHABLE = ['preparing', 'ready'];
@@ -72,7 +73,7 @@ export async function dispatchDeliveryOrder(order, { by, userId = null, force = 
   const io = req?.app?.get?.('io');
   if (io) {
     const payload = order.toObject();
-    io.to(`restaurant:${order.restaurantId}`).emit('order:updated', payload);
+    emitToBoards(io, order.restaurantId, 'order:updated', payload);
     io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
   }
 

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore.js';
 import { getGroupMe } from '../api/group.js';
+import { loggedOutLandingPath } from '../utils/kdsDeviceToken.js';
 
 const navItems = [
   {
@@ -80,7 +81,10 @@ export default function GroupLayout() {
   }, []);
 
   if (!useAuthStore.getState().isGroup()) {
-    return <Navigate to="/login" replace />;
+    // Same shared rule as ProtectedOwner: anyone with a session goes to /login as
+    // before; a paired kitchen screen goes back to its board rather than being
+    // shown a login form it can never fill in.
+    return <Navigate to={loggedOutLandingPath(useAuthStore.getState().user)} replace />;
   }
 
   const handleLogout = async () => {

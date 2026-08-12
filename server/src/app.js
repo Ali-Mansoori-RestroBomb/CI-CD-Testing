@@ -58,7 +58,11 @@ import aggregatorRoutes from './routes/aggregator.routes.js';
 import aggregatorWebhookRoutes from './routes/aggregator.webhook.routes.js';
 import superadminAggregatorRoutes from './routes/superadmin.aggregator.routes.js';
 import superadminWhatsappRoutes from './routes/superadmin.whatsapp.routes.js';
-import { restaurantPairingRouter, publicPairingRouter } from './routes/pairing.routes.js';
+import {
+  restaurantPairingRouter, publicPairingRouter,
+  restaurantKdsRouter, publicKdsRouter,
+} from './routes/pairing.routes.js';
+import { kdsBootstrapRouter } from './routes/kdsBootstrap.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import connectRoutes from './routes/connect.routes.js';
 import connectFunnelRoutes from './routes/connectFunnel.routes.js';
@@ -324,6 +328,11 @@ app.use('/api/v1/restaurants/:rid/aggregator', aggregatorRoutes);
 app.use('/api/v1/restaurants/:restaurantId/notifications', notificationRoutes);
 app.use('/api/v1/restaurants/me/print-agent', restaurantPairingRouter);
 app.use('/api/v1/print-agent', publicPairingRouter);
+app.use('/api/v1/restaurants/me/kds', restaurantKdsRouter);
+app.use('/api/v1/kds', publicKdsRouter);
+// The board's own restaurant read. A screen is NOT allowed /restaurants/me —
+// see controllers/kdsBootstrap.controller.js for what it gets instead, and why.
+app.use('/api/v1/kds', kdsBootstrapRouter);
 app.use('/api/v1/connect', connectRoutes);
 app.use('/api/v1/restaurants', connectPairingRoutes);
 app.use('/api/v1/connect-agent', connectPairClaimRouter);

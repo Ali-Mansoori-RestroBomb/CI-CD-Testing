@@ -276,7 +276,7 @@ export function startWaveFireInterval(io) {
           await order.save();
           if (io) {
             const payload = await enrichOrderPayloadWithQueuePosition(order);
-            io.to(`restaurant:${order.restaurantId}`).emit('order:updated', payload);
+            emitToBoards(io, order.restaurantId, 'order:updated', payload);
             io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
             if (order.status === 'ready') {
               io.to(`restaurant:${order.restaurantId}`).emit('order:ready', payload);
@@ -1034,6 +1034,7 @@ export function startAggregatorReconcileCron() {
 }
 
 import AggregatorAlert from '../models/AggregatorAlert.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 /**
  * Every 5 minutes: flag any aggregator order stuck in pending-action state

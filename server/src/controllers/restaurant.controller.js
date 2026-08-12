@@ -11,6 +11,7 @@ import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 import { applyAutoAvailability, clearStockDisables } from '../services/stockMutator.service.js';
 import { buildEscPosOrderReceipt, buildEscPosCalibration, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
+import { disconnectKdsDevice } from '../sockets/order.socket.js';
 
 const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
 
@@ -945,6 +946,65 @@ export async function revokePrintAgent(req, res, next) {
     if (result.matchedCount === 0) {
       return res.status(404).json({ error: 'Agent not found' });
     }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /api/v1/restaurants/me/kds-devices — auth: requireOwnerOrManager.
+ * Paired kitchen screens with liveness.
+ *
+ * `kdsDevices` has no schema default — a restaurant that never paired a screen
+ * has it as `undefined`, not `[]`. That's the very first thing every owner
+ * sees, so the `?? []` below is load-bearing, not decoration.
+ */
+export async function getKdsDevices(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const r = await Restaurant.findById(restaurantId).select('kdsDevices').lean();
+    if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+    const now = Date.now();
+    const devices = (r.kdsDevices ?? []).map((d) => ({
+      deviceId: d.deviceId,
+      deviceLabel: d.deviceLabel || 'Kitchen screen',
+      version: d.version || null,
+      lastSeenAt: d.lastSeenAt || null,
+      connected: !!d.lastSeenAt && now - new Date(d.lastSeenAt).getTime() < AGENT_STALE_MS,
+    }));
+    res.json({ devices, total: devices.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * DELETE /api/v1/restaurants/me/kds-devices/:deviceId — auth: requireOwnerOrManager.
+ * Removes the paired screen AND drops its live socket immediately.
+ *
+ * `$pull` alone only closes the HTTP half of this: a screen with an open
+ * socket keeps receiving the live feed until something drops it, and a TV
+ * powered on in a kitchen never reconnects on its own to pick up the refusal.
+ * `findOneAndUpdate` with the default `new: false` hands back the pre-update
+ * document, so the token is read before the row disappears; `disconnectKdsDevice`
+ * then drops exactly that screen's socket, scoped by token so revoking one
+ * screen never touches another one paired in the same kitchen.
+ */
+export async function revokeKdsDevice(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const { deviceId } = req.params;
+    const before = await Restaurant.findOneAndUpdate(
+      { _id: restaurantId, 'kdsDevices.deviceId': deviceId },
+      { $pull: { kdsDevices: { deviceId } } },
+      { projection: { kdsDevices: 1 } },
+    ).lean();
+    if (!before) return res.status(404).json({ error: 'Device not found' });
+    const removed = (before.kdsDevices ?? []).find((d) => d.deviceId === deviceId);
+    if (removed?.token) await disconnectKdsDevice(restaurantId, removed.token);
     res.json({ ok: true });
   } catch (err) {
     next(err);

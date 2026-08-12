@@ -18,6 +18,7 @@ import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { routeOrderRestore } from '../services/v2/stockRouter.js';
 import { withWholeOrderRestoreClaim } from '../services/v2/orderStockClaim.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 // ── Shared restore helper ────────────────────────────────────────────────────
 
@@ -82,7 +83,7 @@ export async function approveOrder(req, res, next) {
     const io = req.app.get('io');
     if (io) {
       const payload = order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:new', payload);
+      emitToBoards(io, restaurantId, 'order:new', payload);
       io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
     }
     sendPushForNewOrder(restaurantId, order).catch((err) =>

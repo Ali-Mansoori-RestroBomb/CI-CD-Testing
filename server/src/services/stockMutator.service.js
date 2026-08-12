@@ -7,6 +7,8 @@ import Restaurant from '../models/Restaurant.js';
 import { getIO } from '../sockets/io.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
+import { isMongoId } from '../utils/mongoId.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 /**
  * Single write path for Ingredient.currentStock.
@@ -71,8 +73,14 @@ export async function updateIngredientStock(restaurantId, updates, meta = {}) {
   const logs = [];
   const type = sourceToLogType(meta.source);
   const referenceType = meta.referenceType || sourceToReferenceType(meta.source);
-  const performedBy = meta.performedBy && mongoose.Types.ObjectId.isValid(meta.performedBy)
-    ? new mongoose.Types.ObjectId(meta.performedBy)
+  // Not every principal is a user: a paired kitchen screen rejects a ticket as
+  // `kds:<deviceId>`. `ObjectId.isValid` would let a 12-character one through to
+  // a constructor that throws under bson 6 — and that throw escapes all the way
+  // out through routeOrderRestore to a caller that swallows it, so the visible
+  // failure would not be a missing name on a ledger row, it would be stock
+  // silently never given back. isMongoId is the exact 24-hex test.
+  const performedBy = isMongoId(meta.performedBy)
+    ? new mongoose.Types.ObjectId(String(meta.performedBy))
     : undefined;
   for (const u of updates) {
     if (!u.ingredientId) continue;
@@ -504,7 +512,7 @@ export function emitAvailabilityChange(restaurantId, menuItemIds, reason = 'stoc
       ts: Date.now(),
       changes: [...pending.entries()].map(([menuItemId, r]) => ({ menuItemId, reason: r })),
     };
-    io.to(`restaurant:${restaurantId}`).emit('menu:availability_changed', payload);
+    emitToBoards(io, restaurantId, 'menu:availability_changed', payload);
     io.of('/customer').to(`menu:${restaurantId}`).emit('menu:availability_changed', payload);
   }, DEBOUNCE_MS);
   timersByRestaurant.set(restaurantId, timer);

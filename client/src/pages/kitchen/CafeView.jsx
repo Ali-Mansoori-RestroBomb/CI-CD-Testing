@@ -11,6 +11,7 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconKitchen } from '../../components/icons/index.jsx';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
 import BatchCard from './components/BatchCard.jsx';
+import MadeItemsSection from './components/MadeItemsSection.jsx';
 import OrderAge from './components/OrderAge.jsx';
 import { kdsCounterDisplay } from './kitchenUtils.js';
 import { markItemsServed } from '../../api/orders.js';
@@ -253,6 +254,7 @@ export default function CafeView({
                       </li>
                     ))}
                   </ul>
+                  <MadeItemsSection items={single.madeItems} />
                   {single.order?.customerNote && (
                     <div className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
                       <span className="mt-0.5 shrink-0 text-amber-500" aria-hidden>📝</span>
@@ -351,6 +353,7 @@ export default function CafeView({
                         </li>
                       ))}
                     </ul>
+                    <MadeItemsSection items={single.madeItems} />
                     {single.order?.customerNote && (
                       <div className="mb-3 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
                         <span className="mt-0.5 shrink-0 text-amber-500" aria-hidden>📝</span>
