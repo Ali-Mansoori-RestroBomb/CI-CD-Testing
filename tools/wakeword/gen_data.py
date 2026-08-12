@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 import yaml
-from scipy.signal import resample_poly, fftconvolve
+from scipy.signal import resample_poly, fftconvolve, butter, sosfilt
 
 SR = 16000
 
@@ -140,6 +140,47 @@ def load_noise_pool(cfg):
 
 def window_samples(cfg):
     return int(SR * cfg["features"]["window_ms"] / 1000)
+
+
+def band_limit(wav, sr, cutoff_hz=4000):
+    """Simulate a narrowband Bluetooth HFP (CVSD) link.
+
+    When Android uses a headset mic it switches to the Hands-Free Profile, and
+    classic HFP is 8 kHz — so the wake model can be handed audio with nothing
+    above 4 kHz. Training on both the clean and the band-limited version teaches
+    it to stop caring which link it got, which turns a narrowband headset from a
+    failure into a mild degradation.
+
+    Round-trips through 8 kHz so the decimation artefacts are learned too, not
+    just the missing top octave.
+    """
+    sos = butter(8, cutoff_hz / (sr / 2), btype="low", output="sos")
+    filtered = sosfilt(sos, np.asarray(wav, dtype=np.float32))
+    down = resample_poly(filtered, 8000, sr)
+    up = resample_poly(down, sr, 8000)
+    out = np.asarray(up[: len(wav)], dtype=np.float32)
+    if len(out) < len(wav):  # resample_poly can come back a sample short
+        out = np.pad(out, (0, len(wav) - len(out)))
+    return out
+
+
+def add_bandlimited_twins(rows, win):
+    """For every clip, write a band-limited twin and append a manifest row.
+
+    The twin carries the SAME source tag on purpose: split_by_source holds out
+    entire sources, so a clip and its twin must land on the same side. If they
+    straddle the split the eval leaks and the numbers become meaningless — which
+    is the exact trap metrics.md already warns about.
+    """
+    twins = []
+    for path, label, source in rows:
+        p = Path(path)
+        wav, sr = sf.read(p, dtype="float32")
+        out = p.with_name(f"{p.stem}_bl{p.suffix}")
+        write_clip(out, band_limit(wav, sr), win)
+        twins.append((str(out), label, source))
+    rows.extend(twins)
+    return len(twins)
 
 
 def write_clip(path, wav, win):
@@ -292,6 +333,13 @@ def main():
 
     nreal = ingest_real(cfg, rows, win, noise_pool)
     print(f"[gen] real clips ingested: {nreal}")
+
+    # Narrowband twins. Done as a single post-pass over everything already
+    # generated, so no call site can forget it and every twin inherits its
+    # source tag (see add_bandlimited_twins).
+    if cfg.get("augment", {}).get("bandlimit", True):
+        nbl = add_bandlimited_twins(rows, win)
+        print(f"[gen] band-limited twins: {nbl}")
 
     random.shuffle(rows)
     with open(data / "manifest.csv", "w", newline="") as f:
