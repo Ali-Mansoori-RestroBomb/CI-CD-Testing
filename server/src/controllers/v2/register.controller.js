@@ -348,3 +348,88 @@ export async function submitRegister(req, res, next) {
     next(err);
   }
 }
+
+/**
+ * POST /register/:date/reopen — owner only.
+ *
+ * Reverses exactly the rows the latest unreversed submission wrote, by writing
+ * their negation through applyStockChange.
+ *
+ * What this deliberately does NOT do, all of which legacy `reopenDailyStock`
+ * does (`server/src/controllers/dailyStock.controller.js:376-387`):
+ *   - it does not delete ledger rows (legacy: `StockLog.deleteMany(...)`).
+ *     The ledger is append-only; a mistake is corrected by writing the
+ *     opposite, never by erasing the evidence.
+ *   - it does not recompute stock as the sum of the whole ledger (legacy:
+ *     an aggregate `$sum` over every StockLog row for the ingredient, of any
+ *     type, from any time). That is what makes the legacy version
+ *     destructive wherever the invariant does not already hold, and it would
+ *     remain wrong here even though the v2 invariant does hold, because it
+ *     launders any drift into "correct" and destroys the evidence of it.
+ *   - it does not write `stock` directly (legacy: `Ingredient.updateOne({
+ *     $set: { currentStock } })`). Only applyStockChange may.
+ *
+ * The role check is first, before the register is even looked up, so a
+ * non-owner cannot distinguish a register that exists from one that does not.
+ *
+ * Shared-referenceId subtlety: the reversal rows below are written with the
+ * SAME referenceId (submission.submitId) as the rows they reverse — that is
+ * intentional, the pair belongs to one generation. A naive
+ * `StockLog.find({ referenceId })` on a LATER reopen could in principle pick
+ * up an earlier generation's reversal rows too. It cannot in practice,
+ * because (1) each submit mints a fresh submitId, so a later generation's
+ * rows are never found by an earlier submitId, and (2) `reversedAt` is
+ * stamped on this exact submission below, so the "latest submission with
+ * reversedAt: null" selector above can never select this same submission —
+ * and therefore this same submitId — again. A submission (and its submitId)
+ * is queried by this handler at most once. Verified by test (f): submit,
+ * reopen, submit, reopen — the second reopen reverses only the second
+ * generation's -2, landing back on 5, not the first generation's rows.
+ */
+export async function reopenRegister(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    if (req.user?.role !== 'owner') {
+      return res.status(403).json({ error: 'Only the owner can reopen a closed register' });
+    }
+
+    const date = parseRegisterDate(req.params.date);
+    if (!date) return bad(res, 'Date must be YYYY-MM-DD');
+
+    const doc = await DailyStock.findOne({ restaurantId, date });
+    if (!doc) return res.status(404).json({ error: 'No register for that date' });
+    if (doc.status !== 'submitted') return bad(res, 'This register is not closed');
+
+    const submission = [...doc.submissions].reverse().find((s) => !s.reversedAt);
+    if (!submission) return bad(res, 'Nothing to reverse');
+
+    const rows = await StockLog.find({
+      restaurantId,
+      referenceType: 'daily_stock',
+      referenceId: submission.submitId,
+    }).select('ingredientId quantity').lean();
+
+    if (rows.length) {
+      await applyStockChange(
+        restaurantId,
+        rows.map((r) => ({ ingredientId: r.ingredientId, delta: -r.quantity })),
+        {
+          type: 'adjustment',
+          referenceType: 'daily_stock',
+          referenceId: submission.submitId,
+          performedBy: req.user?.id,
+          note: `Reopened the ${req.params.date} register`,
+        },
+      );
+    }
+
+    submission.reversedAt = new Date();
+    submission.reversedBy = req.user?.id;
+    doc.status = 'draft';
+    await doc.save();
+
+    res.json({ ok: true, reversed: rows.length });
+  } catch (err) {
+    next(err);
+  }
+}

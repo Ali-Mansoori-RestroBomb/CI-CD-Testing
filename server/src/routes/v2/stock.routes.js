@@ -46,5 +46,6 @@ const registerGuards = [...guards, requireDailyRegisterV2];
 router.get('/register/:date', ...registerGuards, register.getRegister);
 router.patch('/register/:date', ...registerGuards, register.patchRegister);
 router.post('/register/:date/submit', ...registerGuards, register.submitRegister);
+router.post('/register/:date/reopen', ...registerGuards, register.reopenRegister);
 
 export default router;

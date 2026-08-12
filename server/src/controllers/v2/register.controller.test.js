@@ -554,3 +554,110 @@ describe('submitRegister', () => {
     await assertInvariant();
   });
 });
+
+describe('reopenRegister', () => {
+  async function submittedRegister() {
+    const ing = await make({ name: 'Paneer', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 10 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -5 }], { type: 'consumption', referenceType: 'order' });
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 4, varianceReason: 'wastage' }] } }),
+      mockRes(), (e) => { throw e; },
+    );
+    await ctrl.submitRegister(mockReq(), mockRes(), (e) => { throw e; });
+    return ing;
+  }
+
+  it('(a) puts stock back exactly where it was before the close', async () => {
+    const ing = await submittedRegister();
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 4);
+
+    const res = mockRes();
+    await ctrl.reopenRegister(mockReq(), res, (e) => { throw e; });
+
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 5, 'back to the pre-submit figure');
+    assert.equal((await DailyStock.findOne({ restaurantId: RID })).status, 'draft');
+    await assertInvariant();
+  });
+
+  it('(b) DELETES NOTHING — the ledger is append-only', async () => {
+    const ing = await submittedRegister();
+    const before = await StockLog.countDocuments({ restaurantId: RID });
+
+    await ctrl.reopenRegister(mockReq(), mockRes(), (e) => { throw e; });
+
+    const after = await StockLog.countDocuments({ restaurantId: RID });
+    assert.equal(after, before + 1, 'a compensating row is ADDED, none removed');
+    await assertInvariant();
+  });
+
+  it('(c) does not recompute stock from the whole ledger', async () => {
+    // A pre-existing row that the register never touched. Legacy reopen would
+    // fold this into a full recomputation; this one must ignore it entirely.
+    const other = await make({ name: 'Rice', countCadence: 'never' });
+    await ledger.applyStockChange(RID, [{ ingredientId: other._id, delta: 99 }], { type: 'purchase' });
+    await submittedRegister();
+
+    await ctrl.reopenRegister(mockReq(), mockRes(), (e) => { throw e; });
+    assert.equal((await Ingredient.findById(other._id).lean()).stock, 99, 'an untouched ingredient must not move');
+    await assertInvariant();
+  });
+
+  it('(d) the counts survive the reopen, so the operator corrects rather than retypes', async () => {
+    await submittedRegister();
+    await ctrl.reopenRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.entries[0].counted, 4);
+  });
+
+  it('(e) the submission is marked reversed', async () => {
+    await submittedRegister();
+    await ctrl.reopenRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.ok(doc.submissions[0].reversedAt instanceof Date);
+  });
+
+  it('(f) submit, reopen, submit, reopen — each reverses only its own generation', async () => {
+    const ing = await submittedRegister();
+    await ctrl.reopenRegister(mockReq(), mockRes(), (e) => { throw e; });
+
+    await ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 3, varianceReason: 'wastage' }] } }),
+      mockRes(), (e) => { throw e; },
+    );
+    await ctrl.submitRegister(mockReq(), mockRes(), (e) => { throw e; });
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 3);
+
+    await ctrl.reopenRegister(mockReq(), mockRes(), (e) => { throw e; });
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 5, 'not double-reversed');
+
+    const doc = await DailyStock.findOne({ restaurantId: RID });
+    assert.equal(doc.submissions.length, 2);
+    assert.ok(doc.submissions.every((s) => s.reversedAt instanceof Date));
+    await assertInvariant();
+  });
+
+  it('(g) reopening a draft register is refused', async () => {
+    await make({ name: 'Paneer', countCadence: 'daily' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.reopenRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it('(h) only an owner may reopen', async () => {
+    await submittedRegister();
+    const res = mockRes();
+    await ctrl.reopenRegister(mockReq({ role: 'manager' }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 403);
+  });
+
+  it('(i) the role check runs before anything else, so a non-owner learns nothing', async () => {
+    const res = mockRes();
+    await ctrl.reopenRegister(
+      mockReq({ role: 'cashier', params: { date: '2026-08-09' } }), res, (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 403, 'not the 404 an owner would get for a missing register');
+  });
+});
