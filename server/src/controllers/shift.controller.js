@@ -31,9 +31,16 @@ export async function closeShift(req, res, next) {
 
     // Prefer the currently-open drawer; fall back to the legacy ad-hoc window.
     const openDrawer = await ShiftReport.findOne({ restaurantId, status: 'open' });
-    const shiftStart = (openDrawer?.windowFrom || openDrawer?.openedAt)
-      ? new Date(openDrawer.windowFrom || openDrawer.openedAt)
-      : (req.body.openedAt ? new Date(req.body.openedAt) : new Date(new Date().setHours(0, 0, 0, 0)));
+    // A REAL instant this drawer was actually opened at — as opposed to the
+    // synthesised local-midnight marker used below when neither exists. Only
+    // a genuine instant is safe to run through a business-day lens: the
+    // marker is not a moment that ever happened, so reading it as one (as an
+    // earlier version of this fix did) silently rolls the ops-checklist date
+    // to the wrong day depending on the outlet's businessDayStart offset.
+    const genuineOpenAt = openDrawer?.windowFrom || openDrawer?.openedAt || req.body.openedAt || null;
+    const shiftStart = genuineOpenAt
+      ? new Date(genuineOpenAt)
+      : new Date(new Date().setHours(0, 0, 0, 0));
     const shiftEnd = new Date();
     const openingFloatResolved = openDrawer
       ? (openDrawer.openingFloat || 0)
@@ -45,9 +52,18 @@ export async function closeShift(req, res, next) {
       actualCash: actualCash != null ? Number(actualCash) : null,
       notes,
       denominations: req.body.denominations,
+      // The ops checklist's "day" for this close: the genuine open instant
+      // when there is one, else the close instant itself (now) — NEVER the
+      // synthesised ad-hoc midnight marker above, which isn't a real moment
+      // a business day can be read relative to.
+      opsDateInstant: genuineOpenAt ? shiftStart : shiftEnd,
     });
+    // opsBusinessDate is for the ops-checklist signal only (see
+    // buildCloseReportFields) — split it out before anything gets spread onto
+    // the document that is actually saved.
+    const { opsBusinessDate, ...computedForReport } = computed;
     const reportFields = {
-      ...computed,
+      ...computedForReport,
       closedBy: req.user.id,
       closedByName: req.user.name || req.user.email,
       openedBy: openDrawer?.openedBy || req.user.id,
@@ -66,19 +82,14 @@ export async function closeShift(req, res, next) {
       report = await ShiftReport.create(reportFields);
     }
 
-    // Tick the ops checklist's day-close task for the BUSINESS day this drawer
-    // covers (shiftStart), not the calendar day the close click happened to land
-    // on. Most restaurants close after midnight — a close at 00:20 IST closing a
-    // drawer whose window started yesterday must tick YESTERDAY's run. Ticking
-    // today's instead would be silently wrong forever: an autoSource task can't
-    // be hand-ticked (opsRun.controller.js), so today's own day_closed entry
-    // would sit pending with no way to close it out. businessDayStartFor +
-    // businessDayOffsetMinutes are the same tools this module already uses
-    // (openShift, listShifts, getDailyReport) to answer "which day is this".
-    const businessDayRest = await Restaurant.findById(restaurantId).select('settings.businessDayStart').lean();
-    const businessDate = businessDayStartFor(shiftStart, businessDayOffsetMinutes(businessDayRest))
-      .toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    markAutoSatisfied(restaurantId, 'day_closed', { date: businessDate });
+    // Tick the ops checklist's day-close task (fire-and-forget). Deliberately
+    // NO Restaurant read here: opsBusinessDate came from the doc
+    // buildCloseReportFields already fetched ABOVE, before the save — a
+    // failure there is covered by this handler's existing try/catch and can
+    // never surface as a 500 for a drawer that is already saved and closed.
+    // A counter-money endpoint must not grow a second, avoidable DB
+    // round-trip on its response path for the sake of a checklist tick.
+    markAutoSatisfied(restaurantId, 'day_closed', { date: opsBusinessDate });
 
     res.status(201).json(report);
   } catch (err) {

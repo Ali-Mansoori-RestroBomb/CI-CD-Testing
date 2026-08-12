@@ -464,6 +464,16 @@ async function decide(req, res, next, status) {
       { new: true, lean: true }
     );
     if (!updated) return res.status(404).json({ error: 'No pending expense found' });
+    // Tick the ops checklist's expense task on the transition INTO approved.
+    // createExpense only fires this signal for an expense already approved at
+    // creation time (an owner entry, or a non-owner entry below threshold);
+    // an above-threshold non-owner entry is created PENDING and skipped there
+    // — this is the other half of that gate, firing once it actually clears
+    // approval instead of never at all. Still type-gated (Minor 7, round 1):
+    // a withdrawal/deposit can also sit pending here and must not tick it.
+    if (status === 'approved' && updated.type === 'expense') {
+      markAutoSatisfied(restaurantId, 'expense_recorded');
+    }
     res.json(updated);
   } catch (err) { next(err); }
 }

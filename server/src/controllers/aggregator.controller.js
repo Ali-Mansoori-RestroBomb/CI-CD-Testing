@@ -110,8 +110,13 @@ export async function resume(req, res) {
   // Read before overwriting: Resume on a vendor that was never (or no longer)
   // paused is a no-op write, and must not tick "aggregator live" — the checklist
   // item means the outlet brought a paused channel back, not that this endpoint
-  // was merely called.
-  const wasPaused = !!r?.integrations?.dyno?.[vendor]?.pausedUntil;
+  // was merely called. Must be CURRENTLY in effect, not merely set: nothing
+  // clears `pausedUntil` once it elapses (there is no cron sweeping it), so a
+  // manual pause from yesterday that nobody explicitly resumed would otherwise
+  // still read as "paused" — next morning's Resume click on an
+  // effectively-already-live vendor would wrongly tick the signal.
+  const pausedUntil = r?.integrations?.dyno?.[vendor]?.pausedUntil;
+  const wasPaused = !!(pausedUntil && new Date(pausedUntil).getTime() > Date.now());
   await Restaurant.updateOne(
     { _id: r._id },
     { $set: { [`integrations.dyno.${vendor}.pausedUntil`]: null } }
