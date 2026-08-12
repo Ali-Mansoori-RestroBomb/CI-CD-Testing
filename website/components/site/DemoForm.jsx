@@ -58,14 +58,14 @@ export default function DemoForm({ sourcePage, tone = 'light' }) {
     <form onSubmit={onSubmit} className="space-y-4" noValidate>
       {state.error && <div className="rounded-lg bg-red-500/10 border border-red-500/30 px-4 py-3 text-sm text-red-500">{state.error}</div>}
       <div className="grid gap-4 sm:grid-cols-2">
-        <div><label className={label}>Your name</label><input className={input} value={form.name} onChange={set('name')} placeholder="Ramesh Shah" /></div>
-        <div><label className={label}>Mobile number</label><input className={input} type="tel" value={form.phone} onChange={set('phone')} placeholder="98765 43210" /></div>
+        <div><label htmlFor="demo-name" className={label}>Your name</label><input id="demo-name" className={input} value={form.name} onChange={set('name')} placeholder="Ramesh Shah" /></div>
+        <div><label htmlFor="demo-phone" className={label}>Mobile number</label><input id="demo-phone" className={input} type="tel" value={form.phone} onChange={set('phone')} placeholder="98765 43210" /></div>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <div><label className={label}>City</label><input className={input} value={form.city} onChange={set('city')} placeholder="Mumbai" /></div>
+        <div><label htmlFor="demo-city" className={label}>City</label><input id="demo-city" className={input} value={form.city} onChange={set('city')} placeholder="Mumbai" /></div>
         <div>
-          <label className={label}>Currently using</label>
-          <select className={input} value={form.currentSoftware} onChange={set('currentSoftware')}>
+          <label htmlFor="demo-current-software" className={label}>Currently using</label>
+          <select id="demo-current-software" className={input} value={form.currentSoftware} onChange={set('currentSoftware')}>
             <option value="">Select (optional)</option>
             {SITE.demoForm.softwareOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
@@ -77,7 +77,9 @@ export default function DemoForm({ sourcePage, tone = 'light' }) {
           {SITE.demoForm.outletTypes.map((o) => (
             <button type="button" key={o.value} onClick={() => setForm((p) => ({ ...p, segment: o.value }))}
               className={`rounded-full border px-4 py-2 text-sm transition-colors ${
-                form.segment === o.value ? 'border-ember bg-ember/15 font-semibold text-ember' : 'border-glassline text-mid'
+                // text-ember on this composited chip fill is 3.3:1 — fails 4.5:1.
+                // text-mesh-ember (same brand family, brighter) measures 5.35:1.
+                form.segment === o.value ? 'border-ember bg-ember/15 font-semibold text-mesh-ember' : 'border-glassline text-mid'
               }`}>
               {o.label}
             </button>
@@ -85,7 +87,7 @@ export default function DemoForm({ sourcePage, tone = 'light' }) {
         </div>
       </div>
       <button type="submit" disabled={state.loading}
-        className="w-full rounded-lg bg-ember py-4 text-lg font-semibold text-hi transition-colors hover:bg-ember/90 disabled:opacity-60">
+        className="w-full rounded-lg bg-ember-deep py-4 text-lg font-semibold text-hi transition-colors hover:bg-ember-deep/90 disabled:opacity-60">
         {state.loading ? 'Booking…' : 'Book my demo'}
       </button>
       <p className="text-center text-xs text-low">15 minutes. No obligation. We call the same day.</p>

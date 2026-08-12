@@ -16,6 +16,9 @@
   --color-ember: #d35224;
   --color-cream: #fbf4e2;
   --color-ink: #111111;
+  /* text-hi on bg-ember is 3.89:1 — fails 4.5:1 for normal-weight body text.
+     Same hue, darkened, for solid CTA fills that carry text-hi (measured 5.41:1). */
+  --color-ember-deep: #ad431e;
 
   /* Advisor severities */
   --color-urgent: #ffb3b3;
@@ -108,7 +111,12 @@ body {
 .glass-strong { background: var(--color-glass-strong); }
 
 /* ── Mesh backdrop ── */
-.rb-orb { position: absolute; border-radius: 50%; filter: blur(84px); pointer-events: none; }
+/* content-visibility: auto defers the (expensive) blur composite off the
+   critical rendering path so hero text isn't waiting on it for LCP. Each
+   .rb-orb-* rule below sets explicit width/height, so the browser already
+   knows the box size without measuring content — no contain-intrinsic-size
+   needed, no layout shift risk. */
+.rb-orb { position: absolute; border-radius: 50%; filter: blur(84px); pointer-events: none; content-visibility: auto; }
 .rb-orb-a { width: 660px; height: 540px; left: -140px; top: -190px;
   background: radial-gradient(circle, var(--color-mesh-indigo), transparent 66%);
   animation: rb-drift-a 18s ease-in-out infinite alternate; }

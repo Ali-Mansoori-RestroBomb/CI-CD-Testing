@@ -63,7 +63,7 @@ export const metadata = {
   openGraph: {
     title: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI",
     description: "QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. Cafe plans from ₹999/month. No app download.",
-    images: [{ url: "/logo-wordmark.svg", width: 1200, height: 630, alt: "RestroBomb — Restaurant Management Software" }],
+    images: [{ url: "/og.png", width: 1200, height: 630, alt: "RestroBomb — the restaurant OS with a brain" }],
     type: "website",
     siteName: "RestroBomb",
     locale: "en_IN",
@@ -72,6 +72,7 @@ export const metadata = {
     card: "summary_large_image",
     title: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI",
     description: "QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. Cafe plans from ₹999/month.",
+    images: ["/og.png"],
   },
   alternates: {
     canonical: "/",
