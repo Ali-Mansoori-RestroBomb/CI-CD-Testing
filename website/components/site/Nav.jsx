@@ -67,7 +67,7 @@ export default function SiteNav() {
           </Link>
 
           <ul className="hidden items-center gap-7 text-[13px] text-mid lg:flex">
-            <li><Link href="#brain" className="text-hi transition-colors hover:text-hi">The Brain</Link></li>
+            <li><Link href="/features/ai-engine" className="text-hi transition-colors hover:text-hi">The Brain</Link></li>
             {/* A hover-only panel puts all six platform links out of reach of a
                 keyboard at desktop widths, where the mobile sheet is hidden. So
                 this is a real disclosure: hover opens it for pointer users, click
@@ -107,7 +107,7 @@ export default function SiteNav() {
                 ))}
               </div>
             </li>
-            <li><Link href="#chotu" className="transition-colors hover:text-hi">Chotu</Link></li>
+            <li><Link href="/features/ai-engine" className="transition-colors hover:text-hi">Chotu</Link></li>
             <li><Link href="/pricing" className="transition-colors hover:text-hi">Pricing</Link></li>
           </ul>
 
@@ -133,7 +133,7 @@ export default function SiteNav() {
           <div ref={sheet} role="dialog" aria-modal="true" aria-label="Menu" className="glass absolute bottom-0 right-0 top-0 flex w-[86%] max-w-sm flex-col rounded-l-3xl p-6">
             <button onClick={() => setOpen(false)} className="self-end p-2 text-hi" aria-label="Close menu"><IconX /></button>
             <div className="mt-4 flex-1 space-y-1">
-              <Link href="#brain" onClick={() => setOpen(false)} className="block rounded-2xl px-3 py-3 text-hi hover:bg-glass">The Brain</Link>
+              <Link href="/features/ai-engine" onClick={() => setOpen(false)} className="block rounded-2xl px-3 py-3 text-hi hover:bg-glass">The Brain</Link>
               {PLATFORM_LINKS.map((l) => (
                 <Link key={l.href} href={l.href} onClick={() => setOpen(false)} className="block rounded-2xl px-3 py-3 text-mid hover:bg-glass">{l.label}</Link>
               ))}

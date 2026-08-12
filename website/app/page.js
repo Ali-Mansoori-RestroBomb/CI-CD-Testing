@@ -1,7 +1,9 @@
 import { SITE } from '../data/site';
+import { PAGE_FAQS } from '../data/page-faqs';
 import SiteNav from '../components/site/Nav';
 import SiteFooter from '../components/site/Footer';
 import StickyDemoBar from '../components/site/StickyDemoBar';
+import MeshBackdrop from '../components/site/MeshBackdrop';
 import Hero from '../components/site/Hero';
 import Marquee from '../components/site/Marquee';
 import FeatureSlider from '../components/site/FeatureSlider';
@@ -12,12 +14,18 @@ import StatCounter from '../components/site/StatCounter';
 import SegmentCard from '../components/site/SegmentCard';
 import DemoForm from '../components/site/DemoForm';
 import GlassPanel from '../components/site/GlassPanel';
+import StructuredData from '../components/StructuredData';
+import { organizationSchema, websiteSchema, softwareApplicationSchema, breadcrumbSchema, faqPageSchema } from '../lib/seo/schema';
 
 export const metadata = {
   title: 'RestroBomb — One System to Run Your Entire Restaurant',
   description: 'Billing, QR ordering, kitchen display, live inventory and AI insights — one system for cafes, QSRs and restaurants across India. Live in 30+ outlets. Book a demo.',
   alternates: { canonical: '/' },
 };
+
+const homeBreadcrumbs = breadcrumbSchema([{ name: 'Home', url: '/' }]);
+const homeFaqs = PAGE_FAQS['/'] || [];
+const homeFaqSchema = homeFaqs.length > 0 ? faqPageSchema(homeFaqs) : null;
 
 export default function Home() {
   return (
@@ -29,6 +37,13 @@ export default function Home() {
        carries the same warning about <body>. Clip on the child that overflows —
        Hero and the escalator already do. */
     <main className="relative bg-void text-hi">
+      <StructuredData data={organizationSchema()} />
+      <StructuredData data={websiteSchema()} />
+      <StructuredData data={softwareApplicationSchema()} />
+      <StructuredData data={homeBreadcrumbs} />
+      {homeFaqSchema && <StructuredData data={homeFaqSchema} />}
+
+      <MeshBackdrop />
       <SiteNav />
       <Hero />
 

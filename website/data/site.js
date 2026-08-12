@@ -10,7 +10,7 @@ export const SITE = {
   announcement: {
     badge: 'Coming soon',
     text: 'Just talk to your POS — meet Chotu, voice ordering.',
-    href: '#voice',
+    href: '/features/ai-engine',
   },
   stats: [
     { label: 'outlets live', value: stats.outletsLive, suffix: '+' },
@@ -36,7 +36,7 @@ export const SITE = {
     { key: 'kds', title: 'Kitchen display', panel: 'kds', problem: 'Paper KOTs pile up, get lost, and nobody knows what’s pending.', solution: 'Orders fire straight to a kitchen screen, sequenced by station. No paper, no shouting.', href: '/features/kitchen-display' },
     { key: 'inventory', title: 'Live inventory', panel: 'inventory', problem: 'Dishes keep selling after the stock behind them has run out.', solution: 'Stock deducts with every order and a dish auto-86s the moment its ingredients hit zero.', href: '/features/inventory' },
     { key: 'ai', title: 'AI insights', panel: 'ai', problem: 'You only find out what went wrong when you read the report next morning.', solution: 'Ask your restaurant anything — today’s sales, dead hours, what to prep — and get an answer now.', href: '/features/ai-engine' },
-    { key: 'voice', title: 'Voice ordering', panel: 'voice', comingSoon: true, problem: 'Hands full at the counter, and every order still needs taps on a screen.', solution: 'Just say it — “Chotu, do chai ek vada pav” — and the order punches itself. Coming soon.', href: '#voice' },
+    { key: 'voice', title: 'Voice ordering', panel: 'voice', comingSoon: true, problem: 'Hands full at the counter, and every order still needs taps on a screen.', solution: 'Just say it — “Chotu, do chai ek vada pav” — and the order punches itself. Coming soon.', href: '/features/ai-engine' },
   ],
   howItWorks: {
     title: 'Switching is the easy part',

@@ -5,7 +5,7 @@ const COLUMNS = [
   {
     heading: 'Product',
     links: [
-      { href: '/#voice', label: 'Voice POS' },
+      { href: '/features/ai-engine', label: 'Voice POS' },
       { href: '/features/qr-ordering', label: 'QR Ordering' },
       { href: '/features/kitchen-display', label: 'Kitchen Display' },
       { href: '/features/inventory', label: 'Inventory' },

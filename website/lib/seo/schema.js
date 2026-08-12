@@ -164,7 +164,7 @@ export function blogPostingSchema({ title, description, slug, datePublished, dat
       name: ORG_NAME,
       logo: { "@type": "ImageObject", url: ORG_LOGO },
     },
-    image: image ? (image.startsWith("http") ? image : `${SITE_URL}${image}`) : `${SITE_URL}/logo-wordmark.svg`,
+    image: image ? (image.startsWith("http") ? image : `${SITE_URL}${image}`) : `${SITE_URL}/og.png`,
     mainEntityOfPage: { "@type": "WebPage", "@id": `${SITE_URL}/blog/${slug}` },
   };
 }
@@ -179,7 +179,7 @@ export function articleSchema({ title, description, url, datePublished, dateModi
     dateModified: dateModified || datePublished,
     author: { "@type": "Person", name: author || "RestroBomb Team" },
     publisher: { "@id": `${SITE_URL}/#organization` },
-    image: image ? (image.startsWith("http") ? image : `${SITE_URL}${image}`) : `${SITE_URL}/logo-wordmark.svg`,
+    image: image ? (image.startsWith("http") ? image : `${SITE_URL}${image}`) : `${SITE_URL}/og.png`,
     mainEntityOfPage: { "@type": "WebPage", "@id": url.startsWith("http") ? url : `${SITE_URL}${url}` },
   };
 }

@@ -1494,7 +1494,9 @@ Open `http://localhost:3000/book-demo`, `/for/cafes`, `/for/restaurants`. Expect
 
 - [ ] **Step 2: Convert the page shells**
 
-In `app/book-demo/page.js` and `components/site/SegmentPage.jsx`, change the outermost wrapper to `className="relative overflow-hidden bg-void text-hi"`, add `<MeshBackdrop />` as its first child, and give every direct section `relative z-10`. Then apply the same mapping table from Task 8 Step 1 to every class in both files, plus `Faq.jsx` and `LogoBar.jsx`.
+In `app/book-demo/page.js` and `components/site/SegmentPage.jsx`, change the outermost wrapper to `className="relative bg-void text-hi"`, add `<MeshBackdrop />` as its first child, and give every direct section `relative z-10`.
+
+**No `overflow-hidden` on that wrapper** — it is an ancestor of the sticky header, and a non-visible overflow there makes it the header's containing scroller, so the nav stops pinning (measured on the homepage: header top -1500 at scrollY 1500 with it, 0 without). `MeshBackdrop` already clips its own orbs internally, so nothing needs the page wrapper to clip. Then apply the same mapping table from Task 8 Step 1 to every class in both files, plus `Faq.jsx` and `LogoBar.jsx`.
 
 - [ ] **Step 3: Verify all four routes**
 

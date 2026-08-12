@@ -1,6 +1,5 @@
 import { SITE } from '../../data/site';
 import Button from './Button';
-import MeshBackdrop from './MeshBackdrop';
 import AdvisorEscalator from './AdvisorEscalator';
 import { BrainChip } from './StatusChips';
 import { IconArrowRight } from './icons';
@@ -9,8 +8,6 @@ export default function Hero() {
   const { hero, stats } = SITE;
   return (
     <section className="relative overflow-hidden pb-20 pt-10 md:pb-28">
-      <MeshBackdrop />
-
       <div className="relative z-10 mx-auto grid w-[min(1240px,93%)] items-center gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div>
           <p className="text-[12px] uppercase tracking-[.17em] text-low">{hero.eyebrow}</p>

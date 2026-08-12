@@ -64,7 +64,6 @@
   --duration-slow: 900ms;
   --font-heading: var(--font-sans-src), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-anton), ui-sans-serif, system-ui, sans-serif;
-  --font-serif: var(--font-instrument-serif), ui-serif, Georgia, serif;
 }
 
 /* Legacy tokens — kept as plain CSS custom properties for inner-page components

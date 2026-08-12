@@ -11,7 +11,7 @@ export function BrainChip({ className = '' }) {
 }
 
 /** Chotu lives here, not in a banner. Three bars imply voice without claiming it ships. */
-export function ChotuChip({ href = '#chotu', className = '' }) {
+export function ChotuChip({ href = '/features/ai-engine', className = '' }) {
   return (
     <Link
       href={href}

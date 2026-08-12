@@ -68,7 +68,7 @@ export default function SegmentPage({ data }) {
             {data.walkthrough.steps.map((s, i) => (
               <Reveal key={s.title} delay={i * 80}>
                 <li className="flex gap-5">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ember font-heading font-bold text-cream">{i + 1}</span>
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ember-deep font-heading font-bold text-cream">{i + 1}</span>
                   <div>
                     <h3 className="font-heading text-lg font-bold">{s.title}</h3>
                     <p className="mt-1 text-low">{s.desc}</p>

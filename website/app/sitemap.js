@@ -26,6 +26,8 @@ export default function sitemap() {
     { path: '/features/ai-engine', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/features/inventory', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/features/analytics', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/for/cafes', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/for/restaurants', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/vs/petpooja', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/vs/dotpe', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/vs/posist', priority: 0.8, changeFrequency: 'monthly' },

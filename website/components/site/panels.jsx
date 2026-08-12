@@ -44,7 +44,7 @@ export function PosPanel() {
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2">
         {['Cash', 'UPI', 'Card'].map((m, i) => (
-          <span key={m} className={`rounded-lg py-2 text-center text-xs font-medium ${i === 1 ? 'bg-ember text-hi' : 'bg-white/5 text-mid'}`}>{m}</span>
+          <span key={m} className={`rounded-lg py-2 text-center text-xs font-medium ${i === 1 ? 'bg-ember-deep text-hi' : 'bg-white/5 text-mid'}`}>{m}</span>
         ))}
       </div>
     </Chrome>
@@ -64,11 +64,11 @@ export function QrPanel() {
             <span className="h-9 w-9 shrink-0 rounded-md bg-white/10" />
             <span className="flex-1 text-sm text-hi">{it.n}</span>
             <span className="text-sm tabular-nums text-low">{it.p}</span>
-            <span className="rounded-full bg-ember px-2.5 py-1 text-xs font-semibold text-hi">Add</span>
+            <span className="rounded-full bg-ember-deep px-2.5 py-1 text-xs font-semibold text-hi">Add</span>
           </div>
         ))}
       </div>
-      <div className="mt-3 rounded-lg bg-ember py-2.5 text-center text-sm font-semibold text-hi">Place order · Table 6</div>
+      <div className="mt-3 rounded-lg bg-ember-deep py-2.5 text-center text-sm font-semibold text-hi">Place order · Table 6</div>
     </Chrome>
   );
 }
@@ -121,7 +121,7 @@ export function AiPanel() {
         <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-sm bg-white/10 px-3 py-2 text-sm text-hi">
           What were my dead hours today?
         </div>
-        <div className="max-w-[90%] rounded-2xl rounded-bl-sm bg-ember px-3 py-2 text-sm text-hi">
+        <div className="max-w-[90%] rounded-2xl rounded-bl-sm bg-ember-deep px-3 py-2 text-sm text-hi">
           3–5pm was slow (₹1,240 vs ₹4,900 avg). Push a chai + snack combo next week.
         </div>
       </div>
@@ -132,7 +132,7 @@ export function AiPanel() {
 export function VoicePanel() {
   return (
     <Chrome label="Voice ordering · coming soon">
-      <div className="flex items-center gap-2 self-end rounded-2xl rounded-br-sm bg-ember px-4 py-2.5 text-hi">
+      <div className="flex items-center gap-2 self-end rounded-2xl rounded-br-sm bg-ember-deep px-4 py-2.5 text-hi">
         <IconMic width={16} height={16} className="shrink-0 text-hi" />
         <span className="text-sm">Chotu, do chai aur ek vada pav — table 4</span>
       </div>
