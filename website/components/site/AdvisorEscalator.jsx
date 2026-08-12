@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ADVISOR_CARDS } from '../../data/advisorCards';
 
 const SEVERITY_CLASS = {
@@ -20,6 +20,20 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
   const [open, setOpen] = useState(null);
   const stage = useRef(null);
   const scrub = useRef(0);
+  const dialog = useRef(null);
+  const opener = useRef(null);
+
+  /* Dialog a11y: Escape must close it, so the listener goes on the document —
+     binding onKeyDown to the overlay div only fires when focus is already
+     inside it, and focus stays on the card that opened it. Focus moves into
+     the dialog on open and returns to that card on close. */
+  useEffect(() => {
+    if (!open) { opener.current?.focus(); return; }
+    dialog.current?.focus();
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(null); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
 
   const drag = useRef(null);
 
@@ -77,7 +91,7 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
             type="button"
             className="rb-step glass rounded-[20px] px-4 py-3.5"
             style={{ '--i': i }}
-            onClick={() => setOpen(card)}
+            onClick={(e) => { opener.current = e.currentTarget; setOpen(card); }}
             onFocus={() => setPaused(true)}
             onBlur={() => setPaused(false)}
           >
@@ -99,12 +113,13 @@ export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
 
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
+          ref={dialog}
+          tabIndex={-1}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6 outline-none"
           role="dialog"
           aria-modal="true"
           aria-label={open.text}
           onClick={() => setOpen(null)}
-          onKeyDown={(e) => e.key === 'Escape' && setOpen(null)}
         >
           <div className="glass max-w-md rounded-3xl p-6" onClick={(e) => e.stopPropagation()}>
             <p className="text-[10px] uppercase tracking-[.14em] text-low">Behind this advice</p>
