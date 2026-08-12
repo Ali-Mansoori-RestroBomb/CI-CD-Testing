@@ -8,6 +8,8 @@
  *   4. A loading state, and a server error surfaced
  *   5. The dark-flag 403 reads as "not switched on", not as a crash
  *   6. No emoji
+ *   7. A closed (submitted) register disables its count inputs; a draft one
+ *      leaves them enabled (Finding 10, whole-slice review)
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -123,5 +125,22 @@ describe('DailyRegisterV2', () => {
     const { container } = renderScreen();
     await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
     expect(container.textContent).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+  });
+
+  it('leaves every count input enabled while the register is still a draft', async () => {
+    renderScreen();
+    await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
+    const inputs = screen.getAllByLabelText(/counted/i);
+    expect(inputs.length).toBeGreaterThan(0);
+    inputs.forEach((el) => expect(el).not.toBeDisabled());
+  });
+
+  it('disables every count input once the register is closed — Finding 10, whole-slice review', async () => {
+    mockGet.mockResolvedValue({ data: { ...PAYLOAD, status: 'submitted' } });
+    renderScreen();
+    await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
+    const inputs = screen.getAllByLabelText(/counted/i);
+    expect(inputs.length).toBeGreaterThan(0);
+    inputs.forEach((el) => expect(el).toBeDisabled());
   });
 });

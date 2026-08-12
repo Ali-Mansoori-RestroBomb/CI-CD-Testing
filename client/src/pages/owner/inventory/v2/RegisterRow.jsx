@@ -37,13 +37,33 @@ const SAVE_DEBOUNCE_MS = 600;
  * The band is rendered exactly as the server sent it. The 3/5 thresholds live
  * in `server/src/services/v2/variance.js`; recomputing them here would drift the
  * moment either side changed.
+ *
+ * `readOnly` (derived from `status === 'submitted'` by the parent) disables
+ * both controls once the register is closed — a closed register still let an
+ * operator type into it, debouncing a PATCH that could only ever 400 against
+ * the server's own `status === 'submitted'` guard (Finding 10, whole-slice
+ * review).
  */
-export default function RegisterRow({ row, onSave }) {
+export default function RegisterRow({ row, onSave, readOnly = false }) {
   const [counted, setCounted] = useState(row.counted ?? '');
   const timer = useRef(null);
+  // Not state: reading it doesn't need a re-render, only the sync effect
+  // below and the debounce timeout need to see the current value.
+  const focused = useRef(false);
 
-  // Keep in step when the parent reloads the register (after a submit or reopen).
-  useEffect(() => { setCounted(row.counted ?? ''); }, [row.counted]);
+  // Keep in step when the parent reloads the register (after a submit or
+  // reopen) — but NOT while the operator currently has the field focused.
+  // Typing "4.2" pauses for longer than the debounce (a slow network, a
+  // thinking pause) and the FIRST save's response lands mid-pause, echoing
+  // back "4" — that reload used to snap the box back to "4", eating however
+  // much had been typed since (Finding 11, whole-slice review). Skipping the
+  // sync while focused leaves in-progress typing alone; blurring re-arms it,
+  // and the next prop change (the eventual real save, or a submit/reopen
+  // reload) syncs normally.
+  useEffect(() => {
+    if (focused.current) return;
+    setCounted(row.counted ?? '');
+  }, [row.counted]);
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
@@ -95,7 +115,10 @@ export default function RegisterRow({ row, onSave }) {
           step="any"
           value={counted}
           onChange={onCountChange}
-          className="min-h-[44px] w-28 rounded-lg border border-slate-200 px-2 text-base outline-none focus:border-slate-400"
+          onFocus={() => { focused.current = true; }}
+          onBlur={() => { focused.current = false; }}
+          disabled={readOnly}
+          className="min-h-[44px] w-28 rounded-lg border border-slate-200 px-2 text-base outline-none focus:border-slate-400 disabled:bg-slate-50 disabled:text-slate-400"
         />
         <span className="text-xs text-slate-500">{row.unit}</span>
       </div>
@@ -107,7 +130,8 @@ export default function RegisterRow({ row, onSave }) {
             id={`reason-${row.ingredientId}`}
             value={row.varianceReason || ''}
             onChange={(e) => onSave?.({ ingredientId: row.ingredientId, varianceReason: e.target.value })}
-            className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-2 text-sm"
+            disabled={readOnly}
+            className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-2 text-sm disabled:bg-slate-50 disabled:text-slate-400"
           >
             <option value="">Pick a reason</option>
             {VARIANCE_REASONS.map(([value, label]) => (

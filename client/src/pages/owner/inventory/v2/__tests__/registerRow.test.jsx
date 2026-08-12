@@ -10,6 +10,11 @@
  *   6. Typing saves once, debounced, not once per keystroke
  *   7. A cleared count saves null; a typed zero saves 0 — they are not the same fact
  *   8. No emoji
+ *   9. `readOnly` disables both controls; their absence leaves them enabled
+ *      (Finding 10, whole-slice review)
+ *  10. A slow save response landing while the count input is still focused
+ *      does not clobber what the operator is mid-typing; the sync still
+ *      happens once the field is not focused (Finding 11, whole-slice review)
  *
  * Fixture note (task-10-report.md has the full account): the brief's original
  * green/amber/red fixtures used a `variancePercent` consistent with the band
@@ -147,5 +152,68 @@ describe('RegisterRow', () => {
       <RegisterRow row={{ ...base, counted: 3, variance: 1.5, variancePercent: 20, band: 'red' }} onSave={vi.fn()} />,
     );
     expect(container.textContent).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+  });
+
+  it('readOnly disables the count input', () => {
+    render(<RegisterRow row={base} onSave={vi.fn()} readOnly />);
+    expect(screen.getByLabelText(/counted/i)).toBeDisabled();
+  });
+
+  it('readOnly disables the reason select too', () => {
+    render(
+      <RegisterRow
+        row={{ ...base, counted: 3, variance: 1.5, variancePercent: 20, band: 'red' }}
+        onSave={vi.fn()}
+        readOnly
+      />,
+    );
+    expect(screen.getByLabelText(/reason/i)).toBeDisabled();
+  });
+
+  it('without readOnly, both controls stay enabled', () => {
+    render(
+      <RegisterRow
+        row={{ ...base, counted: 3, variance: 1.5, variancePercent: 20, band: 'red' }}
+        onSave={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText(/counted/i)).not.toBeDisabled();
+    expect(screen.getByLabelText(/reason/i)).not.toBeDisabled();
+  });
+
+  it('a slow save response landing while the input is still focused does not clobber what is being typed', () => {
+    // Finding 11, whole-slice review: typing "4" then pausing longer than the
+    // debounce fires a save for "4"; if the operator resumes typing toward
+    // "4.2" before the parent re-renders with the server's echoed-back "4",
+    // a sync effect that always trusts row.counted would snap the box back
+    // to "4" and eat the ".2" typed since.
+    const onSave = vi.fn();
+    const { rerender } = render(<RegisterRow row={{ ...base, counted: null }} onSave={onSave} />);
+    const input = screen.getByLabelText(/counted/i);
+
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '4' } });
+    act(() => { vi.advanceTimersByTime(700); });
+    expect(onSave).toHaveBeenCalledWith({ ingredientId: 'i3', counted: 4 });
+
+    // Keep typing before the parent's reload (echoing the just-saved "4")
+    // has landed.
+    fireEvent.change(input, { target: { value: '4.2' } });
+    rerender(<RegisterRow row={{ ...base, counted: 4 }} onSave={onSave} />);
+
+    expect(input.value).toBe('4.2');
+  });
+
+  it('still syncs from a fresh row.counted once the input is not focused — the guard only applies while typing', () => {
+    // Discriminates against an implementation that just deletes the sync
+    // effect entirely: that would also pass the test above, but would break
+    // the legitimate case of a submit/reopen reload updating an UNFOCUSED row.
+    const onSave = vi.fn();
+    const { rerender } = render(<RegisterRow row={{ ...base, counted: 4 }} onSave={onSave} />);
+    const input = screen.getByLabelText(/counted/i);
+    expect(input.value).toBe('4');
+
+    rerender(<RegisterRow row={{ ...base, counted: null }} onSave={onSave} />);
+    expect(input.value).toBe('');
   });
 });

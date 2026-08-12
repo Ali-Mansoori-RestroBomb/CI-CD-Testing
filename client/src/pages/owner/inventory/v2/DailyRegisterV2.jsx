@@ -151,7 +151,12 @@ export default function DailyRegisterV2() {
           </h2>
           <ul className="space-y-2">
             {rows.map((row) => (
-              <RegisterRow key={row.ingredientId} row={row} onSave={saveEntry} />
+              <RegisterRow
+                key={row.ingredientId}
+                row={row}
+                onSave={saveEntry}
+                readOnly={data?.status === 'submitted'}
+              />
             ))}
           </ul>
         </section>
