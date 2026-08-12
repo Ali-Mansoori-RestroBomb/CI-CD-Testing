@@ -1,14 +1,23 @@
-import { Instrument_Sans, DM_Sans, Anton, Instrument_Serif } from "next/font/google";
+import { Instrument_Sans, Tiro_Devanagari_Hindi, DM_Sans, Anton, Instrument_Serif } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import { SegmentProvider } from "../context/SegmentContext";
 
 const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
-  variable: "--font-heading",
+  variable: "--font-sans-src",
   display: "swap",
 });
 
+const tiroDeva = Tiro_Devanagari_Hindi({
+  subsets: ["devanagari", "latin"],
+  weight: "400",
+  variable: "--font-deva-src",
+  display: "swap",
+});
+
+// Kept — Step 1 grep still finds font-serif/font-display/font-heading/font-anton
+// consumers across app/components. Task 8 removes these once those pages migrate.
 const instrumentSerif = Instrument_Serif({
   subsets: ["latin"],
   weight: "400",
@@ -72,8 +81,8 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={`scroll-smooth ${instrumentSans.variable} ${dmSans.variable} ${anton.variable} ${instrumentSerif.variable}`}>
-      <body className="font-sans antialiased">
+    <html lang="en" className={`scroll-smooth ${instrumentSans.variable} ${tiroDeva.variable} ${dmSans.variable} ${anton.variable} ${instrumentSerif.variable}`}>
+      <body className="bg-void text-hi font-sans antialiased">
         <SegmentProvider>{children}</SegmentProvider>
         <Script
           defer
