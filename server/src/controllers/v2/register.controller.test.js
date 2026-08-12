@@ -217,4 +217,42 @@ describe('getRegister', () => {
       'Asia/Kolkata default — seeing it confirms getRegister resolved settings.timezone',
     );
   });
+
+  it('(l) a calendar-invalid date (Feb 30) is refused, not silently rolled over to March 2', async () => {
+    // new Date('2026-02-30T00:00:00.000Z') does not come back Invalid — it
+    // rolls over to 2026-03-02, which would otherwise resolve to a DIFFERENT,
+    // valid register instead of being refused. This is the case that catches
+    // the rollover rather than merely a regex-shaped-but-real date.
+    const res = mockRes();
+    await ctrl.getRegister(mockReq({ params: { date: '2026-02-30' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it('(m) two concurrent first-GETs for the same date do not race — both succeed on the SAME register, and exactly one is created', async () => {
+    // Sequential calls (test (b)) cannot catch this: `if (!doc) { ... }` is a
+    // check-then-act against a unique {restaurantId, date} index. Fired truly
+    // concurrently via Promise.all, both requests reach the check while `doc`
+    // is still null and both attempt to open the register at once — a plain
+    // `.create()` would let the loser's insert throw an unhandled E11000
+    // straight to `next(err)` rather than transparently returning the register
+    // the winner just opened.
+    await make({ name: 'Paneer', countCadence: 'daily', location: 'walk-in' });
+    await make({ name: 'Rice', countCadence: 'daily', location: 'dry-store' });
+
+    const fire = async () => {
+      const res = mockRes();
+      await ctrl.getRegister(mockReq(), res, (e) => { throw e; });
+      return res;
+    };
+    const [res1, res2] = await Promise.all([fire(), fire()]);
+
+    assert.ok(Array.isArray(res1.body?.rows), 'first caller must get a 200 with rows, not an unhandled error');
+    assert.ok(Array.isArray(res2.body?.rows), 'second caller must get a 200 with rows, not an unhandled error');
+    assert.equal(await DailyStock.countDocuments({ restaurantId: RID }), 1, 'exactly one register must exist');
+
+    const ids1 = res1.body.rows.map((r) => r.ingredientId).sort();
+    const ids2 = res2.body.rows.map((r) => r.ingredientId).sort();
+    assert.deepEqual(ids1, ids2, 'both callers must see the SAME register, not two different ones');
+    await assertInvariant();
+  });
 });

@@ -13,11 +13,22 @@ function bad(res, message) {
   return res.status(400).json({ error: message });
 }
 
-/** `YYYY-MM-DD` → a UTC midnight Date, or null. The register is keyed by calendar date. */
+/**
+ * `YYYY-MM-DD` → a UTC midnight Date, or null. The register is keyed by calendar date.
+ *
+ * `new Date('2026-02-30T00:00:00.000Z')` does NOT come back Invalid — it rolls
+ * over to 2026-03-02, so a malformed date would otherwise silently resolve to a
+ * DIFFERENT, valid register instead of being refused. Round-tripping the parsed
+ * year/month/day back against the three numbers in the string is what catches
+ * the rollover: a genuinely valid calendar date always survives it unchanged.
+ */
 export function parseRegisterDate(raw) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(raw || ''))) return null;
-  const d = new Date(`${raw}T00:00:00.000Z`);
-  return Number.isNaN(d.getTime()) ? null : d;
+  const s = String(raw || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const [y, m, day] = s.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1, day));
+  if (d.getUTCFullYear() !== y || d.getUTCMonth() !== m - 1 || d.getUTCDate() !== day) return null;
+  return d;
 }
 
 /**
@@ -90,18 +101,31 @@ export async function getRegister(req, res, next) {
     let doc = await DailyStock.findOne({ restaurantId, date });
     if (!doc) {
       const due = await dueIngredients(restaurantId, { now: new Date(), timeZone });
-      doc = await DailyStock.create({
-        restaurantId,
-        date,
-        entries: due.map((i) => ({
-          ingredientId: i._id,
-          location: i.location || 'unassigned',
-          unit: i.unit,
-          opening: round3(i.stock),
-          purchases: 0,
-          theoretical: 0,
-        })),
-      });
+      const entries = due.map((i) => ({
+        ingredientId: i._id,
+        location: i.location || 'unassigned',
+        unit: i.unit,
+        opening: round3(i.stock),
+        purchases: 0,
+        theoretical: 0,
+      }));
+
+      // Two concurrent first-GETs for the same date both see `doc === null`
+      // above and both reach here — two staff opening the register at once, or
+      // a client that fires the fetch twice. `{restaurantId, date}` carries a
+      // unique index (DailyStock.js), so a plain `.create()` would let the
+      // loser's insert throw an unhandled E11000 straight to a bare 500,
+      // instead of transparently handing back the register the winner just
+      // opened. findOneAndUpdate + upsert closes that: it is the same
+      // conditional-write shape orderStockClaim.js's first-to-ack claim uses,
+      // and MongoDB (since 4.2) resolves a duplicate-key upsert race
+      // server-side by retrying and returning the winner's document to the
+      // loser rather than erroring, so both callers land on the SAME row.
+      doc = await DailyStock.findOneAndUpdate(
+        { restaurantId, date },
+        { $setOnInsert: { restaurantId, date, entries } },
+        { upsert: true, new: true, setDefaultsOnInsert: true },
+      );
     }
 
     const ingredientIds = doc.entries.map((e) => e.ingredientId);
