@@ -17,6 +17,7 @@ import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { staffRoom, emitToBoards } from '../sockets/rooms.js';
 
 /**
  * Mark a single order paid (idempotent) and, if it was awaiting payment, send it
@@ -33,7 +34,7 @@ export async function markOrderPaid(order, restaurantId, io, { gatewayPaymentId 
   if (wasPending) order.status = 'received';
   await order.save();
   if (wasPending) {
-    if (io) io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+    if (io) emitToBoards(io, restaurantId, 'order:new', order.toObject());
     sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err?.message));
     const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
     await printOrderReceipt(order, restaurant);
@@ -305,7 +306,7 @@ export async function verifyPayment(req, res, next) {
 
         // Notify kitchen
         if (io) {
-          io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+          emitToBoards(io, restaurantId, 'order:new', order.toObject());
         }
         sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
 
@@ -324,8 +325,9 @@ export async function verifyPayment(req, res, next) {
           paymentStatus: 'paid',
           method: order.payment.method,
         });
-        // Notify restaurant dashboard
-        io.to(`restaurant:${restaurantId}`).emit('payment:completed', {
+        // Notify restaurant dashboard. Staff room, not the shared one: what was
+        // paid and how is not for a kitchen screen.
+        io.to(staffRoom(restaurantId)).emit('payment:completed', {
           orderId: order._id,
           sessionId: order.sessionId,
           method: order.payment.method,
@@ -369,8 +371,8 @@ export async function verifyPayment(req, res, next) {
           paymentStatus: 'paid',
           method: session.payment.method,
         });
-        // Notify restaurant
-        io.to(`restaurant:${restaurantId}`).emit('payment:completed', {
+        // Notify restaurant — staff room, same reason as above.
+        io.to(staffRoom(restaurantId)).emit('payment:completed', {
           sessionId,
           tableId: session.tableId,
           method: session.payment.method,
@@ -451,7 +453,7 @@ export async function gatewayWebhook(req, res, next) {
           order.status = 'received';
           const io = req.app.get('io');
           if (io) {
-            io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+            emitToBoards(io, restaurantId, 'order:new', order.toObject());
           }
           sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
           const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();

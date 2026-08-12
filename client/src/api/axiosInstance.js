@@ -4,6 +4,7 @@ import { useAuthStore } from '../store/authStore.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 import { isCacheableGet, cacheReadResponse, readCache, cacheKey } from '../services/offlineCache.js';
 import { matchQueueable, queueWrite } from '../services/offlineOutbox.js';
+import { kdsDeviceSession } from '../utils/kdsDeviceToken.js';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
 
@@ -59,6 +60,14 @@ const cachedResponse = (config, data) => ({ data, status: 200, statusText: 'OK (
 // leave XHRs pending forever, which would hang the UI). Serve cacheable reads from
 // IndexedDB, queue writes into the outbox, and fail everything else fast.
 axiosInstance.interceptors.request.use(async (config) => {
+  // A paired kitchen screen has no auth cookie and no user. It carries a device
+  // token instead, which is what `allowKdsDevice` (server) reads — and only ever
+  // when nobody is logged in, so a human's request is byte-for-byte unchanged.
+  const kdsToken = kdsDeviceSession(useAuthStore.getState().user);
+  if (kdsToken && !config.headers.Authorization) {
+    config.headers.Authorization = `Bearer ${kdsToken}`;
+  }
+
   if (config._skipOfflineQueue || config._offlineReplay) return config; // health ping etc. must probe
   if (useConnectionStore.getState().online) return config;
 
@@ -115,9 +124,26 @@ axiosInstance.interceptors.response.use(
     // Real 401 (server reachable, session invalid) → log out. Never on a network
     // error: offline must not force a logout.
     if (err.response?.status === 401 && !isAuthAnswer401(url)) {
-      useAuthStore.getState().logout();
-      const path = window.location.pathname;
-      window.location.href = path.startsWith('/superadmin') ? '/superadmin/login' : '/login';
+      /**
+       * A kitchen screen has nobody to log in and no login to go back to, so it is
+       * never sent to one — a login form above a kitchen pass reads as a crash.
+       * The 401 is simply handed back to the caller, which for the board means the
+       * error it already knows how to show.
+       *
+       * Deliberately NOT read as "this screen was revoked". A device token is
+       * refused by every route outside the eight-route allowlist, so a 401 here is
+       * ambiguous: `PATCH /orders/:id/assign-rider` is a normal kitchen action on a
+       * route no device may call, and treating it as a revoke would blank the board
+       * permanently — recoverable only by walking to the TV. The one route whose
+       * 401 is unambiguous is `/kds/bootstrap`, which a device is entitled to call
+       * and which fails only when the token is no longer paired. KdsDeviceLayout
+       * owns that decision.
+       */
+      if (!kdsDeviceSession(useAuthStore.getState().user)) {
+        useAuthStore.getState().logout();
+        const path = window.location.pathname;
+        window.location.href = path.startsWith('/superadmin') ? '/superadmin/login' : '/login';
+      }
     }
     return Promise.reject(err);
   },

@@ -53,6 +53,7 @@ import WhatsappSection from './sections/WhatsappSection.jsx';
 import OfflineSection from './sections/OfflineSection.jsx';
 import KioskSettingsSection from './sections/KioskSettingsSection.jsx';
 import WebAddressSection from './sections/WebAddressSection.jsx';
+import KdsScreensSection from './sections/KdsScreensSection.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons — 20×20 viewBox, 1.5 stroke-width, currentColor, no fill.
@@ -496,6 +497,22 @@ export const SETTINGS_CATEGORIES = [
             refetch={refetch}
             notify={notify}
           />
+        ),
+      },
+      {
+        // Same devices section as print agents (printer-mode, above) — a
+        // paired kitchen screen and a paired print agent are the same kind
+        // of thing to an owner, just two different device kinds.
+        //
+        // Flag-gated: house rule is new features ship OFF everywhere and go
+        // to Sip & Kush first (see set-store-flag.js). An outlet without the
+        // flag must not see this section at all, not a disabled one — same
+        // gate shape as kot-routing, above.
+        id: 'kitchen-screens',
+        label: 'Kitchen screens',
+        gate: (r) => r?.flags?.tvKds === true,
+        render: ({ restaurant, notify }) => (
+          <KdsScreensSection restaurant={restaurant} notify={notify} />
         ),
       },
     ],

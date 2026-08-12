@@ -51,6 +51,9 @@ import { buildOrderItems } from '../services/orderItems.service.js';
 import { addRoundToOrder } from '../services/orderRound.service.js';
 import { buildWaveProgress } from '../utils/waveProgress.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
+// The one claimed whole-order restore, shared rather than re-implemented — see
+// its JSDoc in orderApproval.controller.js, which exports it for exactly this.
+import { restoreOrderStock } from './orderApproval.controller.js';
 import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
@@ -71,6 +74,7 @@ import {
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice, resolveModifierPriceAdjust } from '../utils/zonePrice.js';
 import { createNotification, orderNotificationType } from '../services/notification.service.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -205,7 +209,7 @@ async function deductItemStock(orderItems, restaurantId, io) {
       }
       await MenuItem.updateOne({ _id: item._id }, { $set: update });
       if (io) {
-        io.to(`restaurant:${restaurantId}`).emit('menu:stock_update', { menuItemId: item._id.toString(), stockRemaining: newRemaining, isAvailable: newRemaining > 0 });
+        emitToBoards(io, restaurantId, 'menu:stock_update', { menuItemId: item._id.toString(), stockRemaining: newRemaining, isAvailable: newRemaining > 0 });
       }
     }
   } catch (err) {
@@ -217,7 +221,7 @@ async function deductItemStock(orderItems, restaurantId, io) {
 async function emitOrderUpdatedWithQueuePosition(io, restaurantId, orderDoc) {
   if (!io) return;
   const payload = await enrichOrderPayloadWithQueuePosition(orderDoc);
-  io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+  emitToBoards(io, restaurantId, 'order:updated', payload);
   const oid = orderDoc._id?.toString?.();
   if (oid) {
     io.of('/customer').to(`order:${oid}`).emit('order:updated', payload);
@@ -779,7 +783,7 @@ export async function createOrder(req, res, next) {
         io.to(`restaurant:${restaurantId}`).emit('room:order_pending', order.toObject());
         if (isPwaApprovalOrder) io.to(`restaurant:${restaurantId}`).emit('order:pending_approval', order.toObject());
       } else if (!needsPrePay) {
-        io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+        emitToBoards(io, restaurantId, 'order:new', order.toObject());
       }
     }
 
@@ -1316,7 +1320,7 @@ export async function createManualOrder(req, res, next) {
     // must not block the punch response — see res.punchSideEffects).
     const io = req.app.get('io');
     if (io) {
-      io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+      emitToBoards(io, restaurantId, 'order:new', order.toObject());
     }
 
     // -----------------------------------------------------------------------
@@ -1545,7 +1549,7 @@ export async function createManualOrder(req, res, next) {
           const realETA = await calculateETA(restaurantId, prepTimes);
           if (realETA != null && realETA !== estimatedTime) {
             await Order.updateOne({ _id: order._id }, { $set: { estimatedTime: realETA } });
-            io?.to(`restaurant:${restaurantId}`).emit('order:updated', { ...order.toObject(), estimatedTime: realETA });
+            emitToBoards(io, restaurantId, 'order:updated', { ...order.toObject(), estimatedTime: realETA });
           }
         } catch { /* ETA refine is best-effort */ }
         // Fast POS e-bill: build the invoice PDF and WhatsApp it. Deferred here so
@@ -1854,6 +1858,11 @@ function buildCafeMakeNext(orders) {
 
   const entriesByKey = new Map();
   const orderIdToUnpreparedEntries = new Map();
+  // Already-prepared lines, per order — shown on the ticket's own card so a
+  // tick doesn't just make the row vanish. These NEVER feed entriesByKey /
+  // batches: pooling a drink that's already made would tell the barista to
+  // make it twice.
+  const orderIdToMadeEntries = new Map();
 
   for (const order of preparingOrders) {
     const items = order.items || [];
@@ -1861,6 +1870,22 @@ function buildCafeMakeNext(orders) {
       const item = items[i];
       const qty = item.quantity || 1;
       const prepared = item.preparedQty || 0;
+
+      if (prepared > 0) {
+        const madeEntry = {
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          itemIndex: i,
+          quantity: Math.min(prepared, qty),
+          name: item.name,
+          variantLabel: item.variantLabel,
+          variantKey: item.variantKey,
+          menuItemId: item.menuItemId,
+        };
+        if (!orderIdToMadeEntries.has(order._id)) orderIdToMadeEntries.set(order._id, []);
+        orderIdToMadeEntries.get(order._id).push(madeEntry);
+      }
+
       if (prepared >= qty) continue;
 
       const key = `${item.menuItemId}_${item.variantKey || ''}`;
@@ -1912,7 +1937,7 @@ function buildCafeMakeNext(orders) {
   const singleOrderEntries = [...orderIdToUnpreparedEntries.entries()]
     .map(([orderId, { order, entries }]) => {
       const notInBatch = entries.filter((e) => !batches.some((b) => b.key === e.key));
-      return { orderId, order, items: notInBatch };
+      return { orderId, order, items: notInBatch, madeItems: orderIdToMadeEntries.get(orderId) || [] };
     })
     .filter((x) => x.items.length > 0)
     .sort((a, b) => new Date(a.order.createdAt).getTime() - new Date(b.order.createdAt).getTime());
@@ -2767,7 +2792,7 @@ export async function assignRider(req, res, next) {
     const io = req.app.get('io');
     if (io) {
       const payload = order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      emitToBoards(io, restaurantId, 'order:updated', payload);
       io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
     }
 
@@ -2962,6 +2987,17 @@ export async function getOrderReceiptEscpos(req, res, next) {
   }
 }
 
+/**
+ * PATCH /:restaurantId/orders/:orderId/kitchen-reject
+ *
+ * The kitchen giving a live ticket back: 86'd item, gas out, burnt it.
+ *
+ * Cancelling un-sells the order, so the ingredients it reserved have to go back
+ * on the shelf — through `restoreOrderStock`, the same claimed, engine-routing
+ * helper `rejectOrder` and `cancelOrder` use. Not a second restore path: this
+ * codebase has exactly one way to move `Ingredient.currentStock`, and a bill is
+ * owed exactly one whole-order restore however many ways it dies.
+ */
 export async function kitchenReject(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -2988,6 +3024,15 @@ export async function kitchenReject(req, res, next) {
     if (!order) {
       return res.status(404).json({ error: 'Order not found or cannot be rejected in current status' });
     }
+
+    // Give the ingredients back. Non-fatal at this call site for the same reason
+    // cancelOrder swallows it: the order is already cancelled above, so letting
+    // the v2 engine's rethrow escape would 500 a rejection that already happened
+    // and skip the socket emit below — leaving the board showing a ticket the
+    // kitchen has stopped cooking. The failure is already durable by then
+    // (applyOrderStock writes a stock_apply_failed alert before it rethrows).
+    await restoreOrderStock(order, restaurantId, { performedBy: req.user?.id });
+
     const io = req.app.get('io');
     if (io) {
       await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
@@ -3307,7 +3352,7 @@ export async function addOrderRound(req, res, next) {
 
       try {
         const io = req.app.get('io');
-        io?.to(`restaurant:${restaurantId}`).emit('order:updated', result.order.toObject());
+        emitToBoards(io, restaurantId, 'order:updated', result.order.toObject());
       } catch (e) {
         console.error('[round] socket emit failed:', e.message);
       }
@@ -3908,7 +3953,7 @@ export async function reconcileOrderController(req, res, next) {
     const io = req.app.get('io');
     if (io) {
       const payload = result.order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      emitToBoards(io, restaurantId, 'order:updated', payload);
       io.of('/customer').to(`order:${req.params.orderId}`).emit('order:updated', payload);
     }
 
@@ -4005,7 +4050,7 @@ export async function moveOrderToTable(req, res, next) {
     const fresh = order.toObject();
     // Dashboard + KDS both key off these, and the spot map needs the table to flip
     // to occupied without a refresh.
-    io?.to(`restaurant:${restaurantId}`).emit('order:updated', fresh);
+    emitToBoards(io, restaurantId, 'order:updated', fresh);
     io?.to(`restaurant:${restaurantId}`).emit('table:updated', { tableId: String(table._id) });
 
     res.json({ ok: true, order: fresh, sessionId: session._id, tableNumber: table.tableNumber });

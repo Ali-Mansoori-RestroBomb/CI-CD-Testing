@@ -41,6 +41,7 @@ import { resolveByRef } from '../services/notification.service.js';
 import { upsertCustomerContact } from '../services/customerContact.service.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
 import { repriceOrderLinesForZone } from '../services/zoneReprice.service.js';
+import { staffRoom, emitToBoards } from '../sockets/rooms.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -91,7 +92,7 @@ function normalizeBillPaymentSplits(body, grandTotal) {
 async function emitBillOrderUpdated(io, restaurantId, orderDoc) {
   if (!io || !orderDoc) return;
   const payload = await enrichOrderPayloadWithQueuePosition(orderDoc);
-  io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+  emitToBoards(io, restaurantId, 'order:updated', payload);
   const oid = orderDoc._id?.toString?.();
   if (oid) {
     io.of('/customer').to(`order:${oid}`).emit('order:updated', payload);
@@ -1816,7 +1817,8 @@ export async function acknowledgeBillRequest(req, res, next) {
     }
     const io = req.app.get('io');
     if (io) {
-      io.to(`restaurant:${restaurantId}`).emit('bill:acknowledged', {
+      // Staff room — billing traffic, not board traffic.
+      io.to(staffRoom(restaurantId)).emit('bill:acknowledged', {
         sessionId: session._id,
         tableId: session.tableId?._id ?? session.tableId,
         tableNumber: session.tableId?.tableNumber ?? null,
@@ -1879,7 +1881,7 @@ export async function transferSession(req, res, next) {
       const io = req.app?.get?.('io');
       if (io) {
         try {
-          io.to(`restaurant:${restaurantId}`).emit('order:updated', {
+          emitToBoards(io, restaurantId, 'order:updated', {
             sessionId: String(session._id),
             sourceTableId: String(sourceTable._id),
             targetTableId: String(targetTable._id),
@@ -1985,7 +1987,7 @@ export async function transferSession(req, res, next) {
     const io = req.app?.get?.('io');
     if (io) {
       try {
-        io.to(`restaurant:${restaurantId}`).emit('order:updated', {
+        emitToBoards(io, restaurantId, 'order:updated', {
           sessionId: String(session._id),
           sourceTableId: String(sourceTable._id),
           targetTableId: String(targetTable._id),

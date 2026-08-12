@@ -94,8 +94,11 @@ export async function claimPairing(req, res, next) {
 
     // Atomic claim: only the FIRST caller flips status pending → claimed.
     // Subsequent concurrent calls see a null result and resolve idempotently below.
+    // deviceKind: 'print_agent' keeps this from also matching a pending KDS pairing
+    // session in the same collection — every existing/legacy row already defaults to
+    // 'print_agent' (see PairingSession.js), so this changes nothing for real agents.
     const claimed = await PairingSession.findOneAndUpdate(
-      { shortCode: code, expiresAt: { $gt: now }, status: 'pending' },
+      { shortCode: code, deviceKind: 'print_agent', expiresAt: { $gt: now }, status: 'pending' },
       {
         $set: {
           status: 'claimed',
@@ -133,8 +136,10 @@ export async function claimPairing(req, res, next) {
 
     // findOneAndUpdate returned null: either the code is invalid/expired,
     // or the session has already been claimed. Distinguish with a follow-up read.
+    // Same deviceKind scoping as above — a KDS code must read back as not-found here too.
     const existing = await PairingSession.findOne({
       shortCode: code,
+      deviceKind: 'print_agent',
       expiresAt: { $gt: now },
     });
     if (!existing) {
@@ -155,9 +160,140 @@ export async function claimPairing(req, res, next) {
 }
 
 /**
+ * POST /api/v1/restaurants/me/kds/pair/start
+ * Auth: requireOwnerOrManager
+ * Body: { deviceLabel?: string }
+ *
+ * Same machinery as the print-agent pairing — only the deviceKind differs, so a
+ * screen code can never pair a printer and vice versa. Registered on its own
+ * restaurantKdsRouter (see pairing.routes.js), mounted at
+ * /api/v1/restaurants/me/kds in app.js — deliberately NOT under /print-agent,
+ * since pairing a screen is generalised away from print-agent pairing.
+ *
+ * Gated on Restaurant.flags.tvKds — OFF everywhere by default (standing
+ * rollout rule: new features ship flag-gated, Sip & Kush first). The Settings
+ * UI hides the "Pair a kitchen screen" button when the flag is off, but that
+ * alone doesn't stop someone calling this endpoint directly, so the refusal
+ * lives here too. claimKdsPairing and revokeKdsDevice are deliberately NOT
+ * gated — a screen paired while the flag was on must stay revocable after
+ * it's turned off, and the TV itself has no notion of the flag at all.
+ */
+export async function startKdsPairing(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const restaurant = await Restaurant.findById(restaurantId).select('flags.tvKds').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.flags?.tvKds !== true) {
+      return res.status(403).json({ error: 'Kitchen screens are not enabled for this restaurant' });
+    }
+    const deviceLabel = String(req.body?.deviceLabel || '').trim().slice(0, 80) || undefined;
+
+    let session = null;
+    for (let attempt = 0; attempt < 5 && !session; attempt++) {
+      try {
+        session = await PairingSession.create({
+          restaurantId,
+          shortCode: generateShortCode(),
+          agentToken: randomUUID(),
+          deviceKind: 'kds',
+          deviceLabel,
+          expiresAt: new Date(Date.now() + PAIRING_TTL_MS),
+        });
+      } catch (err) {
+        if (err?.code === 11000) continue;
+        throw err;
+      }
+    }
+    if (!session) return res.status(500).json({ error: 'Could not allocate a unique pairing code' });
+
+    res.json({
+      pairingId: session._id.toString(),
+      shortCode: formatShortCode(session.shortCode),
+      expiresAt: session.expiresAt,
+    });
+  } catch (err) { next(err); }
+}
+
+/**
+ * POST /api/v1/kds/pair/claim
+ * Unauthenticated; rate-limited at the route layer (its own limiter — see
+ * kdsClaimRateLimit in pairing.routes.js — so a wedged print agent retrying its
+ * claim can't spend a kitchen screen's rate-limit budget from the same NAT IP).
+ * Body: { code, deviceId, platform: 'android_tv', appVersion? }
+ *
+ * Registered on its own publicKdsRouter (see pairing.routes.js), mounted at
+ * /api/v1/kds in app.js — deliberately NOT under /print-agent.
+ */
+export async function claimKdsPairing(req, res, next) {
+  try {
+    const { code: rawCode, deviceId, platform, appVersion } = req.body || {};
+    if (!rawCode || !deviceId || platform !== 'android_tv') {
+      return res.status(400).json({ error: 'code, deviceId, and platform are required' });
+    }
+    const code = normalizeShortCode(rawCode);
+    const now = new Date();
+
+    const claimed = await PairingSession.findOneAndUpdate(
+      { shortCode: code, deviceKind: 'kds', expiresAt: { $gt: now }, status: 'pending' },
+      { $set: { status: 'claimed', claimedByAgentId: deviceId, claimedAt: now } },
+      { new: true },
+    );
+
+    if (claimed) {
+      await Restaurant.updateOne(
+        { _id: claimed.restaurantId },
+        {
+          $push: {
+            kdsDevices: {
+              token: claimed.agentToken,
+              deviceId,
+              deviceLabel: claimed.deviceLabel,
+              platform: 'android_tv',
+              version: String(appVersion || '').slice(0, 64) || undefined,
+              createdAt: now,
+              lastSeenAt: null,
+            },
+          },
+        },
+      );
+      return res.json({
+        token: claimed.agentToken,
+        serverUrl: publicServerUrl(),
+        // Which outlet this screen now belongs to. Every route a device may call is
+        // /restaurants/:restaurantId/..., and pairing is the only moment the TV can
+        // learn its own id — without it a screen cannot read a single thing, nor
+        // notice that it has been revoked.
+        restaurantId: String(claimed.restaurantId),
+      });
+    }
+
+    // Lost the race, or the code is wrong/expired. A retry from the SAME device is
+    // idempotent — a TV that missed our response must not end up unpairable.
+    const existing = await PairingSession.findOne({
+      shortCode: code, deviceKind: 'kds', expiresAt: { $gt: now },
+    }).lean();
+    if (existing && existing.status === 'claimed' && existing.claimedByAgentId === deviceId) {
+      return res.json({
+        token: existing.agentToken,
+        serverUrl: publicServerUrl(),
+        restaurantId: String(existing.restaurantId),
+      });
+    }
+    return res.status(404).json({ error: 'That code is not valid. Ask for a new one.' });
+  } catch (err) { next(err); }
+}
+
+/**
  * GET /api/v1/print-agent/version
  * Unauthenticated. Agents poll this on every socket connect to detect updates.
  * Versions and URLs are configured via env vars at deploy time.
+ *
+ * Three device kinds, one endpoint. `kds` is the Android TV board
+ * (`print-agent-android/tv-kds/`), which polls this on every launch — it has no
+ * socket, so a launch is its only checkpoint. It shares the endpoint rather than
+ * getting its own because the shape is identical and the TV already talks to this
+ * origin; splitting it would mean a second unauthenticated route to keep in step.
  */
 export function getAgentVersion(req, res) {
   res.json({
@@ -168,6 +304,10 @@ export function getAgentVersion(req, res) {
     android: {
       latest: process.env.PRINT_AGENT_ANDROID_VERSION || '0.0.0',
       url: process.env.PRINT_AGENT_ANDROID_URL || null,
+    },
+    kds: {
+      latest: process.env.PRINT_AGENT_KDS_VERSION || '0.0.0',
+      url: process.env.PRINT_AGENT_KDS_URL || null,
     },
   });
 }

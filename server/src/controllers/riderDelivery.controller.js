@@ -3,6 +3,7 @@ import Restaurant from '../models/Restaurant.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
 import { dispatchDeliveryOrder } from '../services/deliveryDispatch.service.js';
 import { saveRiderPushSubscription } from '../services/push.service.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 export async function listMyDeliveries(req, res, next) {
   try {
@@ -139,7 +140,7 @@ export async function markDelivered(req, res, next) {
     const io = req.app.get('io');
     if (io) {
       const payload = order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      emitToBoards(io, restaurantId, 'order:updated', payload);
       io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
     }
 
