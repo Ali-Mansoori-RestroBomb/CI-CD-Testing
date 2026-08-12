@@ -53,6 +53,10 @@ const NAV_GROUPS = [
     { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor', 'captain'] },
     { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier', 'supervisor'] },
+    // Same role list as the server's requireOpsAccess (server/src/middleware/auth.middleware.js) —
+    // building a checklist is owner/manager work, but DOING it is not. Flag-gated
+    // (see the `flag: 'ops'` filter below): new feature, ships dark, Sip & Kush first.
+    { to: '/ops', label: 'Ops', flag: 'ops', roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'] },
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
@@ -168,6 +172,11 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       // whole point — a visible link that errors reads as a broken product.
       .filter((l) => canAccessNavPath(permissions, l.to, { strict }))
       .filter((l) => !l.feature || !restaurant || hasPlanFeature(restaurant, l.feature))
+      // New-feature flag gate (house rule: ship dark, switch on per outlet).
+      // Unlike the plan-feature filter above, this does NOT waive itself while
+      // `restaurant` is still loading — a flagged-off feature flashing visible
+      // for one frame before narrowing is exactly what "ships dark" rules out.
+      .filter((l) => !l.flag || !!restaurant?.flags?.[l.flag])
       .filter((l) => !(isCafe && l.hideForCafe))
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .filter((l) => !(isQsr && l.hideForQsr))
