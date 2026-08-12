@@ -1,0 +1,121 @@
+'use client';
+import { useRef, useState } from 'react';
+import { ADVISOR_CARDS } from '../../data/advisorCards';
+
+const SEVERITY_CLASS = {
+  urgent: 'text-urgent border-[rgba(255,110,110,.34)] bg-[rgba(255,110,110,.18)]',
+  acting: 'text-acting border-[rgba(255,196,107,.36)] bg-[rgba(255,196,107,.18)]',
+  done:   'text-done border-[rgba(110,231,183,.32)] bg-[rgba(110,231,183,.15)]',
+  info:   'text-info border-[rgba(150,180,255,.30)] bg-[rgba(150,180,255,.15)]',
+};
+
+const TREADS = [
+  { left: -40, top: 352 }, { left: 130, top: 266 }, { left: 300, top: 180 },
+  { left: 470, top: 94 },  { left: 640, top: 8 },
+];
+
+export default function AdvisorEscalator({ cards = ADVISOR_CARDS }) {
+  const steps = cards.slice(0, 6);
+  const [paused, setPaused] = useState(false);
+  const [open, setOpen] = useState(null);
+  const stage = useRef(null);
+  const scrub = useRef(0);
+
+  const drag = useRef(null);
+
+  /** Walk the flight by `d` seconds of animation time. */
+  const step = (d) => {
+    if (!stage.current) return;
+    scrub.current = Math.max(0, scrub.current + d);
+    stage.current.style.setProperty('--t', scrub.current.toFixed(2));
+  };
+
+  /** Wheel scrubs the flight: pause, then walk --t forward or back. */
+  const onWheel = (e) => {
+    setPaused(true);
+    step(e.deltaY * 0.02);
+  };
+
+  /** Drag does the same, horizontally — one card per ~120px pulled. */
+  const onPointerDown = (e) => {
+    drag.current = e.clientX;
+    setPaused(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e) => {
+    if (drag.current === null) return;
+    const dx = e.clientX - drag.current;
+    drag.current = e.clientX;
+    step(-dx * 0.03);
+  };
+  const onPointerUp = (e) => {
+    drag.current = null;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+  };
+
+  return (
+    <>
+      <div
+        ref={stage}
+        className="rb-esc"
+        data-paused={paused}
+        onMouseEnter={() => setPaused(true)}
+        onMouseLeave={() => setPaused(false)}
+        onWheel={onWheel}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      >
+        {TREADS.map((t) => (
+          <span key={`${t.left}-${t.top}`} aria-hidden="true" className="rb-tread" style={{ left: t.left, top: t.top }} />
+        ))}
+
+        {steps.map((card, i) => (
+          <button
+            key={card.id}
+            type="button"
+            className="rb-step glass rounded-[20px] px-4 py-3.5"
+            style={{ '--i': i }}
+            onClick={() => setOpen(card)}
+            onFocus={() => setPaused(true)}
+            onBlur={() => setPaused(false)}
+          >
+            <span className="mb-2 flex items-center justify-between">
+              <span className={`rounded-full border px-2.5 py-0.5 text-[10px] uppercase tracking-[.11em] ${SEVERITY_CLASS[card.severity]}`}>
+                {card.label}
+              </span>
+              <span className="text-[12px] text-low">{card.amount}</span>
+            </span>
+            <span className="block text-[13.5px] leading-[1.45] text-hi/95">{card.text}</span>
+            {card.action && (
+              <span className="mt-2.5 inline-block rounded-full bg-gradient-to-b from-[#ffd9a8] to-[#ffa05c] px-3.5 py-1.5 text-[12px] font-semibold text-[#231108]">
+                {card.action}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={open.text}
+          onClick={() => setOpen(null)}
+          onKeyDown={(e) => e.key === 'Escape' && setOpen(null)}
+        >
+          <div className="glass max-w-md rounded-3xl p-6" onClick={(e) => e.stopPropagation()}>
+            <p className="text-[10px] uppercase tracking-[.14em] text-low">Behind this advice</p>
+            <p className="mt-3 text-[15px] leading-relaxed text-hi">{open.text}</p>
+            <p className="mt-4 font-mono text-[12px] text-acting">{open.skill}</p>
+            <a href={open.href} className="mt-5 inline-block rounded-full border border-glassline px-4 py-2 text-[13px] text-hi hover:bg-glass">
+              See how it works →
+            </a>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

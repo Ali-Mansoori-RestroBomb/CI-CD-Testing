@@ -303,3 +303,60 @@ html.lenis {
   .wave-bar { animation: none; transform: scaleY(0.6); }
   .ribbon-drift, .marquee-track, .panel-float { animation: none; }
 }
+
+/* ══ Advisor escalator — cards climbing a staircase into depth ══
+   One shared keyframe; each card offset by its index via --i, so N cards
+   need no duplication and the loop is seamless. --t lets JS scrub the whole
+   flight without a requestAnimationFrame loop. */
+.rb-esc {
+  position: relative; height: 430px; overflow: hidden;
+  perspective: 1500px; perspective-origin: 60% 45%;
+  -webkit-mask-image: linear-gradient(120deg, transparent, #000 20%, #000 78%, transparent);
+  mask-image: linear-gradient(120deg, transparent, #000 20%, #000 78%, transparent);
+}
+.rb-tread {
+  position: absolute; height: 2px; width: 230px;
+  background: linear-gradient(90deg, rgba(255,255,255,.02), rgba(255,255,255,.16), rgba(255,255,255,.02));
+  transform: rotateY(-26deg) rotateX(4deg);
+}
+.rb-tread::before {
+  content: ''; position: absolute; right: 0; top: 0; width: 2px; height: 66px;
+  background: linear-gradient(180deg, rgba(255,255,255,.14), transparent);
+}
+.rb-step {
+  position: absolute; left: 0; top: 0; width: 298px; height: 134px;
+  text-align: left; cursor: pointer;
+  animation: rb-climb 21s linear infinite;
+  animation-delay: calc(-1s * var(--t, 0) - 3.5s * var(--i));
+}
+.rb-esc[data-paused='true'] .rb-step { animation-play-state: paused; }
+@keyframes rb-climb {
+  0%   { transform: translate3d(560px, 330px, 0) rotateY(-26deg) rotateX(4deg) scale(1.06); opacity: 0; }
+  9%   { opacity: 1; }
+  84%  { opacity: 1; }
+  100% { transform: translate3d(-330px, -190px, 0) rotateY(-26deg) rotateX(4deg) scale(.8); opacity: 0; }
+}
+.rb-step:focus-visible { outline: 2px solid var(--color-acting); outline-offset: 4px; border-radius: 20px; }
+
+@media (max-width: 720px) {
+  .rb-esc { height: 330px; perspective: 1100px; }
+  .rb-step { width: 240px; height: 118px; }
+  .rb-tread:nth-of-type(n+4) { display: none; }
+  @keyframes rb-climb {
+    0%   { transform: translate3d(360px, 240px, 0) rotateY(-26deg) rotateX(4deg) scale(1.04); opacity: 0; }
+    9%   { opacity: 1; }
+    84%  { opacity: 1; }
+    100% { transform: translate3d(-230px, -140px, 0) rotateY(-26deg) rotateX(4deg) scale(.82); opacity: 0; }
+  }
+}
+
+/* Static stack — reduced motion, and any viewport too narrow for the flight. */
+@media (prefers-reduced-motion: reduce), (max-width: 380px) {
+  .rb-esc { height: auto; perspective: none; overflow: visible;
+    -webkit-mask-image: none; mask-image: none;
+    display: flex; flex-direction: column; gap: 10px; }
+  .rb-tread { display: none; }
+  .rb-step { position: static; width: 100%; height: auto;
+    animation: none; transform: none; opacity: 1; }
+  .rb-step:nth-of-type(n+5) { display: none; }
+}
