@@ -54,6 +54,10 @@ export const deleteGroupTarget = (id) => axiosInstance.delete(`/group/finance/ta
 export const getGroupOffers = () => axiosInstance.get('/group/offers').then((r) => r.data);
 export const createGroupOffer = (body) => axiosInstance.post('/group/offers', body).then((r) => r.data);
 export const toggleGroupOffers = (body) => axiosInstance.patch('/group/offers/toggle', body).then((r) => r.data);
+export const getGroupOfferItems = (rid) =>
+  axiosInstance.get('/group/offers/items', { params: { rid } }).then((r) => r.data);
+export const previewGroupOfferMatch = (names, restaurantIds) =>
+  axiosInstance.post('/group/offers/resolve-preview', { names, restaurantIds }).then((r) => r.data);
 
 export const getChainReviews = (params = {}) =>
   axiosInstance.get('/group/marketing/reviews', { params }).then((r) => r.data);
