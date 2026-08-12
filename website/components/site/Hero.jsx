@@ -19,7 +19,7 @@ export default function Hero() {
             <span className="bg-gradient-to-b from-white to-white/60 bg-clip-text text-transparent">
               {hero.headline}
             </span>{' '}
-            <span className="bg-[linear-gradient(110deg,#FBF4E2,#F0A64A_38%,#D35224)] bg-clip-text text-transparent">
+            <span className="inline-block whitespace-nowrap bg-[linear-gradient(110deg,#FBF4E2,#F0A64A_38%,#D35224)] bg-clip-text text-transparent">
               {hero.headlineAccent}
             </span>
           </h1>
@@ -48,7 +48,7 @@ export default function Hero() {
         </div>
 
         <div>
-          <div className="mb-3.5 flex items-baseline justify-between px-1">
+          <div className="relative z-10 mb-8 flex items-baseline justify-between px-1">
             <h2 className="text-[15.5px] font-semibold tracking-[-.012em]">
               Aaj kya karna hai
               <span lang="hi" className="ml-2.5 font-deva text-[17px] font-normal text-mid">आज क्या करना है</span>
