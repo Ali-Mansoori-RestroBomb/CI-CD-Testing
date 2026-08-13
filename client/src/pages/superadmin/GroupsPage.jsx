@@ -89,67 +89,67 @@ function NewChainModal({ onClose, onCreated }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm p-4" onClick={onClose}>
       <div
-        className="w-full max-w-md rounded-lg bg-white dark:bg-neutral-900 shadow-xl p-6"
+        className="w-full max-w-md rounded-lg bg-white shadow-xl p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">New chain</h2>
+          <h2 className="text-lg font-semibold text-neutral-900">New chain</h2>
           <button type="button" onClick={onClose} className="text-neutral-400 hover:text-neutral-600">
             <IconClose className="h-5 w-5" />
           </button>
         </div>
         <form onSubmit={submit} className="space-y-3">
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">Chain name</label>
+            <label className="block text-sm font-medium text-neutral-700 mb-1">Chain name</label>
             <input
               required
               value={form.name}
               onChange={set('name')}
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2 text-sm"
+              className="w-full rounded-md border border-neutral-300 bg-transparent px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">Owner name</label>
+            <label className="block text-sm font-medium text-neutral-700 mb-1">Owner name</label>
             <input
               required
               value={form.ownerName}
               onChange={set('ownerName')}
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2 text-sm"
+              className="w-full rounded-md border border-neutral-300 bg-transparent px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">Owner email</label>
+            <label className="block text-sm font-medium text-neutral-700 mb-1">Owner email</label>
             <input
               required
               type="email"
               value={form.ownerEmail}
               onChange={set('ownerEmail')}
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2 text-sm"
+              className="w-full rounded-md border border-neutral-300 bg-transparent px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">Owner phone</label>
+            <label className="block text-sm font-medium text-neutral-700 mb-1">Owner phone</label>
             <input
               required
               value={form.ownerPhone}
               onChange={set('ownerPhone')}
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2 text-sm"
+              className="w-full rounded-md border border-neutral-300 bg-transparent px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">Password</label>
+            <label className="block text-sm font-medium text-neutral-700 mb-1">Password</label>
             <input
               required
               type="password"
               minLength={8}
               value={form.password}
               onChange={set('password')}
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2 text-sm"
+              className="w-full rounded-md border border-neutral-300 bg-transparent px-3 py-2 text-sm"
             />
           </div>
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={onClose} className="px-3 py-2 text-sm rounded-md border border-neutral-300 dark:border-neutral-700">
+            <button type="button" onClick={onClose} className="px-3 py-2 text-sm rounded-md border border-neutral-300">
               Cancel
             </button>
             <button
@@ -221,7 +221,7 @@ function AttachBranchControl({ groupId, onAttached }) {
   };
 
   return (
-    <div className="rounded-md border border-neutral-200 dark:border-neutral-800 p-3 space-y-2">
+    <div className="rounded-md border border-neutral-200 p-3 space-y-2">
       <div className="relative">
         <IconSearch className="absolute left-2.5 top-2.5 h-4 w-4 text-neutral-400" />
         <input
@@ -231,12 +231,12 @@ function AttachBranchControl({ groupId, onAttached }) {
             setSelected(null);
           }}
           placeholder="Search restaurants to attach…"
-          className="w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent pl-8 pr-3 py-2 text-sm"
+          className="w-full rounded-md border border-neutral-300 bg-transparent pl-8 pr-3 py-2 text-sm"
         />
       </div>
       {loading && <p className="text-xs text-neutral-400">Searching…</p>}
       {!selected && results.length > 0 && (
-        <ul className="max-h-40 overflow-auto divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-100 dark:border-neutral-800 rounded-md">
+        <ul className="max-h-40 overflow-auto divide-y divide-neutral-100 border border-neutral-100 rounded-md">
           {results.map((r) => (
             <li key={r._id}>
               <button
@@ -245,7 +245,7 @@ function AttachBranchControl({ groupId, onAttached }) {
                   setSelected(r);
                   setResults([]);
                 }}
-                className="w-full text-left px-3 py-2 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                className="w-full text-left px-3 py-2 text-sm hover:bg-neutral-50"
               >
                 {r.name}
               </button>
@@ -259,7 +259,7 @@ function AttachBranchControl({ groupId, onAttached }) {
           <select
             value={access}
             onChange={(e) => setAccess(e.target.value)}
-            className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 text-sm"
+            className="rounded-md border border-neutral-300 bg-transparent px-2 py-1 text-sm"
           >
             <option value="full">Full</option>
             <option value="view">View</option>
@@ -343,11 +343,11 @@ function GroupDetail({ groupId, onClose, onChanged }) {
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/30 backdrop-blur-sm" onClick={onClose}>
       <div
-        className="w-full max-w-lg h-full bg-white dark:bg-neutral-900 shadow-xl overflow-y-auto p-6"
+        className="w-full max-w-lg h-full bg-white shadow-xl overflow-y-auto p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+          <h2 className="text-lg font-semibold text-neutral-900">
             {detail ? detail.name : 'Loading…'}
           </h2>
           <button type="button" onClick={onClose} className="text-neutral-400 hover:text-neutral-600">
@@ -359,21 +359,21 @@ function GroupDetail({ groupId, onClose, onChanged }) {
 
         {detail && (
           <>
-            <div className="mb-6 rounded-md border border-neutral-200 dark:border-neutral-800 p-3 text-sm">
+            <div className="mb-6 rounded-md border border-neutral-200 p-3 text-sm">
               <p className="text-neutral-500">Owner</p>
               <p className="font-medium">{detail.owner?.name}</p>
               <p className="text-neutral-500">{detail.owner?.email}</p>
               <p className="text-neutral-500">{detail.owner?.phone}</p>
             </div>
 
-            <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-2 flex items-center gap-1.5">
+            <h3 className="text-sm font-semibold text-neutral-700 mb-2 flex items-center gap-1.5">
               <IconBuilding className="h-4 w-4" /> Branches ({detail.branches?.length || 0})
             </h3>
             <ul className="space-y-2 mb-4">
               {(detail.branches || []).map((b) => (
                 <li
                   key={b.restaurantId}
-                  className="flex items-center justify-between rounded-md border border-neutral-200 dark:border-neutral-800 px-3 py-2"
+                  className="flex items-center justify-between rounded-md border border-neutral-200 px-3 py-2"
                 >
                   <div>
                     <p className="text-sm font-medium">{b.name}</p>
@@ -383,7 +383,7 @@ function GroupDetail({ groupId, onClose, onChanged }) {
                     <select
                       value={b.access}
                       onChange={(e) => handleAccessChange(b.restaurantId, e.target.value)}
-                      className="rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 text-sm"
+                      className="rounded-md border border-neutral-300 bg-transparent px-2 py-1 text-sm"
                     >
                       <option value="full">Full</option>
                       <option value="view">View</option>
@@ -407,7 +407,7 @@ function GroupDetail({ groupId, onClose, onChanged }) {
             <AttachBranchControl groupId={groupId} onAttached={() => { refresh(); onChanged(); }} />
 
             <div className="mt-6">
-              <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-2 flex items-center gap-1.5">
+              <h3 className="text-sm font-semibold text-neutral-700 mb-2 flex items-center gap-1.5">
                 <IconKey className="h-4 w-4" /> Reset owner password
               </h3>
               <form onSubmit={handleResetPassword} className="flex items-center gap-2">
@@ -418,7 +418,7 @@ function GroupDetail({ groupId, onClose, onChanged }) {
                   value={resetPassword}
                   onChange={(e) => setResetPassword(e.target.value)}
                   placeholder="New password"
-                  className="flex-1 rounded-md border border-neutral-300 dark:border-neutral-700 bg-transparent px-3 py-2 text-sm"
+                  className="flex-1 rounded-md border border-neutral-300 bg-transparent px-3 py-2 text-sm"
                 />
                 <button
                   type="submit"
@@ -464,7 +464,7 @@ export default function GroupsPage() {
   return (
     <div className="p-6">
       <div className="flex items-center justify-between mb-6">
-        <h1 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">Chains</h1>
+        <h1 className="text-xl font-semibold text-neutral-900">Chains</h1>
         <button
           type="button"
           onClick={() => setShowNewModal(true)}
@@ -482,9 +482,9 @@ export default function GroupsPage() {
       )}
 
       {!loading && groups.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-800">
-          <table className="min-w-full divide-y divide-neutral-200 dark:divide-neutral-800 text-sm">
-            <thead className="bg-neutral-50 dark:bg-neutral-800/50">
+        <div className="overflow-x-auto rounded-lg border border-neutral-200">
+          <table className="min-w-full divide-y divide-neutral-200 text-sm">
+            <thead className="bg-neutral-50">
               <tr>
                 <th className="px-4 py-2 text-left font-medium text-neutral-500">Name</th>
                 <th className="px-4 py-2 text-left font-medium text-neutral-500">Owner email</th>
@@ -492,14 +492,14 @@ export default function GroupsPage() {
                 <th className="px-4 py-2 text-left font-medium text-neutral-500">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+            <tbody className="divide-y divide-neutral-100">
               {groups.map((g) => (
                 <tr
                   key={g.id}
                   onClick={() => setSelectedGroupId(g.id)}
-                  className="cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50"
+                  className="cursor-pointer hover:bg-neutral-50"
                 >
-                  <td className="px-4 py-2 font-medium text-neutral-900 dark:text-neutral-100">{g.name}</td>
+                  <td className="px-4 py-2 font-medium text-neutral-900">{g.name}</td>
                   <td className="px-4 py-2 text-neutral-500">{g.ownerEmail}</td>
                   <td className="px-4 py-2 text-neutral-500">{g.branchCount}</td>
                   <td className="px-4 py-2">
