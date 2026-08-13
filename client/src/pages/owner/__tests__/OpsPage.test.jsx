@@ -15,13 +15,28 @@ vi.mock('../../../api/ops.js', () => ({
   updateOpsProcess: vi.fn(),
   deleteOpsProcess: vi.fn(),
 }));
-// ADDED (task-8 review round 3, point B): OpsBuilder also imports
+// ADDED (task-8 review round 3, point B). OpsBuilder also imports
 // `listStaffNames` from `api/staff.js`. Left unmocked here, the "Build tab"
-// test's owner case mounted OpsBuilder against the REAL axios client — a
-// live XHR attempt inside a unit test, only quiet because OpsBuilder's own
-// `.catch(() => setStaff([]))` swallows the failure. A real network call
-// from inside a supposedly-isolated component test is a bug in the test
-// regardless of whether it happened to fail harmlessly here.
+// test's owner case mounted OpsBuilder against the REAL, unmocked
+// `listStaffNames`.
+//
+// CORRECTED (task-8 review round 4): the reasoning above this line, as
+// originally written, claimed that call reaches the network — it does not,
+// and saying so was never actually verified. Confirmed directly (a
+// disposable probe calling the real `listStaffNames` against this file's own
+// `authStore` mock): it rejects with `TypeError: useAuthStore.getState is
+// not a function`, before any transport, not a live XHR. The real cause is
+// this file's `authStore` mock exporting `useAuthStore` as a bare selector
+// function with no `getState` — real Zustand hooks carry `getState` as a
+// static property, `axiosInstance.js`'s request interceptor calls
+// `useAuthStore.getState().user` (line 66) to check for a KDS device
+// session, and a mock missing that property throws before the request ever
+// leaves the interceptor. `OpsBuilder`'s own `.catch(() => setStaff([]))`
+// swallows the TypeError exactly as it would swallow a real network
+// failure, which is what made the wrong diagnosis look plausible. The fix
+// stays regardless: a deterministic `{ data: [] }` from a real mock beats a
+// TypeError silently caught by a `.catch` that was never meant to be this
+// call's actual safety net.
 vi.mock('../../../api/staff.js', () => ({
   listStaffNames: vi.fn(),
 }));

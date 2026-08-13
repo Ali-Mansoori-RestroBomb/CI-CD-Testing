@@ -213,63 +213,94 @@ describe('RecurrenceEditor — a kind change preserves the other kinds\' fields 
   });
 });
 
-// ADDITION (task-8 review round 3, point A). `handleKindChange` seeds a
-// default that then gets SAVED — unlike OpsPage.jsx's own browser-local
-// `todayYmd`, which only ever labels a date picker's `max`. What actually
-// evaluates this data is `appliesOn` against `todayIST()` in
+// ADDITION (task-8 review round 3, point A; STRENGTHENED round 4). `handleKindChange`
+// seeds a default that then gets SAVED — unlike OpsPage.jsx's own
+// browser-local `todayYmd`, which only ever labels a date picker's `max`.
+// What actually evaluates this data is `appliesOn` against `todayIST()` in
 // opsRun.controller.js — a plain IST calendar date — so a default computed
 // from the device's own timezone is off by a day (or a weekday, or a
 // date-of-month) on any device that isn't already in IST.
 //
-// DEVIATION from the obvious approach: the first version of this test tried
-// to prove the divergence by running the actual clock forward with
+// DEVIATION 1 from the obvious approach: the first version of this test
+// tried to prove the divergence by running the actual clock forward with
 // `vi.setSystemTime` plus `vi.stubEnv('TZ', 'America/Los_Angeles')` and
 // checking the emitted value differs from what local time would produce.
-// That does NOT work in this sandbox — verified directly (`node -e` probe,
-// then an in-suite probe test, both discarded): `process.env.TZ` only
-// affects a Node process's `Date` local-time behaviour if set BEFORE any
-// timezone-sensitive call happens in that process's lifetime. By the time
-// any test in this file runs, vitest's own startup has already resolved and
-// cached the process's real timezone (this sandbox's own host TZ, which is
-// already Asia/Kolkata) — `Intl.DateTimeFormat().resolvedOptions().timeZone`
-// still reported `Asia/Calcutta` after the stub, and `new Date().getDate()`
-// still matched IST, not the stubbed zone. Since local time in THIS sandbox
-// already equals IST, "uses local time" and "uses IST" are numerically
-// identical here regardless of which one the code actually does — no
-// assertion on the EMITTED VALUE can discriminate them in this environment.
+// That does NOT work in this sandbox: `process.env.TZ` only affects a Node
+// process's `Date` local-time behaviour if set BEFORE any timezone-sensitive
+// call happens in that process's lifetime, and vitest's own startup has
+// already resolved and cached the real timezone (this sandbox's own host
+// TZ, already Asia/Kolkata) long before any test body runs. Confirmed
+// directly with a disposable probe, then discarded.
 //
-// So this tests the one thing that genuinely is within the code's control
-// and does discriminate: which `Date` API it calls. The buggy version
-// (`new Date().getDay()` / `.getDate()` / `.toLocaleDateString('en-CA')`,
-// no `timeZone`) never asks the runtime to resolve IST at all. The fixed
-// version always does, via `todayYmdIST()`'s `toLocaleDateString('en-CA',
-// { timeZone: 'Asia/Kolkata' })` — spied on directly, not inferred from a
-// value that (in this sandbox) would look the same either way.
-describe("RecurrenceEditor — defaults ask the runtime for Asia/Kolkata explicitly (task-8 review round 3, point A)", () => {
-  it('resolves weekly\'s default weekday through an explicit Asia/Kolkata lookup', () => {
-    const spy = vi.spyOn(Date.prototype, 'toLocaleDateString');
+// DEVIATION 2 (round 4, the review's own correction of the round-3 fix):
+// spying on `Date.prototype.toLocaleDateString` and asserting it was CALLED
+// with `('en-CA', { timeZone: 'Asia/Kolkata' })` only proves the code ASKS
+// for the IST date — not that it USES what comes back. A mutant that keeps
+// the call, discards the return value, and seeds from `new
+// Date().getDay()`/`.getDate()` anyway passed all three call-only tests: the
+// call happened, the argument was right, and the test never looked past
+// that. Confirmed directly (see the round-3-report addendum being replaced
+// by this round's own section) before rewriting.
+//
+// The fix: `vi.spyOn(...).mockReturnValue(...)` a KNOWN, verifiable IST date
+// string (`'2026-03-15'`, a Sunday), then assert the actual EMITTED default
+// is derived FROM that returned string — `daysOfWeek:[0]`,
+// `daysOfMonth:[15]`, `startDate:'2026-03-15'`. A mutant that calls
+// `toLocaleDateString` correctly but then ignores its return value and reads
+// `new Date().getDay()`/`.getDate()` instead will emit whatever this
+// sandbox's REAL current IST date actually is — not Sunday-the-15th — so
+// this fails the discard-mutant while the call-only version did not.
+//
+// The stub is SELECTIVE, not blanket: it only intercepts the exact
+// `('en-CA', { timeZone: 'Asia/Kolkata' })` call and falls through to the
+// REAL `toLocaleDateString` for anything else. A blanket
+// `mockReturnValue(IST_STUB)` (every call, any arguments, returns the stub)
+// would have a gap of its own — a discard-mutant whose "local" fallback for
+// `startDate` happened to also route through a bare
+// `new Date().toLocaleDateString('en-CA')` (no `timeZone`) would get the
+// SAME stubbed value back, passing this test by accident rather than by
+// being correct. Falling through to the real implementation for any
+// non-matching call means only the genuine IST-and-USED path can ever
+// produce `IST_STUB`.
+describe('RecurrenceEditor — defaults are actually DERIVED from the IST date returned, not just asked for (task-8 review round 4, point A)', () => {
+  const IST_STUB = '2026-03-15'; // a Sunday
+
+  function stubOnlyTheIstLookup() {
+    const real = Date.prototype.toLocaleDateString;
+    return vi.spyOn(Date.prototype, 'toLocaleDateString').mockImplementation(function (...args) {
+      const [locale, opts] = args;
+      if (locale === 'en-CA' && opts?.timeZone === 'Asia/Kolkata') return IST_STUB;
+      return real.apply(this, args);
+    });
+  }
+
+  it("uses the returned IST date for weekly's default weekday", () => {
+    const spy = stubOnlyTheIstLookup();
     const onChange = vi.fn();
     render(<RecurrenceEditor value={{ kind: 'daily' }} onChange={onChange} />);
     fireEvent.change(screen.getByLabelText(/repeats/i), { target: { value: 'weekly' } });
-    expect(spy).toHaveBeenCalledWith('en-CA', { timeZone: 'Asia/Kolkata' });
+    const emitted = onChange.mock.calls.at(-1)[0];
+    expect(emitted.daysOfWeek).toEqual([0]); // Sunday
     spy.mockRestore();
   });
 
-  it('resolves monthly\'s default date-of-month through an explicit Asia/Kolkata lookup', () => {
-    const spy = vi.spyOn(Date.prototype, 'toLocaleDateString');
+  it("uses the returned IST date for monthly's default date-of-month", () => {
+    const spy = stubOnlyTheIstLookup();
     const onChange = vi.fn();
     render(<RecurrenceEditor value={{ kind: 'daily' }} onChange={onChange} />);
     fireEvent.change(screen.getByLabelText(/repeats/i), { target: { value: 'monthly' } });
-    expect(spy).toHaveBeenCalledWith('en-CA', { timeZone: 'Asia/Kolkata' });
+    const emitted = onChange.mock.calls.at(-1)[0];
+    expect(emitted.daysOfMonth).toEqual([15]);
     spy.mockRestore();
   });
 
-  it("resolves interval's default starting date through an explicit Asia/Kolkata lookup", () => {
-    const spy = vi.spyOn(Date.prototype, 'toLocaleDateString');
+  it("uses the returned IST date for interval's default starting date", () => {
+    const spy = stubOnlyTheIstLookup();
     const onChange = vi.fn();
     render(<RecurrenceEditor value={{ kind: 'daily' }} onChange={onChange} />);
     fireEvent.change(screen.getByLabelText(/repeats/i), { target: { value: 'interval' } });
-    expect(spy).toHaveBeenCalledWith('en-CA', { timeZone: 'Asia/Kolkata' });
+    const emitted = onChange.mock.calls.at(-1)[0];
+    expect(emitted.startDate).toBe(IST_STUB);
     spy.mockRestore();
   });
 });
