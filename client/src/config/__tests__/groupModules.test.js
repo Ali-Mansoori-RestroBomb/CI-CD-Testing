@@ -25,12 +25,16 @@ import {
 // the admin reads when deciding what to grant. Comparing only keys let a
 // renamed segment drift silently — the first version of this test did exactly
 // that and passed against an injected change.
+// `comingSoon` rides in the projection because a flag set on one side only
+// would re-open the tick in the picker while the server kept dropping it —
+// the admin would grant a permission, see it accepted, and find it gone on
+// reload. That is the exact class of silent drift this file exists to catch.
 const shape = (mods) =>
   mods.map((m) => ({
     key: m.key,
     label: m.label,
-    segments: m.segments.map((s) => `${s.key}|${s.label}`),
-    actions: (m.actions || []).map((a) => `${a.key}|${a.label}`),
+    segments: m.segments.map((s) => `${s.key}|${s.label}|${s.comingSoon ? 'soon' : ''}`),
+    actions: (m.actions || []).map((a) => `${a.key}|${a.label}|${a.comingSoon ? 'soon' : ''}`),
   }));
 
 describe('groupModules mirror', () => {

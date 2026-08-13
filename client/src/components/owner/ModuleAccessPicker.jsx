@@ -29,6 +29,21 @@ const LEVELS = [
   { value: 'full', label: 'Full' },
 ];
 
+/**
+ * A key that is declared but governs no route yet. It stays in the config —
+ * removing it would make its module's own routes unresolvable, and re-adding
+ * it later would silently widen every existing wholesale grant — but offering
+ * it here would let an owner believe they granted something they did not.
+ * `sanitizeGroupPermissions` refuses to store it either way.
+ */
+function ComingSoon() {
+  return (
+    <span className="rounded bg-gray-100 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+      Coming soon
+    </span>
+  );
+}
+
 export default function ModuleAccessPicker({ value, onChange, scope = 'restaurant' }) {
   const picked = Array.isArray(value) ? value : [];
   const isGroup = scope === 'group';
@@ -100,14 +115,21 @@ export default function ModuleAccessPicker({ value, onChange, scope = 'restauran
                   </p>
                   <div className="grid gap-1 sm:grid-cols-2">
                     {m.segments.map((sg) => (
-                      <label key={sg.key} className="flex items-center gap-2 text-xs text-gray-700">
+                      <label
+                        key={sg.key}
+                        className={`flex items-center gap-2 text-xs ${
+                          sg.comingSoon ? 'text-gray-400' : 'text-gray-700'
+                        }`}
+                      >
                         <input
                           type="checkbox"
-                          checked={picked.includes(`${m.key}:${sg.key}`)}
+                          checked={!sg.comingSoon && picked.includes(`${m.key}:${sg.key}`)}
                           onChange={() => toggleKey(`${m.key}:${sg.key}`)}
-                          className="h-4 w-4 accent-orange-500"
+                          disabled={!!sg.comingSoon}
+                          className="h-4 w-4 accent-orange-500 disabled:cursor-not-allowed"
                         />
                         {sg.label}
+                        {sg.comingSoon && <ComingSoon />}
                       </label>
                     ))}
                   </div>
@@ -120,14 +142,21 @@ export default function ModuleAccessPicker({ value, onChange, scope = 'restauran
                     </p>
                     <div className="grid gap-1 sm:grid-cols-2">
                       {m.actions.map((a) => (
-                        <label key={a.key} className="flex items-center gap-2 text-xs text-gray-700">
+                        <label
+                          key={a.key}
+                          className={`flex items-center gap-2 text-xs ${
+                            a.comingSoon ? 'text-gray-400' : 'text-gray-700'
+                          }`}
+                        >
                           <input
                             type="checkbox"
-                            checked={picked.includes(`${m.key}:${a.key}`)}
+                            checked={!a.comingSoon && picked.includes(`${m.key}:${a.key}`)}
                             onChange={() => toggleKey(`${m.key}:${a.key}`)}
-                            className="h-4 w-4 accent-orange-500"
+                            disabled={!!a.comingSoon}
+                            className="h-4 w-4 accent-orange-500 disabled:cursor-not-allowed"
                           />
                           {a.label}
+                          {a.comingSoon && <ComingSoon />}
                         </label>
                       ))}
                     </div>

@@ -62,11 +62,22 @@ export const GROUP_MODULES = [
     key: 'marketing',
     label: 'Marketing',
     hint: 'Reviews, campaigns, content and leads across every branch',
+    // `comingSoon` marks a key that governs NO mounted route. An owner ticking
+    // it would believe they granted something; they granted nothing. The keys
+    // stay declared — removing one would make the marketing module's own
+    // routes unresolvable, and re-adding it later would silently widen every
+    // existing wholesale grant — but the picker will not offer it and
+    // `sanitizeGroupPermissions` will not store it.
+    //
+    // groupModulesGovernance.test.js computes the hollow set from the LIVE
+    // router and asserts it matches these marks exactly, in both directions:
+    // a fifth unbacked key fails the build, and so does a mark left on a key
+    // that has since gained a route. Drop the flag when the route lands.
     segments: [
       { key: 'reviews', label: 'Reviews' },
-      { key: 'campaigns', label: 'Campaigns' },
-      { key: 'content', label: 'Content calendar' },
-      { key: 'events', label: 'Events' },
+      { key: 'campaigns', label: 'Campaigns', comingSoon: true },
+      { key: 'content', label: 'Content calendar', comingSoon: true },
+      { key: 'events', label: 'Events', comingSoon: true },
       { key: 'leads', label: 'Catering leads' },
       { key: 'status', label: 'Branch connection status' },
     ],
@@ -78,6 +89,7 @@ export const GROUP_MODULES = [
         // key exists now so it is stable before anything can send, and so
         // granting "read the reviews" never quietly grants "message 2,500
         // people". Slice 2 adds the POST that this matches.
+        comingSoon: true,
         match: [['POST', /^\/group\/marketing\/broadcasts$/]],
       },
     ],
@@ -264,10 +276,27 @@ export function canAccessGroupPath(permissions, pathname, method = 'GET') {
   return false;
 }
 
+/** Every key marked `comingSoon` — grantable in shape, backed by nothing. */
+const COMING_SOON_KEYS = new Set(
+  GROUP_MODULES.flatMap((m) => [
+    ...(m.segments || []).filter((s) => s.comingSoon).map((s) => `${m.key}:${s.key}`),
+    ...(m.actions || []).filter((a) => a.comingSoon).map((a) => `${m.key}:${a.key}`),
+  ]),
+);
+
 /** Drop anything that is not a real key, and de-duplicate. */
 export function sanitizeGroupPermissions(input) {
   if (!Array.isArray(input)) return undefined;
   const valid = new Set(ALL_GROUP_PERMISSION_KEYS);
-  const clean = [...new Set(input.map((k) => String(k ?? '').trim()).filter((k) => valid.has(k)))];
+  const clean = [
+    ...new Set(
+      input
+        .map((k) => String(k ?? '').trim())
+        // A permission for a feature that does not exist should be something
+        // the database cannot hold, not merely something the UI declines to
+        // offer — the picker is not the only writer of this field.
+        .filter((k) => valid.has(k) && !COMING_SOON_KEYS.has(k)),
+    ),
+  ];
   return clean.length ? clean : undefined;
 }

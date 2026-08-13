@@ -49,16 +49,20 @@ export const GROUP_MODULES = [
     key: 'marketing',
     label: 'Marketing',
     hint: 'Reviews, campaigns, content and leads across every branch',
+    // `comingSoon` marks a key that governs no route on the server. Mirrored
+    // from server/src/config/groupModules.js, where the reasoning lives; the
+    // drift guard in __tests__/groupModules.test.js carries the flag in its
+    // projection, so setting it on one side only fails the build.
     segments: [
       { key: 'reviews', label: 'Reviews' },
-      { key: 'campaigns', label: 'Campaigns' },
-      { key: 'content', label: 'Content calendar' },
-      { key: 'events', label: 'Events' },
+      { key: 'campaigns', label: 'Campaigns', comingSoon: true },
+      { key: 'content', label: 'Content calendar', comingSoon: true },
+      { key: 'events', label: 'Events', comingSoon: true },
       { key: 'leads', label: 'Catering leads' },
       { key: 'status', label: 'Branch connection status' },
     ],
     actions: [
-      { key: 'broadcast', label: 'Send campaigns to customers' },
+      { key: 'broadcast', label: 'Send campaigns to customers', comingSoon: true },
     ],
   },
   {
