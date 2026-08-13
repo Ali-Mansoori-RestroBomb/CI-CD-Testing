@@ -13,7 +13,20 @@ import { fileURLToPath } from 'node:url';
  */
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const pages = () => fs.readdirSync(DIR).filter((f) => f.endsWith('.jsx'));
+/**
+ * Recursive: `finderInsights/` and any future sub-folder are pages too, and a
+ * guard that only reads the directory root would wave them through. Its own
+ * `__tests__` folder is skipped — this file necessarily contains the string
+ * it is searching for.
+ */
+function pages(dir = DIR, prefix = '') {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (e.isDirectory()) {
+      return e.name === '__tests__' ? [] : pages(path.join(dir, e.name), `${prefix}${e.name}/`);
+    }
+    return e.name.endsWith('.jsx') ? [`${prefix}${e.name}`] : [];
+  });
+}
 
 describe('superadmin pages carry no dark: classes', () => {
   it('finds the pages it is meant to be checking', () => {
@@ -26,9 +39,7 @@ describe('superadmin pages carry no dark: classes', () => {
 
   it('has no dark: variant in any superadmin page', () => {
     const offenders = pages()
-      .map((f) => [f, fs.readFileSync(path.join(DIR, f), 'utf8')])
-      .filter(([, src]) => /\bdark:/.test(src))
-      .map(([f]) => f);
+      .filter((f) => /\bdark:/.test(fs.readFileSync(path.join(DIR, f), 'utf8')));
     expect(offenders).toEqual([]);
   });
 });
