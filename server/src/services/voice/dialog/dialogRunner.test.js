@@ -9,6 +9,7 @@ function harness({ questions = [] } = {}) {
   const saved = [];
   const whispers = [];
   const writes = [];
+  const surfaced = [];
   const store = {
     async findDue() { return questions.filter((q) => q.phase !== 'answered'); },
     async findOpenFor(staffId) {
@@ -23,9 +24,10 @@ function harness({ questions = [] } = {}) {
   };
   const whisperer = { whisper: async (a) => { whispers.push(a); } };
   const applyWrite = async (a) => { writes.push(a); };
+  const surface = async (a) => { surfaced.push(a); };
   return {
-    runner: createDialogRunner({ store, whisperer, applyWrite, now: () => T0 }),
-    saved, whispers, writes, questions,
+    runner: createDialogRunner({ store, whisperer, applyWrite, surface, now: () => T0 }),
+    saved, whispers, writes, surfaced, questions,
   };
 }
 
@@ -57,6 +59,21 @@ describe('dialog runner', () => {
     assert.equal(h.whispers[0].staffId, 'h1');
     assert.equal(h.whispers[0].priority, 'urgent');
     assert.equal(h.writes.length, 0, 'escalating must not invent a status');
+  });
+
+  it('solo: a dropped question is surfaced on screen, never whispered into the void', async () => {
+    const spent = {
+      ...createQuestion({
+        id: 'q1', askedOf: 'owner1', about: { orderId: 'o1' },
+        expecting: 'item_ready', escalateTo: null, firstAskAt: T0,
+      }),
+      phase: 'asked', asksUsed: 4,
+    };
+    const h = harness({ questions: [spent] });
+    await h.runner.tick();
+    assert.equal(h.surfaced.length, 1);
+    assert.deepEqual(h.surfaced[0].about, { orderId: 'o1' });
+    assert.equal(h.whispers.length, 0);
   });
 
   it('a reply from the asked person applies the write', async () => {

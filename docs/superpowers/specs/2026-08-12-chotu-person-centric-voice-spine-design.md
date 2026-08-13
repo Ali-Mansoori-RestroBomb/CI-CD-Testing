@@ -111,6 +111,43 @@ the pattern already working in `settleTurn`, `wakeGate` and `posVoiceLogic`.
 
 The dialog manager knows nothing about kitchens. The kitchen is simply its first consumer.
 
+## Solo and team — one spine, two behaviours
+
+Chotu serves both a one-person counter and a full brigade. These are **not two
+architectures**; solo is the zero-configuration state of the same spine, which is why it costs
+almost nothing to support.
+
+**What decides the mode:** whether any station has named chefs in `stations[].staffIds`. Assign
+nobody and there is no one to route to, so Chotu behaves as a solo assistant. Assign chefs and
+the team behaviours switch on. This is deliberately *derived* rather than a separate setting —
+it is exactly the condition that matters, it cannot flip unexpectedly mid-service (it changes
+only when an owner edits the roster), and it means solo needs no setup at all.
+
+| | Solo (individual) | Team |
+|---|---|---|
+| Chotu is | *my* assistant | the restaurant's coordinator |
+| Punching, stock, answers | yes | yes |
+| Routes work to someone else | never — there is nobody | yes, to the free chef on the station |
+| Unanswered question | **surfaced on screen** | escalated to a human's ear |
+| Delay propagation | not applicable — one person knows already | whispered to the captain |
+| Biometric | near-irrelevant: one voice, own phone | matters more, several people in range |
+
+**The one thing solo genuinely needs.** With nobody to escalate to, an unanswered question
+would end in `escalated` having emitted no action at all — Chotu would simply go quiet and the
+operator would never learn the thread died. That is the worst possible outcome, and it is the
+same failure the escalation rule exists to prevent. So when there is no `escalateTo`, the
+machine emits a **`SURFACE`** action instead: the question is raised on screen rather than
+whispered to a person who does not exist. Same guarantee — a dropped thread always reaches a
+human — delivered through the only channel a solo operator has.
+
+Everything else degenerates correctly on its own: the whisper service already addresses one
+person, and the kitchen consumer already falls back when nobody is free.
+
+**Where the value actually sits differs by mode.** For a solo counter the kitchen loop is
+pointless — the person cooking is the person selling — and the wins are voice punching (already
+live on Flash POS, which renders the same `OrderScreen` the voice work lives in) and stock
+capture. For a team, the routing and delay propagation are the whole point.
+
 ## Addressing and gates
 
 Carried forward from the 2026-07-18 addendum, now applied per person:

@@ -53,13 +53,19 @@ export function createQuestion({
 
 const OPEN = new Set(['pending', 'asked']);
 
+/**
+ * A dropped thread must always reach a human. In a team that means whispering
+ * it to someone else's ear; for a solo operator there IS nobody else, so it is
+ * raised on screen instead. Going quiet is the one outcome never allowed —
+ * it is the exact failure escalation exists to prevent.
+ */
 function escalate(state, lineId) {
-  const actions = [];
-  if (state.escalateTo) {
-    actions.push({
-      type: 'ESCALATE', to: state.escalateTo, lineId, params: { ...state.about },
-    });
-  }
+  const actions = [{
+    type: state.escalateTo ? 'ESCALATE' : 'SURFACE',
+    ...(state.escalateTo
+      ? { to: state.escalateTo, lineId, params: { ...state.about } }
+      : { reason: lineId, about: { ...state.about } }),
+  }];
   return { state: { ...state, phase: 'escalated' }, actions };
 }
 

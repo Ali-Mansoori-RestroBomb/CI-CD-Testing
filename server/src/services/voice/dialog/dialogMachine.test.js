@@ -96,6 +96,37 @@ describe('replies', () => {
   });
 });
 
+describe('solo mode — nobody to escalate to', () => {
+  const solo = () => createQuestion({
+    id: 'q1', askedOf: 'owner1', about: { orderId: 'o1', itemId: 'i1' },
+    expecting: 'item_ready', escalateTo: null, firstAskAt: T0, baseGapSec: 60,
+  });
+
+  it('surfaces the dropped question on screen instead of going silent', () => {
+    let s = solo();
+    for (let i = 0; i < 4; i++) s = step(s, { type: 'ASK_DUE' }, T0 + i * 600_000).state;
+    const { state, actions } = step(s, { type: 'ASK_DUE' }, T0 + 5_000_000);
+    assert.equal(state.phase, 'escalated');
+    assert.deepEqual(actions.find((a) => a.type === 'SURFACE'), {
+      type: 'SURFACE', reason: 'escalate_no_answer', about: { orderId: 'o1', itemId: 'i1' },
+    });
+    assert.equal(actions.some((a) => a.type === 'ESCALATE'), false, 'nobody to whisper to');
+    assert.equal(actions.some((a) => a.type === 'WRITE'), false);
+  });
+
+  it('surfaces on session loss too', () => {
+    const asked = step(solo(), { type: 'ASK_DUE' }, T0).state;
+    const { actions } = step(asked, { type: 'SESSION_LOST' }, T0 + 10_000);
+    assert.equal(actions.some((a) => a.type === 'SURFACE'), true);
+  });
+
+  it('a solo operator can still answer their own question normally', () => {
+    const asked = step(solo(), { type: 'ASK_DUE' }, T0).state;
+    const { state } = step(asked, { type: 'REPLY', from: 'owner1', intent: 'done', woken: false }, T0 + 5_000);
+    assert.equal(state.phase, 'answered');
+  });
+});
+
 describe('session loss', () => {
   it('losing the session escalates rather than hanging forever', () => {
     const asked = step(base(), { type: 'ASK_DUE' }, T0).state;

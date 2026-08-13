@@ -8,10 +8,16 @@ import { step, createQuestion } from './dialogMachine.js';
  * about WHEN to re-ask or WHO may answer, it belongs there — that separation is
  * what keeps the rules testable with a fake clock and no sockets.
  */
-export function createDialogRunner({ store, whisperer, applyWrite, now = () => Date.now() }) {
+export function createDialogRunner({
+  store, whisperer, applyWrite, surface = async () => {}, now = () => Date.now(),
+}) {
   async function perform(actions) {
     for (const a of actions) {
-      if (a.type === 'WHISPER') {
+      if (a.type === 'SURFACE') {
+        // Solo operator: nobody else to whisper to, so the dropped thread is
+        // raised on screen. Going quiet is never an option.
+        await surface(a);
+      } else if (a.type === 'WHISPER') {
         await whisperer.whisper({
           staffId: a.to, lineId: a.lineId, params: a.params, priority: 'routine',
         });
