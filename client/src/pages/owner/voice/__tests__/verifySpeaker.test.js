@@ -45,10 +45,39 @@ describe('verifyOwner', () => {
     expect(r.matchedChannel).toBe('mic16k');
   });
 
-  it('with no enrollment for this person it does not block (L1 still applies)', () => {
+  it('with no enrollment for this person it does not block by default (L1 still applies)', () => {
     const r = verifyOwner(v(1), [], { staffId: me, channel: 'sco16k', threshold: 0.7 });
     expect(r.ok).toBe(true);
     expect(r.matchedChannel).toBe(null);
+    expect(r.reason).toBe('unenrolled');
+  });
+
+  // A roadside counter is surrounded by strangers: crowd chatter, passersby,
+  // vehicles. An unenrolled owner there has NO defence against someone else's
+  // speech driving the till, so the store can demand enrollment instead of
+  // silently running open.
+  it('requireEnrollment blocks an unenrolled voice rather than running unprotected', () => {
+    const r = verifyOwner(v(1), [], {
+      staffId: me, channel: 'sco16k', threshold: 0.7, requireEnrollment: true,
+    });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe('enrollment_required');
+  });
+
+  it('requireEnrollment changes nothing once they have actually enrolled', () => {
+    const enrollments = [{ staffId: me, label: 'Mine', vector: v(1), channel: 'sco16k' }];
+    const r = verifyOwner(v(1), enrollments, {
+      staffId: me, channel: 'sco16k', threshold: 0.7, requireEnrollment: true,
+    });
+    expect(r.ok).toBe(true);
+    expect(r.reason).toBe('verified');
+  });
+
+  it('a rejected voice says why, so the UI can tell them apart', () => {
+    const enrollments = [{ staffId: me, label: 'Mine', vector: v(0), channel: 'sco16k' }];
+    const r = verifyOwner(v(1), enrollments, { staffId: me, channel: 'sco16k', threshold: 0.7 });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe('not_owner');
   });
 
   it('ignores enrollments with an empty vector rather than scoring them as 0', () => {

@@ -130,7 +130,7 @@ only when an owner edits the roster), and it means solo needs no setup at all.
 | Routes work to someone else | never — there is nobody | yes, to the free chef on the station |
 | Unanswered question | **surfaced on screen** | escalated to a human's ear |
 | Delay propagation | not applicable — one person knows already | whispered to the captain |
-| Biometric | near-irrelevant: one voice, own phone | matters more, several people in range |
+| Biometric | **critical** — see below | important, several people in range |
 
 **The one thing solo genuinely needs.** With nobody to escalate to, an unanswered question
 would end in `escalated` having emitted no action at all — Chotu would simply go quiet and the
@@ -142,6 +142,33 @@ human — delivered through the only channel a solo operator has.
 
 Everything else degenerates correctly on its own: the whisper service already addresses one
 person, and the kitchen consumer already falls back when nobody is free.
+
+### Why the biometric is CRITICAL for solo, not optional
+
+It is tempting to reason that one person on their own phone barely needs a voiceprint. That is
+wrong, and backwards for the market this serves.
+
+The threat in a solo shop is not telling two staff apart — it is **strangers within earshot**.
+Many single-owner shops trade from a roadside counter or a street corner: crowd chatter,
+passersby, other shopkeepers, vehicle noise, horns. That environment has *far more* unknown
+voices in range than an indoor kitchen does, where everyone present is on the payroll. So the
+biometric is the only thing standing between a passing conversation and the till.
+
+Consequences, all of them deliberate:
+
+- **`requireEnrollment` fails closed.** Unenrolled with the flag set returns `ok: false` with
+  reason `enrollment_required`, rather than the default permissive behaviour. A street-side solo
+  store should run with this on, so the operator is pushed to enroll instead of silently
+  operating unprotected. Enrollment belongs in that store's onboarding, not as an afterthought.
+- **Bias the threshold toward rejecting.** The cost asymmetry is stark: a false reject costs one
+  repeated sentence; a false accept lets a stranger punch or settle an order. `verifyOwner`
+  returns a `reason` (`verified` / `not_owner` / `unenrolled` / `enrollment_required`) so the UI
+  can say which happened rather than failing mutely.
+- **Wake training needs street negatives.** The corpus currently has synthetic and indoor real
+  negatives. Roadside ambience — traffic, horns, overlapping crowd speech — is a distinct
+  category and must be recorded into `data/negatives_raw/` before any claim about false-wake
+  rates at a street counter means anything. This sits alongside the kitchen negatives already
+  outstanding.
 
 **Where the value actually sits differs by mode.** For a solo counter the kitchen loop is
 pointless — the person cooking is the person selling — and the wins are voice punching (already
@@ -327,6 +354,11 @@ and the Kotlin app (parallel spec).
 
 ## Open risks
 
+0. **Two unproven acoustic environments, not one.** A restaurant kitchen at 90 dB *and* a
+   roadside counter with traffic and crowd speech. They fail differently: the kitchen is loud
+   but the voices in it are all enrolled staff, while the street is full of unknown voices at
+   conversational volume. The first stresses the wake model, the second stresses the biometric.
+   Both need their own recorded negatives and their own measured false-accept rate.
 1. **Wake accuracy at 90 dB is unproven.** The current model's eval is same-distribution and
    overfit by its own README; `tools/wakeword/metrics.md` is additionally stale (it documents
    the 57 KB baseline, while the shipped model is 1.1 MB after three retrains). Kitchen-noise

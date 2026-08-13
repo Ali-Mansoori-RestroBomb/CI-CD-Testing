@@ -44,15 +44,26 @@ export function bestMatch(vec, enrollments, threshold) {
  * person. Falls back to any of their prints when none match, since a weaker
  * comparison beats no comparison.
  *
- * No enrollment for this person → ok:true. They are NOT blocked from working:
- * the wake word (L1) still applies, and the print is a hardening step rather
- * than a licence to use the system.
+ * No enrollment for this person → ok:true by default. They are NOT blocked from
+ * working: the wake word (L1) still applies, and the print is a hardening step
+ * rather than a licence to use the system.
+ *
+ * `requireEnrollment` inverts that, and a solo roadside counter is exactly where
+ * it belongs. A one-person shop on a busy street is surrounded by STRANGERS —
+ * crowd chatter, passersby, vehicles — so the biometric is not a nicety there,
+ * it is the only thing standing between someone else's speech and the till.
+ * Unenrolled with the flag set fails closed, which forces enrollment instead of
+ * running silently unprotected.
  */
-export function verifyOwner(vec, enrollments, { staffId, channel, threshold }) {
+export function verifyOwner(vec, enrollments, { staffId, channel, threshold, requireEnrollment = false }) {
   const mine = (enrollments || []).filter(
     (e) => e?.vector?.length && String(e.staffId) === String(staffId),
   );
-  if (!mine.length) return { ok: true, score: 1, matchedChannel: null };
+  if (!mine.length) {
+    return requireEnrollment
+      ? { ok: false, score: 0, matchedChannel: null, reason: 'enrollment_required' }
+      : { ok: true, score: 1, matchedChannel: null, reason: 'unenrolled' };
+  }
 
   const sameChannel = mine.filter((e) => e.channel === channel);
   const pool = sameChannel.length ? sameChannel : mine;
@@ -62,7 +73,13 @@ export function verifyOwner(vec, enrollments, { staffId, channel, threshold }) {
     const score = cosine(vec, e.vector);
     if (!best || score > best.score) best = { score, matchedChannel: e.channel ?? null };
   }
-  return { ok: best.score >= threshold, score: best.score, matchedChannel: best.matchedChannel };
+  const ok = best.score >= threshold;
+  return {
+    ok,
+    score: best.score,
+    matchedChannel: best.matchedChannel,
+    reason: ok ? 'verified' : 'not_owner',
+  };
 }
 
 async function defaultCreateSession(modelUrl) {
