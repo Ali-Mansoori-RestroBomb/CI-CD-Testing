@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import RecurrenceEditor from '../RecurrenceEditor.jsx';
 // The REAL engine, not a re-implementation of it (task-8 review round 2,
@@ -151,10 +151,125 @@ describe('RecurrenceEditor — a kind change prunes fields the new kind does not
     render(<RecurrenceEditor value={{ kind: 'interval', everyNDays: 3, startDate: '2099-01-01' }} onChange={onChange} />);
     await user.selectOptions(screen.getByLabelText(/repeats/i), 'daily');
     const emitted = onChange.mock.calls.at(-1)[0];
-    expect(emitted).toEqual({ kind: 'daily' });
+    // `everyNDays` legitimately survives now (task-8 review round 3): it is
+    // read only under `kind: 'interval'`, so carrying it forward on a daily
+    // task is inert, and dropping it unconditionally on every kind change is
+    // exactly the round-3 regression (see the describe block below). Only
+    // `startDate` — read by appliesOn on EVERY kind — has to be gone.
+    expect(emitted).toEqual({ kind: 'daily', everyNDays: 3 });
+    expect(emitted.startDate).toBeUndefined();
     // Proof at the engine level, not just "the object looks right": the OLD
     // buggy shape ({kind:'daily', everyNDays:3, startDate:'2099-01-01'})
     // would fail this for 70+ years. The fixed shape fires immediately.
     expect(appliesOn(emitted, '2026-08-13')).toBe(true);
+  });
+});
+
+// ADDITIONS (task-8 review round 3, the regression the round-2 fix itself
+// caused). `handleKindChange` never merged — it always wrote fresh
+// defaults — so bouncing through an unrelated kind and back silently
+// replaced whatever the owner had actually picked. Verified end to end by
+// the reviewer through OpsBuilder itself: weekly [Mon,Wed,Fri] → monthly →
+// weekly emitted `daysOfWeek:[4]` (today's weekday only); interval
+// (every 7 days) → daily → interval emitted `everyNDays:1`. Both are
+// destroyed-on-round-trip, which is the exact class of bug `_id`/`order`
+// round-tripping (OpsBuilder.jsx) exists to prevent — it just hadn't been
+// applied to this component's own fields yet.
+//
+// `daysOfWeek`, `daysOfMonth`, and `everyNDays` are each read by `appliesOn`
+// ONLY under their own kind (unlike `startDate`, which Important 2 above
+// establishes is read on every kind and must never survive a kind change)
+// — so the fix preserves them across ANY kind change and seeds a default
+// ONLY when the target kind's own field is empty, while `startDate` keeps
+// being pruned exactly as Important 2 fixed it.
+describe('RecurrenceEditor — a kind change preserves the other kinds\' fields (task-8 review round 3, the regression)', () => {
+  it('bouncing weekly -> monthly -> weekly preserves the picked days, not just the count', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <RecurrenceEditor value={{ kind: 'weekly', daysOfWeek: [1, 3, 5] }} onChange={onChange} />,
+    );
+    await user.selectOptions(screen.getByLabelText(/repeats/i), 'monthly');
+    rerender(<RecurrenceEditor value={onChange.mock.calls.at(-1)[0]} onChange={onChange} />);
+    await user.selectOptions(screen.getByLabelText(/repeats/i), 'weekly');
+    const emitted = onChange.mock.calls.at(-1)[0];
+    expect(emitted.daysOfWeek).toEqual([1, 3, 5]);
+  });
+
+  it('bouncing interval -> daily -> interval preserves everyNDays, while startDate still refreshes', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <RecurrenceEditor value={{ kind: 'interval', everyNDays: 7, startDate: '2026-01-01' }} onChange={onChange} />,
+    );
+    await user.selectOptions(screen.getByLabelText(/repeats/i), 'daily');
+    rerender(<RecurrenceEditor value={onChange.mock.calls.at(-1)[0]} onChange={onChange} />);
+    await user.selectOptions(screen.getByLabelText(/repeats/i), 'interval');
+    const emitted = onChange.mock.calls.at(-1)[0];
+    expect(emitted.everyNDays).toBe(7);
+    // Important 2's own fix, re-confirmed here rather than assumed: the
+    // reviewer explicitly checked this stays a FRESH date, not the stale one.
+    expect(emitted.startDate).not.toBe('2026-01-01');
+  });
+});
+
+// ADDITION (task-8 review round 3, point A). `handleKindChange` seeds a
+// default that then gets SAVED — unlike OpsPage.jsx's own browser-local
+// `todayYmd`, which only ever labels a date picker's `max`. What actually
+// evaluates this data is `appliesOn` against `todayIST()` in
+// opsRun.controller.js — a plain IST calendar date — so a default computed
+// from the device's own timezone is off by a day (or a weekday, or a
+// date-of-month) on any device that isn't already in IST.
+//
+// DEVIATION from the obvious approach: the first version of this test tried
+// to prove the divergence by running the actual clock forward with
+// `vi.setSystemTime` plus `vi.stubEnv('TZ', 'America/Los_Angeles')` and
+// checking the emitted value differs from what local time would produce.
+// That does NOT work in this sandbox — verified directly (`node -e` probe,
+// then an in-suite probe test, both discarded): `process.env.TZ` only
+// affects a Node process's `Date` local-time behaviour if set BEFORE any
+// timezone-sensitive call happens in that process's lifetime. By the time
+// any test in this file runs, vitest's own startup has already resolved and
+// cached the process's real timezone (this sandbox's own host TZ, which is
+// already Asia/Kolkata) — `Intl.DateTimeFormat().resolvedOptions().timeZone`
+// still reported `Asia/Calcutta` after the stub, and `new Date().getDate()`
+// still matched IST, not the stubbed zone. Since local time in THIS sandbox
+// already equals IST, "uses local time" and "uses IST" are numerically
+// identical here regardless of which one the code actually does — no
+// assertion on the EMITTED VALUE can discriminate them in this environment.
+//
+// So this tests the one thing that genuinely is within the code's control
+// and does discriminate: which `Date` API it calls. The buggy version
+// (`new Date().getDay()` / `.getDate()` / `.toLocaleDateString('en-CA')`,
+// no `timeZone`) never asks the runtime to resolve IST at all. The fixed
+// version always does, via `todayYmdIST()`'s `toLocaleDateString('en-CA',
+// { timeZone: 'Asia/Kolkata' })` — spied on directly, not inferred from a
+// value that (in this sandbox) would look the same either way.
+describe("RecurrenceEditor — defaults ask the runtime for Asia/Kolkata explicitly (task-8 review round 3, point A)", () => {
+  it('resolves weekly\'s default weekday through an explicit Asia/Kolkata lookup', () => {
+    const spy = vi.spyOn(Date.prototype, 'toLocaleDateString');
+    const onChange = vi.fn();
+    render(<RecurrenceEditor value={{ kind: 'daily' }} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText(/repeats/i), { target: { value: 'weekly' } });
+    expect(spy).toHaveBeenCalledWith('en-CA', { timeZone: 'Asia/Kolkata' });
+    spy.mockRestore();
+  });
+
+  it('resolves monthly\'s default date-of-month through an explicit Asia/Kolkata lookup', () => {
+    const spy = vi.spyOn(Date.prototype, 'toLocaleDateString');
+    const onChange = vi.fn();
+    render(<RecurrenceEditor value={{ kind: 'daily' }} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText(/repeats/i), { target: { value: 'monthly' } });
+    expect(spy).toHaveBeenCalledWith('en-CA', { timeZone: 'Asia/Kolkata' });
+    spy.mockRestore();
+  });
+
+  it("resolves interval's default starting date through an explicit Asia/Kolkata lookup", () => {
+    const spy = vi.spyOn(Date.prototype, 'toLocaleDateString');
+    const onChange = vi.fn();
+    render(<RecurrenceEditor value={{ kind: 'daily' }} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText(/repeats/i), { target: { value: 'interval' } });
+    expect(spy).toHaveBeenCalledWith('en-CA', { timeZone: 'Asia/Kolkata' });
+    spy.mockRestore();
   });
 });

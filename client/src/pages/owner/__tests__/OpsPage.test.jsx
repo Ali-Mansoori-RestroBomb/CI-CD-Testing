@@ -15,6 +15,16 @@ vi.mock('../../../api/ops.js', () => ({
   updateOpsProcess: vi.fn(),
   deleteOpsProcess: vi.fn(),
 }));
+// ADDED (task-8 review round 3, point B): OpsBuilder also imports
+// `listStaffNames` from `api/staff.js`. Left unmocked here, the "Build tab"
+// test's owner case mounted OpsBuilder against the REAL axios client — a
+// live XHR attempt inside a unit test, only quiet because OpsBuilder's own
+// `.catch(() => setStaff([]))` swallows the failure. A real network call
+// from inside a supposedly-isolated component test is a bug in the test
+// regardless of whether it happened to fail harmlessly here.
+vi.mock('../../../api/staff.js', () => ({
+  listStaffNames: vi.fn(),
+}));
 
 // DEVIATION from the brief's Step 2 listing (documented in task-7-report.md):
 // every sibling owner-page test that reads `restaurantId` off the auth store
@@ -42,6 +52,7 @@ vi.mock('../../../store/authStore.js', () => ({
 }));
 
 import { getOpsToday, tickOpsEntry, listOpsProcesses } from '../../../api/ops.js';
+import { listStaffNames } from '../../../api/staff.js';
 import OpsPage from '../OpsPage.jsx';
 
 const entry = (over = {}) => ({
@@ -66,6 +77,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   tickOpsEntry.mockResolvedValue({ ok: true });
   listOpsProcesses.mockResolvedValue({ processes: [] });
+  // Same axios-response shape client/src/api/staff.js's real listStaffNames
+  // returns (`{ data: [...] }`, not the array directly) — matching
+  // OpsBuilder.test.jsx's own mock rather than inventing a second shape.
+  listStaffNames.mockResolvedValue({ data: [] });
   // Reset to the default every test in this file (before this round) relied
   // on implicitly — a test that calls `setMockUser` must not leak its role
   // into whichever test runs next.

@@ -147,11 +147,22 @@ describe('OpsBuilder — the landmine (task-8 review)', () => {
     render(<OpsBuilder restaurantId="r1" />);
     await screen.findByDisplayValue('Odd job');
     const assignee = screen.getByLabelText(/assign odd job to/i);
-    // The select's own committed value must still be the unlisted one — if no
-    // <option> carries it, a browser select's `.value` reads back as '' (the
-    // HTML spec's behaviour for "no matching option"), not the picker's
-    // first listed role. Reading '' here is exactly the silent-rewrite this
-    // guards against.
+    // CORRECTED (task-8 review round 3, point C — this was the third stale
+    // copy of the claim fixed in OpsBuilder.jsx's TaskRow docblock, round 2
+    // Minor 11): the risk here is DISPLAY, not data. React never fires
+    // `onChange` on its own, so a `<select>` whose value matches no
+    // `<option>` cannot change `task.assignee` in state — the save payload
+    // asserted below is unaffected regardless of what the control shows. Per
+    // the HTML spec, a `<select>` with no matching `<option>` should report
+    // `selectedIndex = -1` (`.value` reads back as `''`); this suite's own
+    // environment (happy-dom) instead falls back to showing the FIRST listed
+    // option (`'role:manager'`) — that specific, environment-observed
+    // behaviour is what the round-1 bite test for this guard actually
+    // reproduced (task-8-report.md), not `''`. Either way, a mismatched
+    // value is a control that lies about what the row holds — reason enough
+    // to render the real value as an extra option, just not the "silent data
+    // rewrite" the original version of this comment (and the report) wrongly
+    // claimed.
     expect(assignee.value).toBe('role:custom');
     expect(assignee.querySelector('option[value="role:custom"]')).not.toBeNull();
 

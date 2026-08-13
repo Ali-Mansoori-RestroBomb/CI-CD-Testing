@@ -66,12 +66,27 @@ const MONTH_DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 const fieldClass =
   'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500';
 
-// Browser-local 'YYYY-MM-DD', same convention as OpsPage.jsx's `todayYmd` —
-// a self-contained copy rather than an import, so this component stays a
-// standalone, dependency-free controlled input (matches how it already
-// duplicates the weekday numbering comment rather than importing the server
-// file).
-const todayYmd = () => new Date().toLocaleDateString('en-CA');
+// IST, not the device's local time (task-8 review round 3, point A). This
+// component seeds a DEFAULT value that then gets SAVED — unlike OpsPage.jsx's
+// own `todayYmd` (browser-local, fine there: it only ever labels a date
+// picker's `max`, nothing derived from it is stored). What actually gets
+// evaluated against this data is `appliesOn` against `todayIST()` in
+// server/src/controllers/opsRun.controller.js — `new Date().toLocaleDateString
+// ('en-CA', { timeZone: 'Asia/Kolkata' })` — so a default computed from the
+// device's own timezone is off by one calendar day (or a weekday, or a
+// date-of-month) on any device that isn't already in IST. Mirrored here
+// rather than imported: this file is deliberately dependency-free, matching
+// how it already re-derives (rather than imports) the weekday numbering
+// convention from opsRecurrence.service.js.
+const IST_TZ = 'Asia/Kolkata';
+const todayYmdIST = () => new Date().toLocaleDateString('en-CA', { timeZone: IST_TZ });
+/** The IST calendar date as a UTC-midnight Date — same parse opsRecurrence.
+ *  service.js's own parseYmd uses, so `.getUTCDay()`/`.getUTCDate()` read off
+ *  it match exactly what `appliesOn` will compute for this date string. */
+const todayDateIST = () => {
+  const [y, m, d] = todayYmdIST().split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+};
 
 /**
  * Is the CURRENT shape unfireable, or does it warrant the (unrelated but
@@ -122,20 +137,60 @@ export default function RecurrenceEditor({ value, onChange }) {
   // — see `handleKindChange`, which deliberately does the opposite.
   const emit = (patch) => onChange({ ...value, ...patch });
 
-  // A kind change starts clean: only the fields the NEW kind uses, and a
-  // fireable default rather than an empty one. Never spreads the outgoing
-  // `value` — that is what let a stale `startDate` (or `daysOfWeek`,
-  // `daysOfMonth`, `everyNDays`) from the previous kind survive and silently
-  // hold back a task under a kind whose UI never shows that field again.
+  // A kind change PRESERVES `daysOfWeek`/`daysOfMonth`/`everyNDays` across
+  // the switch and seeds a default ONLY when the target kind's own field is
+  // currently empty (task-8 review round 3 — this replaced a version that
+  // wrote fresh defaults unconditionally, which silently destroyed whatever
+  // the owner had picked the moment they bounced through an unrelated kind:
+  // weekly [Mon,Wed,Fri] -> monthly -> weekly emitted `daysOfWeek:[today]`,
+  // not `[1,3,5]`). This is safe because `appliesOn` reads each of these
+  // three ONLY under its own kind (opsRecurrence.service.js) — carrying
+  // `everyNDays` forward on a `daily` task, for instance, is inert; nothing
+  // ever reads it there.
+  //
+  // `startDate` is the one exception, and stays pruned exactly as Important
+  // 2 fixed it: `appliesOn` reads it on EVERY kind, so a value left over
+  // from a previous `interval` visit would silently hold back whatever kind
+  // the task is on now, with no field left in the UI to explain or clear it.
+  // It is therefore never carried forward, and always refreshed to today
+  // (IST) on every re-entry into `interval` — not restored from an earlier
+  // visit, deliberately: an owner who explicitly set a future start date,
+  // left the kind, and came back gets a clean "starting today" default to
+  // reconsider, not a stale date silently reinstated behind their back.
   const handleKindChange = (newKind) => {
+    const carryDaysOfWeek = value?.daysOfWeek;
+    const carryDaysOfMonth = value?.daysOfMonth;
+    const carryEveryNDays = value?.everyNDays;
     if (newKind === 'weekly') {
-      onChange({ kind: 'weekly', daysOfWeek: [new Date().getDay()] });
+      onChange({
+        kind: 'weekly',
+        daysOfWeek: daysOfWeek.length > 0 ? daysOfWeek : [todayDateIST().getUTCDay()],
+        daysOfMonth: carryDaysOfMonth,
+        everyNDays: carryEveryNDays,
+      });
     } else if (newKind === 'monthly') {
-      onChange({ kind: 'monthly', daysOfMonth: [new Date().getDate()] });
+      onChange({
+        kind: 'monthly',
+        daysOfMonth: daysOfMonth.length > 0 ? daysOfMonth : [todayDateIST().getUTCDate()],
+        daysOfWeek: carryDaysOfWeek,
+        everyNDays: carryEveryNDays,
+      });
     } else if (newKind === 'interval') {
-      onChange({ kind: 'interval', everyNDays: 1, startDate: todayYmd() });
+      const n = Number(everyNDays);
+      onChange({
+        kind: 'interval',
+        everyNDays: Number.isInteger(n) && n >= 1 ? n : 1,
+        startDate: todayYmdIST(),
+        daysOfWeek: carryDaysOfWeek,
+        daysOfMonth: carryDaysOfMonth,
+      });
     } else {
-      onChange({ kind: 'daily' });
+      onChange({
+        kind: 'daily',
+        daysOfWeek: carryDaysOfWeek,
+        daysOfMonth: carryDaysOfMonth,
+        everyNDays: carryEveryNDays,
+      });
     }
   };
 
