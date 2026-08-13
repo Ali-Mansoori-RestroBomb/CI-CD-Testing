@@ -108,9 +108,16 @@ describe('groupModules', () => {
     assert.equal(canAccessGroupPath(cfo, '/group/finance/targets', 'PUT'), true);
   });
 
-  test('no hollow ticks: every key governs at least one real path', () => {
-    // A tick that enforces nothing is worse than no tick — the admin believes
-    // they restricted something they did not.
+  test('a key that is not in the config at all is dropped rather than stored', () => {
+    // This test used to be called "no hollow ticks: every key governs at least
+    // one real path" — a name describing a guard that was never written. Its
+    // body checks ONE hardcoded key, and four genuinely hollow keys shipped
+    // past it (marketing:campaigns, :content, :events, :broadcast).
+    //
+    // The real invariant now lives in groupModulesGovernance.test.js, which
+    // computes the hollow set from the LIVE router and compares it against the
+    // comingSoon marks in both directions. This one is what its body always
+    // was: a check that sanitize rejects an unknown key.
     assert.equal(sanitizeGroupPermissions(['branches:view']), undefined);
   });
 
