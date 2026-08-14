@@ -51,12 +51,23 @@ class ChotuService : LifecycleService() {
     private val captured = ArrayList<Float>(MODEL_RATE * 6)
     private var capturing = false
     private var quietFrames = 0
+    private var lastWhisperAudio: String? = null
 
     private fun startPipeline() {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
 
         player = com.restrobomb.chotu.audio.Player(
-            playClip = { /* wired to AudioTrack/MediaPlayer in the UI task */ },
+            playClip = { tag ->
+                when {
+                    tag.startsWith("asset:") ->
+                        runCatching {
+                            assets.open("lines/${tag.removePrefix("asset:")}.wav")
+                                .use { com.restrobomb.chotu.audio.AudioOut.playWav(it.readBytes()) }
+                        }
+                    tag.startsWith("audio:") ->
+                        lastWhisperAudio?.let { com.restrobomb.chotu.audio.AudioOut.playBase64Wav(it) }
+                }
+            },
             hasAsset = { runCatching { assets.open("lines/$it.wav").close() }.isSuccess },
         )
 
@@ -65,7 +76,12 @@ class ChotuService : LifecycleService() {
             token = config.token,
             deviceId = config.deviceId,
             stationName = config.stationName,
-            onWhisper = { player?.play(it) },
+            onWhisper = { whisper ->
+                // Player's playClip contract is a tag, not a payload; stash the audio
+                // for the tts branch to pick up. Safe because Player serialises lines.
+                lastWhisperAudio = whisper.audio
+                player?.play(whisper)
+            },
             onConn = { conn ->
                 if (conn is SocketIoClient.ConnState.Failed) {
                     updateState(ServiceState.Failed(conn.reason))
