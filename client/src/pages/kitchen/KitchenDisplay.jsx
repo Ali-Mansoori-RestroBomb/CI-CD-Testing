@@ -141,7 +141,7 @@ export default function KitchenDisplay() {
         <PullIndicator state={pull.state} distance={pull.distance} />
         <CafeView
           orders={orders} cafeMakeNext={cafeMakeNext} loading={loading} error={error}
-          labels={labels} counterMode={counterMode}
+          labels={labels} counterMode={counterMode} chefCount={chefCount}
           stations={stations} activeStation={activeStation} setActiveStation={setActiveStation}
           markCafeItemsDone={markCafeItemsDone} updateStatus={updateStatus}
           kitchenReject={kitchenReject} bulkStart={bulkStart}

@@ -1838,7 +1838,12 @@ const CAFE_MAKE_NEXT_SINGLES_CAP = 8;
  * Build cafe "Make Next" view: batch identical items across orders, then single-order cards, then queued.
  * Only includes items where preparedQty < quantity. Used when segment === 'cafe' or settings.kitchen.cafeMode.
  */
-function buildCafeMakeNext(orders) {
+export function buildCafeMakeNext(orders, opts = {}) {
+  // Pooling identical items across orders suits a drinks counter and actively
+  // hurts a kitchen that plates a ticket together, so the owner can switch it off
+  // (settings.kitchen.batchItems). Default ON: that is what every counter does
+  // today, and an unset value must not change a live board.
+  const batchItems = opts.batchItems !== false;
   const preparingOrders = orders.filter(
     (o) => (o.status === 'received' || o.status === 'preparing') && !o.waveProgress?.length
   );
@@ -1925,14 +1930,18 @@ function buildCafeMakeNext(orders) {
 
   const orderIdsInBatches = new Set();
   const batches = [];
-  for (const group of entriesByKey.values()) {
-    const eligibleEntries = group.entries.filter((e) => batchEligible.has(e.orderId.toString()));
-    const uniqueEligibleOrders = new Set(eligibleEntries.map((e) => e.orderId)).size;
-    if (group.totalQty >= 2 && uniqueEligibleOrders >= 2) {
-      batches.push(group);
-      group.entries.forEach((e) => orderIdsInBatches.add(e.orderId));
+  if (batchItems) {
+    for (const group of entriesByKey.values()) {
+      const eligibleEntries = group.entries.filter((e) => batchEligible.has(e.orderId.toString()));
+      const uniqueEligibleOrders = new Set(eligibleEntries.map((e) => e.orderId)).size;
+      if (group.totalQty >= 2 && uniqueEligibleOrders >= 2) {
+        batches.push(group);
+        group.entries.forEach((e) => orderIdsInBatches.add(e.orderId));
+      }
     }
   }
+  // With batching off `batches` stays empty, so the filter below keeps every line
+  // on its own order's ticket — the work is regrouped, never dropped.
 
   const singleOrderEntries = [...orderIdToUnpreparedEntries.entries()]
     .map(([orderId, { order, entries }]) => {
@@ -2052,12 +2061,17 @@ export async function listOrders(req, res, next) {
       orders = orders.map(enrichOrderForKitchen);
 
       const restaurant = await Restaurant.findById(restaurantId)
-        .select('segment settings.kitchen.cafeMode')
+        // batchItems has to be in the projection or it reads undefined here and the
+        // owner's switch silently does nothing — the same shape of bug that dropped
+        // the UPI QR off printed bills.
+        .select('segment settings.kitchen.cafeMode settings.kitchen.batchItems')
         .lean();
       const isCafe =
         restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || restaurant?.settings?.kitchen?.cafeMode === true;
       if (isCafe && !hasRail) {
-        const cafeMakeNext = buildCafeMakeNext(orders);
+        const cafeMakeNext = buildCafeMakeNext(orders, {
+          batchItems: restaurant?.settings?.kitchen?.batchItems,
+        });
         return res.json({ orders, total, ...cafeMakeNext });
       }
     }

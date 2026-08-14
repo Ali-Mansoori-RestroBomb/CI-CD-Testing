@@ -40,7 +40,7 @@ export default function CafeView({
   orders, cafeMakeNext, loading, error, labels, counterMode,
   stations = [], activeStation = 'All', setActiveStation,
   markCafeItemsDone, updateStatus, kitchenReject, bulkStart,
-  spotServe = false, restaurantId, fetchOrders,
+  spotServe = false, restaurantId, fetchOrders, chefCount,
 }) {
   const [orderTypeFilter, setOrderTypeFilter] = useState('all');
   const [cafeViewMode, setCafeViewMode] = useState('make_next');
@@ -114,6 +114,31 @@ export default function CafeView({
     : filteredSingles;
 
   const makeNowCount = stationFilteredBatches.length + stationFilteredSingles.length;
+
+  // ── Queue Board capacity split ────────────────────────────────────────────
+  // The Queue column used to render `queued` alone, which the server defines as
+  // singleOrderEntries.slice(8) — orders past the EIGHTH single. A cafe rarely has
+  // nine open singles, so the column read "Queue (0) / Empty" while the board was
+  // full. It was showing make-next overflow, not orders waiting.
+  //
+  // Split on kitchen capacity instead, the same idea RailView already uses
+  // (fireOrders = activeOrders.slice(0, chefCount)): as many cards as there are
+  // hands, the rest queue. Batches stay in Making Now whatever the count — pooled
+  // items are the thing you make first — but they still consume capacity, and at
+  // least one single always gets through so a counter mid-rush is never shown a
+  // board of batches and no tickets.
+  //
+  // Applies to Queue Board ONLY. Make Next is a "what do I make" list, not a
+  // pipeline view, and still shows every single.
+  const QUEUE_BOARD_FALLBACK_HANDS = 4;   // matches RailView's own chefCount fallback
+  const hands = Number(chefCount) > 0 ? Number(chefCount) : QUEUE_BOARD_FALLBACK_HANDS;
+  const singlesCapacity = Math.max(1, hands - stationFilteredBatches.length);
+  const nowSingles = stationFilteredSingles.slice(0, singlesCapacity);
+  const overflowSingles = stationFilteredSingles.slice(singlesCapacity);
+  // `singles` and `queued` are both singleOrderEntries server-side, so they share a
+  // shape and the column renders them without a branch.
+  const boardQueue = [...overflowSingles, ...filteredQueued];
+  const boardMakeNowCount = stationFilteredBatches.length + nowSingles.length;
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -191,10 +216,10 @@ export default function CafeView({
           {/* Column 1: Queue */}
           <div className="flex flex-col rounded-xl border border-gray-200 bg-gray-50">
             <div className="border-b border-gray-200 px-4 py-3">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-gray-600">Queue ({filteredQueued.length})</h3>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-gray-600">Queue ({boardQueue.length})</h3>
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto p-3">
-              {filteredQueued.map((q, i) => (
+              {boardQueue.map((q, i) => (
                 <div key={q.orderId || i} className="rounded-lg border border-gray-200 bg-white px-4 py-3">
                   <div className="flex items-center justify-between">
                     <KdsOrderHeadline order={q.order} primaryClassName="font-mono text-lg font-bold text-gray-800" />
@@ -214,14 +239,14 @@ export default function CafeView({
                   )}
                 </div>
               ))}
-              {filteredQueued.length === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
+              {boardQueue.length === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
             </div>
           </div>
 
           {/* Column 2: Making Now */}
           <div className="flex flex-col rounded-xl border border-blue-200 bg-blue-50/30">
             <div className="border-b border-blue-200 px-4 py-3">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-blue-700">Making Now ({makeNowCount})</h3>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-blue-700">Making Now ({boardMakeNowCount})</h3>
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto p-3">
               {stationFilteredBatches.map((batch, i) => (
@@ -234,7 +259,7 @@ export default function CafeView({
                   entryLabel={(e) => kdsCafeEntryOrderLabel(e, orderMap)}
                 />
               ))}
-              {stationFilteredSingles.map((single, i) => (
+              {nowSingles.map((single, i) => (
                 <div key={`s-${i}`} className="rounded-lg border-l-4 border-l-primary-500 border border-primary-200 bg-white px-4 py-3">
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <KdsOrderHeadline order={single.order} primaryClassName="font-mono text-lg font-bold text-gray-900" />
