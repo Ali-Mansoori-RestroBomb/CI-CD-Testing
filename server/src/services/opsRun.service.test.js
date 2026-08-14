@@ -128,6 +128,17 @@ test('materialiseAll covers every active process for the outlet only', async () 
   assert.equal(await OpsRun.countDocuments({ restaurantId: OTHER_RID }), 0);
 });
 
+// ---------------------------------------------------------------- review
+// round 2, test hygiene: as originally written, both tests below read the
+// STORED document straight from the DB and never re-touch it, so nothing
+// in the codebase ever HAD a chance to re-derive `categoryLabel` from the
+// (by-then-mutated) live process — the rename was inert; deleting it left
+// both tests passing 13/13 unchanged. `materialiseRun`'s `$setOnInsert` is
+// the ONLY code path that could have rebuilt an existing run from live data,
+// so the mutation only matters if that path actually runs again afterwards
+// — mirroring "materialising a later day does not disturb an earlier one"
+// above, which exercises the identical re-touch for the same reason.
+
 test('an entry snapshots the category LABEL, so a rename cannot rewrite history', async () => {
   const p = await OpsProcess.create({
     restaurantId: RID, name: 'Daily',
@@ -138,6 +149,12 @@ test('an entry snapshots the category LABEL, so a rename cannot rewrite history'
 
   p.categories[0].label = 'End of day';
   await p.save();
+
+  // Re-touch the SAME date: this is the only mechanism that could re-derive
+  // `categoryLabel` from the process as it now stands. If `materialiseRun`
+  // ever rebuilt an existing run instead of leaving it via `$setOnInsert`,
+  // this call is what would make that happen.
+  await materialiseRun(RID, p._id, '2026-08-14');
 
   const run = await OpsRun.findOne({ processId: p._id, date: '2026-08-14' });
   assert.equal(run.entries[0].categoryLabel, 'Closing', 'history was rewritten by a rename');
@@ -155,6 +172,52 @@ test('a category deleted after the fact leaves the record readable', async () =>
   p.tasks[0].category = 'opening';
   await p.save();
 
+  // Same reasoning as above: re-touch the date so the assertion is actually
+  // exercising tolerance to the deletion, not just reading a value that was
+  // never going to change regardless.
+  await materialiseRun(RID, p._id, '2026-08-14');
+
   const run = await OpsRun.findOne({ processId: p._id, date: '2026-08-14' });
   assert.equal(run.entries[0].categoryLabel, 'Supplier day');
+});
+
+// ---------------------------------------------------------------- review,
+// Critical 2: `materialiseRun` upserts with `$setOnInsert`, which runs no
+// validators — a legacy process (Mongoose strips `phase` on read if it
+// isn't a declared path, so `t.category` is `undefined`) would silently
+// materialise entries with no category at all, and the driver drops the
+// `undefined` keys entirely rather than erroring. Worse, the migration then
+// can't tell "genuinely unknown" from "not yet migrated" and files
+// everything under "During the day" — a retroactive rewrite of whatever a
+// human originally meant by opening/closing. `phase` staying on TaskSchema
+// (optional) plus this fallback in buildEntries closes that window.
+
+test('buildEntries falls back to the legacy phase when category is missing', () => {
+  const p = {
+    categories: [{ key: 'opening', label: 'Opening', order: 0 }],
+    tasks: [{ _id: 'a', label: 'Opening photo', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' } }],
+  };
+  const [entry] = buildEntries(p, '2026-08-12');
+  assert.equal(entry.category, 'opening');
+  assert.equal(entry.categoryLabel, 'Opening');
+});
+
+test("materialiseRun resolves a genuinely legacy process's tasks by phase, not into an undefined category", async () => {
+  // Inserted with the raw driver — the same reasoning as the migration's own
+  // fixtures: OpsProcess.create() would strip a bare `phase` field before
+  // this test could ever exercise what Mongoose does with one already on
+  // disk.
+  const pid = new mongoose.Types.ObjectId();
+  await mongoose.connection.db.collection('opsprocesses').insertOne({
+    _id: pid, restaurantId: RID, name: 'Daily operations', isActive: true,
+    tasks: [
+      { _id: new mongoose.Types.ObjectId(), label: 'Opening photo', phase: 'opening', proof: 'photo', recurrence: { kind: 'daily' }, order: 0 },
+      { _id: new mongoose.Types.ObjectId(), label: 'Lock up', phase: 'closing', proof: 'none', recurrence: { kind: 'daily' }, order: 1 },
+    ],
+  });
+  const run = await materialiseRun(RID, pid, '2026-08-14');
+  assert.equal(run.entries[0].category, 'opening');
+  assert.equal(run.entries[0].categoryLabel, 'Opening');
+  assert.equal(run.entries[1].category, 'closing');
+  assert.equal(run.entries[1].categoryLabel, 'Closing');
 });

@@ -25,16 +25,20 @@ test('a task takes a category, a proof kind and a recurrence', async () => {
   assert.equal(p.tasks[0].assignee.kind, 'role');
 });
 
-// `phase` is not a schema field any more (Task 1 replaced it with a free-form
-// `category` string, validated at the controller layer against the process's
-// own categories[] — not here). Asserting `bad({ phase: 'midnight', ...no
-// category })` rejects would prove nothing about proof validation: it fails
-// only because `category` is missing, the same failure any task missing
-// `category` produces regardless of `phase`. Isolate the claim this test
-// actually makes — an unknown PROOF kind is rejected — by holding every
-// other field valid, including a real category, and contrasting against the
-// same task with a valid proof to prove the rejection tracks `proof` and
-// nothing else.
+// Task 1 replaced `phase` with a free-form `category` string — not yet
+// validated against the process's own categories[] anywhere (that's future
+// work; see OpsProcess.js's `category` docblock, not this file). `phase`
+// itself is STILL a schema field (review round 2, Critical 2 put it back,
+// deprecated and optional, purely so a legacy task keeps validating and
+// `buildEntries` can fall back to it — see OPS_PHASES's docblock), so
+// `bad({ phase: 'midnight', ...no category })` would now fail for TWO
+// reasons that have nothing to do with `proof`: `category` is required and
+// missing, AND `phase` has its own (unrelated) enum that 'midnight' also
+// violates. Neither proves anything about proof validation. Isolate the
+// claim this test actually makes — an unknown PROOF kind is rejected — by
+// holding every other field valid, including a real category, and
+// contrasting against the same task with a valid proof to prove the
+// rejection tracks `proof` and nothing else.
 test('an unknown proof kind is rejected', async () => {
   const bad = (task) => new OpsProcess({ restaurantId: oid(), name: 'X', tasks: [task] }).validate();
   const validTask = { label: 'A', category: 'opening', proof: 'photo', recurrence: { kind: 'daily' } };

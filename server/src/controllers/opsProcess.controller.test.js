@@ -84,10 +84,13 @@ test("another outlet's process cannot be updated or deleted", async () => {
   assert.equal((await OpsProcess.findById(p._id)).name, 'Theirs');
 });
 
-// `phase` is gone from TaskSchema (Task 1) — a stray `phase` value can no
-// longer be what makes a task invalid, so the fixture leans on the field
-// that IS still required and still validated: a task with no `category` at
-// all. That's a genuine schema-level rejection (see
+// `phase` is deprecated and optional on TaskSchema now (Task 1's `category`
+// replaced it as the real field; review round 2, Critical 2 put `phase`
+// back, but only so a LEGACY task keeps validating — it is never required
+// and a bad value there is a smaller, unrelated enum failure, not "this task
+// is invalid" in the sense this test means). So the fixture leans on the
+// field that IS still required: a task with no `category` at all, and no
+// `phase` either. That's a genuine schema-level rejection (see
 // opsCategories.model.test.js's 'a task with no category is refused'), not
 // an accident of a field mongoose no longer looks at.
 test('an invalid task is refused whole — no half-saved process', async () => {

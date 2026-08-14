@@ -223,7 +223,7 @@ describe('ops routes — the middleware chain, not just the controllers', () => 
     const p = await OpsProcess.create({
       restaurantId: restaurant._id,
       name: 'Daily operations',
-      tasks: [{ label: 'Opening photo', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' } }],
+      tasks: [{ label: 'Opening photo', category: 'opening', proof: 'none', recurrence: { kind: 'daily' } }],
     });
     const kitchenToken = await issueUserToken({
       restaurantId: restaurant._id, role: 'kitchen', id: new mongoose.Types.ObjectId(),

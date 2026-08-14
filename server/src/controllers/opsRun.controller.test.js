@@ -168,9 +168,10 @@ test("a legacy run's entry falls back to the live task's autoSource when its own
   const p = await seed([T({ autoSource: 'stock_submitted' })]);
   const legacyRun = await OpsRun.create({
     restaurantId: RID, processId: p._id, date: '2026-08-12',
-    // No `autoSource` field at all — the exact shape buildEntries wrote
-    // before this feature existed.
-    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', category: 'opening', categoryLabel: 'Opening', proof: 'none' }],
+    // No `autoSource` field at all — and, since review round 2's Critical 1
+    // made `category`/`categoryLabel` optional again, none of those either —
+    // the exact shape buildEntries wrote before this feature existed.
+    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', proof: 'none' }],
   });
   const res = mockRes();
   await getToday(req(), res, boom);
@@ -317,4 +318,29 @@ test("ticking refuses a caller whose own outlet differs from the URL", async () 
     },
   }), res, boom);
   assert.equal(res.statusCode, 403);
+});
+
+// ---------------------------------------------------------------- review,
+// Critical 1: `category`/`categoryLabel` were `required: true` on
+// EntrySchema. `tickEntry` loads the run via `OpsRun.findOne` (no
+// validation on read) then mutates one field and calls `run.save()`, which
+// validates the WHOLE document — every entry, not just the one being
+// ticked. A run that predates this feature (inserted with the raw driver,
+// the same way real pre-migration data and the migration's own fixtures
+// are) has no `category`/`categoryLabel` at all, so the save 500s and the
+// tick is silently lost — for every run created in the window between this
+// code deploying and someone running the migration, not just old ones.
+test('a legacy entry with no category snapshot at all can still be ticked', async () => {
+  const p = await seed([T()]);
+  const { insertedId: runId } = await mongoose.connection.db.collection('opsruns').insertOne({
+    restaurantId: RID, processId: p._id, date: '2026-08-12',
+    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', proof: 'none', status: 'pending', auto: false }],
+  });
+  const res = mockRes();
+  await tickEntry(req({
+    params: { restaurantId: String(RID), runId: String(runId), taskId: String(p.tasks[0]._id) },
+  }), res, boom);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  const after = await OpsRun.findById(runId);
+  assert.equal(after.entries[0].status, 'done');
 });

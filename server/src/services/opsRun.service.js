@@ -19,21 +19,32 @@ import { appliesOn } from './opsRecurrence.service.js';
 export function buildEntries(process, ymd) {
   return (process.tasks || [])
     .filter((t) => appliesOn(t.recurrence, ymd))
-    .map((t) => ({
-      taskId: t._id,
-      label: t.label,
-      category: t.category,
-      // Falls back to the key so a task pointing at a category that no longer
-      // exists still renders under something readable rather than crashing
-      // materialisation for the whole process.
-      categoryLabel:
-        (process.categories || []).find((c) => c.key === t.category)?.label || t.category,
-      assignee: t.assignee ? { ...(t.assignee.toObject?.() ?? t.assignee) } : undefined,
-      proof: t.proof || 'none',
-      status: 'pending',
-      auto: false,
-      autoSource: t.autoSource || undefined,
-    }));
+    .map((t) => {
+      // Falls back to the legacy `phase` when `category` is missing (review
+      // round 2, Critical 2): `$setOnInsert` runs no validators, so a
+      // process that hasn't been through migrate-ops-categories.js yet would
+      // otherwise materialise entries with `category: undefined` — which the
+      // driver drops entirely rather than erroring — and the migration can
+      // then no longer tell "genuinely unknown" from "not yet migrated",
+      // filing an opening task under "During the day" right alongside a
+      // closing one. `t.phase` only survives the read at all because
+      // TaskSchema still declares it (optional) for exactly this reason.
+      const key = t.category || t.phase;
+      return {
+        taskId: t._id,
+        label: t.label,
+        category: key,
+        // Falls back to the key itself so a task pointing at a category that
+        // no longer exists still renders under something readable rather
+        // than crashing materialisation for the whole process.
+        categoryLabel: (process.categories || []).find((c) => c.key === key)?.label || key,
+        assignee: t.assignee ? { ...(t.assignee.toObject?.() ?? t.assignee) } : undefined,
+        proof: t.proof || 'none',
+        status: 'pending',
+        auto: false,
+        autoSource: t.autoSource || undefined,
+      };
+    });
 }
 
 /**

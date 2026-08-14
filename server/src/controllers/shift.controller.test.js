@@ -98,7 +98,7 @@ describe('shift.controller closeShift ops-checklist date (review round 2, NEW-A)
 
   const seedOpsProcess = () => OpsProcess.create({
     restaurantId: RID, name: 'Daily operations',
-    tasks: [{ label: 'Close register', phase: 'closing', recurrence: { kind: 'daily' }, autoSource: 'day_closed' }],
+    tasks: [{ label: 'Close register', category: 'closing', recurrence: { kind: 'daily' }, autoSource: 'day_closed' }],
   });
 
   // markAutoSatisfied runs several SEQUENTIAL awaited DB round-trips

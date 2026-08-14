@@ -11,11 +11,23 @@ const EntrySchema = new Schema({
   // log that changes retroactively is worse than none, because it is trusted.
   label: { type: String, required: true },
 
-  /** Both SNAPSHOTTED. `category` is the key so the client can group; the
-   *  LABEL is copied because renaming or deleting a category must not rewrite
-   *  what last month's records say happened — same rule as `label` above. */
-  category: { type: String, required: true },
-  categoryLabel: { type: String, required: true },
+  /**
+   * Both SNAPSHOTTED. `category` is the key so the client can group; the
+   * LABEL is copied because renaming or deleting a category must not rewrite
+   * what last month's records say happened — same rule as `label` above.
+   *
+   * NOT `required` (review round 2, Critical 1), on purpose, unlike `label`:
+   * `tickEntry` loads a run via `findOne` (no validation) and later calls
+   * `run.save()`, which validates the WHOLE document — every entry, not
+   * just the one being touched. A run that predates this feature (raw
+   * pre-migration data, or one materialised in the window between this code
+   * deploying and migrate-ops-categories.js actually running) has neither
+   * field on some entries; making them required would 500 every tick on
+   * such a run, not just reads of the missing data. `migrate-ops-
+   * categories.js` backfills both once it runs.
+   */
+  category: { type: String },
+  categoryLabel: { type: String },
   assignee: { type: Object, default: undefined },
   proof: { type: String, enum: OPS_PROOFS, default: 'none' },
 

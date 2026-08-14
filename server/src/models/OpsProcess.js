@@ -11,8 +11,13 @@ export const AUTO_SOURCES = [
   'stock_submitted', 'waste_logged', 'expense_recorded', 'day_closed', 'aggregator_live',
 ];
 
-/** @deprecated Superseded by per-process categories. Retained only so
- *  migrate-ops-categories.js can recognise a pre-migration task. */
+/** @deprecated Superseded by per-process categories — new writes should use
+ *  `category`, never this. Kept as TaskSchema's `phase` enum (below),
+ *  optional, so a legacy task keeps validating and keeps reading back its
+ *  real value instead of Mongoose silently stripping an undeclared field on
+ *  read (review round 2, Critical 2) — `buildEntries` falls back to it when
+ *  `category` is missing, and migrate-ops-categories.js deletes it as it
+ *  goes. */
 export const OPS_PHASES = ['opening', 'during', 'closing'];
 export const OPS_PROOFS = ['none', 'note', 'photo'];
 
@@ -42,10 +47,15 @@ const CategorySchema = new Schema({
 
 const TaskSchema = new Schema({
   label: { type: String, required: true, trim: true },
-  /** The `key` of a category on THIS process. Validated in
-   *  opsProcess.controller.js — a task pointing at a category that does not
-   *  exist would vanish from the staff screen. */
+  /** The `key` of a category on THIS process. Not yet validated against the
+   *  process's own `categories[]` anywhere — that's future work; a task
+   *  pointing at a category that does not exist would currently vanish from
+   *  the staff screen rather than being refused up front. */
   category: { type: String, required: true, trim: true },
+  /** @deprecated Legacy value, kept only so a pre-migration task keeps
+   *  validating and `buildEntries` can fall back to it when `category` is
+   *  missing — see `OPS_PHASES`'s docblock. Never set on a new task. */
+  phase: { type: String, enum: OPS_PHASES, default: undefined },
   order: { type: Number, default: 0 },
   assignee: { type: AssigneeSchema, default: () => ({ kind: 'role' }) },
   proof: { type: String, enum: OPS_PROOFS, default: 'none' },
