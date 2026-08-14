@@ -33,6 +33,10 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
+# raw screen captures — process.mjs turns these into the committed
+# public/frames/*.webp; the PNGs themselves are large and disposable
+scripts/capture/raw/
+
 # vercel
 .vercel
 

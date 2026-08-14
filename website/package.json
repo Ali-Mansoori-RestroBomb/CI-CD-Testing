@@ -9,7 +9,8 @@
     "lint": "eslint",
     "test": "node --test lib/*.test.js",
     "stats": "node scripts/fetch-stats.mjs",
-    "og": "node scripts/make-og.mjs"
+    "og": "node scripts/make-og.mjs",
+    "capture:preflight": "node scripts/capture/preflight.mjs"
   },
   "dependencies": {
     "framer-motion": "^12.34.3",

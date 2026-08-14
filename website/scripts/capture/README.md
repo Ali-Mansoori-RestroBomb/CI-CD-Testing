@@ -1,0 +1,157 @@
+# Capture pipeline
+
+Every product visual on the marketing site is a real screenshot of the running
+app. This directory holds the machinery that produces them.
+
+**Spec:** `docs/superpowers/specs/2026-08-14-website-homepage-real-frames-design.md`
+
+## Why a separate worktree
+
+Two reasons, both of which have already bitten:
+
+1. **The website branch is 568 commits behind `main`.** Capturing from it would
+   photograph a product that no longer exists.
+2. **The `main` checkout at `restrobomb.nosync` points `server/.env` at
+   production Atlas.** Running `seedDemoData.js` there would write 150 orders,
+   30 customers, 5 staff and 3 riders into the live database.
+
+So capture runs from its own worktree with its own env, against its own local
+database — isolation by construction rather than by remembering.
+
+## One-time setup
+
+### 1. Create the worktree
+
+`main` is already checked out at `restrobomb.nosync`, so git will refuse a
+second worktree on the same branch. Use a branch off it:
+
+```bash
+cd /Users/dashdub/Documents/SaaS/website
+git worktree add -b capture/frames /Users/dashdub/Documents/SaaS/rb-capture main
+```
+
+### 2. Write the env files
+
+Generate real keys — `PAYMENT_ENCRYPTION_KEY` must be exactly 64 hex chars or
+the server refuses to boot.
+
+```bash
+node -e "const c=require('crypto');console.log('JWT='+c.randomBytes(48).toString('hex'));console.log('PEK='+c.randomBytes(32).toString('hex'))"
+```
+
+`rb-capture/server/.env`:
+
+```
+MONGODB_URI=mongodb://127.0.0.1:27017/restrobomb_capture
+MONGODB_URI_DEV=mongodb://127.0.0.1:27017/restrobomb_capture
+JWT_SECRET=<JWT from above>
+PAYMENT_ENCRYPTION_KEY=<PEK from above>
+PORT=5055
+CLIENT_URL=http://localhost:5176
+PWA_URL=http://localhost:5177
+SUPERADMIN_USERNAME=capture-admin
+SUPERADMIN_PASSWORD=capture-admin-pw
+NODE_ENV=development
+```
+
+`MONGODB_URI_DEV` is not optional: `npm run dev` sets `USE_DEV_DB=1` and the
+server refuses to start rather than fall back to whatever `MONGODB_URI` names.
+That guard is the reason a mistyped capture setup can't reach production.
+
+`rb-capture/client/.env`:
+
+```
+VITE_API_BASE_URL=http://localhost:5055/api/v1
+VITE_SOCKET_URL=http://localhost:5055
+VITE_CUSTOMER_PWA_URL=http://localhost:5177
+```
+
+`rb-capture/customer-pwa/.env`:
+
+```
+VITE_API_BASE_URL=http://localhost:5055/api/v1
+VITE_SOCKET_URL=http://localhost:5055
+```
+
+### 3. Install and start
+
+```bash
+cd /Users/dashdub/Documents/SaaS/rb-capture/server        && npm install && npm run dev
+cd /Users/dashdub/Documents/SaaS/rb-capture/client        && npm install && npm run dev -- --port 5176 --strictPort
+cd /Users/dashdub/Documents/SaaS/rb-capture/customer-pwa  && npm install && npm run dev -- --port 5177 --strictPort
+```
+
+### 4. Create and seed the tenant
+
+`/auth/register` is deliberately 403'd — restaurants are created by superadmin
+only — so the tenant comes from the superadmin API.
+
+```bash
+cd /Users/dashdub/Documents/SaaS/rb-capture/server
+node src/scripts/seedAdmin.js
+```
+
+Then log in at `POST /api/v1/auth/superadmin/login` with
+`capture-admin` / `capture-admin-pw`, keep the session cookie, and
+`POST /api/v1/superadmin/restaurants`:
+
+```json
+{
+  "owner":      { "name": "Capture Owner", "email": "capture@restrobomb.local", "phone": "9999900000", "password": "capture1234" },
+  "restaurant": { "name": "The Corner Cafe", "city": "Mumbai", "address": "1 Demo Street", "planTier": "pro", "segment": "cafe" }
+}
+```
+
+With the returned id:
+
+```bash
+CAFE_NAME="The Corner Cafe" node src/scripts/seedCafeMenu.js
+RESTAURANT_ID=<id> node src/scripts/seedDemoData.js
+```
+
+`seedDemoData.js` is what makes every surface reachable: it sets the tier to
+`pro`, turns on every `featureOverrides` flag, activates the plan, and seeds
+150 orders, 30 customers, 5 staff, 40 reviews, 8 complaints, 20 ingredients,
+3 riders and 30 shift reports. All synthetic — no real customer can appear in
+a frame.
+
+### 5. Point the pipeline at it
+
+`website/scripts/capture/.env.capture` (gitignored):
+
+```
+CAPTURE_RESTAURANT_ID=<id>
+CAPTURE_API=http://localhost:5055/api/v1
+CAPTURE_DASHBOARD=http://localhost:5176
+CAPTURE_PWA=http://localhost:5177
+CAPTURE_OWNER_EMAIL=capture@restrobomb.local
+CAPTURE_OWNER_PASSWORD=capture1234
+```
+
+## Daily use
+
+```bash
+cd website
+npm run capture:preflight   # asserts the stack is up and the tenant has data
+```
+
+## Troubleshooting
+
+**`dashboard not answering`** — the client dev server isn't up, or something
+else took its port. Check with `lsof -nP -iTCP:5176 -sTCP:LISTEN`.
+
+**Port 5000 gives 403 with no server running** — macOS ControlCenter (AirPlay
+Receiver) listens on 5000. That's why the API runs on 5055. Either keep 5055 or
+turn AirPlay Receiver off in System Settings → General → AirDrop & Handoff.
+
+**Port 5173 in use** — another dev session owns it. Capture uses 5176/5177,
+which are inside the server's `DEV_PORTS` allowlist (`src/cors_origin.js`);
+picking a port outside 3000/5173–5181 will fail CORS instead.
+
+**`USE_DEV_DB=1 but MONGODB_URI_DEV is not set`** — add `MONGODB_URI_DEV` to
+`rb-capture/server/.env`. Do not work around this by unsetting `USE_DEV_DB`.
+
+**`menu request failed (403)`** — the plan went inactive. Re-run
+`seedDemoData.js`, which sets `plan.isActive` and extends the period.
+
+**mongod not running** — `brew services start mongodb-community`.
