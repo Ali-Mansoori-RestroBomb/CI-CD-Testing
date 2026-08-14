@@ -20,6 +20,7 @@ vi.mock('../../../api/staff.js', () => ({
 import { listOpsProcesses, createOpsProcess, updateOpsProcess, deleteOpsProcess } from '../../../api/ops.js';
 import { listStaffNames } from '../../../api/staff.js';
 import OpsBuilder from '../OpsBuilder.jsx';
+import { OPS_TEMPLATES } from '../../../config/opsTemplates.js';
 
 // Same three keys DEFAULT_CATEGORIES uses server-side (opsCategory.service.js)
 // — every fixture below reuses this set so a task's `category` always names
@@ -608,5 +609,133 @@ describe('OpsBuilder — plain language, hints, progressive disclosure (task-6)'
     // composite-widget boundary instead of on the leaf control.
     const recurrenceGroup = screen.getByRole('group', { name: /repeats/i });
     expect(recurrenceGroup).toHaveAccessibleDescription('Which days this appears. Every day unless you narrow it');
+  });
+});
+
+// task-7: templates instead of a blank first task row. TemplatePicker.test.jsx
+// covers the component in isolation (which template's `onChoose` fires on
+// which click); the assertions that actually matter for THIS feature — does
+// choosing a card change the builder's state, and does it avoid touching the
+// network — can only be exercised wired into the real OpsBuilder, since
+// TemplatePicker itself owns neither. Test-hygiene trap named in the brief:
+// "a picker test asserting the cards render proves nothing about what
+// choosing one does" — every test below asserts the STATE after a choice,
+// not just that a control exists.
+describe('OpsBuilder — templates for a first checklist (task-7)', () => {
+  const EMPTY_PROCESS = {
+    _id: 'pt1', name: 'Empty process', isActive: true,
+    categories: DEFAULT_CATEGORIES,
+    tasks: [],
+  };
+
+  it('offers a template picker instead of a blank list when a process has no tasks', async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [EMPTY_PROCESS] });
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByText('Empty process');
+    for (const tpl of OPS_TEMPLATES) {
+      expect(screen.getByRole('button', { name: new RegExp(`use the ${tpl.name} template`, 'i') })).toBeInTheDocument();
+    }
+    expect(screen.getByRole('button', { name: /^start empty$/i })).toBeInTheDocument();
+    expect(screen.queryByText(/no tasks yet\. add one below\./i)).toBeNull();
+  });
+
+  it('offers the same picker the moment "New process" creates one, since it also starts at zero tasks', async () => {
+    // task-7 brief: "shown when a process has no tasks, and from New
+    // process" — these are the same condition, not two code paths: a
+    // freshly created process always starts with zero tasks, so the picker
+    // that already handles the first case handles this one for free.
+    const user = userEvent.setup();
+    createOpsProcess.mockResolvedValueOnce({ process: EMPTY_PROCESS });
+    render(<OpsBuilder restaurantId="r1" />);
+    await user.click(await screen.findByRole('button', { name: /new process/i }));
+    await user.type(screen.getByLabelText(/process name/i), 'Empty process');
+    await user.click(screen.getByRole('button', { name: /^create$/i }));
+    expect(await screen.findByRole('button', { name: /use the full day template/i })).toBeInTheDocument();
+  });
+
+  it('choosing a template fills the builder state — task rows and sections actually change — without calling the network', async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [EMPTY_PROCESS] });
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByText('Empty process');
+    await user.click(screen.getByRole('button', { name: /use the closing routine template/i }));
+
+    // The builder's task rows genuinely changed: every closing-routine task
+    // label is now a real, editable row (`getByDisplayValue`, not text
+    // rendered somewhere on the page as part of the picker card itself —
+    // the picker is gone the instant tasks.length > 0).
+    const closingRoutine = OPS_TEMPLATES.find((t) => t.id === 'closing-routine');
+    for (const t of closingRoutine.tasks) {
+      expect(screen.getByDisplayValue(t.label)).toBeInTheDocument();
+    }
+    // Sections replaced with the TEMPLATE's own single "Closing" section —
+    // not left at the process's original three DEFAULT_CATEGORIES. Picking
+    // `closing-routine` (1 section) rather than `full-day` (also 3, same as
+    // DEFAULT_CATEGORIES) is deliberate: a count of 3 before and after would
+    // pass whether or not anything was actually replaced.
+    expect(screen.getAllByLabelText(/section \d+ name/i)).toHaveLength(1);
+
+    // "Choosing a template must not save anything" (task-7 brief) — no
+    // network call happened as a result of the click.
+    expect(createOpsProcess).not.toHaveBeenCalled();
+    expect(updateOpsProcess).not.toHaveBeenCalled();
+  });
+
+  it('only reaches the server once Save is clicked, and sends the template exactly as chosen', async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [EMPTY_PROCESS] });
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByText('Empty process');
+    await user.click(screen.getByRole('button', { name: /use the full day template/i }));
+    await user.click(screen.getByRole('button', { name: /save empty process/i }));
+    await waitFor(() => expect(updateOpsProcess).toHaveBeenCalledWith('r1', 'pt1', expect.objectContaining({
+      tasks: expect.arrayContaining([
+        expect.objectContaining({ label: 'Stock check', autoSource: 'stock_submitted', proof: 'none' }),
+        expect.objectContaining({ label: 'Day tally', autoSource: 'day_closed', proof: 'none' }),
+      ]),
+    })));
+    // A freshly-chosen template task has never touched the server — same
+    // landmine `taskToPayload` already guards for a hand-typed new task
+    // (task-8's own bite test): it must not carry an `_id` conjured from
+    // nowhere.
+    const call = updateOpsProcess.mock.calls.find((c) => c[1] === 'pt1');
+    const sentStockCheck = call[2].tasks.find((t) => t.label === 'Stock check');
+    expect(sentStockCheck._id).toBeUndefined();
+  });
+
+  it('Start empty dismisses the picker and leaves the plain empty state — Add task still works', async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [EMPTY_PROCESS] });
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByText('Empty process');
+    await user.click(screen.getByRole('button', { name: /^start empty$/i }));
+    // The real test of dismissal: tasks.length is STILL 0 here (nothing was
+    // added), so only the dismissed flag — not the task count — is what
+    // keeps the picker off screen.
+    expect(screen.queryByRole('button', { name: /use the full day template/i })).toBeNull();
+    expect(screen.getByText(/no tasks yet\. add one below\./i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^add task$/i }));
+    expect(screen.getByLabelText(/^task$/i)).toBeInTheDocument();
+    expect(createOpsProcess).not.toHaveBeenCalled();
+    expect(updateOpsProcess).not.toHaveBeenCalled();
+  });
+
+  // Distinct from the test above: removing the just-added task brings
+  // `visibleTasks.length` back to 0, which is the OTHER half of the picker's
+  // show condition. Without a persisted "dismissed" flag, that alone would
+  // bring the picker straight back — an owner who typed a task and deleted
+  // it before saving would suddenly see template cards again mid-edit. This
+  // is what the last assertion in the test above could NOT catch (task count
+  // there never returned to 0).
+  it('does not resurrect the picker after Start empty, even if a manually added task is removed again', async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [EMPTY_PROCESS] });
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByText('Empty process');
+    await user.click(screen.getByRole('button', { name: /^start empty$/i }));
+    await user.click(screen.getByRole('button', { name: /^add task$/i }));
+    await user.click(screen.getByRole('button', { name: /remove task 1/i }));
+    expect(screen.getByText(/no tasks yet\. add one below\./i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /use the full day template/i })).toBeNull();
   });
 });

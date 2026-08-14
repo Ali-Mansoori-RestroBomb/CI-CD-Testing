@@ -9,6 +9,7 @@ import { SkeletonCard } from '../ui/Skeleton.jsx';
 import { IconClipboardList } from '../icons/index.jsx';
 import RecurrenceEditor from './RecurrenceEditor.jsx';
 import CategoryEditor from './CategoryEditor.jsx';
+import TemplatePicker from './TemplatePicker.jsx';
 
 /**
  * The process builder — owner/manager sets up the daily checklist here; the
@@ -195,6 +196,27 @@ function newTask(order, category) {
     assignee: { kind: 'role', role: 'manager' },
     proof: 'none',
     recurrence: { kind: 'daily' },
+  };
+}
+
+/** One template task -> one local, unsaved builder task. No `_id` — this
+ *  task has never touched the server, so `taskToPayload` will correctly omit
+ *  `_id` and let the server mint a real one on Save, same as any other
+ *  freshly-added row (see `newTask` above and the module docblock's
+ *  `_id`-round-trip landmine). Deep-copies `assignee`/`recurrence` so two
+ *  tasks built from the same template object never share a mutable
+ *  reference — editing one row's recurrence in the builder must not silently
+ *  change another row that happened to start from the same template shape. */
+function taskFromTemplate(t, order) {
+  return {
+    _key: genLocalKey(),
+    label: t.label,
+    category: t.category,
+    order,
+    assignee: t.assignee ? { ...t.assignee } : { kind: 'role', role: 'manager' },
+    proof: t.proof || 'none',
+    recurrence: { ...t.recurrence },
+    ...(t.autoSource ? { autoSource: t.autoSource } : {}),
   };
 }
 
@@ -485,9 +507,20 @@ function TaskRow({ task, index, staff, categories, onChange, onRemove }) {
 }
 
 /** One process card: name, its sections, task list, Add task, and Save. */
-function ProcessCard({ process, staff, onChangeCategories, onChangeTask, onAddTask, onRemoveTask, onSave, onDelete, saving, error, saved }) {
+function ProcessCard({
+  process, staff, onChangeCategories, onChangeTask, onAddTask, onRemoveTask, onSave, onDelete,
+  saving, error, saved, templateOffered, onApplyTemplate, onStartEmpty,
+}) {
   const visibleTasks = process.tasks.filter((t) => !t._removed);
   const categories = sortedCategories(process);
+  // Shown only the moment this process genuinely has no tasks yet, AND the
+  // owner hasn't already dismissed it this session (task-7 brief: offered
+  // "when a process has no tasks, and from New process" — the latter is
+  // just the former's first instant, since a freshly created process starts
+  // with zero tasks). "Add task" below is unaffected either way — it is
+  // rendered unconditionally, so a process this picker is showing for can
+  // still be built by hand without ever touching a template.
+  const showTemplatePicker = visibleTasks.length === 0 && templateOffered;
 
   // How many of THIS process's live tasks currently sit in each section —
   // CategoryEditor uses this to refuse deleting an occupied one in the UI,
@@ -523,7 +556,9 @@ function ProcessCard({ process, staff, onChangeCategories, onChangeTask, onAddTa
         </div>
 
         <div className="space-y-3 border-t border-gray-100 pt-3">
-          {visibleTasks.length === 0 ? (
+          {showTemplatePicker ? (
+            <TemplatePicker onChoose={onApplyTemplate} onStartEmpty={onStartEmpty} />
+          ) : visibleTasks.length === 0 ? (
             <p className="text-sm text-gray-500">No tasks yet. Add one below.</p>
           ) : (
             visibleTasks.map((task, idx) => (
@@ -583,6 +618,18 @@ export default function OpsBuilder({ restaurantId }) {
   useEffect(() => () => {
     Object.values(savedFlashTimers.current).forEach(clearTimeout);
   }, []);
+
+  // Per-process: has the owner already dismissed TemplatePicker for this
+  // process (clicked "Start empty")? Keyed by process id, defaulting to
+  // "not dismissed" (`!templateDismissed[pid]`) for every process this
+  // session hasn't seen yet, including one just created by "New process" —
+  // that's what makes the picker appear there too without any separate
+  // code path (task-7 brief: "when a process has no tasks, and from New
+  // process" collapse into the same condition, since a freshly created
+  // process always starts at zero tasks). Choosing a template also makes
+  // this moot going forward: `visibleTasks.length === 0` alone stops being
+  // true the instant its tasks land in state, regardless of this flag.
+  const [templateDismissed, setTemplateDismissed] = useState({});
 
   const load = useCallback(() => {
     if (!restaurantId) return;
@@ -647,6 +694,30 @@ export default function OpsBuilder({ restaurantId }) {
   // check. See the module docblock for why this matters more than it looks.
   const handleRemoveTask = (pid, key) => {
     handleChangeTask(pid, key, { _removed: true });
+  };
+
+  // Fills the builder from a template — LOCAL state only, exactly like every
+  // other edit in this component (`handleChangeCategories`, `handleAddTask`).
+  // No network call happens here: choosing a template must not save
+  // anything, so the owner can still edit or delete any row before ever
+  // hitting Save (task-7 brief). `categories` and `tasks` are replaced
+  // wholesale together, the same pairing `handleSave` sends to the server —
+  // a template's tasks name sections by THIS template's own keys, so the two
+  // must land in state together, never one without the other.
+  const handleApplyTemplate = (pid, template) => {
+    updateProcessLocal(pid, (p) => ({
+      ...p,
+      categories: template.categories.map((c) => ({ ...c })),
+      tasks: template.tasks.map((t, i) => taskFromTemplate(t, i)),
+    }));
+    setTemplateDismissed((prev) => ({ ...prev, [pid]: true }));
+  };
+
+  // "Start empty": no task or category change at all, just stop offering the
+  // picker for this process so the owner sees the plain "No tasks yet. Add
+  // one below." state (and the always-present Add task button) instead.
+  const handleStartEmpty = (pid) => {
+    setTemplateDismissed((prev) => ({ ...prev, [pid]: true }));
   };
 
   const handleSave = async (process) => {
@@ -761,6 +832,9 @@ export default function OpsBuilder({ restaurantId }) {
               saving={savingId === process._id}
               error={saveErrors[process._id]}
               saved={!!savedFlash[process._id]}
+              templateOffered={!templateDismissed[process._id]}
+              onApplyTemplate={(template) => handleApplyTemplate(process._id, template)}
+              onStartEmpty={() => handleStartEmpty(process._id)}
             />
           ))}
 
