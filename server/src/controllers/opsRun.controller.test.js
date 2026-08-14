@@ -165,7 +165,7 @@ test("today's entry for an ordinary task carries no autoSource", async () => {
 // way "a run belonging to another outlet cannot be ticked" below does —
 // exactly what a pre-fix `$setOnInsert` would have written.
 test("a legacy run's entry falls back to the live task's autoSource when its own snapshot has none", async () => {
-  const p = await seed([T({ autoSource: 'stock_submitted' })]);
+  const p = await seed([T({ autoSource: 'stock_submitted' })]); // T()'s default category is 'opening'
   const legacyRun = await OpsRun.create({
     restaurantId: RID, processId: p._id, date: '2026-08-12',
     // No `autoSource` field at all — and, since review round 2's Critical 1
@@ -177,6 +177,14 @@ test("a legacy run's entry falls back to the live task's autoSource when its own
   await getToday(req(), res, boom);
   const run = res.body.runs.find((r) => r.id === String(legacyRun._id));
   assert.equal(run.entries[0].autoSource, 'stock_submitted');
+  // Review round 3, Minor 3: this fixture — entry with no category snapshot
+  // AND no deprecated `phase`, live task WITH a category — is exactly the
+  // one that isolates the live-task fallback LAYER (as opposed to the
+  // `phase`-snapshot layer, covered separately below). Nothing here asserted
+  // on `.category` before; deleting `liveTask?.category ||` from getToday
+  // reddened nothing.
+  assert.equal(run.entries[0].category, 'opening');
+  assert.equal(run.entries[0].categoryLabel, 'Opening');
   // The legacy run itself is untouched on disk — this is a read-time
   // fallback, not a backfill (the brief for this fix forbids rebuilding
   // existing runs; `$setOnInsert` stays exactly as strict as before).
@@ -348,6 +356,14 @@ test("ticking refuses a caller whose own outlet differs from the URL", async () 
 // `OpsRun.create` would silently strip an undeclared `phase` field, because
 // (unlike OpsProcess.TaskSchema) EntrySchema has never re-declared it — see
 // migrate-ops-categories.js's "raw driver throughout" note.
+//
+// Review round 3, Minor 4: `e.get('phase')` IS an entry-level snapshot —
+// exactly the same kind of "what this run recorded" fact `category` is —
+// so it must rank ABOVE the live task's CURRENT (mutable) category, not
+// below it, matching the comment's own snapshot rule. This test alone
+// can't tell the two orderings apart (the task here is deleted, so
+// `liveTask?.category` is unavailable either way); the next test pins the
+// ordering directly by leaving the task alive with a DIFFERENT category.
 
 test("a legacy run's entry with no category, categoryLabel, or matching live task falls back to a usable category from its deprecated phase", async () => {
   const p = await seed([T({ category: 'closing' })]);
@@ -392,6 +408,31 @@ test("a legacy run's entry keeps its OWN category snapshot when it has one, even
   const returned = res.body.runs.find((r) => r.id === String(run._id));
   assert.equal(returned.entries[0].category, 'opening');
   assert.equal(returned.entries[0].categoryLabel, 'Opening');
+});
+
+test("a legacy run's entry's own deprecated phase outranks the live task's CURRENT category, when the task has since been re-categorised", async () => {
+  // Review round 3, Minor 4: pins the ordering directly. The task's LIVE
+  // category is 'closing' (it was re-categorised at some point after this
+  // run happened); the entry's raw legacy `phase` says the run recorded
+  // 'opening' at materialisation time. A getToday that ranked the live
+  // task above the entry's own `phase` snapshot would report 'closing' —
+  // the task's current section — instead of what this run actually says
+  // happened. Swapping the two terms in getToday's fallback expression
+  // must redden exactly this test.
+  const p = await seed([T({ category: 'closing' })]); // the task's CURRENT category
+  const taskId = p.tasks[0]._id;
+  const { insertedId: runId } = await mongoose.connection.db.collection('opsruns').insertOne({
+    restaurantId: RID, processId: p._id, date: '2026-08-12',
+    entries: [{
+      taskId, label: 'Opening photo', phase: 'opening', // what the run recorded
+      proof: 'none', status: 'pending', auto: false,
+    }],
+  });
+  const res = mockRes();
+  await getToday(req(), res, boom);
+  const run = res.body.runs.find((r) => r.id === String(runId));
+  assert.equal(run.entries[0].category, 'opening');
+  assert.equal(run.entries[0].categoryLabel, 'Opening');
 });
 
 test('a legacy entry with no category snapshot at all can still be ticked', async () => {

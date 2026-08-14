@@ -263,19 +263,57 @@ test('a task pointing at a category that does not exist is refused', async () =>
   assert.equal(onDisk.tasks.length, 2);
 });
 
-test('deleting a category that still holds tasks is refused, with the count', async () => {
-  // Both seeded tasks are under 'closing'. Dropping 'closing' (and 'during',
-  // which holds nothing) must be refused, and the count in the message must
-  // be the real number of orphaned tasks (2), not e.g. the total task count
-  // coincidentally also being 2, or a hardcoded "some tasks" with no number.
-  const p = await makeBaseProcess();
+test('deleting categories that still hold tasks is refused, with the exact per-section count', async () => {
+  // Review round 3, Important 3: `makeBaseProcess()` alone (2 tasks, BOTH
+  // orphaned) cannot tell "count of tasks orphaned in this section" apart
+  // from "count of all tasks on the process" — they're both 2, so an
+  // implementation reporting `doc.tasks.length` instead of the real per-key
+  // orphan count would pass undetected. This fixture uses 3 tasks split
+  // 1/2 across two DIFFERENT sections being dropped at once, so the two
+  // numbers can never coincide: the real implementation names each section
+  // with its own count ("1 task ... during", "2 tasks ... closing"); a
+  // `doc.tasks.length` implementation would say "3 tasks" for either or
+  // both, which never appears in the correct message.
+  const p = await OpsProcess.create({
+    restaurantId: RID,
+    name: 'Daily ops',
+    categories: BASE_CATEGORIES,
+    tasks: [
+      { label: 'Restock counter', category: 'during', recurrence: { kind: 'daily' } },
+      { label: 'Lock front door', category: 'closing', recurrence: { kind: 'daily' } },
+      { label: 'Count till', category: 'closing', recurrence: { kind: 'daily' } },
+    ],
+  });
   const res = mockRes();
   await updateProcess(req({
     params: { restaurantId: String(RID), pid: String(p._id) },
     body: { categories: [{ key: 'opening', label: 'Opening', order: 0 }] },
   }), res, boom);
   assert.equal(res.statusCode, 400);
-  assert.match(res.body.error, /2 tasks/);
+  assert.match(res.body.error, /1 task\b/);
+  assert.match(res.body.error, /during/);
+  assert.match(res.body.error, /2 tasks\b/);
+  assert.match(res.body.error, /closing/);
+  // The total task count (3) must never stand in for a per-section count.
+  assert.equal(/\b3 tasks\b/.test(res.body.error), false, `message read as a total count: ${res.body.error}`);
+  const onDisk = await OpsProcess.findById(p._id);
+  assert.equal(onDisk.categories.length, 3); // untouched, not half-saved
+});
+
+test('a process cannot be left with zero sections', async () => {
+  // Review round 3, Important 2: not incidentally covered by the orphan
+  // check — `{ categories: [], tasks: [] }` orphans nothing (there are no
+  // tasks left to orphan), so only a direct `cats.length === 0` check pins
+  // this. Tasks dropped too, so a 400 here is attributable to the empty
+  // categories list alone.
+  const p = await makeBaseProcess();
+  const res = mockRes();
+  await updateProcess(req({
+    params: { restaurantId: String(RID), pid: String(p._id) },
+    body: { categories: [], tasks: [] },
+  }), res, boom);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /at least one/i);
   const onDisk = await OpsProcess.findById(p._id);
   assert.equal(onDisk.categories.length, 3); // untouched, not half-saved
 });
@@ -324,8 +362,12 @@ test('duplicate category keys are refused', async () => {
   }), res, boom);
   assert.equal(res.statusCode, 400);
   assert.match(res.body.error, /key/i);
+  // Minor 2 (review round 3): a bare `.length === 3` here cannot tell saved
+  // from not-saved — the rejected payload ALSO has 3 entries (two 'opening's
+  // plus 'closing'). Pin the actual keys instead: the base fixture's
+  // ['closing', 'during', 'opening'], never a saved duplicate 'opening'.
   const onDisk = await OpsProcess.findById(p._id);
-  assert.equal(onDisk.categories.length, 3); // untouched
+  assert.deepEqual(onDisk.categories.map((c) => c.key).sort(), ['closing', 'during', 'opening']);
 });
 
 test('more than MAX_CATEGORIES is refused', async () => {
@@ -373,4 +415,52 @@ test('renaming a category leaves every task in it pointing at it', async () => {
   assert.equal(res.body.process.categories.find((c) => c.key === 'closing').label, 'End of day');
   assert.equal(res.body.process.tasks.length, 2);
   assert.equal(res.body.process.tasks.every((t) => t.category === 'closing'), true);
+});
+
+// --- Task 3 review round 3, Important 1 -------------------------------------
+//
+// Every test above calls `updateProcess`. `createProcess` is the OTHER door
+// that replaces categories/tasks wholesale — proven completely uncovered by
+// the reviewer's mutation: deleting BOTH the `doc.categories = categories`
+// wiring and the `categoryProblem` guard from `createProcess` left all 23
+// pre-round-3 tests green. Two tests below, targeting the two lines
+// separately: one that only the guard call protects (an orphan slips
+// through if the guard is gone, regardless of whether categories wiring
+// still works), and one that only the wiring protects (custom categories
+// never reach the saved document if the assignment is gone, regardless of
+// whether the guard still runs against the schema default).
+
+test('createProcess refuses a task pointing at a category that does not exist', async () => {
+  const res = mockRes();
+  await createProcess(req({
+    body: {
+      name: 'New process',
+      categories: [{ key: 'opening', label: 'Opening', order: 0 }],
+      tasks: [{ label: 'Lock up', category: 'closing', recurrence: { kind: 'daily' } }],
+    },
+  }), res, boom);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /closing/);
+  assert.equal(await OpsProcess.countDocuments({}), 0);
+});
+
+test('createProcess persists the categories sent in the body, not the schema default', async () => {
+  const res = mockRes();
+  await createProcess(req({
+    body: {
+      name: 'Custom sections',
+      categories: [
+        { key: 'prep', label: 'Prep', order: 0 },
+        { key: 'service', label: 'Service', order: 1 },
+      ],
+      tasks: [{ label: 'Chop veg', category: 'prep', recurrence: { kind: 'daily' } }],
+    },
+  }), res, boom);
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  const saved = await OpsProcess.findOne({ restaurantId: RID });
+  // If `doc.categories = categories` were ever removed, this would silently
+  // save the schema's DEFAULT_CATEGORIES (opening/during/closing) instead —
+  // still 3 categories, so an assertion on COUNT alone (Minor 2's lesson)
+  // would not catch it. Pin the actual keys.
+  assert.deepEqual(saved.categories.map((c) => c.key).sort(), ['prep', 'service']);
 });

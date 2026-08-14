@@ -111,21 +111,30 @@ export async function getToday(req, res, next) {
             // some entries. Unlike `autoSource` though, the CLIENT GROUPS
             // THE STAFF CHECKLIST BY THIS FIELD — projecting it bare would
             // land such an entry in an unnamed section, or drop it, not just
-            // hide a button. The entry's own snapshot wins when present
-            // (never rewritten by a later rename — same rule as label/proof/
-            // autoSource); a legacy entry falls back first to the LIVE
-            // task's own category (already loaded above for the autoSource
-            // fallback) plus the process's own categories[] for the label,
-            // and only then to the entry's deprecated `phase` as the very
-            // last resort, for an entry whose task has since been deleted
-            // too. `e.phase` itself would silently read as `undefined` here
-            // — EntrySchema has never declared that path (only
-            // OpsProcess.TaskSchema kept it, deprecated), so Mongoose's
-            // strict-mode document proxy hides it from direct property
-            // access even though the raw value is still on disk; `.get()`
-            // is what actually reaches it (same reason
-            // migrate-ops-categories.js reads raw documents at all).
-            const category = e.category || liveTask?.category || e.get('phase') || null;
+            // hide a button.
+            //
+            // Two SNAPSHOT layers, kept adjacent, ranked above the live task:
+            // `e.category` (post-Task-2) and `e.get('phase')` (pre-Task-2,
+            // the run's own record of what the task's section was AT THE
+            // TIME, not what it is now) both describe what THIS RUN says
+            // happened — same rule as label/proof/autoSource: a task
+            // re-categorised later must not rewrite an old run's record.
+            // Only when NEITHER snapshot exists at all (the task itself has
+            // since been deleted from the live process, so there is nothing
+            // else to snapshot from) does this fall through to the live
+            // task's CURRENT category, and only then to `null`.
+            //
+            // `e.get('phase')`, not `e.phase`: EntrySchema has never
+            // declared that path (only OpsProcess.TaskSchema kept it,
+            // deprecated), so Mongoose's strict-mode document proxy hides it
+            // from direct property access even though the raw value is
+            // still on disk — `.get()` is what actually reaches it (same
+            // reason migrate-ops-categories.js reads raw documents at all).
+            // `e.get?.(...) ?? e.phase` degrades to plain property access
+            // instead of throwing if `entries` is ever produced from a
+            // `.lean()` query in the future, where subdocuments have no
+            // `.get` method at all.
+            const category = e.category || (e.get?.('phase') ?? e.phase) || liveTask?.category || null;
             const categoryLabel =
               e.categoryLabel ||
               process?.categories?.find((c) => c.key === category)?.label ||

@@ -69,7 +69,10 @@ export function ownsRestaurant(req) {
  * category list that no longer contains a key some task still uses. Left
  * alone, that task would disappear from the staff screen with no error
  * anywhere — the silent-data-loss failure this feature has hit twice already.
- * Refusing here makes it unrepresentable.
+ * Refusing here makes it unreachable through the API — NOT literally
+ * unrepresentable: `migrate-ops-categories.js` writes `tasks.$.category`
+ * with the raw MongoDB driver, bypassing this (and every other
+ * Mongoose-layer) guard entirely, on purpose (see its own docblock).
  */
 function categoryProblem(doc) {
   const cats = doc.categories || [];
@@ -80,13 +83,30 @@ function categoryProblem(doc) {
   if (new Set(keys).size !== keys.length) return 'Two sections cannot share a key.';
 
   const known = new Set(keys);
+  let missing = 0;
   const orphaned = new Map();
   for (const t of doc.tasks || []) {
+    // A task with literally no category is a DIFFERENT problem from one
+    // pointing at a category that just isn't in THIS list. `doc.validate()`
+    // would have said "Path `category` is required" — but this function runs
+    // BEFORE `validate()` and shadows it (migrate-ops-categories.js's DEPLOY
+    // ORDERING note), so left folded into the orphan branch below, an unset
+    // category rendered as the literal string `"undefined"` in the message.
+    if (!t.category) { missing += 1; continue; }
     if (!known.has(t.category)) orphaned.set(t.category, (orphaned.get(t.category) || 0) + 1);
   }
+  if (missing) return `${missing} task${missing === 1 ? ' has' : 's have'} no section set.`;
   if (orphaned.size) {
-    const [key, count] = [...orphaned.entries()][0];
-    return `${count} task${count === 1 ? '' : 's'} ${count === 1 ? 'is' : 'are'} in the "${key}" section. Move them before deleting it.`;
+    // Every orphaned section named, not just the first — otherwise the
+    // caller fixes one, resubmits, and discovers the next.
+    const parts = [...orphaned.entries()].map(
+      ([key, count]) => `${count} task${count === 1 ? '' : 's'} in the "${key}" section`,
+    );
+    // Never claims something was "deleted" — createProcess can hit this on a
+    // brand-new process where nothing was ever deleted; only updateProcess
+    // dropping an occupied category actually deletes anything.
+    const noun = orphaned.size === 1 ? 'that section isn\'t' : 'those sections aren\'t';
+    return `${parts.join('; ')} — ${noun} in this list. Move the tasks first, or bring the section back.`;
   }
   return null;
 }

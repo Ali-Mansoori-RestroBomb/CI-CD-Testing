@@ -20,11 +20,17 @@
  * fall back to reading the raw legacy value, not lets a legacy task pass
  * validation. Hydrating and re-saving an unmigrated process (e.g.
  * `updateProcess` renaming it, or flipping `isActive`, on a request that
- * doesn't resend the full `tasks` array) still throws a ValidationError —
- * which `opsProcess.controller.js` turns into a 400 — until this script has
- * actually run against that restaurant. Do not make `EntrySchema.category`/
- * `categoryLabel` required again without re-running this script first (and
- * finding `unknownPhaseFallbacks === 0` and a second no-op run after that);
+ * doesn't resend the full `tasks` array) still 400s until this script has
+ * actually run against that restaurant — but as of task 3, NOT via a
+ * ValidationError from `doc.validate()`. `categoryProblem`
+ * (`opsProcess.controller.js`) runs BEFORE `validate()` and shadows it, so
+ * an unmigrated task (`category` unset, only the legacy `phase`) is caught
+ * there first: `"1 task has no section set."`, not Mongoose's `"Path
+ * category is required."`. Same outcome (400, nothing saved), different
+ * mechanism and a friendlier message — this script is still what actually
+ * clears it. Do not make `EntrySchema.category`/`categoryLabel` required
+ * again without re-running this script first (and finding
+ * `unknownPhaseFallbacks === 0` and a second no-op run after that);
  * `TaskSchema.category` was never safe to leave unmigrated in the first
  * place, so there is no equivalent "don't do this yet" window to guard for
  * OpsProcess.
