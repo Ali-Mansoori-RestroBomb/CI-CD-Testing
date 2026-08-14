@@ -83,9 +83,28 @@ function genLocalKey() {
   return `local_${Date.now()}_${localCounter}`;
 }
 
-/** A stable React key per task, `_id` when the server already minted one. */
+/** A stable React key per task, `_id` when the server already minted one.
+ *
+ *  Also recovers `category` from the deprecated `phase` field for a
+ *  pre-migration task that has never been re-saved through this builder yet
+ *  — OpsProcess.js keeps `phase` alive on the schema on purpose for exactly
+ *  this window (Task 2's migration). Review round 2, Important 1: without
+ *  this, such a task's `category` reads as `''`, the Section `<select>`
+ *  (whose `value=""` matches no real `<option>`) silently falls back to
+ *  showing the FIRST section rather than the task's real one — the same
+ *  `<select>`-with-no-matching-option quirk the assignee picker's own guard
+ *  already documents — and `taskToPayload` never sent `phase`, so the only
+ *  surviving trace of the task's real section was discarded on the next
+ *  Save. Recovering it here, once, at load time, means the rest of this
+ *  component never special-cases it again: from this point on the task
+ *  genuinely carries a real `category`, correct on screen AND on save. If
+ *  the recovered value doesn't match any of THIS process's current
+ *  categories, `TaskRow`'s existing unknown-category guard renders it
+ *  honestly as an extra option rather than defaulting silently — the same
+ *  protection it already gives a stale `category`. */
 function keyTask(task) {
-  return { ...task, _key: task._id ? String(task._id) : task._key || genLocalKey() };
+  const category = task.category || task.phase || '';
+  return { ...task, category, _key: task._id ? String(task._id) : task._key || genLocalKey() };
 }
 
 function hydrateProcess(p) {
@@ -217,17 +236,31 @@ function TaskRow({ task, index, staff, categories, onChange, onRemove }) {
   // is scoped to THIS process (task-5 brief), and CategoryEditor already
   // refuses to delete a section this process's own tasks still use — but a
   // task can still arrive pointing at a key not (or no longer) in
-  // `categories` from outside this component's control: legacy data from
-  // before the category migration, or a second tab that deleted the section
-  // this task was on. Rendering it as an extra option keeps the row honest
-  // about what it actually holds, rather than a `<select>` silently showing
-  // some other section as selected. The server's own `categoryProblem` guard
-  // (task 3) is what actually stops a save in this state — it names the
-  // count and section — this is purely so the row doesn't lie in the
-  // meantime.
+  // `categories` from outside this component's control: a second tab that
+  // deleted the section this task was on, or (review round 2, Important 1) a
+  // pre-migration task whose `phase` didn't resolve to any of THIS process's
+  // current keys (`keyTask`'s recovery already handles the case where it
+  // does). Rendering it as an extra option keeps the row honest about what
+  // it actually holds, rather than a `<select>` silently showing some other
+  // section as selected. The server's own `categoryProblem` guard (task 3)
+  // is what actually stops a save in this state — it names the count and
+  // section — this is purely so the row doesn't lie in the meantime.
+  //
+  // FIXED (review round 2, Important 1): this used to also require
+  // `currentCategory !== ''` before flagging anything, which excluded the
+  // exact case the comment above claimed to cover — a task with literally no
+  // category at all (empty string is falsy, so `keyTask`'s own recovery had
+  // nothing to recover FROM) silently matched no `<option>` and fell back to
+  // showing the first one, same as the bug this guard exists to prevent.
+  // Only exempted when `categories` itself is empty — with nothing "known"
+  // to compare against, flagging `''` as unrecognised would be a message
+  // about nothing.
   const currentCategory = task.category || '';
   const knownCategoryKeys = new Set((categories || []).map((c) => c.key));
-  const isUnknownCategory = currentCategory !== '' && !knownCategoryKeys.has(currentCategory);
+  const isUnknownCategory = knownCategoryKeys.size > 0 && !knownCategoryKeys.has(currentCategory);
+  const unknownCategoryLabel = currentCategory
+    ? `${currentCategory} (not in this process anymore)`
+    : 'No section set (choose one before saving)';
 
   return (
     <div className="rounded-lg border border-gray-200 p-3">
@@ -269,7 +302,7 @@ function TaskRow({ task, index, staff, categories, onChange, onRemove }) {
             className={fieldClass}
           >
             {isUnknownCategory && (
-              <option value={currentCategory}>{currentCategory} (not in this process anymore)</option>
+              <option value={currentCategory}>{unknownCategoryLabel}</option>
             )}
             {(categories || []).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
           </select>

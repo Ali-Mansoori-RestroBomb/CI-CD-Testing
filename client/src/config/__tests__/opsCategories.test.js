@@ -46,6 +46,14 @@ describe('opsCategories mirror', () => {
       [undefined, []],
       [null, []],
       ['During the day', ['during-the-day', 'during-the-day-2']],
+      // Review round 2, Minor 8 (disclosed as a real gap, now closed): a
+      // long, awkward label. Neither `categoryKeyFor` has a length cap today
+      // — but nothing in this list said so before this case existed. Add
+      // `.slice(0, 30)` to ONLY the client copy and every other case above
+      // still matches (all short), so the guard would stay green; this one
+      // is long enough (>30 chars after slugging) that a one-sided
+      // truncation actually produces a different string on each side.
+      ['This section name is deliberately long enough to expose a length cap that only one side of the mirror might apply -- -- -- and some more padding besides', []],
     ];
     for (const [label, taken] of cases) {
       expect(categoryKeyFor(label, taken)).toBe(serverCategoryKeyFor(label, taken));

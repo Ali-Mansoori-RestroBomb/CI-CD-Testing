@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import CategoryEditor from '../CategoryEditor.jsx';
 import { MAX_CATEGORIES } from '../../../config/opsCategories.js';
@@ -15,11 +16,37 @@ const TWO_SECTIONS = [
   { key: 'alpha', label: 'Alpha prep', order: 1 },
 ];
 
+// Review round 2, Important 2: TWO_SECTIONS above has array position already
+// equal to `order` (zebra@0/0, alpha@1/1) — deleting the `.sort` in
+// CategoryEditor's own render left every existing test green, because
+// nothing anywhere fed it an array whose position DISAGREED with its own
+// `order`. This fixture makes all three candidate orderings different from
+// each other, so no accidental coincidence can make a wrong implementation
+// pass: array position (Bravo, Charlie, Alpha), alphabetical (Alpha, Bravo,
+// Charlie), and the correct one — sorted by `order` — (Charlie, Alpha,
+// Bravo) are three different sequences.
+const SHUFFLED_SECTIONS = [
+  { key: 'b', label: 'Bravo', order: 2 },
+  { key: 'c', label: 'Charlie', order: 0 },
+  { key: 'a', label: 'Alpha', order: 1 },
+];
+
 describe('CategoryEditor', () => {
   it('renders each category with its current label, in `order`, not alphabetically', () => {
     render(<CategoryEditor value={TWO_SECTIONS} onChange={() => {}} />);
-    const inputs = screen.getAllByLabelText(/section name/i);
+    const inputs = screen.getAllByLabelText(/section \d+ name/i);
     expect(inputs.map((i) => i.value)).toEqual(['Zebra day', 'Alpha prep']);
+  });
+
+  // Review round 2, Minor 5: up to MAX_CATEGORIES rows all had the input
+  // labelled just "Section name" — identical across every row, unlike the
+  // delete/move controls which already name their own row. Positional, not
+  // by the row's own current label (a field named after the very value it
+  // edits would rename itself mid-keystroke).
+  it('gives each section-name input its own distinct accessible name', () => {
+    render(<CategoryEditor value={TWO_SECTIONS} onChange={() => {}} />);
+    expect(screen.getByLabelText('Section 1 name')).toHaveValue('Zebra day');
+    expect(screen.getByLabelText('Section 2 name')).toHaveValue('Alpha prep');
   });
 
   it('Add section appends one with a generated key distinct from existing keys', async () => {
@@ -145,6 +172,68 @@ describe('CategoryEditor', () => {
     ]);
   });
 
+  // Review round 2, Minor 3: the refusal used to be stored as a finished
+  // string, so it stayed on screen until the owner touched THIS editor
+  // again — even after the actual problem (the offending tasks) was already
+  // gone. This is the case that test doesn't cover: no click in
+  // CategoryEditor at all, just `taskCounts` changing under it, the way it
+  // genuinely would when OpsBuilder recomputes it from the live task list.
+  it('clears the refusal banner reactively once the offending tasks are gone, with no further click here', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = render(<CategoryEditor value={TWO_SECTIONS} onChange={onChange} taskCounts={{ alpha: 1 }} />);
+    await user.click(screen.getByRole('button', { name: /delete alpha prep section/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('1 task in the "Alpha prep" section');
+    rerender(<CategoryEditor value={TWO_SECTIONS} onChange={onChange} taskCounts={{}} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  // Review round 2, Minor 6: "be consistent" — this component already
+  // mirrors two of the server's five refusals locally (orphan count, the
+  // MAX_CATEGORIES cap); leaving "at least one section" server-only was an
+  // omission, not a choice.
+  it('refuses to delete the last remaining section, mirroring the server rule locally', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    const ONE_SECTION = [{ key: 'only', label: 'Only section', order: 0 }];
+    render(<CategoryEditor value={ONE_SECTION} onChange={onChange} taskCounts={{}} />);
+    await user.click(screen.getByRole('button', { name: /delete only section section/i }));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(await screen.findByRole('alert')).toHaveTextContent('A process needs at least one section.');
+  });
+
+  // Review round 2, Minor 4: moving a row onto the boundary its own
+  // direction points at disables the very button that had focus — a
+  // disabled control cannot hold it, so the browser drops focus to <body>.
+  // Needs a REAL controlled round trip (unlike most tests here, which only
+  // ever assert on the `onChange` call) — the disabled state is only
+  // observable once the parent actually re-renders the row in its new
+  // position, so this wraps CategoryEditor the way OpsBuilder really does.
+  function ControlledWrapper({ initial }) {
+    const [value, setValue] = useState(initial);
+    return <CategoryEditor value={value} onChange={setValue} />;
+  }
+
+  it('moves focus to the still-enabled sibling control when a reorder lands the clicked button on the boundary', async () => {
+    const THREE_SECTIONS = [
+      { key: 'a', label: 'Alpha', order: 0 },
+      { key: 'b', label: 'Bravo', order: 1 },
+      { key: 'c', label: 'Charlie', order: 2 },
+    ];
+    const user = userEvent.setup();
+    render(<ControlledWrapper initial={THREE_SECTIONS} />);
+    // Bravo is second-to-last today; moving it down lands it LAST, which
+    // disables its OWN Move-down button — the one that currently has focus.
+    const bravoDown = screen.getByRole('button', { name: /move bravo section down/i });
+    bravoDown.focus();
+    await user.click(bravoDown);
+    // Bravo is now last (Alpha, Charlie, Bravo) — its Move-up is the sibling
+    // control, guaranteed enabled, and where focus should have landed.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /move bravo section up/i })).toHaveFocus();
+    });
+  });
+
   it('the Add control disappears once the process is already at MAX_CATEGORIES', () => {
     const many = Array.from({ length: MAX_CATEGORIES }, (_, i) => ({
       key: `s${i}`, label: `Section ${i}`, order: i,
@@ -159,5 +248,26 @@ describe('CategoryEditor', () => {
     }));
     render(<CategoryEditor value={many} onChange={() => {}} />);
     expect(screen.getByRole('button', { name: /^add section$/i })).toBeInTheDocument();
+  });
+});
+
+// Review round 2, Important 2: nothing pinned CategoryEditor's own `.sort`
+// of its `value` prop — see SHUFFLED_SECTIONS above for why TWO_SECTIONS
+// couldn't catch this.
+describe('CategoryEditor — order vs array position (review round 2, Important 2)', () => {
+  it('renders sections sorted by `order`, even when the array itself is not already in that order', () => {
+    render(<CategoryEditor value={SHUFFLED_SECTIONS} onChange={() => {}} />);
+    const inputs = screen.getAllByLabelText(/section \d+ name/i);
+    expect(inputs.map((i) => i.value)).toEqual(['Charlie', 'Alpha', 'Bravo']);
+  });
+
+  it('places the boundary (disabled) reorder buttons on the `order`-first and `order`-last rows, not the array-first and array-last ones', () => {
+    render(<CategoryEditor value={SHUFFLED_SECTIONS} onChange={() => {}} />);
+    // Charlie (order 0) is displayed first — its Move-up is the one that
+    // should be disabled, not Bravo's (array position 0, order 2).
+    expect(screen.getByRole('button', { name: /move charlie section up/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /move bravo section down/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /move bravo section up/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /move charlie section down/i })).toBeEnabled();
   });
 });

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { categoryKeyFor, MAX_CATEGORIES } from '../../config/opsCategories.js';
 import Alert from '../ui/Alert.jsx';
 
@@ -19,11 +19,17 @@ import Alert from '../ui/Alert.jsx';
  * `key` untouched. Every task pointing at a category names it by `key`, not
  * by array position or label — drop the key on round-trip and a rename
  * becomes a delete-plus-create: the key changes, every task still pointing
- * at the old one is orphaned, and the server's `categoryProblem` guard
- * (task 3) now refuses the whole save with a 400 naming the count and the
- * orphaned section, rather than silently losing those tasks. `onChange`
- * below always spreads the existing category object first, so `key` (and
- * anything else on it) survives a rename or a reorder untouched.
+ * at the old one is orphaned. Review round 2 confirmed what the server
+ * actually does about this: `categoryProblem` checks key-uniqueness BEFORE
+ * it checks for orphaned tasks, so dropping `key` from every category at
+ * once (the shape a bug in `categoryToPayload` would actually produce, since
+ * it maps over the whole list) collapses every key to `undefined` and trips
+ * the DUPLICATE-key branch — "Two sections cannot share a key." — not the
+ * orphan-naming message. Both are visible 400s, neither is silent data loss,
+ * but the real failure mode is the less helpful of the two, so don't
+ * describe them as interchangeable. `onChange` below always spreads the
+ * existing category object first, so `key` (and anything else on it)
+ * survives a rename or a reorder untouched.
  *
  * `order` is NOT independently editable — the array position IS the order,
  * always. So every emit recomputes `order: index` for the whole list rather
@@ -35,9 +41,14 @@ import Alert from '../ui/Alert.jsx';
  *
  * Reordering is keyboard-reachable (up/down buttons, matching
  * OffersPage.jsx's banner reorder controls) because drag alone excludes
- * keyboard and screen-reader users. The grip icon on each row is a purely
- * decorative affordance — no pointer-drag is wired to it — not a second,
- * mouse-only path to the same result.
+ * keyboard and screen-reader users. REVIEW ROUND 2 DEVIATION, RESOLVED: the
+ * brief asked for a drag handle; what first shipped here was a decorative
+ * grip icon with no drag actually wired to it — an affordance that looked
+ * draggable and wasn't. Dropped rather than wired: the keyboard path is the
+ * one this feature actually needs, and a real pointer-drag implementation
+ * (measuring row bounds, touch handling — see CategoryArranger.jsx's own
+ * version of this for how much that takes) was never in scope for a list
+ * capped at 12 rows.
  */
 
 const fieldClass =
@@ -75,29 +86,32 @@ function IconChevronDown({ className = 'h-4 w-4' }) {
   );
 }
 
-/** Purely decorative — no drag is wired to it. See the module docblock. */
-function IconGrip({ className = 'h-3.5 w-3.5' }) {
-  return (
-    <svg className={className} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-      <circle cx="7" cy="5" r="1.4" /><circle cx="13" cy="5" r="1.4" />
-      <circle cx="7" cy="10" r="1.4" /><circle cx="13" cy="10" r="1.4" />
-      <circle cx="7" cy="15" r="1.4" /><circle cx="13" cy="15" r="1.4" />
-    </svg>
-  );
-}
-
-/** Same wording shape the server's `categoryProblem` uses for one orphaned
- *  section (opsProcess.controller.js) — the UI explains up front so the
- *  owner isn't stopped only by a round trip; the server still enforces the
- *  real rule if this check is ever bypassed (a second tab, a stale count). */
+/** Shaped and toned like the server's `categoryProblem` message for one
+ *  orphaned section (opsProcess.controller.js) — the UI explains up front so
+ *  the owner isn't stopped only by a round trip; the server still enforces
+ *  the real rule if this check is ever bypassed (a second tab, a stale
+ *  count). REVIEW ROUND 2, MINOR 7 — CORRECTED: this is NOT "the same
+ *  message the server sends", and should never be described that way. The
+ *  server names the section by its `key` (by the time it runs, the category
+ *  object — and any label it had — may already be gone from the list); this
+ *  runs BEFORE anything is removed, so the category's current `label` is
+ *  still in hand, and using it is more useful to an owner who never sees raw
+ *  keys anywhere else in this UI. That is a deliberate, better choice — just
+ *  not an identical one. */
 function orphanRefusal(count, label) {
   return `${count} task${count === 1 ? '' : 's'} in the "${label}" section — that section isn't in this list. Move the tasks first, or bring the section back.`;
 }
 
+/** Mirrors the server's flat rule verbatim (categoryProblem: "A process
+ *  needs at least one section.") — unlike the occupied-section case above,
+ *  there is no count or label to choose between key and label for, so there
+ *  is no equivalent gap to get wrong here. */
+const LAST_SECTION_REFUSAL = 'A process needs at least one section.';
+
 const iconButtonClass =
   'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40';
 
-function CategoryRow({ category, index, total, onRename, onMoveUp, onMoveDown, onDelete }) {
+function CategoryRow({ category, index, total, onRename, onMoveUp, onMoveDown, onDelete, registerRef }) {
   const inputId = useId();
   // Falls back to a 1-based row number, not the bare word "section" — same
   // reasoning as OpsBuilder.jsx's TaskRow: two freshly-added blank sections
@@ -106,12 +120,17 @@ function CategoryRow({ category, index, total, onRename, onMoveUp, onMoveDown, o
 
   return (
     <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white p-2">
-      <span className="shrink-0 text-gray-300" aria-hidden="true">
-        <IconGrip />
-      </span>
-
       <div className="flex-1">
-        <label htmlFor={inputId} className="sr-only">Section name</label>
+        {/* Positional, not a shared "Section name" (review round 2, Minor 5)
+            — the delete and move controls already get this right (each names
+            its own row), so the one input on a row of up to MAX_CATEGORIES
+            was the odd one out: up to 12 identically-named textboxes with
+            nothing to tell them apart by accessible name alone. Numbered by
+            position rather than by the row's own current label, since a
+            field's accessible name changing as you type the very value it
+            names would be an odd experience, and would break identifying it
+            mid-edit. */}
+        <label htmlFor={inputId} className="sr-only">{`Section ${index + 1} name`}</label>
         <input
           id={inputId}
           type="text"
@@ -125,6 +144,7 @@ function CategoryRow({ category, index, total, onRename, onMoveUp, onMoveDown, o
       <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
+          ref={(el) => registerRef(category.key, 'up', el)}
           aria-label={`Move ${label} section up`}
           disabled={index === 0}
           onClick={onMoveUp}
@@ -134,6 +154,7 @@ function CategoryRow({ category, index, total, onRename, onMoveUp, onMoveDown, o
         </button>
         <button
           type="button"
+          ref={(el) => registerRef(category.key, 'down', el)}
           aria-label={`Move ${label} section down`}
           disabled={index === total - 1}
           onClick={onMoveDown}
@@ -143,6 +164,7 @@ function CategoryRow({ category, index, total, onRename, onMoveUp, onMoveDown, o
         </button>
         <button
           type="button"
+          ref={(el) => registerRef(category.key, 'delete', el)}
           aria-label={`Delete ${label} section`}
           onClick={onDelete}
           className={`${iconButtonClass} hover:bg-danger-50 hover:text-danger-600`}
@@ -165,47 +187,100 @@ function CategoryRow({ category, index, total, onRename, onMoveUp, onMoveDown, o
  * from its own live `process.tasks`, not by this component.
  */
 export default function CategoryEditor({ value, onChange, taskCounts = {} }) {
-  const [refusal, setRefusal] = useState('');
+  // `refusal` names WHICH refusal is showing, not the rendered string —
+  // `{ type: 'occupied', key } | { type: 'last' } | null`. Review round 2,
+  // Minor 3: storing the finished message text meant it stayed on screen
+  // until the owner touched this editor again, even after they'd already
+  // fixed the problem (removed/reassigned the offending tasks) down in the
+  // task list below. Storing just the key and re-deriving the message from
+  // the LIVE `taskCounts` on every render means the banner disappears the
+  // instant the count it's about actually reaches zero — no extra action
+  // required.
+  const [refusal, setRefusal] = useState(null);
 
   const categories = [...(Array.isArray(value) ? value : [])].sort(
     (a, b) => (a.order ?? 0) - (b.order ?? 0),
   );
 
+  // Review round 2, Minor 4: moving a row onto the boundary its own
+  // direction points at (Move-down on the row that's about to become last,
+  // Move-up on the row that's about to become first) disables the exact
+  // button that currently has focus — a disabled control cannot hold focus,
+  // so the browser drops it to <body>, and the next Tab/Space from the owner
+  // goes nowhere useful. The row itself is still right there; only the
+  // control that was clicked stopped being a valid target. `rowRefs` +
+  // `pendingFocus` move focus to the OPPOSITE-direction control on the same
+  // row instead, which is guaranteed enabled whenever a move was even
+  // possible (a move only happens when there are >= 2 rows).
+  const rowRefs = useRef({});
+  const registerRef = (key, control, el) => {
+    if (!rowRefs.current[key]) rowRefs.current[key] = {};
+    rowRefs.current[key][control] = el;
+  };
+  const [pendingFocus, setPendingFocus] = useState(null);
+  useEffect(() => {
+    if (!pendingFocus) return;
+    rowRefs.current[pendingFocus.key]?.[pendingFocus.control]?.focus();
+    setPendingFocus(null);
+  });
+
   const emit = (list) => onChange(list.map((c, i) => ({ ...c, order: i })));
 
   const handleRename = (key, label) => {
-    setRefusal('');
+    setRefusal(null);
     emit(categories.map((c) => (c.key === key ? { ...c, label } : c)));
   };
 
   const handleMove = (key, direction) => {
-    setRefusal('');
+    setRefusal(null);
     const idx = categories.findIndex((c) => c.key === key);
     const swapWith = idx + direction;
     if (idx < 0 || swapWith < 0 || swapWith >= categories.length) return;
     const next = [...categories];
     [next[idx], next[swapWith]] = [next[swapWith], next[idx]];
     emit(next);
+    const landedOnBoundary = (direction < 0 && swapWith === 0) || (direction > 0 && swapWith === categories.length - 1);
+    const clickedControl = direction < 0 ? 'up' : 'down';
+    setPendingFocus({ key, control: landedOnBoundary ? (clickedControl === 'up' ? 'down' : 'up') : clickedControl });
   };
 
   const handleDelete = (key) => {
-    const cat = categories.find((c) => c.key === key);
     const count = taskCounts[key] || 0;
     if (count > 0) {
-      setRefusal(orphanRefusal(count, cat?.label || key));
+      setRefusal({ type: 'occupied', key });
       return;
     }
-    setRefusal('');
+    // Review round 2, Minor 6: the server refuses a wholesale save that
+    // would leave `categories` empty ("A process needs at least one
+    // section.") — this component already mirrors two of its other four
+    // refusals locally (the orphan count, the MAX_CATEGORIES cap); leaving
+    // this one server-only was an inconsistency, not a deliberate choice.
+    // The outcome was always correct either way (the server still refuses),
+    // this just says so before a round trip like the other two do.
+    if (categories.length <= 1) {
+      setRefusal({ type: 'last' });
+      return;
+    }
+    setRefusal(null);
     emit(categories.filter((c) => c.key !== key));
   };
 
   const handleAdd = () => {
-    setRefusal('');
+    setRefusal(null);
     const takenKeys = categories.map((c) => c.key);
     const label = 'New section';
     const key = categoryKeyFor(label, takenKeys);
     emit([...categories, { key, label, order: categories.length }]);
   };
+
+  const refusalMessage = (() => {
+    if (!refusal) return null;
+    if (refusal.type === 'last') return LAST_SECTION_REFUSAL;
+    const count = taskCounts[refusal.key] || 0;
+    if (count <= 0) return null; // the fix for Minor 3 — see `refusal`'s own comment above.
+    const cat = categories.find((c) => c.key === refusal.key);
+    return orphanRefusal(count, cat?.label || refusal.key);
+  })();
 
   return (
     <div className="space-y-2">
@@ -219,10 +294,11 @@ export default function CategoryEditor({ value, onChange, taskCounts = {} }) {
           onMoveUp={() => handleMove(c.key, -1)}
           onMoveDown={() => handleMove(c.key, 1)}
           onDelete={() => handleDelete(c.key)}
+          registerRef={registerRef}
         />
       ))}
 
-      {refusal && <Alert variant="error">{refusal}</Alert>}
+      {refusalMessage && <Alert variant="error">{refusalMessage}</Alert>}
 
       {categories.length < MAX_CATEGORIES && (
         <button

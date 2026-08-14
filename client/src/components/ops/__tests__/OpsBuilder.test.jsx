@@ -293,7 +293,7 @@ describe('OpsBuilder — sections (task-5)', () => {
     const user = userEvent.setup();
     render(<OpsBuilder restaurantId="r1" />);
     await screen.findByDisplayValue('Opening photo');
-    const sectionNameInputs = screen.getAllByLabelText(/section name/i);
+    const sectionNameInputs = screen.getAllByLabelText(/section \d+ name/i);
     // Row order follows `order` (0, 1, 2) — Opening is first.
     fireEvent.change(sectionNameInputs[0], { target: { value: 'Morning setup' } });
     await user.click(screen.getByRole('button', { name: /save daily operations/i }));
@@ -323,18 +323,40 @@ describe('OpsBuilder — sections (task-5)', () => {
   });
 
   it('deleting a section that still has a task is refused in the builder before any save happens', async () => {
+    // Review round 2, Minor 7: DEFAULT_CATEGORIES' 'opening' key and
+    // 'Opening' label differ only by case, so a case-insensitive text query
+    // against either one can't tell which is actually rendered — this
+    // fixture's key and label ('am-prep' vs. 'Kitchen prep') share no
+    // substring, so asserting the label appears AND the key doesn't is a
+    // real assertion about which one the UI actually shows.
+    const DISTINCT_LABEL_PROCESS = {
+      _id: 'p10', name: 'Distinct label process', isActive: true,
+      categories: [
+        { key: 'am-prep', label: 'Kitchen prep', order: 0 },
+        { key: 'during', label: 'During the day', order: 1 },
+        { key: 'closing', label: 'Closing', order: 2 },
+      ],
+      tasks: [{
+        _id: 't10', label: 'Prep task', category: 'am-prep', proof: 'none',
+        recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' },
+      }],
+    };
+    listOpsProcesses.mockResolvedValue({ processes: [DISTINCT_LABEL_PROCESS] });
     const user = userEvent.setup();
     render(<OpsBuilder restaurantId="r1" />);
-    await screen.findByDisplayValue('Opening photo');
-    // "Opening photo" (t1) is in the 'opening' section — 1 task, not the
+    await screen.findByDisplayValue('Prep task');
+    // "Prep task" (t10) is in the 'am-prep' section — 1 task, not the
     // process's total (which would also be 1 here, so this alone would not
     // catch a total-vs-per-section mix-up; CategoryEditor.test.jsx's own
     // fixture is the one that pins that distinction). This test's job is
     // narrower: prove the refusal actually reaches the screen when wired
-    // into the real builder, and that it does NOT touch the network.
-    await user.click(screen.getByRole('button', { name: /delete opening section/i }));
+    // into the real builder, that it does NOT touch the network, and that it
+    // names the section by its current LABEL, not its internal key.
+    await user.click(screen.getByRole('button', { name: /delete kitchen prep section/i }));
     expect(updateOpsProcess).not.toHaveBeenCalled();
-    expect(await screen.findByText(/1 task in the "opening" section/i)).toBeInTheDocument();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('1 task in the "Kitchen prep" section');
+    expect(alert).not.toHaveTextContent('am-prep');
   });
 
   it('surfaces the server-refused save in the UI rather than swallowing it', async () => {
@@ -350,5 +372,99 @@ describe('OpsBuilder — sections (task-5)', () => {
     await screen.findByDisplayValue('Opening photo');
     await user.click(screen.getByRole('button', { name: /save daily operations/i }));
     expect(await screen.findByText(/1 task in the "opening" section/i)).toBeInTheDocument();
+  });
+});
+
+// task-5 review round 2, Important 1: `isUnknownCategory` excluded
+// `currentCategory === ''`, which is exactly what a pre-migration task looks
+// like — `category` never set, the deprecated `phase` still on it (the model
+// keeps `phase` alive on purpose for this window, OpsProcess.js). Before the
+// fix: the Section `<select>` silently showed the FIRST category (a `<select>`
+// with `value=""` matching no `<option>` — the same quirk the assignee
+// picker's own guard documents at length), the owner had no visible sign
+// anything was wrong, and the task's real section was discarded entirely on
+// Save (`taskToPayload` never sent `phase`, and `category` was empty) — a
+// closing task could silently become an opening one just by being re-saved
+// untouched.
+describe('OpsBuilder — legacy `phase` recovery (review round 2, Important 1)', () => {
+  const LEGACY_PROCESS = {
+    _id: 'p6', name: 'Legacy process', isActive: true,
+    categories: DEFAULT_CATEGORIES,
+    tasks: [{
+      _id: 'tl', label: 'Legacy row', phase: 'closing', proof: 'none',
+      recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' },
+    }],
+  };
+
+  it("shows a pre-migration task's real section, recovered from the deprecated `phase` field — not the first option by accident", async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [LEGACY_PROCESS] });
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Legacy row');
+    const section = screen.getByLabelText(/section for legacy row/i);
+    expect(section.value).toBe('closing');
+  });
+
+  it("round-trips the recovered section on save, instead of discarding the task's only remaining trace of it", async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [LEGACY_PROCESS] });
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Legacy row');
+    await user.click(screen.getByRole('button', { name: /save legacy process/i }));
+    await waitFor(() => expect(updateOpsProcess).toHaveBeenCalledWith('r1', 'p6', expect.objectContaining({
+      tasks: [expect.objectContaining({ _id: 'tl', category: 'closing' })],
+    })));
+  });
+
+  // Reachable without any legacy data too (the brief's own note): edit a
+  // process down to zero sections, then Add task — `category` is `''` with
+  // nothing to recover from `phase` either. The picker must not pretend that
+  // is a real, known section — same guard, different trigger.
+  it("flags a task's empty category as unrecognised when the process genuinely has sections and nothing to recover", async () => {
+    const NO_RECOVERY_PROCESS = {
+      _id: 'p8', name: 'No recovery process', isActive: true,
+      categories: DEFAULT_CATEGORIES,
+      tasks: [{
+        _id: 'tn', label: 'No section row', proof: 'none',
+        recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' },
+      }],
+    };
+    listOpsProcesses.mockResolvedValue({ processes: [NO_RECOVERY_PROCESS] });
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('No section row');
+    const section = screen.getByLabelText(/section for no section row/i);
+    // Not silently the first category — an explicit "nothing set" option,
+    // distinguishable from a real choice.
+    expect(section.value).toBe('');
+    expect(screen.getByText(/no section set/i)).toBeInTheDocument();
+  });
+});
+
+// Review round 2, Important 2: same gap as CategoryEditor's own sort, one
+// level up — `sortedCategories(process)` feeds both the Section picker's
+// option order and a new task's default category, and nothing fed it an
+// array whose position disagreed with its own `order`, so removing its
+// `.sort` left every existing test green.
+describe('OpsBuilder — sortedCategories vs array position (review round 2, Important 2)', () => {
+  const SHUFFLED_CATEGORIES_PROCESS = {
+    _id: 'p9', name: 'Shuffled process', isActive: true,
+    categories: [
+      { key: 'b', label: 'Bravo', order: 2 },
+      { key: 'c', label: 'Charlie', order: 0 },
+      { key: 'a', label: 'Alpha', order: 1 },
+    ],
+    tasks: [],
+  };
+
+  it("sorts a process's sections by `order` for the Section picker, and picks the `order`-first one as a new task's default — not the array-first one", async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [SHUFFLED_CATEGORIES_PROCESS] });
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByText('Shuffled process');
+    await user.click(screen.getByRole('button', { name: /^add task$/i }));
+    const section = screen.getByLabelText(/section for task 1/i);
+    const values = Array.from(section.querySelectorAll('option')).map((o) => o.value);
+    expect(values).toEqual(['c', 'a', 'b']);
+    // 'c' (Charlie, order 0) is the default — not 'b' (Bravo, array position 0).
+    expect(section.value).toBe('c');
   });
 });
