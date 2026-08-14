@@ -13,7 +13,12 @@
  */
 export default function JourneyRail({ steps, active, onSelect }) {
   return (
-    <ol className="mt-5 grid grid-cols-5 gap-1.5 sm:gap-3">
+    /* Column count comes from the journey, not from a class: sequences run
+       four or five steps and a hardcoded grid-cols-5 left a gap on the four. */
+    <ol
+      className="mt-5 grid gap-1.5 sm:gap-3"
+      style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}
+    >
       {steps.map((step, i) => {
         const done = i <= active;
         const isActive = i === active;

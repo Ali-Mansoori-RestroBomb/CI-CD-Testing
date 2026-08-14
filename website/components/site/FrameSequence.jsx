@@ -6,6 +6,7 @@ import manifest from '../../public/frames/manifest.json';
 import { nextStep, sequenceFrames } from '../../lib/frameSequence';
 import { JOURNEYS } from '../../data/journeys';
 import JourneyRail from './JourneyRail';
+import JourneySteps from './JourneySteps';
 
 /**
  * Cross-fades real product captures to narrate a flow.
@@ -25,6 +26,16 @@ import JourneyRail from './JourneyRail';
    roughly square on a 16:9 frame instead of stretching into a letterbox. */
 const HALF = 0.085;
 const ASPECT = 16 / 9;
+
+/* The stage is sized by what was photographed: a desktop screen, a phone or a
+   counter tablet. Portrait shapes also change the layout — the steps go beside
+   the frame rather than under it, because a phone frame leaves a column free
+   and a 16:9 frame does not. */
+const STAGE = {
+  wide: 'rb-stage',
+  phone: 'rb-stage rb-stage-phone',
+  tablet: 'rb-stage rb-stage-tablet',
+};
 
 /**
  * The touch impression: a prompt, then ripple rings and a pointer landing on
@@ -75,7 +86,14 @@ function TapIndicator({ hotspot, cta, dwell }) {
   );
 }
 
-export default function FrameSequence({ sequence, interval = 3800, priority = false, className = '' }) {
+export default function FrameSequence({
+  sequence,
+  interval = 3800,
+  priority = false,
+  className = '',
+  shape = 'wide',
+  intro = null,
+}) {
   const frames = sequenceFrames(manifest, sequence);
   // A sequence without a declared journey falls back to plain step dots, so
   // adding a new sequence never renders a half-built rail.
@@ -123,22 +141,21 @@ export default function FrameSequence({ sequence, interval = 3800, priority = fa
 
   if (frames.length === 0) return null;
 
-  return (
+  // A portrait frame leaves a column free beside it; a 16:9 frame does not.
+  const beside = shape !== 'wide' && journey !== null;
+
+  const stage = (
+    /* Real depth, not a slide. The stage carries the perspective; each frame
+       is a plane inside it that travels along Z. CSS 3D compositing is why
+       this is a library-free effect — Three.js would add ~600KB and a WebGL
+       context to do what the GPU already does here, on a page whose whole
+       point is being light on a cheap phone. */
     <div
-      ref={hostRef}
-      className={`relative ${className}`}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
+      className={`${STAGE[shape]} relative overflow-hidden border border-glassline bg-ink shadow-2xl ${
+        shape === 'wide' ? 'rounded-2xl' : 'rounded-[1.6rem]'
+      }`}
     >
-      {/* Real depth, not a slide. The stage carries the perspective; each frame
-          is a plane inside it that travels along Z. CSS 3D compositing is why
-          this is a library-free effect — Three.js would add ~600KB and a WebGL
-          context to do what the GPU already does here, on a page whose whole
-          point is being light on a cheap phone. */}
-      <div className="rb-stage relative overflow-hidden rounded-2xl border border-glassline bg-ink shadow-2xl">
-        {frames.map((f, i) => {
+      {frames.map((f, i) => {
           const isLive = i === step;
           const isLeaving = i === prev && prev !== step;
 
@@ -168,7 +185,7 @@ export default function FrameSequence({ sequence, interval = 3800, priority = fa
               height={f.height}
               priority={priority && i === 0}
               loading={priority && i === 0 ? undefined : 'lazy'}
-              sizes="(max-width: 1040px) 92vw, 1040px"
+              sizes={shape === 'wide' ? '(max-width: 1040px) 92vw, 1040px' : '(max-width: 720px) 60vw, 300px'}
               style={{ transformOrigin: origin, ...(isLive ? clip : null) }}
               className={`rb-plane w-full ${i === 0 ? '' : 'absolute inset-0'} ${
                 isLive ? `rb-enter-${enter}` : isLeaving ? `rb-exit-${enter}` : ''
@@ -176,15 +193,50 @@ export default function FrameSequence({ sequence, interval = 3800, priority = fa
             />
           );
         })}
-        {/* Keyed on step so the prompt and press replay from the top on every
-            frame, in time with that frame's dwell. */}
-        <TapIndicator
-          key={step}
-          hotspot={frames[step].hotspot}
-          cta={journey?.[step]?.cta}
-          dwell={interval}
-        />
-      </div>
+      {/* Keyed on step so the prompt and press replay from the top on every
+          frame, in time with that frame's dwell. */}
+      <TapIndicator
+        key={step}
+        hotspot={frames[step].hotspot}
+        cta={journey?.[step]?.cta}
+        dwell={interval}
+      />
+    </div>
+  );
+
+  return (
+    <div
+      ref={hostRef}
+      className={`relative ${className}`}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+    >
+      {beside ? (
+        /* A portrait frame is narrow, so the section's own heading comes into
+           the column beside it rather than sitting above the whole thing —
+           otherwise the copy runs the full width and leaves a hole next to the
+           phone. Placement is explicit so the order still reads heading →
+           frame → steps when the columns collapse on a phone. */
+        <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_auto] md:grid-rows-[auto_1fr] md:gap-x-14 md:gap-y-0">
+          {intro && <div className="md:col-start-1 md:row-start-1 md:self-end">{intro}</div>}
+          <div className="md:col-start-2 md:row-start-1 md:row-span-2 md:self-center">{stage}</div>
+          <div className="motion-reduce:hidden md:col-start-1 md:row-start-2 md:self-start md:pt-8">
+            <JourneySteps
+              steps={journey}
+              captions={frames.map((f) => f.caption)}
+              active={step}
+              onSelect={goTo}
+            />
+          </div>
+        </div>
+      ) : (
+        <>
+          {intro && <div className="mb-7">{intro}</div>}
+          {stage}
+        </>
+      )}
 
       {/* Reduced motion gets the whole narrative as text, not a frozen frame. */}
       <ol className="mt-5 hidden list-decimal space-y-1.5 pl-5 motion-reduce:block">
@@ -193,26 +245,28 @@ export default function FrameSequence({ sequence, interval = 3800, priority = fa
         ))}
       </ol>
 
-      <div className="motion-reduce:hidden">
-        <p className="mt-4 text-center text-[13.5px] text-mid" aria-live="polite">{frames[step].caption}</p>
+      {!beside && (
+        <div className="motion-reduce:hidden">
+          <p className="mt-4 text-center text-[13.5px] text-mid" aria-live="polite">{frames[step].caption}</p>
 
-        {journey ? (
-          <JourneyRail steps={journey} active={step} onSelect={goTo} />
-        ) : (
-          <div className="mt-5 flex justify-center gap-1.5">
-            {frames.map((f, i) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => goTo(i)}
-                aria-current={i === step ? 'step' : undefined}
-                aria-label={`Step ${i + 1}: ${f.caption}`}
-                className={`h-1.5 rounded-full transition-all ${i === step ? 'w-7 bg-hi' : 'w-1.5 bg-glassline hover:bg-mid'}`}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+          {journey ? (
+            <JourneyRail steps={journey} active={step} onSelect={goTo} />
+          ) : (
+            <div className="mt-5 flex justify-center gap-1.5">
+              {frames.map((f, i) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => goTo(i)}
+                  aria-current={i === step ? 'step' : undefined}
+                  aria-label={`Step ${i + 1}: ${f.caption}`}
+                  className={`h-1.5 rounded-full transition-all ${i === step ? 'w-7 bg-hi' : 'w-1.5 bg-glassline hover:bg-mid'}`}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

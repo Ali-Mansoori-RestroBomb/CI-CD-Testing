@@ -161,6 +161,14 @@ body {
   perspective-origin: 50% 50%;
 }
 
+/* Portrait surfaces — the guest's phone, the rider's phone, the counter
+   tablet — are captured at their real aspect and shown at it. The vh cap is
+   still a WIDTH, worked back from the aspect so the tall frame lands around
+   half the viewport height: a phone frame is ~2.2x as tall as it is wide, so
+   28vh of width is ~62vh of height. */
+.rb-stage-phone { width: min(292px, 66vw, 28vh); }
+.rb-stage-tablet { width: min(430px, 74vw, 45vh); }
+
 /* Screens arrive the way they arrive in a real app, not the way slides do.
    Four transitions, chosen per step by data/journeys.js:
 
@@ -232,7 +240,12 @@ body {
 }
 
 @media (max-width: 720px) {
+  /* A wide frame on a phone is legible only if it uses the full width, and
+     the viewport-height cap that keeps it inside a laptop screenful is the
+     thing that would stop it. */
   .rb-stage { width: min(92vw, 150vh); }
+  .rb-stage-phone { width: min(230px, 58vw); }
+  .rb-stage-tablet { width: min(300px, 72vw); }
 }
 
 /* ── Tap indicator (components/site/FrameSequence.jsx) ──────────────────

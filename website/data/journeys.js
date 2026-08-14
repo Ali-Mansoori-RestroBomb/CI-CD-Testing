@@ -26,6 +26,36 @@ export const JOURNEYS = {
     { Char: CharCashier, label: 'Bill settled', enter: 'modal', cta: 'Settle & print' },
     { Char: CharCook, label: 'Kitchen fires', enter: 'push', cta: 'Mark done' },
   ],
+
+  guest: [
+    { Char: CharGuest, label: 'They scan the table code', cta: 'Tap Add' },
+    { Char: CharWaiter, label: 'It suggests the pairing', enter: 'modal', cta: 'Add the special' },
+    { Char: CharGuest, label: 'Their cart, their bill', enter: 'push', cta: 'Place order' },
+    { Char: CharCook, label: 'Straight to the kitchen', enter: 'fade', cta: 'Notify me' },
+  ],
+
+  delivery: [
+    { Char: CharGuest, label: 'They open your link', cta: 'Tap Add' },
+    { Char: CharGuest, label: 'Your address rules', enter: 'push', cta: 'Place order' },
+    { Char: CharCook, label: 'Confirmed, tracked live', enter: 'fade', cta: 'Send a rider' },
+    // A cut, not a navigation: the screen changed hands, so it fades rather
+    // than opening out of anything on the guest's phone.
+    { Char: CharRider, label: 'Your rider, your phone', enter: 'fade', cta: 'Open the run' },
+    { Char: CharRider, label: 'One tap starts it', enter: 'open', cta: 'Picked up' },
+  ],
+
+  kiosk: [
+    { Char: CharKiosk, label: 'It waits at the counter', cta: 'Tap to order' },
+    { Char: CharGuest, label: 'They order it themselves', enter: 'open', cta: 'Add Pancakes' },
+    { Char: CharCashier, label: 'It upsells, takes a tip', enter: 'push', cta: 'Checkout' },
+    { Char: CharCook, label: 'Token up, queue gone', enter: 'push', cta: 'Done' },
+  ],
+
+  marketing: [
+    { Char: CharOwner, label: 'Today’s move', cta: 'Use this' },
+    { Char: CharGuest, label: 'Your own customers', enter: 'push', cta: 'Write with AI' },
+    { Char: CharOwner, label: 'Reviews in one place', enter: 'push', cta: 'Refresh Google' },
+  ],
 };
 
 /** Characters available to sequences built later (delivery, kiosk). */

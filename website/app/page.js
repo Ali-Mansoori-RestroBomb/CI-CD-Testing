@@ -6,15 +6,17 @@ import StickyDemoBar from '../components/site/StickyDemoBar';
 import MeshBackdrop from '../components/site/MeshBackdrop';
 import Hero from '../components/site/Hero';
 import Marquee from '../components/site/Marquee';
-import FeatureSlider from '../components/site/FeatureSlider';
 import Reveal from '../components/site/Reveal';
 import SectionHeading from '../components/site/SectionHeading';
+import SectionIntro from '../components/site/SectionIntro';
 import Button from '../components/site/Button';
 import StatCounter from '../components/site/StatCounter';
 import SegmentCard from '../components/site/SegmentCard';
 import DemoForm from '../components/site/DemoForm';
 import GlassPanel from '../components/site/GlassPanel';
 import FrameSequence from '../components/site/FrameSequence';
+import BrainSkills from '../components/site/BrainSkills';
+import CompetitorPeek from '../components/site/CompetitorPeek';
 import StructuredData from '../components/StructuredData';
 import { organizationSchema, websiteSchema, softwareApplicationSchema, breadcrumbSchema, faqPageSchema } from '../lib/seo/schema';
 
@@ -48,54 +50,132 @@ export default function Home() {
       <SiteNav />
       <Hero />
 
-      <section className="relative z-10 border-y border-glassline py-14">
-        <div className="mx-auto w-[min(1240px,93%)]"><Marquee /></div>
+      {/* The numbers moved up here rather than out. They used to sit in their
+          own band two thirds down the page — the trough NN/g's eyetracking
+          puts at a quarter of the attention — and the hero, contrary to what
+          the design assumed, never carried them. Proof belongs next to the
+          claim it supports. */}
+      <section className="relative z-10 border-y border-glassline py-12">
+        <div className="mx-auto w-[min(1240px,93%)]">
+          <Marquee />
+          <div className="mt-9 grid grid-cols-3 gap-6 border-t border-glassline pt-9">
+            {SITE.stats.map((s) => (<Reveal key={s.label}><StatCounter {...s} /></Reveal>))}
+          </div>
+        </div>
       </section>
 
+      {/* Sections 2-5 are one run: the four ways an order arrives. Counter,
+          the guest's own phone, your delivery, the kiosk. Each is a screenful,
+          each is real captures, and together they replace the six-tab feature
+          slider that used to argue the same thing with drawn panels. */}
       <section id="counter-flow" className="relative z-10 scroll-mt-28 py-12">
         <div className="mx-auto w-[min(1040px,92%)]">
-          <Reveal>
-            <p className="text-[11px] uppercase tracking-[.17em] text-low">{SITE.counterFlow.eyebrow}</p>
-            <div className="mt-2.5 flex flex-wrap items-end justify-between gap-x-8 gap-y-1">
-              <h2 className="max-w-[620px] text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">
-                {SITE.counterFlow.title}
-              </h2>
-              <span className="shrink-0 pb-1 text-[11px] text-low">{SITE.counterFlow.note}</span>
-            </div>
-            <p className="mt-2 max-w-[560px] text-[14.5px] text-mid">{SITE.counterFlow.sub}</p>
-          </Reveal>
+          <Reveal><SectionIntro {...SITE.counterFlow} /></Reveal>
           <Reveal delay={80}><FrameSequence sequence="floor" className="mt-7" /></Reveal>
         </div>
       </section>
 
-      <section id="features" className="relative z-10 scroll-mt-24 py-24">
-        <div className="mx-auto w-[min(1180px,93%)]">
+      <section id="guest-order" className="relative z-10 scroll-mt-28 border-t border-glassline py-12">
+        <div className="mx-auto w-[min(1040px,92%)]">
           <Reveal>
-            <SectionHeading
-              eyebrow="Everything, one system"
-              title="Run the whole floor from a single screen."
-              sub="Each piece solves a problem you feel every service. Click through — or watch it cycle."
-            />
+            <FrameSequence sequence="guest" shape="phone" intro={<SectionIntro {...SITE.guestOrder} />} />
           </Reveal>
-          <Reveal delay={80}><FeatureSlider /></Reveal>
         </div>
       </section>
 
-      <section className="relative z-10 border-y border-glassline py-16">
-        <div className="mx-auto grid w-[min(1000px,93%)] grid-cols-3 gap-6">
-          {SITE.stats.map((s) => (<Reveal key={s.label}><StatCounter {...s} /></Reveal>))}
+      <section id="delivery" className="relative z-10 scroll-mt-28 border-t border-glassline py-12">
+        <div className="mx-auto w-[min(1040px,92%)]">
+          <Reveal>
+            <FrameSequence sequence="delivery" shape="phone" intro={<SectionIntro {...SITE.delivery} />} />
+          </Reveal>
         </div>
       </section>
 
-      <section className="relative z-10 py-24">
-        <div className="mx-auto w-[min(1180px,93%)]">
-          <Reveal><SectionHeading title={SITE.howItWorks.title} /></Reveal>
+      <section id="kiosk" className="relative z-10 scroll-mt-28 border-t border-glassline py-12">
+        <div className="mx-auto w-[min(1040px,92%)]">
+          <Reveal>
+            <FrameSequence sequence="kiosk" shape="tablet" intro={<SectionIntro {...SITE.kiosk} />} />
+          </Reveal>
+        </div>
+      </section>
+
+      <section id="brain" className="relative z-10 scroll-mt-28 border-t border-glassline py-14">
+        <div className="mx-auto w-[min(1040px,92%)]">
+          {/* No screenshot here on purpose. These panels only fill with
+              anything worth photographing when they are pointed at a real
+              restaurant's data and a live model key, and a mocked-up
+              dashboard would be exactly the invented UI this page forbids.
+              The argument is made in words; the frames above prove the
+              product the words belong to. */}
+          <div className="grid gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,.95fr)] lg:gap-16">
+            <Reveal>
+              <SectionIntro eyebrow={SITE.brain.eyebrow} title={SITE.brain.title} sub={SITE.brain.sub} />
+              <p className="mt-4 max-w-[600px] text-[13px] leading-relaxed text-low">{SITE.brain.caveat}</p>
+            </Reveal>
+            <Reveal delay={80}>
+              <div className="grid gap-7 sm:grid-cols-2 lg:pt-8">
+                {[SITE.brain.contrast.them, SITE.brain.contrast.us].map((col, i) => (
+                  <div key={col.title}>
+                    <h3
+                      className={`text-[11px] font-semibold uppercase tracking-[.14em] ${
+                        i === 1 ? 'text-ember' : 'text-low'
+                      }`}
+                    >
+                      {col.title}
+                    </h3>
+                    <ul className="mt-3 space-y-2.5">
+                      {col.points.map((p) => (
+                        <li
+                          key={p}
+                          className={`text-[13px] leading-relaxed ${i === 1 ? 'text-mid' : 'text-low'}`}
+                        >
+                          {p}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </Reveal>
+          </div>
+          <Reveal delay={100}>
+            <h3 className="mt-9 text-[15px] font-semibold tracking-[-.015em] text-hi">{SITE.brain.skillsTitle}</h3>
+            <BrainSkills skills={SITE.brain.skills} />
+          </Reveal>
+          <Reveal delay={140}>
+            <div className="mt-8">
+              <Button href="/features/ai-engine" variant="ghost" track="home_brain">See how the brain works</Button>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      <section id="marketing" className="relative z-10 scroll-mt-28 border-t border-glassline py-12">
+        <div className="mx-auto w-[min(1040px,92%)]">
+          <Reveal><SectionIntro {...SITE.marketing} /></Reveal>
+          <Reveal delay={80}><FrameSequence sequence="marketing" className="mt-7" /></Reveal>
+        </div>
+      </section>
+
+      <section id="compare" className="relative z-10 scroll-mt-28 border-t border-glassline py-14">
+        <div className="mx-auto w-[min(1040px,92%)]">
+          <Reveal><SectionIntro eyebrow={SITE.compare.eyebrow} title={SITE.compare.title} sub={SITE.compare.sub} /></Reveal>
+          <Reveal delay={80}><div className="mt-8"><CompetitorPeek /></div></Reveal>
+          <Reveal delay={120}>
+            <p className="mt-7 text-[11.5px] text-low">{SITE.compare.quotesNote}</p>
+          </Reveal>
+        </div>
+      </section>
+
+      <section className="relative z-10 border-t border-glassline py-20">
+        <div className="mx-auto w-[min(1040px,92%)]">
+          <Reveal><SectionHeading title={SITE.howItWorks.title} align="left" /></Reveal>
           <div className="grid gap-10 md:grid-cols-3">
             {SITE.howItWorks.steps.map((s, i) => (
               <Reveal key={s.title} delay={i * 120}>
                 <div>
                   <span className="glass flex h-11 w-11 items-center justify-center rounded-full text-lg font-semibold">{i + 1}</span>
-                  <h3 className="mt-5 text-2xl font-semibold tracking-[-.02em] text-hi">{s.title}</h3>
+                  <h3 className="mt-5 text-xl font-semibold tracking-[-.02em] text-hi">{s.title}</h3>
                   <p className="mt-2 text-mid">{s.desc}</p>
                 </div>
               </Reveal>
@@ -104,9 +184,13 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="relative z-10 border-y border-glassline py-24">
-        <div className="mx-auto w-[min(1180px,93%)]">
-          <Reveal><SectionHeading title={SITE.fork.title} /></Reveal>
+      {/* The fork stays. Cutting it was tempting — the sections above already
+          segment by channel — but it is the homepage's only doorway to
+          /for/cafes and /for/restaurants, which are live and converted, and
+          Wave 1 already shipped one whole class of orphaned-route bug. */}
+      <section className="relative z-10 border-t border-glassline py-20">
+        <div className="mx-auto w-[min(1040px,92%)]">
+          <Reveal><SectionHeading title={SITE.fork.title} align="left" /></Reveal>
           <div className="grid gap-6 md:grid-cols-2">
             <Reveal><SegmentCard {...SITE.fork.cafes} /></Reveal>
             <Reveal delay={120}><SegmentCard {...SITE.fork.restaurants} /></Reveal>

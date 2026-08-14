@@ -34,6 +34,79 @@ export const SITE = {
     sub: 'Real screens from the running product — every pixel captured, none of it drawn.',
     note: 'Demo data',
   },
+  /* The four ways an order arrives — counter, table QR, delivery, kiosk —
+     read as one run. Every claim here has a frame behind it; if a sentence
+     cannot be pointed at on a captured screen, it does not belong. */
+  guestOrder: {
+    eyebrow: 'The order takes itself',
+    title: 'The guest orders from their own phone.',
+    sub: 'They scan the code on the table. No app to install, no waiter standing there waiting, nothing lost between the table and the kitchen.',
+    note: 'Demo data',
+  },
+  delivery: {
+    eyebrow: 'Delivery you own',
+    title: 'Your delivery. Your customer. Your margin.',
+    sub: 'Your own link, your own rider, your own rules on charges and minimums. Every order that comes this way is one you pay no commission on — and the customer stays yours to message afterwards.',
+    note: 'Demo data',
+  },
+  kiosk: {
+    eyebrow: 'The counter that runs itself',
+    title: 'A tablet takes the order while you make it.',
+    sub: 'Self-order at the counter — with the upsell, the tip and the token built in. It resets itself between guests and locks behind a PIN so nobody wanders out of it.',
+    note: 'Demo data',
+  },
+  brain: {
+    eyebrow: 'The brain',
+    title: 'The consultant you were never going to hire.',
+    sub: 'A good one reads yesterday, finds the thing quietly costing you money, and tells you what to change. Ours does that every morning on your own numbers — and attaches the button that does it.',
+    // The honest boundary of the claim, stated on the page rather than buried.
+    caveat: 'It reads your own data. It does not invent numbers, and it never acts without you pressing the button.',
+    contrast: {
+      them: {
+        title: 'A consultant',
+        points: [
+          'Comes in for a week, reads your books, leaves a deck.',
+          'The findings are as fresh as the day they walked out.',
+          'Doing the work is still your problem.',
+        ],
+      },
+      us: {
+        title: 'This',
+        points: [
+          'Reads the same database that just billed the table.',
+          'Every morning, ranked by the rupees at stake.',
+          'The button that fixes it is attached to the finding.',
+        ],
+      },
+    },
+    skillsTitle: 'Twelve of them have a screen of their own.',
+    skills: [
+      { name: 'Pulse', line: 'The day so far, in a sentence — and what to do about it.' },
+      { name: 'Menu Doctor', line: 'Which dishes earn, which just take up space on the menu.' },
+      { name: 'Prep Predictor', line: 'How much to prep today, from how the last four weeks actually went.' },
+      { name: 'Inventory Alerts', line: 'What runs out before service does.' },
+      { name: 'Bottlenecks', line: 'Where the kitchen loses its minutes.' },
+      { name: 'Pricing', line: 'What a dish should cost, given what it costs you.' },
+      { name: 'Offer Engine', line: 'The offer worth running in a dead hour — and who to send it to.' },
+      { name: 'Churn', line: 'The regulars who quietly stopped coming.' },
+      { name: 'Staff Insights', line: 'Who is carrying the shift, and who is not.' },
+      { name: 'Complaint Patterns', line: 'The same complaint, for the third time this week.' },
+      { name: 'Revenue Forecast', line: 'Where this week ends if nothing changes.' },
+      { name: 'Ask', line: 'Anything, in your own words — “what did Tuesday evening make?”' },
+    ],
+  },
+  marketing: {
+    eyebrow: 'It doesn’t stop at the bill',
+    title: 'The part a billing machine doesn’t do.',
+    sub: 'Reviews, WhatsApp and your own customer list — the marketing you keep meaning to get to. Every morning it hands you the one thing worth doing today, already written.',
+    note: 'Demo data',
+  },
+  compare: {
+    eyebrow: 'The honest comparison',
+    title: 'Why we’re not Petpooja.',
+    sub: 'They are a billing machine with software around it. Everything above this line — the guest’s phone, your own delivery, the kiosk, the brain, the marketing — is the difference, and it is all one system rather than five bills.',
+    quotesNote: 'Verified reviews on Capterra, SoftwareSuggest and TrustRadius, 2024–2025. Quoted as published.',
+  },
   trustLine: 'Running live in Mumbai’s cafes and restaurants',
   // Feature slider — each item is a problem the owner feels + how RestroBomb solves it.
   features: [
@@ -65,19 +138,24 @@ export const SITE = {
       href: '/for/restaurants',
     },
   },
+  /* Prices here are the ones in the product's own config/plans.js: the POS
+     floor is ₹999/mo (Cafe and QSR Starter) and the entry tier is the ₹1,500
+     a year Marketing Kit. This file used to say ₹649/month, which undercut
+     the real floor by 35% and disagreed with data/pricing.js and
+     /vs/petpooja, both of which already said ₹999. */
   pricingAnchor: {
-    line: 'Plans from ₹649/month — less than a day of chai sales.',
+    line: 'Marketing Kit at ₹1,500 a year. The whole system from ₹999 a month.',
     note: 'Exact quote on your demo call. No games.',
   },
   plans: [
     {
-      key: 'starter', name: 'Starter', priceLine: 'from ₹649/mo',
+      key: 'starter', name: 'Starter', priceLine: 'from ₹999/mo',
       story: 'Get billing, QR menu and a Google-review booster — everything a counter needs to go digital.',
       bullets: ['Fast counter billing', 'QR menu + scan-to-order', 'WhatsApp e-bills', 'Google review nudges', 'Daily report on your phone'],
       cta: 'Book a demo', highlight: false,
     },
     {
-      key: 'growth', name: 'Growth', priceLine: 'from ₹1,999/mo', badge: 'Most popular',
+      key: 'growth', name: 'Growth', priceLine: 'from ₹2,499/mo', badge: 'Most popular',
       story: 'The full OS: QR ordering, kitchen display, live inventory and AI insights.',
       bullets: ['Everything in Starter', 'Kitchen Display (KDS)', 'Inventory that auto-86s dishes', 'AI insights — ask your restaurant anything', 'Offers, repeat-customer marketing', 'Full analytics'],
       cta: 'Book a demo', highlight: true,
