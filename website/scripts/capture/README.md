@@ -130,6 +130,20 @@ CAPTURE_OWNER_PASSWORD=capture1234
 
 ## Daily use
 
+The floor sequence punches and settles a real order on Spot 4, so a second run
+would start with that spot already busy and the first frame would no longer
+show it free. Reset the floor first:
+
+```bash
+mongosh "mongodb://127.0.0.1:27017/restrobomb_capture" --quiet --eval '
+  db.orders.deleteMany({status:{$nin:["delivered","served","cancelled"]}, orderType:{$in:["dine_in","counter"]}});
+  db.tablesessions.deleteMany({status:"open"});
+'
+```
+
+then re-seat a few spots (see `warm the floor` below) so the map reads as a
+live service rather than an empty room.
+
 ```bash
 cd website
 npm run capture:preflight   # asserts the stack is up and the tenant has data
@@ -137,6 +151,28 @@ npm run capture             # drives the apps, writes raw PNGs (gitignored)
 npm run frames              # crops/encodes to public/frames/*.webp, enforces 60KB
 npm test                    # manifest integrity, budget, aspect-ratio, no-PII
 ```
+
+### Warm the floor
+
+Four spots carrying real orders, so the map is not an empty room. Post to
+`/restaurants/:rid/orders/manual` with `{ tableId, items: [{ menuItemId,
+quantity, price }] }` for spots 2, 5, 9 and 11.
+
+Demo delivery orders age out of `seedDemoData.js` at 60 days, which renders as
+`1126h 57m` badges in red. Freshen them before capturing:
+
+```bash
+mongosh "mongodb://127.0.0.1:27017/restrobomb_capture" --quiet --eval '
+  const now = Date.now();
+  db.orders.find({orderType:"delivery", status:{$nin:["delivered","cancelled"]}}).toArray()
+    .forEach((o, i) => {
+      const t = new Date(now - [6,11,17,24,33,41,52][i % 7]*60*1000);
+      db.orders.updateOne({_id:o._id},{$set:{createdAt:t, updatedAt:t}});
+    });
+'
+```
+
+Those stale badges are exactly what made `public/screens/*.jpg` unusable.
 
 ## Adding a shot
 

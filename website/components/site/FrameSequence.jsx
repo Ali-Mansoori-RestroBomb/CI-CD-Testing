@@ -50,13 +50,19 @@ function TapIndicator({ hotspot }) {
   );
 }
 
-export default function FrameSequence({ sequence, interval = 3400, priority = false, className = '' }) {
+export default function FrameSequence({ sequence, interval = 3800, priority = false, className = '' }) {
   const frames = sequenceFrames(manifest, sequence);
   const [step, setStep] = useState(0);
+  const [prev, setPrev] = useState(-1);
   const [paused, setPaused] = useState(false);
   const [onScreen, setOnScreen] = useState(false);
   const [reduced, setReduced] = useState(false);
   const hostRef = useRef(null);
+
+  const goTo = (next) => setStep((current) => {
+    setPrev(current);
+    return next;
+  });
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -76,7 +82,10 @@ export default function FrameSequence({ sequence, interval = 3400, priority = fa
 
   useEffect(() => {
     if (reduced || paused || !onScreen || frames.length < 2) return undefined;
-    const t = setInterval(() => setStep((s) => nextStep(s, frames.length)), interval);
+    const t = setInterval(() => setStep((s) => {
+      setPrev(s);
+      return nextStep(s, frames.length);
+    }), interval);
     return () => clearInterval(t);
   }, [reduced, paused, onScreen, frames.length, interval]);
 
@@ -92,21 +101,35 @@ export default function FrameSequence({ sequence, interval = 3400, priority = fa
       onBlur={() => setPaused(false)}
     >
       <div className="relative overflow-hidden rounded-2xl border border-glassline bg-ink shadow-2xl">
-        {frames.map((f, i) => (
-          <Image
-            key={f.id}
-            src={f.src}
-            alt={f.alt}
-            width={f.width}
-            height={f.height}
-            priority={priority && i === 0}
-            loading={priority && i === 0 ? undefined : 'lazy'}
-            sizes="(max-width: 1180px) 93vw, 1100px"
-            className={`w-full transition-opacity duration-700 ${i === 0 ? '' : 'absolute inset-0'} ${
-              i === step ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
-        ))}
+        {frames.map((f, i) => {
+          // The frame being left pushes in toward the control that was tapped;
+          // the frame arriving settles back out of it. Anchoring the zoom on
+          // the measured hotspot is what makes it read as "we went in there"
+          // rather than as a generic scale.
+          const origin = f.hotspot
+            ? `${f.hotspot.x * 100}% ${f.hotspot.y * 100}%`
+            : '50% 50%';
+          const state =
+            i === step ? 'opacity-100 scale-100'
+              : i === prev ? 'opacity-0 scale-[1.22]'
+                : 'opacity-0 scale-[0.94]';
+          return (
+            <Image
+              key={f.id}
+              src={f.src}
+              alt={f.alt}
+              width={f.width}
+              height={f.height}
+              priority={priority && i === 0}
+              loading={priority && i === 0 ? undefined : 'lazy'}
+              sizes="(max-width: 1040px) 92vw, 1000px"
+              style={{ transformOrigin: origin, transitionTimingFunction: 'var(--ease-cinema)' }}
+              className={`w-full transition-[opacity,transform] duration-[900ms] will-change-transform ${
+                i === 0 ? '' : 'absolute inset-0'
+              } ${state}`}
+            />
+          );
+        })}
         {/* Keyed on step so the tap replays from the top on every frame. */}
         <TapIndicator key={step} hotspot={frames[step].hotspot} />
       </div>
@@ -125,7 +148,7 @@ export default function FrameSequence({ sequence, interval = 3400, priority = fa
             <button
               key={f.id}
               type="button"
-              onClick={() => setStep(i)}
+              onClick={() => goTo(i)}
               aria-current={i === step ? 'step' : undefined}
               aria-label={`Step ${i + 1}: ${f.caption}`}
               className={`h-1.5 rounded-full transition-all ${i === step ? 'w-7 bg-hi' : 'w-1.5 bg-glassline hover:bg-mid'}`}

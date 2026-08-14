@@ -52,19 +52,19 @@ export default function Home() {
         <div className="mx-auto w-[min(1240px,93%)]"><Marquee /></div>
       </section>
 
-      <section id="counter-flow" className="relative z-10 scroll-mt-24 py-24">
-        <div className="mx-auto w-[min(1180px,93%)]">
+      <section id="counter-flow" className="relative z-10 scroll-mt-24 py-16">
+        <div className="mx-auto w-[min(1040px,92%)]">
           <Reveal>
-            <div className="mb-10 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-              <SectionHeading
-                eyebrow={SITE.counterFlow.eyebrow}
-                title={SITE.counterFlow.title}
-                sub={SITE.counterFlow.sub}
-              />
-              <span className="shrink-0 text-[11.5px] text-low">{SITE.counterFlow.note}</span>
+            <p className="text-[11.5px] uppercase tracking-[.17em] text-low">{SITE.counterFlow.eyebrow}</p>
+            <div className="mt-3 flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
+              <h2 className="max-w-[620px] text-[30px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[38px]">
+                {SITE.counterFlow.title}
+              </h2>
+              <span className="shrink-0 pb-1 text-[11.5px] text-low">{SITE.counterFlow.note}</span>
             </div>
+            <p className="mt-3 max-w-[560px] text-[15px] text-mid">{SITE.counterFlow.sub}</p>
           </Reveal>
-          <Reveal delay={80}><FrameSequence sequence="floor" /></Reveal>
+          <Reveal delay={80}><FrameSequence sequence="floor" className="mt-9" /></Reveal>
         </div>
       </section>
 
