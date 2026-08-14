@@ -23,8 +23,11 @@ vi.mock('../../../../api/axiosInstance.js', () => ({
 
 import KitchenAbsorbedSection from '../sections/KitchenAbsorbedSection.jsx';
 
-const store = (kitchen) => ({ settings: { kitchen: { mode: 'kds', autoFireBufferMinutes: 3, stations: [], ...kitchen } } });
-const show = (kitchen) => render(<KitchenAbsorbedSection restaurant={store(kitchen)} refetch={vi.fn()} notify={vi.fn()} />);
+const store = (kitchen, flags) => ({ flags, settings: { kitchen: { mode: 'kds', autoFireBufferMinutes: 3, stations: [], ...kitchen } } });
+// The editor escaping the rail gate is itself behind flags.kitchenBoardV2 — un-hiding
+// it everywhere would put a new card in 52 outlets' settings on deploy.
+const show = (kitchen, flags = { kitchenBoardV2: true }) =>
+  render(<KitchenAbsorbedSection restaurant={store(kitchen, flags)} refetch={vi.fn()} notify={vi.fn()} />);
 
 // Exact match: the card's own title. A loose regex also catches the description
 // paragraph ("Define your kitchen stations…") and reports an ambiguous match.
@@ -58,6 +61,18 @@ describe('Kitchen Stations is always reachable', () => {
   it('lists the stations already defined', () => {
     show({ railModeEnabled: false, stations: [{ name: 'Coffee', courseOrders: [5], chefCount: 1 }] });
     expect(screen.getByText('Coffee')).toBeTruthy();
+  });
+});
+
+describe('un-hiding it is itself gated', () => {
+  it('stays hidden with the rail off and the flag off — every store today', () => {
+    show({ railModeEnabled: false }, {});
+    expect(stationsCard()).toBeNull();
+  });
+
+  it('still shows for a rail store with the flag off — unchanged for them', () => {
+    show({ railModeEnabled: true }, {});
+    expect(stationsCard()).toBeTruthy();
   });
 });
 

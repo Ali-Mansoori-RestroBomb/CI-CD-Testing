@@ -56,6 +56,7 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
   );
   const [kitchenMode, setKitchenMode] = useState('kds');
   const [railEnabled, setRailEnabled] = useState(false);
+  const boardV2 = restaurant?.flags?.kitchenBoardV2 === true;
   const [autoFireBuffer, setAutoFireBuffer] = useState(3);
   const [stations, setStations] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -262,6 +263,12 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
         </Card>
       )}
 
+      {/* Outside the rail gate only where flags.kitchenBoardV2 is on. The editor
+          being rail-only was a bug — stations drive printer routing and every
+          board — but un-hiding it makes a card appear in every outlet's settings
+          on deploy, which is a change nobody asked for. Rail stores keep seeing it
+          exactly as before either way. */}
+      {(railEnabled || boardV2) && (
       <Card title="Kitchen Stations" className="mb-0">
         <p className="mb-4 text-sm text-gray-500">
           Define your kitchen stations. Each station handles specific courses and has a set
@@ -374,6 +381,7 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
           </Button>
         )}
       </Card>
+      )}
 
       <div className="flex justify-end pt-2">
         <Button onClick={handleSave} disabled={saving}>

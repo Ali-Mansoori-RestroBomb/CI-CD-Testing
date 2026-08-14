@@ -40,7 +40,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   axios.get.mockResolvedValue({ data: [] });
   // Neither rail nor counter — the plain board.
-  restaurantValue = { _id: 'r1', segment: 'restro', settings: { kitchen: { stations: STATIONS } } };
+  restaurantValue = { _id: 'r1', segment: 'restro', flags: { kitchenBoardV2: true }, settings: { kitchen: { stations: STATIONS } } };
 });
 
 describe('the plain board gets a station picker', () => {
@@ -74,9 +74,16 @@ describe('the plain board gets a station picker', () => {
     await waitFor(() => expect(lastParams().station).toBeUndefined());
   });
 
+  it('shows no picker without the flag — a store that was never piloted', async () => {
+    restaurantValue = { _id: 'r1', segment: 'restro', flags: {}, settings: { kitchen: { stations: STATIONS } } };
+    renderBoard();
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Coffee' })).toBeNull();
+  });
+
   it('shows no picker at all when the outlet has no stations', async () => {
     // A shop that never defined stations must see exactly what it saw before.
-    restaurantValue = { _id: 'r1', segment: 'restro', settings: { kitchen: {} } };
+    restaurantValue = { _id: 'r1', segment: 'restro', flags: { kitchenBoardV2: true }, settings: { kitchen: {} } };
     renderBoard();
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: 'Coffee' })).toBeNull();

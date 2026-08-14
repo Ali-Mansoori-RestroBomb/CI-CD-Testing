@@ -751,6 +751,19 @@ const RestaurantSchema = new Schema(
       /** Shows the Smart Features settings screen. Off everywhere until piloted. */
       smartFeatures: { type: Boolean, default: false },
       /**
+       * The kitchen-board changes that are visible without anyone opting in: the
+       * Queue Board splitting on chef capacity, station tabs on the plain board,
+       * and the Kitchen Stations editor outside rail mode. Each is small and
+       * arguably corrective, but all three appear unasked-for on a store that was
+       * never piloted — which is what this flag exists to prevent.
+       *
+       * NOT gated by this, deliberately: station filtering moved from a
+       * client-side course match to the server resolver. Only a board that
+       * already had station tabs can select one, so the outcome a user sees is
+       * the same filter, more correctly applied — not a new feature appearing.
+       */
+      kitchenBoardV2: { type: Boolean, default: false },
+      /**
        * Per-item dine-in / takeaway / delivery restrictions filter the staff POS
        * screens. Off means today's behaviour exactly, including SpotMap's
        * tap-to-flip on a takeaway-only dish.

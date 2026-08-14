@@ -27,7 +27,7 @@ const single = (name, qty = 1) => {
   };
 };
 
-function renderBoard({ singles = [], batches = [], queued = [], chefCount = 4 }) {
+function renderBoard({ singles = [], batches = [], queued = [], chefCount = 4, boardV2 = true }) {
   const utils = render(
     <MemoryRouter>
       <CafeView
@@ -38,6 +38,7 @@ function renderBoard({ singles = [], batches = [], queued = [], chefCount = 4 })
         labels={{ kitchen: 'Kitchen' }}
         counterMode
         chefCount={chefCount}
+        boardV2={boardV2}
         markCafeItemsDone={vi.fn()}
         updateStatus={vi.fn()}
         kitchenReject={vi.fn()}
@@ -132,5 +133,28 @@ describe('Make Next view is untouched', () => {
     );
     // Default view — the capacity split is a Queue Board concern only.
     for (let i = 0; i < 6; i++) expect(screen.getAllByText(new RegExp(`Drink${i}`)).length).toBeGreaterThan(0);
+  });
+});
+
+describe('without the flag the columns are exactly what they were', () => {
+  // The old split left Queue fed only by the server's past-the-8th-single
+  // overflow, so it read Empty on a busy counter. That is a bug — but a store
+  // that was never piloted must not find its board rearranged by a deploy.
+  it('keeps every single in Making Now regardless of capacity', () => {
+    renderBoard({ singles: Array.from({ length: 6 }, (_, i) => single(`Drink${i}`)), chefCount: 4, boardV2: false });
+    expect(countIn('Making Now')).toBe(6);
+    expect(countIn('Queue')).toBe(0);
+  });
+
+  it('still shows the server overflow in Queue, as before', () => {
+    renderBoard({ singles: [single('Latte')], queued: [single('Cortado')], chefCount: 4, boardV2: false });
+    expect(countIn('Making Now')).toBe(1);
+    expect(countIn('Queue')).toBe(1);
+  });
+
+  it('loses no order either way', () => {
+    const singles = Array.from({ length: 7 }, (_, i) => single(`D${i}`));
+    renderBoard({ singles, queued: [single('Extra')], chefCount: 3, boardV2: false });
+    expect(countIn('Making Now') + countIn('Queue')).toBe(8);
   });
 });

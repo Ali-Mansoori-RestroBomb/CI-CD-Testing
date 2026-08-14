@@ -36,6 +36,9 @@ export default function KitchenDisplay() {
   const counterMode = restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || kitchenSettings?.cafeMode === true;
   const labels = getLabels(restaurant?.segment);
   const stations = kitchenSettings?.stations || [];
+  // Gates the board changes that are visible without anyone opting in — see
+  // flags.kitchenBoardV2 in the Restaurant schema for what is and is not behind it.
+  const boardV2 = restaurant?.flags?.kitchenBoardV2 === true;
 
   // All useState hooks declared unconditionally (React rules of hooks)
   const [activeStation, setActiveStation] = useState('All');
@@ -141,7 +144,7 @@ export default function KitchenDisplay() {
         <PullIndicator state={pull.state} distance={pull.distance} />
         <CafeView
           orders={orders} cafeMakeNext={cafeMakeNext} loading={loading} error={error}
-          labels={labels} counterMode={counterMode} chefCount={chefCount}
+          labels={labels} counterMode={counterMode} chefCount={chefCount} boardV2={boardV2}
           stations={stations} activeStation={activeStation} setActiveStation={setActiveStation}
           markCafeItemsDone={markCafeItemsDone} updateStatus={updateStatus}
           kitchenReject={kitchenReject} bulkStart={bulkStart}
@@ -170,7 +173,7 @@ export default function KitchenDisplay() {
           so an outlet that had defined stations could still only ever see the whole
           kitchen's work on one screen. Rendered only when stations exist, so a shop
           that has not defined any sees exactly what it saw before. */}
-      {stations.length > 0 && (
+      {boardV2 && stations.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
           <button
             type="button"

@@ -40,7 +40,7 @@ export default function CafeView({
   orders, cafeMakeNext, loading, error, labels, counterMode,
   stations = [], activeStation = 'All', setActiveStation,
   markCafeItemsDone, updateStatus, kitchenReject, bulkStart,
-  spotServe = false, restaurantId, fetchOrders, chefCount,
+  spotServe = false, restaurantId, fetchOrders, chefCount, boardV2 = false,
 }) {
   const [orderTypeFilter, setOrderTypeFilter] = useState('all');
   const [cafeViewMode, setCafeViewMode] = useState('make_next');
@@ -117,11 +117,14 @@ export default function CafeView({
   //
   // Applies to Queue Board ONLY. Make Next is a "what do I make" list, not a
   // pipeline view, and still shows every single.
+  // Behind flags.kitchenBoardV2. Off, the columns are exactly what they were — a
+  // store that was never piloted must not find its board rearranged on a deploy,
+  // even though the old split left Queue permanently empty.
   const QUEUE_BOARD_FALLBACK_HANDS = 4;   // matches RailView's own chefCount fallback
   const hands = Number(chefCount) > 0 ? Number(chefCount) : QUEUE_BOARD_FALLBACK_HANDS;
   const singlesCapacity = Math.max(1, hands - stationFilteredBatches.length);
-  const nowSingles = stationFilteredSingles.slice(0, singlesCapacity);
-  const overflowSingles = stationFilteredSingles.slice(singlesCapacity);
+  const nowSingles = boardV2 ? stationFilteredSingles.slice(0, singlesCapacity) : stationFilteredSingles;
+  const overflowSingles = boardV2 ? stationFilteredSingles.slice(singlesCapacity) : [];
   // `singles` and `queued` are both singleOrderEntries server-side, so they share a
   // shape and the column renders them without a branch.
   const boardQueue = [...overflowSingles, ...filteredQueued];
