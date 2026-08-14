@@ -36,7 +36,7 @@
 // container and the section ran longer than a screenful on its own.
 const FLOOR_VIEWPORT = { width: 1600, height: 900 };
 const FLOOR_CLIP = { x: 0, y: 0, width: 1600, height: 900 };
-const FLOOR_WIDTH = 1280;
+const FLOOR_WIDTH = 1180;
 
 const DISMISS = [
   { type: 'click', target: 'role:button/Not now', optional: true },

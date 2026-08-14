@@ -37,28 +37,43 @@ try {
 const frames = {};
 const over = [];
 
+// Quality ladder rather than one fixed setting. Frames of flat UI sail under
+// budget at 82; the same frame with dish photos in it does not, and shrinking
+// every frame to rescue one would blur the other four. So each frame gets the
+// highest quality that fits, and the number it landed on is recorded — a frame
+// that quietly drops to 60 is telling you its clip is too busy.
+const QUALITY_LADDER = [82, 76, 70, 64, 58];
+
 for (const shot of SHOTS) {
   const dest = join(OUT, `${shot.id}.webp`);
   mkdirSync(dirname(dest), { recursive: true });
 
-  const info = await sharp(join(RAW, `${shot.id}.png`))
-    .resize({ width: shot.width, withoutEnlargement: true })
-    .webp({ quality: 82 })
-    .toFile(dest);
+  let info;
+  let bytes = Infinity;
+  let quality;
+  for (const q of QUALITY_LADDER) {
+    info = await sharp(join(RAW, `${shot.id}.png`))
+      .resize({ width: shot.width, withoutEnlargement: true })
+      .webp({ quality: q })
+      .toFile(dest);
+    bytes = statSync(dest).size;
+    quality = q;
+    if (bytes <= MAX_BYTES) break;
+  }
 
-  const bytes = statSync(dest).size;
-  if (bytes > MAX_BYTES) over.push(`${shot.id}: ${Math.round(bytes / 1024)}KB`);
+  if (bytes > MAX_BYTES) over.push(`${shot.id}: ${Math.round(bytes / 1024)}KB even at q${quality}`);
 
   frames[shot.id] = {
     src: `/frames/${shot.id}.webp`,
     width: info.width,
     height: info.height,
     bytes,
+    quality,
     alt: shot.alt,
     caption: shot.caption,
     ...(hotspots[shot.id] ? { hotspot: hotspots[shot.id] } : {}),
   };
-  console.log(`${shot.id} — ${info.width}x${info.height}, ${Math.round(bytes / 1024)}KB`);
+  console.log(`${shot.id} — ${info.width}x${info.height}, ${Math.round(bytes / 1024)}KB @ q${quality}`);
 }
 
 writeFileSync(join(OUT, 'manifest.json'), `${JSON.stringify({ capturedFromSha: sha, frames }, null, 2)}\n`);

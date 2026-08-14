@@ -139,6 +139,37 @@ body {
 
 @keyframes rb-wave { 0%, 100% { height: 3px; } 50% { height: 10px; } }
 
+/* ── Frame stage (components/site/FrameSequence.jsx) ────────────────────
+   Frames travel through depth rather than sliding sideways. The stage owns
+   the perspective; each plane moves along Z with its transform-origin set to
+   the control that was tapped, so leaving a frame reads as pushing into that
+   control and arriving reads as coming back out of it.
+
+   Deliberately no WebGL. Three.js would cost ~600KB plus a GL context to do
+   what the compositor already does with these four properties, on a page
+   that has to stay cheap on a low-end Android. Only opacity and transform
+   animate, so every frame is composited and nothing triggers layout. */
+.rb-stage { perspective: 1500px; perspective-origin: 50% 50%; }
+.rb-plane {
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  transition: transform 940ms var(--ease-cinema), opacity 760ms var(--ease-cinema);
+}
+.rb-plane-live { opacity: 1; transform: translateZ(0) rotateY(0deg) rotateX(0deg); }
+/* Pushed through the viewer, tipping away as it goes. */
+.rb-plane-exit { opacity: 0; transform: translateZ(260px) rotateY(-7deg) rotateX(2.5deg); }
+/* Waiting behind the stage, angled, ready to swing forward. */
+.rb-plane-wait { opacity: 0; transform: translateZ(-340px) rotateY(9deg) rotateX(-2deg); }
+
+@media (max-width: 720px) {
+  /* Shallower depth on small screens: less overdraw per composited layer, and
+     a 260px push reads as a lurch on a 360px-wide viewport. */
+  .rb-stage { perspective: 900px; }
+  .rb-plane-exit { transform: translateZ(120px) rotateY(-4deg) rotateX(1.5deg); }
+  .rb-plane-wait { transform: translateZ(-160px) rotateY(5deg) rotateX(-1deg); }
+}
+
 /* ── Tap indicator (components/site/FrameSequence.jsx) ──────────────────
    Shows where a finger lands on the frame that is about to advance, so the
    sequence reads as somebody using the product rather than as slides
@@ -190,6 +221,9 @@ body {
   /* The indicator is pure motion — with motion off it has nothing to say,
      and FrameSequence renders the step captions as text instead. */
   .rb-tap { display: none; }
+  /* Depth off too: the frame still changes, it just does not fly. */
+  .rb-plane { transition: opacity 200ms linear; }
+  .rb-plane-live, .rb-plane-exit, .rb-plane-wait { transform: none; }
 }
 
 /* Mobile: cut compositing cost. Spec §5 — 3D stays, blur and saturation drop. */

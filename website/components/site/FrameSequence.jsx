@@ -100,19 +100,20 @@ export default function FrameSequence({ sequence, interval = 3800, priority = fa
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
     >
-      <div className="relative overflow-hidden rounded-2xl border border-glassline bg-ink shadow-2xl">
+      {/* Real depth, not a slide. The stage carries the perspective; each frame
+          is a plane inside it that travels along Z. CSS 3D compositing is why
+          this is a library-free effect — Three.js would add ~600KB and a WebGL
+          context to do what the GPU already does here, on a page whose whole
+          point is being light on a cheap phone. */}
+      <div className="rb-stage relative overflow-hidden rounded-2xl border border-glassline bg-ink shadow-2xl">
         {frames.map((f, i) => {
-          // The frame being left pushes in toward the control that was tapped;
-          // the frame arriving settles back out of it. Anchoring the zoom on
-          // the measured hotspot is what makes it read as "we went in there"
-          // rather than as a generic scale.
-          const origin = f.hotspot
-            ? `${f.hotspot.x * 100}% ${f.hotspot.y * 100}%`
-            : '50% 50%';
+          // Anchoring on the measured hotspot is what makes the move read as
+          // "we went into the thing that was tapped" rather than a generic zoom.
+          const origin = f.hotspot ? `${f.hotspot.x * 100}% ${f.hotspot.y * 100}%` : '50% 50%';
           const state =
-            i === step ? 'opacity-100 scale-100'
-              : i === prev ? 'opacity-0 scale-[1.22]'
-                : 'opacity-0 scale-[0.94]';
+            i === step ? 'rb-plane-live'
+              : i === prev ? 'rb-plane-exit'
+                : 'rb-plane-wait';
           return (
             <Image
               key={f.id}
@@ -123,10 +124,8 @@ export default function FrameSequence({ sequence, interval = 3800, priority = fa
               priority={priority && i === 0}
               loading={priority && i === 0 ? undefined : 'lazy'}
               sizes="(max-width: 1040px) 92vw, 1000px"
-              style={{ transformOrigin: origin, transitionTimingFunction: 'var(--ease-cinema)' }}
-              className={`w-full transition-[opacity,transform] duration-[900ms] will-change-transform ${
-                i === 0 ? '' : 'absolute inset-0'
-              } ${state}`}
+              style={{ transformOrigin: origin }}
+              className={`rb-plane w-full ${i === 0 ? '' : 'absolute inset-0'} ${state}`}
             />
           );
         })}
