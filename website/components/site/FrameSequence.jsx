@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import manifest from '../../public/frames/manifest.json';
 import { nextStep, sequenceFrames } from '../../lib/frameSequence';
+import { JOURNEYS } from '../../data/journeys';
+import JourneyRail from './JourneyRail';
 
 /**
  * Cross-fades real product captures to narrate a flow.
@@ -52,6 +54,10 @@ function TapIndicator({ hotspot }) {
 
 export default function FrameSequence({ sequence, interval = 3800, priority = false, className = '' }) {
   const frames = sequenceFrames(manifest, sequence);
+  // A sequence without a declared journey falls back to plain step dots, so
+  // adding a new sequence never renders a half-built rail.
+  const declared = JOURNEYS[sequence];
+  const journey = declared?.length === frames.length ? declared : null;
   const [step, setStep] = useState(0);
   const [prev, setPrev] = useState(-1);
   const [paused, setPaused] = useState(false);
@@ -140,20 +146,25 @@ export default function FrameSequence({ sequence, interval = 3800, priority = fa
         ))}
       </ol>
 
-      <div className="mt-5 flex items-center gap-4 motion-reduce:hidden">
-        <p className="flex-1 text-sm text-mid" aria-live="polite">{frames[step].caption}</p>
-        <div className="flex shrink-0 gap-1.5">
-          {frames.map((f, i) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => goTo(i)}
-              aria-current={i === step ? 'step' : undefined}
-              aria-label={`Step ${i + 1}: ${f.caption}`}
-              className={`h-1.5 rounded-full transition-all ${i === step ? 'w-7 bg-hi' : 'w-1.5 bg-glassline hover:bg-mid'}`}
-            />
-          ))}
-        </div>
+      <div className="motion-reduce:hidden">
+        <p className="mt-5 text-center text-sm text-mid" aria-live="polite">{frames[step].caption}</p>
+
+        {journey ? (
+          <JourneyRail steps={journey} active={step} onSelect={goTo} />
+        ) : (
+          <div className="mt-5 flex justify-center gap-1.5">
+            {frames.map((f, i) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => goTo(i)}
+                aria-current={i === step ? 'step' : undefined}
+                aria-label={`Step ${i + 1}: ${f.caption}`}
+                className={`h-1.5 rounded-full transition-all ${i === step ? 'w-7 bg-hi' : 'w-1.5 bg-glassline hover:bg-mid'}`}
+              />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
