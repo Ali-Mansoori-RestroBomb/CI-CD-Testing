@@ -25,9 +25,11 @@ test('a task takes a category, a proof kind and a recurrence', async () => {
   assert.equal(p.tasks[0].assignee.kind, 'role');
 });
 
-// Task 1 replaced `phase` with a free-form `category` string — not yet
-// validated against the process's own categories[] anywhere (that's future
-// work; see OpsProcess.js's `category` docblock, not this file). `phase`
+// Task 1 replaced `phase` with a free-form `category` string. Whether that
+// string actually names one of the process's own `categories[]` is checked
+// in `opsProcess.controller.js`'s `categoryProblem` (task 3), not at this
+// schema level and so not by this file — see OpsProcess.js's `category`
+// docblock and `opsProcess.controller.test.js` for that coverage. `phase`
 // itself is STILL a schema field (review round 2, Critical 2 put it back,
 // deprecated and optional, purely so a legacy task keeps validating and
 // `buildEntries` can fall back to it — see OPS_PHASES's docblock), so

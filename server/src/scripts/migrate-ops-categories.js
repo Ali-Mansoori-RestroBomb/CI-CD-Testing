@@ -10,13 +10,24 @@
  * times that happened, so an operator running this against real data learns
  * it happened instead of it being silently absorbed.
  *
- * DEPLOY ORDERING: `TaskSchema.phase` (OpsProcess.js) and
- * `EntrySchema.category`/`categoryLabel` (OpsRun.js) are all OPTIONAL, on
- * purpose — that's what lets old data keep validating and new writes keep
- * succeeding in the window between this code deploying and this script
- * actually running. Do not make any of them required again without
- * re-running this script first (and finding `unknownPhaseFallbacks === 0`
- * and a second no-op run first).
+ * DEPLOY ORDERING: this is true only for OpsRun, not OpsProcess.
+ * `EntrySchema.category`/`categoryLabel` (OpsRun.js) are OPTIONAL on
+ * purpose — that IS what lets a run with legacy entries keep validating, so
+ * `tickEntry`'s whole-document `run.save()` doesn't 500 on one in the window
+ * between this code deploying and this script actually running. But
+ * `TaskSchema.category` (OpsProcess.js) is still `required: true` — only
+ * `TaskSchema.phase` is optional there, and that merely lets `buildEntries`
+ * fall back to reading the raw legacy value, not lets a legacy task pass
+ * validation. Hydrating and re-saving an unmigrated process (e.g.
+ * `updateProcess` renaming it, or flipping `isActive`, on a request that
+ * doesn't resend the full `tasks` array) still throws a ValidationError —
+ * which `opsProcess.controller.js` turns into a 400 — until this script has
+ * actually run against that restaurant. Do not make `EntrySchema.category`/
+ * `categoryLabel` required again without re-running this script first (and
+ * finding `unknownPhaseFallbacks === 0` and a second no-op run after that);
+ * `TaskSchema.category` was never safe to leave unmigrated in the first
+ * place, so there is no equivalent "don't do this yet" window to guard for
+ * OpsProcess.
  *
  * IDEMPOTENT AND SAFE TO RE-RUN WHILE THE APP IS LIVE:
  * - Selection is `$elemMatch`-based ("does `tasks`/`entries` still CONTAIN an

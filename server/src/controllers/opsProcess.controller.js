@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import OpsProcess from '../models/OpsProcess.js';
+import { MAX_CATEGORIES } from '../services/opsCategory.service.js';
 
 /** The outlet from the PATH, never the body. */
 function outletId(req) {
@@ -61,6 +62,35 @@ export function ownsRestaurant(req) {
   return req.user?.restaurantId != null && String(req.user.restaurantId) === String(req.params.restaurantId);
 }
 
+/**
+ * Every task must point at a category this process actually has.
+ *
+ * Categories and tasks are both replaced wholesale, so the builder can send a
+ * category list that no longer contains a key some task still uses. Left
+ * alone, that task would disappear from the staff screen with no error
+ * anywhere — the silent-data-loss failure this feature has hit twice already.
+ * Refusing here makes it unrepresentable.
+ */
+function categoryProblem(doc) {
+  const cats = doc.categories || [];
+  if (cats.length === 0) return 'A process needs at least one section.';
+  if (cats.length > MAX_CATEGORIES) return `A process can have at most ${MAX_CATEGORIES} sections.`;
+
+  const keys = cats.map((c) => c.key);
+  if (new Set(keys).size !== keys.length) return 'Two sections cannot share a key.';
+
+  const known = new Set(keys);
+  const orphaned = new Map();
+  for (const t of doc.tasks || []) {
+    if (!known.has(t.category)) orphaned.set(t.category, (orphaned.get(t.category) || 0) + 1);
+  }
+  if (orphaned.size) {
+    const [key, count] = [...orphaned.entries()][0];
+    return `${count} task${count === 1 ? '' : 's'} ${count === 1 ? 'is' : 'are'} in the "${key}" section. Move them before deleting it.`;
+  }
+  return null;
+}
+
 export async function listProcesses(req, res, next) {
   try {
     if (!isValidId(req.params.restaurantId)) return res.status(400).json({ error: 'Invalid restaurantId' });
@@ -74,7 +104,7 @@ export async function createProcess(req, res, next) {
   try {
     if (!isValidId(req.params.restaurantId)) return res.status(400).json({ error: 'Invalid restaurantId' });
     if (!ownsRestaurant(req)) return res.status(403).json({ error: 'Forbidden' });
-    const { name, tasks, isActive } = req.body || {};
+    const { name, tasks, categories, isActive } = req.body || {};
     if (!name || !String(name).trim()) return res.status(400).json({ error: 'A name is required.' });
     // restaurantId comes from the path. Reading it from the body would let a
     // caller write a process into another outlet.
@@ -84,6 +114,14 @@ export async function createProcess(req, res, next) {
       isActive: isActive !== false,
       tasks: Array.isArray(tasks) ? tasks : [],
     });
+    // Categories are replaced wholesale, same as tasks. A caller that omits
+    // the field entirely gets the schema's own DEFAULT_CATEGORIES rather than
+    // an explicit empty list.
+    if (Array.isArray(categories)) doc.categories = categories;
+
+    const problem = categoryProblem(doc);
+    if (problem) return res.status(400).json({ error: problem });
+
     try { await doc.validate(); }
     catch (e) { return res.status(400).json({ error: e.message }); }
     await doc.save();
@@ -100,13 +138,17 @@ export async function updateProcess(req, res, next) {
     const doc = await OpsProcess.findOne({ _id: req.params.pid, restaurantId: outletId(req) });
     if (!doc) return res.status(404).json({ error: 'Process not found.' });
 
-    const { name, tasks, isActive } = req.body || {};
+    const { name, tasks, categories, isActive } = req.body || {};
     if (name !== undefined) doc.name = String(name).trim();
     if (isActive !== undefined) doc.isActive = !!isActive;
-    // Tasks are replaced wholesale — the builder always sends the full list,
-    // and a partial merge would make "I deleted a row" indistinguishable from
-    // "I did not send that row".
+    // Categories and tasks are both replaced wholesale — the builder always
+    // sends the full list of each, and a partial merge would make "I deleted
+    // a row" indistinguishable from "I did not send that row".
+    if (Array.isArray(categories)) doc.categories = categories;
     if (Array.isArray(tasks)) doc.tasks = tasks;
+
+    const problem = categoryProblem(doc);
+    if (problem) return res.status(400).json({ error: problem });
 
     try { await doc.validate(); }
     catch (e) { return res.status(400).json({ error: e.message }); }

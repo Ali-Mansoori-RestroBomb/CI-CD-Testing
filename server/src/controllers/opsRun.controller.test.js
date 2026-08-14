@@ -330,6 +330,70 @@ test("ticking refuses a caller whose own outlet differs from the URL", async () 
 // are) has no `category`/`categoryLabel` at all, so the save 500s and the
 // tick is silently lost — for every run created in the window between this
 // code deploying and someone running the migration, not just old ones.
+// ---------------------------------------------------------------- task-3:
+// getToday's entry projection now carries category/categoryLabel instead of
+// phase. Those two fields stay optional on EntrySchema (review round 2,
+// Critical 1) for the same reason autoSource does — a run materialised
+// before this deploy, or in the window before migrate-ops-categories.js
+// actually runs against this restaurant, has neither. Unlike autoSource,
+// though, the CLIENT GROUPS THE STAFF CHECKLIST BY THIS EXACT FIELD — a bare
+// `category: e.category` would land such an entry in an unnamed section, or
+// drop it, for every run that predates the migration.
+//
+// The task behind this entry is deliberately deleted from the live process
+// before calling getToday, so the live-task layer of the fallback (already
+// proven by the autoSource test above) cannot be what saves this test —
+// only the entry's own deprecated `phase` can. `phase` is raw-inserted via
+// the native driver the same way the Critical-1 test above does:
+// `OpsRun.create` would silently strip an undeclared `phase` field, because
+// (unlike OpsProcess.TaskSchema) EntrySchema has never re-declared it — see
+// migrate-ops-categories.js's "raw driver throughout" note.
+
+test("a legacy run's entry with no category, categoryLabel, or matching live task falls back to a usable category from its deprecated phase", async () => {
+  const p = await seed([T({ category: 'closing' })]);
+  const deletedTaskId = p.tasks[0]._id;
+  // The task itself is gone — only the process's categories[] survive — so
+  // `liveTasks.get(taskId)` misses and the live-task fallback layer cannot
+  // supply a category either.
+  p.tasks = [];
+  await p.save();
+
+  const { insertedId: runId } = await mongoose.connection.db.collection('opsruns').insertOne({
+    restaurantId: RID, processId: p._id, date: '2026-08-12',
+    entries: [{
+      taskId: deletedTaskId, label: 'Lock up', phase: 'closing',
+      proof: 'none', status: 'pending', auto: false,
+    }],
+  });
+  const res = mockRes();
+  await getToday(req(), res, boom);
+  const run = res.body.runs.find((r) => r.id === String(runId));
+  assert.equal(run.entries[0].category, 'closing');
+  assert.equal(run.entries[0].categoryLabel, 'Closing');
+  // Read-time fallback, not a backfill — the run on disk is untouched.
+  const onDisk = await OpsRun.findById(runId);
+  assert.equal(onDisk.entries[0].category, undefined);
+});
+
+test("a legacy run's entry keeps its OWN category snapshot when it has one, even if the live task's differs", async () => {
+  // The snapshot must stay authoritative once it exists — same rule as
+  // label/proof/autoSource: a task edited later must not rewrite what an
+  // old run's entry already says happened.
+  const p = await seed([T({ category: 'closing' })]);
+  const run = await OpsRun.create({
+    restaurantId: RID, processId: p._id, date: '2026-08-12',
+    entries: [{
+      taskId: p.tasks[0]._id, label: 'Opening photo',
+      category: 'opening', categoryLabel: 'Opening', proof: 'none',
+    }],
+  });
+  const res = mockRes();
+  await getToday(req(), res, boom);
+  const returned = res.body.runs.find((r) => r.id === String(run._id));
+  assert.equal(returned.entries[0].category, 'opening');
+  assert.equal(returned.entries[0].categoryLabel, 'Opening');
+});
+
 test('a legacy entry with no category snapshot at all can still be ticked', async () => {
   const p = await seed([T()]);
   const { insertedId: runId } = await mongoose.connection.db.collection('opsruns').insertOne({

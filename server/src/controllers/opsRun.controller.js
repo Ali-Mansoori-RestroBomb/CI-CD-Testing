@@ -88,35 +88,64 @@ export async function getToday(req, res, next) {
     // (renaming/deleting a task must not rewrite what an old run says
     // happened — same rule as label/phase/proof); this only fills the hole
     // for a run that predates the snapshot.
-    const processes = await OpsProcess.find({ restaurantId }).select('name tasks').lean();
+    const processes = await OpsProcess.find({ restaurantId }).select('name tasks categories').lean();
     const names = new Map(processes.map((p) => [String(p._id), p.name]));
     const processById = new Map(processes.map((p) => [String(p._id), p]));
 
     res.json({
       date,
       runs: runs.map((r) => {
-        const liveTasks = new Map(
-          (processById.get(String(r.processId))?.tasks || []).map((t) => [String(t._id), t]),
-        );
+        const process = processById.get(String(r.processId));
+        const liveTasks = new Map((process?.tasks || []).map((t) => [String(t._id), t]));
         return {
           id: String(r._id),
           processId: String(r.processId),
           processName: names.get(String(r.processId)) || 'Process',
-          entries: r.entries.map((e) => ({
-            taskId: String(e.taskId), label: e.label, phase: e.phase, proof: e.proof,
-            assignee: e.assignee || null, status: e.status, auto: e.auto,
-            // Task-7 review, Important 2: without this, a still-PENDING
-            // system-fed task (autoSource set on the task, but the signal
-            // hasn't fired yet — `auto` stays false until it does) arrives
-            // indistinguishable from an ordinary hand-tickable one. The
-            // client needs this to withhold the tick button; `tickEntry`
-            // already refuses the same task server-side via
-            // `task.autoSource`. Falls back to the LIVE task's autoSource
-            // (round 3) only when the entry's own snapshot has none.
-            autoSource: e.autoSource || liveTasks.get(String(e.taskId))?.autoSource || null,
-            doneByName: e.doneByName || '', doneAt: e.doneAt || null,
-            note: e.note || '', photoUrl: e.photoUrl || '',
-          })),
+          entries: r.entries.map((e) => {
+            const liveTask = liveTasks.get(String(e.taskId));
+            // Task 3 review: `category`/`categoryLabel` are deliberately NOT
+            // required on EntrySchema (see its own docblock) for the same
+            // reason `autoSource` above isn't — a run materialised before
+            // this deploy, or in the window before migrate-ops-categories.js
+            // actually runs against this restaurant, has neither field on
+            // some entries. Unlike `autoSource` though, the CLIENT GROUPS
+            // THE STAFF CHECKLIST BY THIS FIELD — projecting it bare would
+            // land such an entry in an unnamed section, or drop it, not just
+            // hide a button. The entry's own snapshot wins when present
+            // (never rewritten by a later rename — same rule as label/proof/
+            // autoSource); a legacy entry falls back first to the LIVE
+            // task's own category (already loaded above for the autoSource
+            // fallback) plus the process's own categories[] for the label,
+            // and only then to the entry's deprecated `phase` as the very
+            // last resort, for an entry whose task has since been deleted
+            // too. `e.phase` itself would silently read as `undefined` here
+            // — EntrySchema has never declared that path (only
+            // OpsProcess.TaskSchema kept it, deprecated), so Mongoose's
+            // strict-mode document proxy hides it from direct property
+            // access even though the raw value is still on disk; `.get()`
+            // is what actually reaches it (same reason
+            // migrate-ops-categories.js reads raw documents at all).
+            const category = e.category || liveTask?.category || e.get('phase') || null;
+            const categoryLabel =
+              e.categoryLabel ||
+              process?.categories?.find((c) => c.key === category)?.label ||
+              category;
+            return {
+              taskId: String(e.taskId), label: e.label, category, categoryLabel, proof: e.proof,
+              assignee: e.assignee || null, status: e.status, auto: e.auto,
+              // Task-7 review, Important 2: without this, a still-PENDING
+              // system-fed task (autoSource set on the task, but the signal
+              // hasn't fired yet — `auto` stays false until it does) arrives
+              // indistinguishable from an ordinary hand-tickable one. The
+              // client needs this to withhold the tick button; `tickEntry`
+              // already refuses the same task server-side via
+              // `task.autoSource`. Falls back to the LIVE task's autoSource
+              // (round 3) only when the entry's own snapshot has none.
+              autoSource: e.autoSource || liveTask?.autoSource || null,
+              doneByName: e.doneByName || '', doneAt: e.doneAt || null,
+              note: e.note || '', photoUrl: e.photoUrl || '',
+            };
+          }),
         };
       }),
     });

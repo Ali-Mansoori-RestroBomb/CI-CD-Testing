@@ -47,10 +47,15 @@ const CategorySchema = new Schema({
 
 const TaskSchema = new Schema({
   label: { type: String, required: true, trim: true },
-  /** The `key` of a category on THIS process. Not yet validated against the
-   *  process's own `categories[]` anywhere — that's future work; a task
-   *  pointing at a category that does not exist would currently vanish from
-   *  the staff screen rather than being refused up front. */
+  /** The `key` of a category on THIS process. Validated against the
+   *  process's own `categories[]` by `categoryProblem` in
+   *  `opsProcess.controller.js` (task 3), not here at the schema level —
+   *  `categories` and `tasks` are replaced wholesale together, in the same
+   *  request, so the check needs both freshly-assigned arrays at once;
+   *  `createProcess`/`updateProcess` run it right after assigning both and
+   *  before `doc.validate()`. Without it, a task pointing at a category that
+   *  does not exist would vanish from the staff screen rather than being
+   *  refused up front. */
   category: { type: String, required: true, trim: true },
   /** @deprecated Legacy value, kept only so a pre-migration task keeps
    *  validating and `buildEntries` can fall back to it when `category` is

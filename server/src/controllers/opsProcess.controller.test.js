@@ -5,6 +5,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 
 import OpsProcess from '../models/OpsProcess.js';
 import { listProcesses, createProcess, updateProcess, deleteProcess } from './opsProcess.controller.js';
+import { MAX_CATEGORIES } from '../services/opsCategory.service.js';
 
 let mongod;
 const RID = new mongoose.Types.ObjectId();
@@ -204,4 +205,172 @@ test('a session with restaurantId simply absent (undefined) is refused the same 
   const res = mockRes();
   await listProcesses(req({ user: { id: String(new mongoose.Types.ObjectId()), role: 'owner' } }), res, boom);
   assert.equal(res.statusCode, 403);
+});
+
+// --- Task 3: categories and tasks stay consistent ---------------------------
+//
+// `categories` and `tasks` are both replaced wholesale by the builder in one
+// request. A payload that drops a category key some task still points at
+// would otherwise save fine and quietly make that task disappear from the
+// staff screen — no error anywhere, nothing to grep for. `categoryProblem`
+// (opsProcess.controller.js) refuses that at the door instead.
+//
+// Every fixture below starts from the SAME base process — three default
+// categories, two tasks both filed under 'closing' — so each test's outcome
+// is attributable to the one thing it changed, not to an incidental
+// difference in setup.
+
+const BASE_CATEGORIES = [
+  { key: 'opening', label: 'Opening', order: 0 },
+  { key: 'during', label: 'During the day', order: 1 },
+  { key: 'closing', label: 'Closing', order: 2 },
+];
+
+function makeBaseProcess(overrides = {}) {
+  return OpsProcess.create({
+    restaurantId: RID,
+    name: 'Daily ops',
+    categories: BASE_CATEGORIES,
+    tasks: [
+      { label: 'Lock front door', category: 'closing', recurrence: { kind: 'daily' } },
+      { label: 'Count till', category: 'closing', recurrence: { kind: 'daily' } },
+    ],
+    ...overrides,
+  });
+}
+
+test('a task pointing at a category that does not exist is refused', async () => {
+  // THE landmine of this task. A builder that drops a key while keeping the
+  // task that uses it would silently make that task vanish from the staff
+  // screen. Refusing at the door makes the bad state unrepresentable rather
+  // than merely unlikely. Would pass for the wrong reason (e.g. an
+  // implementation that 400s on ANY update, or on nothing at all) without the
+  // message-content and untouched-on-disk checks below.
+  const p = await makeBaseProcess();
+  const res = mockRes();
+  await updateProcess(req({
+    params: { restaurantId: String(RID), pid: String(p._id) },
+    body: {
+      categories: [{ key: 'opening', label: 'Opening', order: 0 }],
+      tasks: [{ label: 'Lock up', category: 'closing', recurrence: { kind: 'daily' } }],
+    },
+  }), res, boom);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /closing/);
+  // Refused WHOLE — the process on disk keeps its original two tasks, not a
+  // half-saved write with the orphaned one already committed.
+  const onDisk = await OpsProcess.findById(p._id);
+  assert.equal(onDisk.tasks.length, 2);
+});
+
+test('deleting a category that still holds tasks is refused, with the count', async () => {
+  // Both seeded tasks are under 'closing'. Dropping 'closing' (and 'during',
+  // which holds nothing) must be refused, and the count in the message must
+  // be the real number of orphaned tasks (2), not e.g. the total task count
+  // coincidentally also being 2, or a hardcoded "some tasks" with no number.
+  const p = await makeBaseProcess();
+  const res = mockRes();
+  await updateProcess(req({
+    params: { restaurantId: String(RID), pid: String(p._id) },
+    body: { categories: [{ key: 'opening', label: 'Opening', order: 0 }] },
+  }), res, boom);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /2 tasks/);
+  const onDisk = await OpsProcess.findById(p._id);
+  assert.equal(onDisk.categories.length, 3); // untouched, not half-saved
+});
+
+test('an empty category can be deleted', async () => {
+  // 'during' holds zero tasks. Dropping ONLY 'during' (keeping 'opening' and
+  // 'closing', which the two seeded tasks still point at) must succeed — an
+  // implementation that refuses any shrink of the categories list, not just
+  // one that orphans a task, would wrongly 400 this.
+  const p = await makeBaseProcess();
+  const res = mockRes();
+  await updateProcess(req({
+    params: { restaurantId: String(RID), pid: String(p._id) },
+    body: {
+      categories: [
+        { key: 'opening', label: 'Opening', order: 0 },
+        { key: 'closing', label: 'Closing', order: 1 },
+      ],
+    },
+  }), res, boom);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.deepEqual(res.body.process.categories.map((c) => c.key).sort(), ['closing', 'opening']);
+  assert.equal(res.body.process.categories.some((c) => c.key === 'during'), false, 'expected during to be gone');
+  // The tasks nobody removed are untouched.
+  assert.equal(res.body.process.tasks.length, 2);
+});
+
+test('duplicate category keys are refused', async () => {
+  // Two categories sharing a key would make one of them unreachable from any
+  // task's perspective — Mongoose has no uniqueness constraint on subdocument
+  // array elements, so this has to be checked by hand. 'closing' (which the
+  // seeded tasks point at) is kept present and un-duplicated, so a failure
+  // here is attributable to the duplicate 'opening' key alone, not to an
+  // incidental orphan.
+  const p = await makeBaseProcess();
+  const res = mockRes();
+  await updateProcess(req({
+    params: { restaurantId: String(RID), pid: String(p._id) },
+    body: {
+      categories: [
+        { key: 'opening', label: 'Opening', order: 0 },
+        { key: 'opening', label: 'Also opening', order: 1 },
+        { key: 'closing', label: 'Closing', order: 2 },
+      ],
+    },
+  }), res, boom);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /key/i);
+  const onDisk = await OpsProcess.findById(p._id);
+  assert.equal(onDisk.categories.length, 3); // untouched
+});
+
+test('more than MAX_CATEGORIES is refused', async () => {
+  const p = await makeBaseProcess();
+  const tooMany = Array.from(
+    { length: MAX_CATEGORIES + 1 },
+    (_, i) => ({ key: `cat-${i}`, label: `Cat ${i}`, order: i }),
+  );
+  const res = mockRes();
+  await updateProcess(req({
+    params: { restaurantId: String(RID), pid: String(p._id) },
+    // Tasks dropped too (an empty array is still a valid, explicit replace),
+    // so a 400 here is attributable to the count alone, not to the seeded
+    // tasks orphaning against the new key set.
+    body: { categories: tooMany, tasks: [] },
+  }), res, boom);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, new RegExp(String(MAX_CATEGORIES)));
+  const onDisk = await OpsProcess.findById(p._id);
+  assert.equal(onDisk.categories.length, 3); // untouched
+});
+
+test('renaming a category leaves every task in it pointing at it', async () => {
+  // Keys are generated once and never re-derived from the label
+  // (opsCategory.service.js). A bug that regenerated the key from the new
+  // label on every write would silently orphan every task still pointing at
+  // the OLD key, since categories and tasks are replaced wholesale and this
+  // request never resends `tasks` at all — that bug would show up here as a
+  // 400 (categoryProblem rejecting the now-orphaned tasks), not as tasks
+  // quietly losing their category, so the status-code assertion is not
+  // incidental to what this test is checking.
+  const p = await makeBaseProcess();
+  const res = mockRes();
+  await updateProcess(req({
+    params: { restaurantId: String(RID), pid: String(p._id) },
+    body: {
+      categories: [
+        { key: 'opening', label: 'Opening', order: 0 },
+        { key: 'during', label: 'During the day', order: 1 },
+        { key: 'closing', label: 'End of day', order: 2 }, // renamed label, SAME key
+      ],
+    },
+  }), res, boom);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.equal(res.body.process.categories.find((c) => c.key === 'closing').label, 'End of day');
+  assert.equal(res.body.process.tasks.length, 2);
+  assert.equal(res.body.process.tasks.every((t) => t.category === 'closing'), true);
 });
