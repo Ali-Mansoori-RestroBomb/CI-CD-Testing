@@ -1,0 +1,104 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
+import manifest from '../../public/frames/manifest.json';
+import { nextStep, sequenceFrames } from '../../lib/frameSequence';
+
+/**
+ * Cross-fades real product captures to narrate a flow.
+ *
+ * Only advances while on screen — an off-screen sequence must not burn CPU
+ * on a page that carries several of them. Under prefers-reduced-motion it
+ * does not auto-advance at all: the first frame renders statically and every
+ * caption renders as a visible ordered list, so the narrative is fully
+ * readable without motion rather than merely frozen.
+ *
+ * Frames are shown as captured — never recoloured or tinted to match the dark
+ * page. The border and shadow do the reconciling; a darkened screenshot is no
+ * longer a screenshot of the product.
+ */
+export default function FrameSequence({ sequence, interval = 3400, priority = false, className = '' }) {
+  const frames = sequenceFrames(manifest, sequence);
+  const [step, setStep] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [onScreen, setOnScreen] = useState(false);
+  const [reduced, setReduced] = useState(false);
+  const hostRef = useRef(null);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setReduced(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return undefined;
+    const io = new IntersectionObserver(([e]) => setOnScreen(e.isIntersecting), { threshold: 0.3 });
+    io.observe(host);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (reduced || paused || !onScreen || frames.length < 2) return undefined;
+    const t = setInterval(() => setStep((s) => nextStep(s, frames.length)), interval);
+    return () => clearInterval(t);
+  }, [reduced, paused, onScreen, frames.length, interval]);
+
+  if (frames.length === 0) return null;
+
+  return (
+    <div
+      ref={hostRef}
+      className={`relative ${className}`}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+    >
+      <div className="relative overflow-hidden rounded-2xl border border-glassline bg-ink shadow-2xl">
+        {frames.map((f, i) => (
+          <Image
+            key={f.id}
+            src={f.src}
+            alt={f.alt}
+            width={f.width}
+            height={f.height}
+            priority={priority && i === 0}
+            loading={priority && i === 0 ? undefined : 'lazy'}
+            sizes="(max-width: 1180px) 93vw, 1100px"
+            className={`w-full transition-opacity duration-700 ${i === 0 ? '' : 'absolute inset-0'} ${
+              i === step ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        ))}
+      </div>
+
+      {/* Reduced motion gets the whole narrative as text, not a frozen frame. */}
+      <ol className="mt-5 hidden list-decimal space-y-1.5 pl-5 motion-reduce:block">
+        {frames.map((f) => (
+          <li key={f.id} className="text-sm text-mid">{f.caption}</li>
+        ))}
+      </ol>
+
+      <div className="mt-5 flex items-center gap-4 motion-reduce:hidden">
+        <p className="flex-1 text-sm text-mid" aria-live="polite">{frames[step].caption}</p>
+        <div className="flex shrink-0 gap-1.5">
+          {frames.map((f, i) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setStep(i)}
+              aria-current={i === step ? 'step' : undefined}
+              aria-label={`Step ${i + 1}: ${f.caption}`}
+              className={`h-1.5 rounded-full transition-all ${i === step ? 'w-7 bg-hi' : 'w-1.5 bg-glassline hover:bg-mid'}`}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

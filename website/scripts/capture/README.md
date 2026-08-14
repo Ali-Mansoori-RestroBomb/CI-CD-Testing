@@ -133,7 +133,29 @@ CAPTURE_OWNER_PASSWORD=capture1234
 ```bash
 cd website
 npm run capture:preflight   # asserts the stack is up and the tenant has data
+npm run capture             # drives the apps, writes raw PNGs (gitignored)
+npm run frames              # crops/encodes to public/frames/*.webp, enforces 60KB
+npm test                    # manifest integrity, budget, aspect-ratio, no-PII
 ```
+
+## Adding a shot
+
+Anchors must be the app's real ones, so read them off the page rather than
+guessing:
+
+```bash
+node scripts/capture/explore.mjs /brain
+```
+
+It logs in, dismisses the cash-register nag, and prints the route's headings,
+placeholders, button labels and aria-labels, then writes a screenshot beside
+itself. Use those strings in `shots.js` as `text:`, `placeholder:` or
+`role:button/Name`. Prefer roles and placeholders over visible text — Tailwind
+class names churn, and so does copy.
+
+Every frame in a sequence must share a clip size and delivered width; the
+tests fail if they don't, because `FrameSequence` cross-fades them stacked and
+a ratio mismatch makes the container jump.
 
 ## Troubleshooting
 

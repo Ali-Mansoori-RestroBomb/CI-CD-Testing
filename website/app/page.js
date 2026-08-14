@@ -14,6 +14,7 @@ import StatCounter from '../components/site/StatCounter';
 import SegmentCard from '../components/site/SegmentCard';
 import DemoForm from '../components/site/DemoForm';
 import GlassPanel from '../components/site/GlassPanel';
+import FrameSequence from '../components/site/FrameSequence';
 import StructuredData from '../components/StructuredData';
 import { organizationSchema, websiteSchema, softwareApplicationSchema, breadcrumbSchema, faqPageSchema } from '../lib/seo/schema';
 
@@ -49,6 +50,22 @@ export default function Home() {
 
       <section className="relative z-10 border-y border-glassline py-14">
         <div className="mx-auto w-[min(1240px,93%)]"><Marquee /></div>
+      </section>
+
+      <section id="counter-flow" className="relative z-10 scroll-mt-24 py-24">
+        <div className="mx-auto w-[min(1180px,93%)]">
+          <Reveal>
+            <div className="mb-10 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+              <SectionHeading
+                eyebrow={SITE.counterFlow.eyebrow}
+                title={SITE.counterFlow.title}
+                sub={SITE.counterFlow.sub}
+              />
+              <span className="shrink-0 text-[11.5px] text-low">{SITE.counterFlow.note}</span>
+            </div>
+          </Reveal>
+          <Reveal delay={80}><FrameSequence sequence="counter" /></Reveal>
+        </div>
       </section>
 
       <section id="features" className="relative z-10 scroll-mt-24 py-24">

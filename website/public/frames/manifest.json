@@ -1,0 +1,29 @@
+{
+  "capturedFromSha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+  "frames": {
+    "counter/01-menu": {
+      "src": "/frames/counter/01-menu.webp",
+      "width": 1000,
+      "height": 750,
+      "bytes": 32146,
+      "alt": "Fast POS counter screen: the menu as a grid of priced tiles with an empty cart",
+      "caption": "The whole menu is the keypad"
+    },
+    "counter/02-cart": {
+      "src": "/frames/counter/02-cart.webp",
+      "width": 1000,
+      "height": 750,
+      "bytes": 33842,
+      "alt": "Three items in the cart with a running total, set to takeaway",
+      "caption": "Three taps, three items, total already counted"
+    },
+    "counter/03-orders": {
+      "src": "/frames/counter/03-orders.webp",
+      "width": 1000,
+      "height": 750,
+      "bytes": 16706,
+      "alt": "The Orders page listing the counter order just punched, with its items, total and a Settle button",
+      "caption": "It lands in the day’s orders, priced and ready to settle"
+    }
+  }
+}

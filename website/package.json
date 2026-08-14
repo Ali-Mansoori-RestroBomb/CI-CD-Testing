@@ -10,7 +10,9 @@
     "test": "node --test lib/*.test.js",
     "stats": "node scripts/fetch-stats.mjs",
     "og": "node scripts/make-og.mjs",
-    "capture:preflight": "node scripts/capture/preflight.mjs"
+    "capture:preflight": "node scripts/capture/preflight.mjs",
+    "capture": "node scripts/capture/capture.mjs",
+    "frames": "node scripts/capture/process.mjs"
   },
   "dependencies": {
     "framer-motion": "^12.34.3",
@@ -25,6 +27,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "mongodb": "^7.5.0",
+    "playwright": "^1.62.1",
     "sharp": "^0.35.3",
     "tailwindcss": "^4"
   }

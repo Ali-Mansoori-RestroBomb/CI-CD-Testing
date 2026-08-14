@@ -28,6 +28,12 @@ export const SITE = {
     ctaPrimary: 'Book a demo',
     ctaSecondary: 'Watch the brain work',
   },
+  counterFlow: {
+    eyebrow: 'One order, end to end',
+    title: 'Punched, priced and in the register before the next guest reaches the counter.',
+    sub: 'These are real screens from the running product — every pixel captured, none of it drawn.',
+    note: 'Demo data',
+  },
   trustLine: 'Running live in Mumbai’s cafes and restaurants',
   // Feature slider — each item is a problem the owner feels + how RestroBomb solves it.
   features: [
