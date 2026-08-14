@@ -47,9 +47,15 @@ python eval.py     --config config.yaml --run runs/smoke      # metrics.md (won'
 python gen_data.py --config config.yaml
 python train.py    --config config.yaml --out runs/suno_chotu
 python eval.py     --config config.yaml --run runs/suno_chotu # MUST clear the gate (see below)
-python export_onnx.py --config config.yaml --run runs/suno_chotu \
+python export_onnx.py --config config.yaml --run runs/suno_chotu --e2e \
        --out ../../client/public/wake/suno_chotu.onnx
 ```
+
+**`--e2e` is not optional.** Without it you get a ~57 KB model whose input is a log-mel
+`[1,1,32,101]`. Every client feeds RAW 16 kHz PCM (`wakeWord.js`, and the Android engine), so a
+non-e2e model is silently unusable. With `--e2e` the mel is baked into the graph as conv/matmul
+and the artifact is ~1.1 MB with `input=waveform[1,16000]`. Sanity check after exporting: if
+`client/public/wake/suno_chotu.onnx` is tens of KB rather than ~1.1 MB, you exported the wrong one.
 
 ## The acceptance gate
 
@@ -61,11 +67,19 @@ A model ships only if it clears BOTH (from `config.yaml` → `gate`):
 It prints the `VITE_WAKEWORD_THRESHOLD` to set in the client. If nothing clears the gate:
 more/harder negatives, more positive prosody variety, or escalate the phrase (per spec).
 
-## Front-end parity (do not skip)
+## Front-end parity — solved by `--e2e`, do not undo it
 
-The browser MUST compute the same log-mel the model was trained on. `export_onnx.py` prints the
-exact `n_fft / hop / n_mels / window_ms / T`; Task 7 finalizes `client/src/pages/owner/voice/
-wakeWord.js` to match `config.yaml` `features`. A mismatch silently tanks accuracy.
+This used to be the biggest risk: the browser had to recompute the same log-mel the model was
+trained on, and any drift silently tanked accuracy. **That risk is gone.** The `--e2e` export
+bakes the mel into the ONNX graph (`mel_conv.py`, verified against `features.LogMel` to
+prob-diff 0.0), so every client feeds raw 16 kHz PCM and reads a probability. There is no JS or
+Kotlin mel to keep in sync.
+
+Do not "optimise" by moving the mel back into client code. That reintroduces the exact class of
+bug this removed, in two clients instead of one.
+
+`export_onnx.py` still prints `n_fft / hop / n_mels / window_ms / T` — those now describe what
+is *inside* the graph, useful for debugging, not something a client must reimplement.
 
 ## Files
 
