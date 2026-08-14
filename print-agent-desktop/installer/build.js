@@ -22,11 +22,17 @@ for (const p of innoPaths) {
   if (fs.existsSync(p)) { iscc = p; break; }
 }
 
+// One source of truth for the version. The .iss used to hardcode it and drifted
+// from package.json, so the installer announced a version the exe inside it was
+// not — and Add/Remove Programs then lied about which build a shop was running.
+const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8'));
+
 if (!iscc) {
   console.error('Inno Setup not found. Install from https://jrsoftware.org/isdl.php');
-  console.log('After installing, run: "C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe" installer/installer.iss');
+  console.log(`After installing, run: "C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe" /DMyAppVersion=${version} installer/installer.iss`);
   process.exit(1);
 }
 
-execFileSync(iscc, [issPath], { stdio: 'inherit' });
+console.log(`Building installer for v${version}...`);
+execFileSync(iscc, [`/DMyAppVersion=${version}`, issPath], { stdio: 'inherit' });
 console.log('Done! Installer at dist/RestroBombPrintAgent-Setup.exe');
