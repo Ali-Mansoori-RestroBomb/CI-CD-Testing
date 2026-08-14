@@ -18,6 +18,7 @@
 import ChargesSettings from '../../../components/owner/ChargesSettings.jsx';
 import KotSettings from '../../../components/owner/KotSettings.jsx';
 import KotStationRouting from '../../../components/owner/KotStationRouting.jsx';
+import SmartFeaturesSettings from '../../../components/owner/SmartFeaturesSettings.jsx';
 import LoyaltySettings from '../../../components/owner/LoyaltySettings.jsx';
 import NotificationSettings from '../../../components/owner/NotificationSettings.jsx';
 import OperatingHoursSettings from '../../../components/owner/OperatingHoursSettings.jsx';
@@ -446,6 +447,22 @@ export const SETTINGS_CATEGORIES = [
               refetch();
               notify('success', 'Saved');
             }}
+          />
+        ),
+      },
+      {
+        // Advisory features the plan already includes, plus how the kitchen screen
+        // groups work. Flag-gated like the two sections below: house rule is new
+        // features ship OFF everywhere and go to Sip & Kush first. Nothing here
+        // grants a feature — the checkboxes can only switch one off (see
+        // getPlanFeatures), so a store that never opens this screen is unaffected.
+        id: 'smart-features',
+        label: 'Smart features',
+        gate: (r) => r?.flags?.smartFeatures === true,
+        render: ({ restaurant, refetch, notify }) => (
+          <SmartFeaturesSettings
+            restaurant={restaurant}
+            onSaved={() => { refetch(); notify('success', 'Saved'); }}
           />
         ),
       },
