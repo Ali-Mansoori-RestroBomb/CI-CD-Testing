@@ -9,7 +9,10 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
 import com.restrobomb.chotu.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Chotu's long-running half: owns the Bluetooth SCO link, the wake model, the
@@ -30,6 +33,119 @@ class ChotuService : LifecycleService() {
 
     private var state: ServiceState = ServiceState.Idle
 
+    private val config by lazy { com.restrobomb.chotu.data.Config(this) }
+    private var sco: com.restrobomb.chotu.audio.ScoLink? = null
+    private var mic: com.restrobomb.chotu.audio.MicSource? = null
+    private var wake: com.restrobomb.chotu.wake.WakeEngine? = null
+    private var socket: SocketIoClient? = null
+    private var player: com.restrobomb.chotu.audio.Player? = null
+    private var flow: UtteranceFlow? = null
+    private var poster: UtterancePoster? = null
+
+    /**
+     * Speech-end detection, deliberately crude for v1: once woken, capture until a
+     * short run of quiet. The web client uses a VAD; here the wake word has already
+     * told us someone is addressing Chotu, so silence is a good enough terminator
+     * and it avoids shipping a second model.
+     */
+    private val captured = ArrayList<Float>(MODEL_RATE * 6)
+    private var capturing = false
+    private var quietFrames = 0
+
+    private fun startPipeline() {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+
+        player = com.restrobomb.chotu.audio.Player(
+            playClip = { /* wired to AudioTrack/MediaPlayer in the UI task */ },
+            hasAsset = { runCatching { assets.open("lines/$it.wav").close() }.isSuccess },
+        )
+
+        socket = SocketIoClient(
+            serverUrl = config.serverUrl,
+            token = config.token,
+            deviceId = config.deviceId,
+            stationName = config.stationName,
+            onWhisper = { player?.play(it) },
+            onConn = { conn ->
+                if (conn is SocketIoClient.ConnState.Failed) {
+                    updateState(ServiceState.Failed(conn.reason))
+                }
+            },
+        ).also { it.connect() }
+
+        poster = UtterancePoster(config.serverUrl, config.token, config.restaurantId)
+
+        val session = com.restrobomb.chotu.wake.OnnxWakeSession.fromAsset(this)
+        wake = com.restrobomb.chotu.wake.WakeEngine(
+            session = session,
+            windowSamples = MODEL_RATE,
+            threshold = WAKE_THRESHOLD,
+            onWake = {
+                flow?.onWake(System.currentTimeMillis())
+                capturing = true
+                captured.clear()
+                quietFrames = 0
+            },
+        )
+
+        flow = UtteranceFlow(
+            post = { pcm -> lifecycleScope.launch(Dispatchers.IO) { applyAction(poster?.post(pcm)) } },
+            isWakeReady = { wake?.ready == true },
+            isSpeaking = { player?.isSpeaking == true },
+        )
+
+        sco = com.restrobomb.chotu.audio.ScoLink(this, audioManager) { scoState ->
+            when (scoState) {
+                is com.restrobomb.chotu.audio.ScoState.On -> {
+                    updateState(ServiceState.Listening)
+                    startMic()
+                }
+                is com.restrobomb.chotu.audio.ScoState.Failed ->
+                    updateState(ServiceState.Failed(scoState.reason))
+                else -> Unit
+            }
+        }.also { it.acquire() }
+    }
+
+    private fun startMic() {
+        if (mic != null) return
+        mic = com.restrobomb.chotu.audio.MicSource(
+            onFrame = { frame -> onFrame(frame) },
+            onError = { updateState(ServiceState.Failed(it)) },
+        ).also { it.start() }
+    }
+
+    private fun onFrame(frame: FloatArray) {
+        wake?.feed(frame, System.currentTimeMillis())
+        if (!capturing) return
+
+        frame.forEach { captured.add(it) }
+        val rms = kotlin.math.sqrt(frame.sumOf { (it * it).toDouble() } / frame.size)
+        quietFrames = if (rms < SILENCE_RMS) quietFrames + 1 else 0
+
+        val tooLong = captured.size > MODEL_RATE * MAX_UTTERANCE_SEC
+        if (quietFrames >= QUIET_FRAMES_TO_END || tooLong) {
+            capturing = false
+            flow?.onSpeechEnd(captured.toFloatArray(), System.currentTimeMillis())
+            captured.clear()
+        }
+    }
+
+    private fun applyAction(action: VoiceAction?) {
+        // v1 applies actions through the existing web POS in the WebView (next task).
+        // Logged here so a hardware test can see the round trip completed.
+        android.util.Log.i("ChotuService", "action=${action?.action} transcript=${action?.transcript}")
+    }
+
+    private fun stopPipeline() {
+        mic?.stop(); mic = null
+        sco?.release(); sco = null
+        wake?.close(); wake = null
+        socket?.disconnect(); socket = null
+        capturing = false
+        captured.clear()
+    }
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
@@ -40,13 +156,24 @@ class ChotuService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             ACTION_STOP -> {
+                stopPipeline()
                 updateState(ServiceState.Idle)
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_MUTE -> updateState(ServiceState.Muted)
-            ACTION_UNMUTE -> updateState(ServiceState.Listening)
-            else -> updateState(ServiceState.Connecting)
+            ACTION_MUTE -> {
+                mic?.stop(); mic = null
+                updateState(ServiceState.Muted)
+            }
+            ACTION_UNMUTE -> {
+                startMic()
+                updateState(ServiceState.Listening)
+            }
+            else -> {
+                updateState(ServiceState.Connecting)
+                if (config.isConfigured) startPipeline()
+                else updateState(ServiceState.Failed("not signed in yet"))
+            }
         }
         return START_STICKY
     }
@@ -97,6 +224,14 @@ class ChotuService : LifecycleService() {
         const val ACTION_STOP = "com.restrobomb.chotu.STOP"
         const val ACTION_MUTE = "com.restrobomb.chotu.MUTE"
         const val ACTION_UNMUTE = "com.restrobomb.chotu.UNMUTE"
+
+        private const val MODEL_RATE = 16000
+        /** Conservative until measured in a real kitchen; metrics.md's 0.30 is superseded. */
+        private const val WAKE_THRESHOLD = 0.7f
+        private const val SILENCE_RMS = 0.01
+        /** ~5 quiet frames at 1024 samples ≈ 320 ms — long enough to survive a pause mid-sentence. */
+        private const val QUIET_FRAMES_TO_END = 5
+        private const val MAX_UTTERANCE_SEC = 8
 
         fun start(context: Context) {
             val i = Intent(context, ChotuService::class.java).setAction(ACTION_START)
