@@ -65,6 +65,18 @@ android {
     }
 }
 
+/**
+ * The wake model has ONE home: client/public/wake/suno_chotu.onnx, which is what
+ * the web client serves. Copying it in at build time rather than committing a
+ * second copy means a retrain cannot leave the two clients on different models —
+ * a drift that would be near-impossible to spot, since both would still "work".
+ */
+val copyWakeModel by tasks.registering(Copy::class) {
+    from(rootProject.file("../client/public/wake/suno_chotu.onnx"))
+    into(layout.projectDirectory.dir("src/main/assets"))
+}
+tasks.named("preBuild") { dependsOn(copyWakeModel) }
+
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
