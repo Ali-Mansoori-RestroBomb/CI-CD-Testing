@@ -10,7 +10,7 @@
  * the next. The login runs once and is replayed as storage state.
  */
 import { chromium } from 'playwright';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { SHOTS } from './shots.js';
@@ -19,9 +19,24 @@ import { CAPTURE_ENV } from './env.mjs';
 const BASE = {
   dashboard: CAPTURE_ENV.CAPTURE_DASHBOARD,
   pwa: CAPTURE_ENV.CAPTURE_PWA,
+  fleet: CAPTURE_ENV.CAPTURE_FLEET,
 };
 const RAW = new URL('raw/', import.meta.url).pathname;
 const CAPTURE_REPO = '/Users/dashdub/Documents/SaaS/rb-capture';
+
+/**
+ * Guest-facing routes carry ids and the rider app wants credentials, and both
+ * belong to the local tenant rather than to the shot. Keeping them as
+ * placeholders is what lets shots.js stay pure data — `lib/shots.test.js`
+ * imports it, and importing it must not require a .env.capture to exist.
+ */
+function resolve(text) {
+  return text
+    .replaceAll('{rid}', CAPTURE_ENV.CAPTURE_RESTAURANT_ID)
+    .replaceAll('{table}', CAPTURE_ENV.CAPTURE_TABLE_TOKEN)
+    .replaceAll('{riderPhone}', CAPTURE_ENV.CAPTURE_RIDER_PHONE)
+    .replaceAll('{riderPassword}', CAPTURE_ENV.CAPTURE_RIDER_PASSWORD);
+}
 
 /** 'text:Foo' | 'placeholder:Foo' | 'role:button/Foo' -> a Playwright locator */
 function locate(page, spec) {
@@ -30,6 +45,10 @@ function locate(page, spec) {
   const value = spec.slice(i + 1);
   if (kind === 'text') return page.getByText(value, { exact: false }).first();
   if (kind === 'placeholder') return page.getByPlaceholder(value).first();
+  // Exact, because the kiosk labels a dish card "Add Pancakes, ₹220" and its
+  // plus button "Add Pancakes" — a substring match would open the sheet when
+  // the shot means to drop the dish straight into the cart.
+  if (kind === 'label') return page.getByLabel(value, { exact: true }).first();
   if (kind === 'role') {
     const [role, name] = value.split('/');
     return page.getByRole(role, { name }).first();
@@ -45,8 +64,24 @@ async function login(page) {
   await page.waitForURL((u) => !u.pathname.includes('/login'), { timeout: 30000 });
 }
 
+/**
+ * `npm run capture -- guest kiosk` re-takes only those sequences.
+ *
+ * Sequences dirty the tenant they photograph — the floor run punches and
+ * settles an order on Spot 4 — so re-taking everything to fix one sequence
+ * means resetting and re-warming state that was already right. Existing raw
+ * captures and hotspots for the sequences left out are kept.
+ */
+const only = process.argv.slice(2);
+const selected = only.length ? SHOTS.filter((s) => only.includes(s.id.split('/')[0])) : SHOTS;
+if (selected.length === 0) {
+  console.error(`capture: no shots match ${only.join(', ')}`);
+  process.exit(1);
+}
+
 const browser = await chromium.launch();
-const hotspots = {};
+const hotspotsPath = join(RAW, 'hotspots.json');
+const hotspots = existsSync(hotspotsPath) ? JSON.parse(readFileSync(hotspotsPath, 'utf8')) : {};
 let storageState;
 
 // One login, replayed into every later context.
@@ -58,26 +93,37 @@ let storageState;
   await ctx.close();
 }
 
-for (const shot of SHOTS) {
-  const ctx = await browser.newContext({
-    viewport: shot.viewport,
-    deviceScaleFactor: shot.dpr,
-    storageState,
-  });
-  const page = await ctx.newPage();
+let carry = null;
 
-  await page.goto(`${BASE[shot.app]}${shot.route}`);
-  await locate(page, shot.waitFor).waitFor({ state: 'visible', timeout: 30000 });
+for (const [index, shot] of selected.entries()) {
+  // A guest journey is one person on one phone. Reloading it into a fresh
+  // context makes the app treat the second frame as a second device — the
+  // table already has a session, so it offers to join it instead of showing
+  // the menu. `continues` keeps the previous shot's page and runs only this
+  // step's actions on it.
+  //
+  // Which is why the two shapes wait at different moments: a fresh shot waits
+  // for its route to load and then acts, while a continuing shot acts first
+  // and waits for the screen its actions summoned.
+  const ctx = shot.continues && carry
+    ? carry.ctx
+    : await browser.newContext({ viewport: shot.viewport, deviceScaleFactor: shot.dpr, storageState });
+  const page = shot.continues && carry ? carry.page : await ctx.newPage();
+
+  if (!shot.continues || !carry) {
+    await page.goto(`${BASE[shot.app]}${resolve(shot.route)}`);
+    await locate(page, shot.waitFor).waitFor({ state: 'visible', timeout: 30000 });
+  }
 
   for (const action of shot.actions) {
     try {
       if (action.type === 'navigate') {
-        await page.goto(`${BASE[shot.app]}${action.target}`);
+        await page.goto(`${BASE[shot.app]}${resolve(action.target)}`);
         continue;
       }
       const target = locate(page, action.target);
       if (action.type === 'click') await target.click({ timeout: 8000 });
-      if (action.type === 'fill') await target.fill(action.value);
+      if (action.type === 'fill') await target.fill(resolve(action.value));
       if (action.type === 'wait') await target.waitFor({ state: 'visible', timeout: 20000 });
     } catch (err) {
       // `optional` covers prompts that only appear in some states — the
@@ -89,6 +135,10 @@ for (const shot of SHOTS) {
     }
   }
 
+  if (shot.continues && carry) {
+    await locate(page, shot.waitFor).waitFor({ state: 'visible', timeout: 30000 });
+  }
+
   // Clicking menu tiles scrolls the grid, so the clip would start mid-header.
   // Reset both the window and any inner scroller before the shutter.
   await page.evaluate(() => {
@@ -97,6 +147,13 @@ for (const shot of SHOTS) {
       if (el.scrollTop > 0) el.scrollTop = 0;
     }
   });
+
+  // Some frames live below the fold on a long page. Declaring the anchor —
+  // rather than a pixel offset — survives the page growing a card.
+  if (shot.scrollTo) {
+    await locate(page, shot.scrollTo).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(400);
+  }
 
   // Let the last interaction's transitions settle before the shutter.
   await page.waitForTimeout(600);
@@ -116,13 +173,19 @@ for (const shot of SHOTS) {
   mkdirSync(dirname(out), { recursive: true });
   await page.screenshot({ path: out, clip: shot.clip });
   console.log(`captured ${shot.id}${hotspots[shot.id] ? ` (tap ${hotspots[shot.id].x}, ${hotspots[shot.id].y})` : ''}`);
-  await ctx.close();
+
+  if (selected[index + 1]?.continues) {
+    carry = { ctx, page };
+  } else {
+    carry = null;
+    await ctx.close();
+  }
 }
 
-writeFileSync(join(RAW, 'hotspots.json'), `${JSON.stringify(hotspots, null, 2)}\n`);
+writeFileSync(hotspotsPath, `${JSON.stringify(hotspots, null, 2)}\n`);
 
 await browser.close();
 
 const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: CAPTURE_REPO }).toString().trim();
 writeFileSync(join(RAW, 'sha.txt'), sha);
-console.log(`\ncaptured ${SHOTS.length} shots from ${sha.slice(0, 8)}`);
+console.log(`\ncaptured ${selected.length} shots from ${sha.slice(0, 8)}`);

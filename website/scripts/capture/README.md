@@ -73,12 +73,20 @@ VITE_API_BASE_URL=http://localhost:5055/api/v1
 VITE_SOCKET_URL=http://localhost:5055
 ```
 
+`rb-capture/fleet-pwa/.env`:
+
+```
+VITE_API_BASE_URL=http://localhost:5055/api/v1
+VITE_SENTRY_DSN=
+```
+
 ### 3. Install and start
 
 ```bash
 cd /Users/dashdub/Documents/SaaS/rb-capture/server        && npm install && npm run dev
 cd /Users/dashdub/Documents/SaaS/rb-capture/client        && npm install && npm run dev -- --port 5176 --strictPort
 cd /Users/dashdub/Documents/SaaS/rb-capture/customer-pwa  && npm install && npm run dev -- --port 5177 --strictPort
+cd /Users/dashdub/Documents/SaaS/rb-capture/fleet-pwa     && npm install && npm run dev -- --port 5178 --strictPort
 ```
 
 ### 4. Create and seed the tenant
@@ -113,7 +121,30 @@ RESTAURANT_ID=<id> node src/scripts/seedDemoData.js
 `pro`, turns on every `featureOverrides` flag, activates the plan, and seeds
 150 orders, 30 customers, 5 staff, 40 reviews, 8 complaints, 20 ingredients,
 3 riders and 30 shift reports. All synthetic — no real customer can appear in
-a frame.
+a frame. Rider logins are `demo123` against the seeded phone numbers.
+
+Two surfaces are off by default and three sequences need them on:
+
+```bash
+mongosh "mongodb://127.0.0.1:27017/restrobomb_capture" --quiet --eval '
+  db.restaurants.updateOne({}, {$set: {
+    "settings.deliveryEnabled": true, "settings.deliveryCharge": 30,
+    "settings.minOrderValue": 150, "settings.takeawayEnabled": true,
+    "settings.kiosk.enabled": true, "settings.kiosk.paymentMode": "counter",
+    "settings.kiosk.askPhone": false, "settings.gstRatePercent": 5 }});
+'
+```
+
+The rider sequence needs runs assigned to the rider it signs in as — the app
+lists `delivery.riderId` matched orders in `ready`, `out_for_delivery` or
+`delivered`, so an unassigned delivery is invisible to it.
+
+The Marketing Kit renders zeros on a tenant that has never done any marketing,
+which photographs as an unused feature. Give it a history:
+
+```bash
+mongosh "mongodb://127.0.0.1:27017/restrobomb_capture" --quiet --file scripts/capture/seed-marketing.js
+```
 
 ### 5. Point the pipeline at it
 
@@ -126,23 +157,36 @@ CAPTURE_DASHBOARD=http://localhost:5176
 CAPTURE_PWA=http://localhost:5177
 CAPTURE_OWNER_EMAIL=capture@restrobomb.local
 CAPTURE_OWNER_PASSWORD=capture1234
+CAPTURE_FLEET=http://localhost:5178
+CAPTURE_TABLE_TOKEN=<qrToken of a real table, from db.tables>
+CAPTURE_RIDER_PHONE=9876543210
+CAPTURE_RIDER_PASSWORD=demo123
 ```
 
 ## Daily use
 
-The floor sequence punches and settles a real order on Spot 4, so a second run
-would start with that spot already busy and the first frame would no longer
-show it free. Reset the floor first:
+Every sequence dirties the tenant it photographs: the floor run punches and
+settles a real order on Spot 4, and the guest run opens a table session and
+places an order. On a second run Spot 4 is busy, and the table greets the
+guest with "someone is already ordering at this table — join them?" instead of
+the menu. So reset first:
 
 ```bash
 mongosh "mongodb://127.0.0.1:27017/restrobomb_capture" --quiet --eval '
-  db.orders.deleteMany({status:{$nin:["delivered","served","cancelled"]}, orderType:{$in:["dine_in","counter"]}});
-  db.tablesessions.deleteMany({status:"open"});
+  db.orders.updateMany({status:{$in:["received","preparing"]}, orderType:{$in:["dine_in","counter"]}}, {$set:{status:"served"}});
+  db.tablesessions.deleteMany({$or:[{closedAt:null},{closedAt:{$exists:false}}]});
 '
 ```
 
-then re-seat a few spots (see `warm the floor` below) so the map reads as a
-live service rather than an empty room.
+Note what that second line keys on. Table sessions carry **no `status`
+field** — `{status:"open"}` matches nothing and deletes nothing, which is how
+a spot once stayed stuck at `BILL ASKED ₹0` across three capture attempts. An
+open session is one with no `closedAt`.
+
+Keeping the live order count under five also matters: at five the guest menu
+swaps its wait estimate for a red "high demand — your order may take a bit
+longer" banner (`public.controller.js`, `rush`), which is a true thing to say
+and a bad thing to photograph.
 
 ```bash
 cd website
@@ -151,6 +195,11 @@ npm run capture             # drives the apps, writes raw PNGs (gitignored)
 npm run frames              # crops/encodes to public/frames/*.webp, enforces 60KB
 npm test                    # manifest integrity, budget, aspect-ratio, no-PII
 ```
+
+`npm run capture -- guest kiosk` re-takes just those sequences and leaves the
+rest of the raw captures alone; `npm run frames` then rebuilds only what has a
+fresh PNG and keeps every other manifest entry. Re-taking one sequence should
+not mean resetting and re-warming state that was already right.
 
 ### Warm the floor
 

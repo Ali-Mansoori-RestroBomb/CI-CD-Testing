@@ -53,6 +53,35 @@ const ADD_TWO = [
   { type: 'click', target: 'text:Garlic Bread' },
 ];
 
+// Guest surfaces are a phone, so they are captured as one. The rider app is a
+// phone too, which is why a delivery sequence can run guest frames and rider
+// frames back to back without the container jumping.
+const PHONE_VIEWPORT = { width: 390, height: 844 };
+const PHONE_CLIP = { x: 0, y: 0, width: 390, height: 844 };
+const PHONE_WIDTH = 420;
+
+// A counter kiosk is a portrait tablet, not a phone and not a desktop.
+const KIOSK_VIEWPORT = { width: 900, height: 1200 };
+const KIOSK_CLIP = { x: 0, y: 0, width: 900, height: 1200 };
+const KIOSK_WIDTH = 520;
+
+const GUEST_TABLE = '/r/{rid}/t/{table}';
+
+// The rider app has its own auth, so every fleet shot signs in for itself.
+// Credentials are the local seed's (`seedDemoData.js` hardcodes demo123) and
+// resolve from .env.capture, so nothing real is committed here.
+const RIDER_LOGIN = [
+  { type: 'fill', target: 'placeholder:Your phone number', value: '{riderPhone}' },
+  { type: 'fill', target: 'placeholder:Password', value: '{riderPassword}' },
+  { type: 'click', target: 'role:button/Log in' },
+  { type: 'wait', target: 'text:My deliveries' },
+];
+
+const ADD_TWO_KIOSK = [
+  { type: 'click', target: 'label:Add Pancakes' },
+  { type: 'click', target: 'label:Add Eggs Benedict' },
+];
+
 export const SHOTS = [
   {
     id: 'floor/01-map',
@@ -136,5 +165,276 @@ export const SHOTS = [
     width: FLOOR_WIDTH,
     alt: 'The kitchen board showing the same order queued to make now, with each item tickable and a done-all action',
     caption: 'And the kitchen already has it',
+  },
+
+  // ── The guest's own phone, from the table QR ──
+  {
+    id: 'guest/01-menu',
+    app: 'pwa',
+    route: GUEST_TABLE,
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Curated for you',
+    actions: [],
+    hotspotFrom: 'role:button/Add',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The guest menu on a phone showing the cafe name, its rating, a live wait estimate, category chips and photo dish cards',
+    caption: 'Scan the QR — the menu opens on the guest’s own phone',
+  },
+  {
+    id: 'guest/02-added',
+    app: 'pwa',
+    route: GUEST_TABLE,
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'text:No thanks',
+    actions: [{ type: 'click', target: 'role:button/Add' }],
+    hotspotFrom: 'text:+ Add',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'An upsell sheet offering tonight’s special and two other dishes, each with its price and an add button, over the menu',
+    caption: 'It upsells for you — every table, every order, without being asked',
+  },
+  {
+    id: 'guest/03-cart',
+    app: 'pwa',
+    route: GUEST_TABLE,
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'text:Bill details',
+    actions: [
+      // Taking the upsell is also what clears the sheet off the bottom nav,
+      // so the Cart tab is clickable again. Navigating to /cart directly does
+      // not work: a full page load drops the cart and the route bounces back
+      // to the menu.
+      { type: 'click', target: 'text:+ Add' },
+      { type: 'click', target: 'text:Cart' },
+    ],
+    hotspotFrom: 'text:Place order',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The guest cart itemising the order with a promo code field, bill details, a kitchen note and today’s recommendations',
+    caption: 'Their cart, their promo code, their note for the kitchen',
+  },
+  {
+    id: 'guest/04-placed',
+    app: 'pwa',
+    route: GUEST_TABLE,
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'text:Order confirmed',
+    actions: [
+      { type: 'fill', target: 'placeholder:Name', value: 'Ananya' },
+      { type: 'fill', target: 'placeholder:Phone', value: '9820011122' },
+      { type: 'click', target: 'text:Place order' },
+    ],
+    hotspotFrom: 'role:button/Notify me when ready',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The confirmation screen with the order number, a received-to-picked-up progress rail and a ready-in estimate',
+    caption: 'Placed. They watch it cook — nobody has to ask a waiter',
+  },
+
+  // ── Delivery you run yourself: guest phone, then rider phone ──
+  {
+    id: 'delivery/01-menu',
+    app: 'pwa',
+    route: '/r/{rid}/delivery',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Curated for you',
+    actions: [],
+    hotspotFrom: 'role:button/Add',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The same menu opened in delivery mode on a phone, labelled Delivery under the cafe name',
+    caption: 'Your own delivery link — no marketplace in the middle',
+  },
+  {
+    id: 'delivery/02-cart',
+    app: 'pwa',
+    route: '/r/{rid}/delivery',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'text:Delivery address',
+    actions: [
+      { type: 'click', target: 'role:button/Add' },
+      // The upsell sheet covers the bottom nav; the guest section is where
+      // that gets its own frame, so here it is simply dismissed.
+      { type: 'click', target: 'text:No thanks' },
+      { type: 'click', target: 'text:Cart' },
+      { type: 'fill', target: 'placeholder:Address', value: '12 Turner Road, Bandra West' },
+      { type: 'fill', target: 'placeholder:Pin code', value: '400050' },
+      { type: 'fill', target: 'placeholder:Phone', value: '9820011122' },
+    ],
+    hotspotFrom: 'text:Place order',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The delivery cart with the address filled in, a minimum order note and the delivery charge shown as a separate line',
+    caption: 'Address, delivery charge, minimum order — your rules, not theirs',
+  },
+  {
+    id: 'delivery/03-placed',
+    app: 'pwa',
+    route: '/r/{rid}/delivery',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'text:Order confirmed',
+    actions: [
+      { type: 'fill', target: 'placeholder:Name', value: 'Ananya' },
+      { type: 'click', target: 'text:Place order' },
+    ],
+    hotspotFrom: 'text:Order confirmed',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The delivery order confirmed on the guest’s phone, with its progress rail and a ready-in estimate',
+    caption: 'The guest gets live status — from you, not from an app',
+  },
+  {
+    id: 'delivery/04-rider',
+    app: 'fleet',
+    route: '/login',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    waitFor: 'placeholder:Your phone number',
+    actions: [...RIDER_LOGIN],
+    hotspotFrom: 'text:#ORD-',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The rider app listing runs to collect with their delivery addresses, above the ones already delivered',
+    caption: 'Your rider opens the same job list on their own phone',
+  },
+  {
+    id: 'delivery/05-run',
+    app: 'fleet',
+    route: '/login',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'text:Delivery address',
+    actions: [{ type: 'click', target: 'text:#ORD-' }],
+    hotspotFrom: 'role:button/Picked up',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'A single delivery run showing the address, a call button, every item on the order and the total to collect',
+    caption: 'Address, items, total — and one tap to start the run',
+  },
+
+  // ── The counter kiosk ──
+  {
+    id: 'kiosk/01-attract',
+    app: 'pwa',
+    route: '/r/{rid}/kiosk',
+    viewport: KIOSK_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:TAP ANYWHERE TO ORDER',
+    actions: [],
+    hotspotFrom: 'text:TAP ANYWHERE TO ORDER',
+    clip: KIOSK_CLIP,
+    width: KIOSK_WIDTH,
+    alt: 'The kiosk attract screen carrying the cafe name and an invitation to tap anywhere to order',
+    caption: 'A tablet at the counter, waiting',
+  },
+  {
+    id: 'kiosk/02-menu',
+    app: 'pwa',
+    route: '/r/{rid}/kiosk',
+    viewport: KIOSK_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'placeholder:Search the menu',
+    actions: [
+      { type: 'click', target: 'text:TAP ANYWHERE TO ORDER' },
+      { type: 'click', target: 'role:button/Dine-in' },
+    ],
+    hotspotFrom: 'label:Add Pancakes',
+    clip: KIOSK_CLIP,
+    width: KIOSK_WIDTH,
+    alt: 'The kiosk menu with category rails down the side, a search field, a suggest-me button and large dish cards',
+    caption: 'They pick dine-in or takeaway, then order it themselves',
+  },
+  {
+    id: 'kiosk/03-cart',
+    app: 'pwa',
+    route: '/r/{rid}/kiosk',
+    viewport: KIOSK_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'text:Your cart',
+    actions: [...ADD_TWO_KIOSK, { type: 'click', target: 'text:View order' }],
+    hotspotFrom: 'role:button/Checkout',
+    clip: KIOSK_CLIP,
+    width: KIOSK_WIDTH,
+    alt: 'The kiosk cart with per-item notes, an optional tip, further suggestions and the tax split out of the total',
+    caption: 'It upsells, it takes a tip, it splits the tax',
+  },
+  {
+    id: 'kiosk/04-token',
+    app: 'pwa',
+    route: '/r/{rid}/kiosk',
+    viewport: KIOSK_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'text:YOUR TOKEN',
+    actions: [
+      { type: 'click', target: 'role:button/Checkout' },
+      { type: 'fill', target: 'placeholder:Enter name', value: 'Ananya' },
+      { type: 'click', target: 'role:button/Continue' },
+    ],
+    hotspotFrom: 'role:button/Done',
+    clip: KIOSK_CLIP,
+    width: KIOSK_WIDTH,
+    alt: 'The kiosk token screen showing the order token, the amount to pay at the counter and a countdown before it resets',
+    caption: 'Token up, order in the kitchen, queue gone',
+  },
+
+  // ── The Marketing Kit ──
+  {
+    id: 'marketing/01-move',
+    app: 'dashboard',
+    route: '/marketing-kit',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Your Marketing Kit',
+    actions: [{ type: 'click', target: 'label:Dismiss', optional: true }, ...DISMISS],
+    hotspotFrom: 'role:button/Use',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'The Marketing Kit home with today’s move written against today’s weather, a ready-to-send WhatsApp message and the daily special field',
+    caption: 'Every morning it hands you the one thing to post',
+  },
+  {
+    id: 'marketing/02-campaigns',
+    app: 'dashboard',
+    route: '/marketing-kit/campaigns',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Send an offer',
+    actions: [{ type: 'click', target: 'label:Dismiss', optional: true }, ...DISMISS],
+    hotspotFrom: 'role:button/Write with AI',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'The campaigns screen with audiences for everyone, regulars and lapsed customers, and a WhatsApp offer being written',
+    caption: 'Your own customers, segmented — not an ad you rent',
+  },
+  {
+    id: 'marketing/03-reviews',
+    app: 'dashboard',
+    route: '/marketing-kit/reviews',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Recent Google reviews',
+    actions: [{ type: 'click', target: 'label:Dismiss', optional: true }, ...DISMISS],
+    hotspotFrom: 'role:button/Refresh Google data',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'The reviews screen pulling recent Google reviews next to the reviews captured from table QR codes',
+    caption: 'Google reviews and table-QR reviews, on one screen',
   },
 ];

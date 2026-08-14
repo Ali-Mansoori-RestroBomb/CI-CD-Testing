@@ -10,7 +10,7 @@
  * and shadow do the visual reconciliation instead.
  */
 import sharp from 'sharp';
-import { mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, statSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SHOTS } from './shots.js';
 
@@ -34,8 +34,13 @@ try {
   // A sequence without tap indicators is valid — just no hotspots to attach.
 }
 
-const frames = {};
+// Capture can re-take one sequence, so processing starts from whatever the
+// manifest already knows and replaces only what has a fresh raw PNG. Rewriting
+// from scratch would drop every frame the run didn't take.
+const manifestPath = join(OUT, 'manifest.json');
+const frames = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')).frames : {};
 const over = [];
+let processed = 0;
 
 // Quality ladder rather than one fixed setting. Frames of flat UI sail under
 // budget at 82; the same frame with dish photos in it does not, and shrinking
@@ -45,6 +50,11 @@ const over = [];
 const QUALITY_LADDER = [82, 76, 70, 64, 58];
 
 for (const shot of SHOTS) {
+  const src = join(RAW, `${shot.id}.png`);
+  if (!existsSync(src)) {
+    if (!frames[shot.id]) console.warn(`${shot.id} — no raw capture and not in the manifest; run \`npm run capture -- ${shot.id.split('/')[0]}\``);
+    continue;
+  }
   const dest = join(OUT, `${shot.id}.webp`);
   mkdirSync(dirname(dest), { recursive: true });
 
@@ -52,7 +62,7 @@ for (const shot of SHOTS) {
   let bytes = Infinity;
   let quality;
   for (const q of QUALITY_LADDER) {
-    info = await sharp(join(RAW, `${shot.id}.png`))
+    info = await sharp(src)
       .resize({ width: shot.width, withoutEnlargement: true })
       .webp({ quality: q })
       .toFile(dest);
@@ -69,14 +79,18 @@ for (const shot of SHOTS) {
     height: info.height,
     bytes,
     quality,
+    // Per frame, not just per run: sequences are re-taken one at a time, so a
+    // single run-level SHA would claim freshness the older frames don't have.
+    sha,
     alt: shot.alt,
     caption: shot.caption,
     ...(hotspots[shot.id] ? { hotspot: hotspots[shot.id] } : {}),
   };
+  processed += 1;
   console.log(`${shot.id} — ${info.width}x${info.height}, ${Math.round(bytes / 1024)}KB @ q${quality}`);
 }
 
-writeFileSync(join(OUT, 'manifest.json'), `${JSON.stringify({ capturedFromSha: sha, frames }, null, 2)}\n`);
+writeFileSync(manifestPath, `${JSON.stringify({ capturedFromSha: sha, frames }, null, 2)}\n`);
 
 if (over.length) {
   console.error(`\nover the ${MAX_BYTES / 1024}KB budget:\n  ${over.join('\n  ')}`);
@@ -85,4 +99,4 @@ if (over.length) {
 }
 
 const total = Object.values(frames).reduce((n, f) => n + f.bytes, 0);
-console.log(`\n${Object.keys(frames).length} frames, ${Math.round(total / 1024)}KB total, from ${sha.slice(0, 8)}`);
+console.log(`\n${processed} rebuilt, ${Object.keys(frames).length} frames in the manifest, ${Math.round(total / 1024)}KB total`);

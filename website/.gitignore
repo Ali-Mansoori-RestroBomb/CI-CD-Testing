@@ -37,6 +37,10 @@ yarn-error.log*
 # public/frames/*.webp; the PNGs themselves are large and disposable
 scripts/capture/raw/
 
+# explore.mjs drops a screenshot beside itself to check an anchor; it is a
+# debugging aid and it photographs the signed-in sidebar, account and all
+scripts/capture/explore-*.png
+
 # vercel
 .vercel
 

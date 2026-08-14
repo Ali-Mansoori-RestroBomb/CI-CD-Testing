@@ -7,6 +7,7 @@
       "height": 664,
       "bytes": 37288,
       "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
       "alt": "The live floor grouped into AC and non-AC spots, with the delivery lane and takeaway token above and Free, Running and Bill filters",
       "caption": "Your whole floor on one screen",
       "hotspot": {
@@ -20,6 +21,7 @@
       "height": 664,
       "bytes": 58360,
       "quality": 70,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
       "alt": "Spot 4 opened: the menu as number-keyed tiles grouped by category, with an empty order panel and keyboard shortcuts along the bottom",
       "caption": "Tap a spot — the menu opens against it",
       "hotspot": {
@@ -33,6 +35,7 @@
       "height": 664,
       "bytes": 60978,
       "quality": 64,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
       "alt": "Two items on the Spot 4 order with GST broken out and a running total, beside suggested add-ons for the customer",
       "caption": "Items, tax and total add themselves up — with an upsell suggested",
       "hotspot": {
@@ -46,6 +49,7 @@
       "height": 664,
       "bytes": 34542,
       "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
       "alt": "The settle sheet for Spot 4 itemising the bill with GST, offering cash, UPI, card or split payment and printed or WhatsApp bills",
       "caption": "Bill it — cash, UPI, card or split, printed or on WhatsApp",
       "hotspot": {
@@ -59,11 +63,236 @@
       "height": 664,
       "bytes": 27788,
       "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
       "alt": "The kitchen board showing the same order queued to make now, with each item tickable and a done-all action",
       "caption": "And the kitchen already has it",
       "hotspot": {
         "x": 0.2518,
         "y": 0.6778
+      }
+    },
+    "guest/01-menu": {
+      "src": "/frames/guest/01-menu.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 32950,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The guest menu on a phone showing the cafe name, its rating, a live wait estimate, category chips and photo dish cards",
+      "caption": "Scan the QR — the menu opens on the guest’s own phone",
+      "hotspot": {
+        "x": 0.2718,
+        "y": 0.7227
+      }
+    },
+    "guest/02-added": {
+      "src": "/frames/guest/02-added.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 40144,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "An upsell sheet offering tonight’s special and two other dishes, each with its price and an add button, over the menu",
+      "caption": "It upsells for you — every table, every order, without being asked",
+      "hotspot": {
+        "x": 0.2205,
+        "y": 0.8851
+      }
+    },
+    "guest/03-cart": {
+      "src": "/frames/guest/03-cart.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 26060,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The guest cart itemising the order with a promo code field, bill details, a kitchen note and today’s recommendations",
+      "caption": "Their cart, their promo code, their note for the kitchen",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.9028
+      }
+    },
+    "guest/04-placed": {
+      "src": "/frames/guest/04-placed.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 24056,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The confirmation screen with the order number, a received-to-picked-up progress rail and a ready-in estimate",
+      "caption": "Placed. They watch it cook — nobody has to ask a waiter",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.3104
+      }
+    },
+    "delivery/01-menu": {
+      "src": "/frames/delivery/01-menu.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 31160,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The same menu opened in delivery mode on a phone, labelled Delivery under the cafe name",
+      "caption": "Your own delivery link — no marketplace in the middle",
+      "hotspot": {
+        "x": 0.2718,
+        "y": 0.7227
+      }
+    },
+    "delivery/02-cart": {
+      "src": "/frames/delivery/02-cart.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 23036,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The delivery cart with the address filled in, a minimum order note and the delivery charge shown as a separate line",
+      "caption": "Address, delivery charge, minimum order — your rules, not theirs",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.9028
+      }
+    },
+    "delivery/03-placed": {
+      "src": "/frames/delivery/03-placed.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 18686,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The delivery order confirmed on the guest’s phone, with its progress rail and a ready-in estimate",
+      "caption": "The guest gets live status — from you, not from an app",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.1552
+      }
+    },
+    "delivery/04-rider": {
+      "src": "/frames/delivery/04-rider.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 13472,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The rider app listing runs to collect with their delivery addresses, above the ones already delivered",
+      "caption": "Your rider opens the same job list on their own phone",
+      "hotspot": {
+        "x": 0.2041,
+        "y": 0.1742
+      }
+    },
+    "delivery/05-run": {
+      "src": "/frames/delivery/05-run.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 14504,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "A single delivery run showing the address, a call button, every item on the order and the total to collect",
+      "caption": "Address, items, total — and one tap to start the run",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.5474
+      }
+    },
+    "kiosk/01-attract": {
+      "src": "/frames/kiosk/01-attract.webp",
+      "width": 520,
+      "height": 693,
+      "bytes": 7058,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kiosk attract screen carrying the cafe name and an invitation to tap anywhere to order",
+      "caption": "A tablet at the counter, waiting",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.5667
+      }
+    },
+    "kiosk/02-menu": {
+      "src": "/frames/kiosk/02-menu.webp",
+      "width": 520,
+      "height": 693,
+      "bytes": 25886,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kiosk menu with category rails down the side, a search field, a suggest-me button and large dish cards",
+      "caption": "They pick dine-in or takeaway, then order it themselves",
+      "hotspot": {
+        "x": 0.9289,
+        "y": 0.6225
+      }
+    },
+    "kiosk/03-cart": {
+      "src": "/frames/kiosk/03-cart.webp",
+      "width": 520,
+      "height": 693,
+      "bytes": 21634,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kiosk cart with per-item notes, an optional tip, further suggestions and the tax split out of the total",
+      "caption": "It upsells, it takes a tip, it splits the tax",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.9633
+      }
+    },
+    "kiosk/04-token": {
+      "src": "/frames/kiosk/04-token.webp",
+      "width": 520,
+      "height": 693,
+      "bytes": 3638,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kiosk token screen showing the order token, the amount to pay at the counter and a countdown before it resets",
+      "caption": "Token up, order in the kitchen, queue gone",
+      "hotspot": {
+        "x": 0.6283,
+        "y": 0.6167
+      }
+    },
+    "marketing/01-move": {
+      "src": "/frames/marketing/01-move.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 29946,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The Marketing Kit home with today’s move written against today’s weather, a ready-to-send WhatsApp message and the daily special field",
+      "caption": "Every morning it hands you the one thing to post",
+      "hotspot": {
+        "x": 0.7442,
+        "y": 0.3722
+      }
+    },
+    "marketing/02-campaigns": {
+      "src": "/frames/marketing/02-campaigns.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 25824,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The campaigns screen with audiences for everyone, regulars and lapsed customers, and a WhatsApp offer being written",
+      "caption": "Your own customers, segmented — not an ad you rent",
+      "hotspot": {
+        "x": 0.5247,
+        "y": 0.5706
+      }
+    },
+    "marketing/03-reviews": {
+      "src": "/frames/marketing/03-reviews.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 32778,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The reviews screen pulling recent Google reviews next to the reviews captured from table QR codes",
+      "caption": "Google reviews and table-QR reviews, on one screen",
+      "hotspot": {
+        "x": 0.7267,
+        "y": 0.1789
       }
     }
   }
