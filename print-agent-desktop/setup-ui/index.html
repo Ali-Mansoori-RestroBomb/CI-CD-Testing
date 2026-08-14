@@ -263,6 +263,39 @@
 
     #custom-keys { display: flex; flex-direction: column; gap: 10px; }
 
+    /* ── Assign step: one block per printer this restaurant has ──── */
+    .assign-intro { font-size: 0.85rem; color: #4b5563; margin: 0 0 4px; }
+    #assign-rows { display: flex; flex-direction: column; gap: 14px; margin-bottom: 14px; }
+    .printer-block {
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .printer-block.is-orphan { border-color: #fcd34d; background: #fffbeb; }
+    .printer-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+    .printer-name { font-weight: 600; font-size: 0.95rem; }
+    .printer-key {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.75rem; color: #6b7280;
+      background: #f3f4f6; border-radius: 4px; padding: 1px 6px;
+    }
+    .badge {
+      font-size: 0.7rem; font-weight: 600; border-radius: 999px;
+      padding: 2px 8px; text-transform: uppercase; letter-spacing: 0.03em;
+    }
+    .badge-ok { background: #dcfce7; color: #166534; }
+    .badge-todo { background: #fef3c7; color: #92400e; }
+    .badge-info { background: #e0e7ff; color: #3730a3; }
+    .printer-hint { font-size: 0.78rem; color: #6b7280; margin: 0; }
+    .printer-controls { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+    .printer-controls .field { flex: 1; min-width: 160px; }
+    .printer-controls .btn { flex-shrink: 0; white-space: nowrap; height: 40px; }
+    .manual-ip { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+    .manual-ip .field { flex: 1; min-width: 140px; }
+
     /* ── Pairing step ────────────────────────────────────────────── */
     #step-pair { display: flex; flex-direction: column; gap: 14px; }
     #step-pair form { display: flex; flex-direction: column; gap: 12px; }
@@ -430,26 +463,10 @@
     <!-- Step 3: Assign printers -->
     <div id="step-assign" class="step" hidden>
       <h2>3 · Assign printers</h2>
-      <div class="assign-row">
-        <div class="field">
-          <label for="assign-bill">Bill printer</label>
-          <select id="assign-bill">
-            <option value="">— scan first —</option>
-          </select>
-        </div>
-        <button class="btn btn-secondary btn-test" type="button" data-key="bill">Test</button>
-      </div>
-      <div class="assign-row">
-        <div class="field">
-          <label for="assign-kot">KOT printer</label>
-          <select id="assign-kot">
-            <option value="">— scan first —</option>
-          </select>
-        </div>
-        <button class="btn btn-secondary btn-test" type="button" data-key="kot">Test</button>
-      </div>
+      <p id="assign-intro" class="assign-intro"></p>
+      <div id="assign-rows"></div>
       <div id="custom-keys"></div>
-      <button class="btn btn-secondary" id="btn-add-custom" type="button">+ Add custom printer (e.g. tandoor, bar)</button>
+      <button class="btn btn-secondary" id="btn-add-custom" type="button">+ Add a printer key by hand</button>
       <button class="btn btn-primary" id="btn-assign-next" type="button">Done</button>
       <div id="assign-status"></div>
     </div>
@@ -870,19 +887,171 @@
     };
   }
 
-  /* Wire up static Test buttons (bill + kot) */
-  document.querySelectorAll('.btn-test').forEach(function (btn) {
-    var key = btn.dataset.key;
-    if (key) btn.addEventListener('click', makeTestClickHandler(btn, key));
-  });
+  /* ── Printer roles ───────────────────────────────────────────────
+   * The rows on this screen are NOT hardcoded. A restaurant's printer keys are
+   * derived from its kitchen-station names in the dashboard, which this machine
+   * cannot see, so the agent asks the server for them. A kitchen with seven
+   * stations gets seven rows here, each pointed at its own LAN printer.
+   *
+   * Two different things are shown per printer, and conflating them was the old
+   * bug: "Routed here" means the dashboard sends this key to this device;
+   * "Ready" means this machine knows which physical printer that is. Both must be
+   * true for the ticket to print, and each is fixed in a different place.
+   */
+  var _roles = [];
+  var _rolesMeta = {};   // restaurant/device names + offline flag, kept for re-renders
 
-  /* Wire up static assign selects (bill + kot) */
-  document.getElementById('assign-bill').addEventListener('change', function (e) {
-    assignPrinter('bill', e.target.value);
-  });
-  document.getElementById('assign-kot').addEventListener('change', function (e) {
-    assignPrinter('kot', e.target.value);
-  });
+  function loadRoles() {
+    return fetch('/api/setup/roles')
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        _roles = (data && data.printers) || [];
+        _rolesMeta = data || {};
+        renderAssignRows(_rolesMeta);
+      })
+      .catch(function () {
+        setStatusEl(assignStatus, 'Could not read the printer list from this agent.', 'error');
+      });
+  }
+
+  function makeBadge(text, kind) {
+    var b = document.createElement('span');
+    b.className = 'badge ' + kind;
+    b.textContent = text;
+    return b;
+  }
+
+  function makeField(labelText, inputEl, forId) {
+    var f = document.createElement('div');
+    f.className = 'field';
+    var l = document.createElement('label');
+    l.textContent = labelText;
+    if (forId) l.htmlFor = forId;
+    f.appendChild(l);
+    f.appendChild(inputEl);
+    return f;
+  }
+
+  /** Human summary of whatever this key currently points at locally. */
+  function describeLocal(local) {
+    if (!local) return 'Not set up on this computer yet.';
+    if (local.transport === 'lan') return 'LAN printer at ' + local.ip + ':' + (local.port || 9100);
+    if (local.transport === 'bluetooth') return 'Bluetooth device ' + (local.deviceId || '');
+    return 'Windows printer "' + (local.name || '') + '"';
+  }
+
+  function renderAssignRows(data) {
+    var container = document.getElementById('assign-rows');
+    clearChildren(container);
+
+    var intro = document.getElementById('assign-intro');
+    if (data.offline) {
+      intro.textContent = 'Could not reach the server, so only the two standard printers are '
+        + 'shown. Pair this agent and reopen setup to see every kitchen station.';
+    } else {
+      intro.textContent = 'Point each printer at the machine that prints it. '
+        + (data.restaurantName ? data.restaurantName + ' — ' : '')
+        + (data.deviceLabel || 'this computer') + '.';
+    }
+
+    _roles.forEach(function (p) {
+      var block = document.createElement('div');
+      block.className = 'printer-block' + (p.orphaned ? ' is-orphan' : '');
+
+      var head = document.createElement('div');
+      head.className = 'printer-head';
+      var name = document.createElement('span');
+      name.className = 'printer-name';
+      name.textContent = p.label;
+      var key = document.createElement('span');
+      key.className = 'printer-key';
+      key.textContent = p.key;
+      head.appendChild(name);
+      head.appendChild(key);
+      head.appendChild(p.configured ? makeBadge('Ready', 'badge-ok') : makeBadge('Needs a printer', 'badge-todo'));
+      if (p.assigned) head.appendChild(makeBadge('Routed here', 'badge-info'));
+      if (p.orphaned) head.appendChild(makeBadge('No longer used', 'badge-todo'));
+      block.appendChild(head);
+
+      var hint = document.createElement('p');
+      hint.className = 'printer-hint';
+      hint.textContent = describeLocal(p.local) + (p.hint ? ' · ' + p.hint : '');
+      block.appendChild(hint);
+
+      /* Pick from what the scan found. */
+      var controls = document.createElement('div');
+      controls.className = 'printer-controls';
+      var sel = document.createElement('select');
+      sel.id = 'assign-' + p.key;
+      sel.addEventListener('change', function (e) {
+        assignPrinter(p.key, e.target.value);
+        loadRoles();
+      });
+      controls.appendChild(makeField('Discovered printers', sel, sel.id));
+
+      var testBtn = document.createElement('button');
+      testBtn.type = 'button';
+      testBtn.className = 'btn btn-secondary';
+      testBtn.textContent = 'Test';
+      testBtn.disabled = !p.configured;
+      testBtn.addEventListener('click', makeTestClickHandler(testBtn, p.key));
+      controls.appendChild(testBtn);
+      block.appendChild(controls);
+
+      /* Type the IP directly. The LAN scan only probes /24 subnets and a printer
+         on another subnet, or one refusing the probe, will never appear above —
+         without this the operator would be stuck with no way to enter it. */
+      var manual = document.createElement('div');
+      manual.className = 'manual-ip';
+      var ipInput = document.createElement('input');
+      ipInput.type = 'text';
+      ipInput.placeholder = '192.168.1.50';
+      ipInput.id = 'ip-' + p.key;
+      if (p.local && p.local.transport === 'lan') ipInput.value = p.local.ip || '';
+      var portInput = document.createElement('input');
+      portInput.type = 'text';
+      portInput.placeholder = '9100';
+      portInput.id = 'port-' + p.key;
+      if (p.local && p.local.transport === 'lan' && p.local.port) portInput.value = String(p.local.port);
+
+      var saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn btn-secondary';
+      saveBtn.textContent = 'Save IP';
+      saveBtn.addEventListener('click', function () {
+        var ip = ipInput.value.trim();
+        if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+          setStatusEl(assignStatus, 'Enter an IP address like 192.168.1.50.', 'error');
+          return;
+        }
+        fetch('/api/setup/assign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            printerKey: p.key, transport: 'lan', ip: ip,
+            port: Number(portInput.value.trim()) || 9100,
+          }),
+        })
+          .then(function () {
+            setStatusEl(assignStatus, p.label + ' set to ' + ip + '.', 'success');
+            return loadRoles();
+          })
+          .catch(function () {
+            setStatusEl(assignStatus, 'Could not save that printer.', 'error');
+          });
+      });
+
+      manual.appendChild(makeField('or type the printer IP', ipInput, ipInput.id));
+      manual.appendChild(makeField('Port', portInput, portInput.id));
+      manual.appendChild(saveBtn);
+      block.appendChild(manual);
+
+      container.appendChild(block);
+    });
+
+    /* Re-fill the new selects from the last scan. */
+    if (_discovered.length) populateSelects(_discovered);
+  }
 
   /* ── Discover ────────────────────────────────────────────────────── */
   btnDiscover.addEventListener('click', function () {
@@ -949,53 +1118,49 @@
   btnDiscoverNext.addEventListener('click', function () {
     stepAssign.hidden = false;
     assignDivider.hidden = false;
+    // Fetch the restaurant's real printer list now rather than at page load — by
+    // this point pairing has happened, so the agentToken exists to ask with.
+    loadRoles();
     stepAssign.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  /* ── Add custom printer key ──────────────────────────────────────── */
+  /* ── Add a printer key by hand ───────────────────────────────────
+   * An escape hatch, not the normal path — the rows above already cover every
+   * station the restaurant has. It stays for the case where the server cannot be
+   * reached and setup has to be finished offline.
+   *
+   * The old copy here read "e.g. tandoor, bar", which was actively harmful: the
+   * dashboard derives a station's key as kot-<slug>, so anyone following that
+   * example configured `tandoor` while jobs were routed to `kot-tandoor`, and
+   * that station printed nothing. The prompt now says so, and a bare station
+   * name is corrected to the prefixed form rather than accepted as-is.
+   */
   btnAddCustom.addEventListener('click', function () {
-    var raw = (window.prompt('Custom printer key (e.g. tandoor, bar):') || '').trim().toLowerCase();
+    var raw = (window.prompt(
+      'Printer key.\n\n'
+      + 'Kitchen stations use the form kot-<station>, e.g. kot-tandoor for a station\n'
+      + 'named "Tandoor". Use "bill" for receipts and "kot" for the main kitchen.'
+    ) || '').trim().toLowerCase();
     if (!raw) return;
-    /* Whitelist: lowercase letters, digits, hyphen only */
     if (!/^[a-z0-9-]+$/.test(raw)) {
-      window.alert('Key must be lowercase letters, numbers, hyphen only.');
+      window.alert('Key must be lowercase letters, numbers and hyphens only.');
       return;
     }
-    var key = raw;
-
-    var container = document.getElementById('custom-keys');
-
-    var row = document.createElement('div');
-    row.className = 'assign-row';
-
-    var fieldDiv = document.createElement('div');
-    fieldDiv.className = 'field';
-
-    var lbl = document.createElement('label');
-    lbl.textContent = key + ' printer'; // key is whitelisted — safe
-    var selectId = 'assign-' + key;
-    lbl.htmlFor = selectId;
-
-    var sel = document.createElement('select');
-    sel.id = selectId;
-    sel.addEventListener('change', function (e) { assignPrinter(key, e.target.value); });
-
-    fieldDiv.appendChild(lbl);
-    fieldDiv.appendChild(sel);
-
-    var testBtn = document.createElement('button');
-    testBtn.textContent = 'Test';
-    testBtn.className = 'btn btn-secondary';
-    testBtn.type = 'button';
-    testBtn.dataset.key = key;
-    testBtn.addEventListener('click', makeTestClickHandler(testBtn, key));
-
-    row.appendChild(fieldDiv);
-    row.appendChild(testBtn);
-    container.appendChild(row);
-
-    /* Repopulate all selects including the new one */
-    if (_discovered.length) populateSelects(_discovered);
+    // A bare station name is the mistake the old example taught. Fix it rather
+    // than saving a key nothing will ever route to.
+    var key = (raw === 'bill' || raw === 'kot' || raw.indexOf('kot-') === 0) ? raw : 'kot-' + raw;
+    if (key !== raw) {
+      window.alert('Saved as "' + key + '" — kitchen station keys carry the kot- prefix.');
+    }
+    if (_roles.some(function (p) { return p.key === key; })) {
+      setStatusEl(assignStatus, 'That printer is already listed above.', 'info');
+      return;
+    }
+    _roles.push({
+      key: key, label: key, hint: 'Added by hand',
+      assigned: false, configured: false, local: null,
+    });
+    renderAssignRows(_rolesMeta);
   });
 
   /* ── Done button ─────────────────────────────────────────────────── */

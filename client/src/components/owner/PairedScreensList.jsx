@@ -9,8 +9,12 @@
  *     fire a second DELETE before the caller's state update commits — the
  *     second call 404s (the row is already gone) and surfaces a spurious
  *     error toast right after the success one.
+ *   - onScreenChange(deviceId, screen) — which board this screen renders. A screen
+ *     is paired first and pointed at a board after, so an owner can repurpose one
+ *     already on the wall without re-pairing it. Omit to hide the control.
+ *   - savingId — deviceId currently mid-save, same idea as revokingId.
  */
-export default function PairedScreensList({ devices = [], onRevoke, revokingId }) {
+export default function PairedScreensList({ devices = [], onRevoke, revokingId, onScreenChange, savingId }) {
   if (devices.length === 0) {
     return <p className="text-[13px] text-gray-500">No kitchen screen paired yet.</p>;
   }
@@ -39,6 +43,18 @@ export default function PairedScreensList({ devices = [], onRevoke, revokingId }
               Screen id: {shortDeviceId(d.deviceId)}
             </span>
           </span>
+          {onScreenChange && (
+            <select
+              value={d.screen === 'pickup' ? 'pickup' : 'kitchen'}
+              disabled={d.deviceId === savingId}
+              onChange={(e) => onScreenChange(d.deviceId, e.target.value)}
+              aria-label={`What ${d.deviceLabel} shows`}
+              className="shrink-0 rounded border border-gray-200 bg-white px-2 py-1 text-xs text-gray-700 disabled:opacity-50"
+            >
+              <option value="kitchen">Kitchen board</option>
+              <option value="pickup">Customer pickup board</option>
+            </select>
+          )}
           <button
             type="button"
             onClick={() => onRevoke(d.deviceId)}

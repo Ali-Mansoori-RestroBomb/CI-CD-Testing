@@ -58,3 +58,44 @@ describe('useKitchenOrders.fetchOrders', () => {
     await expect(result.current.fetchOrders()).resolves.toBeUndefined();
   });
 });
+
+describe('the station filter is not a rail-mode feature', () => {
+  // It used to be gated on railMode, so a cafe or QSR board never even asked the
+  // server for one station — and those kitchens have stations too. Picking one on
+  // a counter board silently showed the whole kitchen's work.
+  const paramsOfLastCall = () => axios.get.mock.calls.at(-1)[1].params;
+
+  it('asks for the station on a counter board', async () => {
+    renderHook(() =>
+      useKitchenOrders({ restaurantId: 'r1', railMode: false, activeStation: 'Coffee', socket: null })
+    );
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    expect(paramsOfLastCall().station).toBe('Coffee');
+  });
+
+  it('still asks on a rail board', async () => {
+    renderHook(() =>
+      useKitchenOrders({ restaurantId: 'r1', railMode: true, activeStation: 'Tandoor', socket: null })
+    );
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    expect(paramsOfLastCall().station).toBe('Tandoor');
+  });
+
+  it('sends nothing for All, so the default board is unchanged', async () => {
+    renderHook(() =>
+      useKitchenOrders({ restaurantId: 'r1', railMode: false, activeStation: 'All', socket: null })
+    );
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    expect(paramsOfLastCall().station).toBeUndefined();
+  });
+
+  it('refetches when the station changes', async () => {
+    const { rerender } = renderHook(
+      ({ activeStation }) => useKitchenOrders({ restaurantId: 'r1', railMode: false, activeStation, socket: null }),
+      { initialProps: { activeStation: 'Coffee' } }
+    );
+    await waitFor(() => expect(paramsOfLastCall().station).toBe('Coffee'));
+    rerender({ activeStation: 'Food' });
+    await waitFor(() => expect(paramsOfLastCall().station).toBe('Food'));
+  });
+});

@@ -85,6 +85,15 @@ const RestaurantSchema = new Schema(
       default: null,
     },
     settings: {
+      /**
+       * Owner opt-outs, keyed by plan-feature name: `{ digest: false }`.
+       *
+       * The third and last layer in `getPlanFeatures()` — it can only SUBTRACT from
+       * what the tier and any hand-granted overrides allow, so a `true` here grants
+       * nothing. Absent on every store that has not visited the Smart Features
+       * screen, which is what makes the layer safe to deploy.
+       */
+      smartFeatures: { type: Schema.Types.Mixed },
       deliveryEnabled: { type: Boolean, default: false },
       deliveryCharge: { type: Number, default: 0 },
       deliveryRadius: { type: Number, default: 5 },
@@ -178,6 +187,12 @@ const RestaurantSchema = new Schema(
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
         cafeMode: { type: Boolean, default: false },
+        /**
+         * Group identical items across open orders onto one card (four lattes made
+         * together), or give every order its own ticket. Default true — that is what
+         * every counter kitchen does today, so an unset value must not change a board.
+         */
+        batchItems: { type: Boolean, default: true },
         autoFireBufferMinutes: { type: Number, default: 3 },
         mode: { type: String, enum: ['kds', 'kot_only'], default: 'kds' },
         stations: {
@@ -642,6 +657,13 @@ const RestaurantSchema = new Schema(
         deviceLabel: { type: String, maxlength: 80 },
         platform: { type: String, enum: ['android_tv'] },
         version: { type: String, maxlength: 64 },
+        /**
+         * What this screen shows. 'kitchen' is the board staff cook from;
+         * 'pickup' is the customer-facing board of ready orders, for a self-serve
+         * counter. Default 'kitchen' — every screen paired before this existed is
+         * a kitchen board and must stay one.
+         */
+        screen: { type: String, enum: ['kitchen', 'pickup'], default: 'kitchen' },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],
@@ -726,6 +748,21 @@ const RestaurantSchema = new Schema(
        * a stray printerKey can never quietly split a live kitchen's slips in two.
        */
       kotStationRouting: { type: Boolean, default: false },
+      /** Shows the Smart Features settings screen. Off everywhere until piloted. */
+      smartFeatures: { type: Boolean, default: false },
+      /**
+       * The kitchen-board changes that are visible without anyone opting in: the
+       * Queue Board splitting on chef capacity, station tabs on the plain board,
+       * and the Kitchen Stations editor outside rail mode. Each is small and
+       * arguably corrective, but all three appear unasked-for on a store that was
+       * never piloted — which is what this flag exists to prevent.
+       *
+       * NOT gated by this, deliberately: station filtering moved from a
+       * client-side course match to the server resolver. Only a board that
+       * already had station tabs can select one, so the outcome a user sees is
+       * the same filter, more correctly applied — not a new feature appearing.
+       */
+      kitchenBoardV2: { type: Boolean, default: false },
       /**
        * Per-item dine-in / takeaway / delivery restrictions filter the staff POS
        * screens. Off means today's behaviour exactly, including SpotMap's

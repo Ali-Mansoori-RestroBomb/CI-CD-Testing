@@ -61,7 +61,11 @@ export async function getKdsBootstrap(req, res, next) {
       .select(BOARD_FIELDS)
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
-    res.json(restaurant);
+    // `device` is about the CALLER, not the restaurant — which is why it sits
+    // beside the projection rather than inside it, and why widening it does not
+    // widen what a screen learns about the outlet. It carries no secret: a screen
+    // is being told what it is, and it already holds its own token.
+    res.json({ ...restaurant, device: { screen: req.device.screen } });
   } catch (err) {
     next(err);
   }

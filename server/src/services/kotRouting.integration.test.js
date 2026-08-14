@@ -27,13 +27,15 @@ after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
  * Build a restaurant, two menu items in different categories, and an order of both.
  * Routing is per-store opt-in, so a seed that wants it must ask for it — same as prod.
  */
-async function seed(stations, { routing = true } = {}) {
+async function seed(stations, { routing = true, kitchenMode } = {}) {
   await Promise.all([Restaurant.deleteMany({}), Order.deleteMany({}), MenuItem.deleteMany({}), PrintJob.deleteMany({})]);
+  const kitchen = stations ? { stations } : {};
+  if (kitchenMode) kitchen.mode = kitchenMode;
   const r = await Restaurant.create({
     name: 'KYC',
     owner: { name: 'O', email: `o${Date.now()}@x.com`, phone: '9', passwordHash: 'x' },
     flags: { kotStationRouting: routing },
-    settings: { printerType: 'agent', kot: { enabled: true }, kitchen: stations ? { stations } : {} },
+    settings: { printerType: 'agent', kot: { enabled: true }, kitchen },
   });
   rid = r._id.toString();
   restaurant = await Restaurant.findById(rid).lean();
@@ -125,6 +127,24 @@ describe('with stations mapped to printers', () => {
     const keys = all.map((j) => j.printerKey).sort();
     assert.deepEqual(keys, ['kot', 'kot-tandoor']);
     assert.match(textOf(all.find((j) => j.printerKey === 'kot')), /Gulab Jamun/);
+  });
+
+  test('routes exactly the same with no kitchen display at all', async () => {
+    // A kot_only outlet runs on printed tickets and has no KDS — the common case
+    // for a counter kitchen with a printer at each station. Stations exist there
+    // purely as the routing vocabulary, so nothing about the split may depend on
+    // a board being on. `kitchen.mode` is read by kitchenDisplayEnabled() in the
+    // client and by the KDS bootstrap, and by nothing in the print path; this
+    // pins that, because a stray gate here would silently un-route every station
+    // in every printed-ticket kitchen.
+    const order = await seed([TANDOOR, DESSERTS], { kitchenMode: 'kot_only' });
+    const res = await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    assert.equal(res.printed, true);
+
+    const all = await jobs();
+    assert.deepEqual(all.map((j) => j.printerKey).sort(), ['kot-dessert', 'kot-tandoor']);
+    assert.match(textOf(all.find((j) => j.printerKey === 'kot-tandoor')), /Paneer Tikka/);
+    assert.match(textOf(all.find((j) => j.printerKey === 'kot-dessert')), /Gulab Jamun/);
   });
 
   test('still records ONE audit entry, not one per printer', async () => {

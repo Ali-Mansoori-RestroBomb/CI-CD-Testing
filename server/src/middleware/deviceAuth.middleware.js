@@ -35,7 +35,15 @@ export async function allowKdsDevice(req, _res, next) {
     const device = (restaurant.kdsDevices ?? []).find((d) => d.token === token);
     if (!device) return next();
 
-    req.device = { restaurantId: String(restaurant._id), deviceId: device.deviceId, kind: 'kds' };
+    // `screen` decides whether this device renders the kitchen board or the
+    // customer-facing pickup board. Defaulted here rather than trusted from the
+    // document, so a row written before the field existed is a kitchen board.
+    req.device = {
+      restaurantId: String(restaurant._id),
+      deviceId: device.deviceId,
+      kind: 'kds',
+      screen: device.screen === 'pickup' ? 'pickup' : 'kitchen',
+    };
     // Downstream controllers scope by req.user.restaurantId via assertRestaurantAccess
     // (auth.middleware.js) — the same helper user-auth routes already call.
     req.user = { restaurantId: String(restaurant._id), role: 'kds_device', id: `kds:${device.deviceId}` };

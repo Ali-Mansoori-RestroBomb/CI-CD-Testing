@@ -5,6 +5,7 @@ import {
   startPairing, claimPairing, getAgentVersion,
   startKdsPairing, claimKdsPairing,
 } from '../controllers/pairing.controller.js';
+import { getAgentAssignments } from '../controllers/agentAssignments.controller.js';
 
 /**
  * Shared options for both claim endpoints' rate limiters. Each device kind gets its OWN
@@ -30,6 +31,14 @@ restaurantPairingRouter.post('/pair/start', requireOwnerOrManager, startPairing)
 export const publicPairingRouter = express.Router();
 publicPairingRouter.post('/pair/claim', claimRateLimit, claimPairing);
 publicPairingRouter.get('/version', getAgentVersion);
+/**
+ * Not owner-authenticated: the caller is the agent itself, holding the agentToken
+ * it was issued at pairing. It carries no owner session and cannot reach
+ * /restaurants/me/*, but it still has to know which printer keys this restaurant
+ * has before it can point them at physical printers. The controller authenticates
+ * the token and returns names and keys only.
+ */
+publicPairingRouter.get('/assignments', getAgentAssignments);
 
 /**
  * KDS pairing — deliberately its OWN routers, not appended to the print-agent ones above.
