@@ -71,7 +71,11 @@ import { listStaffNames } from '../../../api/staff.js';
 import OpsPage from '../OpsPage.jsx';
 
 const entry = (over = {}) => ({
-  taskId: 't1', label: 'Opening photo', phase: 'opening', proof: 'none',
+  // `category`/`categoryLabel` (task-4), not `phase`: Task 3 stopped sending
+  // `phase` on `GET /ops/today` entirely, resolving `categoryLabel`
+  // server-side through a three-layer fallback so it is always populated —
+  // this fixture mirrors that real shape rather than the retired enum.
+  taskId: 't1', label: 'Opening photo', category: 'opening', categoryLabel: 'Opening', proof: 'none',
   // `autoSource` (task-7 review, Important 2) is the field real server
   // responses actually carry — `null` for an ordinary task, one of
   // OpsProcess.AUTO_SOURCES (e.g. 'stock_submitted') for a system-fed one,
@@ -103,39 +107,37 @@ beforeEach(() => {
 });
 
 describe('Ops today', () => {
-  // REWRITTEN (task-7 review, Important 4). The original version's three
-  // assertions all matched task LABELS ("Opening photo", "Closing clean"),
-  // never the phase headings — proved by mutation: replacing the `phases`
-  // memo with a single flat group (no sections, no counts, no ordering) left
-  // the original version green on all 3 of its assertions (see
-  // task-7-report.md's Round-2 section for the observed output). This
-  // version targets `<h2>` headings by ROLE (a task label is a `<p>`, so it
-  // can never satisfy `getByRole('heading', ...)`), and asserts the actual
-  // behaviour the test's own name promises: fixed ordering and a real
-  // done/total count per section.
-  it('groups tasks by phase, in the fixed order, with a real done/total count each', async () => {
+  // REWRITTEN for task-4 (originally task-7 review, Important 4 — see that
+  // history in task-7-report.md). There is no fixed category order any more:
+  // Task 1 made categories an owner-defined, ordered list per process, so
+  // sections are laid out by first use, not a hardcoded enum (task-4 brief).
+  // The fixture below is deliberately NOT alphabetical (Closing, Opening,
+  // During the day) so the heading order can only come from insertion order,
+  // never an incidental sort. Headings are still targeted by ROLE (`<h2>`),
+  // not text — a task label is a `<p>`, so it can never satisfy
+  // `getByRole('heading', ...)`, which is what makes this immune to the
+  // exact loose-matcher trap task-7's own history warns about.
+  it('groups tasks by category, in first-use order, with a real done/total count each', async () => {
     getOpsToday.mockResolvedValue(payload([
-      // Deliberately out of PHASE_ORDER (closing, opening, during) — the
-      // rendered order must come from the fixed order, not input order.
-      entry({ taskId: 't1', label: 'Closing clean', phase: 'closing', status: 'done', doneByName: 'Ramesh' }),
-      entry({ taskId: 't2', label: 'Opening photo', phase: 'opening' }),
-      entry({ taskId: 't3', label: 'Midday stock check', phase: 'during' }),
+      entry({ taskId: 't1', label: 'Closing clean', category: 'closing', categoryLabel: 'Closing', status: 'done', doneByName: 'Ramesh' }),
+      entry({ taskId: 't2', label: 'Opening photo', category: 'opening', categoryLabel: 'Opening' }),
+      entry({ taskId: 't3', label: 'Midday stock check', category: 'during', categoryLabel: 'During the day' }),
     ]));
     render(<OpsPage />);
 
     const headings = await screen.findAllByRole('heading', { level: 2 });
-    expect(headings.map((h) => h.textContent)).toEqual(['Opening', 'During the day', 'Closing']);
+    expect(headings.map((h) => h.textContent)).toEqual(['Closing', 'Opening', 'During the day']);
 
     // Each task renders under ITS OWN section, not just somewhere on the page.
-    expect(within(screen.getByTestId('ops-phase-opening')).getByText('Opening photo')).toBeInTheDocument();
-    expect(within(screen.getByTestId('ops-phase-during')).getByText('Midday stock check')).toBeInTheDocument();
     expect(within(screen.getByTestId('ops-phase-closing')).getByText('Closing clean')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ops-phase-opening')).getByText('Opening photo')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ops-phase-during-the-day')).getByText('Midday stock check')).toBeInTheDocument();
 
-    // Real per-phase counts: Closing has its one task done; the other two
+    // Real per-section counts: Closing has its one task done; the other two
     // sections have their one task still pending.
     expect(within(screen.getByTestId('ops-phase-closing')).getByText('1/1')).toBeInTheDocument();
     expect(within(screen.getByTestId('ops-phase-opening')).getByText('0/1')).toBeInTheDocument();
-    expect(within(screen.getByTestId('ops-phase-during')).getByText('0/1')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ops-phase-during-the-day')).getByText('0/1')).toBeInTheDocument();
   });
 
   it('ticks a plain task', async () => {
@@ -243,14 +245,14 @@ describe('Ops today', () => {
   });
 
   // ADDITION (task-7 review, Minor 12): with more than one process running
-  // today, a merged phase view gives no hint which checklist a task came
+  // today, a merged section view gives no hint which checklist a task came
   // from unless the process name is shown.
   it('tags each task with its process name when more than one process runs today', async () => {
     getOpsToday.mockResolvedValue({
       date: '2026-08-12',
       runs: [
         { id: 'r1', processId: 'p1', processName: 'Daily operations', entries: [entry({ taskId: 't1', label: 'Opening photo' })] },
-        { id: 'r2', processId: 'p2', processName: 'Weekly deep clean', entries: [entry({ taskId: 't2', label: 'Scrub the fryer', phase: 'closing' })] },
+        { id: 'r2', processId: 'p2', processName: 'Weekly deep clean', entries: [entry({ taskId: 't2', label: 'Scrub the fryer', category: 'closing', categoryLabel: 'Closing' })] },
       ],
     });
     render(<OpsPage />);
@@ -264,6 +266,81 @@ describe('Ops today', () => {
     render(<OpsPage />);
     await screen.findByText('Opening photo');
     expect(screen.queryByText('Daily operations')).toBeNull();
+  });
+
+  // task-4: Task 3 replaced the hardcoded opening/during/closing enum with
+  // owner-defined `categories[]` per process. These four tests are the
+  // brief's Step 1, first one used verbatim.
+  describe('grouping by category label across processes (task-4)', () => {
+    it('merges two processes that use the same section name', async () => {
+      getOpsToday.mockResolvedValue({ date: '2026-08-14', runs: [
+        { id: 'r1', processId: 'p1', processName: 'Daily', entries: [entry({ taskId: 't1', label: 'Machine flush', category: 'opening', categoryLabel: 'Opening' })] },
+        { id: 'r2', processId: 'p2', processName: 'Weekly', entries: [entry({ taskId: 't2', label: 'Degrease hood', category: 'opening-2', categoryLabel: 'Opening' })] },
+      ] });
+      render(<OpsPage />);
+      const headings = await screen.findAllByRole('heading', { level: 2 });
+      expect(headings.filter((h) => /^Opening$/.test(h.textContent))).toHaveLength(1);
+      expect(screen.getByText('Machine flush')).toBeInTheDocument();
+      expect(screen.getByText('Degrease hood')).toBeInTheDocument();
+    });
+
+    // Deliberately differs from the test above in BOTH case and trailing
+    // whitespace at once ('Opening' vs 'opening ') so a fold-only or a
+    // trim-only normalizer would still fail this — `normalizeCategory` does
+    // both. Asserts the TOTAL heading count, not a filtered count: a version
+    // that fails to fold would render two separate `<h2>`s ("Opening" and
+    // "opening "), and a regex anchored on the exact-case string
+    // `/^Opening$/` would still only match one of them, silently passing —
+    // exactly the loose-matcher trap the brief warns about. Counting all
+    // headings has no such blind spot.
+    it('merges labels differing only in case or trailing space', async () => {
+      getOpsToday.mockResolvedValue({ date: '2026-08-14', runs: [
+        { id: 'r1', processId: 'p1', processName: 'Daily', entries: [entry({ taskId: 't1', label: 'Machine flush', category: 'opening', categoryLabel: 'Opening' })] },
+        { id: 'r2', processId: 'p2', processName: 'Weekly', entries: [entry({ taskId: 't2', label: 'Degrease hood', category: 'opening-2', categoryLabel: 'opening ' })] },
+      ] });
+      render(<OpsPage />);
+      const headings = await screen.findAllByRole('heading', { level: 2 });
+      expect(headings).toHaveLength(1);
+      // First-use wins the displayed spelling: process p1 used 'Opening'
+      // first, so that's what renders, not p2's 'opening '.
+      expect(headings[0].textContent).toBe('Opening');
+      expect(screen.getByText('Machine flush')).toBeInTheDocument();
+      expect(screen.getByText('Degrease hood')).toBeInTheDocument();
+    });
+
+    it('keeps a section no other process has', async () => {
+      getOpsToday.mockResolvedValue({ date: '2026-08-14', runs: [
+        { id: 'r1', processId: 'p1', processName: 'Daily', entries: [entry({ taskId: 't1', label: 'Machine flush', category: 'opening', categoryLabel: 'Opening' })] },
+        { id: 'r2', processId: 'p2', processName: 'Supplier visits', entries: [entry({ taskId: 't2', label: 'Check supplier invoice', category: 'supplier-day', categoryLabel: 'Supplier day' })] },
+      ] });
+      render(<OpsPage />);
+      const headings = await screen.findAllByRole('heading', { level: 2 });
+      expect(headings.map((h) => h.textContent)).toEqual(['Opening', 'Supplier day']);
+      expect(within(screen.getByTestId('ops-phase-supplier-day')).getByText('Check supplier invoice')).toBeInTheDocument();
+    });
+
+    // Insertion order and alphabetical order deliberately DISAGREE here
+    // (first-use is Zebra, Apple, Middle; alphabetical would be Apple,
+    // Middle, Zebra) so this cannot pass against a sort nobody wrote — a
+    // fixture where the two orders happen to coincide would let an
+    // accidental `.sort()` slip through undetected.
+    it('orders sections by first use, then position within that process', async () => {
+      getOpsToday.mockResolvedValue({ date: '2026-08-14', runs: [
+        { id: 'r1', processId: 'p1', processName: 'Daily', entries: [
+          entry({ taskId: 't1', label: 'Check zebra crossing sign', category: 'zebra', categoryLabel: 'Zebra checks' }),
+          entry({ taskId: 't2', label: 'Check apple crates', category: 'apple', categoryLabel: 'Apple checks' }),
+        ] },
+        // p2 introduces 'Middle checks', a section neither p1 nor anything
+        // seen so far has — it must land AFTER p1's two sections (first use
+        // is later), not interleaved alphabetically between Apple and Zebra.
+        { id: 'r2', processId: 'p2', processName: 'Weekly', entries: [
+          entry({ taskId: 't3', label: 'Check middle shelf stock', category: 'middle', categoryLabel: 'Middle checks' }),
+        ] },
+      ] });
+      render(<OpsPage />);
+      const headings = await screen.findAllByRole('heading', { level: 2 });
+      expect(headings.map((h) => h.textContent)).toEqual(['Zebra checks', 'Apple checks', 'Middle checks']);
+    });
   });
 });
 

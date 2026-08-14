@@ -13,17 +13,14 @@ import OpsBuilder from '../../components/ops/OpsBuilder.jsx';
 
 const todayYmd = () => new Date().toLocaleDateString('en-CA'); // browser-local 'YYYY-MM-DD'
 
-const PHASE_ORDER = ['opening', 'during', 'closing'];
-// Brief's own wording (task-7 brief, Step 4): "Opening / During the day /
-// Closing". An earlier draft renamed these to "Start of day"/"End of day" to
-// dodge a getByText collision with a task labelled "Opening photo"/"Closing
-// clean" sitting in the same phase — but that was a workaround for a loose
-// test QUERY, not a real naming conflict, and it left the copy answering to
-// the test instead of the other way round (task-7 review, Important 4). The
-// test now targets `<h2>` elements specifically via `getByRole('heading',
-// ...)`, which a task label can never match, so the collision this dodged is
-// gone and the copy is back to the brief's own words.
-const PHASE_LABEL = { opening: 'Opening', during: 'During the day', closing: 'Closing' };
+/** Trim and case-fold, so "Opening" and "opening " are one section rather than
+ *  two. Same rule chainOfferResolver.normalizeName uses for dish names. */
+const normalizeCategory = (s) => String(s ?? '').trim().toLowerCase();
+
+// task-4: categories are now owner-defined per process (Task 1), so there is
+// no fixed enum to sort by any more — the old PHASE_ORDER/PHASE_LABEL pair is
+// gone. See the `sections` memo below for how display order is derived
+// instead (first use wins, no sort).
 
 function formatDoneAt(iso) {
   if (!iso) return '';
@@ -63,7 +60,7 @@ function IconPhoto() {
   );
 }
 
-/** One task row inside a phase card — label, who it's for, status, and the tick control. */
+/** One task row inside a section card — label, who it's for, status, and the tick control. */
 function TaskRow({ entry, onComplete, submitting, rowError, showProcessName }) {
   const [note, setNote] = useState('');
   const [photoFile, setPhotoFile] = useState(null);
@@ -97,8 +94,9 @@ function TaskRow({ entry, onComplete, submitting, rowError, showProcessName }) {
         </div>
         <p className="mt-0.5 text-xs text-gray-500">For: {assigneeLabel(entry.assignee)}</p>
         {/* More than one process is running today (task-7 review, Minor 12):
-            the phase view merges every process's tasks into one section, so
-            without this a task gives no hint which checklist it came from. */}
+            a shared-name section merges every process's tasks that land in
+            it, so without this a task gives no hint which checklist it came
+            from. */}
         {showProcessName && entry.processName && (
           <p className="mt-0.5 text-xs text-gray-400">{entry.processName}</p>
         )}
@@ -237,23 +235,32 @@ export default function OpsPage() {
   // Flatten every run's entries into one list, tagged with which run (and
   // process) they belong to — a task row needs its parent run's id to tick,
   // and an outlet with more than one process still gets one merged view per
-  // phase rather than one section per process.
+  // section name rather than one section per process.
   const taggedEntries = useMemo(
     () => runs.flatMap((run) => run.entries.map((e) => ({ ...e, runId: run.id, processName: run.processName }))),
     [runs],
   );
 
-  const phases = useMemo(() => {
-    const byPhase = new Map();
+  const sections = useMemo(() => {
+    // Insertion order IS the display order: runs arrive in process creation
+    // order and entries in category order within each, so the first process to
+    // use a name fixes where that section sits. A Map preserves that for free.
+    //
+    // Grouped on the label, not the key (task-4 brief): categories are scoped
+    // per process, so two processes that both call a section "Opening" have
+    // DIFFERENT keys — grouping by key would render two "Opening" headings
+    // side by side, which is the exact jumble custom categories exist to
+    // prevent. `categoryLabel` carries a three-layer server-side fallback
+    // (Task 3) so it is populated even for runs materialised before the
+    // category migration ran; `e.category` is the last-resort fallback here
+    // only for the theoretical case both are empty.
+    const byLabel = new Map();
     for (const e of taggedEntries) {
-      if (!byPhase.has(e.phase)) byPhase.set(e.phase, []);
-      byPhase.get(e.phase).push(e);
+      const norm = normalizeCategory(e.categoryLabel || e.category);
+      if (!byLabel.has(norm)) byLabel.set(norm, { label: e.categoryLabel || e.category, entries: [] });
+      byLabel.get(norm).entries.push(e);
     }
-    // Known phases first, in the fixed order; anything unrecognised still shows
-    // rather than silently vanishing.
-    const known = PHASE_ORDER.filter((p) => byPhase.has(p)).map((p) => [p, byPhase.get(p)]);
-    const rest = [...byPhase.entries()].filter(([p]) => !PHASE_ORDER.includes(p));
-    return [...known, ...rest];
+    return [...byLabel.values()];
   }, [taggedEntries]);
 
   // More than one process running today (task-7 review, Minor 12) — only
@@ -304,9 +311,9 @@ export default function OpsPage() {
   const doneCount = (entries) => entries.filter((e) => e.status === 'done').length;
 
   return (
-    // Wider on Build: a task row (label + phase + assignee + proof + system
-    // signal + the RecurrenceEditor) needs real horizontal room, where
-    // Today's phase list reads better narrow and centered like a phone
+    // Wider on Build: a task row (label + category + assignee + proof +
+    // system signal + the RecurrenceEditor) needs real horizontal room, where
+    // Today's section list reads better narrow and centered like a phone
     // screen (max-w-2xl, unchanged from task-7).
     <div className={`mx-auto ${activeTab === 'build' ? 'max-w-4xl' : 'max-w-2xl'}`}>
       <PageHeader
@@ -366,7 +373,7 @@ export default function OpsPage() {
               <SkeletonCard />
               <SkeletonCard />
             </div>
-          ) : phases.length === 0 && !pageError ? (
+          ) : sections.length === 0 && !pageError ? (
             <EmptyState
               icon={<IconClipboardList />}
               title="No operations set up yet."
@@ -374,34 +381,43 @@ export default function OpsPage() {
             />
           ) : (
             <div className="space-y-4">
-              {phases.map(([phase, entries]) => (
-                // The outer div (not Card, which does not forward arbitrary
-                // props) carries data-testid (task-7 review, Important 4): a
-                // stable, semantic hook for tests to scope assertions to ONE
-                // phase section — the heading text alone is ambiguous once two
-                // phases can share a word (e.g. a future "Opening checks" task
-                // inside "Closing").
-                <div key={phase} data-testid={`ops-phase-${phase}`}>
-                  <Card padding="none" className="overflow-hidden">
-                    <div className="flex items-center justify-between border-b border-gray-100 bg-surface-50 px-4 py-3">
-                      <h2 className="text-sm font-semibold text-gray-900">{PHASE_LABEL[phase] || phase}</h2>
-                      <span className="text-xs font-medium text-gray-500">{doneCount(entries)}/{entries.length}</span>
-                    </div>
-                    <div className="px-4">
-                      {entries.map((entry) => (
-                        <TaskRow
-                          key={`${entry.runId}:${entry.taskId}`}
-                          entry={entry}
-                          submitting={!!submitting[`${entry.runId}:${entry.taskId}`]}
-                          rowError={rowErrors[`${entry.runId}:${entry.taskId}`]}
-                          onComplete={handleComplete}
-                          showProcessName={showProcessName}
-                        />
-                      ))}
-                    </div>
-                  </Card>
-                </div>
-              ))}
+              {sections.map((section) => {
+                // Keyed and testid'd on the normalised label, not the raw
+                // (per-process, non-shared) category key — two processes
+                // whose owner both typed "Opening" merge into the same
+                // section here, so their entries must land under the same
+                // key too. Spaces collapse to hyphens purely for a tidier
+                // attribute value; the underlying grouping is unaffected.
+                const norm = normalizeCategory(section.label);
+                const testId = `ops-phase-${norm.replace(/\s+/g, '-')}`;
+                return (
+                  // The outer div (not Card, which does not forward arbitrary
+                  // props) carries data-testid (task-7 review, Important 4): a
+                  // stable, semantic hook for tests to scope assertions to ONE
+                  // section — the heading text alone is ambiguous once two
+                  // sections can share a word.
+                  <div key={norm} data-testid={testId}>
+                    <Card padding="none" className="overflow-hidden">
+                      <div className="flex items-center justify-between border-b border-gray-100 bg-surface-50 px-4 py-3">
+                        <h2 className="text-sm font-semibold text-gray-900">{section.label}</h2>
+                        <span className="text-xs font-medium text-gray-500">{doneCount(section.entries)}/{section.entries.length}</span>
+                      </div>
+                      <div className="px-4">
+                        {section.entries.map((entry) => (
+                          <TaskRow
+                            key={`${entry.runId}:${entry.taskId}`}
+                            entry={entry}
+                            submitting={!!submitting[`${entry.runId}:${entry.taskId}`]}
+                            rowError={rowErrors[`${entry.runId}:${entry.taskId}`]}
+                            onComplete={handleComplete}
+                            showProcessName={showProcessName}
+                          />
+                        ))}
+                      </div>
+                    </Card>
+                  </div>
+                );
+              })}
             </div>
           )}
         </>
