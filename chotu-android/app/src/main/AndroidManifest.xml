@@ -28,12 +28,31 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!--
+      Needed for ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, which asks Doze to
+      leave Chotu alone — without this the intent throws at runtime. Play Store
+      policy restricts declaring it; we sideload, like the print agent.
+      This is Android's own limiter. OEM background killers (MIUI, ColorOS,
+      Funtouch) are separate and unreachable by any API — see SetupActivity.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+
+        <activity
+            android:name=".setup.SetupActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <service
             android:name=".service.ChotuService"
