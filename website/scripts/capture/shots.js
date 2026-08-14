@@ -24,7 +24,7 @@
 
 const POS_VIEWPORT = { width: 1440, height: 1080 };
 const POS_CLIP = { x: 0, y: 0, width: 1440, height: 1080 };
-const POS_WIDTH = 1000;
+const POS_WIDTH = 1400;
 
 const DISMISS = [
   { type: 'click', target: 'role:button/Not now', optional: true },
