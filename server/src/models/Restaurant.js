@@ -85,6 +85,15 @@ const RestaurantSchema = new Schema(
       default: null,
     },
     settings: {
+      /**
+       * Owner opt-outs, keyed by plan-feature name: `{ digest: false }`.
+       *
+       * The third and last layer in `getPlanFeatures()` — it can only SUBTRACT from
+       * what the tier and any hand-granted overrides allow, so a `true` here grants
+       * nothing. Absent on every store that has not visited the Smart Features
+       * screen, which is what makes the layer safe to deploy.
+       */
+      smartFeatures: { type: Schema.Types.Mixed },
       deliveryEnabled: { type: Boolean, default: false },
       deliveryCharge: { type: Number, default: 0 },
       deliveryRadius: { type: Number, default: 5 },
@@ -178,6 +187,12 @@ const RestaurantSchema = new Schema(
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
         cafeMode: { type: Boolean, default: false },
+        /**
+         * Group identical items across open orders onto one card (four lattes made
+         * together), or give every order its own ticket. Default true — that is what
+         * every counter kitchen does today, so an unset value must not change a board.
+         */
+        batchItems: { type: Boolean, default: true },
         autoFireBufferMinutes: { type: Number, default: 3 },
         mode: { type: String, enum: ['kds', 'kot_only'], default: 'kds' },
         stations: {
@@ -726,6 +741,8 @@ const RestaurantSchema = new Schema(
        * a stray printerKey can never quietly split a live kitchen's slips in two.
        */
       kotStationRouting: { type: Boolean, default: false },
+      /** Shows the Smart Features settings screen. Off everywhere until piloted. */
+      smartFeatures: { type: Boolean, default: false },
       /**
        * Per-item dine-in / takeaway / delivery restrictions filter the staff POS
        * screens. Off means today's behaviour exactly, including SpotMap's

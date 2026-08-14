@@ -4,7 +4,7 @@ import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
 import { validateSlug } from '../utils/slug.js';
 import { generateDeliveryQRPng } from '../services/qr.service.js';
-import { hasPlanFeature } from '../config/plans.js';
+import { hasPlanFeature, PLAN_FEATURES } from '../config/plans.js';
 import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } from '../services/push.service.js';
 import { encryptSecret } from '../services/payment.service.js';
 import { validateTreeNodes } from '../utils/validateTreeNodes.js';
@@ -269,7 +269,26 @@ export async function patchMe(req, res, next) {
         // Both are range-checked / sanitised further down, once merged.
         if (k.autoFireBufferMinutes !== undefined) validKitchen.autoFireBufferMinutes = k.autoFireBufferMinutes;
         if (Array.isArray(k.stations)) validKitchen.stations = k.stations;
+        if (typeof k.batchItems === 'boolean') validKitchen.batchItems = k.batchItems;
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
+      }
+      if (incoming.smartFeatures !== undefined) {
+        // Owner opt-outs, merged onto what is stored so switching one feature off
+        // does not wipe the rest. Only known feature keys, only booleans, and never
+        // the commercial limits — see getPlanFeatures() for why this can subtract
+        // but never grant. Junk (a string, an array, null) leaves the map untouched.
+        const sf = incoming.smartFeatures;
+        if (sf && typeof sf === 'object' && !Array.isArray(sf)) {
+          const featureKeys = Object.keys(PLAN_FEATURES.starter);
+          const validSmart = {};
+          for (const key of Object.keys(sf)) {
+            if (!featureKeys.includes(key) || key === 'tableLimit' || key === 'orderLimit') continue;
+            if (typeof sf[key] === 'boolean') validSmart[key] = sf[key];
+          }
+          incoming.smartFeatures = { ...(current?.settings?.smartFeatures || {}), ...validSmart };
+        } else {
+          delete incoming.smartFeatures;
+        }
       }
       if (incoming.inventory && typeof incoming.inventory === 'object') {
         const validInv = {};
