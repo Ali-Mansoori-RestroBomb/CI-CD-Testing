@@ -105,7 +105,10 @@ describe('OpsBuilder', () => {
     // left the original version green. Proof is meaningless when no one
     // taps the task by hand, so the control has to actually be disabled,
     // not just captioned as if it were.
-    expect(screen.getByLabelText(/proof for stock checked/i)).toBeDisabled();
+    // RENAMED (task-6): "Proof" -> "What staff must attach" is the whole
+    // point of this task's relabelling — the accessible name changed with
+    // it, so this query changed with it too, not just the fixture.
+    expect(screen.getByLabelText(/what staff must attach for stock checked/i)).toBeDisabled();
   });
 });
 
@@ -466,5 +469,144 @@ describe('OpsBuilder — sortedCategories vs array position (review round 2, Imp
     expect(values).toEqual(['c', 'a', 'b']);
     // 'c' (Charlie, order 0) is the default — not 'b' (Bravo, array position 0).
     expect(section.value).toBe('c');
+  });
+});
+
+// task-6: plain language, inline hints, progressive disclosure. The owner
+// opening this screen is a restaurant operator, not a developer — "Proof"
+// and "System signal" used to be bare, unexplained dropdowns; this task
+// relabels them, adds a hint under every field, and hides everything but
+// Task + Section behind "More options" unless the row already needs to show
+// more (task-6-brief.md's two load-bearing rules).
+describe('OpsBuilder — plain language, hints, progressive disclosure (task-6)', () => {
+  // A task carrying every default `newTask` seeds — the shape "a plain daily
+  // task" means in practice. Same six required fields every other fixture in
+  // this file uses, just none of them non-default.
+  const DEFAULT_TASK = {
+    _id: 'pd1', label: 'Wipe counters', category: 'opening', proof: 'none',
+    recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' },
+  };
+  const DEFAULT_TASK_PROCESS = {
+    _id: 'pdflt', name: 'Default task process', isActive: true,
+    categories: DEFAULT_CATEGORIES, tasks: [DEFAULT_TASK],
+  };
+
+  it('a plain daily task starts collapsed', async () => {
+    // label + section only; proof/signal/recurrence/assignee behind More options.
+    listOpsProcesses.mockResolvedValue({ processes: [DEFAULT_TASK_PROCESS] });
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Wipe counters');
+    expect(screen.queryByLabelText(/what staff must attach/i)).toBeNull();
+    expect(screen.queryByLabelText(/tick itself when/i)).toBeNull();
+    expect(screen.queryByLabelText(/assign wipe counters to/i)).toBeNull();
+    expect(screen.queryByRole('group', { name: /repeats/i })).toBeNull();
+    // Task + Section are the two fields the brief says stay visible regardless.
+    expect(screen.getByDisplayValue('Wipe counters')).toBeInTheDocument();
+    expect(screen.getByLabelText(/section for wipe counters/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^more options$/i })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  // ONE TEST PER TRIGGER (task-6 brief's own test-hygiene note): a single
+  // test that set all four non-defaults at once and asserted "something is
+  // expanded" would still pass if three of the four `hasNonDefaultConfig`
+  // branches were dead code — only the fourth would be doing any work. Each
+  // of these four fixtures changes exactly ONE field off the default.
+  it('a task that already needs a photo starts expanded', async () => {
+    // Otherwise the requirement is invisible behind a collapsed control,
+    // which is worse than the crowding the collapse fixes.
+    const task = { ...DEFAULT_TASK, _id: 'pt1', label: 'Proof task', proof: 'photo' };
+    listOpsProcesses.mockResolvedValue({ processes: [{ ...DEFAULT_TASK_PROCESS, tasks: [task] }] });
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Proof task');
+    expect(await screen.findByLabelText(/what staff must attach/i)).toBeInTheDocument();
+  });
+
+  it('a task fed by a system signal starts expanded', async () => {
+    const task = { ...DEFAULT_TASK, _id: 'pt2', label: 'Signal task', autoSource: 'stock_submitted' };
+    listOpsProcesses.mockResolvedValue({ processes: [{ ...DEFAULT_TASK_PROCESS, tasks: [task] }] });
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Signal task');
+    expect(await screen.findByLabelText(/tick itself when/i)).toBeInTheDocument();
+  });
+
+  it('a task with a non-daily recurrence starts expanded', async () => {
+    const task = { ...DEFAULT_TASK, _id: 'pt3', label: 'Weekly task', recurrence: { kind: 'weekly', daysOfWeek: [1] } };
+    listOpsProcesses.mockResolvedValue({ processes: [{ ...DEFAULT_TASK_PROCESS, tasks: [task] }] });
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Weekly task');
+    expect(await screen.findByRole('group', { name: /repeats/i })).toBeInTheDocument();
+  });
+
+  it('a task with an explicit (non-manager) assignee starts expanded', async () => {
+    const task = { ...DEFAULT_TASK, _id: 'pt4', label: 'Assigned task', assignee: { kind: 'role', role: 'kitchen' } };
+    listOpsProcesses.mockResolvedValue({ processes: [{ ...DEFAULT_TASK_PROCESS, tasks: [task] }] });
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Assigned task');
+    expect(await screen.findByLabelText(/assign assigned task to/i)).toBeInTheDocument();
+  });
+
+  it('"More options" is a real toggle button that flips aria-expanded and reveals the rest', async () => {
+    const user = userEvent.setup();
+    listOpsProcesses.mockResolvedValue({ processes: [DEFAULT_TASK_PROCESS] });
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Wipe counters');
+    const toggle = screen.getByRole('button', { name: /^more options$/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: /^fewer options$/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/what staff must attach for wipe counters/i)).toBeInTheDocument();
+  });
+
+  // Brief's own Step-1 example, verbatim shape — kept, but see the report for
+  // why this alone is a weak test: the strings it checks for are constants
+  // this same change just typed in, so it mostly proves the copy was pasted,
+  // not that it reaches the right control. The next test is the real one.
+  it('explains each field without being asked', async () => {
+    // Uses the shared beforeEach fixture (PROCESS.tasks[0]: proof 'photo',
+    // assignee 'supervisor') — already non-default on two counts, so the row
+    // is expanded on mount with no click needed.
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Opening photo');
+    expect(screen.getByText(/what staff will see on their phone/i)).toBeInTheDocument();
+    expect(screen.getByText(/where this sits in the day/i)).toBeInTheDocument();
+    expect(screen.getByText(/anyone with this role can tick it/i)).toBeInTheDocument();
+    expect(screen.getByText(/nothing, a short note, or a photo/i)).toBeInTheDocument();
+    expect(screen.getByText(/RestroBomb already sees this happen/i)).toBeInTheDocument();
+    expect(screen.getByText(/which days this appears/i)).toBeInTheDocument();
+  });
+
+  // The test that actually matters (task-6 brief's test-hygiene note): a
+  // hint sitting next to its control by coincidence of DOM order is not the
+  // same as a hint a screen reader will announce FOR that control. Asserting
+  // `toHaveAccessibleDescription` fails if the hint's `id` and the control's
+  // `aria-describedby` ever drift apart — e.g. two `useId()` calls swapped,
+  // or a hint moved to a sibling row — in a way `getByText` never would.
+  it('associates each hint with its control via an accessible description, not just nearby text', async () => {
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Opening photo');
+
+    const taskInput = screen.getByLabelText(/^task$/i);
+    expect(taskInput).toHaveAccessibleDescription('What staff will see on their phone');
+
+    const section = screen.getByLabelText(/section for opening photo/i);
+    expect(section).toHaveAccessibleDescription('Where this sits in the day');
+
+    const assignee = screen.getByLabelText(/assign opening photo to/i);
+    expect(assignee).toHaveAccessibleDescription('Anyone with this role can tick it — the record shows who did');
+
+    const proof = screen.getByLabelText(/what staff must attach for opening photo/i);
+    expect(proof).toHaveAccessibleDescription('Nothing, a short note, or a photo');
+
+    const autoSource = screen.getByLabelText(/tick itself when… for opening photo/i);
+    expect(autoSource).toHaveAccessibleDescription('RestroBomb already sees this happen, so nobody re-declares it');
+
+    // RecurrenceEditor owns its own internal "Repeats" label/select and this
+    // task's brief scopes the edit to OpsBuilder.jsx only, so the hint is
+    // wired to a wrapping `role="group"` rather than the inner <select> —
+    // still a real accessible-description association, just at the
+    // composite-widget boundary instead of on the leaf control.
+    const recurrenceGroup = screen.getByRole('group', { name: /repeats/i });
+    expect(recurrenceGroup).toHaveAccessibleDescription('Which days this appears. Every day unless you narrow it');
   });
 });

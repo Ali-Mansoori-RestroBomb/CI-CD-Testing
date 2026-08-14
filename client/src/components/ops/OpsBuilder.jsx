@@ -130,6 +130,31 @@ function assigneeFromValue(v) {
   return { kind: 'role', role: v.slice(5) };
 }
 
+/** `newTask` seeds `{ kind: 'role', role: 'manager' }` — the assignee a fresh
+ *  row carries before anyone touches it. "Explicit" (task-6 brief, the
+ *  expand-on-non-default rule) means anything that isn't that starting
+ *  point: a named person, or a role the owner picked on purpose. */
+function isDefaultAssignee(assignee) {
+  return !assignee || (assignee.kind !== 'staff' && (!assignee.role || assignee.role === 'manager'));
+}
+
+/** task-6 brief: a row that already carries a non-default value must open
+ *  expanded — collapsing an existing photo requirement or system signal
+ *  behind "More options" makes it invisible, worse than the crowding the
+ *  collapse fixes. Four independent triggers, matched to `newTask`'s own
+ *  defaults (`proof: 'none'`, no `autoSource`, `recurrence: { kind: 'daily' }`,
+ *  assignee the role manager) so a freshly-added blank row — which carries
+ *  exactly those defaults — starts collapsed, and nothing else does by
+ *  accident. */
+function hasNonDefaultConfig(task) {
+  const hasProof = !!task.proof && task.proof !== 'none';
+  const hasAutoSource = !!task.autoSource;
+  const kind = task.recurrence?.kind;
+  const nonDailyRecurrence = !!kind && kind !== 'daily';
+  const hasExplicitAssignee = !isDefaultAssignee(task.assignee);
+  return hasProof || hasAutoSource || nonDailyRecurrence || hasExplicitAssignee;
+}
+
 /** Outgoing shape for one task. `_id` and `order` are the two fields that are
  *  silently lost if they are not sent back explicitly — see the module
  *  docblock. `autoSource` is only included when actually set: sending
@@ -193,9 +218,31 @@ function IconTrash({ className = 'h-4 w-4' }) {
   );
 }
 
-/** One task row: label, section, assignee, proof, an optional system signal, and its RecurrenceEditor. */
+/** One task row: label, section, assignee, proof, an optional system signal, and its
+ *  RecurrenceEditor. Task and Section stay visible unconditionally — everything else
+ *  (Assigned to / What staff must attach / Tick itself when… / Repeats) sits behind a
+ *  "More options" disclosure, defaulting open only when the row already needs it
+ *  (`hasNonDefaultConfig`). Fields that are collapsed are not rendered at all, not just
+ *  visually hidden — a `<select>` a screen reader (or a `queryBy*` in a test) can still
+ *  find behind `display:none` would be a control that's "there" and "not there" at the
+ *  same time, which is worse than picking one honestly. */
 function TaskRow({ task, index, staff, categories, onChange, onRemove }) {
   const taskLabelId = useId();
+  const taskHintId = useId();
+  const sectionHintId = useId();
+  const moreOptionsPanelId = useId();
+  const assigneeHintId = useId();
+  const proofHintId = useId();
+  const autoSourceHintId = useId();
+  const recurrenceHintId = useId();
+
+  // Lazy initializer: read once, at mount, from whatever this row already
+  // carries. Deliberately NOT recomputed on every render — an owner who
+  // manually collapses an already-expanded row (say, after reading the
+  // photo-proof requirement once) should stay collapsed on the next
+  // keystroke, not get yanked back open because `task.proof` is still
+  // 'photo'. The rule is about the row's INITIAL state, not a live one.
+  const [expanded, setExpanded] = useState(() => hasNonDefaultConfig(task));
   // Falls back to a 1-based row NUMBER, not the bare word "task" (task-8
   // review round 2, Minor 8): two freshly-added blank rows both had
   // `task.label || 'task'` before this fix, so their Remove/Assign controls
@@ -279,8 +326,10 @@ function TaskRow({ task, index, staff, categories, onChange, onRemove }) {
             value={task.label}
             onChange={(e) => onChange({ label: e.target.value })}
             placeholder="e.g. Fridge temperature check"
+            aria-describedby={taskHintId}
             className={fieldClass}
           />
+          <p id={taskHintId} className="mt-1 text-[11px] text-gray-500">What staff will see on their phone</p>
         </div>
         <button
           type="button"
@@ -292,88 +341,145 @@ function TaskRow({ task, index, staff, categories, onChange, onRemove }) {
         </button>
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div>
-          <label className={labelClass}>Section</label>
-          <select
-            aria-label={`Section for ${label}`}
-            value={currentCategory}
-            onChange={(e) => onChange({ category: e.target.value })}
-            className={fieldClass}
-          >
-            {isUnknownCategory && (
-              <option value={currentCategory}>{unknownCategoryLabel}</option>
-            )}
-            {(categories || []).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-          </select>
-        </div>
-
-        <div>
-          {/* Visible label stays static ("Assigned to") even though many rows
-              render side by side — the per-task wording lives in aria-label
-              below, which is what the accessible name (and this feature's
-              tests) actually key off. Repeating the dynamic text visually on
-              every row read as noisy once a process has more than a couple
-              of tasks. */}
-          <label className={labelClass}>Assigned to</label>
-          <select
-            aria-label={`Assign ${label} to`}
-            value={currentAssignee}
-            onChange={(e) => onChange({ assignee: assigneeFromValue(e.target.value) })}
-            className={fieldClass}
-          >
-            {isUnknownAssignee && <option value={currentAssignee}>{unknownAssigneeLabel}</option>}
-            <optgroup label="Role">
-              {ROLES.map((r) => <option key={r} value={`role:${r}`}>{ROLE_LABEL[r]}</option>)}
-            </optgroup>
-            {staff.length > 0 && (
-              <optgroup label="Team member">
-                {staff.map((s) => (
-                  <option key={s._id} value={`staff:${s._id}`}>
-                    {s.name}{s.role ? ` · ${s.role}` : ''}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        </div>
-
-        <div>
-          <label className={labelClass}>Proof</label>
-          <select
-            aria-label={`Proof for ${label}`}
-            value={task.proof}
-            disabled={!!task.autoSource}
-            onChange={(e) => onChange({ proof: e.target.value })}
-            className={`${fieldClass} disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400`}
-          >
-            {PROOFS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-          </select>
-        </div>
-
-        <div>
-          <label className={labelClass}>System signal</label>
-          <select
-            aria-label={`System signal for ${label}`}
-            value={task.autoSource || ''}
-            onChange={(e) => onChange({ autoSource: e.target.value || undefined })}
-            className={fieldClass}
-          >
-            <option value="">None — hand-ticked</option>
-            {AUTO_SOURCES.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
-          </select>
-        </div>
+      {/* Task + Section are the only two fields shown unconditionally — task-6
+          brief: "Collapsed shows Task + Section." Everything else (who it's
+          assigned to, what proof it needs, whether the system ticks it, how
+          it repeats) is a decision most rows never need to touch, so it sits
+          behind "More options" below rather than crowding every row on the
+          screen with four dropdowns most owners will never open. */}
+      <div className="mt-3 max-w-xs">
+        <label className={labelClass}>Section</label>
+        <select
+          aria-label={`Section for ${label}`}
+          aria-describedby={sectionHintId}
+          value={currentCategory}
+          onChange={(e) => onChange({ category: e.target.value })}
+          className={fieldClass}
+        >
+          {isUnknownCategory && (
+            <option value={currentCategory}>{unknownCategoryLabel}</option>
+          )}
+          {(categories || []).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+        </select>
+        <p id={sectionHintId} className="mt-1 text-[11px] text-gray-500">Where this sits in the day</p>
       </div>
 
-      {task.autoSource && (
-        <p className="mt-2 text-xs font-medium text-primary-700">
-          Ticked by the system — proof is disabled because no one taps this one.
-        </p>
+      <div className="mt-3">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={moreOptionsPanelId}
+          onClick={() => setExpanded((v) => !v)}
+          className="text-xs font-semibold text-primary-600 transition hover:text-primary-700"
+        >
+          {expanded ? 'Fewer options' : 'More options'}
+        </button>
+      </div>
+
+      {expanded && (
+        <div id={moreOptionsPanelId} className="mt-3 space-y-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div>
+              {/* Visible label stays static ("Assigned to") even though many rows
+                  render side by side — the per-task wording lives in aria-label
+                  below, which is what the accessible name (and this feature's
+                  tests) actually key off. Repeating the dynamic text visually on
+                  every row read as noisy once a process has more than a couple
+                  of tasks. */}
+              <label className={labelClass}>Assigned to</label>
+              <select
+                aria-label={`Assign ${label} to`}
+                aria-describedby={assigneeHintId}
+                value={currentAssignee}
+                onChange={(e) => onChange({ assignee: assigneeFromValue(e.target.value) })}
+                className={fieldClass}
+              >
+                {isUnknownAssignee && <option value={currentAssignee}>{unknownAssigneeLabel}</option>}
+                <optgroup label="Role">
+                  {ROLES.map((r) => <option key={r} value={`role:${r}`}>{ROLE_LABEL[r]}</option>)}
+                </optgroup>
+                {staff.length > 0 && (
+                  <optgroup label="Team member">
+                    {staff.map((s) => (
+                      <option key={s._id} value={`staff:${s._id}`}>
+                        {s.name}{s.role ? ` · ${s.role}` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              <p id={assigneeHintId} className="mt-1 text-[11px] text-gray-500">
+                Anyone with this role can tick it — the record shows who did
+              </p>
+            </div>
+
+            <div>
+              {/* Relabelled from the bare "Proof" (task-6 brief) — the
+                  accessible name still carries the per-row disambiguation
+                  ("... for {label}") the same way "Assigned to" does above,
+                  it just leads with the words an owner actually reads. */}
+              <label className={labelClass}>What staff must attach</label>
+              <select
+                aria-label={`What staff must attach for ${label}`}
+                aria-describedby={proofHintId}
+                value={task.proof}
+                disabled={!!task.autoSource}
+                onChange={(e) => onChange({ proof: e.target.value })}
+                className={`${fieldClass} disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400`}
+              >
+                {PROOFS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+              </select>
+              <p id={proofHintId} className="mt-1 text-[11px] text-gray-500">Nothing, a short note, or a photo</p>
+            </div>
+
+            <div>
+              {/* Relabelled from the bare "System signal" (task-6 brief) —
+                  same disambiguation pattern as the two fields above. */}
+              <label className={labelClass}>Tick itself when…</label>
+              <select
+                aria-label={`Tick itself when… for ${label}`}
+                aria-describedby={autoSourceHintId}
+                value={task.autoSource || ''}
+                onChange={(e) => onChange({ autoSource: e.target.value || undefined })}
+                className={fieldClass}
+              >
+                <option value="">None — hand-ticked</option>
+                {AUTO_SOURCES.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+              </select>
+              <p id={autoSourceHintId} className="mt-1 text-[11px] text-gray-500">
+                RestroBomb already sees this happen, so nobody re-declares it
+              </p>
+            </div>
+          </div>
+
+          {task.autoSource && (
+            <p className="text-xs font-medium text-primary-700">
+              Ticked by the system — proof is disabled because no one taps this one.
+            </p>
+          )}
+
+          {/* RecurrenceEditor already renders its own "Repeats" label on the
+              kind <select> it owns — this component (task 6's brief scopes
+              the edit to OpsBuilder.jsx only) can't reach inside it to wire
+              an `aria-describedby` onto that specific control, so the hint is
+              associated with a `role="group"` wrapper instead: a legitimate,
+              commonly-used pattern for a composite widget that doesn't expose
+              its own describedby hook, and it still gives a screen reader an
+              accessible description via the exact same API
+              (`toHaveAccessibleDescription` reads it the same way). */}
+          <div
+            role="group"
+            aria-label="Repeats"
+            aria-describedby={recurrenceHintId}
+            className="border-t border-gray-100 pt-3"
+          >
+            <RecurrenceEditor value={task.recurrence} onChange={(recurrence) => onChange({ recurrence })} />
+            <p id={recurrenceHintId} className="mt-1 text-[11px] text-gray-500">
+              Which days this appears. Every day unless you narrow it
+            </p>
+          </div>
+        </div>
       )}
-
-      <div className="mt-3 border-t border-gray-100 pt-3">
-        <RecurrenceEditor value={task.recurrence} onChange={(recurrence) => onChange({ recurrence })} />
-      </div>
     </div>
   );
 }
