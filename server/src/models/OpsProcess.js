@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { RECURRENCE_KINDS } from '../services/opsRecurrence.service.js';
+import { DEFAULT_CATEGORIES } from '../services/opsCategory.service.js';
 
 const { Schema } = mongoose;
 
@@ -10,6 +11,8 @@ export const AUTO_SOURCES = [
   'stock_submitted', 'waste_logged', 'expense_recorded', 'day_closed', 'aggregator_live',
 ];
 
+/** @deprecated Superseded by per-process categories. Retained only so
+ *  migrate-ops-categories.js can recognise a pre-migration task. */
 export const OPS_PHASES = ['opening', 'during', 'closing'];
 export const OPS_PROOFS = ['none', 'note', 'photo'];
 
@@ -31,9 +34,18 @@ const AssigneeSchema = new Schema({
   staffId: { type: Schema.Types.ObjectId, ref: 'Staff', default: undefined },
 }, { _id: false });
 
+const CategorySchema = new Schema({
+  key: { type: String, required: true, trim: true },
+  label: { type: String, required: true, trim: true },
+  order: { type: Number, default: 0 },
+}, { _id: false });
+
 const TaskSchema = new Schema({
   label: { type: String, required: true, trim: true },
-  phase: { type: String, enum: OPS_PHASES, required: true },
+  /** The `key` of a category on THIS process. Validated in
+   *  opsProcess.controller.js — a task pointing at a category that does not
+   *  exist would vanish from the staff screen. */
+  category: { type: String, required: true, trim: true },
   order: { type: Number, default: 0 },
   assignee: { type: AssigneeSchema, default: () => ({ kind: 'role' }) },
   proof: { type: String, enum: OPS_PROOFS, default: 'none' },
@@ -44,6 +56,7 @@ const TaskSchema = new Schema({
 const OpsProcessSchema = new Schema({
   restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true, index: true },
   name: { type: String, required: true, trim: true },
+  categories: { type: [CategorySchema], default: () => DEFAULT_CATEGORIES.map((c) => ({ ...c })) },
   isActive: { type: Boolean, default: true },
   tasks: { type: [TaskSchema], default: [] },
 }, { timestamps: true });
