@@ -10,17 +10,19 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconClipboardList } from '../../components/icons/index.jsx';
 import OpsBuilder from '../../components/ops/OpsBuilder.jsx';
+import { groupIntoSections } from '../../utils/opsSections.js';
 
 const todayYmd = () => new Date().toLocaleDateString('en-CA'); // browser-local 'YYYY-MM-DD'
-
-/** Trim and case-fold, so "Opening" and "opening " are one section rather than
- *  two. Same rule chainOfferResolver.normalizeName uses for dish names. */
-const normalizeCategory = (s) => String(s ?? '').trim().toLowerCase();
 
 // task-4: categories are now owner-defined per process (Task 1), so there is
 // no fixed enum to sort by any more — the old PHASE_ORDER/PHASE_LABEL pair is
 // gone. See the `sections` memo below for how display order is derived
 // instead (first use wins, no sort).
+//
+// task-8: the grouping rule itself (normalise-and-fold, insertion order, no
+// sort) moved to utils/opsSections.js so StaffPreview.jsx's live builder
+// preview can share it rather than re-implement it — see that module's own
+// docblock for the two properties that must survive any future edit here.
 
 function formatDoneAt(iso) {
   if (!iso) return '';
@@ -242,25 +244,15 @@ export default function OpsPage() {
   );
 
   const sections = useMemo(() => {
-    // Insertion order IS the display order: runs arrive in process creation
-    // order and entries in category order within each, so the first process to
-    // use a name fixes where that section sits. A Map preserves that for free.
-    //
-    // Grouped on the label, not the key (task-4 brief): categories are scoped
-    // per process, so two processes that both call a section "Opening" have
-    // DIFFERENT keys — grouping by key would render two "Opening" headings
-    // side by side, which is the exact jumble custom categories exist to
-    // prevent. `categoryLabel` carries a three-layer server-side fallback
-    // (Task 3) so it is populated even for runs materialised before the
-    // category migration ran; `e.category` is the last-resort fallback here
-    // only for the theoretical case both are empty.
-    const byLabel = new Map();
-    for (const e of taggedEntries) {
-      const norm = normalizeCategory(e.categoryLabel || e.category);
-      if (!byLabel.has(norm)) byLabel.set(norm, { label: e.categoryLabel || e.category, entries: [] });
-      byLabel.get(norm).entries.push(e);
-    }
-    return [...byLabel.values()];
+    // Grouping itself now lives in utils/opsSections.js (task-8) — see that
+    // module for the two rules this depends on: normalised-label grouping
+    // (`categoryLabel` carries a three-layer server-side fallback, Task 3, so
+    // it is populated even for runs materialised before the category
+    // migration ran; `e.category` is the last-resort fallback here only for
+    // the theoretical case both are empty) and first-use insertion order
+    // (runs arrive in process creation order, entries in category order
+    // within each).
+    return groupIntoSections(taggedEntries, (e) => e.categoryLabel || e.category);
   }, [taggedEntries]);
 
   // More than one process running today (task-7 review, Minor 12) — only
@@ -382,28 +374,28 @@ export default function OpsPage() {
           ) : (
             <div className="space-y-4">
               {sections.map((section) => {
-                // Keyed and testid'd on the normalised label, not the raw
-                // (per-process, non-shared) category key — two processes
-                // whose owner both typed "Opening" merge into the same
-                // section here, so their entries must land under the same
-                // key too. Spaces collapse to hyphens purely for a tidier
-                // attribute value; the underlying grouping is unaffected.
-                const norm = normalizeCategory(section.label);
-                const testId = `ops-phase-${norm.replace(/\s+/g, '-')}`;
+                // Keyed and testid'd on `section.key` — groupIntoSections'
+                // own normalised label, not the raw (per-process, non-shared)
+                // category key — two processes whose owner both typed
+                // "Opening" merge into the same section here, so their
+                // entries must land under the same key too. Spaces collapse
+                // to hyphens purely for a tidier attribute value; the
+                // underlying grouping is unaffected.
+                const testId = `ops-phase-${section.key.replace(/\s+/g, '-')}`;
                 return (
                   // The outer div (not Card, which does not forward arbitrary
                   // props) carries data-testid (task-7 review, Important 4): a
                   // stable, semantic hook for tests to scope assertions to ONE
                   // section — the heading text alone is ambiguous once two
                   // sections can share a word.
-                  <div key={norm} data-testid={testId}>
+                  <div key={section.key} data-testid={testId}>
                     <Card padding="none" className="overflow-hidden">
                       <div className="flex items-center justify-between border-b border-gray-100 bg-surface-50 px-4 py-3">
                         <h2 className="text-sm font-semibold text-gray-900">{section.label}</h2>
-                        <span className="text-xs font-medium text-gray-500">{doneCount(section.entries)}/{section.entries.length}</span>
+                        <span className="text-xs font-medium text-gray-500">{doneCount(section.items)}/{section.items.length}</span>
                       </div>
                       <div className="px-4">
-                        {section.entries.map((entry) => (
+                        {section.items.map((entry) => (
                           <TaskRow
                             key={`${entry.runId}:${entry.taskId}`}
                             entry={entry}

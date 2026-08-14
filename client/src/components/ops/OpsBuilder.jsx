@@ -10,6 +10,7 @@ import { IconClipboardList } from '../icons/index.jsx';
 import RecurrenceEditor from './RecurrenceEditor.jsx';
 import CategoryEditor from './CategoryEditor.jsx';
 import TemplatePicker from './TemplatePicker.jsx';
+import StaffPreview from './StaffPreview.jsx';
 
 /**
  * The process builder — owner/manager sets up the daily checklist here; the
@@ -819,23 +820,39 @@ export default function OpsBuilder({ restaurantId }) {
           )}
 
           {processes.map((process) => (
-            <ProcessCard
-              key={process._id}
-              process={process}
-              staff={staff}
-              onChangeCategories={(categories) => handleChangeCategories(process._id, categories)}
-              onChangeTask={(key, patch) => handleChangeTask(process._id, key, patch)}
-              onAddTask={() => handleAddTask(process._id)}
-              onRemoveTask={(key) => handleRemoveTask(process._id, key)}
-              onSave={() => handleSave(process)}
-              onDelete={() => handleDelete(process)}
-              saving={savingId === process._id}
-              error={saveErrors[process._id]}
-              saved={!!savedFlash[process._id]}
-              templateOffered={!templateDismissed[process._id]}
-              onApplyTemplate={(template) => handleApplyTemplate(process._id, template)}
-              onStartEmpty={() => handleStartEmpty(process._id)}
-            />
+            // The live preview sits BESIDE this process's own card on a wide
+            // screen, and stacks below it on a narrow one (task-8 brief) —
+            // this wrapper owns that layout; StaffPreview itself only knows
+            // how to be a phone-shaped panel, not where it sits next to.
+            <div key={process._id} className="flex flex-col gap-4 lg:flex-row lg:items-start">
+              <div className="min-w-0 flex-1">
+                <ProcessCard
+                  process={process}
+                  staff={staff}
+                  onChangeCategories={(categories) => handleChangeCategories(process._id, categories)}
+                  onChangeTask={(key, patch) => handleChangeTask(process._id, key, patch)}
+                  onAddTask={() => handleAddTask(process._id)}
+                  onRemoveTask={(key) => handleRemoveTask(process._id, key)}
+                  onSave={() => handleSave(process)}
+                  onDelete={() => handleDelete(process)}
+                  saving={savingId === process._id}
+                  error={saveErrors[process._id]}
+                  saved={!!savedFlash[process._id]}
+                  templateOffered={!templateDismissed[process._id]}
+                  onApplyTemplate={(template) => handleApplyTemplate(process._id, template)}
+                  onStartEmpty={() => handleStartEmpty(process._id)}
+                />
+              </div>
+              <StaffPreview
+                process={process}
+                // "Another process is active" (task-8 brief) — any OTHER
+                // process for this outlet that isn't soft-deactivated, same
+                // `isActive` flag materialiseRun/materialiseAll filter on
+                // server-side (opsRun.service.js) to decide what actually
+                // runs today.
+                otherProcessActive={processes.some((p) => p._id !== process._id && p.isActive !== false)}
+              />
+            </div>
           ))}
 
           {creating ? (
