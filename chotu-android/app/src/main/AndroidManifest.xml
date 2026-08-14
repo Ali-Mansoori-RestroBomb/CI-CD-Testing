@@ -10,12 +10,19 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
 
     <!--
-      MICROPHONE, not connectedDevice. The print agent uses connectedDevice because it
-      talks to a printer; a service that CAPTURES AUDIO must declare the microphone type
-      on Android 14+, and declaring the wrong one is a runtime crash, not a warning.
+      Chotu is genuinely BOTH: it captures audio and it holds a Bluetooth SCO link,
+      so it declares microphone|connectedDevice on the service below.
+
+      MICROPHONE is the load-bearing one. The print agent declares only
+      connectedDevice because it talks to a printer. A service that CAPTURES AUDIO
+      must declare the microphone type on Android 14+, and getting it wrong fails
+      in the worst possible way: on some configurations the mic simply returns
+      SILENCE rather than throwing, so the service looks healthy, the notification
+      says "Listening", and the wake model processes an unbroken stream of zeros.
     -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -26,6 +33,13 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" />
+        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+
+        <service
+            android:name=".service.ChotuService"
+            android:foregroundServiceType="microphone|connectedDevice"
+            android:exported="false" />
+
+    </application>
 
 </manifest>
