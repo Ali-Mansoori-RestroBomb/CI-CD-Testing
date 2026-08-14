@@ -50,6 +50,7 @@ import { reconcileOrder } from '../services/orderReconcile.service.js';
 import { buildOrderItems } from '../services/orderItems.service.js';
 import { addRoundToOrder } from '../services/orderRound.service.js';
 import { buildWaveProgress } from '../utils/waveProgress.js';
+import { orderMatchesStation } from '../utils/stationFilter.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
 // The one claimed whole-order restore, shared rather than re-implemented — see
 // its JSDoc in orderApproval.controller.js, which exports it for exactly this.
@@ -2048,11 +2049,19 @@ export async function listOrders(req, res, next) {
     ]);
     let orders = orders_raw;
 
-    if (station && view === 'kitchen') {
-      orders = orders.filter((o) => {
-        if (!o.waveProgress?.length) return true;
-        return o.waveProgress.some((w) => w.stationName === station && w.status !== 'served');
-      });
+    if (station && station !== 'All' && view === 'kitchen') {
+      // Stations are not a rail-mode idea. This used to read waveProgress alone,
+      // which is written only under useRail/manualRail, so a cafe or QSR asking for
+      // a station got every order back unfiltered — and those kitchens have
+      // stations too (coffee counter, food counter, dessert station).
+      //
+      // Loaded here rather than up top: only a board that actually picked a station
+      // pays for the lookup, and 'All' is the default on every screen.
+      const stationDoc = await Restaurant.findById(restaurantId)
+        .select('settings.kitchen.stations')
+        .lean();
+      const stations = stationDoc?.settings?.kitchen?.stations || [];
+      orders = orders.filter((o) => orderMatchesStation(o, station, stations));
     }
 
     if (view === 'kitchen' && orders.length > 0) {

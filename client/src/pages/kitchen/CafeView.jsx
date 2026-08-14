@@ -92,26 +92,13 @@ export default function CafeView({
   // Guard: exclude served/terminal orders from the Ready lane
   const readyOrders = orders.filter((o) => o.status === 'ready');
 
-  // Station filtering (client-side by courseOrder)
-  const activeStationCourses = activeStation === 'All'
-    ? null
-    : stations.find((s) => s.name === activeStation)?.courseOrders || null;
-
-  const stationFilteredBatches = activeStationCourses
-    ? filteredBatches.filter((b) => b.entries?.some((e) => {
-        const order = orderMap.get(e.orderId) ?? orderMap.get(String(e.orderId));
-        const item = order?.items?.[e.itemIndex];
-        return item && activeStationCourses.includes(item.courseOrder);
-      }))
-    : filteredBatches;
-
-  const stationFilteredSingles = activeStationCourses
-    ? filteredSingles.filter((s) => s.items?.some((item) => {
-        const order = s.order;
-        const orderItem = order?.items?.find((oi) => oi.menuItemId === item.menuItemId);
-        return orderItem && activeStationCourses.includes(orderItem.courseOrder);
-      }))
-    : filteredSingles;
+  // Station filtering happens on the SERVER now — `?station=` is sent for any board,
+  // not just the rail, and the make-next payload is built from the already-filtered
+  // orders. This used to re-filter here by courseOrder, which was a second mechanism
+  // that could disagree with the first: it ignored an explicit `item.stationName`,
+  // which the server resolver honours ahead of the course.
+  const stationFilteredBatches = filteredBatches;
+  const stationFilteredSingles = filteredSingles;
 
   const makeNowCount = stationFilteredBatches.length + stationFilteredSingles.length;
 

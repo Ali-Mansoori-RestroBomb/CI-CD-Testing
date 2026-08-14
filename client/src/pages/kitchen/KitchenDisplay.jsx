@@ -166,6 +166,31 @@ export default function KitchenDisplay() {
       <PullIndicator state={pull.state} distance={pull.distance} />
       <PageHeader title={labels.kitchen} description="Active orders — do #1 first" />
       {error && <Alert variant="error" className="mb-6">{error}</Alert>}
+      {/* Stations are not a rail-mode idea. This board had no station picker at all,
+          so an outlet that had defined stations could still only ever see the whole
+          kitchen's work on one screen. Rendered only when stations exist, so a shop
+          that has not defined any sees exactly what it saw before. */}
+      {stations.length > 0 && (
+        <div className="mb-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveStation('All')}
+            className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === 'All' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+          >
+            All
+          </button>
+          {stations.map((s) => (
+            <button
+              key={s.name}
+              type="button"
+              onClick={() => setActiveStation(s.name)}
+              className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === s.name ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+            >
+              {s.name}
+            </button>
+          ))}
+        </div>
+      )}
       {!loading && orders.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
           {['all', 'dine_in', 'counter', 'delivery'].map((f) => (
