@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { OPS_PHASES, OPS_PROOFS, AUTO_SOURCES } from './OpsProcess.js';
+import { OPS_PROOFS, AUTO_SOURCES } from './OpsProcess.js';
 
 const { Schema } = mongoose;
 
@@ -10,7 +10,12 @@ const EntrySchema = new Schema({
   // silently rewrites what last month's records say happened — an operations
   // log that changes retroactively is worse than none, because it is trusted.
   label: { type: String, required: true },
-  phase: { type: String, enum: OPS_PHASES, required: true },
+
+  /** Both SNAPSHOTTED. `category` is the key so the client can group; the
+   *  LABEL is copied because renaming or deleting a category must not rewrite
+   *  what last month's records say happened — same rule as `label` above. */
+  category: { type: String, required: true },
+  categoryLabel: { type: String, required: true },
   assignee: { type: Object, default: undefined },
   proof: { type: String, enum: OPS_PROOFS, default: 'none' },
 
@@ -27,7 +32,7 @@ const EntrySchema = new Schema({
 
   /**
    * Also SNAPSHOTTED (task-7 review, Important 2), same reasoning as label/
-   * phase/proof above — but this one exists for a PENDING entry, not a done
+   * category/proof above — but this one exists for a PENDING entry, not a done
    * one. `auto` only ever turns true once `opsAutoSatisfy.service.js` has
    * actually fired, so a task that is fed by a signal but hasn't happened yet
    * arrives at the client as indistinguishable from an ordinary hand-tickable

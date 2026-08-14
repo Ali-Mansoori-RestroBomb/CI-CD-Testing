@@ -19,8 +19,8 @@ beforeEach(async () => { await OpsProcess.deleteMany({}); await OpsRun.deleteMan
 const seed = (autoSource, restaurantId = RID) => OpsProcess.create({
   restaurantId, name: 'Daily operations',
   tasks: [
-    { label: 'Stock checked', phase: 'during', recurrence: { kind: 'daily' }, autoSource },
-    { label: 'Uniform check', phase: 'opening', recurrence: { kind: 'daily' } },
+    { label: 'Stock checked', category: 'during', recurrence: { kind: 'daily' }, autoSource },
+    { label: 'Uniform check', category: 'opening', recurrence: { kind: 'daily' } },
   ],
 });
 

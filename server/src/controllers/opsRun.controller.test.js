@@ -46,7 +46,7 @@ const boom = (e) => { throw e; };
 const seed = (tasks, restaurantId = RID) =>
   OpsProcess.create({ restaurantId, name: 'Daily operations', tasks });
 
-const T = (over = {}) => ({ label: 'Opening photo', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' }, ...over });
+const T = (over = {}) => ({ label: 'Opening photo', category: 'opening', proof: 'none', recurrence: { kind: 'daily' }, ...over });
 
 test("today materialises the day's runs on first open", async () => {
   await seed([T()]);
@@ -170,7 +170,7 @@ test("a legacy run's entry falls back to the live task's autoSource when its own
     restaurantId: RID, processId: p._id, date: '2026-08-12',
     // No `autoSource` field at all — the exact shape buildEntries wrote
     // before this feature existed.
-    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', phase: 'opening', proof: 'none' }],
+    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', category: 'opening', categoryLabel: 'Opening', proof: 'none' }],
   });
   const res = mockRes();
   await getToday(req(), res, boom);
@@ -185,13 +185,13 @@ test("a legacy run's entry falls back to the live task's autoSource when its own
 
 test("a legacy run's entry keeps its OWN autoSource when it has one, even if the live task's differs", async () => {
   // The snapshot must stay authoritative once it exists — the whole reason
-  // label/phase/proof/autoSource are snapshotted at all (task-7 review,
+  // label/category/proof/autoSource are snapshotted at all (task-7 review,
   // Important 2's docblock) is that a task edited later must not rewrite
   // what an old run's entry already says happened.
   const p = await seed([T({ autoSource: 'stock_submitted' })]);
   const run = await OpsRun.create({
     restaurantId: RID, processId: p._id, date: '2026-08-12',
-    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', phase: 'opening', proof: 'none', autoSource: 'waste_logged' }],
+    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', category: 'opening', categoryLabel: 'Opening', proof: 'none', autoSource: 'waste_logged' }],
   });
   const res = mockRes();
   await getToday(req(), res, boom);
@@ -203,7 +203,7 @@ test("a run belonging to another outlet cannot be ticked", async () => {
   const p = await seed([T()], OTHER_RID);
   const run = await OpsRun.create({
     restaurantId: OTHER_RID, processId: p._id, date: '2026-08-12',
-    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', phase: 'opening', proof: 'none' }],
+    entries: [{ taskId: p.tasks[0]._id, label: 'Opening photo', category: 'opening', categoryLabel: 'Opening', proof: 'none' }],
   });
   const res = mockRes();
   await tickEntry(req({

@@ -26,7 +26,7 @@ function mockRes() {
 }
 const boom = (e) => { throw e; };
 
-const TASK = { label: 'Opening photo', phase: 'opening', proof: 'photo', recurrence: { kind: 'daily' } };
+const TASK = { label: 'Opening photo', category: 'opening', proof: 'photo', recurrence: { kind: 'daily' } };
 
 test('creates a process with its tasks', async () => {
   const res = mockRes();
@@ -65,7 +65,7 @@ test('updates a process and replaces its tasks', async () => {
   const res = mockRes();
   await updateProcess(req({
     params: { restaurantId: String(RID), pid: String(p._id) },
-    body: { name: 'Renamed', tasks: [{ ...TASK, label: 'Closing clean', phase: 'closing' }] },
+    body: { name: 'Renamed', tasks: [{ ...TASK, label: 'Closing clean', category: 'closing' }] },
   }), res, boom);
   const saved = await OpsProcess.findById(p._id);
   assert.equal(saved.name, 'Renamed');
@@ -84,9 +84,15 @@ test("another outlet's process cannot be updated or deleted", async () => {
   assert.equal((await OpsProcess.findById(p._id)).name, 'Theirs');
 });
 
+// `phase` is gone from TaskSchema (Task 1) — a stray `phase` value can no
+// longer be what makes a task invalid, so the fixture leans on the field
+// that IS still required and still validated: a task with no `category` at
+// all. That's a genuine schema-level rejection (see
+// opsCategories.model.test.js's 'a task with no category is refused'), not
+// an accident of a field mongoose no longer looks at.
 test('an invalid task is refused whole — no half-saved process', async () => {
   const res = mockRes();
-  await createProcess(req({ body: { name: 'X', tasks: [{ label: 'A', phase: 'midnight', recurrence: { kind: 'daily' } }] } }), res, boom);
+  await createProcess(req({ body: { name: 'X', tasks: [{ label: 'A', recurrence: { kind: 'daily' } }] } }), res, boom);
   assert.equal(res.statusCode, 400);
   assert.equal(await OpsProcess.countDocuments({}), 0);
 });

@@ -8,7 +8,7 @@ import { appliesOn } from './opsRecurrence.service.js';
  * Pure — no database — so every filtering and snapshotting rule is testable
  * with plain objects.
  *
- * Each entry SNAPSHOTS its task's label, phase, proof and autoSource.
+ * Each entry SNAPSHOTS its task's label, category, proof and autoSource.
  * Referencing the task instead would mean renaming or deleting it rewrote
  * history, and an operations log that changes retroactively is worse than
  * none. `autoSource` joins that snapshot for the same reason plus one more
@@ -22,7 +22,12 @@ export function buildEntries(process, ymd) {
     .map((t) => ({
       taskId: t._id,
       label: t.label,
-      phase: t.phase,
+      category: t.category,
+      // Falls back to the key so a task pointing at a category that no longer
+      // exists still renders under something readable rather than crashing
+      // materialisation for the whole process.
+      categoryLabel:
+        (process.categories || []).find((c) => c.key === t.category)?.label || t.category,
       assignee: t.assignee ? { ...(t.assignee.toObject?.() ?? t.assignee) } : undefined,
       proof: t.proof || 'none',
       status: 'pending',

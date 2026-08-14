@@ -15,7 +15,7 @@ before(async () => { mongod = await MongoMemoryServer.create(); await mongoose.c
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 beforeEach(async () => { await OpsProcess.deleteMany({}); await OpsRun.deleteMany({}); });
 
-const daily = (label, extra = {}) => ({ label, phase: 'opening', recurrence: { kind: 'daily' }, ...extra });
+const daily = (label, extra = {}) => ({ label, category: 'opening', recurrence: { kind: 'daily' }, ...extra });
 
 async function seed(tasks, restaurantId = RID) {
   return OpsProcess.create({ restaurantId, name: 'Daily operations', tasks });
@@ -24,8 +24,8 @@ async function seed(tasks, restaurantId = RID) {
 test('buildEntries includes only the tasks due that day', () => {
   const p = {
     tasks: [
-      { _id: 'a', label: 'Every day', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' } },
-      { _id: 'b', label: 'Sundays', phase: 'closing', proof: 'none', recurrence: { kind: 'weekly', daysOfWeek: [0] } },
+      { _id: 'a', label: 'Every day', category: 'opening', proof: 'none', recurrence: { kind: 'daily' } },
+      { _id: 'b', label: 'Sundays', category: 'closing', proof: 'none', recurrence: { kind: 'weekly', daysOfWeek: [0] } },
     ],
   };
   const wed = buildEntries(p, '2026-08-12');
@@ -35,7 +35,7 @@ test('buildEntries includes only the tasks due that day', () => {
 });
 
 test('buildEntries snapshots the label rather than referencing the task', () => {
-  const p = { tasks: [{ _id: 'a', label: 'Opening photo', phase: 'opening', proof: 'photo', recurrence: { kind: 'daily' } }] };
+  const p = { tasks: [{ _id: 'a', label: 'Opening photo', category: 'opening', proof: 'photo', recurrence: { kind: 'daily' } }] };
   const [entry] = buildEntries(p, '2026-08-12');
   assert.equal(entry.label, 'Opening photo');
   assert.equal(entry.proof, 'photo');
@@ -48,7 +48,7 @@ test('buildEntries snapshots the label rather than referencing the task', () => 
 // tickEntry refuses it (opsRun.controller.js's `task.autoSource` lookup)
 // whether or not it has fired.
 test('buildEntries snapshots autoSource, so a not-yet-fired system task is still marked', () => {
-  const p = { tasks: [{ _id: 'a', label: 'Stock checked', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' }, autoSource: 'stock_submitted' }] };
+  const p = { tasks: [{ _id: 'a', label: 'Stock checked', category: 'opening', proof: 'none', recurrence: { kind: 'daily' }, autoSource: 'stock_submitted' }] };
   const [entry] = buildEntries(p, '2026-08-12');
   assert.equal(entry.autoSource, 'stock_submitted');
   assert.equal(entry.status, 'pending');
@@ -56,7 +56,7 @@ test('buildEntries snapshots autoSource, so a not-yet-fired system task is still
 });
 
 test('an ordinary task has no autoSource at all', () => {
-  const p = { tasks: [{ _id: 'a', label: 'Opening photo', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' } }] };
+  const p = { tasks: [{ _id: 'a', label: 'Opening photo', category: 'opening', proof: 'none', recurrence: { kind: 'daily' } }] };
   const [entry] = buildEntries(p, '2026-08-12');
   assert.equal(entry.autoSource, undefined);
 });
@@ -126,4 +126,35 @@ test('materialiseAll covers every active process for the outlet only', async () 
   const runs = await materialiseAll(RID, '2026-08-12');
   assert.equal(runs.length, 2);
   assert.equal(await OpsRun.countDocuments({ restaurantId: OTHER_RID }), 0);
+});
+
+test('an entry snapshots the category LABEL, so a rename cannot rewrite history', async () => {
+  const p = await OpsProcess.create({
+    restaurantId: RID, name: 'Daily',
+    categories: [{ key: 'closing', label: 'Closing', order: 0 }],
+    tasks: [{ label: 'Lock up', category: 'closing', recurrence: { kind: 'daily' } }],
+  });
+  await materialiseRun(RID, p._id, '2026-08-14');
+
+  p.categories[0].label = 'End of day';
+  await p.save();
+
+  const run = await OpsRun.findOne({ processId: p._id, date: '2026-08-14' });
+  assert.equal(run.entries[0].categoryLabel, 'Closing', 'history was rewritten by a rename');
+  assert.equal(run.entries[0].category, 'closing', 'the key must still resolve');
+});
+
+test('a category deleted after the fact leaves the record readable', async () => {
+  const p = await OpsProcess.create({
+    restaurantId: RID, name: 'Daily',
+    categories: [{ key: 'supplier-day', label: 'Supplier day', order: 0 }],
+    tasks: [{ label: 'Check delivery', category: 'supplier-day', recurrence: { kind: 'daily' } }],
+  });
+  await materialiseRun(RID, p._id, '2026-08-14');
+  p.categories = [{ key: 'opening', label: 'Opening', order: 0 }];
+  p.tasks[0].category = 'opening';
+  await p.save();
+
+  const run = await OpsRun.findOne({ processId: p._id, date: '2026-08-14' });
+  assert.equal(run.entries[0].categoryLabel, 'Supplier day');
 });

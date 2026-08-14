@@ -14,21 +14,32 @@ test('a process needs a restaurant and a name', async () => {
   await assert.rejects(() => new OpsProcess({}).validate());
 });
 
-test('a task takes a phase, a proof kind and a recurrence', async () => {
+test('a task takes a category, a proof kind and a recurrence', async () => {
   const p = new OpsProcess({
     restaurantId: oid(), name: 'Daily operations',
-    tasks: [{ label: 'Opening photo', phase: 'opening', proof: 'photo', recurrence: { kind: 'daily' } }],
+    tasks: [{ label: 'Opening photo', category: 'opening', proof: 'photo', recurrence: { kind: 'daily' } }],
   });
   await p.validate();
-  assert.equal(p.tasks[0].phase, 'opening');
+  assert.equal(p.tasks[0].category, 'opening');
   assert.equal(p.tasks[0].proof, 'photo');
   assert.equal(p.tasks[0].assignee.kind, 'role');
 });
 
-test('an unknown phase or proof kind is rejected', async () => {
+// `phase` is not a schema field any more (Task 1 replaced it with a free-form
+// `category` string, validated at the controller layer against the process's
+// own categories[] — not here). Asserting `bad({ phase: 'midnight', ...no
+// category })` rejects would prove nothing about proof validation: it fails
+// only because `category` is missing, the same failure any task missing
+// `category` produces regardless of `phase`. Isolate the claim this test
+// actually makes — an unknown PROOF kind is rejected — by holding every
+// other field valid, including a real category, and contrasting against the
+// same task with a valid proof to prove the rejection tracks `proof` and
+// nothing else.
+test('an unknown proof kind is rejected', async () => {
   const bad = (task) => new OpsProcess({ restaurantId: oid(), name: 'X', tasks: [task] }).validate();
-  await assert.rejects(() => bad({ label: 'A', phase: 'midnight', recurrence: { kind: 'daily' } }));
-  await assert.rejects(() => bad({ label: 'A', phase: 'opening', proof: 'fingerprint', recurrence: { kind: 'daily' } }));
+  const validTask = { label: 'A', category: 'opening', proof: 'photo', recurrence: { kind: 'daily' } };
+  await assert.doesNotReject(() => bad(validTask));
+  await assert.rejects(() => bad({ ...validTask, proof: 'fingerprint' }));
 });
 
 test('assignment takes a role or a staff member', async () => {
@@ -36,8 +47,8 @@ test('assignment takes a role or a staff member', async () => {
   const p = new OpsProcess({
     restaurantId: oid(), name: 'X',
     tasks: [
-      { label: 'Uniform', phase: 'opening', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'supervisor' } },
-      { label: 'Tally', phase: 'closing', recurrence: { kind: 'daily' }, assignee: { kind: 'staff', staffId } },
+      { label: 'Uniform', category: 'opening', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'supervisor' } },
+      { label: 'Tally', category: 'closing', recurrence: { kind: 'daily' }, assignee: { kind: 'staff', staffId } },
     ],
   });
   await p.validate();
@@ -50,14 +61,14 @@ test('a role outside the Staff enum is rejected', async () => {
   // concept rather than colliding with a second.
   await assert.rejects(() => new OpsProcess({
     restaurantId: oid(), name: 'X',
-    tasks: [{ label: 'A', phase: 'opening', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'chief-vibes-officer' } }],
+    tasks: [{ label: 'A', category: 'opening', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'chief-vibes-officer' } }],
   }).validate());
 });
 
 test('an unknown autoSource is rejected', async () => {
   await assert.rejects(() => new OpsProcess({
     restaurantId: oid(), name: 'X',
-    tasks: [{ label: 'A', phase: 'opening', recurrence: { kind: 'daily' }, autoSource: 'vibes' }],
+    tasks: [{ label: 'A', category: 'opening', recurrence: { kind: 'daily' }, autoSource: 'vibes' }],
   }).validate());
   assert.deepEqual(AUTO_SOURCES,
     ['stock_submitted', 'waste_logged', 'expense_recorded', 'day_closed', 'aggregator_live']);
@@ -73,7 +84,7 @@ test('a run is unique per restaurant, process and date', () => {
 test('a run entry carries a snapshotted label and defaults to pending', async () => {
   const r = new OpsRun({
     restaurantId: oid(), processId: oid(), date: '2026-08-12',
-    entries: [{ taskId: oid(), label: 'Opening photo', phase: 'opening', proof: 'photo' }],
+    entries: [{ taskId: oid(), label: 'Opening photo', category: 'opening', categoryLabel: 'Opening', proof: 'photo' }],
   });
   await r.validate();
   assert.equal(r.entries[0].status, 'pending');
