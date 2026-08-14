@@ -13,6 +13,15 @@ const manifest = JSON.parse(readFileSync(join(root, 'public', 'frames', 'manifes
 /** Every <FrameSequence sequence="x"> the homepage renders. */
 const rendered = [...page.matchAll(/<FrameSequence\s+sequence="([a-z-]+)"/g)].map(([, id]) => id);
 
+test('every section the rail lists is a section the page renders', () => {
+  const ids = new Set([...page.matchAll(/\bid="([a-z-]+)"/g)].map(([, id]) => id));
+  const listed = [...page.matchAll(/\{\s*id:\s*'([a-z-]+)',\s*label:/g)].map(([, id]) => id);
+  assert.ok(listed.length > 0, 'the SECTIONS list is gone');
+  for (const id of listed) {
+    assert.ok(ids.has(id), `the rail links to #${id}, which no section renders`);
+  }
+});
+
 test('the homepage renders at least the four order channels plus marketing', () => {
   for (const id of ['floor', 'guest', 'delivery', 'kiosk', 'marketing']) {
     assert.ok(rendered.includes(id), `homepage no longer renders the "${id}" sequence`);
@@ -50,6 +59,23 @@ test('the brain section names twelve skills, each with a line', () => {
   assert.equal(entries.length, 12, `expected twelve skills, found ${entries.length}`);
   const names = entries.map(([, n]) => n);
   assert.equal(new Set(names).size, names.length, 'a skill is listed twice');
+});
+
+// Wave 1 shipped dead nav anchors and it took a whole-branch review to find
+// them. Removing the feature-slider section broke the hero's own "watch the
+// brain work" button, which still pointed at #features — same bug, same day.
+test('every in-page anchor resolves to a section the homepage renders', () => {
+  const ids = new Set([...page.matchAll(/\bid="([a-z-]+)"/g)].map(([, id]) => id));
+  const sources = {
+    'app/page.js': page,
+    'components/site/Hero.jsx': readFileSync(join(root, 'components', 'site', 'Hero.jsx'), 'utf8'),
+    'components/site/Nav.jsx': readFileSync(join(root, 'components', 'site', 'Nav.jsx'), 'utf8'),
+  };
+  for (const [file, src] of Object.entries(sources)) {
+    for (const [, anchor] of src.matchAll(/href="#([a-z-]+)"/g)) {
+      assert.ok(ids.has(anchor), `${file} links to #${anchor}, which the homepage does not render`);
+    }
+  }
 });
 
 // public/screens and public/screenshots held real Sip & Kush captures with an

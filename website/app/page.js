@@ -17,6 +17,7 @@ import GlassPanel from '../components/site/GlassPanel';
 import FrameSequence from '../components/site/FrameSequence';
 import BrainSkills from '../components/site/BrainSkills';
 import CompetitorPeek from '../components/site/CompetitorPeek';
+import SectionRail from '../components/site/SectionRail';
 import StructuredData from '../components/StructuredData';
 import { organizationSchema, websiteSchema, softwareApplicationSchema, breadcrumbSchema, faqPageSchema } from '../lib/seo/schema';
 
@@ -25,6 +26,19 @@ export const metadata = {
   description: 'Billing, QR ordering, kitchen display, live inventory and AI insights — one system for cafes, QSRs and restaurants across India. Live in 30+ outlets. Book a demo.',
   alternates: { canonical: '/' },
 };
+
+/* The rail's labels, and the only list of the page's sections. Every id here
+   must be an id rendered below — lib/homepage.test.js holds them together. */
+const SECTIONS = [
+  { id: 'counter-flow', label: 'At the counter' },
+  { id: 'guest-order', label: 'At the table' },
+  { id: 'delivery', label: 'Delivery' },
+  { id: 'kiosk', label: 'Kiosk' },
+  { id: 'brain', label: 'The brain' },
+  { id: 'marketing', label: 'Marketing' },
+  { id: 'compare', label: 'vs Petpooja' },
+  { id: 'finale', label: 'Book a demo' },
+];
 
 const homeBreadcrumbs = breadcrumbSchema([{ name: 'Home', url: '/' }]);
 const homeFaqs = PAGE_FAQS['/'] || [];
@@ -48,6 +62,7 @@ export default function Home() {
 
       <MeshBackdrop />
       <SiteNav />
+      <SectionRail items={SECTIONS} />
       <Hero />
 
       {/* The numbers moved up here rather than out. They used to sit in their
@@ -211,7 +226,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="relative z-10 border-t border-glassline py-24">
+      <section id="finale" className="relative z-10 scroll-mt-24 border-t border-glassline py-24">
         <div className="mx-auto w-[min(680px,93%)]">
           <Reveal><SectionHeading title={SITE.finale.title} sub={SITE.finale.sub} /></Reveal>
           <GlassPanel className="p-6 md:p-8"><DemoForm sourcePage="home_finale" /></GlassPanel>

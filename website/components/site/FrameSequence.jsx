@@ -106,6 +106,12 @@ export default function FrameSequence({
   const [prev, setPrev] = useState(-1);
   const [paused, setPaused] = useState(false);
   const [onScreen, setOnScreen] = useState(false);
+  // Only the first frame of a sequence is in the DOM until the section has
+  // been reached once. `loading="lazy"` alone was not enough: Chrome's
+  // lazy-load margin is generous on a fast connection, and a first load was
+  // pulling 489KB — nearly every frame on a 9,000px page — for sections most
+  // visitors never scroll to.
+  const [reached, setReached] = useState(false);
   const [reduced, setReduced] = useState(false);
   const hostRef = useRef(null);
 
@@ -125,7 +131,10 @@ export default function FrameSequence({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return undefined;
-    const io = new IntersectionObserver(([e]) => setOnScreen(e.isIntersecting), { threshold: 0.3 });
+    const io = new IntersectionObserver(([e]) => {
+      setOnScreen(e.isIntersecting);
+      if (e.isIntersecting) setReached(true);
+    }, { threshold: 0.3 });
     io.observe(host);
     return () => io.disconnect();
   }, []);
@@ -155,7 +164,7 @@ export default function FrameSequence({
         shape === 'wide' ? 'rounded-2xl' : 'rounded-[1.6rem]'
       }`}
     >
-      {frames.map((f, i) => {
+      {(reached ? frames : frames.slice(0, 1)).map((f, i) => {
           const isLive = i === step;
           const isLeaving = i === prev && prev !== step;
 

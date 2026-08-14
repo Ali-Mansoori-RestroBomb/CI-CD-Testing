@@ -28,7 +28,9 @@ export default function Hero() {
               {hero.ctaPrimary}
               <IconArrowRight width={17} height={17} />
             </Button>
-            <Button href="#features" variant="ghost" track="home_hero_how">{hero.ctaSecondary}</Button>
+            {/* #brain, not #features: the button says "watch the brain work",
+                and the feature-slider section it used to point at is gone. */}
+            <Button href="#brain" variant="ghost" track="home_hero_how">{hero.ctaSecondary}</Button>
           </div>
 
           {/* A <dl> group may contain only <dt> then <dd> — a trailing <p> is invalid
