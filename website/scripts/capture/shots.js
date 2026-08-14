@@ -2,8 +2,8 @@
  * Every frame the homepage renders, declared as data.
  *
  * Anchors are roles, placeholders and visible text rather than CSS classes:
- * the app is Tailwind, so class strings churn with every restyle while a
- * placeholder or an aria-label is part of the app's contract with its users.
+ * the app is Tailwind, so class strings churn with every restyle while an
+ * accessible name is part of the app's contract with its users.
  *
  * `clip` is in CSS pixels of the declared viewport, before DPR. `width` is
  * the width the frame is finally delivered at.
@@ -12,81 +12,81 @@
  * FrameSequence stacks them absolutely and cross-fades; mixed aspect ratios
  * would make the container jump on every step.
  *
- * Two pre-actions repeat on every dashboard shot and are written out per
- * shot rather than hidden in the driver — a shot should be readable on its
- * own:
- *   - "Not now" dismisses the cash-register nag, which otherwise covers
- *     the middle of any operational screen.
+ * `hotspotFrom` names the element the *next* step taps. The capture measures
+ * that element's real position and stores it as a fraction of the frame, so
+ * the on-screen tap indicator lands on the right control even after the app's
+ * layout moves. Hardcoded pixel coordinates would silently drift.
+ *
+ * Two pre-actions repeat on every dashboard shot and are written out per shot
+ * rather than hidden in the driver — a shot should be readable on its own:
+ *   - "Not now" dismisses the cash-register nag, which otherwise covers the
+ *     middle of any operational screen.
  *   - "Collapse sidebar" pins the nav to an icon rail. The expanded sidebar
  *     ends in the signed-in account's email; collapsing it keeps the frame
  *     about the product rather than about our capture tenant.
  */
 
-const POS_VIEWPORT = { width: 1440, height: 1080 };
-const POS_CLIP = { x: 0, y: 0, width: 1440, height: 1080 };
-const POS_WIDTH = 1400;
+// 16:9, not 4:3. A 1440x1080 frame rendered ~1050px tall inside the section
+// container, which made the section taller than a screenful on its own.
+const FLOOR_VIEWPORT = { width: 1600, height: 900 };
+const FLOOR_CLIP = { x: 0, y: 0, width: 1600, height: 900 };
+const FLOOR_WIDTH = 1280;
 
 const DISMISS = [
   { type: 'click', target: 'role:button/Not now', optional: true },
   { type: 'click', target: 'role:button/Collapse sidebar' },
 ];
 
-const PUNCH_THREE = [
-  { type: 'click', target: 'role:button/Takeaway' },
-  { type: 'click', target: 'text:Cold Brew' },
-  { type: 'click', target: 'text:Avocado Toast' },
-  { type: 'click', target: 'text:Pancakes' },
-];
+const OPEN_SPOT = [{ type: 'click', target: 'role:button/7 NON-AC FREE' }];
 
 export const SHOTS = [
   {
-    id: 'counter/01-menu',
+    id: 'floor/01-map',
     app: 'dashboard',
     route: '/qsr-pos',
-    viewport: POS_VIEWPORT,
+    viewport: FLOOR_VIEWPORT,
     dpr: 2,
-    waitFor: 'placeholder:Search menu items…',
+    waitFor: 'role:button/7 NON-AC FREE',
     actions: [...DISMISS],
-    clip: POS_CLIP,
-    width: POS_WIDTH,
-    alt: 'Fast POS counter screen: the menu as a grid of priced tiles with an empty cart',
-    caption: 'The whole menu is the keypad',
+    hotspotFrom: 'role:button/7 NON-AC FREE',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'The live floor: takeaway token, seven delivery orders and thirteen spots, four of them running with their running totals',
+    caption: 'Your whole floor on one screen — spots, delivery, takeaway',
   },
   {
-    id: 'counter/02-cart',
+    id: 'floor/02-spot',
     app: 'dashboard',
     route: '/qsr-pos',
-    viewport: POS_VIEWPORT,
+    viewport: FLOOR_VIEWPORT,
     dpr: 2,
-    waitFor: 'placeholder:Search menu items…',
-    actions: [...DISMISS, ...PUNCH_THREE],
-    clip: POS_CLIP,
-    width: POS_WIDTH,
-    alt: 'Three items in the cart with a running total, set to takeaway',
-    caption: 'Three taps, three items, total already counted',
+    waitFor: 'role:button/7 NON-AC FREE',
+    actions: [...DISMISS, ...OPEN_SPOT, { type: 'wait', target: 'placeholder:Search items…' }],
+    hotspotFrom: 'text:Cappuccino',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'Spot 7 opened: the menu as hotkeyed tiles grouped by category, with an empty order panel',
+    caption: 'Tap a spot — the menu opens against it',
   },
   {
-    id: 'counter/03-orders',
+    id: 'floor/03-order',
     app: 'dashboard',
     route: '/qsr-pos',
-    viewport: POS_VIEWPORT,
+    viewport: FLOOR_VIEWPORT,
     dpr: 2,
-    waitFor: 'placeholder:Search menu items…',
+    waitFor: 'role:button/7 NON-AC FREE',
     actions: [
       ...DISMISS,
-      ...PUNCH_THREE,
-      // Fast POS captures the customer by default (settings.fastPos.captureCustomer),
-      // and placeOrder alerts rather than failing silently when it is missing.
-      { type: 'fill', target: 'placeholder:Customer name', value: 'Rhea' },
-      { type: 'click', target: 'role:button/Place Order' },
-      // The cart emptying is the signal the order actually went through.
-      { type: 'wait', target: 'text:No items yet' },
-      { type: 'navigate', target: '/orders' },
-      { type: 'wait', target: 'text:Settle / Pay' },
+      ...OPEN_SPOT,
+      { type: 'wait', target: 'placeholder:Search items…' },
+      { type: 'click', target: 'text:Cappuccino' },
+      { type: 'click', target: 'text:Garlic Bread' },
+      { type: 'click', target: 'text:Penne Arrabbiata' },
     ],
-    clip: POS_CLIP,
-    width: POS_WIDTH,
-    alt: 'The Orders page listing the counter order just punched, with its items, total and a Settle button',
-    caption: 'It lands in the day’s orders, priced and ready to settle',
+    hotspotFrom: 'role:button/Punch',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'Three items on the Spot 7 order with a running total, ready to punch to the kitchen',
+    caption: 'Three taps, totalled, one punch to the kitchen',
   },
 ];

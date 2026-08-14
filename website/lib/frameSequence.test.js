@@ -19,8 +19,8 @@ test('nextStep is safe for a single-frame sequence', () => {
 });
 
 test('sequenceFrames returns a sequence in declared step order', () => {
-  const frames = sequenceFrames(manifest, 'counter');
-  assert.ok(frames.length >= 2, 'counter sequence needs at least two frames');
+  const frames = sequenceFrames(manifest, 'floor');
+  assert.ok(frames.length >= 2, 'floor sequence needs at least two frames');
   const steps = frames.map((f) => f.id.split('/')[1]);
   assert.deepEqual(steps, [...steps].sort(), 'frames must be ordered by their NN- prefix');
   for (const f of frames) {
@@ -36,7 +36,7 @@ test('sequenceFrames returns empty for an unknown sequence', () => {
 // Frames are stacked and cross-faded, so a ratio mismatch makes the container
 // jump on every step.
 test('every frame in a sequence shares one aspect ratio', () => {
-  for (const id of ['counter']) {
+  for (const id of ['floor']) {
     const frames = sequenceFrames(manifest, id);
     const ratios = new Set(frames.map((f) => (f.width / f.height).toFixed(3)));
     assert.equal(ratios.size, 1, `${id} mixes aspect ratios ${[...ratios]} — the container would jump on cross-fade`);

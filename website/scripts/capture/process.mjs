@@ -26,6 +26,14 @@ try {
   process.exit(1);
 }
 
+// Measured during capture; fractions of the frame, so they survive resizing.
+let hotspots = {};
+try {
+  hotspots = JSON.parse(readFileSync(join(RAW, 'hotspots.json'), 'utf8'));
+} catch {
+  // A sequence without tap indicators is valid — just no hotspots to attach.
+}
+
 const frames = {};
 const over = [];
 
@@ -48,6 +56,7 @@ for (const shot of SHOTS) {
     bytes,
     alt: shot.alt,
     caption: shot.caption,
+    ...(hotspots[shot.id] ? { hotspot: hotspots[shot.id] } : {}),
   };
   console.log(`${shot.id} — ${info.width}x${info.height}, ${Math.round(bytes / 1024)}KB`);
 }

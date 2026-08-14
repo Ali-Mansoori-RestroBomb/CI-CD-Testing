@@ -18,6 +18,38 @@ import { nextStep, sequenceFrames } from '../../lib/frameSequence';
  * page. The border and shadow do the reconciling; a darkened screenshot is no
  * longer a screenshot of the product.
  */
+/**
+ * The touch impression: ripple rings and a pointer landing on the control the
+ * next frame acts on. Its position comes from the capture, which measured the
+ * real element, so it stays on target when the app's layout moves.
+ */
+function TapIndicator({ hotspot }) {
+  if (!hotspot) return null;
+  return (
+    <div
+      className="rb-tap"
+      style={{ left: `${hotspot.x * 100}%`, top: `${hotspot.y * 100}%` }}
+      aria-hidden="true"
+    >
+      <svg width="96" height="96" viewBox="0 0 96 96" fill="none">
+        <circle className="rb-tap-ring" cx="48" cy="48" r="30" stroke="#d35224" strokeWidth="2.5" opacity="0" />
+        <circle className="rb-tap-ring rb-tap-ring-2" cx="48" cy="48" r="30" stroke="#d35224" strokeWidth="1.5" opacity="0" />
+        <circle className="rb-tap-dot" cx="48" cy="48" r="13" fill="#d35224" opacity="0" />
+        <circle className="rb-tap-dot" cx="48" cy="48" r="13" stroke="#fff" strokeWidth="2" opacity="0" />
+        <g className="rb-tap-cursor" transform="translate(50 50)" opacity="0">
+          <path
+            d="M0 0 L0 17 L4.2 13.2 L7 19.4 L10.4 17.9 L7.6 11.8 L13 11.4 Z"
+            fill="#111"
+            stroke="#fff"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+        </g>
+      </svg>
+    </div>
+  );
+}
+
 export default function FrameSequence({ sequence, interval = 3400, priority = false, className = '' }) {
   const frames = sequenceFrames(manifest, sequence);
   const [step, setStep] = useState(0);
@@ -75,6 +107,8 @@ export default function FrameSequence({ sequence, interval = 3400, priority = fa
             }`}
           />
         ))}
+        {/* Keyed on step so the tap replays from the top on every frame. */}
+        <TapIndicator key={step} hotspot={frames[step].hotspot} />
       </div>
 
       {/* Reduced motion gets the whole narrative as text, not a frozen frame. */}

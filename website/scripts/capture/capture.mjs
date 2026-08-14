@@ -46,6 +46,7 @@ async function login(page) {
 }
 
 const browser = await chromium.launch();
+const hotspots = {};
 let storageState;
 
 // One login, replayed into every later context.
@@ -100,12 +101,25 @@ for (const shot of SHOTS) {
   // Let the last interaction's transitions settle before the shutter.
   await page.waitForTimeout(600);
 
+  // Measure the control the next step taps, as a fraction of the clip, so the
+  // tap indicator follows the app's real layout instead of a stale constant.
+  if (shot.hotspotFrom) {
+    const box = await locate(page, shot.hotspotFrom).boundingBox();
+    if (!box) throw new Error(`${shot.id}: hotspotFrom "${shot.hotspotFrom}" is not visible`);
+    hotspots[shot.id] = {
+      x: Number((((box.x + box.width / 2) - shot.clip.x) / shot.clip.width).toFixed(4)),
+      y: Number((((box.y + box.height / 2) - shot.clip.y) / shot.clip.height).toFixed(4)),
+    };
+  }
+
   const out = join(RAW, `${shot.id}.png`);
   mkdirSync(dirname(out), { recursive: true });
   await page.screenshot({ path: out, clip: shot.clip });
-  console.log(`captured ${shot.id}`);
+  console.log(`captured ${shot.id}${hotspots[shot.id] ? ` (tap ${hotspots[shot.id].x}, ${hotspots[shot.id].y})` : ''}`);
   await ctx.close();
 }
+
+writeFileSync(join(RAW, 'hotspots.json'), `${JSON.stringify(hotspots, null, 2)}\n`);
 
 await browser.close();
 

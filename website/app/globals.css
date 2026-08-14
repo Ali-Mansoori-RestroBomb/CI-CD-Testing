@@ -139,6 +139,40 @@ body {
 
 @keyframes rb-wave { 0%, 100% { height: 3px; } 50% { height: 10px; } }
 
+/* ── Tap indicator (components/site/FrameSequence.jsx) ──────────────────
+   Shows where a finger lands on the frame that is about to advance, so the
+   sequence reads as somebody using the product rather than as slides
+   dissolving. Named .rb-tap* — never reuse these on an interactive element;
+   Wave 1 shipped oval CTAs because a decorative class and a button class
+   shared a name. */
+.rb-tap { position: absolute; pointer-events: none; transform: translate(-50%, -50%); }
+.rb-tap-ring { transform-origin: center; animation: rb-tap-ring 2.6s var(--ease-cinema) infinite; }
+.rb-tap-ring-2 { animation-delay: .22s; }
+.rb-tap-dot { transform-origin: center; animation: rb-tap-dot 2.6s var(--ease-cinema) infinite; }
+.rb-tap-cursor { transform-origin: 6px 6px; animation: rb-tap-cursor 2.6s var(--ease-cinema) infinite; }
+
+@keyframes rb-tap-ring {
+  0%   { transform: scale(.28); opacity: 0; }
+  10%  { opacity: .8; }
+  46%  { transform: scale(1); opacity: 0; }
+  100% { transform: scale(1); opacity: 0; }
+}
+@keyframes rb-tap-dot {
+  0%   { transform: scale(.45); opacity: 0; }
+  10%  { transform: scale(1); opacity: .95; }
+  40%  { transform: scale(.9); opacity: .85; }
+  70%  { transform: scale(.9); opacity: 0; }
+  100% { opacity: 0; }
+}
+@keyframes rb-tap-cursor {
+  0%   { transform: translate(10px, 10px) scale(.9); opacity: 0; }
+  8%   { transform: translate(4px, 4px) scale(1); opacity: 1; }
+  22%  { transform: translate(0, 0) scale(.88); opacity: 1; }
+  38%  { transform: translate(4px, 4px) scale(1); opacity: 1; }
+  62%  { transform: translate(10px, 10px) scale(.9); opacity: 0; }
+  100% { opacity: 0; }
+}
+
 /* ── Scroll reveal (kept — components/site/Reveal.jsx depends on it) ── */
 .site-reveal { opacity: 0; transform: translateY(20px);
   transition: opacity .7s var(--ease-cinema), transform .7s var(--ease-cinema); }
@@ -153,6 +187,9 @@ body {
   .site-reveal { opacity: 1; transform: none; transition: none; }
   .marquee-track { animation: none; }
   .rb-orb-a, .rb-orb-b, .rb-orb-c, .rb-orb-d { animation: none; }
+  /* The indicator is pure motion — with motion off it has nothing to say,
+     and FrameSequence renders the step captions as text instead. */
+  .rb-tap { display: none; }
 }
 
 /* Mobile: cut compositing cost. Spec §5 — 3D stays, blur and saturation drop. */

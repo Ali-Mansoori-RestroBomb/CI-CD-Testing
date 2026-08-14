@@ -64,7 +64,7 @@ export default function Home() {
               <span className="shrink-0 text-[11.5px] text-low">{SITE.counterFlow.note}</span>
             </div>
           </Reveal>
-          <Reveal delay={80}><FrameSequence sequence="counter" /></Reveal>
+          <Reveal delay={80}><FrameSequence sequence="floor" /></Reveal>
         </div>
       </section>
 

@@ -30,8 +30,8 @@ export const SITE = {
   },
   counterFlow: {
     eyebrow: 'One order, end to end',
-    title: 'Punched, priced and in the register before the next guest reaches the counter.',
-    sub: 'These are real screens from the running product — every pixel captured, none of it drawn.',
+    title: 'Tap a spot. Take the order. Done.',
+    sub: 'Real screens from the running product — every pixel captured, none of it drawn.',
     note: 'Demo data',
   },
   trustLine: 'Running live in Mumbai’s cafes and restaurants',

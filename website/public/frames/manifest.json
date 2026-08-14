@@ -1,29 +1,41 @@
 {
   "capturedFromSha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
   "frames": {
-    "counter/01-menu": {
-      "src": "/frames/counter/01-menu.webp",
-      "width": 1400,
-      "height": 1050,
-      "bytes": 51178,
-      "alt": "Fast POS counter screen: the menu as a grid of priced tiles with an empty cart",
-      "caption": "The whole menu is the keypad"
+    "floor/01-map": {
+      "src": "/frames/floor/01-map.webp",
+      "width": 1280,
+      "height": 720,
+      "bytes": 38928,
+      "alt": "The live floor: takeaway token, seven delivery orders and thirteen spots, four of them running with their running totals",
+      "caption": "Your whole floor on one screen — spots, delivery, takeaway",
+      "hotspot": {
+        "x": 0.2959,
+        "y": 0.9156
+      }
     },
-    "counter/02-cart": {
-      "src": "/frames/counter/02-cart.webp",
-      "width": 1400,
-      "height": 1050,
-      "bytes": 53428,
-      "alt": "Three items in the cart with a running total, set to takeaway",
-      "caption": "Three taps, three items, total already counted"
+    "floor/02-spot": {
+      "src": "/frames/floor/02-spot.webp",
+      "width": 1280,
+      "height": 720,
+      "bytes": 52022,
+      "alt": "Spot 7 opened: the menu as hotkeyed tiles grouped by category, with an empty order panel",
+      "caption": "Tap a spot — the menu opens against it",
+      "hotspot": {
+        "x": 0.7147,
+        "y": 0.2617
+      }
     },
-    "counter/03-orders": {
-      "src": "/frames/counter/03-orders.webp",
-      "width": 1400,
-      "height": 1050,
-      "bytes": 27642,
-      "alt": "The Orders page listing the counter order just punched, with its items, total and a Settle button",
-      "caption": "It lands in the day’s orders, priced and ready to settle"
+    "floor/03-order": {
+      "src": "/frames/floor/03-order.webp",
+      "width": 1280,
+      "height": 720,
+      "bytes": 60200,
+      "alt": "Three items on the Spot 7 order with a running total, ready to punch to the kitchen",
+      "caption": "Three taps, totalled, one punch to the kitchen",
+      "hotspot": {
+        "x": 0.8955,
+        "y": 0.9383
+      }
     }
   }
 }
