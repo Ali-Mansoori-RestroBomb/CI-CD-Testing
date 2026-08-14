@@ -8,6 +8,7 @@ import EmptyState from '../ui/EmptyState.jsx';
 import { SkeletonCard } from '../ui/Skeleton.jsx';
 import { IconClipboardList } from '../icons/index.jsx';
 import RecurrenceEditor from './RecurrenceEditor.jsx';
+import CategoryEditor from './CategoryEditor.jsx';
 
 /**
  * The process builder — owner/manager sets up the daily checklist here; the
@@ -38,6 +39,19 @@ import RecurrenceEditor from './RecurrenceEditor.jsx';
  * instead of by "still present") impossible to exercise. Keeping the removed
  * task in state until Save is what lets that regression actually be caught —
  * see task-8-report.md.
+ *
+ * THE SAME LANDMINE, ONE LEVEL UP (task-5 brief — the third time this shape
+ * has appeared in this feature): `categories` is replaced wholesale exactly
+ * like `tasks`, and a task names its section by a category's `key`, not by
+ * array position or label. `categoryToPayload` below round-trips `key` on
+ * every category for exactly the reason `taskToPayload` round-trips `_id` —
+ * drop it and a rename becomes a delete-plus-create, orphaning every task
+ * still pointing at the old key. The difference from the task-list case:
+ * Task 3's server-side `categoryProblem` guard now REFUSES a save that would
+ * do this, with a 400 naming the count and the section — so the failure mode
+ * here is a visible error, not silent data loss, as long as this component's
+ * own error handling actually surfaces that 400 rather than swallowing it
+ * (`handleSave`'s catch block already does, via `saveErrors`).
  */
 
 const ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
@@ -45,12 +59,6 @@ const ROLE_LABEL = {
   manager: 'Manager', supervisor: 'Supervisor', kitchen: 'Kitchen', cashier: 'Cashier',
   captain: 'Captain', accountant: 'Accountant', custom: 'Custom',
 };
-
-const PHASES = [
-  { value: 'opening', label: 'Opening' },
-  { value: 'during', label: 'During the day' },
-  { value: 'closing', label: 'Closing' },
-];
 
 const PROOFS = [
   { value: 'none', label: 'No proof needed' },
@@ -84,6 +92,15 @@ function hydrateProcess(p) {
   return { ...p, tasks: Array.isArray(p.tasks) ? p.tasks.map(keyTask) : [] };
 }
 
+/** This process's categories in display order — CategoryEditor sorts its own
+ *  `value` prop the same way, so this exists purely for the places outside
+ *  it (the task row's Section picker, a new task's default category) that
+ *  need the same order without re-deriving it differently. */
+function sortedCategories(process) {
+  return [...(Array.isArray(process?.categories) ? process.categories : [])]
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+}
+
 function assigneeValue(assignee) {
   if (assignee?.kind === 'staff' && assignee.staffId) return `staff:${assignee.staffId}`;
   return `role:${assignee?.role || 'manager'}`;
@@ -99,11 +116,13 @@ function assigneeFromValue(v) {
  *  docblock. `autoSource` is only included when actually set: sending
  *  `autoSource: undefined` is fine over JSON (it just vanishes), but leaving
  *  it out entirely here keeps this function honest about only ever adding
- *  fields the schema recognises. */
+ *  fields the schema recognises. `category` (not the deprecated `phase`) is
+ *  what the server now requires — sending `phase` is what made every save
+ *  from this UI 400 between Task 3 and this one (see the module docblock). */
 function taskToPayload(t, i) {
   const out = {
     label: t.label,
-    phase: t.phase,
+    category: t.category,
     order: t.order ?? i,
     assignee: t.assignee,
     proof: t.proof,
@@ -114,11 +133,20 @@ function taskToPayload(t, i) {
   return out;
 }
 
-function newTask(order) {
+/** Outgoing shape for one category. `key` is the round-trip landmine — see
+ *  the module docblock. `label` and `order` are the only other fields
+ *  CategorySchema knows about, so this is intentionally as narrow as
+ *  `taskToPayload` is: nothing this component doesn't recognise rides along
+ *  by accident. */
+function categoryToPayload(c) {
+  return { key: c.key, label: c.label, order: c.order };
+}
+
+function newTask(order, category) {
   return {
     _key: genLocalKey(),
     label: '',
-    phase: 'opening',
+    category: category || '',
     order,
     assignee: { kind: 'role', role: 'manager' },
     proof: 'none',
@@ -146,8 +174,8 @@ function IconTrash({ className = 'h-4 w-4' }) {
   );
 }
 
-/** One task row: label, phase, assignee, proof, an optional system signal, and its RecurrenceEditor. */
-function TaskRow({ task, index, staff, onChange, onRemove }) {
+/** One task row: label, section, assignee, proof, an optional system signal, and its RecurrenceEditor. */
+function TaskRow({ task, index, staff, categories, onChange, onRemove }) {
   const taskLabelId = useId();
   // Falls back to a 1-based row NUMBER, not the bare word "task" (task-8
   // review round 2, Minor 8): two freshly-added blank rows both had
@@ -185,6 +213,22 @@ function TaskRow({ task, index, staff, onChange, onRemove }) {
     ? 'Former staff member (no longer active)'
     : `${ROLE_LABEL[task.assignee?.role] || task.assignee?.role || 'Unknown'} (not offered here)`;
 
+  // Same guard, same reasoning, as the assignee picker just above: `category`
+  // is scoped to THIS process (task-5 brief), and CategoryEditor already
+  // refuses to delete a section this process's own tasks still use — but a
+  // task can still arrive pointing at a key not (or no longer) in
+  // `categories` from outside this component's control: legacy data from
+  // before the category migration, or a second tab that deleted the section
+  // this task was on. Rendering it as an extra option keeps the row honest
+  // about what it actually holds, rather than a `<select>` silently showing
+  // some other section as selected. The server's own `categoryProblem` guard
+  // (task 3) is what actually stops a save in this state — it names the
+  // count and section — this is purely so the row doesn't lie in the
+  // meantime.
+  const currentCategory = task.category || '';
+  const knownCategoryKeys = new Set((categories || []).map((c) => c.key));
+  const isUnknownCategory = currentCategory !== '' && !knownCategoryKeys.has(currentCategory);
+
   return (
     <div className="rounded-lg border border-gray-200 p-3">
       <div className="flex items-start justify-between gap-3">
@@ -217,14 +261,17 @@ function TaskRow({ task, index, staff, onChange, onRemove }) {
 
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div>
-          <label className={labelClass}>Phase</label>
+          <label className={labelClass}>Section</label>
           <select
-            aria-label={`Phase for ${label}`}
-            value={task.phase}
-            onChange={(e) => onChange({ phase: e.target.value })}
+            aria-label={`Section for ${label}`}
+            value={currentCategory}
+            onChange={(e) => onChange({ category: e.target.value })}
             className={fieldClass}
           >
-            {PHASES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            {isUnknownCategory && (
+              <option value={currentCategory}>{currentCategory} (not in this process anymore)</option>
+            )}
+            {(categories || []).map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
           </select>
         </div>
 
@@ -298,9 +345,20 @@ function TaskRow({ task, index, staff, onChange, onRemove }) {
   );
 }
 
-/** One process card: name, its task list, Add task, and Save. */
-function ProcessCard({ process, staff, onChangeTask, onAddTask, onRemoveTask, onSave, onDelete, saving, error, saved }) {
+/** One process card: name, its sections, task list, Add task, and Save. */
+function ProcessCard({ process, staff, onChangeCategories, onChangeTask, onAddTask, onRemoveTask, onSave, onDelete, saving, error, saved }) {
   const visibleTasks = process.tasks.filter((t) => !t._removed);
+  const categories = sortedCategories(process);
+
+  // How many of THIS process's live tasks currently sit in each section —
+  // CategoryEditor uses this to refuse deleting an occupied one in the UI,
+  // ahead of the server's own `categoryProblem` guard doing the same thing
+  // for real. Computed here, not inside CategoryEditor, because only this
+  // level has the task list to count.
+  const taskCounts = {};
+  for (const t of visibleTasks) {
+    if (t.category) taskCounts[t.category] = (taskCounts[t.category] || 0) + 1;
+  }
 
   return (
     <Card padding="none" className="overflow-hidden">
@@ -320,20 +378,28 @@ function ProcessCard({ process, staff, onChangeTask, onAddTask, onRemoveTask, on
       </div>
 
       <div className="space-y-3 px-4 py-4">
-        {visibleTasks.length === 0 ? (
-          <p className="text-sm text-gray-500">No tasks yet. Add one below.</p>
-        ) : (
-          visibleTasks.map((task, idx) => (
-            <TaskRow
-              key={task._key}
-              task={task}
-              index={idx + 1}
-              staff={staff}
-              onChange={(patch) => onChangeTask(task._key, patch)}
-              onRemove={() => onRemoveTask(task._key)}
-            />
-          ))
-        )}
+        <div>
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Sections</h4>
+          <CategoryEditor value={process.categories} onChange={onChangeCategories} taskCounts={taskCounts} />
+        </div>
+
+        <div className="space-y-3 border-t border-gray-100 pt-3">
+          {visibleTasks.length === 0 ? (
+            <p className="text-sm text-gray-500">No tasks yet. Add one below.</p>
+          ) : (
+            visibleTasks.map((task, idx) => (
+              <TaskRow
+                key={task._key}
+                task={task}
+                index={idx + 1}
+                staff={staff}
+                categories={categories}
+                onChange={(patch) => onChangeTask(task._key, patch)}
+                onRemove={() => onRemoveTask(task._key)}
+              />
+            ))
+          )}
+        </div>
 
         <button
           type="button"
@@ -412,11 +478,28 @@ export default function OpsBuilder({ restaurantId }) {
     }));
   };
 
+  // CategoryEditor already emits the WHOLE array on every change (its own
+  // module docblock) — this just lifts that into process state, the same
+  // shallow replace `handleChangeTask` does for one task's fields.
+  const handleChangeCategories = (pid, categories) => {
+    updateProcessLocal(pid, (p) => ({ ...p, categories }));
+  };
+
   const handleAddTask = (pid) => {
-    updateProcessLocal(pid, (p) => ({
-      ...p,
-      tasks: [...p.tasks, newTask(p.tasks.filter((t) => !t._removed).length)],
-    }));
+    updateProcessLocal(pid, (p) => {
+      // A freshly added task needs SOME category to be valid the moment it
+      // reaches the server (`category` is required, task-1) — the process's
+      // own first section by display order, so it lands somewhere sensible
+      // by default rather than forcing the owner to pick before Save even
+      // attempts a save. Empty only in the (unusual) case a process has been
+      // edited down to zero sections; the Section picker then simply has no
+      // options until one exists again.
+      const category = sortedCategories(p)[0]?.key || '';
+      return {
+        ...p,
+        tasks: [...p.tasks, newTask(p.tasks.filter((t) => !t._removed).length, category)],
+      };
+    });
   };
 
   // A soft tombstone, not a splice: the task stays in local state (still
@@ -446,13 +529,19 @@ export default function OpsBuilder({ restaurantId }) {
     setSaveErrors((prev) => ({ ...prev, [process._id]: '' }));
     try {
       const tasks = visible.map(taskToPayload);
+      // `categories` rides in the SAME save as `tasks` — both replaced
+      // wholesale together (module docblock, and opsProcess.controller.js's
+      // createProcess/updateProcess). `categoryToPayload` round-trips `key`
+      // on every one, the landmine this task exists to close.
+      const categories = sortedCategories(process).map(categoryToPayload);
       const res = await updateOpsProcess(restaurantId, process._id, {
         name: process.name,
         isActive: process.isActive,
+        categories,
         tasks,
       });
       const updated = res?.process;
-      setProcesses((prev) => prev.map((p) => (p._id === process._id ? hydrateProcess(updated || { ...process, tasks }) : p)));
+      setProcesses((prev) => prev.map((p) => (p._id === process._id ? hydrateProcess(updated || { ...process, categories, tasks }) : p)));
       setSavedFlash((prev) => ({ ...prev, [process._id]: true }));
       clearTimeout(savedFlashTimers.current[process._id]);
       savedFlashTimers.current[process._id] = setTimeout(
@@ -524,6 +613,7 @@ export default function OpsBuilder({ restaurantId }) {
               key={process._id}
               process={process}
               staff={staff}
+              onChangeCategories={(categories) => handleChangeCategories(process._id, categories)}
               onChangeTask={(key, patch) => handleChangeTask(process._id, key, patch)}
               onAddTask={() => handleAddTask(process._id)}
               onRemoveTask={(key) => handleRemoveTask(process._id, key)}

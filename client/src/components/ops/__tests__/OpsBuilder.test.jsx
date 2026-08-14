@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../../../api/ops.js', () => ({
@@ -21,9 +21,21 @@ import { listOpsProcesses, createOpsProcess, updateOpsProcess, deleteOpsProcess 
 import { listStaffNames } from '../../../api/staff.js';
 import OpsBuilder from '../OpsBuilder.jsx';
 
+// Same three keys DEFAULT_CATEGORIES uses server-side (opsCategory.service.js)
+// — every fixture below reuses this set so a task's `category` always names
+// a real section. Safe to share the same array literal across fixtures:
+// CategoryEditor/OpsBuilder never mutate a `categories` array in place, only
+// ever replace it wholesale with a new one.
+const DEFAULT_CATEGORIES = [
+  { key: 'opening', label: 'Opening', order: 0 },
+  { key: 'during', label: 'During the day', order: 1 },
+  { key: 'closing', label: 'Closing', order: 2 },
+];
+
 const PROCESS = {
   _id: 'p1', name: 'Daily operations', isActive: true,
-  tasks: [{ _id: 't1', label: 'Opening photo', phase: 'opening', proof: 'photo', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'supervisor' } }],
+  categories: DEFAULT_CATEGORIES,
+  tasks: [{ _id: 't1', label: 'Opening photo', category: 'opening', proof: 'photo', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'supervisor' } }],
 };
 
 beforeEach(() => {
@@ -110,9 +122,10 @@ describe('OpsBuilder — the landmine (task-8 review)', () => {
   // `_id` from either one changes what gets asserted.
   const TWO_TASK_PROCESS = {
     _id: 'p2', name: 'Two task process', isActive: true,
+    categories: DEFAULT_CATEGORIES,
     tasks: [
-      { _id: 'ta', label: 'Task A', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' } },
-      { _id: 'tb', label: 'Task B', phase: 'closing', proof: 'note', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'cashier' } },
+      { _id: 'ta', label: 'Task A', category: 'opening', proof: 'none', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' } },
+      { _id: 'tb', label: 'Task B', category: 'closing', proof: 'note', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'cashier' } },
     ],
   };
 
@@ -136,8 +149,9 @@ describe('OpsBuilder — the landmine (task-8 review)', () => {
   // not silently coerce to whatever option happens to be first.
   const CUSTOM_ROLE_PROCESS = {
     _id: 'p3', name: 'Custom role process', isActive: true,
+    categories: DEFAULT_CATEGORIES,
     tasks: [
-      { _id: 'tc', label: 'Odd job', phase: 'during', proof: 'none', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'custom' } },
+      { _id: 'tc', label: 'Odd job', category: 'during', proof: 'none', recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'custom' } },
     ],
   };
 
@@ -183,9 +197,10 @@ describe('OpsBuilder — order and the Add-task path (task-8 review round 2)', (
   // distinction something an assertion can actually depend on.
   const OUT_OF_ORDER_PROCESS = {
     _id: 'p4', name: 'Order process', isActive: true,
+    categories: DEFAULT_CATEGORIES,
     tasks: [
-      { _id: 'x1', label: 'First by position', phase: 'opening', proof: 'none', order: 5, recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' } },
-      { _id: 'x2', label: 'Second by position', phase: 'closing', proof: 'none', order: 2, recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' } },
+      { _id: 'x1', label: 'First by position', category: 'opening', proof: 'none', order: 5, recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' } },
+      { _id: 'x2', label: 'Second by position', category: 'closing', proof: 'none', order: 2, recurrence: { kind: 'daily' }, assignee: { kind: 'role', role: 'manager' } },
     ],
   };
 
@@ -231,6 +246,10 @@ describe('OpsBuilder — order and the Add-task path (task-8 review round 2)', (
     const call = updateOpsProcess.mock.calls.find((c) => c[1] === 'p1');
     const newTaskSent = call[2].tasks.find((t) => t.label === 'Wipe counters');
     expect(newTaskSent._id).toBeUndefined();
+    // task-5: a freshly added task needs SOME category the instant it exists
+    // (the server requires one) — the process's own first section by
+    // display order, not the deprecated fixed 'opening'.
+    expect(newTaskSent.category).toBe('opening');
   });
 
   it('deletes a process', async () => {
@@ -241,5 +260,95 @@ describe('OpsBuilder — order and the Add-task path (task-8 review round 2)', (
     await user.click(screen.getByRole('button', { name: /delete daily operations/i }));
     await waitFor(() => expect(deleteOpsProcess).toHaveBeenCalledWith('r1', 'p1'));
     await waitFor(() => expect(screen.queryByText('Daily operations')).toBeNull());
+  });
+});
+
+// task-5: managing categories in the builder. THE BROKEN STATE THIS TASK
+// FIXES — before this task, OpsBuilder.jsx still sent `phase` on every task,
+// and the server (task 3) refuses that with a 400: saving ANY process from
+// this UI was broken. Every test above already exercises the fixed shape
+// (`category`, not `phase`); this block covers CategoryEditor's own
+// integration into OpsBuilder — the Section picker sourced from THIS
+// process's categories, and the save payload carrying `categories` alongside
+// `tasks`, both replaced wholesale in the same request.
+describe('OpsBuilder — sections (task-5)', () => {
+  it("the task row's Section picker is populated from this process's own categories, not a fixed list", async () => {
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Opening photo');
+    const section = screen.getByLabelText(/section for opening photo/i);
+    const values = Array.from(section.querySelectorAll('option')).map((o) => o.value);
+    expect(values).toEqual(['opening', 'during', 'closing']);
+    expect(section.value).toBe('opening');
+  });
+
+  // THE LANDMINE ITSELF, exercised end to end through the real component
+  // tree (CategoryEditor rendered inside OpsBuilder), not just CategoryEditor
+  // in isolation: renaming a section in the builder and hitting Save must
+  // send that section's ORIGINAL key with its NEW label — and the task that
+  // was already in it must still resolve to that same key. This is the
+  // assertion that fails if `categoryToPayload` (or CategoryEditor itself)
+  // ever drops `key` on a round trip — see the bite test in task-5-report.md
+  // for the mutation that was run against this exact test.
+  it('renaming a section on save keeps its key, and the task already in it still resolves to that key', async () => {
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Opening photo');
+    const sectionNameInputs = screen.getAllByLabelText(/section name/i);
+    // Row order follows `order` (0, 1, 2) — Opening is first.
+    fireEvent.change(sectionNameInputs[0], { target: { value: 'Morning setup' } });
+    await user.click(screen.getByRole('button', { name: /save daily operations/i }));
+    await waitFor(() => expect(updateOpsProcess).toHaveBeenCalledWith('r1', 'p1', expect.objectContaining({
+      categories: [
+        expect.objectContaining({ key: 'opening', label: 'Morning setup', order: 0 }),
+        expect.objectContaining({ key: 'during', label: 'During the day', order: 1 }),
+        expect.objectContaining({ key: 'closing', label: 'Closing', order: 2 }),
+      ],
+      tasks: expect.arrayContaining([
+        expect.objectContaining({ _id: 't1', category: 'opening' }),
+      ]),
+    })));
+  });
+
+  it('adding a section in the builder and saving sends it with a generated key', async () => {
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Opening photo');
+    await user.click(screen.getByRole('button', { name: /^add section$/i }));
+    await user.click(screen.getByRole('button', { name: /save daily operations/i }));
+    await waitFor(() => expect(updateOpsProcess).toHaveBeenCalledWith('r1', 'p1', expect.objectContaining({
+      categories: expect.arrayContaining([
+        expect.objectContaining({ key: 'new-section', label: 'New section', order: 3 }),
+      ]),
+    })));
+  });
+
+  it('deleting a section that still has a task is refused in the builder before any save happens', async () => {
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Opening photo');
+    // "Opening photo" (t1) is in the 'opening' section — 1 task, not the
+    // process's total (which would also be 1 here, so this alone would not
+    // catch a total-vs-per-section mix-up; CategoryEditor.test.jsx's own
+    // fixture is the one that pins that distinction). This test's job is
+    // narrower: prove the refusal actually reaches the screen when wired
+    // into the real builder, and that it does NOT touch the network.
+    await user.click(screen.getByRole('button', { name: /delete opening section/i }));
+    expect(updateOpsProcess).not.toHaveBeenCalled();
+    expect(await screen.findByText(/1 task in the "opening" section/i)).toBeInTheDocument();
+  });
+
+  it('surfaces the server-refused save in the UI rather than swallowing it', async () => {
+    // Simulates exactly what the real server sends back for the key-drop
+    // bite test (task-5-report.md) — categoryProblem's own wording — so this
+    // pins that handleSave's existing catch block (built for task-8) keeps
+    // doing its job for a category-shaped 400, not only a task-shaped one.
+    updateOpsProcess.mockRejectedValueOnce({
+      response: { data: { error: '1 task in the "opening" section — that section isn\'t in this list. Move the tasks first, or bring the section back.' } },
+    });
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Opening photo');
+    await user.click(screen.getByRole('button', { name: /save daily operations/i }));
+    expect(await screen.findByText(/1 task in the "opening" section/i)).toBeInTheDocument();
   });
 });
