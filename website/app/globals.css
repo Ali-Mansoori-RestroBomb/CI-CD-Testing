@@ -161,37 +161,78 @@ body {
   perspective-origin: 50% 50%;
 }
 
-/* Durations from NN/g's UI-animation research: 100-400ms for most motion,
+/* Screens arrive the way they arrive in a real app, not the way slides do.
+   Four transitions, chosen per step by data/journeys.js:
+
+     open  — container transform. The card that was tapped grows into the
+             screen, clipped from a rect around the tap point. This is the
+             one that makes it feel like the visitor opened something.
+     fade  — the screen did not change, its contents did.
+     modal — a sheet presents over what you were looking at.
+     push  — you went somewhere else.
+
+   Durations follow NN/g's UI-animation research: 100-400ms for most motion,
    200-300ms for substantial screen changes, and past 500ms it reads as a
-   drag rather than as polish. The first pass ran 940ms across 600px of Z
-   travel, which is exactly the sluggishness that measures as "not smooth".
-   Exit is quicker than enter — leaving needs less time than arriving. */
+   drag rather than as polish. */
 .rb-plane {
-  transform-style: preserve-3d;
-  backface-visibility: hidden;
-  transition: transform 300ms cubic-bezier(.22, 1, .36, 1), opacity 240ms cubic-bezier(.22, 1, .36, 1);
-}
-.rb-plane-live {
-  opacity: 1;
-  transform: translateZ(0) rotateY(0deg);
-  /* will-change only on the layer actually moving. Promoting all five frames
-     costs GPU memory for nothing and is its own source of jank. */
-  will-change: transform, opacity;
-}
-.rb-plane-exit {
   opacity: 0;
-  transform: translateZ(46px) rotateY(-2.5deg);
-  transition: transform 240ms cubic-bezier(.4, 0, 1, 1), opacity 200ms cubic-bezier(.4, 0, 1, 1);
-  will-change: transform, opacity;
+  backface-visibility: hidden;
 }
-.rb-plane-wait { opacity: 0; transform: translateZ(-64px) rotateY(3deg); }
+
+.rb-enter-open {
+  animation: rb-open 460ms cubic-bezier(.2, .85, .25, 1) both;
+  will-change: transform, clip-path, opacity;
+}
+@keyframes rb-open {
+  from {
+    opacity: .35;
+    transform: scale(.94);
+    clip-path: inset(var(--rb-ct, 40%) var(--rb-cr, 40%) var(--rb-cb, 40%) var(--rb-cl, 40%) round 12px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+    clip-path: inset(0% 0% 0% 0% round 0);
+  }
+}
+
+.rb-enter-fade { animation: rb-fadethrough 260ms cubic-bezier(.2, .8, .3, 1) both; }
+@keyframes rb-fadethrough {
+  from { opacity: 0; transform: scale(.994); }
+  to { opacity: 1; transform: none; }
+}
+
+.rb-enter-modal { animation: rb-present 320ms cubic-bezier(.2, .9, .25, 1) both; will-change: transform, opacity; }
+@keyframes rb-present {
+  from { opacity: 0; transform: translateY(4.5%); }
+  to { opacity: 1; transform: none; }
+}
+
+.rb-enter-push { animation: rb-push 340ms cubic-bezier(.25, .9, .3, 1) both; will-change: transform, opacity; }
+@keyframes rb-push {
+  from { opacity: 0; transform: translateX(14%); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Leaving. Shorter than arriving — departures need less time than arrivals. */
+.rb-exit-open { animation: rb-dive 360ms cubic-bezier(.4, 0, .9, .55) both; will-change: transform, opacity; }
+@keyframes rb-dive {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.14); }
+}
+
+.rb-exit-fade { animation: rb-out 220ms linear both; }
+.rb-exit-modal { animation: rb-out 260ms ease-out both; }
+@keyframes rb-out { from { opacity: 1; } to { opacity: 0; } }
+
+.rb-exit-push { animation: rb-pushout 320ms cubic-bezier(.4, 0, .9, .55) both; will-change: transform, opacity; }
+@keyframes rb-pushout {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(-9%); }
+}
 
 @media (max-width: 720px) {
-  /* Shallower still on phones: less overdraw per composited layer, and even a
-     46px push reads as a lurch on a 360px-wide viewport. */
-  .rb-stage { width: min(92vw, 150vh); perspective: 900px; }
-  .rb-plane-exit { transform: translateZ(24px) rotateY(-1.5deg); }
-  .rb-plane-wait { transform: translateZ(-32px) rotateY(2deg); }
+  .rb-stage { width: min(92vw, 150vh); }
 }
 
 /* ── Tap indicator (components/site/FrameSequence.jsx) ──────────────────
@@ -200,31 +241,56 @@ body {
    dissolving. Named .rb-tap* — never reuse these on an interactive element;
    Wave 1 shipped oval CTAs because a decorative class and a button class
    shared a name. */
-.rb-tap { position: absolute; pointer-events: none; transform: translate(-50%, -50%); }
-.rb-tap-ring { transform-origin: center; animation: rb-tap-ring 2.6s var(--ease-cinema) infinite; }
-.rb-tap-ring-2 { animation-delay: .22s; }
-.rb-tap-dot { transform-origin: center; animation: rb-tap-dot 2.6s var(--ease-cinema) infinite; }
-.rb-tap-cursor { transform-origin: 6px 6px; animation: rb-tap-cursor 2.6s var(--ease-cinema) infinite; }
+/* The marker is timed against the frame's dwell (--rb-dwell), not looped on
+   its own clock. The prompt sits for most of the dwell, the press lands at
+   ~66% of it, and the screen changes right after — so the tap reads as the
+   cause of the change rather than as decoration running beside it. */
+.rb-tap {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  --rb-press: calc(var(--rb-dwell, 3800ms) * .66);
+}
+.rb-tap-ring {
+  transform-origin: center;
+  animation: rb-tap-ring 900ms var(--ease-cinema) var(--rb-press) both;
+}
+.rb-tap-ring-2 { animation-delay: calc(var(--rb-press) + 130ms); }
+.rb-tap-dot {
+  transform-origin: center;
+  animation: rb-tap-dot 900ms var(--ease-cinema) var(--rb-press) both;
+}
+.rb-tap-cursor {
+  transform-origin: 6px 6px;
+  animation: rb-tap-cursor 900ms var(--ease-cinema) var(--rb-press) both;
+}
+/* Prompt fades in early, clears just before the press so it never sits under
+   the finger at the moment of contact. */
+.rb-tap-hint { animation: rb-tap-hint var(--rb-dwell, 3800ms) linear both; }
 
 @keyframes rb-tap-ring {
   0%   { transform: scale(.28); opacity: 0; }
-  10%  { opacity: .8; }
-  46%  { transform: scale(1); opacity: 0; }
+  22%  { opacity: .85; }
   100% { transform: scale(1); opacity: 0; }
 }
 @keyframes rb-tap-dot {
   0%   { transform: scale(.45); opacity: 0; }
-  10%  { transform: scale(1); opacity: .95; }
-  40%  { transform: scale(.9); opacity: .85; }
-  70%  { transform: scale(.9); opacity: 0; }
-  100% { opacity: 0; }
+  22%  { transform: scale(1); opacity: .95; }
+  70%  { transform: scale(.9); opacity: .85; }
+  100% { transform: scale(.9); opacity: 0; }
 }
 @keyframes rb-tap-cursor {
   0%   { transform: translate(10px, 10px) scale(.9); opacity: 0; }
-  8%   { transform: translate(4px, 4px) scale(1); opacity: 1; }
-  22%  { transform: translate(0, 0) scale(.88); opacity: 1; }
-  38%  { transform: translate(4px, 4px) scale(1); opacity: 1; }
-  62%  { transform: translate(10px, 10px) scale(.9); opacity: 0; }
+  18%  { transform: translate(3px, 3px) scale(1); opacity: 1; }
+  42%  { transform: translate(0, 0) scale(.86); opacity: 1; }
+  66%  { transform: translate(3px, 3px) scale(1); opacity: 1; }
+  100% { transform: translate(9px, 9px) scale(.9); opacity: 0; }
+}
+@keyframes rb-tap-hint {
+  0%   { opacity: 0; transform: translateY(4px); }
+  10%  { opacity: 1; transform: none; }
+  58%  { opacity: 1; transform: none; }
+  66%  { opacity: 0; transform: translateY(-2px); }
   100% { opacity: 0; }
 }
 
@@ -245,9 +311,16 @@ body {
   /* The indicator is pure motion — with motion off it has nothing to say,
      and FrameSequence renders the step captions as text instead. */
   .rb-tap { display: none; }
-  /* Depth off too: the frame still changes, it just does not fly. */
-  .rb-plane { transition: opacity 200ms linear; }
-  .rb-plane-live, .rb-plane-exit, .rb-plane-wait { transform: none; }
+  /* No navigation choreography either: the frame still changes, it just does
+     not travel, clip or scale. Only opacity moves, and briefly. */
+  .rb-enter-open, .rb-enter-fade, .rb-enter-modal, .rb-enter-push {
+    animation: rb-reduced-in 160ms linear both;
+    clip-path: none;
+  }
+  .rb-exit-open, .rb-exit-fade, .rb-exit-modal, .rb-exit-push {
+    animation: rb-out 140ms linear both;
+  }
+  @keyframes rb-reduced-in { from { opacity: 0; } to { opacity: 1; transform: none; } }
 }
 
 /* Mobile: cut compositing cost. Spec §5 — 3D stays, blur and saturation drop. */
