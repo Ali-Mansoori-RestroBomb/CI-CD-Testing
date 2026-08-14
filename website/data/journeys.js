@@ -37,9 +37,10 @@ export const JOURNEYS = {
   delivery: [
     { Char: CharGuest, label: 'They open your link', cta: 'Tap Add' },
     { Char: CharGuest, label: 'Your address rules', enter: 'push', cta: 'Place order' },
-    { Char: CharCook, label: 'Confirmed, tracked live', enter: 'fade', cta: 'Send a rider' },
-    // A cut, not a navigation: the screen changed hands, so it fades rather
-    // than opening out of anything on the guest's phone.
+    // `cut` because nothing on this screen gets pressed to produce the next
+    // one — the next screen is a different person's phone. Showing a finger
+    // landing on the confirmation heading would be inventing an interaction.
+    { Char: CharCook, label: 'Confirmed, tracked live', enter: 'fade', cut: true },
     { Char: CharRider, label: 'Your rider, your phone', enter: 'fade', cta: 'Open the run' },
     { Char: CharRider, label: 'One tap starts it', enter: 'open', cta: 'Picked up' },
   ],
@@ -54,7 +55,7 @@ export const JOURNEYS = {
   marketing: [
     { Char: CharOwner, label: 'Today’s move', cta: 'Use this' },
     { Char: CharGuest, label: 'Your own customers', enter: 'push', cta: 'Write with AI' },
-    { Char: CharOwner, label: 'Reviews in one place', enter: 'push', cta: 'Refresh Google' },
+    { Char: CharOwner, label: 'Reviews in one place', enter: 'push', cut: true },
   ],
 };
 

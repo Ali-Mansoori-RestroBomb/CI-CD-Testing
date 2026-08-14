@@ -257,14 +257,14 @@
       "src": "/frames/marketing/01-move.webp",
       "width": 1180,
       "height": 664,
-      "bytes": 29946,
+      "bytes": 29438,
       "quality": 82,
       "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
       "alt": "The Marketing Kit home with today’s move written against today’s weather, a ready-to-send WhatsApp message and the daily special field",
       "caption": "Every morning it hands you the one thing to post",
       "hotspot": {
         "x": 0.7442,
-        "y": 0.3722
+        "y": 0.3367
       }
     },
     "marketing/02-campaigns": {
@@ -285,14 +285,14 @@
       "src": "/frames/marketing/03-reviews.webp",
       "width": 1180,
       "height": 664,
-      "bytes": 32778,
+      "bytes": 35682,
       "quality": 82,
       "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The reviews screen pulling recent Google reviews next to the reviews captured from table QR codes",
-      "caption": "Google reviews and table-QR reviews, on one screen",
+      "alt": "The reviews screen listing reviews captured from table QR codes, each tagged with what the guest praised and whether they posted it to Google",
+      "caption": "Every review your QR caught — and who took it to Google",
       "hotspot": {
-        "x": 0.7267,
-        "y": 0.1789
+        "x": 0.2444,
+        "y": 0.0792
       }
     }
   }

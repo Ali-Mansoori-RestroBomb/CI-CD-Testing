@@ -431,10 +431,15 @@ export const SHOTS = [
     dpr: 2,
     waitFor: 'text:Recent Google reviews',
     actions: [{ type: 'click', target: 'label:Dismiss', optional: true }, ...DISMISS],
-    hotspotFrom: 'role:button/Refresh Google data',
+    // Scrolled past the Google card on purpose. It is genuinely empty until an
+    // owner connects a Place ID, and photographing a "not set up yet" message
+    // would sell the feature short — the QR reviews below it are the half this
+    // capture tenant actually has, and the half that is ours.
+    scrollTo: 'text:QR reviews',
+    hotspotFrom: 'text:Posted to Google',
     clip: FLOOR_CLIP,
     width: FLOOR_WIDTH,
-    alt: 'The reviews screen pulling recent Google reviews next to the reviews captured from table QR codes',
-    caption: 'Google reviews and table-QR reviews, on one screen',
+    alt: 'The reviews screen listing reviews captured from table QR codes, each tagged with what the guest praised and whether they posted it to Google',
+    caption: 'Every review your QR caught — and who took it to Google',
   },
 ];

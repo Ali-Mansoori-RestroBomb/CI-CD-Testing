@@ -64,11 +64,23 @@ customers.forEach((c, i) => {
 if (scans.length) db.marketingscans.insertMany(scans);
 
 const ASPECTS = [['food', 'service'], ['ambience', 'food'], ['food'], ['service', 'ambience', 'food']];
+// Enough distinct lines that a screenful of the review list does not visibly
+// repeat itself — the frame shows about eight rows at a time.
 const LINES = [
   'Pancakes here are the real deal and the coffee is consistently good. Staff remembered our table from last week.',
   'Quiet corner, quick service, and the Eggs Benedict came out perfect. Easy weekday breakfast spot.',
   'Came for the cold brew, stayed for the tiramisu. Prices are fair for the portion sizes.',
   'Service was quick even though it was full. The sizzler is worth the wait.',
+  'Took a call here for two hours and nobody rushed me. Good wifi, better flat white.',
+  'The pasta portion is generous and they actually got the spice level right.',
+  'Best breakfast in the area, and they open early enough to matter.',
+  'Brought the family on Sunday. Kids liked the pancakes, we liked that it stayed quiet.',
+  'Ordered delivery twice this week. Packed properly, still hot, no missing items.',
+  'Staff suggested the pesto pasta when I could not decide. Good call.',
+  'Clean, calm and the music is not too loud. Rare combination around here.',
+  'The tiramisu is the reason I keep coming back, if I am honest.',
+  'Wait was short even at 9pm on a Saturday. They clearly know what they are doing.',
+  'Fair prices for what you get, and the coffee has never been off.',
 ];
 const reviews = [];
 customers.slice(0, 14).forEach((c, i) => {

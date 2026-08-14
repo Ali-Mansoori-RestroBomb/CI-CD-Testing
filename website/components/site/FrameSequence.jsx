@@ -203,13 +203,18 @@ export default function FrameSequence({
           );
         })}
       {/* Keyed on step so the prompt and press replay from the top on every
-          frame, in time with that frame's dwell. */}
-      <TapIndicator
-        key={step}
-        hotspot={frames[step].hotspot}
-        cta={journey?.[step]?.cta}
-        dwell={interval}
-      />
+          frame, in time with that frame's dwell. A step marked `cut` shows no
+          marker at all: nothing on that screen is pressed to produce the next
+          one — in the delivery run the next screen is the rider's phone — and
+          a finger landing on a heading would be inventing an interaction. */}
+      {!journey?.[step]?.cut && (
+        <TapIndicator
+          key={step}
+          hotspot={frames[step].hotspot}
+          cta={journey?.[step]?.cta}
+          dwell={interval}
+        />
+      )}
     </div>
   );
 
