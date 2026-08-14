@@ -29,3 +29,9 @@ sdd/
 
 # Sling voice — regenerable STT test fixtures (harness: server/src/services/voice/harness/record-samples.sh)
 server/voice-samples/
+
+# Android build outputs (chotu-android)
+chotu-android/.gradle/
+chotu-android/app/build/
+chotu-android/build/
+chotu-android/local.properties
