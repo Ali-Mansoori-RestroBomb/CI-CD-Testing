@@ -26,11 +26,14 @@ export default function StatCounter({ value, suffix = '', label }) {
   }, [value]);
 
   return (
-    <div ref={ref} className="text-center">
-      <div className="text-4xl md:text-5xl font-semibold text-hi tabular-nums">
+    /* `min-w-0` and a smaller phone size together: a grid item will not shrink
+       below its content, so three columns of 36px tabular numerals pushed a
+       360px page to 370 and the browser zoomed the whole design out to cope. */
+    <div ref={ref} className="min-w-0 text-center">
+      <div className="text-[26px] font-semibold text-hi tabular-nums sm:text-4xl md:text-5xl">
         {display.toLocaleString('en-IN')}{suffix}
       </div>
-      <div className="mt-1 text-sm uppercase tracking-[.14em] text-low">{label}</div>
+      <div className="mt-1 text-[11px] uppercase tracking-[.12em] text-low sm:text-sm sm:tracking-[.14em]">{label}</div>
     </div>
   );
 }

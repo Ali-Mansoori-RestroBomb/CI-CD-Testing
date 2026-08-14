@@ -18,10 +18,12 @@ produced:
 | Sequence | Surface | Frames | Shape |
 |---|---|---|---|
 | `floor` | Fast POS / SpotMap / KDS | 5 | wide |
+| `floor-m` | the same, at phone width | 4 | phone |
 | `guest` | customer PWA, table QR | 4 | phone |
-| `delivery` | customer PWA + fleet PWA | 5 | phone |
+| `delivery` | customer PWA + dashboard + fleet PWA | 6 | phone |
 | `kiosk` | customer PWA kiosk route | 4 | tablet |
 | `marketing` | Marketing Kit owner UI | 3 | wide |
+| `marketing-m` | the same, at phone width | 3 | phone |
 
 Homepage order: hero · logos + stats · counter · table QR · delivery · kiosk ·
 brain · Marketing Kit · vs Petpooja · switching · cafes-vs-dine-in · demo form.
@@ -125,13 +127,65 @@ been reached.
 - twelve brain skills, uniquely named
 - nothing references the deleted PII directories
 
+## The mobile pass
+
+**Phone twins, not crops.** A 1600px capture scaled into a 360px column renders
+its text at about five pixels. Cropping to the hotspot would have been cheap,
+but it means showing a piece of a screen while the caption claims it is the
+screen. The owner dashboard turns out to have a real phone layout — bottom nav,
+cards, a slide-up cart sheet, and a delivery lane with Assign rider on it — so
+`floor` and `marketing` have `-m` twins captured at 390×844. `FrameSequence`
+takes a `mobileSequence` and swaps below 720px. The swap is client-side:
+rendering both sets would double the DOM, and CSS cannot pick between two
+aspect ratios without the container jumping. Safe here because every sequence
+is below the fold and holds its frames back until scrolled to anyway.
+
+**The delivery section stopped repeating itself.** It used to open on the
+delivery menu, which is the table-QR menu bar one word, so two consecutive
+sections led with near-identical frames. It now starts where delivery actually
+differs — the address, the charge, the minimum — and spends its middle on the
+part no marketplace gives you: the order landing in your own lane, you
+assigning your own rider from your phone, and them running it in your app.
+
+**Two overflow bugs, one cause.** The page was 536px wide on a 390px phone.
+A grid item's default `min-width` is `auto` — its content's min-content width —
+so the comparison table's `min-w-[520px]` sized its track at 520 and pushed the
+document out. The stats band did the same with three columns of 36px numerals.
+Both fixed with `min-w-0` plus a smaller phone type scale.
+
+The symptom is why it survived a visual review: Chrome shrink-to-fits an
+overflowing page, so it reads as "the fonts look small on mobile" rather than
+as an overflow, and `scrollWidth === innerWidth` reports a clean bill of health
+because `innerWidth` grew to match. `npm run check:mobile` measures against the
+declared width at 360/390/430 and ignores anything an ancestor clips.
+
+## Measured
+
+| | LCP median | CLS | first load | full scroll |
+|---|---|---|---|---|
+| Desktop 1440 | 120ms | 0.0000 | 708KB (97KB images) | — |
+| Phone 390 | 112ms | 0.0000 | — | 1274KB (522KB images) |
+
+Frames on disk total 789KB, but no viewport loads all of them: desktop pulls
+602KB of frames and mobile 486KB, each inside the 900KB budget. The budget test
+now checks the two sets separately rather than summing them.
+
+## Found in the product, not fixed here
+
+The Fast POS keyboard-shortcut bar (`1–9 add / search T takeaway H hold Enter
+punch`) renders on phones, where it is useless and eats ~46px. It carries
+`max-md:hidden`, `md` does not match at 390px, and computed style is still
+`display: flex` — so the rule is not being generated. The client's
+`tailwind.config.js` extends `screens` with two `raw` queries (`rail-v`,
+`rail-h`), which is the first thing to check. It is in `client/`, on another
+branch, so it is reported rather than changed; once fixed, `npm run capture --
+floor-m` re-takes those frames without it.
+
 ## Still open
 
-- **Mobile frames for the mobile page.** The sections show phone captures, and
-  they are legible at 390px, but the `floor` and `marketing` sequences are
-  desktop captures shown small on a phone. The product has real mobile screens
-  for both; capturing them is a separate pass.
 - **Field LCP.** Needs a real device on a real network, not localhost.
 - **`/pricing`, `/features/*`, `/vs/*`** are still on the legacy theme
   (Waves 2–4), and `/pricing` now disagrees with nothing but is the last place
   the old visual system shows on a converted path.
+- **The kiosk sequence has no phone twin.** A kiosk is a tablet whoever is
+  reading about it, so it is shown at tablet aspect on both.

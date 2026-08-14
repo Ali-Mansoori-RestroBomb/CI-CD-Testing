@@ -45,8 +45,8 @@ export const SITE = {
   },
   delivery: {
     eyebrow: 'Delivery you own',
-    title: 'Your delivery. Your customer. Your margin.',
-    sub: 'Your own link, your own rider, your own rules on charges and minimums. Every order that comes this way is one you pay no commission on — and the customer stays yours to message afterwards.',
+    title: 'Your delivery. Your rider. Your margin.',
+    sub: 'It lands in your own delivery lane. You assign your own rider from your phone; they run it in an app that is yours. No marketplace account, no commission on the way through, and the customer stays yours to message afterwards.',
     note: 'Demo data',
   },
   kiosk: {

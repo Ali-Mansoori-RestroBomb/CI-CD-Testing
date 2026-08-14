@@ -10,7 +10,7 @@
  * and shadow do the visual reconciliation instead.
  */
 import sharp from 'sharp';
-import { mkdirSync, readFileSync, writeFileSync, statSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, statSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SHOTS } from './shots.js';
 
@@ -41,6 +41,18 @@ const manifestPath = join(OUT, 'manifest.json');
 const frames = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')).frames : {};
 const over = [];
 let processed = 0;
+
+// Merging means a shot that gets renamed or dropped would otherwise linger in
+// the manifest forever, and FrameSequence would keep rendering it — a deleted
+// step still showing up in the sequence it was deleted from.
+const declared = new Set(SHOTS.map((s) => s.id));
+for (const id of Object.keys(frames)) {
+  if (declared.has(id)) continue;
+  delete frames[id];
+  const orphan = join(OUT, `${id}.webp`);
+  if (existsSync(orphan)) rmSync(orphan);
+  console.log(`${id} — no longer declared, dropped`);
+}
 
 // Quality ladder rather than one fixed setting. Frames of flat UI sail under
 // budget at 82; the same frame with dish photos in it does not, and shrinking

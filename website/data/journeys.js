@@ -34,14 +34,19 @@ export const JOURNEYS = {
     { Char: CharCook, label: 'Straight to the kitchen', enter: 'fade', cta: 'Notify me' },
   ],
 
+  /* Does not open on the menu. The delivery menu and the table-QR menu are the
+     same screen bar one word, so leading with it made this read as a repeat of
+     the section above. It starts where delivery actually differs — the address
+     — and spends its middle on your own dispatch. */
   delivery: [
-    { Char: CharGuest, label: 'They open your link', cta: 'Tap Add' },
-    { Char: CharGuest, label: 'Your address rules', enter: 'push', cta: 'Place order' },
-    // `cut` because nothing on this screen gets pressed to produce the next
-    // one — the next screen is a different person's phone. Showing a finger
-    // landing on the confirmation heading would be inventing an interaction.
-    { Char: CharCook, label: 'Confirmed, tracked live', enter: 'fade', cut: true },
-    { Char: CharRider, label: 'Your rider, your phone', enter: 'fade', cta: 'Open the run' },
+    { Char: CharGuest, label: 'Your link, your rules', cta: 'Place order' },
+    // `cut` where the screen changes hands: nothing on the guest's phone gets
+    // pressed to produce the owner's, and a finger landing on a confirmation
+    // heading would be inventing an interaction.
+    { Char: CharGuest, label: 'Confirmed, tracked live', enter: 'fade', cut: true },
+    { Char: CharOwner, label: 'Your lane, your riders', enter: 'modal', cta: 'Pick a rider' },
+    { Char: CharOwner, label: 'Assigned in one tap', enter: 'fade', cta: 'Send it out' },
+    { Char: CharRider, label: 'Your rider, your app', enter: 'fade', cta: 'Open the run' },
     { Char: CharRider, label: 'One tap starts it', enter: 'open', cta: 'Picked up' },
   ],
 
@@ -53,6 +58,23 @@ export const JOURNEYS = {
   ],
 
   marketing: [
+    { Char: CharOwner, label: 'Today’s move', cta: 'Use this' },
+    { Char: CharGuest, label: 'Your own customers', enter: 'push', cta: 'Write with AI' },
+    { Char: CharOwner, label: 'Reviews in one place', enter: 'push', cut: true },
+  ],
+
+  /* Phone twins of the two desktop sequences. Same story, told on the screens
+     the owner dashboard actually renders at that width — a 1600px capture
+     scaled into a 360px column is unreadable, and cropping one would be
+     showing a piece of a screen while claiming it is the screen. */
+  'floor-m': [
+    { Char: CharOwner, label: 'The floor, in hand', cta: 'Tap Spot 21' },
+    { Char: CharGuest, label: 'The menu opens on it', enter: 'open', cta: 'Add Pancakes' },
+    { Char: CharWaiter, label: 'It totals and upsells', enter: 'modal', cta: 'Punch it' },
+    { Char: CharCook, label: 'Kitchen fires', enter: 'push', cta: 'Mark done' },
+  ],
+
+  'marketing-m': [
     { Char: CharOwner, label: 'Today’s move', cta: 'Use this' },
     { Char: CharGuest, label: 'Your own customers', enter: 'push', cta: 'Write with AI' },
     { Char: CharOwner, label: 'Reviews in one place', enter: 'push', cut: true },

@@ -244,8 +244,11 @@ body {
      the viewport-height cap that keeps it inside a laptop screenful is the
      thing that would stop it. */
   .rb-stage { width: min(92vw, 150vh); }
-  .rb-stage-phone { width: min(230px, 58vw); }
-  .rb-stage-tablet { width: min(300px, 72vw); }
+  /* Wider than on desktop, not narrower: there is no second column competing
+     for the space here, and a phone screenshot shown at 230px on a 390px
+     screen is legible-in-principle rather than actually readable. */
+  .rb-stage-phone { width: min(300px, 78vw); }
+  .rb-stage-tablet { width: min(320px, 82vw); }
 }
 
 /* ── Tap indicator (components/site/FrameSequence.jsx) ──────────────────

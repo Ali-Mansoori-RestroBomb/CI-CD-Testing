@@ -73,8 +73,8 @@ export default function Home() {
       <section className="relative z-10 border-y border-glassline py-12">
         <div className="mx-auto w-[min(1240px,93%)]">
           <Marquee />
-          <div className="mt-9 grid grid-cols-3 gap-6 border-t border-glassline pt-9">
-            {SITE.stats.map((s) => (<Reveal key={s.label}><StatCounter {...s} /></Reveal>))}
+          <div className="mt-9 grid grid-cols-3 gap-3 border-t border-glassline pt-9 sm:gap-6">
+            {SITE.stats.map((s) => (<Reveal key={s.label} className="min-w-0"><StatCounter {...s} /></Reveal>))}
           </div>
         </div>
       </section>
@@ -86,7 +86,7 @@ export default function Home() {
       <section id="counter-flow" className="relative z-10 scroll-mt-28 py-12">
         <div className="mx-auto w-[min(1040px,92%)]">
           <Reveal><SectionIntro {...SITE.counterFlow} /></Reveal>
-          <Reveal delay={80}><FrameSequence sequence="floor" className="mt-7" /></Reveal>
+          <Reveal delay={80}><FrameSequence sequence="floor" mobileSequence="floor-m" className="mt-7" /></Reveal>
         </div>
       </section>
 
@@ -168,7 +168,7 @@ export default function Home() {
       <section id="marketing" className="relative z-10 scroll-mt-28 border-t border-glassline py-12">
         <div className="mx-auto w-[min(1040px,92%)]">
           <Reveal><SectionIntro {...SITE.marketing} /></Reveal>
-          <Reveal delay={80}><FrameSequence sequence="marketing" className="mt-7" /></Reveal>
+          <Reveal delay={80}><FrameSequence sequence="marketing" mobileSequence="marketing-m" className="mt-7" /></Reveal>
         </div>
       </section>
 

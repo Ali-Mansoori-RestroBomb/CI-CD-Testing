@@ -43,6 +43,13 @@ const DISMISS = [
   { type: 'click', target: 'role:button/Collapse sidebar' },
 ];
 
+// The phone dashboard has a bottom nav instead of a sidebar, so there is
+// nothing to collapse — and the live-order banner is the thing in the way.
+const MOBILE_DISMISS = [
+  { type: 'click', target: 'role:button/Not now', optional: true },
+  { type: 'click', target: 'label:Dismiss', optional: true },
+];
+
 const OPEN_SPOT_4 = [
   { type: 'click', target: 'role:button/4 NON-AC FREE' },
   { type: 'wait', target: 'placeholder:Search items…' },
@@ -239,29 +246,21 @@ export const SHOTS = [
     caption: 'Placed. They watch it cook — nobody has to ask a waiter',
   },
 
-  // ── Delivery you run yourself: guest phone, then rider phone ──
+  /* ── Delivery you run yourself ──
+     Deliberately does NOT open on the menu. The delivery menu and the table-QR
+     menu are the same screen bar one word, and leading with it made this
+     section read as a repeat of the one above. What is actually different
+     about delivery is the address, the dispatch and the rider — so it starts
+     at the address and spends its middle on the part no marketplace gives you:
+     assigning your own rider from your own phone. Order matters, and this one
+     spans three apps: the guest's order in 01 is what 02 then has to dispatch. */
   {
-    id: 'delivery/01-menu',
+    id: 'delivery/01-cart',
     app: 'pwa',
     route: '/r/{rid}/delivery',
     viewport: PHONE_VIEWPORT,
     dpr: 2,
     waitFor: 'text:Curated for you',
-    actions: [],
-    hotspotFrom: 'role:button/Add',
-    clip: PHONE_CLIP,
-    width: PHONE_WIDTH,
-    alt: 'The same menu opened in delivery mode on a phone, labelled Delivery under the cafe name',
-    caption: 'Your own delivery link — no marketplace in the middle',
-  },
-  {
-    id: 'delivery/02-cart',
-    app: 'pwa',
-    route: '/r/{rid}/delivery',
-    viewport: PHONE_VIEWPORT,
-    dpr: 2,
-    continues: true,
-    waitFor: 'text:Delivery address',
     actions: [
       { type: 'click', target: 'role:button/Add' },
       // The upsell sheet covers the bottom nav; the guest section is where
@@ -271,33 +270,67 @@ export const SHOTS = [
       { type: 'fill', target: 'placeholder:Address', value: '12 Turner Road, Bandra West' },
       { type: 'fill', target: 'placeholder:Pin code', value: '400050' },
       { type: 'fill', target: 'placeholder:Phone', value: '9820011122' },
+      { type: 'fill', target: 'placeholder:Name', value: 'Ananya' },
     ],
     hotspotFrom: 'text:Place order',
     clip: PHONE_CLIP,
     width: PHONE_WIDTH,
-    alt: 'The delivery cart with the address filled in, a minimum order note and the delivery charge shown as a separate line',
-    caption: 'Address, delivery charge, minimum order — your rules, not theirs',
+    alt: 'The delivery cart on a phone with the address filled in, a minimum order note and the delivery charge on its own line',
+    caption: 'Your link, your delivery charge, your minimum order',
   },
   {
-    id: 'delivery/03-placed',
+    id: 'delivery/02-place',
     app: 'pwa',
     route: '/r/{rid}/delivery',
     viewport: PHONE_VIEWPORT,
     dpr: 2,
     continues: true,
     waitFor: 'text:Order confirmed',
-    actions: [
-      { type: 'fill', target: 'placeholder:Name', value: 'Ananya' },
-      { type: 'click', target: 'text:Place order' },
-    ],
+    actions: [{ type: 'click', target: 'text:Place order' }],
     hotspotFrom: 'text:Order confirmed',
     clip: PHONE_CLIP,
     width: PHONE_WIDTH,
-    alt: 'The delivery order confirmed on the guest’s phone, with its progress rail and a ready-in estimate',
-    caption: 'The guest gets live status — from you, not from an app',
+    alt: 'The delivery order confirmed on the guest’s phone with its progress rail and a ready-in estimate',
+    caption: 'They get live status — from you, not from an app',
   },
   {
-    id: 'delivery/04-rider',
+    id: 'delivery/03-assign',
+    app: 'dashboard',
+    route: '/qsr-pos',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    waitFor: 'role:button/Assign rider',
+    actions: [
+      ...MOBILE_DISMISS,
+      { type: 'click', target: 'role:button/Assign rider' },
+      // Anchored on the rider's number, not their name: the lane card behind
+      // the sheet carries the same name, and that copy sits under the scrim
+      // where it cannot be clicked. Only the sheet lists phone numbers.
+      { type: 'wait', target: 'text:9876543210' },
+    ],
+    hotspotFrom: 'text:9876543210',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The delivery lane on the owner’s phone with a sheet open listing every rider on the team and their number',
+    caption: 'It lands in your delivery lane. Pick a rider',
+  },
+  {
+    id: 'delivery/04-sendout',
+    app: 'dashboard',
+    route: '/qsr-pos',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'role:button/Send out',
+    actions: [{ type: 'click', target: 'text:9876543210' }],
+    hotspotFrom: 'role:button/Send out',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The same lane with the rider’s name against the order and a send-out action beside it, next to the other runs already out',
+    caption: 'Assigned. One more tap sends it out',
+  },
+  {
+    id: 'delivery/05-rider',
     app: 'fleet',
     route: '/login',
     viewport: PHONE_VIEWPORT,
@@ -308,10 +341,10 @@ export const SHOTS = [
     clip: PHONE_CLIP,
     width: PHONE_WIDTH,
     alt: 'The rider app listing runs to collect with their delivery addresses, above the ones already delivered',
-    caption: 'Your rider opens the same job list on their own phone',
+    caption: 'Your rider opens their own app — no marketplace account',
   },
   {
-    id: 'delivery/05-run',
+    id: 'delivery/06-run',
     app: 'fleet',
     route: '/login',
     viewport: PHONE_VIEWPORT,
@@ -440,6 +473,125 @@ export const SHOTS = [
     clip: FLOOR_CLIP,
     width: FLOOR_WIDTH,
     alt: 'The reviews screen listing reviews captured from table QR codes, each tagged with what the guest praised and whether they posted it to Google',
+    caption: 'Every review your QR caught — and who took it to Google',
+  },
+
+  /* ── The same two surfaces, on a phone ──
+     A 1600px-wide capture scaled into a 360px column renders its text at about
+     five pixels. The answer is not to crop or to zoom: the owner dashboard has
+     a real phone layout — bottom nav, cards, a slide-up cart — so the mobile
+     page shows the product's own phone screens. Same story, same steps, and
+     it happens to be what an owner reading this on their phone actually uses.
+
+     `-m` sequences are picked up by FrameSequence at small viewports; nothing
+     else on the site references them. */
+  {
+    id: 'floor-m/01-map',
+    app: 'dashboard',
+    route: '/qsr-pos',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    waitFor: 'role:button/21 FREE',
+    actions: [...MOBILE_DISMISS],
+    hotspotFrom: 'role:button/21 FREE',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The floor on a phone: takeaway and delivery lanes above a grid of spots, each showing whether it is free or running',
+    caption: 'Your whole floor, in your pocket',
+  },
+  {
+    id: 'floor-m/02-spot',
+    app: 'dashboard',
+    route: '/qsr-pos',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    waitFor: 'placeholder:Search items',
+    actions: [{ type: 'click', target: 'role:button/21 FREE' }],
+    hotspotFrom: 'role:button/Pancakes',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'A spot opened on the phone with dine-in, takeaway and delivery tabs, category chips and photo tiles for each dish',
+    caption: 'Tap a spot — the menu opens against it',
+  },
+  {
+    id: 'floor-m/03-cart',
+    app: 'dashboard',
+    route: '/qsr-pos',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    continues: true,
+    // Anchored on Punch, which only exists once the sheet is up. The
+    // suggest-to-customer heading looked like the obvious anchor but the
+    // desktop panel keeps its own hidden copy of it in the DOM.
+    waitFor: 'role:button/Punch',
+    actions: [
+      { type: 'click', target: 'role:button/Pancakes' },
+      { type: 'click', target: 'role:button/Iced Latte' },
+      { type: 'click', target: 'label:Open cart' },
+    ],
+    hotspotFrom: 'role:button/Punch',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The order sheet sliding up over the menu with both dishes, a dish to suggest to the customer, the tax split out and a punch action',
+    caption: 'It totals it, taxes it, and tells you what to upsell',
+  },
+  {
+    id: 'floor-m/04-kitchen',
+    app: 'dashboard',
+    route: '/kitchen',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Make Next',
+    actions: [...MOBILE_DISMISS],
+    hotspotFrom: 'role:button/DONE ALL',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The kitchen board on a phone, filtered by channel, each ticket tickable item by item with a done-all action',
+    caption: 'And the kitchen already has it',
+  },
+
+  {
+    id: 'marketing-m/01-move',
+    app: 'dashboard',
+    route: '/marketing-kit',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Your Marketing Kit',
+    actions: [...MOBILE_DISMISS],
+    hotspotFrom: 'role:button/Use',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The Marketing Kit on a phone with today’s move written against today’s weather and a ready-to-send WhatsApp message',
+    caption: 'Every morning it hands you the one thing to post',
+  },
+  {
+    id: 'marketing-m/02-campaigns',
+    app: 'dashboard',
+    route: '/marketing-kit/campaigns',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Send an offer',
+    actions: [...MOBILE_DISMISS],
+    hotspotFrom: 'role:button/Write with AI',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'The campaigns screen on a phone with audiences for everyone, regulars and lapsed customers, and a WhatsApp offer being written',
+    caption: 'Your own customers, segmented — not an ad you rent',
+  },
+  {
+    id: 'marketing-m/03-reviews',
+    app: 'dashboard',
+    route: '/marketing-kit/reviews',
+    viewport: PHONE_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Recent Google reviews',
+    actions: [...MOBILE_DISMISS],
+    scrollTo: 'text:QR reviews',
+    hotspotFrom: 'text:Posted to Google',
+    clip: PHONE_CLIP,
+    width: PHONE_WIDTH,
+    alt: 'Reviews captured from table QR codes listed on a phone, each tagged with what the guest praised and whether they posted it to Google',
     caption: 'Every review your QR caught — and who took it to Google',
   },
 ];

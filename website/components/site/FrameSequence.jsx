@@ -93,13 +93,38 @@ export default function FrameSequence({
   className = '',
   shape = 'wide',
   intro = null,
+  mobileSequence = null,
 }) {
-  const frames = sequenceFrames(manifest, sequence);
+  /**
+   * A 1600px capture scaled into a 360px column renders its text at about five
+   * pixels, so the two desktop sequences have phone-captured twins. The swap
+   * happens on the client rather than in CSS: rendering both sets would put
+   * twice the images in the DOM, and CSS cannot choose between two different
+   * aspect ratios without the container jumping. Server-rendering the desktop
+   * set and correcting after mount is safe here because every sequence sits
+   * below the fold and holds its frames back until scrolled to anyway.
+   */
+  const [small, setSmall] = useState(false);
+  useEffect(() => {
+    if (!mobileSequence) return undefined;
+    const mq = window.matchMedia('(max-width: 720px)');
+    const sync = () => setSmall(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [mobileSequence]);
+
+  const activeSequence = small && mobileSequence ? mobileSequence : sequence;
+  const activeShape = small && mobileSequence ? 'phone' : shape;
+  const frames = sequenceFrames(manifest, activeSequence);
   // A sequence without a declared journey falls back to plain step dots, so
   // adding a new sequence never renders a half-built rail.
-  const declared = JOURNEYS[sequence];
+  const declared = JOURNEYS[activeSequence];
   const journey = declared?.length === frames.length ? declared : null;
-  const [step, setStep] = useState(0);
+  const [rawStep, setStep] = useState(0);
+  // A mobile twin can have fewer frames than the sequence it replaces, so a
+  // swap mid-cycle would otherwise leave the index past the end of the array.
+  const step = Math.min(rawStep, frames.length - 1);
   // How this frame arrives, and therefore how the last one leaves. Defaults to
   // a plain fade so an undeclared sequence still animates sanely.
   const enter = journey?.[step]?.enter ?? 'fade';
@@ -119,6 +144,13 @@ export default function FrameSequence({
     setPrev(current);
     return next;
   });
+
+  // Swapping to the other set restarts the story rather than dropping the
+  // visitor into the middle of it.
+  useEffect(() => {
+    setStep(0);
+    setPrev(-1);
+  }, [activeSequence]);
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -151,7 +183,7 @@ export default function FrameSequence({
   if (frames.length === 0) return null;
 
   // A portrait frame leaves a column free beside it; a 16:9 frame does not.
-  const beside = shape !== 'wide' && journey !== null;
+  const beside = activeShape !== 'wide' && journey !== null;
 
   const stage = (
     /* Real depth, not a slide. The stage carries the perspective; each frame
@@ -160,8 +192,8 @@ export default function FrameSequence({
        context to do what the GPU already does here, on a page whose whole
        point is being light on a cheap phone. */
     <div
-      className={`${STAGE[shape]} relative overflow-hidden border border-glassline bg-ink shadow-2xl ${
-        shape === 'wide' ? 'rounded-2xl' : 'rounded-[1.6rem]'
+      className={`${STAGE[activeShape]} relative overflow-hidden border border-glassline bg-ink shadow-2xl ${
+        activeShape === 'wide' ? 'rounded-2xl' : 'rounded-[1.6rem]'
       }`}
     >
       {(reached ? frames : frames.slice(0, 1)).map((f, i) => {
@@ -194,7 +226,7 @@ export default function FrameSequence({
               height={f.height}
               priority={priority && i === 0}
               loading={priority && i === 0 ? undefined : 'lazy'}
-              sizes={shape === 'wide' ? '(max-width: 1040px) 92vw, 1040px' : '(max-width: 720px) 60vw, 300px'}
+              sizes={activeShape === 'wide' ? '(max-width: 1040px) 92vw, 1040px' : '(max-width: 720px) 60vw, 300px'}
               style={{ transformOrigin: origin, ...(isLive ? clip : null) }}
               className={`rb-plane w-full ${i === 0 ? '' : 'absolute inset-0'} ${
                 isLive ? `rb-enter-${enter}` : isLeaving ? `rb-exit-${enter}` : ''

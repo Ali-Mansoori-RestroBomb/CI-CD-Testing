@@ -13,11 +13,14 @@
  */
 export default function BrainSkills({ skills }) {
   return (
+    /* Twelve rows in one column is the longest thing on the phone page, so the
+       rhythm tightens below sm rather than the list getting shorter — cutting
+       skills to save scroll would be trading the argument for the pixels. */
     <ul className="mt-7 grid gap-x-7 gap-y-px sm:grid-cols-2 lg:grid-cols-3">
       {skills.map((s) => (
-        <li key={s.name} className="border-t border-glassline py-3.5">
+        <li key={s.name} className="border-t border-glassline py-2.5 sm:py-3.5">
           <h3 className="text-[13.5px] font-semibold tracking-[-.01em] text-hi">{s.name}</h3>
-          <p className="mt-1 text-[13px] leading-relaxed text-mid">{s.line}</p>
+          <p className="mt-0.5 text-[13px] leading-snug text-mid sm:mt-1 sm:leading-relaxed">{s.line}</p>
         </li>
       ))}
     </ul>

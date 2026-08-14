@@ -30,7 +30,12 @@ export default function CompetitorPeek() {
 
   return (
     <div className="grid gap-10 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-14">
-      <div>
+      {/* `min-w-0` is load-bearing. A grid item's default min-width is auto,
+          which is its content's min-content width — so the table's
+          min-w-[520px] sized the track at 520 and pushed the whole document to
+          536px on a 390px phone. The browser then shrink-to-fits, which is why
+          it looked like a font-size problem rather than an overflow one. */}
+      <div className="min-w-0">
         {/* Scrolls inside itself rather than pushing the page sideways. */}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px] border-collapse text-left">
@@ -72,7 +77,7 @@ export default function CompetitorPeek() {
         </div>
       </div>
 
-      <div className="space-y-5">
+      <div className="min-w-0 space-y-5">
         {quotes.map((q) => (
           /* Keyed by the quote, not the source: two of the four cited reviews
              are the same SoftwareSuggest issue, and React dropped one. */

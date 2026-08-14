@@ -127,76 +127,6 @@
         "y": 0.3104
       }
     },
-    "delivery/01-menu": {
-      "src": "/frames/delivery/01-menu.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 31160,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The same menu opened in delivery mode on a phone, labelled Delivery under the cafe name",
-      "caption": "Your own delivery link — no marketplace in the middle",
-      "hotspot": {
-        "x": 0.2718,
-        "y": 0.7227
-      }
-    },
-    "delivery/02-cart": {
-      "src": "/frames/delivery/02-cart.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 23036,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The delivery cart with the address filled in, a minimum order note and the delivery charge shown as a separate line",
-      "caption": "Address, delivery charge, minimum order — your rules, not theirs",
-      "hotspot": {
-        "x": 0.5,
-        "y": 0.9028
-      }
-    },
-    "delivery/03-placed": {
-      "src": "/frames/delivery/03-placed.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 18686,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The delivery order confirmed on the guest’s phone, with its progress rail and a ready-in estimate",
-      "caption": "The guest gets live status — from you, not from an app",
-      "hotspot": {
-        "x": 0.5,
-        "y": 0.1552
-      }
-    },
-    "delivery/04-rider": {
-      "src": "/frames/delivery/04-rider.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 13472,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The rider app listing runs to collect with their delivery addresses, above the ones already delivered",
-      "caption": "Your rider opens the same job list on their own phone",
-      "hotspot": {
-        "x": 0.2041,
-        "y": 0.1742
-      }
-    },
-    "delivery/05-run": {
-      "src": "/frames/delivery/05-run.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 14504,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "A single delivery run showing the address, a call button, every item on the order and the total to collect",
-      "caption": "Address, items, total — and one tap to start the run",
-      "hotspot": {
-        "x": 0.5,
-        "y": 0.5474
-      }
-    },
     "kiosk/01-attract": {
       "src": "/frames/kiosk/01-attract.webp",
       "width": 520,
@@ -293,6 +223,188 @@
       "hotspot": {
         "x": 0.2444,
         "y": 0.0792
+      }
+    },
+    "delivery/01-cart": {
+      "src": "/frames/delivery/01-cart.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 21650,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The delivery cart on a phone with the address filled in, a minimum order note and the delivery charge on its own line",
+      "caption": "Your link, your delivery charge, your minimum order",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.9028
+      }
+    },
+    "delivery/02-place": {
+      "src": "/frames/delivery/02-place.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 18680,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The delivery order confirmed on the guest’s phone with its progress rail and a ready-in estimate",
+      "caption": "They get live status — from you, not from an app",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.1552
+      }
+    },
+    "delivery/03-assign": {
+      "src": "/frames/delivery/03-assign.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 19690,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The delivery lane on the owner’s phone with a sheet open listing every rider on the team and their number",
+      "caption": "It lands in your delivery lane. Pick a rider",
+      "hotspot": {
+        "x": 0.2276,
+        "y": 0.6232
+      }
+    },
+    "delivery/04-sendout": {
+      "src": "/frames/delivery/04-sendout.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 31884,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The same lane with the rider’s name against the order and a send-out action beside it, next to the other runs already out",
+      "caption": "Assigned. One more tap sends it out",
+      "hotspot": {
+        "x": 0.3472,
+        "y": 0.4701
+      }
+    },
+    "delivery/05-rider": {
+      "src": "/frames/delivery/05-rider.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 17844,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The rider app listing runs to collect with their delivery addresses, above the ones already delivered",
+      "caption": "Your rider opens their own app — no marketplace account",
+      "hotspot": {
+        "x": 0.1976,
+        "y": 0.2832
+      }
+    },
+    "delivery/06-run": {
+      "src": "/frames/delivery/06-run.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 15322,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "A single delivery run showing the address, a call button, every item on the order and the total to collect",
+      "caption": "Address, items, total — and one tap to start the run",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.5474
+      }
+    },
+    "floor-m/01-map": {
+      "src": "/frames/floor-m/01-map.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 31702,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The floor on a phone: takeaway and delivery lanes above a grid of spots, each showing whether it is free or running",
+      "caption": "Your whole floor, in your pocket",
+      "hotspot": {
+        "x": 0.1442,
+        "y": 0.8122
+      }
+    },
+    "floor-m/02-spot": {
+      "src": "/frames/floor-m/02-spot.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 36998,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "A spot opened on the phone with dine-in, takeaway and delivery tabs, category chips and photo tiles for each dish",
+      "caption": "Tap a spot — the menu opens against it",
+      "hotspot": {
+        "x": 0.2788,
+        "y": 0.6337
+      }
+    },
+    "floor-m/03-cart": {
+      "src": "/frames/floor-m/03-cart.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 21766,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The order sheet sliding up over the menu with both dishes, a dish to suggest to the customer, the tax split out and a punch action",
+      "caption": "It totals it, taxes it, and tells you what to upsell",
+      "hotspot": {
+        "x": 0.5893,
+        "y": 0.8868
+      }
+    },
+    "floor-m/04-kitchen": {
+      "src": "/frames/floor-m/04-kitchen.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 16596,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kitchen board on a phone, filtered by channel, each ticket tickable item by item with a done-all action",
+      "caption": "And the kitchen already has it",
+      "hotspot": {
+        "x": 0.5038,
+        "y": 0.7459
+      }
+    },
+    "marketing-m/01-move": {
+      "src": "/frames/marketing-m/01-move.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 28100,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The Marketing Kit on a phone with today’s move written against today’s weather and a ready-to-send WhatsApp message",
+      "caption": "Every morning it hands you the one thing to post",
+      "hotspot": {
+        "x": 0.8121,
+        "y": 0.3768
+      }
+    },
+    "marketing-m/02-campaigns": {
+      "src": "/frames/marketing-m/02-campaigns.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 20838,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The campaigns screen on a phone with audiences for everyone, regulars and lapsed customers, and a WhatsApp offer being written",
+      "caption": "Your own customers, segmented — not an ad you rent",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.9419
+      }
+    },
+    "marketing-m/03-reviews": {
+      "src": "/frames/marketing-m/03-reviews.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 35084,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Reviews captured from table QR codes listed on a phone, each tagged with what the guest praised and whether they posted it to Google",
+      "caption": "Every review your QR caught — and who took it to Google",
+      "hotspot": {
+        "x": 0.284,
+        "y": 0.1182
       }
     }
   }

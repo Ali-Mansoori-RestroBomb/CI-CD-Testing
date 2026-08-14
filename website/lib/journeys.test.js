@@ -15,7 +15,10 @@ const manifest = JSON.parse(readFileSync(join(root, 'public', 'frames', 'manifes
 const source = readFileSync(join(root, 'data', 'journeys.js'), 'utf8');
 
 function declaredSteps(sequenceId) {
-  const block = source.match(new RegExp(`${sequenceId}:\\s*\\[([\\s\\S]*?)\\n\\s*\\]`));
+  // Quotes are optional: keys with a dash have to be written as 'floor-m'.
+  // Without this the phone twins matched nothing and were silently skipped,
+  // which is the opposite of what this file is for.
+  const block = source.match(new RegExp(`'?${sequenceId}'?:\\s*\\[([\\s\\S]*?)\\n\\s*\\]`));
   if (!block) return null;
   return [...block[1].matchAll(/\{\s*Char:\s*(\w+),\s*label:\s*'([^']+)'/g)]
     .map(([, Char, label]) => ({ Char, label }));

@@ -12,7 +12,8 @@
     "og": "node scripts/make-og.mjs",
     "capture:preflight": "node scripts/capture/preflight.mjs",
     "capture": "node scripts/capture/capture.mjs",
-    "frames": "node scripts/capture/process.mjs"
+    "frames": "node scripts/capture/process.mjs",
+    "check:mobile": "node scripts/check-mobile.mjs"
   },
   "dependencies": {
     "framer-motion": "^12.34.3",

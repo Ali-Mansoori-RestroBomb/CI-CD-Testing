@@ -10,8 +10,11 @@ const journeys = readFileSync(join(root, 'data', 'journeys.js'), 'utf8');
 const site = readFileSync(join(root, 'data', 'site.js'), 'utf8');
 const manifest = JSON.parse(readFileSync(join(root, 'public', 'frames', 'manifest.json'), 'utf8'));
 
-/** Every <FrameSequence sequence="x"> the homepage renders. */
-const rendered = [...page.matchAll(/<FrameSequence\s+sequence="([a-z-]+)"/g)].map(([, id]) => id);
+/** Every sequence the homepage renders, desktop and phone-twin alike. */
+const rendered = [
+  ...[...page.matchAll(/<FrameSequence\s+sequence="([a-z-]+)"/g)].map(([, id]) => id),
+  ...[...page.matchAll(/mobileSequence="([a-z-]+)"/g)].map(([, id]) => id),
+];
 
 test('every section the rail lists is a section the page renders', () => {
   const ids = new Set([...page.matchAll(/\bid="([a-z-]+)"/g)].map(([, id]) => id));
@@ -28,13 +31,23 @@ test('the homepage renders at least the four order channels plus marketing', () 
   }
 });
 
+// The two desktop sequences are unreadable at 360px, so each has a phone twin.
+// Losing one silently would put a five-pixel-tall screenshot on every phone.
+test('the desktop sequences keep their phone twins', () => {
+  for (const id of ['floor-m', 'marketing-m']) {
+    assert.ok(rendered.includes(id), `the "${id}" phone twin is no longer wired up`);
+  }
+});
+
 test('every sequence the homepage renders has frames and a journey', () => {
   for (const id of rendered) {
     const frames = Object.keys(manifest.frames).filter((k) => k.startsWith(`${id}/`));
     assert.ok(frames.length > 0, `page.js renders "${id}" but no frames exist for it`);
+    // Keys with a dash are quoted object keys — 'floor-m': [...] — so the
+    // quotes are optional in the match rather than absent from it.
     assert.match(
       journeys,
-      new RegExp(`\\n\\s{2}${id}:\\s*\\[`),
+      new RegExp(`\\n\\s{2}'?${id}'?:\\s*\\[`),
       `"${id}" has no journey, so its rail would silently fall back to dots`,
     );
   }

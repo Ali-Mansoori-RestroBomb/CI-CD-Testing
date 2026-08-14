@@ -26,11 +26,28 @@ test('every manifest frame resolves to a real file within budget', () => {
   }
 });
 
-// The whole page's image budget is 900KB; frames are the bulk of it.
-test('total frame weight stays well inside the page budget', () => {
+// The whole page's image budget is 900KB, and frames are the bulk of it —
+// but no visitor loads every frame. The two desktop sequences have phone-
+// captured twins (`-m`), and a given viewport gets one set or the other, so
+// summing all of them would fail a budget nobody is actually spending.
+test('neither viewport loads more than the page budget', () => {
   const m = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  const total = Object.values(m.frames).reduce((n, f) => n + f.bytes, 0);
-  assert.ok(total <= 900 * 1024, `frames total ${Math.round(total / 1024)}KB, over the 900KB page budget`);
+  const weigh = (pred) => Object.entries(m.frames)
+    .filter(([id]) => pred(id.split('/')[0]))
+    .reduce((n, [, f]) => n + f.bytes, 0);
+
+  const twins = new Set(
+    Object.keys(m.frames)
+      .map((id) => id.split('/')[0])
+      .filter((seq) => seq.endsWith('-m'))
+      .map((seq) => seq.slice(0, -2)),
+  );
+
+  const desktop = weigh((seq) => !seq.endsWith('-m'));
+  const mobile = weigh((seq) => !twins.has(seq));
+
+  assert.ok(desktop <= 900 * 1024, `desktop loads ${Math.round(desktop / 1024)}KB, over the 900KB budget`);
+  assert.ok(mobile <= 900 * 1024, `mobile loads ${Math.round(mobile / 1024)}KB, over the 900KB budget`);
 });
 
 test('no frame path, alt or caption leaks an email address', () => {
