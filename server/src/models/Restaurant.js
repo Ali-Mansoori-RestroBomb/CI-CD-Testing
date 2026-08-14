@@ -657,6 +657,13 @@ const RestaurantSchema = new Schema(
         deviceLabel: { type: String, maxlength: 80 },
         platform: { type: String, enum: ['android_tv'] },
         version: { type: String, maxlength: 64 },
+        /**
+         * What this screen shows. 'kitchen' is the board staff cook from;
+         * 'pickup' is the customer-facing board of ready orders, for a self-serve
+         * counter. Default 'kitchen' — every screen paired before this existed is
+         * a kitchen board and must stay one.
+         */
+        screen: { type: String, enum: ['kitchen', 'pickup'], default: 'kitchen' },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],

@@ -64,6 +64,19 @@ export async function listKdsDevices() {
 }
 
 /**
+ * PATCH /restaurants/me/kds-devices/:deviceId — which board this screen renders.
+ * @param {string} deviceId
+ * @param {'kitchen'|'pickup'} screen
+ */
+export async function updateKdsDeviceScreen(deviceId, screen) {
+  const { data } = await axios.patch(
+    `/restaurants/me/kds-devices/${encodeURIComponent(deviceId)}`,
+    { screen },
+  );
+  return data;
+}
+
+/**
  * DELETE /restaurants/me/kds-devices/:deviceId
  */
 export async function revokeKdsDevice(deviceId) {

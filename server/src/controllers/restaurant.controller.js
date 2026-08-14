@@ -990,10 +990,40 @@ export async function getKdsDevices(req, res, next) {
       deviceId: d.deviceId,
       deviceLabel: d.deviceLabel || 'Kitchen screen',
       version: d.version || null,
+      // Defaulted here too: a row paired before the field existed is a kitchen board.
+      screen: d.screen === 'pickup' ? 'pickup' : 'kitchen',
       lastSeenAt: d.lastSeenAt || null,
       connected: !!d.lastSeenAt && now - new Date(d.lastSeenAt).getTime() < AGENT_STALE_MS,
     }));
     res.json({ devices, total: devices.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PATCH /api/v1/restaurants/me/kds-devices/:deviceId — auth: requireOwnerOrManager.
+ * Body: { screen: 'kitchen' | 'pickup' }
+ *
+ * Which board a paired screen renders. Set after pairing rather than during it, so
+ * the pairing flow and its session state machine are untouched — a screen is
+ * claimed the same way it always was, then pointed at a board.
+ */
+export async function updateKdsDevice(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const { deviceId } = req.params;
+    const { screen } = req.body || {};
+    if (!['kitchen', 'pickup'].includes(screen)) {
+      return res.status(400).json({ error: "screen must be 'kitchen' or 'pickup'" });
+    }
+    const result = await Restaurant.updateOne(
+      { _id: restaurantId, 'kdsDevices.deviceId': deviceId },
+      { $set: { 'kdsDevices.$.screen': screen } },
+    );
+    if (!result.matchedCount) return res.status(404).json({ error: 'Device not found' });
+    res.json({ ok: true, deviceId, screen });
   } catch (err) {
     next(err);
   }

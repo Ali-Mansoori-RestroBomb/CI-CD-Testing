@@ -36,6 +36,7 @@ const ExpenseReportPage = lazy(() => import('./pages/owner/ExpenseReportPage.jsx
 const SuperadminDashboard = lazy(() => import('./pages/superadmin/SuperadminDashboard.jsx'));
 const KitchenDisplay = lazy(() => import('./pages/kitchen/KitchenDisplay.jsx'));
 const KitchenDisplayOff = lazy(() => import('./pages/kitchen/KitchenDisplayOff.jsx'));
+const CustomerPickupBoard = lazy(() => import('./pages/kitchen/CustomerPickupBoard.jsx'));
 const CaptainQueue = lazy(() => import('./pages/captain/CaptainQueue.jsx'));
 const RoomsPage = lazy(() => import('./pages/owner/RoomsPage.jsx'));
 const RoomOrdersPage = lazy(() => import('./pages/owner/RoomOrdersPage.jsx'));
@@ -127,6 +128,18 @@ const GroupHistoryPage = lazy(() => import('./pages/group/GroupHistoryPage.jsx')
  */
 function KitchenRoute() {
   const restaurant = useRestaurant();
+  // A paired screen is told which board it renders (kds/bootstrap → device.screen).
+  // 'pickup' is the customer-facing board of ready orders for a self-serve counter;
+  // it reads the same counter orders, but it is not a kitchen board and none of the
+  // KDS chrome applies. Absent for a logged-in human on /kitchen and for every
+  // screen paired before the field existed, so both land on the kitchen board.
+  if (restaurant?.device?.screen === 'pickup') {
+    return (
+      <div className="kds-board">
+        <CustomerPickupBoard />
+      </div>
+    );
+  }
   return (
     <div className="kds-board">
       {kitchenDisplayEnabled(restaurant) ? <KitchenDisplay /> : <KitchenDisplayOff />}
