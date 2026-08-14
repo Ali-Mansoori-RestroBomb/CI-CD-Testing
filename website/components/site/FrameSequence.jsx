@@ -129,7 +129,7 @@ export default function FrameSequence({ sequence, interval = 3800, priority = fa
               height={f.height}
               priority={priority && i === 0}
               loading={priority && i === 0 ? undefined : 'lazy'}
-              sizes="(max-width: 1040px) 92vw, 1000px"
+              sizes="(max-width: 1040px) 92vw, 1040px"
               style={{ transformOrigin: origin }}
               className={`rb-plane w-full ${i === 0 ? '' : 'absolute inset-0'} ${state}`}
             />
@@ -147,7 +147,7 @@ export default function FrameSequence({ sequence, interval = 3800, priority = fa
       </ol>
 
       <div className="motion-reduce:hidden">
-        <p className="mt-5 text-center text-sm text-mid" aria-live="polite">{frames[step].caption}</p>
+        <p className="mt-4 text-center text-[13.5px] text-mid" aria-live="polite">{frames[step].caption}</p>
 
         {journey ? (
           <JourneyRail steps={journey} active={step} onSelect={goTo} />

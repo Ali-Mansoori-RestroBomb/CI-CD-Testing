@@ -52,19 +52,19 @@ export default function Home() {
         <div className="mx-auto w-[min(1240px,93%)]"><Marquee /></div>
       </section>
 
-      <section id="counter-flow" className="relative z-10 scroll-mt-24 py-16">
+      <section id="counter-flow" className="relative z-10 scroll-mt-28 py-12">
         <div className="mx-auto w-[min(1040px,92%)]">
           <Reveal>
-            <p className="text-[11.5px] uppercase tracking-[.17em] text-low">{SITE.counterFlow.eyebrow}</p>
-            <div className="mt-3 flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
-              <h2 className="max-w-[620px] text-[30px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[38px]">
+            <p className="text-[11px] uppercase tracking-[.17em] text-low">{SITE.counterFlow.eyebrow}</p>
+            <div className="mt-2.5 flex flex-wrap items-end justify-between gap-x-8 gap-y-1">
+              <h2 className="max-w-[620px] text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">
                 {SITE.counterFlow.title}
               </h2>
-              <span className="shrink-0 pb-1 text-[11.5px] text-low">{SITE.counterFlow.note}</span>
+              <span className="shrink-0 pb-1 text-[11px] text-low">{SITE.counterFlow.note}</span>
             </div>
-            <p className="mt-3 max-w-[560px] text-[15px] text-mid">{SITE.counterFlow.sub}</p>
+            <p className="mt-2 max-w-[560px] text-[14.5px] text-mid">{SITE.counterFlow.sub}</p>
           </Reveal>
-          <Reveal delay={80}><FrameSequence sequence="floor" className="mt-9" /></Reveal>
+          <Reveal delay={80}><FrameSequence sequence="floor" className="mt-7" /></Reveal>
         </div>
       </section>
 

@@ -60,8 +60,11 @@ export default function SiteFooter() {
             <div key={col.heading}>
               <h3 className="text-[11px] font-semibold uppercase tracking-[.14em] text-low">{col.heading}</h3>
               <ul className="mt-4 space-y-2 text-sm">
+                {/* Keyed by label, not href: "Voice POS" and "AI Engine" both
+                    point at /features/ai-engine until Chotu has its own page,
+                    and keying by href made React drop one of them. */}
                 {col.links.map((l) => (
-                  <li key={l.href}>
+                  <li key={l.label}>
                     <Link href={l.href} className="text-mid transition-colors hover:text-hi">{l.label}</Link>
                   </li>
                 ))}

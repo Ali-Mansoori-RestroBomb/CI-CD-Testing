@@ -13,7 +13,7 @@
  */
 export default function JourneyRail({ steps, active, onSelect }) {
   return (
-    <ol className="mt-7 grid grid-cols-5 gap-1.5 sm:gap-3">
+    <ol className="mt-5 grid grid-cols-5 gap-1.5 sm:gap-3">
       {steps.map((step, i) => {
         const done = i <= active;
         const isActive = i === active;

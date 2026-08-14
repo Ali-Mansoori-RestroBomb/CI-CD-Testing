@@ -149,25 +149,49 @@ body {
    what the compositor already does with these four properties, on a page
    that has to stay cheap on a low-end Android. Only opacity and transform
    animate, so every frame is composited and nothing triggers layout. */
-.rb-stage { perspective: 1500px; perspective-origin: 50% 50%; }
+/* Sized so the whole section clears a laptop viewport. The 89vh cap is a
+   WIDTH: these frames are 16:9, so capping width at 89vh pins their height at
+   ~50vh and leaves room for the heading, caption and journey rail inside one
+   screen. Without it a 1040px frame is 585px tall and the section runs past
+   the fold on a 1440x800 laptop. */
+.rb-stage {
+  width: min(1040px, 92vw, 89vh);
+  margin-inline: auto;
+  perspective: 1400px;
+  perspective-origin: 50% 50%;
+}
+
+/* Durations from NN/g's UI-animation research: 100-400ms for most motion,
+   200-300ms for substantial screen changes, and past 500ms it reads as a
+   drag rather than as polish. The first pass ran 940ms across 600px of Z
+   travel, which is exactly the sluggishness that measures as "not smooth".
+   Exit is quicker than enter — leaving needs less time than arriving. */
 .rb-plane {
   transform-style: preserve-3d;
   backface-visibility: hidden;
-  will-change: transform, opacity;
-  transition: transform 940ms var(--ease-cinema), opacity 760ms var(--ease-cinema);
+  transition: transform 300ms cubic-bezier(.22, 1, .36, 1), opacity 240ms cubic-bezier(.22, 1, .36, 1);
 }
-.rb-plane-live { opacity: 1; transform: translateZ(0) rotateY(0deg) rotateX(0deg); }
-/* Pushed through the viewer, tipping away as it goes. */
-.rb-plane-exit { opacity: 0; transform: translateZ(260px) rotateY(-7deg) rotateX(2.5deg); }
-/* Waiting behind the stage, angled, ready to swing forward. */
-.rb-plane-wait { opacity: 0; transform: translateZ(-340px) rotateY(9deg) rotateX(-2deg); }
+.rb-plane-live {
+  opacity: 1;
+  transform: translateZ(0) rotateY(0deg);
+  /* will-change only on the layer actually moving. Promoting all five frames
+     costs GPU memory for nothing and is its own source of jank. */
+  will-change: transform, opacity;
+}
+.rb-plane-exit {
+  opacity: 0;
+  transform: translateZ(46px) rotateY(-2.5deg);
+  transition: transform 240ms cubic-bezier(.4, 0, 1, 1), opacity 200ms cubic-bezier(.4, 0, 1, 1);
+  will-change: transform, opacity;
+}
+.rb-plane-wait { opacity: 0; transform: translateZ(-64px) rotateY(3deg); }
 
 @media (max-width: 720px) {
-  /* Shallower depth on small screens: less overdraw per composited layer, and
-     a 260px push reads as a lurch on a 360px-wide viewport. */
-  .rb-stage { perspective: 900px; }
-  .rb-plane-exit { transform: translateZ(120px) rotateY(-4deg) rotateX(1.5deg); }
-  .rb-plane-wait { transform: translateZ(-160px) rotateY(5deg) rotateX(-1deg); }
+  /* Shallower still on phones: less overdraw per composited layer, and even a
+     46px push reads as a lurch on a 360px-wide viewport. */
+  .rb-stage { width: min(92vw, 150vh); perspective: 900px; }
+  .rb-plane-exit { transform: translateZ(24px) rotateY(-1.5deg); }
+  .rb-plane-wait { transform: translateZ(-32px) rotateY(2deg); }
 }
 
 /* ── Tap indicator (components/site/FrameSequence.jsx) ──────────────────
