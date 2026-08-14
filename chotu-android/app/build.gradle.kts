@@ -55,6 +55,14 @@ android {
         getByName("main") { java.srcDirs("src/main/kotlin") }
         getByName("test") { java.srcDirs("src/test/kotlin") }
     }
+
+    testOptions {
+        // The android.jar used for local unit tests is stubbed — every method throws
+        // "not mocked". Returning defaults keeps incidental framework calls quiet;
+        // org.json specifically gets a REAL implementation below, because returning
+        // null from JSONObject would make the socket tests meaningless.
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -73,4 +81,6 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+    // Real org.json on the unit-test classpath — the Android stub throws on every call.
+    testImplementation("org.json:json:20240303")
 }
