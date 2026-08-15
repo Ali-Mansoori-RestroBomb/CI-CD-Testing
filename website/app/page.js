@@ -16,7 +16,7 @@ import SegmentCard from '../components/site/SegmentCard';
 import DemoForm from '../components/site/DemoForm';
 import GlassPanel from '../components/site/GlassPanel';
 import FrameSequence from '../components/site/FrameSequence';
-import BrainSkills from '../components/site/BrainSkills';
+import BrainDay from '../components/site/BrainDay';
 import CompetitorPeek from '../components/site/CompetitorPeek';
 import SectionRail from '../components/site/SectionRail';
 import StructuredData from '../components/StructuredData';
@@ -129,40 +129,33 @@ export default function Home() {
               dashboard would be exactly the invented UI this page forbids.
               The argument is made in words; the frames above prove the
               product the words belong to. */}
-          <div className="grid gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,.95fr)] lg:gap-16">
+          <div className="grid gap-10 lg:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)] lg:gap-16">
             <Reveal>
               <SectionIntro eyebrow={SITE.brain.eyebrow} title={SITE.brain.title} sub={SITE.brain.sub} />
               <p className="mt-4 max-w-[600px] text-[13px] leading-relaxed text-low">{SITE.brain.caveat}</p>
             </Reveal>
+            {/* The day sits beside the argument rather than under it: the
+                claim and its evidence should be readable in one glance. */}
             <Reveal delay={80}>
-              <div className="grid gap-7 sm:grid-cols-2 lg:pt-8">
-                {[SITE.brain.contrast.them, SITE.brain.contrast.us].map((col, i) => (
-                  <div key={col.title}>
-                    <h3
-                      className={`text-[11px] font-semibold uppercase tracking-[.14em] ${
-                        i === 1 ? 'text-ember' : 'text-low'
-                      }`}
-                    >
-                      {col.title}
-                    </h3>
-                    <ul className="mt-3 space-y-2.5">
-                      {col.points.map((p) => (
-                        <li
-                          key={p}
-                          className={`text-[13px] leading-relaxed ${i === 1 ? 'text-mid' : 'text-low'}`}
-                        >
-                          {p}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
+              <h3 className="font-mono text-[11px] uppercase tracking-[.16em] text-low">{SITE.brain.dayTitle}</h3>
+              <BrainDay moments={SITE.brain.day} />
             </Reveal>
           </div>
-          <Reveal delay={100}>
-            <h3 className="mt-9 text-[15px] font-semibold tracking-[-.015em] text-hi">{SITE.brain.skillsTitle}</h3>
-            <BrainSkills skills={SITE.brain.skills} />
+          <Reveal delay={120}>
+            <div className="mt-10 border-t border-glassline pt-6">
+              <h3 className="text-[13px] font-semibold tracking-[-.01em] text-hi">
+                {SITE.brain.skillsTitle}
+                <span className="ml-2 font-normal text-low">{SITE.brain.skillsNote}</span>
+              </h3>
+              <p className="mt-2.5 max-w-[860px] text-[13.5px] leading-relaxed text-mid">
+                {SITE.brain.skills.map((s, i) => (
+                  <span key={s.name}>
+                    {i > 0 && <span className="text-low"> · </span>}
+                    {s.name}
+                  </span>
+                ))}
+              </p>
+            </div>
           </Reveal>
           <Reveal delay={140}>
             <div className="mt-8">

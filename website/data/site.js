@@ -66,29 +66,59 @@ export const SITE = {
   },
   brain: {
     eyebrow: 'The brain',
-    title: 'The consultant you were never going to hire.',
-    sub: 'A good one reads yesterday, finds the thing quietly costing you money, and tells you what to change. Ours does that every morning on your own numbers — and attaches the button that does it.',
-    // The honest boundary of the claim, stated on the page rather than buried.
-    caveat: 'It reads your own data. It does not invent numbers, and it never acts without you pressing the button.',
-    contrast: {
-      them: {
-        title: 'A consultant',
-        points: [
-          'Comes in for a week, reads your books, leaves a deck.',
-          'The findings are as fresh as the day they walked out.',
-          'Doing the work is still your problem.',
-        ],
+    title: 'You don’t check on it. It checks in with you.',
+    sub: 'Every POS has a reports tab. You open it on the first of the month, if you remember. This one turns up during service, in the order the day happens, with the button already attached — which is the difference between software that has AI in it and software that changes how the day runs.',
+    /* The day, not a feature list. Six real moments, in the order they happen,
+       each one a capability that ships — a habit is the only way to explain
+       why this is different from a competitor who also says "AI". */
+    dayTitle: 'A Tuesday.',
+    day: [
+      {
+        time: '07:40',
+        label: 'Before you open',
+        line: 'It has already read yesterday. One line, ranked by the rupees at stake.',
+        skill: 'Pulse',
       },
-      us: {
-        title: 'This',
-        points: [
-          'Reads the same database that just billed the table.',
-          'Every morning, ranked by the rupees at stake.',
-          'The button that fixes it is attached to the finding.',
-        ],
+      {
+        time: '12:10',
+        label: 'Mid-service',
+        line: 'Paneer will not last till dinner. One tap puts it on the order.',
+        skill: 'Inventory Alerts',
       },
-    },
-    skillsTitle: 'Twelve of them have a screen of their own.',
+      {
+        time: '16:20',
+        label: 'The dead hour',
+        line: 'An offer, written for the regulars who have gone quiet. You approve it from your phone.',
+        skill: 'Offer Engine · Churn',
+      },
+      {
+        time: '19:05',
+        label: 'Stock hits zero',
+        line: 'The dish switches itself off — on the QR menu, the kiosk and the counter — before a guest can order it.',
+        skill: 'Auto-86',
+      },
+      {
+        time: '22:40',
+        label: 'After close',
+        line: '“Aaj kitna hua?” Asked in your own words, answered off your own numbers.',
+        skill: 'Ask',
+      },
+      {
+        time: 'Mon',
+        label: 'Every Monday',
+        line: 'Last week in a paragraph, waiting before you get to the shop.',
+        skill: 'Weekly digest',
+      },
+    ],
+    /* The honest boundary, and more interesting than a blanket "it never acts
+       on its own" — which would also have been false, since auto-86 is the
+       whole point of moment four. */
+    caveat: 'It reads your own data and it does not invent numbers. Low-risk moves it makes itself, on a countdown you can stop. Anything that touches your prices or your menu waits for you.',
+    /* The twelve are still named, because the question "what is it actually
+       doing?" deserves an answer — but as one scannable line rather than a
+       grid of cards. The day above is the argument; this is the receipt. */
+    skillsTitle: 'Twelve skills running underneath that day',
+    skillsNote: 'Each has a screen of its own in the dashboard.',
     /* `size` drives the bento: 'lg' is two columns by two rows, 'wide' is two
        columns. It is not decoration — the one big cell earns its space with
        real examples, and everything else is a single cell carrying a name.
