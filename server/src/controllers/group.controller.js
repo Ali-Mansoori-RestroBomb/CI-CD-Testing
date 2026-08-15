@@ -10,7 +10,9 @@ import { resolveBranchWindow } from '../utils/branchWindow.js';
 import { forEachBranch } from '../services/groupFanout.js';
 import { computeExpenseSummary } from '../utils/expenseSummary.js';
 import Offer from '../models/Offer.js';
+import MenuItem from '../models/MenuItem.js';
 import { createOfferForRestaurant } from '../services/offer.service.js';
+import { resolveItemNames, resolveOfferForBranch } from '../services/chainOfferResolver.service.js';
 import { runSalesReport } from '../services/salesReport.service.js';
 import { SALES_TYPES, mergeSalesByType } from '../utils/salesMerge.js';
 import { computeOfferReport } from '../utils/offerReport.js';
@@ -18,6 +20,9 @@ import { computeDiscountReport } from '../utils/discountReport.js';
 import { computePaymentMixReport } from '../utils/paymentReport.js';
 import { groupReportToCsv, groupReportToPdf } from '../services/groupReportExport.js';
 import { buildPnlData, buildGstData, buildCashData } from './groupFinance.controller.js';
+import GroupMember from '../models/GroupMember.js';
+import { buildGroupMemberToken } from './auth.controller.js';
+import { record } from '../services/chainAudit.service.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -44,8 +49,65 @@ export async function getGroupMe(req, res, next) {
         isActive: r.isActive !== false,
       };
     });
-    res.json({ group: { id: String(group._id), name: group.name, logo: group.logo || null }, branches });
+    // Absent for the group owner, whose console is unchanged.
+    let member = null;
+    if (req.user?.role === 'group_member') {
+      const m = await GroupMember.findById(req.user.id).select('title permissions branches').lean();
+      if (m) {
+        member = {
+          title: m.title,
+          permissions: m.permissions || [],
+          branches: (m.branches || []).map((b) => String(b.restaurantId)),
+        };
+      }
+    }
+
+    res.json({
+      group: { id: String(group._id), name: group.name, logo: group.logo || null },
+      branches,
+      member,
+    });
   } catch (err) { next(err); }
+}
+
+/**
+ * The narrower of the two grants.
+ *
+ * A branch can be view-only for the whole chain, and a member can be view-only
+ * on a branch that is otherwise writable. Either one wins. Anything absent is
+ * treated as 'view' so a missing grant fails safe rather than wide.
+ */
+export function effectiveAccess(linkAccess, scopeAccess) {
+  return linkAccess === 'full' && scopeAccess === 'full' ? 'full' : 'view';
+}
+
+/**
+ * The branch token for a chain member.
+ *
+ * Deliberately shape-identical to a staff token: once minted, every existing
+ * branch gate and the whole #28 module layer enforce this member with no
+ * branch-side code at all. `groupMemberId` is what lets resumeGroup return
+ * them as themselves rather than as the chain owner.
+ */
+export function buildBranchToken(member, scope, link, groupId) {
+  return {
+    id: String(member._id),
+    role: scope.role,
+    restaurantId: String(scope.restaurantId),
+    actingAs: 'group',
+    groupId: String(groupId),
+    groupMemberId: String(member._id),
+    access: effectiveAccess(link.access, scope.access),
+    modulePerms: scope.permissions || [],
+    // Carried into the branch so the CHAIN gate keeps enforcing while the
+    // member is inside one. Without it, entering a branch swapped `role` away
+    // from 'group_member' and enforceGroupPermissions stopped recognising
+    // them — an R&D exec whose preset excludes finance could then approve
+    // expenses on /group/finance/approvals. Branch access is governed by
+    // `modulePerms`; these govern /group/* and are a different list.
+    groupPerms: member.permissions || [],
+    email: member.email,
+  };
 }
 
 export async function enterBranch(req, res, next) {
@@ -58,6 +120,37 @@ export async function enterBranch(req, res, next) {
     const resto = await Restaurant.findById(rid).select('name isActive').lean();
     if (!resto || resto.isActive === false) return res.status(404).json({ error: 'Branch not found' });
 
+    // A chain MEMBER enters as themselves. The owner keeps the existing
+    // behaviour — full owner access to any branch in the group.
+    if (req.user?.role === 'group_member') {
+      // groupId is in the filter deliberately. It is currently unwritable, so
+      // _id alone would be safe today — but that makes the tenant boundary an
+      // accident of another file rather than something this query states.
+      const member = await GroupMember.findOne({
+        _id: req.user.id,
+        groupId: group._id,
+        isActive: true,
+      });
+      if (!member) return res.status(403).json({ error: 'Your chain account is not active.' });
+      const scope = (member.branches || []).find((b) => String(b.restaurantId) === rid);
+      if (!scope) return res.status(403).json({ error: 'You do not have access to this branch.' });
+
+      const token = signToken(buildBranchToken(member, scope, link, group._id));
+      await createLoginSession(token, member._id, 'Restaurant', rid, req);
+      setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
+      // role + modulePerms are returned so the CLIENT can draw the branch as it
+      // actually is. Every caller used to hard-code role:'owner', which gave a
+      // CFO the full owner sidebar and a 403 on nearly every link in it.
+      return res.json({
+        token,
+        restaurantId: rid,
+        access: effectiveAccess(link.access, scope.access),
+        branchName: resto.name,
+        role: scope.role,
+        modulePerms: scope.permissions || [],
+      });
+    }
+
     const token = signToken({
       id: group._id.toString(),
       role: 'owner',
@@ -69,7 +162,9 @@ export async function enterBranch(req, res, next) {
     });
     await createLoginSession(token, group._id, 'Restaurant', rid, req);
     setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
-    res.json({ token, restaurantId: rid, access: link.access, branchName: resto.name });
+    // The owner genuinely does enter as an unrestricted owner; saying so
+    // explicitly means the client never has to assume it.
+    res.json({ token, restaurantId: rid, access: link.access, branchName: resto.name, role: 'owner', modulePerms: [] });
   } catch (err) { next(err); }
 }
 
@@ -78,6 +173,27 @@ export async function resumeGroup(req, res, next) {
     if (!(req.user?.groupId && req.user?.actingAs === 'group')) {
       return res.status(403).json({ error: 'Not in a group branch session.' });
     }
+
+    // A member returning from a branch must come back as THEMSELVES. Without
+    // this, any member who entered a branch would resume as the chain owner
+    // with full access to P&L, GST and every branch.
+    if (req.user?.groupMemberId) {
+      const member = await GroupMember.findOne({ _id: req.user.groupMemberId, isActive: true });
+      if (!member) return res.status(403).json({ error: 'Your chain account is not active.' });
+      const memberToken = signToken(buildGroupMemberToken(member));
+      await createLoginSession(memberToken, member._id, 'RestaurantGroup', null, req);
+      setAuthCookie(res, AUTH_COOKIE, memberToken, 7 * 24 * 60 * 60 * 1000);
+      return res.json({
+        user: {
+          id: String(member._id),
+          role: 'group_member',
+          groupId: String(member.groupId),
+          name: member.name,
+          title: member.title,
+        },
+      });
+    }
+
     const group = await RestaurantGroup.findById(req.user.groupId);
     if (!group) return res.status(404).json({ error: 'Group not found' });
 
@@ -358,7 +474,18 @@ export async function getGroupOffers(req, res, next) {
     if (!group) return res.status(404).json({ error: 'Group not found' });
     const rows = await forEachBranch(group, async (r) => {
       const offers = await Offer.find({ restaurantId: r._id }).sort({ startAt: -1 }).lean();
-      return offers.map((o) => ({ id: String(o._id), label: o.label, type: o.type, value: o.value, code: o.code || null, isActive: o.isActive, startAt: o.startAt, endAt: o.endAt }));
+      return offers.map((o) => ({
+        id: String(o._id), label: o.label, type: o.type, value: o.value,
+        code: o.code || null, isActive: o.isActive, startAt: o.startAt, endAt: o.endAt,
+        // Without these the list renders "combo · undefined" — a combo has no
+        // `value` the owner set, only a saving derived from branch prices.
+        comboItems: o.comboItems || null,
+        comboPrice: o.comboPrice ?? null,
+        priceOverrides: o.priceOverrides || null,
+        itemIds: o.itemIds || null,
+        dailyWindow: o.dailyWindow || null,
+        days: o.days || null,
+      }));
     });
     res.json({ branches: rows.map((row) => ({ restaurantId: row.restaurantId, name: row.name, access: row.access, offers: row.value || [] })) });
   } catch (err) { next(err); }
@@ -368,10 +495,12 @@ export async function createGroupOffers(req, res, next) {
   try {
     const group = await loadGroup(req);
     if (!group) return res.status(404).json({ error: 'Group not found' });
-    const { restaurantIds, ...offerBody } = req.body || {};
-    if (offerBody.type === 'combo' || offerBody.type === 'price_override' || (Array.isArray(offerBody.itemIds) && offerBody.itemIds.length)) {
-      return res.status(400).json({ error: 'Item-scoped offers must be created inside a branch.' });
-    }
+    // `spec` carries dish NAMES, never ids — see chainOfferResolver.service.js.
+    // This used to refuse combo/price_override/itemIds outright, because
+    // MenuItem ids are scoped to a restaurant and copying one across branches
+    // would attach the offer to a different dish. Resolving per branch removes
+    // the reason for the refusal rather than relaxing it.
+    const { restaurantIds, ...spec } = req.body || {};
     const requested = new Set((restaurantIds || []).map(String));
     const created = [], skipped = [], failed = [];
     const memberById = new Map(group.branches.map((b) => [String(b.restaurantId), b]));
@@ -379,10 +508,114 @@ export async function createGroupOffers(req, res, next) {
       const link = memberById.get(rid);
       if (!link) { skipped.push({ restaurantId: rid, reason: 'not-a-member' }); continue; }
       if (link.access === 'view') { skipped.push({ restaurantId: rid, reason: 'view-only' }); continue; }
-      try { const offer = await createOfferForRestaurant(rid, offerBody, req.user); created.push({ restaurantId: rid, offerId: String(offer._id) }); }
-      catch (e) { failed.push({ restaurantId: rid, error: e.message }); }
+
+      // This branch's own menu. Names in, this branch's ids out.
+      const items = await MenuItem.find({ restaurantId: rid }).select('_id name price').lean();
+      const { body, skip, matchedCount, missing } = resolveOfferForBranch(spec, items);
+      if (skip) { skipped.push({ restaurantId: rid, reason: skip.reason, missing: skip.missing }); continue; }
+
+      try {
+        const offer = await createOfferForRestaurant(rid, body, req.user);
+        created.push({ restaurantId: rid, offerId: String(offer._id), matched: matchedCount, missing });
+      } catch (e) {
+        // A combo priced above THIS branch's own item sum lands here, which is
+        // correct and worth reading: branch prices differ, so one chain combo
+        // price is not automatically valid everywhere.
+        failed.push({ restaurantId: rid, error: e.message });
+      }
     }
+
+    if (created.length) {
+      // Offer has no top-level `title` — its human name is `label`
+      // (Offer.js:8, required by offer.service.js), with an optional `code`.
+      // `offerBody.name` does not exist on this schema; using it would always
+      // fall through to the generic fallback and lose the real name.
+      const offerLabel = spec?.label || spec?.code || 'Chain offer';
+      await record(req, {
+        groupId: group._id,
+        action: 'offer.published',
+        target: { type: 'offer', id: null, label: offerLabel },
+      });
+    }
+
     res.status(created.length ? 201 : 200).json({ created, skipped, failed });
+  } catch (err) { next(err); }
+}
+
+/**
+ * One branch's menu, so the chain form has dishes to pick from.
+ *
+ * The chain console had no way to read a branch menu before this. Names picked
+ * here are what travel to createGroupOffers — the ids are never sent back up,
+ * because they only mean anything inside this one branch.
+ */
+export async function getGroupOfferItems(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const rid = String(req.query.rid || '');
+    if (!rid) return res.status(400).json({ error: 'rid is required.' });
+
+    // Membership checked before the query, not after: another chain's branch
+    // must miss, not match-then-fail. Same check actGroupApproval makes.
+    const link = group.branches.find((b) => String(b.restaurantId) === rid);
+    if (!link) return res.status(403).json({ error: 'Not a branch of your group.' });
+
+    const items = await MenuItem.find({ restaurantId: rid })
+      .select('_id name price category')
+      .sort({ name: 1 })
+      .lean();
+
+    res.json({
+      restaurantId: rid,
+      items: items.map((i) => ({ id: String(i._id), name: i.name, price: i.price, category: i.category || null })),
+    });
+  } catch (err) { next(err); }
+}
+
+/**
+ * What each branch would match, before anything is published.
+ *
+ * `itemsSubtotal` is the sum of that branch's OWN prices for the matched
+ * dishes. createOfferForRestaurant requires comboPrice to be strictly below
+ * that sum, and branch prices differ — so a ₹99 combo can be valid in one
+ * branch and refused in another. Surfacing the number here turns that from a
+ * failed row after publishing into a decision before it.
+ */
+export async function previewGroupOfferMatch(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+
+    const names = Array.isArray(req.body?.names) ? req.body.names.filter((n) => String(n || '').trim()) : [];
+    const restaurantIds = Array.isArray(req.body?.restaurantIds) ? req.body.restaurantIds.map(String) : [];
+    if (!names.length) return res.status(400).json({ error: 'Pick at least one dish.' });
+    if (!restaurantIds.length) return res.status(400).json({ error: 'Select at least one branch.' });
+
+    const memberById = new Map(group.branches.map((b) => [String(b.restaurantId), b]));
+    for (const rid of restaurantIds) {
+      if (!memberById.has(rid)) return res.status(403).json({ error: 'Not a branch of your group.' });
+    }
+
+    const restos = await Restaurant.find({ _id: { $in: restaurantIds } }).select('name').lean();
+    const nameById = new Map(restos.map((r) => [String(r._id), r.name]));
+
+    const branches = [];
+    for (const rid of restaurantIds) {
+      const items = await MenuItem.find({ restaurantId: rid }).select('_id name price').lean();
+      const r = resolveItemNames(names, items);
+      branches.push({
+        restaurantId: rid,
+        name: nameById.get(rid) || 'Unknown branch',
+        access: memberById.get(rid).access,
+        matched: r.matched.map((m) => ({ name: m.name, price: m.price })),
+        missing: r.missing,
+        ambiguous: r.ambiguous,
+        itemsSubtotal: r.matched.reduce((s, m) => s + (Number(m.price) || 0), 0),
+      });
+    }
+
+    res.json({ branches });
   } catch (err) { next(err); }
 }
 
@@ -454,6 +687,21 @@ export async function toggleGroupOffers(req, res, next) {
         skipped.push({ ...p, reason: 'error' });
       }
     }
+
+    if (updated.length) {
+      // No offer body here (just offerId/restaurantId pairs) — nothing to
+      // read a name off, so the label describes what happened instead of
+      // guessing at a per-offer name.
+      const offerLabel = `${updated.length} offer${updated.length === 1 ? '' : 's'} ${isActive ? 'activated' : 'deactivated'}`;
+      await record(req, {
+        groupId: group._id,
+        // Not 'published' — a toggle is not a publish, and reusing the action
+        // made the timeline read `Published "2 offers deactivated"`.
+        action: 'offer.updated',
+        target: { type: 'offer', id: null, label: offerLabel },
+      });
+    }
+
     res.json({ updated, skipped });
   } catch (err) { next(err); }
 }

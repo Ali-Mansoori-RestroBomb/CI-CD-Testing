@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { getAgentStatus } from '../../api/printAgent.js';
+import { printerRoles, BILL_KEY, MAIN_KOT_KEY } from '../../utils/printerKeys.js';
 
 /**
  * KOT printer routing by kitchen station (#30).
@@ -10,8 +11,16 @@ import { getAgentStatus } from '../../api/printAgent.js';
  * section cooks", so clubbing comes for free: "Main Course" already covers Main
  * Course AND Rice/Bread, and both land on one ticket.
  *
- * Printer options come from the keys paired agents actually register, so a
- * station cannot be pointed at a printer that does not exist.
+ * The options are the STATION roles — the same list `PairedDevicesList` ticks
+ * against — annotated with whichever device answers each. Two earlier choices
+ * both broke on the common counter-PC setup:
+ *
+ *  - labelling an option with the device name gave a shop whose one PC drives
+ *    seven LAN printers seven identical rows reading "Counter PC";
+ *  - offering only keys a device already reports made this unusable until the
+ *    PC was configured, while the PC could only be configured by someone who
+ *    already knew the keys. The key is derived from the station name, so it can
+ *    be offered first and the device pointed at it after.
  */
 const COURSE_LABELS = {
   1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'Desserts', 5: 'Beverages',
@@ -28,23 +37,51 @@ export default function KotStationRouting({ restaurant, onSaved }) {
     let dead = false;
     (async () => {
       try {
+        // Which device answers which key. A bare key like "kot-tandoor" tells the
+        // owner nothing about which machine will print, so the device rides along
+        // as an annotation — never as the option's identity.
         const status = await getAgentStatus();
-        // Label each option with the device that answers it. A bare key like
-        // "kot-tandoor" tells the owner nothing about which machine will print.
         const byKey = new Map();
         for (const a of status?.agents || []) {
           for (const k of a.printerKeys || []) {
-            if (!k || k === 'kot' || k === 'bill') continue;   // both are the default ticket / receipts
+            if (!k || k === MAIN_KOT_KEY || k === BILL_KEY) continue;   // the default ticket / receipts
             if (!byKey.has(k)) byKey.set(k, []);
             byKey.get(k).push(a.deviceLabel || 'Untitled device');
           }
         }
-        const list = [...byKey].map(([key, devices]) => ({ key, devices }));
-        if (!dead) setPrinters(list);
-      } catch (_) { /* nothing paired yet — only the main ticket is offered */ }
+        if (!dead) setPrinters([...byKey].map(([key, devices]) => ({ key, devices })));
+      } catch (_) { /* nothing paired yet — the station keys are still offered */ }
     })();
     return () => { dead = true; };
   }, []);
+
+  /**
+   * Every printer a station can be sent to: one per defined station, plus any key
+   * a device reports that no station derives (hand-typed, or an older agent
+   * build). Dropping those would silently un-route a printer working today.
+   */
+  const options = useMemo(() => {
+    const list = printerRoles(saved)
+      .filter((r) => r.key !== BILL_KEY && r.key !== MAIN_KOT_KEY)
+      .map((r) => ({ key: r.key, label: r.label }));
+    for (const p of printers) {
+      if (!list.some((o) => o.key === p.key)) list.push({ key: p.key, label: p.key });
+    }
+    // Keep a saved-but-unknown key selectable — otherwise the select falls back to
+    // "Main kitchen" on render and the next save silently wipes the routing.
+    for (const s of stations) {
+      if (s.printerKey && !list.some((o) => o.key === s.printerKey)) {
+        list.push({ key: s.printerKey, label: s.printerKey });
+      }
+    }
+    const deviceFor = new Map(printers.map((p) => [p.key, p.devices]));
+    return list.map((o) => {
+      const devices = deviceFor.get(o.key);
+      return { ...o, text: `${o.label} — ${devices?.length ? devices.join(', ') : 'no device yet'}` };
+    });
+  }, [saved, printers, stations]);
+
+  const unclaimed = options.filter((o) => o.text.endsWith('no device yet')).length;
 
   const setPrinter = (name, printerKey) => setStations((prev) =>
     prev.map((s) => (s.name === name ? { ...s, printerKey: printerKey || undefined } : s))
@@ -82,10 +119,11 @@ export default function KotStationRouting({ restaurant, onSaved }) {
         on <span className="font-medium">Main kitchen</span> stays on the usual ticket.
       </p>
 
-      {printers.length === 0 && (
+      {unclaimed > 0 && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-          No extra printers are paired yet. Pair a second device in Printer settings
-          and tick which station it prints — it will then appear here.
+          {unclaimed} printer{unclaimed > 1 ? 's have' : ' has'} no device yet. Set the
+          station up here, then open Printer settings and tick it on the machine that
+          drives it. Until then those tickets print on the main kitchen printer.
         </p>
       )}
 
@@ -102,19 +140,12 @@ export default function KotStationRouting({ restaurant, onSaved }) {
               aria-label={`Printer for ${s.name}`}
               value={s.printerKey || ''}
               onChange={(e) => setPrinter(s.name, e.target.value)}
-              disabled={printers.length === 0 && !s.printerKey}
-              className="shrink-0 rounded border border-gray-200 bg-white px-2 py-1 text-xs text-gray-700 disabled:opacity-50"
+              className="shrink-0 rounded border border-gray-200 bg-white px-2 py-1 text-xs text-gray-700"
             >
               <option value="">Main kitchen</option>
-              {printers.map((p) => (
-                <option key={p.key} value={p.key}>{p.devices.join(' + ')}</option>
+              {options.map((o) => (
+                <option key={o.key} value={o.key}>{o.text}</option>
               ))}
-              {/* Keep an already-saved printer selectable even when no paired device
-                  currently claims it — otherwise the select would silently fall back
-                  to "Main kitchen" and the next save would wipe the routing. */}
-              {s.printerKey && !printers.some((p) => p.key === s.printerKey) && (
-                <option value={s.printerKey}>{s.printerKey} (device offline)</option>
-              )}
             </select>
           </div>
         ))}

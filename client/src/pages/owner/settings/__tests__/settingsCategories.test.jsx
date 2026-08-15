@@ -47,6 +47,32 @@ describe('settings registry', () => {
   });
 });
 
+describe('Smart features is per-store opt-in', () => {
+  // Same house rule as the two sections below: OFF everywhere, Sip & Kush first.
+  // The section itself grants nothing — its checkboxes can only switch a feature
+  // off — but a store that has not been piloted must not see it at all.
+  const kitchenSections = (r) =>
+    (getVisibleCategories(r).find((c) => c.id === 'kitchen')?.sections ?? []).map((s) => s.id);
+
+  it('is hidden for a store without the flag', () => {
+    expect(kitchenSections(base)).not.toContain('smart-features');
+  });
+
+  it('is hidden when the flag is explicitly off', () => {
+    expect(kitchenSections({ ...base, flags: { smartFeatures: false } })).not.toContain('smart-features');
+  });
+
+  it('appears for a store that has opted in', () => {
+    expect(kitchenSections({ ...base, flags: { smartFeatures: true } })).toContain('smart-features');
+  });
+
+  it('does not drag in the other flag-gated sections', () => {
+    const ids = kitchenSections({ ...base, flags: { smartFeatures: true } });
+    expect(ids).not.toContain('kot-routing');
+    expect(ids).not.toContain('kitchen-screens');
+  });
+});
+
 describe('KOT printer routing is per-store opt-in', () => {
   // Most kitchens run one printer and one ticket. Routing is only shown to a store
   // that has flags.kotStationRouting on; the server ignores it for everyone else.
@@ -68,6 +94,31 @@ describe('KOT printer routing is per-store opt-in', () => {
   it('leaves the normal KOT settings visible either way', () => {
     expect(kitchenSections(base)).toContain('kot');
     expect(kitchenSections({ ...base, flags: { kotStationRouting: true } })).toContain('kot');
+  });
+});
+
+describe('Kitchen screens (Android TV) is per-store opt-in', () => {
+  // House rule: new features ship flag-gated, off everywhere, Sip & Kush first.
+  // An outlet without flags.tvKds must not see the section at all — not a
+  // disabled one, not an empty one — same shape as the kot-routing opt-in above.
+  const kitchenSections = (r) =>
+    (getVisibleCategories(r).find((c) => c.id === 'kitchen')?.sections ?? []).map((s) => s.id);
+
+  it('is absent for a store without the flag', () => {
+    expect(kitchenSections(base)).not.toContain('kitchen-screens');
+  });
+
+  it('is absent when the flag is explicitly off', () => {
+    expect(kitchenSections({ ...base, flags: { tvKds: false } })).not.toContain('kitchen-screens');
+  });
+
+  it('is present for a store that has opted in', () => {
+    expect(kitchenSections({ ...base, flags: { tvKds: true } })).toContain('kitchen-screens');
+  });
+
+  it('leaves printer-mode and the normal kitchen sections visible either way', () => {
+    expect(kitchenSections(base)).toContain('printer-mode');
+    expect(kitchenSections({ ...base, flags: { tvKds: true } })).toContain('printer-mode');
   });
 });
 

@@ -22,6 +22,14 @@ export const ROLE_MATRIX = {
     captain: "choose",
     accountant: "none"
   },
+  aggregator: {
+    manager: "none",
+    supervisor: "none",
+    kitchen: "none",
+    cashier: "none",
+    captain: "none",
+    accountant: "none"
+  },
   menu: {
     manager: "full",
     supervisor: "choose",
@@ -60,6 +68,14 @@ export const ROLE_MATRIX = {
     kitchen: "none",
     cashier: "choose",
     captain: "choose",
+    accountant: "none"
+  },
+  marketing: {
+    manager: "full",
+    supervisor: "none",
+    kitchen: "none",
+    cashier: "choose",
+    captain: "none",
     accountant: "none"
   },
   team: {
@@ -161,6 +177,16 @@ export const FEATURE_MATRIX = {
       kitchen: "none",
       cashier: "none",
       captain: "full",
+      accountant: "none"
+    }
+  },
+  aggregator: {
+    aggregator: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
       accountant: "none"
     }
   },
@@ -285,14 +311,6 @@ export const FEATURE_MATRIX = {
       captain: "none",
       accountant: "none"
     },
-    marketing: {
-      manager: "full",
-      supervisor: "none",
-      kitchen: "none",
-      cashier: "full",
-      captain: "none",
-      accountant: "none"
-    },
     whatsapp: {
       manager: "none",
       supervisor: "none",
@@ -307,6 +325,80 @@ export const FEATURE_MATRIX = {
       kitchen: "none",
       cashier: "none",
       captain: "choose",
+      accountant: "none"
+    }
+  },
+  marketing: {
+    home: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    reviews: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    campaigns: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    content: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    events: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    leads: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    redeem: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "full",
+      captain: "none",
+      accountant: "none"
+    },
+    google: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    settings: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
       accountant: "none"
     }
   },
@@ -354,6 +446,14 @@ export const FEATURE_MATRIX = {
       accountant: "none"
     },
     data: {
+      manager: "none",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    },
+    "kiosk-settings": {
       manager: "none",
       supervisor: "none",
       kitchen: "none",

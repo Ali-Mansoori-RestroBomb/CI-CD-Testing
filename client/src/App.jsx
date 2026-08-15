@@ -1,11 +1,14 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { useAuthStore } from './store/authStore.js';
+import { useRestaurant } from './context/RestaurantContext.jsx';
+import { kitchenDisplayEnabled } from './utils/kitchenDisplay.js';
+import { captureKdsDeviceToken } from './utils/kdsDeviceToken.js';
 import { PageLoader } from './components/ui/BrandLoader.jsx';
 import OwnerLogin from './pages/owner/OwnerLogin.jsx';
 // Eager: login, layouts, route gates, landing — needed for first paint / to host lazy children.
 import SuperadminLogin from './pages/superadmin/SuperadminLogin.jsx';
-import OwnerLayout from './layouts/OwnerLayout.jsx';
+import OwnerRoot from './layouts/OwnerRoot.jsx';
 import GroupLayout from './layouts/GroupLayout.jsx';
 import ReportsLayout from './layouts/ReportsLayout.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
@@ -32,11 +35,14 @@ const MasterRegisterPage = lazy(() => import('./pages/owner/MasterRegisterPage.j
 const ExpenseReportPage = lazy(() => import('./pages/owner/ExpenseReportPage.jsx'));
 const SuperadminDashboard = lazy(() => import('./pages/superadmin/SuperadminDashboard.jsx'));
 const KitchenDisplay = lazy(() => import('./pages/kitchen/KitchenDisplay.jsx'));
+const KitchenDisplayOff = lazy(() => import('./pages/kitchen/KitchenDisplayOff.jsx'));
+const CustomerPickupBoard = lazy(() => import('./pages/kitchen/CustomerPickupBoard.jsx'));
 const CaptainQueue = lazy(() => import('./pages/captain/CaptainQueue.jsx'));
 const RoomsPage = lazy(() => import('./pages/owner/RoomsPage.jsx'));
 const RoomOrdersPage = lazy(() => import('./pages/owner/RoomOrdersPage.jsx'));
 const ReviewsPage = lazy(() => import('./pages/owner/ReviewsPage.jsx'));
 const ComplaintsPage = lazy(() => import('./pages/owner/ComplaintsPage.jsx'));
+const OpsPage = lazy(() => import('./pages/owner/OpsPage.jsx'));
 const CustomersPage = lazy(() => import('./pages/owner/CustomersPage.jsx'));
 const SupportPage = lazy(() => import('./pages/owner/SupportPage.jsx'));
 const RidersPage = lazy(() => import('./pages/owner/RidersPage.jsx'));
@@ -106,14 +112,50 @@ const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
 const GroupHome = lazy(() => import('./pages/group/GroupHome.jsx'));
 const GroupReports = lazy(() => import('./pages/group/GroupReports.jsx'));
 const GroupFinance = lazy(() => import('./pages/group/GroupFinance.jsx'));
+const GroupMarketing = lazy(() => import('./pages/group/GroupMarketing.jsx'));
 const GroupOffers = lazy(() => import('./pages/group/GroupOffers.jsx'));
 const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
+const GroupTeamPage = lazy(() => import('./pages/group/GroupTeamPage.jsx'));
+const GroupHistoryPage = lazy(() => import('./pages/group/GroupHistoryPage.jsx'));
 
+/**
+ * An outlet on printed tickets has no board. /kitchen still resolves — it is
+ * bookmarked on counter tablets and bound to the `k` shortcut — but it explains
+ * itself instead of rendering an empty board or bouncing somewhere unexpected.
+ *
+ * `.kds-board` is the one hook every KDS view (RailView, CafeView, the generic
+ * fallback, KitchenDisplayOff) shares — see index.css's scoped `:focus-visible`
+ * rule, which targets D-pad-navigable focus rings at this subtree only.
+ */
+function KitchenRoute() {
+  const restaurant = useRestaurant();
+  // A paired screen is told which board it renders (kds/bootstrap → device.screen).
+  // 'pickup' is the customer-facing board of ready orders for a self-serve counter;
+  // it reads the same counter orders, but it is not a kitchen board and none of the
+  // KDS chrome applies. Absent for a logged-in human on /kitchen and for every
+  // screen paired before the field existed, so both land on the kitchen board.
+  if (restaurant?.device?.screen === 'pickup') {
+    return (
+      <div className="kds-board">
+        <CustomerPickupBoard />
+      </div>
+    );
+  }
+  return (
+    <div className="kds-board">
+      {kitchenDisplayEnabled(restaurant) ? <KitchenDisplay /> : <KitchenDisplayOff />}
+    </div>
+  );
+}
 
 function App() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    // The user is whatever the last session left in localStorage — which is exactly
+    // the signal wanted here: a browser that belongs to a person does not take a
+    // device token off a URL, however that URL reached it.
+    captureKdsDeviceToken({ user: useAuthStore.getState().user });
     useAuthStore.getState().restoreSession().finally(() => setReady(true));
   }, []);
 
@@ -150,10 +192,16 @@ function App() {
           <Route index element={<Suspense fallback={<PageLoader />}><GroupHome /></Suspense>} />
           <Route path="reports" element={<Suspense fallback={<PageLoader />}><GroupReports /></Suspense>} />
           <Route path="finance" element={<Suspense fallback={<PageLoader />}><GroupFinance /></Suspense>} />
+          <Route path="marketing" element={<Suspense fallback={<PageLoader />}><GroupMarketing /></Suspense>} />
           <Route path="offers" element={<Suspense fallback={<PageLoader />}><GroupOffers /></Suspense>} />
           <Route path="branches" element={<Suspense fallback={<PageLoader />}><GroupBranches /></Suspense>} />
+          <Route path="team" element={<Suspense fallback={<PageLoader />}><GroupTeamPage /></Suspense>} />
+          <Route path="history" element={<Suspense fallback={<PageLoader />}><GroupHistoryPage /></Suspense>} />
         </Route>
-        <Route path="/" element={<OwnerLayout />}>
+        {/* OwnerRoot picks the dashboard shell or, for a paired kitchen screen, the
+            board's own shell. The child routes below are shared — a screen only ever
+            reaches `kitchen`, which ProtectedOwner enforces. */}
+        <Route path="/" element={<OwnerRoot />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="brain" element={<Suspense fallback={<PageLoader />}><BrainPage /></Suspense>} />
@@ -209,6 +257,7 @@ function App() {
           <Route path="inventory/packaging" element={<div className="inv-fade"><PackagingRules /></div>} />
           <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
           <Route path="prep-today" element={<PrepToday />} />
+          <Route path="ops" element={<OpsPage />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />
           <Route path="reports" element={<ReportsLayout />}>
             <Route index element={<Navigate to="/reports/sales" replace />} />
@@ -229,7 +278,7 @@ function App() {
           <Route path="staff" element={<StaffPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="settings/:category" element={<SettingsPage />} />
-          <Route path="kitchen" element={<KitchenDisplay />} />
+          <Route path="kitchen" element={<KitchenRoute />} />
           <Route path="kitchen/settings" element={<Navigate to="/settings/kitchen" replace />} />
           <Route path="captain" element={<CaptainQueue />} />
           <Route path="qsr-pos" element={<SpotMapRouteGate legacy={<QsrPosPage />} spotMap={<SpotMapPage />} />} />

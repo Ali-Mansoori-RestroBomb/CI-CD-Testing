@@ -11,6 +11,7 @@ import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { getOrComputeReport } from '../services/menuIntelligenceReport.service.js';
 import MenuIntelligenceReport from '../models/MenuIntelligenceReport.js';
+import { isInventoryV2 } from '../services/v2/stockRouter.js';
 import { normalizeServiceTypes, deriveTakeawayOnly } from '../utils/serviceTypes.js';
 
 async function enqueueStockSync(restaurant, item) {
@@ -492,9 +493,27 @@ export async function updateItem(req, res, next) {
   }
 }
 
+/**
+ * "Reset all stock" — the manual twin of the midnight cron's resetDailyStock.
+ *
+ * Same force-set, same two-owners bug, and per outlet a WIDER blast radius: the
+ * cron skips dishes with no dailyStock, this does not, so it reaches every
+ * tracked dish including ones an owner took off the menu by hand. So it carries
+ * the same v2 exclusion. Today the endpoint has no caller anywhere in the
+ * monorepo, which is the only thing protecting a cut-over outlet from it — and
+ * Slice 5 is the slice that reworks the menu screens and could wire a button to
+ * it, so the guard lands before the protection goes.
+ *
+ * Answers with a readable no-op rather than a silent success: a caller firing
+ * this at a v2 outlet gets modifiedCount 0 and a reason it can show, instead of
+ * a 200 that looks like the reset ran.
+ */
 export async function resetAllStock(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await isInventoryV2(restaurantId)) {
+      return res.json({ modifiedCount: 0, skipped: true, reason: 'inventory_v2' });
+    }
     const result = await MenuItem.updateMany(
       { restaurantId, stockTrackingEnabled: true },
       [{ $set: { stockRemaining: '$dailyStock', isAvailable: true, unavailableReason: null } }]

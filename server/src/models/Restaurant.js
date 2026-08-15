@@ -85,6 +85,15 @@ const RestaurantSchema = new Schema(
       default: null,
     },
     settings: {
+      /**
+       * Owner opt-outs, keyed by plan-feature name: `{ digest: false }`.
+       *
+       * The third and last layer in `getPlanFeatures()` — it can only SUBTRACT from
+       * what the tier and any hand-granted overrides allow, so a `true` here grants
+       * nothing. Absent on every store that has not visited the Smart Features
+       * screen, which is what makes the layer safe to deploy.
+       */
+      smartFeatures: { type: Schema.Types.Mixed },
       deliveryEnabled: { type: Boolean, default: false },
       deliveryCharge: { type: Number, default: 0 },
       deliveryRadius: { type: Number, default: 5 },
@@ -178,6 +187,12 @@ const RestaurantSchema = new Schema(
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
         cafeMode: { type: Boolean, default: false },
+        /**
+         * Group identical items across open orders onto one card (four lattes made
+         * together), or give every order its own ticket. Default true — that is what
+         * every counter kitchen does today, so an unset value must not change a board.
+         */
+        batchItems: { type: Boolean, default: true },
         autoFireBufferMinutes: { type: Number, default: 3 },
         mode: { type: String, enum: ['kds', 'kot_only'], default: 'kds' },
         stations: {
@@ -581,6 +596,26 @@ const RestaurantSchema = new Schema(
      * field. A future hardening pass should switch to SHA-256(token) at rest with raw token shown
      * only at pair-claim time (search for TODO(print-agent-v2) to find all touch points).
      */
+    /**
+     * Devices that may punch while offline, each with a short label (A, B, C…).
+     *
+     * This is an IDENTITY, not a reservation. It replaces NumberLease, which handed a
+     * device a contiguous block of order/token/invoice numbers carved out of the live
+     * counters — reserving 200 tokens advanced the day by 200, so the first real customer
+     * was called #201. A label reserves nothing, never expires, and re-registering the
+     * same deviceId returns the same letter.
+     */
+    offlineDevices: {
+      type: [{
+        _id: false,
+        deviceId: { type: String, required: true },
+        label: { type: String, required: true, maxlength: 4 },
+        registeredAt: { type: Date, default: Date.now },
+        lastSeenAt: { type: Date },
+      }],
+      default: [],
+    },
+
     printAgents: {
       type: [{
         _id: false,
@@ -601,6 +636,38 @@ const RestaurantSchema = new Schema(
         createdAt: { type: Date, default: Date.now },
       }],
       default: [],
+    },
+    /**
+     * Paired kitchen screens (Android TV). Deliberately NOT reused from printAgents[]:
+     * the two kinds are listed, authorised and revoked differently, and printerKeys is
+     * meaningless for a screen. Shapes mirror each other so one Settings component can
+     * render both.
+     *
+     * Security note: token is plaintext for parity with printAgents[].token.
+     * TODO(print-agent-v2): hash at rest alongside that migration.
+     */
+    kdsDevices: {
+      type: [{
+        _id: false,
+        token: { type: String, required: true },
+        // Required: the claim endpoint always supplies it and nothing else writes
+        // kdsDevices. Without it, deviceAuth's req.user.id becomes 'kds:undefined'
+        // and revocation (which $pulls by deviceId) can't target the row.
+        deviceId: { type: String, required: true },
+        deviceLabel: { type: String, maxlength: 80 },
+        platform: { type: String, enum: ['android_tv'] },
+        version: { type: String, maxlength: 64 },
+        /**
+         * What this screen shows. 'kitchen' is the board staff cook from;
+         * 'pickup' is the customer-facing board of ready orders, for a self-serve
+         * counter. Default 'kitchen' — every screen paired before this existed is
+         * a kitchen board and must stay one.
+         */
+        screen: { type: String, enum: ['kitchen', 'pickup'], default: 'kitchen' },
+        lastSeenAt: { type: Date },
+        createdAt: { type: Date, default: Date.now },
+      }],
+      default: undefined,
     },
     isTestStore: { type: Boolean, default: false },
     healthScore: { type: Number, default: null },
@@ -670,6 +737,10 @@ const RestaurantSchema = new Schema(
       pickupBoard: { type: Boolean, default: false },
       /** Extended "9 Teas-style" daily cash report: GRAND TOTAL SALE + Float-kept/Cash-to-bank. Per-store opt-in. */
       dailyReportBankOut: { type: Boolean, default: false },
+      /** Cutover marker for the v2 inventory rewrite (Slice 2+). Set manually by a human after
+       *  reading migrate-inventory-v2.js's report — the migration script itself never sets this.
+       *  Its presence is also what migrate-inventory-v2.js's runMigration refuses to re-run against. */
+      inventoryV2: { type: Boolean, default: false },
       /**
        * Station-wise KOT printer routing (#30). OFF everywhere by default: a store
        * without this prints the one kitchen ticket it always did, regardless of what
@@ -677,6 +748,21 @@ const RestaurantSchema = new Schema(
        * a stray printerKey can never quietly split a live kitchen's slips in two.
        */
       kotStationRouting: { type: Boolean, default: false },
+      /** Shows the Smart Features settings screen. Off everywhere until piloted. */
+      smartFeatures: { type: Boolean, default: false },
+      /**
+       * The kitchen-board changes that are visible without anyone opting in: the
+       * Queue Board splitting on chef capacity, station tabs on the plain board,
+       * and the Kitchen Stations editor outside rail mode. Each is small and
+       * arguably corrective, but all three appear unasked-for on a store that was
+       * never piloted — which is what this flag exists to prevent.
+       *
+       * NOT gated by this, deliberately: station filtering moved from a
+       * client-side course match to the server resolver. Only a board that
+       * already had station tabs can select one, so the outcome a user sees is
+       * the same filter, more correctly applied — not a new feature appearing.
+       */
+      kitchenBoardV2: { type: Boolean, default: false },
       /**
        * Per-item dine-in / takeaway / delivery restrictions filter the staff POS
        * screens. Off means today's behaviour exactly, including SpotMap's
@@ -692,6 +778,17 @@ const RestaurantSchema = new Schema(
        * punches are never closed this way; dine-in is closed by markBillDone.
        */
       settleClosesOrder: { type: Boolean, default: false },
+      /**
+       * Android TV kitchen-screen pairing (Settings → Kitchen & printing →
+       * Kitchen screens). OFF everywhere by default per the standing rollout
+       * rule — new features ship flag-gated, Sip & Kush first. Gates both the
+       * Settings section (client) and POST .../kds/pair/start (server); the
+       * claim and revoke endpoints are deliberately NOT gated, so a screen
+       * paired before the flag was turned off stays revocable.
+       */
+      tvKds: { type: Boolean, default: false },
+      /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
+      ops: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
@@ -776,6 +873,16 @@ const RestaurantSchema = new Schema(
 /** Multikey index on printAgents[].token for fast socket-auth lookup.
  *  Sparse — only restaurants with paired devices are indexed. */
 RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
+
+/** Unique multikey index on kdsDevices[].token — allowKdsDevice resolves this token
+ *  to a tenant on every request a kitchen screen makes, so a collision (e.g. a
+ *  restaurant doc cloned for a demo/chain-branch seed, carrying its kdsDevices
+ *  along) would silently authenticate a TV in outlet A as outlet B. Unique turns
+ *  that into a loud write-time failure instead. Mirrors connectAgents.token, the
+ *  corrected precedent for this exact class of credential — NOT printAgents.token,
+ *  which stayed non-unique for historical reasons.
+ *  Sparse — only restaurants with paired screens are indexed. */
+RestaurantSchema.index({ 'kdsDevices.token': 1 }, { unique: true, sparse: true });
 
 /** Connect: unique multikey index on connectAgents[].token — collisions across tenants must fail loudly at write time. */
 RestaurantSchema.index({ 'connectAgents.token': 1 }, { unique: true, sparse: true });

@@ -2,6 +2,7 @@ import net from 'net';
 import PrintJob from '../models/PrintJob.js';
 import { isItemVoided, computeSessionBill } from './sessionBill.service.js';
 import { billPaymentState } from '../utils/billPaymentState.js';
+import { agentRoom, agentKeyRoom } from '../sockets/rooms.js';
 
 let _io = null;
 /** Injected from server.js — used to push print jobs to WebSocket print agents (PRINT_MODE=relay). */
@@ -704,13 +705,37 @@ export async function queuePrintJob(restaurantId, buffer, opts = {}) {
     label: opts.label || 'Print job',
   });
   if (_io && restaurantId) {
-    _io.to(`restaurant:${restaurantId}`).emit('print:job', {
+    // Agents only. `payload` is the whole bill as ESC/POS base64 — line items,
+    // totals, GST, customer details. Broadcast to the shared restaurant room it
+    // reached every socket in the outlet, including a kitchen screen that the
+    // HTTP layer deliberately refuses `/orders/:id/receipt-escpos`.
+    //
+    // Narrowed again to the agents that actually own this printerKey. Sending to
+    // every agent meant one without the key fail-acked in microseconds while the
+    // owner was still opening a socket to the printer — and the ack handler marks
+    // a job failed on the first ack from anyone, so the wrong machine won.
+    const payload = {
       jobId: job._id.toString(),
       printerKey: job.printerKey,
       payload: job.payload,
       label: job.label || opts.label || 'Print job',
       type: job.type,
-    });
+    };
+    const keyRoom = agentKeyRoom(restaurantId, job.printerKey);
+    let owners = [];
+    try {
+      owners = await _io.in(keyRoom).fetchSockets();
+    } catch (err) {
+      // Adapter hiccup (Redis in cluster mode) — a print must not depend on it.
+      console.error('[printer] key-room lookup failed, broadcasting:', err.message);
+    }
+    if (owners.length) {
+      _io.to(keyRoom).emit('print:job', payload);
+    } else {
+      // Nobody claims this key. Still send it: the agent falls back to its default
+      // printer, which beats the ticket expiring unprinted an hour later.
+      _io.to(agentRoom(restaurantId)).emit('print:job', payload);
+    }
   }
   console.log(`[printer] Queued ${job.type} print job ${job._id} (printerKey=${job.printerKey})`);
   return job;

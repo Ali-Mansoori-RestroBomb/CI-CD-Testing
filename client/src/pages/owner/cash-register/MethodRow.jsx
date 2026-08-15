@@ -2,13 +2,21 @@ import { useState } from 'react';
 
 const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
 
+const PREVIEW_COUNT = 8;
+
 /**
  * A payment-method row for the drawer panels: label + order-count badge + amount,
- * tap-to-expand into the top items sold on that method, with an optional discount line.
+ * tap-to-expand into the items sold on that method, with an optional discount line.
  * `method` = { count, amount, discount, items: [{ name, qty, revenue }] }.
+ *
+ * The list shows the busiest few and then SAYS how many it is holding back. It used
+ * to stop at eight with no indication — on a real shift that silently hid 15 of 23
+ * cash items, so an owner reconciling the drawer saw a list that looked complete and
+ * did not contain what they had sold.
  */
 export default function MethodRow({ label, method, sign, tone, showDiscount = true }) {
   const [open, setOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const m = method || { count: 0, amount: 0, discount: 0, items: [] };
   const items = m.items || [];
   const hasDetail = items.length > 0;
@@ -50,7 +58,7 @@ export default function MethodRow({ label, method, sign, tone, showDiscount = tr
 
       {open && hasDetail && (
         <ul className="mt-1.5 space-y-1 rounded-lg bg-gray-50 px-3 py-2">
-          {items.map((it) => (
+          {(showAll ? items : items.slice(0, PREVIEW_COUNT)).map((it) => (
             <li key={it.name} className="flex items-center justify-between text-xs text-gray-600">
               <span className="truncate pr-2">
                 {it.name} <span className="text-gray-400">×{it.qty}</span>
@@ -58,6 +66,19 @@ export default function MethodRow({ label, method, sign, tone, showDiscount = tr
               <span className="tabular-nums text-gray-500">{money(it.revenue)}</span>
             </li>
           ))}
+          {items.length > PREVIEW_COUNT && (
+            <li>
+              <button
+                type="button"
+                onClick={() => setShowAll((v) => !v)}
+                className="mt-0.5 text-xs font-semibold text-blue-600 hover:text-blue-800"
+              >
+                {showAll
+                  ? 'Show fewer'
+                  : `Show all ${items.length} items (${items.length - PREVIEW_COUNT} more)`}
+              </button>
+            </li>
+          )}
         </ul>
       )}
     </div>

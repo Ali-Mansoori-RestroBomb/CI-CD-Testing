@@ -42,15 +42,19 @@ import { resolveAppliedOffer, recomputeAppliedOffer, resolveOrderCombos, recompu
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining, getSmartSeatingSuggestions } from '../services/waitlistEngine.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
-import { deductRecipeStock, restoreRecipeStock } from '../services/inventory.service.js';
+import { routeOrderDeduction, routeOrderRestore, isInventoryV2 } from '../services/v2/stockRouter.js';
+import { withWholeOrderRestoreClaim } from '../services/v2/orderStockClaim.js';
 import { computeInternalValues } from '../utils/internalPunch.js';
-import { deductPackaging, restorePackaging } from '../services/packaging.service.js';
 import { comparePassword } from '../services/auth.service.js';
 import { reconcileOrder } from '../services/orderReconcile.service.js';
 import { buildOrderItems } from '../services/orderItems.service.js';
 import { addRoundToOrder } from '../services/orderRound.service.js';
 import { buildWaveProgress } from '../utils/waveProgress.js';
+import { orderMatchesStation } from '../utils/stationFilter.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
+// The one claimed whole-order restore, shared rather than re-implemented — see
+// its JSDoc in orderApproval.controller.js, which exports it for exactly this.
+import { restoreOrderStock } from './orderApproval.controller.js';
 import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
 import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
@@ -71,6 +75,7 @@ import {
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice, resolveModifierPriceAdjust } from '../utils/zonePrice.js';
 import { createNotification, orderNotificationType } from '../services/notification.service.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -159,6 +164,18 @@ function assertRestaurantMatch(req) {
   return restaurantId;
 }
 
+/**
+ * LEGACY sold-out mechanism: a per-dish counter (MenuItem.stockRemaining),
+ * decremented per sale and reset nightly by resetDailyStock.
+ *
+ * Still live, and deliberately so. For an outlet not yet on inventory v2 this
+ * IS how dishes sell out; deleting it would silently stop that. Its call sites
+ * are guarded by isInventoryV2, so it never runs alongside the v2 rule engine —
+ * the two-owners bug was both mechanisms writing isAvailable for one outlet,
+ * not the existence of two mechanisms across different outlets.
+ *
+ * Retires in Slice 7, once the last outlet has cut over.
+ */
 async function deductItemStock(orderItems, restaurantId, io) {
   try {
     const qtyMap = new Map();
@@ -193,7 +210,7 @@ async function deductItemStock(orderItems, restaurantId, io) {
       }
       await MenuItem.updateOne({ _id: item._id }, { $set: update });
       if (io) {
-        io.to(`restaurant:${restaurantId}`).emit('menu:stock_update', { menuItemId: item._id.toString(), stockRemaining: newRemaining, isAvailable: newRemaining > 0 });
+        emitToBoards(io, restaurantId, 'menu:stock_update', { menuItemId: item._id.toString(), stockRemaining: newRemaining, isAvailable: newRemaining > 0 });
       }
     }
   } catch (err) {
@@ -205,7 +222,7 @@ async function deductItemStock(orderItems, restaurantId, io) {
 async function emitOrderUpdatedWithQueuePosition(io, restaurantId, orderDoc) {
   if (!io) return;
   const payload = await enrichOrderPayloadWithQueuePosition(orderDoc);
-  io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+  emitToBoards(io, restaurantId, 'order:updated', payload);
   const oid = orderDoc._id?.toString?.();
   if (oid) {
     io.of('/customer').to(`order:${oid}`).emit('order:updated', payload);
@@ -767,7 +784,7 @@ export async function createOrder(req, res, next) {
         io.to(`restaurant:${restaurantId}`).emit('room:order_pending', order.toObject());
         if (isPwaApprovalOrder) io.to(`restaurant:${restaurantId}`).emit('order:pending_approval', order.toObject());
       } else if (!needsPrePay) {
-        io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+        emitToBoards(io, restaurantId, 'order:new', order.toObject());
       }
     }
 
@@ -792,9 +809,28 @@ export async function createOrder(req, res, next) {
         for (const c of appliedCombos || []) {
           Offer.updateOne({ _id: c.offerId }, { $inc: { usageCount: 1 } }).catch(() => {});
         }
-        await deductItemStock(orderItems, restaurantId, io);
-        await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
-        await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
+        // The per-dish counter is the LEGACY sold-out mechanism. It must keep
+        // running for outlets still on legacy — removing it would stop their
+        // dishes selling out, which is a live behaviour change and exactly what
+        // this slice's flag gate exists to prevent. On v2 the rule engine owns
+        // sold-out instead, so running both would be the two-owners bug.
+        //
+        // Non-fatal AT THIS CALL SITE by design. The v2 engine rethrows on
+        // purpose, but here the order is already saved and the 201 already
+        // sent, so letting the throw escape would cost this punch its receipt,
+        // its KOT and its customer stats below. Catching hides nothing:
+        // applyOrderStock writes a stock_apply_failed InventoryAlert BEFORE it
+        // rethrows, so the durable record exists by the time we get here. The
+        // decision belongs to each caller — orderRound.service.js must NOT
+        // catch, because there the items have not reached the bill yet.
+        try {
+          if (!(await isInventoryV2(restaurantId))) {
+            await deductItemStock(orderItems, restaurantId, io);
+          }
+          await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
+        } catch (stockErr) {
+          console.error('[punch] stock deduction failed (order already placed):', stockErr?.message);
+        }
         if (order.customerId) {
           await Customer.updateOne(
             { _id: order.customerId },
@@ -1181,12 +1217,14 @@ export async function createManualOrder(req, res, next) {
     // save (E11000) so it can never double-create.
     if (req._offlineReplay && req.body?._offline) {
       const off = req.body._offline;
-      if (off.orderNumber) orderData.orderNumber = off.orderNumber; // pre-assigned → pre-save hook skips
-      if (off.tokenNumber != null) orderData.tokenNumber = off.tokenNumber;
+      // orderNumber and tokenNumber are NOT taken from the device: it left them alone so
+      // the pre-save hook assigns both from the live sequence here. The device's own
+      // label for this order ("A-3") is kept as provenance — it is what printed on the
+      // offline KOT, so it has to stay findable.
       orderData.offline = {
         clientOpId: off.clientOpId,
         deviceId: off.deviceId,
-        leaseId: off.leaseId,
+        ref: off.ref,
         origin: 'offline_device',
       };
       if (off.clientTs) orderData.placedAt = new Date(off.clientTs);
@@ -1283,7 +1321,7 @@ export async function createManualOrder(req, res, next) {
     // must not block the punch response — see res.punchSideEffects).
     const io = req.app.get('io');
     if (io) {
-      io.to(`restaurant:${restaurantId}`).emit('order:new', order.toObject());
+      emitToBoards(io, restaurantId, 'order:new', order.toObject());
     }
 
     // -----------------------------------------------------------------------
@@ -1353,11 +1391,12 @@ export async function createManualOrder(req, res, next) {
       const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
       const gstRate = restaurant.settings?.gstRatePercent;
       // computeSessionBill expects an array of orders with .items and .charges.
-      const { grandTotal, manualDiscountAmount, offerDiscountTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+      const { grandTotal, manualDiscountAmount, offerDiscountTotal, roundOff: paidRoundOff } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
 
       // Persist the discounted total + discount onto the order (see settleCounterOrder):
       // order.total is what the Orders list / drawer / analytics read.
       order.total = grandTotal;
+      order.roundOff = paidRoundOff;
       order.discountAmount = Math.round(((manualDiscountAmount || 0) + (offerDiscountTotal || 0)) * 100) / 100;
       if (order.manualDiscount && manualDiscountAmount > 0) {
         order.manualDiscount.amount = manualDiscountAmount;
@@ -1471,9 +1510,27 @@ export async function createManualOrder(req, res, next) {
     // never awaits it.
     res.punchSideEffects = (async () => {
       try {
-        await deductItemStock(orderItems, restaurantId, io);
-        await deductRecipeStock(orderItems, restaurantId, { orderId: order._id, performedBy: req.user?.id });
-        await deductPackaging(order, restaurantId, { performedBy: req.user?.id });
+        // The per-dish counter is the LEGACY sold-out mechanism. It must keep
+        // running for outlets still on legacy — removing it would stop their
+        // dishes selling out, which is a live behaviour change and exactly what
+        // this slice's flag gate exists to prevent. On v2 the rule engine owns
+        // sold-out instead, so running both would be the two-owners bug.
+        //
+        // Non-fatal AT THIS CALL SITE by design — same reasoning as createOrder:
+        // the order is saved and the 201 is out, so a stock failure must not
+        // swallow the notification, the ETA refine and the e-bill below. (This
+        // punch prints its KOT and bill before responding, so those are already
+        // safe.) applyOrderStock raises a stock_apply_failed InventoryAlert
+        // before it rethrows, so nothing is hidden by catching; callers that
+        // must abort on a stock failure (orderRound.service.js) do not catch.
+        try {
+          if (!(await isInventoryV2(restaurantId))) {
+            await deductItemStock(orderItems, restaurantId, io);
+          }
+          await routeOrderDeduction(order, restaurantId, { performedBy: req.user?.id });
+        } catch (stockErr) {
+          console.error('[punch] manual stock deduction failed (order already placed):', stockErr?.message);
+        }
         try {
           const type = orderNotificationType(order);
           await createNotification(io, {
@@ -1493,7 +1550,7 @@ export async function createManualOrder(req, res, next) {
           const realETA = await calculateETA(restaurantId, prepTimes);
           if (realETA != null && realETA !== estimatedTime) {
             await Order.updateOne({ _id: order._id }, { $set: { estimatedTime: realETA } });
-            io?.to(`restaurant:${restaurantId}`).emit('order:updated', { ...order.toObject(), estimatedTime: realETA });
+            emitToBoards(io, restaurantId, 'order:updated', { ...order.toObject(), estimatedTime: realETA });
           }
         } catch { /* ETA refine is best-effort */ }
         // Fast POS e-bill: build the invoice PDF and WhatsApp it. Deferred here so
@@ -1782,7 +1839,12 @@ const CAFE_MAKE_NEXT_SINGLES_CAP = 8;
  * Build cafe "Make Next" view: batch identical items across orders, then single-order cards, then queued.
  * Only includes items where preparedQty < quantity. Used when segment === 'cafe' or settings.kitchen.cafeMode.
  */
-function buildCafeMakeNext(orders) {
+export function buildCafeMakeNext(orders, opts = {}) {
+  // Pooling identical items across orders suits a drinks counter and actively
+  // hurts a kitchen that plates a ticket together, so the owner can switch it off
+  // (settings.kitchen.batchItems). Default ON: that is what every counter does
+  // today, and an unset value must not change a live board.
+  const batchItems = opts.batchItems !== false;
   const preparingOrders = orders.filter(
     (o) => (o.status === 'received' || o.status === 'preparing') && !o.waveProgress?.length
   );
@@ -1802,6 +1864,11 @@ function buildCafeMakeNext(orders) {
 
   const entriesByKey = new Map();
   const orderIdToUnpreparedEntries = new Map();
+  // Already-prepared lines, per order — shown on the ticket's own card so a
+  // tick doesn't just make the row vanish. These NEVER feed entriesByKey /
+  // batches: pooling a drink that's already made would tell the barista to
+  // make it twice.
+  const orderIdToMadeEntries = new Map();
 
   for (const order of preparingOrders) {
     const items = order.items || [];
@@ -1809,6 +1876,22 @@ function buildCafeMakeNext(orders) {
       const item = items[i];
       const qty = item.quantity || 1;
       const prepared = item.preparedQty || 0;
+
+      if (prepared > 0) {
+        const madeEntry = {
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          itemIndex: i,
+          quantity: Math.min(prepared, qty),
+          name: item.name,
+          variantLabel: item.variantLabel,
+          variantKey: item.variantKey,
+          menuItemId: item.menuItemId,
+        };
+        if (!orderIdToMadeEntries.has(order._id)) orderIdToMadeEntries.set(order._id, []);
+        orderIdToMadeEntries.get(order._id).push(madeEntry);
+      }
+
       if (prepared >= qty) continue;
 
       const key = `${item.menuItemId}_${item.variantKey || ''}`;
@@ -1848,19 +1931,23 @@ function buildCafeMakeNext(orders) {
 
   const orderIdsInBatches = new Set();
   const batches = [];
-  for (const group of entriesByKey.values()) {
-    const eligibleEntries = group.entries.filter((e) => batchEligible.has(e.orderId.toString()));
-    const uniqueEligibleOrders = new Set(eligibleEntries.map((e) => e.orderId)).size;
-    if (group.totalQty >= 2 && uniqueEligibleOrders >= 2) {
-      batches.push(group);
-      group.entries.forEach((e) => orderIdsInBatches.add(e.orderId));
+  if (batchItems) {
+    for (const group of entriesByKey.values()) {
+      const eligibleEntries = group.entries.filter((e) => batchEligible.has(e.orderId.toString()));
+      const uniqueEligibleOrders = new Set(eligibleEntries.map((e) => e.orderId)).size;
+      if (group.totalQty >= 2 && uniqueEligibleOrders >= 2) {
+        batches.push(group);
+        group.entries.forEach((e) => orderIdsInBatches.add(e.orderId));
+      }
     }
   }
+  // With batching off `batches` stays empty, so the filter below keeps every line
+  // on its own order's ticket — the work is regrouped, never dropped.
 
   const singleOrderEntries = [...orderIdToUnpreparedEntries.entries()]
     .map(([orderId, { order, entries }]) => {
       const notInBatch = entries.filter((e) => !batches.some((b) => b.key === e.key));
-      return { orderId, order, items: notInBatch };
+      return { orderId, order, items: notInBatch, madeItems: orderIdToMadeEntries.get(orderId) || [] };
     })
     .filter((x) => x.items.length > 0)
     .sort((a, b) => new Date(a.order.createdAt).getTime() - new Date(b.order.createdAt).getTime());
@@ -1962,11 +2049,19 @@ export async function listOrders(req, res, next) {
     ]);
     let orders = orders_raw;
 
-    if (station && view === 'kitchen') {
-      orders = orders.filter((o) => {
-        if (!o.waveProgress?.length) return true;
-        return o.waveProgress.some((w) => w.stationName === station && w.status !== 'served');
-      });
+    if (station && station !== 'All' && view === 'kitchen') {
+      // Stations are not a rail-mode idea. This used to read waveProgress alone,
+      // which is written only under useRail/manualRail, so a cafe or QSR asking for
+      // a station got every order back unfiltered — and those kitchens have
+      // stations too (coffee counter, food counter, dessert station).
+      //
+      // Loaded here rather than up top: only a board that actually picked a station
+      // pays for the lookup, and 'All' is the default on every screen.
+      const stationDoc = await Restaurant.findById(restaurantId)
+        .select('settings.kitchen.stations')
+        .lean();
+      const stations = stationDoc?.settings?.kitchen?.stations || [];
+      orders = orders.filter((o) => orderMatchesStation(o, station, stations));
     }
 
     if (view === 'kitchen' && orders.length > 0) {
@@ -1975,12 +2070,17 @@ export async function listOrders(req, res, next) {
       orders = orders.map(enrichOrderForKitchen);
 
       const restaurant = await Restaurant.findById(restaurantId)
-        .select('segment settings.kitchen.cafeMode')
+        // batchItems has to be in the projection or it reads undefined here and the
+        // owner's switch silently does nothing — the same shape of bug that dropped
+        // the UPI QR off printed bills.
+        .select('segment settings.kitchen.cafeMode settings.kitchen.batchItems')
         .lean();
       const isCafe =
         restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || restaurant?.settings?.kitchen?.cafeMode === true;
       if (isCafe && !hasRail) {
-        const cafeMakeNext = buildCafeMakeNext(orders);
+        const cafeMakeNext = buildCafeMakeNext(orders, {
+          batchItems: restaurant?.settings?.kitchen?.batchItems,
+        });
         return res.json({ orders, total, ...cafeMakeNext });
       }
     }
@@ -2715,7 +2815,7 @@ export async function assignRider(req, res, next) {
     const io = req.app.get('io');
     if (io) {
       const payload = order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      emitToBoards(io, restaurantId, 'order:updated', payload);
       io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
     }
 
@@ -2910,6 +3010,17 @@ export async function getOrderReceiptEscpos(req, res, next) {
   }
 }
 
+/**
+ * PATCH /:restaurantId/orders/:orderId/kitchen-reject
+ *
+ * The kitchen giving a live ticket back: 86'd item, gas out, burnt it.
+ *
+ * Cancelling un-sells the order, so the ingredients it reserved have to go back
+ * on the shelf — through `restoreOrderStock`, the same claimed, engine-routing
+ * helper `rejectOrder` and `cancelOrder` use. Not a second restore path: this
+ * codebase has exactly one way to move `Ingredient.currentStock`, and a bill is
+ * owed exactly one whole-order restore however many ways it dies.
+ */
 export async function kitchenReject(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -2936,6 +3047,15 @@ export async function kitchenReject(req, res, next) {
     if (!order) {
       return res.status(404).json({ error: 'Order not found or cannot be rejected in current status' });
     }
+
+    // Give the ingredients back. Non-fatal at this call site for the same reason
+    // cancelOrder swallows it: the order is already cancelled above, so letting
+    // the v2 engine's rethrow escape would 500 a rejection that already happened
+    // and skip the socket emit below — leaving the board showing a ticket the
+    // kitchen has stopped cooking. The failure is already durable by then
+    // (applyOrderStock writes a stock_apply_failed alert before it rethrows).
+    await restoreOrderStock(order, restaurantId, { performedBy: req.user?.id });
+
     const io = req.app.get('io');
     if (io) {
       await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
@@ -3082,12 +3202,29 @@ export async function cancelOrder(req, res, next) {
       note: order.cancelReason || '',
     });
 
-    // 6. Restore ingredient stock (best-effort; no-op if no Recipe exists)
-    await restoreRecipeStock(order.items, restaurantId, {
-      orderId: order._id,
-      performedBy: req.user.id,
-    });
-    await restorePackaging(order, restaurantId, { performedBy: req.user?.id });
+    // 6. Restore ingredient stock. Non-fatal AT THIS CALL SITE by design: the
+    //    order is already saved as 'cancelled' above, so letting the v2 engine's
+    //    deliberate rethrow escape would 500 a cancel that already happened —
+    //    skipping the socket emit (7) and the session close / spot free (8),
+    //    which leaves the table occupied forever. Catching hides nothing:
+    //    applyOrderStock writes a stock_apply_failed InventoryAlert BEFORE it
+    //    rethrows, so the durable record exists by the time we get here. Each
+    //    caller decides — orderRound.service.js must NOT catch, because there
+    //    the items have not reached the bill yet. Legacy is a no-op when the
+    //    order has no Recipe.
+    //
+    //    Claimed, once per bill: a bill can die more than once. The drawer's
+    //    Reject restores it, this cancel is still accepted afterwards, and on an
+    //    aggregator order Dyno then reports 6 — three restores of one bill,
+    //    which walked a carry bag from 100 up to 101. The per-item void and
+    //    decrement restores below are NOT claimed: they restore many times for
+    //    one order by design, and guarding them would silence all but the first.
+    try {
+      await withWholeOrderRestoreClaim(order, () =>
+        routeOrderRestore(order, restaurantId, { performedBy: req.user?.id }));
+    } catch (stockErr) {
+      console.error('[cancelOrder] stock restore failed (order already cancelled):', stockErr?.message);
+    }
 
     // 7. Emit socket update (safe — io may be null in tests)
     const io = req.app.get('io');
@@ -3238,7 +3375,7 @@ export async function addOrderRound(req, res, next) {
 
       try {
         const io = req.app.get('io');
-        io?.to(`restaurant:${restaurantId}`).emit('order:updated', result.order.toObject());
+        emitToBoards(io, restaurantId, 'order:updated', result.order.toObject());
       } catch (e) {
         console.error('[round] socket emit failed:', e.message);
       }
@@ -3395,12 +3532,13 @@ export async function settleCounterOrder(req, res, next) {
     // the manualDiscount field (it reads session?.manualDiscount).
     const sessionProxy = order.manualDiscount ? { manualDiscount: order.manualDiscount } : {};
     const gstRate = restaurant.settings?.gstRatePercent;
-    const { grandTotal, manualDiscountAmount, offerDiscountTotal } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
+    const { grandTotal, manualDiscountAmount, offerDiscountTotal, roundOff: settleRoundOff } = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
 
     // Persist the discounted total + discount onto the order so the Orders list,
     // order drawer, and analytics (all read order.total) reflect the discount —
     // not just payment.amount. Without this the Orders page shows the gross total.
     order.total = grandTotal;
+    order.roundOff = settleRoundOff;
     order.discountAmount = Math.round(((manualDiscountAmount || 0) + (offerDiscountTotal || 0)) * 100) / 100;
     if (order.manualDiscount && manualDiscountAmount > 0) {
       order.manualDiscount.amount = manualDiscountAmount;
@@ -3633,13 +3771,16 @@ export async function voidOrderItem(req, res, next) {
 
     // 8. Restore recipe stock (best-effort)
     try {
-      await restoreRecipeStock([item], restaurantId, {
-        orderId: order._id,
-        performedBy: req.user.id,
-      });
+      // partial: true — a per-item void gives back recipe stock but not the
+      // bill's packaging or its bill-scope rules, because the bill still exists.
+      await routeOrderRestore(
+        { _id: order._id, orderType: order.orderType, items: [item] },
+        restaurantId,
+        { performedBy: req.user?.id, partial: true },
+      );
     } catch (stockErr) {
       // Non-fatal: log but do not block the void
-      console.warn('[voidOrderItem] restoreRecipeStock failed (non-fatal):', stockErr?.message);
+      console.warn('[voidOrderItem] stock restore failed (non-fatal):', stockErr?.message);
     }
 
     // 9. Recompute subtotal + total via computeSessionBill
@@ -3655,6 +3796,7 @@ export async function voidOrderItem(req, res, next) {
 
     order.subtotal = bill.rawSubtotal;
     order.total = bill.grandTotal;
+    order.roundOff = bill.roundOff;
 
     order.markModified('items');
     await order.save();
@@ -3734,12 +3876,13 @@ export async function decrementOrderItem(req, res, next) {
 
     // Restore exactly one unit of recipe stock (best-effort — never blocks the edit).
     try {
-      await restoreRecipeStock([{ ...item.toObject(), quantity: 1 }], restaurantId, {
-        orderId: order._id,
-        performedBy: req.user.id,
-      });
+      await routeOrderRestore(
+        { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: 1 }] },
+        restaurantId,
+        { performedBy: req.user?.id, partial: true },
+      );
     } catch (stockErr) {
-      console.warn('[decrementOrderItem] restoreRecipeStock failed (non-fatal):', stockErr?.message);
+      console.warn('[decrementOrderItem] stock restore failed (non-fatal):', stockErr?.message);
     }
 
     let removedItem = false;
@@ -3774,6 +3917,7 @@ export async function decrementOrderItem(req, res, next) {
       const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
       order.subtotal = bill.rawSubtotal;
       order.total = bill.grandTotal;
+      order.roundOff = bill.roundOff;
     }
 
     order.markModified('items');
@@ -3832,7 +3976,7 @@ export async function reconcileOrderController(req, res, next) {
     const io = req.app.get('io');
     if (io) {
       const payload = result.order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+      emitToBoards(io, restaurantId, 'order:updated', payload);
       io.of('/customer').to(`order:${req.params.orderId}`).emit('order:updated', payload);
     }
 
@@ -3929,7 +4073,7 @@ export async function moveOrderToTable(req, res, next) {
     const fresh = order.toObject();
     // Dashboard + KDS both key off these, and the spot map needs the table to flip
     // to occupied without a refresh.
-    io?.to(`restaurant:${restaurantId}`).emit('order:updated', fresh);
+    emitToBoards(io, restaurantId, 'order:updated', fresh);
     io?.to(`restaurant:${restaurantId}`).emit('table:updated', { tableId: String(table._id) });
 
     res.json({ ok: true, order: fresh, sessionId: session._id, tableNumber: table.tableNumber });

@@ -79,6 +79,8 @@ import { getOrders } from '../selfOrderWallet.js';
 import { resolveSelfOrderPay } from './selfOrderPay.js';
 import { resolvePwaPayAction, savePendingPayment } from './pwaPay.js';
 import { getLabels } from '../utils/labels.js';
+import usePullToRefresh from '../hooks/usePullToRefresh.js';
+import PullIndicator from '../components/PullIndicator.jsx';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false, counterOnly = false }) {
   const { restaurantId, tableToken } = useParams();
@@ -279,9 +281,35 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     };
   }, [restaurantId, deliveryPinCode, deliveryCoords, orderType, deliveryOnly]);
 
+  // The one place the order's live status is fetched. Extracted from the 12s poll
+  // below rather than written twice: the pull gesture must go through exactly the path
+  // the poll already uses, or "is my order ready yet?" gets two answers that can drift.
+  //
+  // Until this existed, orderStatus moved only on a socket event or the poll's own
+  // tick — so on the live tracking screen, the spec's headline example, a pull
+  // refetched the bill and the menu and left the one number the diner is watching
+  // untouched for up to 12 seconds.
+  const refreshOrderStatus = useCallback(() => {
+    const orderNumber = orderResult?.orderNumber;
+    const rid = orderResult?.restaurantId;
+    const tok = orderResult?.tableToken;
+    if (!orderNumber || !rid) return Promise.resolve();
+    return getOrderStatus(orderNumber, rid)
+      .then((data) => {
+        setOrderStatus(data.status);
+        if (data.status === 'cancelled') {
+          clearCurrentOrder(rid, tok);
+          setOrderResult(null);
+        } else if (data.estimatedTime != null) {
+          setOrderResult((prev) => (prev ? { ...prev, estimatedTime: data.estimatedTime } : prev));
+        }
+      })
+      .catch(() => {});
+  }, [orderResult?.orderNumber, orderResult?.restaurantId, orderResult?.tableToken]);
+
   const refreshCustomerBill = useCallback(() => {
-    if (!tableInfo?.restaurantId || !effectiveTableToken) return;
-    getSessionStatus(tableInfo.restaurantId, effectiveTableToken, { includeCustomerBill: true })
+    if (!tableInfo?.restaurantId || !effectiveTableToken) return Promise.resolve();
+    return getSessionStatus(tableInfo.restaurantId, effectiveTableToken, { includeCustomerBill: true })
       .then((data) => {
         setBillRequestedAtFromServer(data?.billRequestedAt ?? null);
         if (data?.sessionPaymentStatus) setSessionPaymentStatus(data.sessionPaymentStatus);
@@ -289,6 +317,36 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       })
       .catch(() => {});
   }, [tableInfo?.restaurantId, effectiveTableToken]);
+
+  // Same fetch + merge as the subscribeMenuAvailability socket handler below — extracted
+  // so both the socket push and the pull-to-refresh gesture share one code path instead
+  // of two copies of "getPublicMenu then merge items into menu" drifting apart.
+  const refreshMenuAvailability = useCallback(() => {
+    const rid = tableInfo?.restaurantId;
+    if (!rid) return Promise.resolve();
+    return getPublicMenu(rid)
+      .then((data) => {
+        if (data?.items) setMenu((prev) => (prev ? { ...prev, items: data.items } : data));
+      })
+      .catch(() => {});
+  }, [tableInfo?.restaurantId]);
+
+  // All three already catch their own network errors internally (each screen renders
+  // its own error state; the gesture must not invent a second one) — allSettled here is
+  // belt-and-braces so that even if one of them is ever refactored to reject, the others
+  // still finish before the indicator settles, instead of Promise.all short-circuiting
+  // on the first rejection.
+  //
+  // refreshOrderStatus is in the list because the live order-tracking screen shows
+  // nothing else: its bill is not on screen and its menu is not on screen. Each of the
+  // three is a no-op when its own screen isn't up, so this stays one callback rather
+  // than a per-branch set.
+  const pull = usePullToRefresh(
+    useCallback(
+      () => Promise.allSettled([refreshCustomerBill(), refreshMenuAvailability(), refreshOrderStatus()]),
+      [refreshCustomerBill, refreshMenuAvailability, refreshOrderStatus]
+    )
+  );
 
   // When on Orders/Bill view, fetch session status + authoritative bill (discounts / voids)
   useEffect(() => {
@@ -873,25 +931,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
 
   useEffect(() => {
     if (!orderResult?.orderNumber || !orderResult?.restaurantId) return;
-    const poll = () => {
-      getOrderStatus(orderResult.orderNumber, orderResult.restaurantId)
-        .then((data) => {
-          setOrderStatus(data.status);
-          if (data.status === 'cancelled') {
-            clearCurrentOrder(orderResult.restaurantId, orderResult.tableToken);
-            setOrderResult(null);
-          } else if (data.estimatedTime != null) {
-            setOrderResult((prev) => (prev ? { ...prev, estimatedTime: data.estimatedTime } : prev));
-          }
-        })
-        .catch(() => {});
-    };
-    poll();
-    pollRef.current = setInterval(poll, 12000);
+    refreshOrderStatus();
+    pollRef.current = setInterval(refreshOrderStatus, 12000);
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
     };
-  }, [orderResult?.orderNumber, orderResult?.restaurantId, orderResult?.tableToken]);
+  }, [refreshOrderStatus, orderResult?.orderNumber, orderResult?.restaurantId]);
 
   // ── Order-ready notification: vibrate + chime + browser notification + banner ──
   useEffect(() => {
@@ -1007,15 +1052,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   useEffect(() => {
     const rid = tableInfo?.restaurantId;
     if (!rid) return;
-    const cleanup = subscribeMenuAvailability(rid, () => {
-      getPublicMenu(rid)
-        .then((data) => {
-          if (data?.items) setMenu((prev) => (prev ? { ...prev, items: data.items } : data));
-        })
-        .catch(() => {});
-    });
+    const cleanup = subscribeMenuAvailability(rid, () => { refreshMenuAvailability(); });
     return cleanup;
-  }, [tableInfo?.restaurantId]);
+  }, [tableInfo?.restaurantId, refreshMenuAvailability]);
 
   useEffect(() => {
     if (
@@ -2401,11 +2440,17 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const isOnOrdersRoute = location.pathname.endsWith('/orders');
   const showQsrPickupTokenUi =
     tableInfo?.isCounter === true && menu?.segment === 'qsr';
+  // Live order tracking. Both branches below return BEFORE the tabbed layout, which
+  // used to hold the only <PullIndicator> — so the gesture fired here with nothing
+  // drawn, on the one screen the spec names ("a diner wants to know whether their
+  // order is ready"). refreshOrderStatus above is what makes the pull mean something
+  // here; the indicator is what tells the diner it happened.
   if (orderResult && !isOnOrdersRoute) {
     const served = orderStatus === 'served' || orderStatus === 'delivered';
     if (showQsrPickupTokenUi) {
       return (
         <div className="min-h-screen bg-white">
+          <PullIndicator state={pull.state} distance={pull.distance} />
           <TokenScreen
             order={orderResult}
             status={orderStatus || orderResult.status || 'received'}
@@ -2465,6 +2510,11 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             </button>
           </div>
         )}
+      {/* After the two banners on purpose: both are `fixed inset-x-0 top-0 z-50` and
+          so is the indicator, so at equal z-index the later sibling paints on top —
+          otherwise the arrow slides under a ready banner exactly when a diner is most
+          likely to be pulling. */}
+      <PullIndicator state={pull.state} distance={pull.distance} />
       <OrderConfirmation
         orderResult={orderResult}
         orderStatus={orderStatus}
@@ -2602,6 +2652,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           </button>
         </div>
       )}
+      {/* After the two banners on purpose: both are `fixed inset-x-0 top-0 z-50` and so
+          is the indicator, so at equal z-index the later sibling paints on top. Rendered
+          first, the arrow slid underneath them. */}
+      <PullIndicator state={pull.state} distance={pull.distance} />
       <ReviewModal dish={reviewModalDish} onClose={() => setReviewModalDish(null)} />
       <ItemDetailSheet
         item={selectedItemDetail}

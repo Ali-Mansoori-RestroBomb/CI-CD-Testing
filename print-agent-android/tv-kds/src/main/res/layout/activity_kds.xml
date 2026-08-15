@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sits behind the Trusted Web Activity. The operator only ever sees this by
+  backing out of the board, or when no browser on the TV can host a TWA.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:gravity="center"
+    android:keepScreenOn="true"
+    android:orientation="vertical"
+    android:padding="48dp">
+
+    <TextView
+        android:id="@+id/host_message"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:text="@string/host_board_running"
+        android:textColor="@color/text"
+        android:textSize="28sp" />
+
+    <Button
+        android:id="@+id/open_board_button"
+        style="@style/TvControl"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="32dp"
+        android:text="@string/open_board_button" />
+
+    <Button
+        android:id="@+id/unpair_button"
+        style="@style/TvControl"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="@string/unpair_button" />
+
+    <!--
+      Shown only when a newer KDS APK is published. It is a Button, not a banner
+      TextView like the print agent's, because a TV has no cursor: an update the
+      D-pad cannot reach is an update nobody can install.
+    -->
+    <Button
+        android:id="@+id/update_button"
+        style="@style/TvControl"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:visibility="gone" />
+</LinearLayout>

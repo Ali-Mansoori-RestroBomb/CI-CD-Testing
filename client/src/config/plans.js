@@ -482,12 +482,22 @@ export function getSegmentPlanName(restaurant) {
   return `${capitalize(plan?.tier || 'starter')} Plan`;
 }
 
+/**
+ * MIRRORS `server/src/config/plans.js:getPlanFeatures`. Three layers: the tier the
+ * store pays for, the overrides support granted or revoked by hand, then the
+ * owner's own opt-outs from the Smart Features screen.
+ *
+ * The owner layer can only SUBTRACT — a `true` there grants nothing, or a store
+ * could switch on anything it had not paid for. Keep this identical to the server:
+ * a drift shows a feature as live in the UI that the API then refuses, which reads
+ * as "the button does nothing". `plans.smartFeatures.test.js` pins the two together.
+ */
 export function getPlanFeatures(restaurant) {
   const tier = (restaurant?.plan?.tier || 'starter').toLowerCase();
   const base = { ...(PLAN_FEATURES[tier] || PLAN_FEATURES.starter) };
+  const baseKeys = Object.keys(PLAN_FEATURES.starter);
   const overrides = restaurant?.plan?.featureOverrides;
   if (overrides && typeof overrides === 'object') {
-    const baseKeys = Object.keys(PLAN_FEATURES.starter);
     for (const key of Object.keys(overrides)) {
       if (!baseKeys.includes(key)) continue;
       if ((key === 'tableLimit' || key === 'orderLimit') && (typeof overrides[key] === 'number' || overrides[key] === null)) {
@@ -495,6 +505,13 @@ export function getPlanFeatures(restaurant) {
       } else if (typeof overrides[key] === 'boolean') {
         base[key] = overrides[key];
       }
+    }
+  }
+  const optOuts = restaurant?.settings?.smartFeatures;
+  if (optOuts && typeof optOuts === 'object' && !Array.isArray(optOuts)) {
+    for (const key of Object.keys(optOuts)) {
+      if (!baseKeys.includes(key) || key === 'tableLimit' || key === 'orderLimit') continue;
+      if (optOuts[key] === false) base[key] = false;
     }
   }
   return base;

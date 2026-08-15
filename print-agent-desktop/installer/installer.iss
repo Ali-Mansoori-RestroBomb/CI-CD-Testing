@@ -2,7 +2,14 @@
 ; Requires: Inno Setup 6+ (https://jrsoftware.org/isinfo.php)
 
 #define MyAppName "RestroBomb Print Agent"
-#define MyAppVersion "1.0.0"
+; Version comes from package.json, injected by installer/build.js as
+; ISCC /DMyAppVersion=x.y.z. Hardcoding it here drifted once already — the
+; installer announced 1.0.0 while the exe inside it was 1.0.1, so "which version
+; is that shop on?" could not be answered from Add/Remove Programs. The fallback
+; below only applies when ISCC is run by hand without the flag.
+#ifndef MyAppVersion
+  #define MyAppVersion "0.0.0-local"
+#endif
 #define MyAppPublisher "RestroBomb"
 #define MyAppExeName "restrobomb-print-agent-desktop.exe"
 

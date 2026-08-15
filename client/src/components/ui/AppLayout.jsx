@@ -83,6 +83,7 @@ export const ICON_MAP = {
   '/ordering-flow': IconRoute,
   '/combo-templates': IconLayers,
   '/prep-today': IconPrepToday,
+  '/ops': IconClipboardList,
   '/brain': IconBrain,
   '/menu-doctor': IconMenuDoctor,
   '/support': IconSupport,

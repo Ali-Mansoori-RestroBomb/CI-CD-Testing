@@ -10,11 +10,13 @@ import StockLog from '../models/StockLog.js';
 import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
+import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { getIO } from '../sockets/io.js';
 import { stockLinkMatch } from '../utils/stockLinkMatch.js';
 import { computeRecipeCost } from '../utils/recipeCost.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
+import { staffRoom } from '../sockets/rooms.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -810,6 +812,9 @@ export async function createWasteLog(req, res, next) {
       },
     );
 
+    // Tick the ops checklist's waste task, if this outlet has one (fire-and-forget).
+    markAutoSatisfied(restaurantId, 'waste_logged');
+
     res.status(201).json(log);
   } catch (err) {
     next(err);
@@ -1031,7 +1036,9 @@ export async function stockTake(req, res, next) {
 function emitParAccepted(restaurantId, payload) {
   try {
     const io = getIO();
-    if (io) io.to(`restaurant:${restaurantId}`).emit('inventory:par_accepted', payload);
+    // Staff room: inventory is one of the areas the KDS device token is refused
+    // over HTTP, so the push channel must not hand it over either.
+    if (io) io.to(staffRoom(restaurantId)).emit('inventory:par_accepted', payload);
   } catch (_) { /* socket failures must not break the request */ }
 }
 

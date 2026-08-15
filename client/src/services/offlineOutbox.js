@@ -1,6 +1,8 @@
 import { idbAll, idbSet, idbDel } from './offlineDb.js';
 import { getDeviceId } from './offlineDevice.js';
-import { nextOrderNumber, nextToken, nextInvoiceNumber, leaseId } from './offlineLease.js';
+import { nextOfflineRef } from './offlineDeviceLabel.js';
+import { businessToday } from '../utils/businessDay.js';
+import { readCache } from './offlineCache.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 
 // POST endpoints we queue while offline (url → opType). Settle/cancel capture the
@@ -87,10 +89,21 @@ export async function markOpFailed(clientOpId, { error, terminal = false } = {})
   return next;
 }
 
+/** The outlet's business day, from the cached /restaurants/me — for the per-day ref counter. */
+async function currentBusinessDay() {
+  try {
+    const data = await readCache('/restaurants/me');
+    return businessToday(data?.restaurant || data || null);
+  } catch { return null; }
+}
+
 /**
  * Persist an offline write op + return an optimistic order the UI renders now.
- * Idempotent per-config. If the lease is exhausted, orderNumber/token come back null
- * and the server assigns them at replay (graceful — the order is never lost).
+ * Idempotent per-config.
+ *
+ * The device mints NO real numbers. It labels the order with its own reference ("A-3")
+ * and the server assigns orderNumber/tokenNumber at replay from the live sequence. The
+ * reference is what prints on the offline KOT, so it stays on the order for ever.
  */
 export async function queueWrite(config) {
   if (config._queuedOpId) return config._optimistic;
@@ -102,7 +115,7 @@ export async function queueWrite(config) {
   if (match?.opType === 'settle' || match?.opType === 'cancel') {
     const op = {
       clientOpId, opType: match.opType, targetOrderId: match.targetOrderId,
-      deviceId: getDeviceId(), leaseId: await leaseId(), clientTs: new Date().toISOString(), payload: body,
+      deviceId: getDeviceId(), clientTs: new Date().toISOString(), payload: body,
     };
     await idbSet('outbox', clientOpId, op);
     await refreshUnsynced();
@@ -112,12 +125,13 @@ export async function queueWrite(config) {
     return optimistic;
   }
 
-  // dine-in settle: lease a GST invoice number for the offline bill; keyed by tableId.
+  // dine-in settle, keyed by tableId. No invoice number is minted here: nothing prints a
+  // GST invoice during an outage (a "Settle & print" queues the op and prints on
+  // reconnect), so the number is taken server-side at replay from the live series.
   if (match?.opType === 'bill_done') {
-    const invoiceNumber = await nextInvoiceNumber();
     const op = {
-      clientOpId, opType: 'bill_done', tableId: match.tableId, invoiceNumber,
-      deviceId: getDeviceId(), leaseId: await leaseId(), clientTs: new Date().toISOString(), payload: body,
+      clientOpId, opType: 'bill_done', tableId: match.tableId,
+      deviceId: getDeviceId(), clientTs: new Date().toISOString(), payload: body,
     };
     await idbSet('outbox', clientOpId, op);
     await refreshUnsynced();
@@ -131,7 +145,7 @@ export async function queueWrite(config) {
   if (match?.opType === 'transfer_session') {
     const op = {
       clientOpId, opType: 'transfer_session', tableId: match.tableId, targetTableId: body?.targetTableId,
-      deviceId: getDeviceId(), leaseId: await leaseId(), clientTs: new Date().toISOString(), payload: body,
+      deviceId: getDeviceId(), clientTs: new Date().toISOString(), payload: body,
     };
     await idbSet('outbox', clientOpId, op);
     await refreshUnsynced();
@@ -141,15 +155,16 @@ export async function queueWrite(config) {
     return optimistic;
   }
 
-  const orderNumber = await nextOrderNumber();
-  const tokenNumber = await nextToken();
+  // The device's own label for this order — "A-3". Not a real order number: the server
+  // assigns orderNumber and tokenNumber at replay. This is what prints on the offline KOT
+  // and counter bill, so the counter and kitchen can match food to customer during the
+  // outage, and it stays on the order afterwards so the paper slip remains findable.
+  const ref = await nextOfflineRef(await currentBusinessDay());
   const op = {
     clientOpId,
     opType: match?.opType || 'create_order',
-    orderNumber,
-    tokenNumber,
+    ref,
     deviceId: getDeviceId(),
-    leaseId: await leaseId(),
     clientTs: new Date().toISOString(),
     payload: body,
   };
@@ -160,8 +175,12 @@ export async function queueWrite(config) {
   const optimistic = {
     _id: `tmp-${clientOpId}`,
     tempId: `tmp-${clientOpId}`,
-    orderNumber: orderNumber || 'ORD-OFFLINE',
-    tokenNumber,
+    // No real number yet — the ref is what the slip says and what staff call out until
+    // this syncs, at which point the server's orderNumber/tokenNumber take over and the
+    // ref stays alongside them.
+    orderNumber: null,
+    tokenNumber: null,
+    offlineRef: ref,
     status: 'received',
     orderType: body.orderType || 'counter',
     items: body.items || [],

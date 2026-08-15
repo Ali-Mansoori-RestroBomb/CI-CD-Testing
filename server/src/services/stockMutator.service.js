@@ -7,6 +7,8 @@ import Restaurant from '../models/Restaurant.js';
 import { getIO } from '../sockets/io.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
+import { isMongoId } from '../utils/mongoId.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 /**
  * Single write path for Ingredient.currentStock.
@@ -71,8 +73,14 @@ export async function updateIngredientStock(restaurantId, updates, meta = {}) {
   const logs = [];
   const type = sourceToLogType(meta.source);
   const referenceType = meta.referenceType || sourceToReferenceType(meta.source);
-  const performedBy = meta.performedBy && mongoose.Types.ObjectId.isValid(meta.performedBy)
-    ? new mongoose.Types.ObjectId(meta.performedBy)
+  // Not every principal is a user: a paired kitchen screen rejects a ticket as
+  // `kds:<deviceId>`. `ObjectId.isValid` would let a 12-character one through to
+  // a constructor that throws under bson 6 — and that throw escapes all the way
+  // out through routeOrderRestore to a caller that swallows it, so the visible
+  // failure would not be a missing name on a ledger row, it would be stock
+  // silently never given back. isMongoId is the exact 24-hex test.
+  const performedBy = isMongoId(meta.performedBy)
+    ? new mongoose.Types.ObjectId(String(meta.performedBy))
     : undefined;
   for (const u of updates) {
     if (!u.ingredientId) continue;
@@ -364,8 +372,36 @@ export async function recomputeAvailability(restaurantId, ingredientIds) {
   //    shadow mode: compute what WOULD flip, log it, but leave availability untouched.
   if (menuUpdates.length) {
     const restaurant = await Restaurant.findById(rid)
-      .select('flags.unifiedInventory settings.inventory.autoDisableOnZeroStock')
+      .select('flags.inventoryV2 flags.unifiedInventory settings.inventory.autoDisableOnZeroStock')
       .lean();
+
+    // A cut-over outlet's menu belongs to services/v2/recomputeAvailability.js and to
+    // nothing else. Task 6 stood the per-dish counter down on the punch path and Task 9
+    // stood the midnight cron and "reset all stock" down, but THIS function — the other
+    // legacy sold-out mechanism — was still reached by every legacy inbound write path
+    // (PO receive, quick purchase, daily register, stock take, waste, expenses,
+    // brain.internal), because the migration COPIES rather than deletes and a migrated
+    // outlet still has its legacy Recipe and Ingredient rows. It sits behind the same
+    // two auto-disable switches as the v2 writer, so on an outlet configured the way the
+    // cutover CLI recommends (autoDisableOnZeroStock on) both writers were live on one
+    // field: a legacy waste entry of one gram put a dish back on the menu that v2 has no
+    // stock for, and a legacy stock take to zero darkened a dish v2 can still make.
+    //
+    // The gate sits at the WRITE rather than at the top of the function on purpose. The
+    // restaurant document has to be read here anyway, so this costs no extra query and
+    // adds no new failure mode to a function reached from ~15 call sites — and this is
+    // the only line that can actually make the second writer visible. Everything above
+    // is pure computation, and every caller keys off `affectedMenuItemIds`, which is
+    // empty on this path, so no socket is emitted and no aggregator sync is enqueued.
+    if (restaurant?.flags?.inventoryV2 === true) {
+      console.log(
+        '[stockMutator][v2] availability left to the rule engine for',
+        String(rid),
+        changes.map((c) => `${c.menuItemId}=${c.isAvailable}`).join(', '),
+      );
+      return { affectedMenuItemIds: [], changes: [] };
+    }
+
     const enabled =
       restaurant?.flags?.unifiedInventory === true ||
       restaurant?.settings?.inventory?.autoDisableOnZeroStock === true;
@@ -476,7 +512,7 @@ export function emitAvailabilityChange(restaurantId, menuItemIds, reason = 'stoc
       ts: Date.now(),
       changes: [...pending.entries()].map(([menuItemId, r]) => ({ menuItemId, reason: r })),
     };
-    io.to(`restaurant:${restaurantId}`).emit('menu:availability_changed', payload);
+    emitToBoards(io, restaurantId, 'menu:availability_changed', payload);
     io.of('/customer').to(`menu:${restaurantId}`).emit('menu:availability_changed', payload);
   }, DEBOUNCE_MS);
   timersByRestaurant.set(restaurantId, timer);
@@ -486,10 +522,33 @@ export function emitAvailabilityChange(restaurantId, menuItemIds, reason = 'stoc
  * Turn-ON transition for settings.inventory.autoDisableOnZeroStock: apply current stock
  * levels to dish availability across the whole menu (disables anything already at zero).
  * Assumes the setting is already saved as true (recomputeAvailability re-reads it).
+ *
+ * On a cut-over outlet this sweeps the v2 rules instead. The switch being turned on is
+ * the very switch `recomputeAvailabilityV2` gates its writes behind, so without this the
+ * gate above would turn an owner-facing transition into a silent no-op on exactly the
+ * outlets this slice creates: a dish with no stock left would sit on sale until some
+ * ingredient happened to move. `recomputeWholeMenuV2` is the v2 counterpart of this
+ * function and is what the cutover script already runs; it returns the same shape.
+ *
+ * Imported dynamically because services/v2/recomputeAvailability.js imports
+ * `emitAvailabilityChange` from this module — a static import would close that cycle for
+ * the sake of a transition that fires when an owner flips a settings toggle.
+ *
+ * The turn-OFF twin, `clearStockDisables`, needs no such split: it revives auto-mode
+ * dishes that a stock mechanism darkened, which is the correct answer on both engines
+ * once neither of them is persisting any more.
  */
 export async function applyAutoAvailability(restaurantId) {
   const rid = toObjectId(restaurantId);
   if (!rid) return { affectedMenuItemIds: [] };
+
+  const { isInventoryV2 } = await import('./v2/inventoryFlag.js');
+  if (await isInventoryV2(rid)) {
+    const { recomputeWholeMenuV2 } = await import('./v2/recomputeAvailability.js');
+    const { affectedMenuItemIds } = await recomputeWholeMenuV2(rid);
+    return { affectedMenuItemIds };
+  }
+
   const ings = await Ingredient.find({ restaurantId: rid, isActive: true }).select('_id').lean();
   const ids = ings.map((i) => String(i._id));
   if (!ids.length) return { affectedMenuItemIds: [] };

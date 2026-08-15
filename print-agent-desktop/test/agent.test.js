@@ -48,6 +48,45 @@ describe('agent — handlePrintJob', () => {
     }, { agentId: 'a', route: fakeRoute });
     assert.equal(routed, 'bill');
   });
+
+  test('passes the job type through so the router can pick the right fallback', async () => {
+    // Without the type a KOT for an unconfigured station would fall back to the
+    // BILL printer — the ticket would print at the counter, not the kitchen.
+    let routed = null;
+    const socket = { emit: () => {} };
+    const fakeRoute = async (job) => { routed = job; };
+    await handlePrintJob(socket, {
+      jobId: 'job-4', printerKey: 'kot-tandoor', type: 'kot',
+      payload: Buffer.from('x').toString('base64'),
+    }, { agentId: 'a', route: fakeRoute });
+    assert.equal(routed.type, 'kot');
+  });
+
+  test('a rerouted job still acks ok, and says where it actually printed', async () => {
+    // It DID print — failing the job would be a lie and would hide the ticket. The
+    // reroute rides along so the server can tell the owner their mapping is stale.
+    let acked = null;
+    const socket = { emit: (event, payload) => { if (event === 'print:ack') acked = payload; } };
+    const fakeRoute = async () => ({ printerKey: 'kot', requestedKey: 'kot-tandoor', rerouted: true });
+    await handlePrintJob(socket, {
+      jobId: 'job-5', printerKey: 'kot-tandoor', type: 'kot',
+      payload: Buffer.from('x').toString('base64'),
+    }, { agentId: 'a', route: fakeRoute });
+    assert.equal(acked.status, 'ok');
+    assert.equal(acked.rerouted, true);
+    assert.equal(acked.printedOnKey, 'kot');
+  });
+
+  test('a normally-routed job carries no reroute noise', async () => {
+    let acked = null;
+    const socket = { emit: (event, payload) => { if (event === 'print:ack') acked = payload; } };
+    const fakeRoute = async () => ({ printerKey: 'kot', requestedKey: 'kot', rerouted: false });
+    await handlePrintJob(socket, {
+      jobId: 'job-6', printerKey: 'kot', payload: Buffer.from('x').toString('base64'),
+    }, { agentId: 'a', route: fakeRoute });
+    assert.equal(acked.status, 'ok');
+    assert.equal(acked.rerouted, undefined);
+  });
 });
 
 describe('agent — heartbeat keeps lastSeenAt fresh', () => {

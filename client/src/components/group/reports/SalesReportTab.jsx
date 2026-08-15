@@ -124,7 +124,7 @@ export default function SalesReportTab({ range }) {
       const r = await enterBranchApi(branch.restaurantId);
       const groupId = useAuthStore.getState().user?.groupId;
       useAuthStore.getState().enterBranchSession({
-        user: { role: 'owner', restaurantId: r.restaurantId, actingAs: 'group', access: r.access, groupId },
+        user: { role: r.role || 'owner', restaurantId: r.restaurantId, actingAs: 'group', access: r.access, groupId, modulePerms: r.modulePerms || [] },
         restaurantId: r.restaurantId, name: r.branchName || branch.name, access: r.access,
       });
       navigate('/reports/sales' + (range?.from ? `?from=${range.from}&to=${range.to}` : ''));

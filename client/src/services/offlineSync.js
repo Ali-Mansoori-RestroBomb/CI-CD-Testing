@@ -1,6 +1,6 @@
 import axios from '../api/axiosInstance.js';
 import { pendingOps, removeOp, refreshUnsynced, markOpFailed } from './offlineOutbox.js';
-import { ensureLease } from './offlineLease.js';
+import { ensureDeviceLabel } from './offlineDeviceLabel.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 import { useAuthStore } from '../store/authStore.js';
 
@@ -19,11 +19,14 @@ export async function syncNow() {
     const sorted = [...ops].sort((a, b) => new Date(a.clientTs) - new Date(b.clientTs));
     const { data } = await axios.post(
       `/restaurants/${rid}/offline/replay`,
+      // No orderNumber/tokenNumber/invoiceNumber: the device does not mint those any more,
+      // the server assigns them here from the live sequence. `ref` is the device's own
+      // label for the order ("A-3"), which is what printed on its offline KOT.
       { ops: sorted.map((o) => ({
-        clientOpId: o.clientOpId, opType: o.opType, orderNumber: o.orderNumber,
-        tokenNumber: o.tokenNumber, targetOrderId: o.targetOrderId, tableId: o.tableId,
-        targetTableId: o.targetTableId, invoiceNumber: o.invoiceNumber, deviceId: o.deviceId,
-        leaseId: o.leaseId, clientTs: o.clientTs, payload: o.payload,
+        clientOpId: o.clientOpId, opType: o.opType, ref: o.ref,
+        targetOrderId: o.targetOrderId, tableId: o.tableId,
+        targetTableId: o.targetTableId, deviceId: o.deviceId,
+        clientTs: o.clientTs, payload: o.payload,
       })) },
       { _skipOfflineQueue: true },
     );
@@ -52,14 +55,17 @@ export async function syncNow() {
   }
 }
 
-// Auto-drive: on every (re)connect, top up the lease then drain. On load, do the same.
+// Auto-drive: on every (re)connect, make sure this device has its label, then drain the
+// outbox. On load, do the same. Unlike the lease this replaced, the label request is
+// skipped once cached and reserves no numbers, so an outlet that never goes offline pays
+// nothing for arming.
 let prevOnline = useConnectionStore.getState().online;
 useConnectionStore.subscribe((state) => {
-  if (state.online && !prevOnline) ensureLease().then(syncNow);
+  if (state.online && !prevOnline) ensureDeviceLabel().then(syncNow);
   prevOnline = state.online;
 });
 
 if (typeof window !== 'undefined') {
   refreshUnsynced();
-  if (useConnectionStore.getState().online) ensureLease().then(syncNow);
+  if (useConnectionStore.getState().online) ensureDeviceLabel().then(syncNow);
 }
