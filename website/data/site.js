@@ -90,9 +90,11 @@ export const SITE = {
     },
     skillsTitle: 'Twelve of them have a screen of their own.',
     /* `size` drives the bento: 'lg' is two columns by two rows, 'wide' is two
-       columns. It is not decoration — a bigger cell earns its space by saying
-       more, which is what `more` is for. A skill with nothing extra to say
-       stays a single cell. */
+       columns. It is not decoration — the one big cell earns its space with
+       real examples, and everything else is a single cell carrying a name.
+       Keep the `line` to one short sentence: only the card under the visitor's
+       attention shows its line, and a long one would still have to fit in a
+       card sized for every other. */
     skills: [
       /* Ask anchors the grid rather than Pulse, for two reasons: its examples
          genuinely fill a tall cell, where Pulse's would have been padding —
@@ -109,12 +111,7 @@ export const SITE = {
         ],
         size: 'lg',
       },
-      {
-        name: 'Pulse',
-        line: 'The day so far, in a sentence — and what to do about it.',
-        more: 'Not a dashboard to read. It opens with the one thing that changed since yesterday, ranked by the rupees at stake.',
-        size: 'wide',
-      },
+      { name: 'Pulse', line: 'The day so far, in a sentence — and what to do about it.', size: 'wide' },
       { name: 'Menu Doctor', line: 'Which dishes earn, which just take up space on the menu.', size: 'wide' },
       { name: 'Offer Engine', line: 'The offer worth running in a dead hour — and who to send it to.', size: 'wide' },
       { name: 'Inventory Alerts', line: 'What runs out before service does.', size: 'wide' },
