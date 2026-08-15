@@ -127,12 +127,41 @@ describe('KDS bootstrap', () => {
   test('the response carries EXACTLY the board\'s fields and no others', async () => {
     const res = await get(deviceToken);
     assert.equal(res.status, 200);
-    assert.deepEqual(Object.keys(res.body).sort(), ['_id', 'name', 'segment', 'settings']);
+    // `device` describes the CALLER, not the outlet — which board this screen was
+    // told to render. It sits beside the projection precisely so that widening it
+    // cannot widen what a screen learns about the restaurant.
+    assert.deepEqual(Object.keys(res.body).sort(), ['_id', 'device', 'name', 'segment', 'settings']);
+    assert.deepEqual(Object.keys(res.body.device), ['screen']);
     assert.deepEqual(Object.keys(res.body.settings), ['kitchen']);
     assert.deepEqual(
       Object.keys(res.body.settings.kitchen).sort(),
       ['cafeMode', 'mode', 'railModeEnabled', 'stations'],
     );
+  });
+
+  test('a screen is told which board it renders', async () => {
+    const res = await get(deviceToken);
+    assert.equal(res.body.device.screen, 'kitchen');
+  });
+
+  test('a screen paired before the field existed is a kitchen board', async () => {
+    // Every device row on prod today has no `screen`. Defaulting anywhere other
+    // than "kitchen" would silently turn live kitchen screens into pickup boards.
+    await Restaurant.updateOne(
+      { _id: restaurant._id },
+      { $unset: { 'kdsDevices.$[].screen': '' } },
+    );
+    const res = await get(deviceToken);
+    assert.equal(res.body.device.screen, 'kitchen');
+  });
+
+  test('a pickup screen is told so', async () => {
+    await Restaurant.updateOne(
+      { _id: restaurant._id },
+      { $set: { 'kdsDevices.$[].screen': 'pickup' } },
+    );
+    const res = await get(deviceToken);
+    assert.equal(res.body.device.screen, 'pickup');
   });
 
   test('the board gets each station\'s name, courses and chef count — not its printer', async () => {

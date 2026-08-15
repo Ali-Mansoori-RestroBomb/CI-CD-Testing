@@ -4,7 +4,7 @@ import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
 import { validateSlug } from '../utils/slug.js';
 import { generateDeliveryQRPng } from '../services/qr.service.js';
-import { hasPlanFeature } from '../config/plans.js';
+import { hasPlanFeature, PLAN_FEATURES } from '../config/plans.js';
 import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } from '../services/push.service.js';
 import { encryptSecret } from '../services/payment.service.js';
 import { validateTreeNodes } from '../utils/validateTreeNodes.js';
@@ -269,7 +269,26 @@ export async function patchMe(req, res, next) {
         // Both are range-checked / sanitised further down, once merged.
         if (k.autoFireBufferMinutes !== undefined) validKitchen.autoFireBufferMinutes = k.autoFireBufferMinutes;
         if (Array.isArray(k.stations)) validKitchen.stations = k.stations;
+        if (typeof k.batchItems === 'boolean') validKitchen.batchItems = k.batchItems;
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
+      }
+      if (incoming.smartFeatures !== undefined) {
+        // Owner opt-outs, merged onto what is stored so switching one feature off
+        // does not wipe the rest. Only known feature keys, only booleans, and never
+        // the commercial limits — see getPlanFeatures() for why this can subtract
+        // but never grant. Junk (a string, an array, null) leaves the map untouched.
+        const sf = incoming.smartFeatures;
+        if (sf && typeof sf === 'object' && !Array.isArray(sf)) {
+          const featureKeys = Object.keys(PLAN_FEATURES.starter);
+          const validSmart = {};
+          for (const key of Object.keys(sf)) {
+            if (!featureKeys.includes(key) || key === 'tableLimit' || key === 'orderLimit') continue;
+            if (typeof sf[key] === 'boolean') validSmart[key] = sf[key];
+          }
+          incoming.smartFeatures = { ...(current?.settings?.smartFeatures || {}), ...validSmart };
+        } else {
+          delete incoming.smartFeatures;
+        }
       }
       if (incoming.inventory && typeof incoming.inventory === 'object') {
         const validInv = {};
@@ -971,10 +990,40 @@ export async function getKdsDevices(req, res, next) {
       deviceId: d.deviceId,
       deviceLabel: d.deviceLabel || 'Kitchen screen',
       version: d.version || null,
+      // Defaulted here too: a row paired before the field existed is a kitchen board.
+      screen: d.screen === 'pickup' ? 'pickup' : 'kitchen',
       lastSeenAt: d.lastSeenAt || null,
       connected: !!d.lastSeenAt && now - new Date(d.lastSeenAt).getTime() < AGENT_STALE_MS,
     }));
     res.json({ devices, total: devices.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PATCH /api/v1/restaurants/me/kds-devices/:deviceId — auth: requireOwnerOrManager.
+ * Body: { screen: 'kitchen' | 'pickup' }
+ *
+ * Which board a paired screen renders. Set after pairing rather than during it, so
+ * the pairing flow and its session state machine are untouched — a screen is
+ * claimed the same way it always was, then pointed at a board.
+ */
+export async function updateKdsDevice(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const { deviceId } = req.params;
+    const { screen } = req.body || {};
+    if (!['kitchen', 'pickup'].includes(screen)) {
+      return res.status(400).json({ error: "screen must be 'kitchen' or 'pickup'" });
+    }
+    const result = await Restaurant.updateOne(
+      { _id: restaurantId, 'kdsDevices.deviceId': deviceId },
+      { $set: { 'kdsDevices.$.screen': screen } },
+    );
+    if (!result.matchedCount) return res.status(404).json({ error: 'Device not found' });
+    res.json({ ok: true, deviceId, screen });
   } catch (err) {
     next(err);
   }

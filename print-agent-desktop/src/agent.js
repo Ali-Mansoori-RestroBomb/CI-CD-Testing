@@ -56,13 +56,21 @@ export function startHeartbeat(s, agentId, opts = {}) {
  * @param {{ agentId: string, route?: function }} ctx
  */
 export async function handlePrintJob(socket, job, ctx) {
-  const { jobId, printerKey, payload, label } = job || {};
+  const { jobId, printerKey, payload, label, type } = job || {};
   const route = ctx?.route ?? routeAndPrint;
   const agentId = ctx?.agentId;
   try {
     const buffer = Buffer.from(payload, 'base64');
-    await route({ printerKey: printerKey || 'bill', escposBytes: buffer });
-    socket.emit('print:ack', { jobId, status: 'ok', agentId });
+    // `type` matters: it is what sends an unconfigured station's ticket to the
+    // kitchen fallback rather than the counter's bill printer.
+    const result = await route({ printerKey: printerKey || 'bill', escposBytes: buffer, type });
+    const ack = { jobId, status: 'ok', agentId };
+    if (result?.rerouted) {
+      ack.rerouted = true;
+      ack.printedOnKey = result.printerKey;
+      console.warn(`[agent] "${result.requestedKey}" is not set up here — printed on "${result.printerKey}"`);
+    }
+    socket.emit('print:ack', ack);
     agentEvents.emit?.('status', 'connected', `Printed: ${label || jobId}`);
   } catch (err) {
     console.error(`[agent] print failed [${label || jobId}]:`, err.message);
