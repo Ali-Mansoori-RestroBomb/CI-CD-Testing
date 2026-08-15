@@ -27,7 +27,7 @@ export const metadata = {
   /* The outlet count is interpolated, not typed. It said "Live in 30+ outlets"
      while the file behind it said 31, and both were wrong by the time anyone
      read them — a number in prose is a number nobody re-runs. */
-  description: `Billing, QR ordering, kitchen display, live inventory and AI insights — one system for cafes, QSRs and restaurants across India. Live in ${stats.outletsLive} outlets. Book a demo.`,
+  description: `Billing, QR ordering, kitchen display, live inventory and AI insights — one system for cafes, QSRs and restaurants across India. Live in ${stats.outletsLive}+ outlets. Book a demo.`,
   alternates: { canonical: '/' },
 };
 
