@@ -251,6 +251,52 @@ body {
   .rb-stage-tablet { width: min(320px, 82vw); }
 }
 
+/* ── Legacy bridge ──────────────────────────────────────────────────────
+   Half this site is on the dark spatial-glass system and half is still on the
+   light theme it started as. Once both halves share one header, that split
+   stops being cosmetic: the floating glass nav is near-white type on a
+   translucent white pill, and over a `bg-white` section it is white on white.
+   Unreadable. The header cannot be unified until the pages under it are dark.
+
+   Converting 183 light-token usages across ten pages by hand, in one pass,
+   with no visual diff, is how Wave 1 shipped eleven defects. So this maps the
+   eleven tokens instead, scoped to `.rb-legacy`, and every page drops the
+   class as it gets properly rewritten. It is a bridge with an end date, not a
+   theme — when nothing carries `.rb-legacy`, delete this block.
+
+   Unlayered on purpose: Tailwind v4 compiles utilities into `@layer
+   utilities`, and unlayered CSS beats layered CSS whatever the specificity,
+   so these win without !important. */
+/* Two of the legacy page backgrounds come through a CSS variable rather than
+   a utility class — `bg-[var(--color-surface)]` — so mapping utilities alone
+   left whole sections painting #fafafa under light type. Retarget the
+   variables inside the bridge and both routes are covered. */
+.rb-legacy {
+  --color-surface: transparent;
+  --color-surface-secondary: transparent;
+}
+
+.rb-legacy .bg-white { background-color: transparent; }
+.rb-legacy .bg-gray-50 { background-color: rgba(255, 255, 255, .025); }
+.rb-legacy .bg-gray-100 { background-color: rgba(255, 255, 255, .05); }
+.rb-legacy .bg-primary-50 { background-color: rgba(211, 82, 36, .10); }
+
+.rb-legacy .text-gray-900,
+.rb-legacy .text-gray-800 { color: var(--color-hi); }
+.rb-legacy .text-gray-700,
+.rb-legacy .text-gray-600 { color: var(--color-mid); }
+.rb-legacy .text-gray-500,
+.rb-legacy .text-gray-400 { color: var(--color-low); }
+
+.rb-legacy .border-gray-200,
+.rb-legacy .border-gray-100 { border-color: var(--color-glassline); }
+.rb-legacy .divide-gray-200 > * + * { border-color: var(--color-glassline); }
+
+/* The legacy accent reads as mud on the dark ground — the brighter mesh ember
+   is the same brand family and clears 4.5:1 where the 600 does not. */
+.rb-legacy .text-primary-600,
+.rb-legacy .text-primary-700 { color: var(--color-mesh-ember, #ff7a45); }
+
 /* ── Disclosure panels (components/site/Nav.jsx) ────────────────────────
    `.glass` is not enough for a menu that opens over the hero. Its background
    is a low-alpha white, so 90px headline type read straight through the

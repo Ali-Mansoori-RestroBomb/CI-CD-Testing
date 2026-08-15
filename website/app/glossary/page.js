@@ -182,7 +182,7 @@ export default function GlossaryPage() {
   return (
     <>
       <Nav variant="solid" />
-      <main className="pt-16 bg-surface-base text-text-primary min-h-screen">
+      <main className="rb-legacy pt-16 bg-surface-base text-text-primary min-h-screen">
         <script type="application/ld+json" dangerouslySetInnerHTML={jsonLd(setSchema)} />
         <script type="application/ld+json" dangerouslySetInnerHTML={jsonLd(breadcrumbs)} />
 

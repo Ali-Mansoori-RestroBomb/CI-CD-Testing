@@ -62,8 +62,8 @@ const breadcrumbs = breadcrumbSchema([
 
 export default function FaqPage() {
   return (
-    <main>
-      <Nav variant="solid" />
+    <main className="rb-legacy relative bg-void text-hi">
+      <Nav />
       <StructuredData data={organizationSchema} />
       <StructuredData data={faqPageSchema} />
       <StructuredData data={breadcrumbs} />

@@ -11,7 +11,7 @@ export default function PrivacyPage() {
   return (
     <>
       <Nav variant="solid" />
-      <main className="pt-16 min-h-screen bg-surface-base text-text-primary">
+      <main className="rb-legacy pt-16 min-h-screen bg-surface-base text-text-primary">
         <div className="mx-auto max-w-3xl px-6 py-16">
         <Link href="/" className="text-sm text-primary-400 hover:text-primary-300 mb-8 inline-block">
           ← Back to Home
