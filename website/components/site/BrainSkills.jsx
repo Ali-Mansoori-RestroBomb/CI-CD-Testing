@@ -43,6 +43,9 @@ export default function BrainSkills({ skills }) {
   const [active, setActive] = useState(0);
   const [held, setHeld] = useState(null);
   const [onScreen, setOnScreen] = useState(false);
+  // Sticky once true: the entrance plays when the grid is first scrolled to,
+  // and does not replay every time it passes back through the viewport.
+  const [arrived, setArrived] = useState(false);
   const [reduced, setReduced] = useState(false);
   const hostRef = useRef(null);
 
@@ -57,7 +60,10 @@ export default function BrainSkills({ skills }) {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return undefined;
-    const io = new IntersectionObserver(([e]) => setOnScreen(e.isIntersecting), { threshold: 0.15 });
+    const io = new IntersectionObserver(([e]) => {
+      setOnScreen(e.isIntersecting);
+      if (e.isIntersecting) setArrived(true);
+    }, { threshold: 0.15 });
     io.observe(host);
     return () => io.disconnect();
   }, []);
@@ -78,7 +84,11 @@ export default function BrainSkills({ skills }) {
       {skills.map((s, i) => {
         const on = i === lit && !reduced;
         return (
-          <li key={s.name} className={SIZES[s.size] || ''}>
+          <li
+            key={s.name}
+            className={`${SIZES[s.size] || ''} ${arrived ? 'rb-bento-in' : 'opacity-0'}`}
+            style={arrived ? { animationDelay: `${i * 45}ms` } : undefined}
+          >
             {/* A real button: the grid is operable by keyboard, and focusing a
                 card lights it exactly as hovering does. */}
             <button
@@ -88,19 +98,31 @@ export default function BrainSkills({ skills }) {
               onFocus={() => setHeld(i)}
               onBlur={() => setHeld(null)}
               aria-current={on ? 'true' : undefined}
-              className={`flex h-full w-full flex-col rounded-2xl border p-3.5 text-left transition-colors duration-500 ${
-                on
-                  ? 'border-ember/40 bg-ember/[.07]'
-                  : 'border-glassline bg-white/[.035] hover:border-white/25'
-              }`}
+              className={`rb-bento-card flex h-full w-full flex-col rounded-2xl border p-3.5 text-left ${
+                s.size === 'lg' ? 'rb-bento-hero' : ''
+              } ${on ? 'rb-bento-on border-ember/45' : 'border-glassline hover:border-white/25'}`}
             >
-              <h3
-                className={`text-[13.5px] font-semibold tracking-[-.01em] transition-colors duration-500 ${
-                  on ? 'text-ember' : 'text-hi'
-                }`}
-              >
-                {s.name}
-              </h3>
+              <div className="flex items-baseline justify-between gap-3">
+                <h3
+                  className={`text-[13.5px] font-semibold tracking-[-.01em] transition-colors duration-500 ${
+                    on ? 'text-ember' : 'text-hi'
+                  }`}
+                >
+                  {s.name}
+                </h3>
+                {/* Index rather than an icon. Twelve purpose-drawn glyphs for
+                    twelve abstractions would have ended up generic, and a
+                    running number gives the grid rhythm without pretending
+                    "churn" has a picture. */}
+                <span
+                  className={`shrink-0 font-mono text-[10px] tabular-nums tracking-[.1em] transition-colors duration-500 ${
+                    on ? 'text-ember/70' : 'text-low/45'
+                  }`}
+                  aria-hidden="true"
+                >
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+              </div>
               <p className="mt-1 text-[13px] leading-snug text-mid sm:leading-relaxed">{s.line}</p>
               {s.more && (
                 <p className="mt-2.5 text-[12.5px] leading-relaxed text-low">{s.more}</p>

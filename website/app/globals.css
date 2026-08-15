@@ -251,6 +251,56 @@ body {
   .rb-stage-tablet { width: min(320px, 82vw); }
 }
 
+/* ── Bento cards (components/site/BrainSkills.jsx) ──────────────────────
+   A cheaper cousin of .glass: the same top-lit lip and sense of depth, no
+   backdrop-filter. Twelve blur composites in one grid is a real frame-rate
+   bill on a mid-range Android for an effect nobody would notice paying for,
+   so the lift comes from a gradient and an inset highlight instead. */
+.rb-bento-card {
+  position: relative;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .018));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10), 0 18px 40px -30px rgba(0, 0, 0, .9);
+  transition: transform 380ms var(--ease-cinema), background-image 500ms linear,
+    box-shadow 500ms linear, border-color 500ms linear;
+}
+@media (hover: hover) {
+  .rb-bento-card:hover {
+    transform: translateY(-2px);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .03));
+  }
+}
+
+/* The lit card. The glow is a shadow rather than a filter so it composites on
+   the GPU and costs nothing to animate between cards. */
+.rb-bento-on {
+  background-image: linear-gradient(180deg, rgba(211, 82, 36, .15), rgba(211, 82, 36, .04));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 22px 55px -28px rgba(211, 82, 36, .6);
+}
+
+/* The anchor cell keeps a faint ember wash even when the cycle is elsewhere,
+   so the grid has a top-left weight to read from. */
+.rb-bento-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(120% 90% at 100% 0%, rgba(211, 82, 36, .13), transparent 62%);
+}
+
+/* Cards arrive in reading order once the grid is scrolled to, not on load. */
+@keyframes rb-bento-in {
+  from { opacity: 0; transform: translateY(10px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+.rb-bento-in { animation: rb-bento-in 420ms var(--ease-cinema) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-bento-in { animation: none; }
+  .rb-bento-card { transition: none; }
+  .rb-bento-card:hover { transform: none; }
+}
+
 /* ── Tap indicator (components/site/FrameSequence.jsx) ──────────────────
    Shows where a finger lands on the frame that is about to advance, so the
    sequence reads as somebody using the product rather than as slides
