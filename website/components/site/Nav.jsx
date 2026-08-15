@@ -97,7 +97,7 @@ export default function SiteNav() {
               </button>
               <div
                 id="platform-menu"
-                className={`glass absolute left-1/2 top-full mt-3 w-[420px] -translate-x-1/2 rounded-3xl p-2 transition-all ${platformOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}
+                className={`rb-menu absolute left-1/2 top-full mt-3 w-[420px] -translate-x-1/2 rounded-3xl p-2 transition-all ${platformOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}
               >
                 {PLATFORM_LINKS.map((l) => (
                   <Link key={l.href} href={l.href} className="block rounded-2xl px-3 py-2.5 hover:bg-glass">
@@ -130,7 +130,9 @@ export default function SiteNav() {
       {open && (
         <div className="fixed inset-0 z-[60] lg:hidden">
           <div className="absolute inset-0 bg-black/60" onClick={() => setOpen(false)} />
-          <div ref={sheet} role="dialog" aria-modal="true" aria-label="Menu" className="glass absolute bottom-0 right-0 top-0 flex w-[86%] max-w-sm flex-col rounded-l-3xl p-6">
+          {/* Same reason as the Platform panel: a sheet the page shows through
+              is a sheet you cannot read. */}
+          <div ref={sheet} role="dialog" aria-modal="true" aria-label="Menu" className="rb-menu absolute bottom-0 right-0 top-0 flex w-[86%] max-w-sm flex-col rounded-l-3xl p-6">
             <button onClick={() => setOpen(false)} className="self-end p-2 text-hi" aria-label="Close menu"><IconX /></button>
             <div className="mt-4 flex-1 space-y-1">
               <Link href="/features/ai-engine" onClick={() => setOpen(false)} className="block rounded-2xl px-3 py-3 text-hi hover:bg-glass">The Brain</Link>

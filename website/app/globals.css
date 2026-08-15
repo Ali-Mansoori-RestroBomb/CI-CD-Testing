@@ -251,6 +251,21 @@ body {
   .rb-stage-tablet { width: min(320px, 82vw); }
 }
 
+/* ── Disclosure panels (components/site/Nav.jsx) ────────────────────────
+   `.glass` is not enough for a menu that opens over the hero. Its background
+   is a low-alpha white, so 90px headline type read straight through the
+   Platform panel and neither the menu nor the headline was legible. A menu
+   needs an opaque floor of its own — the blur is a finish, not a background.
+   Kept separate from .glass so fixing the menu cannot quietly thicken every
+   other glass surface on the site. */
+.rb-menu {
+  background: rgba(13, 9, 26, .975);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid var(--color-glassline);
+  box-shadow: 0 40px 80px -30px rgba(0, 0, 0, .92), inset 0 1px 0 rgba(255, 255, 255, .10);
+}
+
 /* ── Bento cards (components/site/BrainSkills.jsx) ──────────────────────
    A cheaper cousin of .glass: the same top-lit lip and sense of depth, no
    backdrop-filter. Twelve blur composites in one grid is a real frame-rate
