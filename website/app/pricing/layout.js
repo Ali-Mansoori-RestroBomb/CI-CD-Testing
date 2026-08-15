@@ -1,12 +1,13 @@
 export const metadata = {
-  title: 'Pricing — Restaurant Software From ₹999/mo | RestroBomb',
+  // No "| RestroBomb" — the root layout's title template appends it.
+  title: 'Pricing — Published in Full, From ₹999 a Month',
   description:
-    'Transparent flat pricing for Indian restaurants. Café from ₹999, restaurant from ₹1,799, cloud kitchen from ₹1,499 per month. No setup fees, no commission, cancel anytime.',
+    'Every plan and every price, per outlet, monthly, no lock-in. Cafe and QSR from ₹999, cloud kitchen from ₹1,499, restaurant from ₹1,799. No setup fee, no commission.',
   alternates: { canonical: 'https://restrobomb.com/pricing' },
   openGraph: {
-    title: 'RestroBomb Pricing — Café from ₹999/mo, Restaurant from ₹1,799/mo',
+    title: 'RestroBomb pricing — from ₹999 a month, per outlet',
     description:
-      'Flat monthly pricing for Indian cafés, restaurants and cloud kitchens. QR ordering, KDS, AI Brain — included. No commission, no lock-in.',
+      'Every plan and every price published. Cafe, QSR, cloud kitchen and restaurant. Monthly, no lock-in, no setup fee, no commission.',
     url: 'https://restrobomb.com/pricing',
     type: 'website',
     siteName: 'RestroBomb',
@@ -14,9 +15,8 @@ export const metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'RestroBomb Pricing — Café from ₹999/mo, Restaurant from ₹1,799/mo',
-    description:
-      'Flat monthly pricing. QR ordering, KDS, AI Brain included. No commission, no lock-in.',
+    title: 'RestroBomb pricing — from ₹999 a month, per outlet',
+    description: 'Every plan and every price published. Monthly, no lock-in, no setup fee, no commission.',
   },
 };
 

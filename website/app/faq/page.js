@@ -1,22 +1,26 @@
-import Nav from '@/components/Nav';
-import Breadcrumbs from '@/components/Breadcrumbs';
-import FaqSection from '@/components/FaqSection';
-import LeadForm from '@/components/LeadForm';
-import Foot from '@/components/Foot';
-import StructuredData from '@/components/StructuredData';
-import QuickAnswer from '@/components/QuickAnswer';
-import { FAQ_CATEGORIES } from '@/data/faqs';
-import { breadcrumbSchema } from '@/lib/seo/schema';
+import SiteNav from '../../components/site/Nav';
+import SiteFooter from '../../components/site/Footer';
+import StickyDemoBar from '../../components/site/StickyDemoBar';
+import MeshBackdrop from '../../components/site/MeshBackdrop';
+import Reveal from '../../components/site/Reveal';
+import SectionIntro from '../../components/site/SectionIntro';
+import GlassPanel from '../../components/site/GlassPanel';
+import DemoForm from '../../components/site/DemoForm';
+import Faq from '../../components/site/Faq';
+import StructuredData from '../../components/StructuredData';
+import { FAQ_CATEGORIES } from '../../data/faqs';
+import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
 
 export const metadata = {
-  title: 'RestroBomb FAQ — QR Ordering, KDS, Pricing & Setup',
+  // No "| RestroBomb" — the root layout template appends it.
+  title: 'Questions — Setup, Price, and What It Actually Does',
   description:
-    'Answers to common RestroBomb questions: QR scan-to-order, kitchen display, AI Brain, pricing from ₹999/mo, setup time, Swiggy/Zomato sync and Petpooja migration.',
+    'How long it takes to go live, what it costs per outlet, what happens when the internet drops, how the kitchen board and inventory work, and how to switch.',
   alternates: { canonical: 'https://restrobomb.com/faq' },
   openGraph: {
-    title: 'RestroBomb FAQ — QR Ordering, KDS, Pricing & Setup',
+    title: 'RestroBomb — questions people actually ask',
     description:
-      'Answers to common RestroBomb questions: QR ordering, KDS, AI Brain, pricing, setup, aggregator sync and migration.',
+      'Setup, price, what happens when the internet drops, how the kitchen board and inventory work, and how switching goes.',
     url: 'https://restrobomb.com/faq',
     type: 'website',
     siteName: 'RestroBomb',
@@ -24,94 +28,81 @@ export const metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'RestroBomb FAQ — QR Ordering, KDS, Pricing & Setup',
-    description:
-      'Answers to common RestroBomb questions: QR ordering, KDS, AI Brain, pricing, setup, aggregator sync.',
+    title: 'RestroBomb — questions people actually ask',
+    description: 'Setup, price, reliability, features and switching.',
   },
 };
 
-const allQuestions = FAQ_CATEGORIES.flatMap((c) => c.questions);
-
-const organizationSchema = {
-  '@context': 'https://schema.org',
-  '@type': 'Organization',
-  name: 'RestroBomb',
-  url: 'https://restrobomb.com',
-  logo: 'https://restrobomb.com/og.png',
-  description:
-    "India's smartest restaurant management platform. QR scan-to-order, real-time kitchen display, AI-powered upselling & analytics.",
-};
-
-const faqPageSchema = {
-  '@context': 'https://schema.org',
-  '@type': 'FAQPage',
-  mainEntity: allQuestions.map((item) => ({
-    '@type': 'Question',
-    name: item.q,
-    acceptedAnswer: {
-      '@type': 'Answer',
-      text: item.a,
-    },
-  })),
-};
-
-const breadcrumbs = breadcrumbSchema([
-  { name: 'Home', url: '/' },
-  { name: 'FAQ', url: '/faq' },
-]);
+const ALL = FAQ_CATEGORIES.flatMap((c) => c.questions);
 
 export default function FaqPage() {
+  const crumbs = breadcrumbSchema([
+    { name: 'Home', url: '/' },
+    { name: 'Questions', url: '/faq' },
+  ]);
+
   return (
-    <main className="rb-legacy relative bg-void text-hi">
-      <Nav />
-      <StructuredData data={organizationSchema} />
-      <StructuredData data={faqPageSchema} />
-      <StructuredData data={breadcrumbs} />
+    <main className="relative bg-void text-hi">
+      <StructuredData data={crumbs} />
+      <StructuredData data={faqPageSchema(ALL)} />
+      <MeshBackdrop />
+      <SiteNav />
 
-      {/* Breadcrumbs bar */}
-      <div className="bg-white border-b border-gray-100">
-        <Breadcrumbs items={[{ label: 'FAQ' }]} />
-      </div>
+      <section className="relative z-10 pt-14 pb-10 md:pt-20">
+        <div className="mx-auto w-[min(1100px,92%)]">
+          <Reveal>
+            <SectionIntro
+              eyebrow="Questions"
+              title={<>Everything people ask <span className="text-mesh-ember">before they sign.</span></>}
+              sub="Including the ones with an awkward answer. If something you need is not here, the form at the bottom reaches a person."
+            />
+          </Reveal>
 
-      {/* Page header */}
-      <section className="bg-white pt-12 pb-4 sm:pt-16 sm:pb-6">
-        <div className="mx-auto max-w-3xl px-5 sm:px-6 text-center">
-          <h1 className="text-4xl font-bold text-gray-900 sm:text-5xl">
-            Frequently Asked Questions
-          </h1>
-          <p className="mt-4 text-lg text-gray-500">
-            Everything you need to know about RestroBomb. Can&apos;t find an
-            answer?{' '}
-            <a
-              href="#lead-form"
-              className="text-primary-600 hover:text-primary-700 underline underline-offset-2"
-            >
-              Get in touch
-            </a>
-            .
-          </p>
+          {/* Jump links rather than an accordion of accordions — five sections
+              on one page is a scroll, not a navigation problem. */}
+          <Reveal delay={90}>
+            <nav aria-label="Sections" className="mt-9 flex flex-wrap gap-2">
+              {FAQ_CATEGORIES.map((c) => (
+                <a
+                  key={c.id}
+                  href={`#${c.id}`}
+                  className="rounded-full border border-glassline px-3.5 py-1.5 text-[12.5px] text-mid transition-colors hover:text-hi"
+                >
+                  {c.title}
+                </a>
+              ))}
+            </nav>
+          </Reveal>
         </div>
       </section>
 
-      <div className="bg-white">
-        <QuickAnswer
-          question="What are the most common questions about RestroBomb?"
-          answer="Owners most often ask about pricing (cafés from ₹999/mo, restaurants from ₹1,799/mo), whether customers need an app (no — it's a QR-launched PWA), setup time (live the same day for most cafés), Swiggy/Zomato sync (yes, via Dyno on Growth+), and how RestroBomb compares to Petpooja, DotPe and POSist."
-        />
-      </div>
-
-      {/* FAQ categories */}
-      {FAQ_CATEGORIES.map((category) => (
-        <FaqSection
-          key={category.id}
-          questions={category.questions}
-          title={category.title}
-          light
-        />
+      {FAQ_CATEGORIES.map((c) => (
+        <section key={c.id} id={c.id} className="relative z-10 scroll-mt-28 border-t border-glassline py-14">
+          <div className="mx-auto grid w-[min(1100px,92%)] gap-8 lg:grid-cols-[minmax(0,.55fr)_minmax(0,1.45fr)] lg:gap-16">
+            <Reveal>
+              <h2 className="text-[24px] font-semibold leading-[1.12] tracking-[-.03em] text-hi md:text-[30px]">{c.title}</h2>
+            </Reveal>
+            <Reveal delay={60}>
+              <Faq items={c.questions} />
+            </Reveal>
+          </div>
+        </section>
       ))}
 
-      <LeadForm />
-      <Foot variant="full" />
+      <section className="relative z-10 border-t border-glassline py-20">
+        <div className="mx-auto w-[min(680px,93%)]">
+          <Reveal>
+            <div className="mb-10 text-center">
+              <h2 className="text-[30px] font-semibold leading-[1.1] tracking-[-.032em] text-hi md:text-[38px]">Still something unanswered?</h2>
+              <p className="mt-4 text-[15px] text-mid">Ask it here and a person will answer, including when the answer is no.</p>
+            </div>
+          </Reveal>
+          <GlassPanel className="p-6 md:p-8"><DemoForm sourcePage="faq" /></GlassPanel>
+        </div>
+      </section>
+
+      <SiteFooter />
+      <StickyDemoBar sourcePage="faq" />
     </main>
   );
 }

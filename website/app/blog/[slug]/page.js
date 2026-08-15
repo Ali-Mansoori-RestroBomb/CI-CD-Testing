@@ -1,8 +1,10 @@
-import { BLOG_POSTS } from '@/data/blog/posts';
-import BlogLayout from '@/components/BlogLayout';
+import { BLOG_POSTS } from '../../../data/blog/posts';
+import PostPage from '../../../components/site/PostPage';
+
+const published = Object.values(BLOG_POSTS).filter((p) => !p.draft);
 
 export function generateStaticParams() {
-  return Object.keys(BLOG_POSTS).map((slug) => ({ slug }));
+  return published.map((p) => ({ slug: p.slug }));
 }
 
 export async function generateMetadata({ params }) {
@@ -23,29 +25,27 @@ export async function generateMetadata({ params }) {
       locale: 'en_IN',
       publishedTime: post.date,
     },
-    twitter: {
-      card: 'summary_large_image',
-      title: post.metaTitle,
-      description: post.metaDescription,
-    },
+    twitter: { card: 'summary_large_image', title: post.metaTitle, description: post.metaDescription },
   };
 }
 
 export default async function BlogPost({ params }) {
   const { slug } = await params;
   const post = BLOG_POSTS[slug];
-  if (!post) return <div>Post not found</div>;
+  if (!post) return null;
 
-  const { Content, ...postRest } = post;
-  const enrichedPost = {
-    ...postRest,
-    description: post.metaDescription,
-    dateISO: post.date,
-  };
+  const { Content, ...rest } = post;
+
+  // Only ever link on to something that is actually published — a related
+  // link to a drafted post is a 404 in the middle of an article.
+  const related = (post.relatedSlugs || [])
+    .map((s) => BLOG_POSTS[s])
+    .filter((p) => p && !p.draft)
+    .map(({ slug: s, title, category }) => ({ slug: s, title, category }));
 
   return (
-    <BlogLayout post={enrichedPost}>
+    <PostPage post={{ ...rest, description: post.metaDescription }} related={related}>
       <Content />
-    </BlogLayout>
+    </PostPage>
   );
 }

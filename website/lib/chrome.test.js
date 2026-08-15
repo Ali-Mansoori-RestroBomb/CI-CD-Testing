@@ -18,13 +18,26 @@ function walk(dir, out = []) {
 /**
  * The site had two headers and two footers — a floating glass pill on the new
  * pages and a fixed light bar on the legacy ones — which is what made it read
- * as two sites stitched together. These hold it at one of each.
+ * as two sites stitched together. For a while `components/Nav.jsx` and
+ * `Foot.jsx` were shims forwarding to the real ones so the unconverted pages
+ * would at least share the chrome; every page is now on components/site, so
+ * the shims are gone and this checks they stay gone.
  */
-test('the legacy nav and footer forward to the site chrome', () => {
-  for (const [file, forwardsTo] of [['Nav.jsx', 'site/Nav'], ['Foot.jsx', 'site/Footer']]) {
-    const src = readFileSync(join(root, 'components', file), 'utf8');
-    assert.match(src, new RegExp(forwardsTo), `components/${file} no longer forwards to the site chrome`);
-    assert.ok(src.length < 1200, `components/${file} has grown a second header back`);
+test('every page takes its chrome from components/site', () => {
+  const offenders = [];
+  for (const f of walk(join(root, 'app'))) {
+    const src = readFileSync(f, 'utf8');
+    // The shims lived at components/Nav and components/Foot. Anything importing
+    // those names again is a second header coming back.
+    if (/from ['"](@\/|\.\.\/)+components\/(Nav|Foot)['"]/.test(src)) offenders.push(f.replace(root, ''));
+  }
+  assert.deepEqual(offenders, [], 'a page imports the removed legacy chrome');
+});
+
+test('there is exactly one site header and one site footer', () => {
+  for (const name of ['Nav.jsx', 'Footer.jsx']) {
+    const path = join(root, 'components', 'site', name);
+    assert.ok(readFileSync(path, 'utf8').length > 0, `components/site/${name} is missing`);
   }
 });
 

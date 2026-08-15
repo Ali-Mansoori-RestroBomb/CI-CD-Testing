@@ -36,7 +36,9 @@ export default function sitemap() {
     { path: '/terms', priority: 0.3, changeFrequency: 'yearly' },
   ];
 
-  const blogEntries = Object.values(BLOG_POSTS).map((post) => {
+  // Drafts have no route — [slug]/page.js does not generate them — so listing
+  // one here is submitting a 404 to Google.
+  const blogEntries = Object.values(BLOG_POSTS).filter((p) => !p.draft).map((post) => {
     const path = `/blog/${post.slug}`;
     return {
       url: `${SITE}${path}`,

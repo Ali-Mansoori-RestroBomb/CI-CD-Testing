@@ -1,7 +1,6 @@
 import { Instrument_Sans, Tiro_Devanagari_Hindi, Anton } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
-import { SegmentProvider } from "../context/SegmentContext";
 
 const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
@@ -68,7 +67,7 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en" className={`scroll-smooth ${instrumentSans.variable} ${tiroDeva.variable} ${anton.variable}`}>
       <body className="bg-void text-hi font-sans antialiased">
-        <SegmentProvider>{children}</SegmentProvider>
+        {children}
         <Script
           defer
           data-domain="restrobomb.com"

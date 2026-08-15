@@ -297,6 +297,27 @@ body {
 .rb-legacy .text-primary-600,
 .rb-legacy .text-primary-700 { color: var(--color-mesh-ember, #ff7a45); }
 
+/* ── Long-form article bodies (components/site/PostPage.jsx) ───────────
+   The blog posts are JSX in data/blog/posts.jsx. `.rb-legacy` above remaps the
+   colour utilities they DO carry; this covers what they carry no class for at
+   all — link colour, list markers, rules, and the reading measure. Kept off
+   `.rb-legacy` itself because that bridge is meant to be deleted when the last
+   page stops using it, and prose styling should survive that. */
+.rb-prose { max-width: 68ch; font-size: 15.5px; line-height: 1.75; color: var(--color-mid); }
+.rb-prose h2 { font-size: 22px; line-height: 1.2; letter-spacing: -.022em; color: var(--color-hi); margin-top: 2.25em; }
+.rb-prose h3 { font-size: 17px; line-height: 1.3; letter-spacing: -.014em; color: var(--color-hi); margin-top: 1.75em; }
+.rb-prose a { color: var(--color-mesh-ember, #ff7a45); text-underline-offset: 3px; }
+.rb-prose a:hover { text-decoration: underline; }
+.rb-prose strong { color: var(--color-hi); font-weight: 600; }
+.rb-prose li::marker { color: var(--color-low); }
+.rb-prose hr { border-color: var(--color-glassline); }
+.rb-prose table { font-size: 14px; }
+.rb-prose th { color: var(--color-hi); }
+/* Wide tables scroll inside themselves rather than widening the document —
+   the same grid `min-width: auto` trap that put the homepage at 536px on a
+   390px phone. */
+.rb-prose .overflow-x-auto { min-width: 0; }
+
 /* ── Disclosure panels (components/site/Nav.jsx) ────────────────────────
    `.glass` is not enough for a menu that opens over the hero. Its background
    is a low-alpha white, so 90px headline type read straight through the
