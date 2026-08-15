@@ -45,15 +45,26 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
 
+        <!--
+          The dashboard IS the app. Login, Fast POS, spot map and KDS are the exact
+          surfaces already in production, so there is no second login to build or
+          keep in sync — the native layer only adds what a browser cannot do.
+        -->
         <activity
-            android:name=".setup.SetupActivity"
+            android:name=".ui.WebAppActivity"
             android:exported="true"
-            android:label="@string/app_name">
+            android:label="@string/app_name"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".setup.SetupActivity"
+            android:exported="false"
+            android:label="Chotu setup" />
 
         <service
             android:name=".service.ChotuService"

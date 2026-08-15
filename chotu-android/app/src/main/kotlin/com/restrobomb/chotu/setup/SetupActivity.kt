@@ -70,25 +70,23 @@ class SetupActivity : AppCompatActivity() {
     }
 
     /**
-     * Connection settings, so a build can be pointed at a laptop over `adb reverse`,
-     * at staging, or at production without a rebuild. Until there is a real login,
-     * this is also how the token gets in.
+     * Which server to open. Kept configurable so one APK can be pointed at UAT,
+     * a laptop over `adb reverse`, or production without a rebuild.
+     *
+     * There is no token field: sign-in happens on the dashboard in the WebView,
+     * and the native layer inherits that session via /auth/socket-token.
      */
     private fun renderConnection() {
         val config = com.restrobomb.chotu.data.Config(this)
 
         addHeading("Connection")
-        addBody("Server, and the staff token Chotu signs in with.")
+        addBody("Which server to open. You sign in on the dashboard itself — Chotu inherits that login.")
 
         val serverField = addField("Server URL", config.serverUrl)
-        val tokenField = addField("Staff token (JWT)", config.token)
-        val ridField = addField("Restaurant ID", config.restaurantId)
         val stationField = addField("Station (optional)", config.stationName ?: "")
 
         addButton("Save") {
             config.serverUrl = serverField.text.toString().trim()
-            config.token = tokenField.text.toString().trim()
-            config.restaurantId = ridField.text.toString().trim()
             config.stationName = stationField.text.toString().trim().ifEmpty { null }
             android.widget.Toast
                 .makeText(this, "Saved. Device ID ${config.deviceId.take(8)}…", android.widget.Toast.LENGTH_LONG)

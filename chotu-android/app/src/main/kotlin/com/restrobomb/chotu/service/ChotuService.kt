@@ -52,9 +52,19 @@ class ChotuService : LifecycleService() {
     private var capturing = false
     private var quietFrames = 0
     private var lastWhisperAudio: String? = null
+    private var sessionProvider: com.restrobomb.chotu.data.SessionProvider? = null
 
     private fun startPipeline() {
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+
+        // No native login: the WebView signed in on the real dashboard and left an
+        // auth cookie, which /auth/socket-token exchanges for a bearer token.
+        val session = com.restrobomb.chotu.data.SessionProvider(config.serverUrl)
+        val token = session.ensureToken()?.value ?: run {
+            updateState(ServiceState.Failed("sign in on the dashboard first"))
+            return
+        }
+        sessionProvider = session
 
         player = com.restrobomb.chotu.audio.Player(
             playClip = { tag ->
@@ -73,7 +83,7 @@ class ChotuService : LifecycleService() {
 
         socket = SocketIoClient(
             serverUrl = config.serverUrl,
-            token = config.token,
+            token = token,
             deviceId = config.deviceId,
             stationName = config.stationName,
             onWhisper = { whisper ->
@@ -89,11 +99,11 @@ class ChotuService : LifecycleService() {
             },
         ).also { it.connect() }
 
-        poster = UtterancePoster(config.serverUrl, config.token, config.restaurantId)
+        poster = UtterancePoster(config.serverUrl, token, config.restaurantId)
 
-        val session = com.restrobomb.chotu.wake.OnnxWakeSession.fromAsset(this)
+        val wakeSession = com.restrobomb.chotu.wake.OnnxWakeSession.fromAsset(this)
         wake = com.restrobomb.chotu.wake.WakeEngine(
-            session = session,
+            session = wakeSession,
             windowSamples = MODEL_RATE,
             threshold = WAKE_THRESHOLD,
             onWake = {
@@ -185,10 +195,13 @@ class ChotuService : LifecycleService() {
                 startMic()
                 updateState(ServiceState.Listening)
             }
+            ACTION_SPEAKING -> {
+                val ms = intent.getIntExtra(EXTRA_SPEAKING_MS, 0)
+                if (ms > 0) socket?.notifySpeaking(ms)
+            }
             else -> {
                 updateState(ServiceState.Connecting)
-                if (config.isConfigured) startPipeline()
-                else updateState(ServiceState.Failed("not signed in yet"))
+                startPipeline()
             }
         }
         return START_STICKY
@@ -240,6 +253,17 @@ class ChotuService : LifecycleService() {
         const val ACTION_STOP = "com.restrobomb.chotu.STOP"
         const val ACTION_MUTE = "com.restrobomb.chotu.MUTE"
         const val ACTION_UNMUTE = "com.restrobomb.chotu.UNMUTE"
+        const val ACTION_SPEAKING = "com.restrobomb.chotu.SPEAKING"
+        const val EXTRA_SPEAKING_MS = "speakingMs"
+
+        /** The dashboard saw the user talking or typing — defer routine whispers. */
+        fun reportSpeaking(context: Context, forMs: Int) {
+            context.startService(
+                Intent(context, ChotuService::class.java)
+                    .setAction(ACTION_SPEAKING)
+                    .putExtra(EXTRA_SPEAKING_MS, forMs),
+            )
+        }
 
         private const val MODEL_RATE = 16000
         /** Conservative until measured in a real kitchen; metrics.md's 0.30 is superseded. */
