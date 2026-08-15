@@ -13,8 +13,12 @@ export const SITE = {
     text: 'Just talk to your POS — meet Chotu, voice ordering.',
     href: '/features/ai-engine',
   },
+  /* No "+" on the outlet count. The other two are cumulative and only ever go
+     up, so "+" reads as "at least this many, and counting". Twenty-one is an
+     exact number of restaurants trading right now, and "21+" would be claiming
+     a twenty-second one that does not exist. */
   stats: [
-    { label: 'outlets live', value: stats.outletsLive, suffix: '+' },
+    { label: 'outlets live', value: stats.outletsLive },
     { label: 'orders processed', value: stats.ordersProcessed, suffix: '+' },
     { label: 'bills generated', value: stats.billsGenerated, suffix: '+' },
   ],

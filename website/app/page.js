@@ -1,4 +1,5 @@
 import { SITE } from '../data/site';
+import stats from '../data/stats.json';
 import { PAGE_FAQS } from '../data/page-faqs';
 import SiteNav from '../components/site/Nav';
 import SiteFooter from '../components/site/Footer';
@@ -23,7 +24,10 @@ import { organizationSchema, websiteSchema, softwareApplicationSchema, breadcrum
 
 export const metadata = {
   title: 'RestroBomb — One System to Run Your Entire Restaurant',
-  description: 'Billing, QR ordering, kitchen display, live inventory and AI insights — one system for cafes, QSRs and restaurants across India. Live in 30+ outlets. Book a demo.',
+  /* The outlet count is interpolated, not typed. It said "Live in 30+ outlets"
+     while the file behind it said 31, and both were wrong by the time anyone
+     read them — a number in prose is a number nobody re-runs. */
+  description: `Billing, QR ordering, kitchen display, live inventory and AI insights — one system for cafes, QSRs and restaurants across India. Live in ${stats.outletsLive} outlets. Book a demo.`,
   alternates: { canonical: '/' },
 };
 
