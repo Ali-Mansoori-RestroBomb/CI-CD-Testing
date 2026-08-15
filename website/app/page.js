@@ -105,7 +105,10 @@ export default function Home() {
       <section id="delivery" className="relative z-10 scroll-mt-28 border-t border-glassline py-12">
         <div className="mx-auto w-[min(1040px,92%)]">
           <Reveal>
-            <FrameSequence sequence="delivery" shape="phone" intro={<SectionIntro {...SITE.delivery} />} />
+            {/* Mirrored: the frame sits left here and right in the sections
+                either side of it, so the three portrait sections alternate
+                instead of reading as one long column. */}
+            <FrameSequence sequence="delivery" shape="phone" mirror intro={<SectionIntro {...SITE.delivery} />} />
           </Reveal>
         </div>
       </section>

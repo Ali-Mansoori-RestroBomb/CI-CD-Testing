@@ -94,6 +94,7 @@ export default function FrameSequence({
   shape = 'wide',
   intro = null,
   mobileSequence = null,
+  mirror = false,
 }) {
   /**
    * A 1600px capture scaled into a 360px column renders its text at about five
@@ -263,12 +264,27 @@ export default function FrameSequence({
         /* A portrait frame is narrow, so the section's own heading comes into
            the column beside it rather than sitting above the whole thing —
            otherwise the copy runs the full width and leaves a hole next to the
-           phone. Placement is explicit so the order still reads heading →
-           frame → steps when the columns collapse on a phone. */
-        <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_auto] md:grid-rows-[auto_1fr] md:gap-x-14 md:gap-y-0">
-          {intro && <div className="md:col-start-1 md:row-start-1 md:self-end">{intro}</div>}
-          <div className="md:col-start-2 md:row-start-1 md:row-span-2 md:self-center">{stage}</div>
-          <div className="motion-reduce:hidden md:col-start-1 md:row-start-2 md:self-start md:pt-8">
+           phone. `mirror` puts the frame on the left instead, so consecutive
+           portrait sections alternate rather than stacking into one rigid
+           column. Placement is explicit, which is also what keeps the order
+           reading heading → frame → steps when the columns collapse on a
+           phone: mirroring is a desktop-only idea. */
+        <div
+          className={`grid gap-6 md:grid-rows-[auto_1fr] md:gap-x-14 md:gap-y-0 ${
+            mirror ? 'md:grid-cols-[auto_minmax(0,1fr)]' : 'md:grid-cols-[minmax(0,1fr)_auto]'
+          }`}
+        >
+          {intro && (
+            <div className={`md:row-start-1 md:self-end ${mirror ? 'md:col-start-2' : 'md:col-start-1'}`}>{intro}</div>
+          )}
+          <div className={`md:row-start-1 md:row-span-2 md:self-center ${mirror ? 'md:col-start-1' : 'md:col-start-2'}`}>
+            {stage}
+          </div>
+          <div
+            className={`motion-reduce:hidden md:row-start-2 md:self-start md:pt-8 ${
+              mirror ? 'md:col-start-2' : 'md:col-start-1'
+            }`}
+          >
             <JourneySteps
               steps={journey}
               captions={frames.map((f) => f.caption)}
