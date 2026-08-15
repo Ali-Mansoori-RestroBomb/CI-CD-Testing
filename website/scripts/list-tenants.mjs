@@ -9,7 +9,13 @@
  *
  * Usage:
  *   npm run tenants
- *   npm run tenants -- --csv        machine-readable, for pasting into a sheet
+ *   npm run tenants -- --csv                machine-readable, for a sheet
+ *   npm run tenants -- --day 2026-08-15     one business day, per outlet
+ *
+ * `--day` is an IST calendar day, not a UTC one. Orders are stored in UTC and
+ * India is UTC+5:30, so a naive UTC day would start at 05:30 IST and drop
+ * every order punched before breakfast into the day before. The window is
+ * built as [00:00 IST, 24:00 IST) and converted back.
  */
 import { MongoClient } from 'mongodb';
 import { existsSync, readFileSync } from 'node:fs';
@@ -18,6 +24,21 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const asCsv = process.argv.includes('--csv');
+const dayArg = (() => {
+  const i = process.argv.indexOf('--day');
+  return i === -1 ? null : process.argv[i + 1];
+})();
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+/** [start, end) in UTC for an IST calendar day given as YYYY-MM-DD. */
+function istDayWindow(ymd) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd || '')) {
+    throw new Error(`--day expects YYYY-MM-DD, got "${ymd}"`);
+  }
+  const midnightIst = Date.parse(`${ymd}T00:00:00Z`) - IST_OFFSET_MS;
+  return { start: new Date(midnightIst), end: new Date(midnightIst + 24 * 60 * 60 * 1000) };
+}
 
 const ENV_CANDIDATES = [
   resolve(here, '../../server/.env'),
@@ -48,6 +69,61 @@ const notACustomer = (name) => {
 const client = new MongoClient(getUri());
 await client.connect();
 const db = client.db();
+
+/* ── One business day ─────────────────────────────────────────────────── */
+if (dayArg) {
+  const { start, end } = istDayWindow(dayArg);
+  const window = { createdAt: { $gte: start, $lt: end } };
+
+  const rows = await db.collection('orders').aggregate([
+    { $match: window },
+    {
+      $group: {
+        _id: { r: '$restaurantId', status: '$status' },
+        n: { $sum: 1 },
+        value: { $sum: { $ifNull: ['$total', 0] } },
+      },
+    },
+    { $group: { _id: '$_id.r', total: { $sum: '$n' }, value: { $sum: '$value' }, byStatus: { $push: { status: '$_id.status', n: '$n' } } } },
+  ]).toArray();
+
+  const names = new Map(
+    (await db.collection('restaurants').find({}, { projection: { name: 1 } }).toArray())
+      .map((r) => [String(r._id), (r.name || '(unnamed)').trim()]),
+  );
+
+  const listed = rows
+    .map((r) => {
+      const name = names.get(String(r._id)) || '(unknown tenant)';
+      return { name, total: r.total, value: r.value, ours: notACustomer(name), byStatus: r.byStatus };
+    })
+    .sort((a, b) => b.total - a.total);
+
+  const customers = listed.filter((r) => !r.ours);
+  const sum = (rs, f) => rs.reduce((t, r) => t + f(r), 0);
+  const money = (n) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+
+  console.log(`\nOrders punched on ${dayArg} (IST day: ${start.toISOString()} → ${end.toISOString()})\n`);
+  const w = (s, n) => String(s).slice(0, n).padEnd(n);
+  console.log(`${w('outlet', 38)}${String('orders').padStart(7)}${String('value').padStart(13)}   cancelled`);
+  console.log('─'.repeat(76));
+  for (const r of listed) {
+    const cancelled = r.byStatus.find((s) => s.status === 'cancelled')?.n || 0;
+    console.log(
+      `${w(r.name + (r.ours ? '  (ours)' : ''), 38)}${String(r.total).padStart(7)}${money(r.value).padStart(13)}${String(cancelled || '').padStart(12)}`,
+    );
+  }
+  console.log('─'.repeat(76));
+  console.log(`${w('customer outlets', 38)}${String(sum(customers, (r) => r.total)).padStart(7)}${money(sum(customers, (r) => r.value)).padStart(13)}`);
+  if (listed.length !== customers.length) {
+    console.log(`${w('including ours', 38)}${String(sum(listed, (r) => r.total)).padStart(7)}${money(sum(listed, (r) => r.value)).padStart(13)}`);
+  }
+  console.log(`\n${customers.length} outlet${customers.length === 1 ? '' : 's'} took an order that day.`);
+  console.log('Counts every order created, cancellations included — the cancelled column is a subset.\n');
+
+  await client.close();
+  process.exit(0);
+}
 
 const now = Date.now();
 const d30 = new Date(now - 30 * 24 * 60 * 60 * 1000);
