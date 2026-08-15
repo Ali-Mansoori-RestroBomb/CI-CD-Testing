@@ -10,6 +10,7 @@ import DemoForm from './DemoForm';
 import FrameSequence from './FrameSequence';
 import FrameTabs from './FrameTabs';
 import Faq from './Faq';
+import { ART } from './illustrations';
 import StructuredData from '../StructuredData';
 import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
 
@@ -85,12 +86,19 @@ export default function PlatformPage({ page }) {
         <div className="mx-auto w-[min(1100px,92%)]">
           <Reveal><h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">{page.proofTitle}</h2></Reveal>
           <div className="mt-8 grid gap-x-12 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
-            {page.proof.map((p, i) => (
-              <Reveal key={p.title} delay={i * 50}>
-                <h3 className="text-[14.5px] font-semibold tracking-[-.01em] text-hi">{p.title}</h3>
-                <p className="mt-1.5 text-[13.5px] leading-relaxed text-mid">{p.line}</p>
-              </Reveal>
-            ))}
+            {page.proof.map((p, i) => {
+              const Glyph = ART[p.art];
+              return (
+                <Reveal key={p.title} delay={i * 50}>
+                  {/* The glyph takes its weight from the text and tints one
+                      element ember, so six of them read as a set rather than
+                      six competing marks. */}
+                  {Glyph && <Glyph width={22} height={22} className="mb-3 text-mid" aria-hidden="true" />}
+                  <h3 className="text-[14.5px] font-semibold tracking-[-.01em] text-hi">{p.title}</h3>
+                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-mid">{p.line}</p>
+                </Reveal>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -117,15 +125,25 @@ export default function PlatformPage({ page }) {
       <section className="relative z-10 border-t border-glassline py-14">
         <div className="mx-auto w-[min(1100px,92%)]">
           <Reveal><h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">{page.alsoTitle}</h2></Reveal>
-          <dl className="mt-7 grid gap-x-12 gap-y-5 sm:grid-cols-2">
-            {page.also.map((a) => (
-              <Reveal key={a.name}>
-                <div className="border-t border-glassline pt-4">
-                  <dt className="text-[14px] font-semibold text-hi">{a.name}</dt>
-                  <dd className="mt-1 text-[13.5px] leading-relaxed text-mid">{a.line}</dd>
-                </div>
-              </Reveal>
-            ))}
+          {/* Illustrated where the data supplies art — the four channels are
+              four scenes worth drawing. Without art it stays a plain list,
+              which is right for a page whose "also" is a set of ideas rather
+              than a set of places. */}
+          <dl className={`mt-7 grid gap-x-8 gap-y-7 ${page.also.some((a) => ART[a.art]) ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-2 lg:gap-x-12'}`}>
+            {page.also.map((a) => {
+              const Art = ART[a.art];
+              return (
+                <Reveal key={a.name}>
+                  <div className={Art ? 'rb-bento-card h-full rounded-2xl border border-glassline p-5' : 'border-t border-glassline pt-4'}>
+                    {Art && (
+                      <Art width={56} height={56} className="mb-4 text-mid" aria-hidden="true" />
+                    )}
+                    <dt className="text-[14px] font-semibold text-hi">{a.name}</dt>
+                    <dd className="mt-1.5 text-[13px] leading-relaxed text-mid">{a.line}</dd>
+                  </div>
+                </Reveal>
+              );
+            })}
           </dl>
         </div>
       </section>

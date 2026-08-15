@@ -34,12 +34,12 @@ export const PLATFORM = {
 
     proofTitle: 'What is actually on their phone',
     proof: [
-      { title: 'Nothing to install', line: 'It is a web page. It opens in whatever browser the phone already has, on a two-year-old Android as readily as a new iPhone.' },
-      { title: 'Their own words on the order', line: 'Variants, add-ons, and a note for the kitchen — “no onions”, “extra spicy”, “it is her birthday”. Typed by the person who wants it.' },
-      { title: 'Only what you can actually cook', line: 'A dish whose stock has hit zero is already off the menu they are looking at. They never order the thing you have to apologise for.' },
-      { title: 'It suggests the pairing', line: 'The upsell sheet offers the drink or the special that goes with what they just added — every table, every order, without anybody having to remember.' },
-      { title: 'A real wait estimate', line: 'How long, based on what is actually on the pass right now, not a flat number somebody typed into a settings page once.' },
-      { title: 'They watch it cook', line: 'Received, preparing, ready. Nobody has to catch a waiter’s eye to find out where their food is.' },
+      { art: 'noapp', title: 'Nothing to install', line: 'It is a web page. It opens in whatever browser the phone already has, on a two-year-old Android as readily as a new iPhone.' },
+      { art: 'note', title: 'Their own words on the order', line: 'Variants, add-ons, and a note for the kitchen — “no onions”, “extra spicy”, “it is her birthday”. Typed by the person who wants it.' },
+      { art: 'stock', title: 'Only what you can actually cook', line: 'A dish whose stock has hit zero is already off the menu they are looking at. They never order the thing you have to apologise for.' },
+      { art: 'pair', title: 'It suggests the pairing', line: 'The upsell sheet offers the drink or the special that goes with what they just added — every table, every order, without anybody having to remember.' },
+      { art: 'clock', title: 'A real wait estimate', line: 'How long, based on what is actually on the pass right now, not a flat number somebody typed into a settings page once.' },
+      { art: 'track', title: 'They watch it cook', line: 'Received, preparing, ready. Nobody has to catch a waiter’s eye to find out where their food is.' },
     ],
 
     howTitle: 'What it takes to switch it on',
@@ -52,10 +52,10 @@ export const PLATFORM = {
 
     alsoTitle: 'The same menu, four ways',
     also: [
-      { name: 'At the table', line: 'A code per table, and the order lands against that table.' },
-      { name: 'Takeaway at the counter', line: 'One counter code, a token number instead of a table.' },
-      { name: 'Delivery', line: 'Your own link, with address, delivery charge and minimum order.' },
-      { name: 'On a kiosk', line: 'The same menu on a tablet at the counter, with a tip and a token.' },
+      { art: 'table', name: 'At the table', line: 'A code per table, and the order lands against that table.' },
+      { art: 'counter', name: 'Takeaway at the counter', line: 'One counter code, a token number instead of a table.' },
+      { art: 'delivery', name: 'Delivery', line: 'Your own link, with address, delivery charge and minimum order.' },
+      { art: 'kiosk', name: 'On a kiosk', line: 'The same menu on a tablet at the counter, with a tip and a token.' },
     ],
 
     faqs: [
