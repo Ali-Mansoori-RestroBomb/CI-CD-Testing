@@ -300,7 +300,7 @@ export default function CategoryEditor({ value, onChange, taskCounts = {} }) {
 
       {refusalMessage && <Alert variant="error">{refusalMessage}</Alert>}
 
-      {categories.length < MAX_CATEGORIES && (
+      {categories.length < MAX_CATEGORIES ? (
         <button
           type="button"
           onClick={handleAdd}
@@ -308,6 +308,14 @@ export default function CategoryEditor({ value, onChange, taskCounts = {} }) {
         >
           <IconPlus /> Add section
         </button>
+      ) : (
+        // The spec's own soft-cap language ("not a schema limit — a message
+        // in the builder"): the Add control simply disappearing at 12 gave no
+        // sign of WHY, or that 12 is deliberate rather than a bug. This is
+        // the message the spec asked for.
+        <p className="px-1 text-xs text-gray-500">
+          {`A process can have at most ${MAX_CATEGORIES} sections. Delete one to add another.`}
+        </p>
       )}
     </div>
   );

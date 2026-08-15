@@ -4,9 +4,10 @@
  * Pure: no database, no models, no clock. The date is always a 'YYYY-MM-DD'
  * business date in IST, matching how the rest of the product handles days.
  *
- * Recurrence answers WHICH DAYS. The task's `phase` answers when in the day.
- * Keeping them separate is what makes "deep clean every Sunday at closing" two
- * ordinary fields rather than a special case.
+ * Recurrence answers WHICH DAYS. The task's `category` (the process's own
+ * section — Opening/During/Closing by default, but owner-defined) answers
+ * when in the day. Keeping them separate is what makes "deep clean every
+ * Sunday at closing" two ordinary fields rather than a special case.
  */
 
 export const RECURRENCE_KINDS = ['daily', 'weekly', 'monthly', 'interval'];

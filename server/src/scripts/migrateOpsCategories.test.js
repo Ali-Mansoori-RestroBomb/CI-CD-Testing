@@ -200,6 +200,58 @@ test('a tick landing between the migration reading and writing a run is not reve
 });
 
 // ==================================================================
+// FINAL REVIEW, finding 4: the test above proves a concurrent TICK survives
+// the migration, but that is entirely down to the migration's own `$set`
+// never mentioning `status`/`doneByName` — it would survive with or without
+// the write-time CAS re-filter (`entries.$elemMatch: { ..., categoryLabel:
+// { $exists: false } }`) that the docblock (lines 47-53) credits for it. What
+// the CAS filter actually guards is a DIFFERENT race: another writer (a
+// concurrent migration run, a hand fix) migrating the SAME entry to a
+// DIFFERENT value between this script's read and its own write. Without the
+// re-filter, this script's write would still match on `taskId` alone and
+// clobber that concurrent value with its own STALE, read-time-computed one.
+test("a run entry migrated by someone else between this script's read and write is not overwritten with a stale value", async () => {
+  const runId = new mongoose.Types.ObjectId();
+  const taskId = new mongoose.Types.ObjectId();
+  await mongoose.connection.db.collection('opsruns').insertOne({
+    _id: runId, restaurantId: RID, processId: new mongoose.Types.ObjectId(), date: '2026-08-13',
+    entries: [{ taskId, label: 'Lock up', phase: 'closing', proof: 'none', status: 'pending', auto: false }],
+  });
+
+  const rawColl = mongoose.connection.db.collection('opsruns');
+  const proto = Object.getPrototypeOf(rawColl);
+  const originalUpdateOne = proto.updateOne;
+  let injected = false;
+  proto.updateOne = function patched(filter, update, opts) {
+    // Identify THIS script's own write for this entry specifically (its
+    // update sets `entries.$.category`) — not the tick-shaped writes another
+    // test in this file injects, and not anything from the read-side cursor.
+    if (!injected && filter?._id?.equals?.(runId) && update?.$set?.['entries.$.category'] !== undefined) {
+      injected = true;
+      // A concurrent migration to a DIFFERENT value than this script's own
+      // (stale, phase:'closing'-derived) read would compute — landing
+      // exactly between the read and this write, the same race the tick test
+      // above simulates for a different field.
+      return originalUpdateOne.call(
+        this,
+        { _id: runId, 'entries.taskId': taskId },
+        { $set: { 'entries.$.category': 'during', 'entries.$.categoryLabel': 'During the day' } },
+      ).then(() => originalUpdateOne.call(this, filter, update, opts));
+    }
+    return originalUpdateOne.call(this, filter, update, opts);
+  };
+  try {
+    await migrate();
+  } finally {
+    proto.updateOne = originalUpdateOne;
+  }
+
+  const after = await mongoose.connection.db.collection('opsruns').findOne({ _id: runId });
+  assert.equal(after.entries[0].category, 'during', "the migration overwrote a concurrently-migrated entry with its own stale read");
+  assert.equal(after.entries[0].categoryLabel, 'During the day', "the migration overwrote a concurrently-migrated entry with its own stale read");
+});
+
+// ==================================================================
 // Review round 2, Minor 6: the 'during' fallback for an unrecognised phase
 // was undocumented and untested — an operator running this against real
 // data would have no way to learn it happened.

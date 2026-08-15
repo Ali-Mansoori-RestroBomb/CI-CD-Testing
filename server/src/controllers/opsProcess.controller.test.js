@@ -61,6 +61,36 @@ test('lists only this outlet processes', async () => {
   assert.equal(res.body.processes[0].name, 'Mine');
 });
 
+// FINAL REVIEW, finding 1: `categories` carries a schema-level DEFAULT
+// (OpsProcess.js) that only applies on Mongoose HYDRATION — `OpsProcess.
+// create()` always hydrates, so no fixture built through it can ever tell
+// `.lean()` (which skips the default entirely) apart from a real find. A
+// pre-migration document — inserted with the raw driver, the same way
+// migrate-ops-categories.js's own fixtures are, because `OpsProcess.create()`
+// would apply the default before this test could ever see a document that
+// predates it — is what actually distinguishes the two: `.lean()` gives
+// `categories: undefined`; a hydrated find gives the three seeded defaults.
+// The builder renders a Section `<select>` with zero `<option>`s for the
+// former, and Save 400s "A process needs at least one section." before the
+// migration has even had a chance to run.
+test('a legacy process with no `categories` field at all still lists the three default sections', async () => {
+  const pid = new mongoose.Types.ObjectId();
+  await mongoose.connection.db.collection('opsprocesses').insertOne({
+    _id: pid, restaurantId: RID, name: 'Legacy process', isActive: true,
+    tasks: [{ _id: new mongoose.Types.ObjectId(), label: 'Old task', phase: 'opening', proof: 'none', recurrence: { kind: 'daily' }, order: 0 }],
+  });
+  const res = mockRes();
+  await listProcesses(req(), res, boom);
+  assert.equal(res.statusCode, 200);
+  const found = res.body.processes.find((p) => String(p._id) === String(pid));
+  assert.ok(found, 'the legacy process is missing from the list entirely');
+  assert.deepEqual(
+    (found.categories || []).map((c) => c.key),
+    ['opening', 'during', 'closing'],
+    `expected the three schema defaults, got ${JSON.stringify(found.categories)}`,
+  );
+});
+
 test('updates a process and replaces its tasks', async () => {
   const p = await OpsProcess.create({ restaurantId: RID, name: 'X', tasks: [TASK] });
   const res = mockRes();
@@ -99,6 +129,20 @@ test('an invalid task is refused whole — no half-saved process', async () => {
   await createProcess(req({ body: { name: 'X', tasks: [{ label: 'A', recurrence: { kind: 'daily' } }] } }), res, boom);
   assert.equal(res.statusCode, 400);
   assert.equal(await OpsProcess.countDocuments({}), 0);
+});
+
+// FINAL REVIEW, finding 4: the test above only pins the STATUS code, not the
+// friendly wording `categoryProblem`'s `missing` branch exists to produce.
+// Without that branch, this exact fixture still 400s — it just falls through
+// to `doc.validate()`'s raw Mongoose message ("OpsProcess validation failed:
+// tasks.0.category: Path `category` is required.") instead of naming the
+// count in plain language, and the status-only test above cannot tell the
+// difference.
+test('a task with no section set gets a friendly message naming the count, not a raw Mongoose path', async () => {
+  const res = mockRes();
+  await createProcess(req({ body: { name: 'X', tasks: [{ label: 'A', recurrence: { kind: 'daily' } }] } }), res, boom);
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.error, '1 task has no section set.');
 });
 
 // --- Deviation coverage -----------------------------------------------------
@@ -388,6 +432,33 @@ test('more than MAX_CATEGORIES is refused', async () => {
   assert.match(res.body.error, new RegExp(String(MAX_CATEGORIES)));
   const onDisk = await OpsProcess.findById(p._id);
   assert.equal(onDisk.categories.length, 3); // untouched
+});
+
+// FINAL REVIEW, finding 5: a blank section label used to reach the owner as
+// raw Mongoose text — "OpsProcess validation failed: categories.0.label:
+// Path `label` is required." — the same class of problem a blank TASK label
+// already gets a friendly, position-naming message for (OpsBuilder.jsx's
+// client-side pre-check). `categoryProblem` now catches it up front, server
+// side, the same way it already catches a missing task category.
+test('a section with a blank label gets a friendly message naming which one, not raw Mongoose text', async () => {
+  const p = await makeBaseProcess();
+  const res = mockRes();
+  await updateProcess(req({
+    params: { restaurantId: String(RID), pid: String(p._id) },
+    body: {
+      categories: [
+        { key: 'opening', label: 'Opening', order: 0 },
+        { key: 'during', label: '   ', order: 1 }, // whitespace-only
+        { key: 'closing', label: 'Closing', order: 2 },
+      ],
+      tasks: [],
+    },
+  }), res, boom);
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.error, 'Section 2 needs a name before this can be saved.');
+  assert.doesNotMatch(res.body.error, /Mongoose|validation failed|Path `/);
+  const onDisk = await OpsProcess.findById(p._id);
+  assert.equal(onDisk.categories.length, 3); // untouched, not half-saved
 });
 
 test('renaming a category leaves every task in it pointing at it', async () => {

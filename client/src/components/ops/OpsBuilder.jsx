@@ -132,29 +132,60 @@ function assigneeFromValue(v) {
   return { kind: 'role', role: v.slice(5) };
 }
 
-/** `newTask` seeds `{ kind: 'role', role: 'manager' }` — the assignee a fresh
- *  row carries before anyone touches it. "Explicit" (task-6 brief, the
- *  expand-on-non-default rule) means anything that isn't that starting
- *  point: a named person, or a role the owner picked on purpose. */
-function isDefaultAssignee(assignee) {
-  return !assignee || (assignee.kind !== 'staff' && (!assignee.role || assignee.role === 'manager'));
+/** Whether the picker can represent this assignee at all — a `custom` role
+ *  (never offered) or a staff member who has since left.
+ *
+ *  Shared by the expand rule and by the row's own fallback `<option>` so the
+ *  two cannot drift: the whole reason an unrepresentable assignee gets a
+ *  fallback option is that the control would otherwise show a DIFFERENT name,
+ *  and collapsing the row hides that lie rather than fixing it.
+ *
+ *  Note `assigneeValue` defaults a missing assignee to `role:manager`, which
+ *  IS offered — so a brand-new row and a template row both read as known and
+ *  stay collapsed, which is the point of narrowing this trigger. */
+function isAssigneeUnknown(assignee, staff) {
+  const known = new Set([
+    ...ROLES.map((r) => `role:${r}`),
+    ...(Array.isArray(staff) ? staff : []).map((s) => `staff:${String(s._id)}`),
+  ]);
+  return !known.has(assigneeValue(assignee));
 }
 
 /** task-6 brief: a row that already carries a non-default value must open
  *  expanded — collapsing an existing photo requirement or system signal
  *  behind "More options" makes it invisible, worse than the crowding the
- *  collapse fixes. Four independent triggers, matched to `newTask`'s own
- *  defaults (`proof: 'none'`, no `autoSource`, `recurrence: { kind: 'daily' }`,
- *  assignee the role manager) so a freshly-added blank row — which carries
- *  exactly those defaults — starts collapsed, and nothing else does by
- *  accident. */
-function hasNonDefaultConfig(task) {
+ *  collapse fixes. Matched to `newTask`'s own defaults (`proof: 'none'`, no
+ *  `autoSource`, `recurrence: { kind: 'daily' }`) so a freshly-added blank
+ *  row — which carries exactly those defaults — starts collapsed, and
+ *  nothing else does by accident.
+ *
+ *  FIXED (final review, finding 3): an explicit (non-manager) assignee used
+ *  to be a fourth trigger here. It made templates — the flagship "start from
+ *  a template" path (task-7) — nearly useless for progressive disclosure:
+ *  cafe-daily's 10 tasks, full-day's 14 and closing-routine's 6 all name a
+ *  real role for almost every row (a cashier counts the till, kitchen cleans
+ *  the machine), so applying one landed the owner on the exact wall of open
+ *  dropdowns this whole task exists to prevent. Unlike a photo requirement or
+ *  a system signal — which change what staff must actually DO and would be
+ *  actively misleading hidden behind a collapsed control — who is assigned
+ *  is not a fact whose absence from view could mislead anyone: the row still
+ *  says "Assigned to" is one click away, and an owner reviewing a template's
+ *  rows cares first about the checklist itself, not who is on the rota for
+ *  each line. So assignee no longer forces a row open; only proof, autoSource
+ *  and a non-daily recurrence do. */
+function hasNonDefaultConfig(task, staff) {
   const hasProof = !!task.proof && task.proof !== 'none';
   const hasAutoSource = !!task.autoSource;
   const kind = task.recurrence?.kind;
   const nonDailyRecurrence = !!kind && kind !== 'daily';
-  const hasExplicitAssignee = !isDefaultAssignee(task.assignee);
-  return hasProof || hasAutoSource || nonDailyRecurrence || hasExplicitAssignee;
+  // The one assignee case that DOES belong here. An ordinary assignee is not
+  // a fact whose absence from view could mislead (see the docblock above) —
+  // but one the picker cannot represent is, because the collapsed row's
+  // control would report somebody else entirely. Task 5 added a fallback
+  // `<option>` precisely so that value stays visible; hiding the whole field
+  // behind a disclosure would undo it.
+  return hasProof || hasAutoSource || nonDailyRecurrence
+    || isAssigneeUnknown(task.assignee, staff);
 }
 
 /** Outgoing shape for one task. `_id` and `order` are the two fields that are
@@ -265,7 +296,7 @@ function TaskRow({ task, index, staff, categories, onChange, onRemove }) {
   // photo-proof requirement once) should stay collapsed on the next
   // keystroke, not get yanked back open because `task.proof` is still
   // 'photo'. The rule is about the row's INITIAL state, not a live one.
-  const [expanded, setExpanded] = useState(() => hasNonDefaultConfig(task));
+  const [expanded, setExpanded] = useState(() => hasNonDefaultConfig(task, staff));
   // Falls back to a 1-based row NUMBER, not the bare word "task" (task-8
   // review round 2, Minor 8): two freshly-added blank rows both had
   // `task.label || 'task'` before this fix, so their Remove/Assign controls
@@ -293,11 +324,10 @@ function TaskRow({ task, index, staff, categories, onChange, onRemove }) {
   // as an extra option rather than let the control lie about what the row
   // actually holds — the guard stays, just for the accurate reason.
   const currentAssignee = assigneeValue(task.assignee);
-  const knownAssigneeValues = new Set([
-    ...ROLES.map((r) => `role:${r}`),
-    ...staff.map((s) => `staff:${String(s._id)}`),
-  ]);
-  const isUnknownAssignee = !knownAssigneeValues.has(currentAssignee);
+  // Shared with the expand rule (`hasNonDefaultConfig`) so a value the picker
+  // cannot show always arrives in an OPEN row — the fallback option below is
+  // worthless behind a collapsed disclosure.
+  const isUnknownAssignee = isAssigneeUnknown(task.assignee, staff);
   const unknownAssigneeLabel = task.assignee?.kind === 'staff'
     ? 'Former staff member (no longer active)'
     : `${ROLE_LABEL[task.assignee?.role] || task.assignee?.role || 'Unknown'} (not offered here)`;

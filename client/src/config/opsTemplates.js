@@ -32,6 +32,17 @@ import { categoryKeyFor } from './opsCategories.js';
  * never hand-written — so a task's `category` is guaranteed to name a key
  * that is actually IN that template's own `categories` list, not merely one
  * that looks right by eye.
+ *
+ * REMOVED (final review, finding 5): each task used to also carry a
+ * hand-written `order: N`. `OpsBuilder.jsx`'s `taskFromTemplate` never reads
+ * it — a template task's order is always the ARRAY INDEX at the moment it is
+ * applied — so the field was dead from the day it was written, kept in sync
+ * with array position only by construction. A trap, not a feature: reorder
+ * one of these arrays later (add a row in the middle, say) without also
+ * renumbering every `order:` below it, and the two would silently disagree
+ * with nothing to catch it. Removed rather than made authoritative, since
+ * nothing downstream wants a template's own opinion about order once it has
+ * been dropped into a specific, editable process.
  */
 
 /** Slugs `labels` into `{ key, label, order }` the same way the builder does
@@ -65,16 +76,16 @@ const CAFE_DAILY = {
   blurb: 'Opening, mid-day and closing checks for a counter-service cafe.',
   categories: cafe.categories,
   tasks: [
-    { label: 'Machine flush', category: cafe.byLabel['Opening'].key, order: 0, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
-    { label: 'Fridge temperature check', category: cafe.byLabel['Opening'].key, order: 1, assignee: role('kitchen'), proof: 'note', recurrence: DAILY },
-    { label: 'Display case stocked', category: cafe.byLabel['Opening'].key, order: 2, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
-    { label: 'Lights and AC on', category: cafe.byLabel['Opening'].key, order: 3, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
-    { label: 'Bin check', category: cafe.byLabel['During the day'].key, order: 4, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
-    { label: 'Table wipe-down', category: cafe.byLabel['During the day'].key, order: 5, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
-    { label: 'Machine clean', category: cafe.byLabel['Closing'].key, order: 6, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
-    { label: 'Cash count', category: cafe.byLabel['Closing'].key, order: 7, assignee: role('cashier'), proof: 'note', recurrence: DAILY },
-    { label: 'Bins out', category: cafe.byLabel['Closing'].key, order: 8, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
-    { label: 'Lights off', category: cafe.byLabel['Closing'].key, order: 9, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
+    { label: 'Machine flush', category: cafe.byLabel['Opening'].key, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
+    { label: 'Fridge temperature check', category: cafe.byLabel['Opening'].key, assignee: role('kitchen'), proof: 'note', recurrence: DAILY },
+    { label: 'Display case stocked', category: cafe.byLabel['Opening'].key, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
+    { label: 'Lights and AC on', category: cafe.byLabel['Opening'].key, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
+    { label: 'Bin check', category: cafe.byLabel['During the day'].key, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
+    { label: 'Table wipe-down', category: cafe.byLabel['During the day'].key, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
+    { label: 'Machine clean', category: cafe.byLabel['Closing'].key, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
+    { label: 'Cash count', category: cafe.byLabel['Closing'].key, assignee: role('cashier'), proof: 'note', recurrence: DAILY },
+    { label: 'Bins out', category: cafe.byLabel['Closing'].key, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
+    { label: 'Lights off', category: cafe.byLabel['Closing'].key, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
   ],
 };
 
@@ -97,15 +108,14 @@ const CLOSING_ROUTINE = {
   blurb: 'Just the end of the day — cash, equipment and doors, nothing else.',
   categories: closing.categories,
   tasks: [
-    { label: 'Cash count', category: closing.byLabel['Closing'].key, order: 0, assignee: role('cashier'), proof: 'note', recurrence: DAILY },
-    { label: 'Equipment switched off', category: closing.byLabel['Closing'].key, order: 1, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
-    { label: 'Bins taken out', category: closing.byLabel['Closing'].key, order: 2, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
-    { label: 'Floors mopped', category: closing.byLabel['Closing'].key, order: 3, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
-    { label: 'Doors locked', category: closing.byLabel['Closing'].key, order: 4, assignee: role('manager'), proof: 'none', recurrence: DAILY },
+    { label: 'Cash count', category: closing.byLabel['Closing'].key, assignee: role('cashier'), proof: 'note', recurrence: DAILY },
+    { label: 'Equipment switched off', category: closing.byLabel['Closing'].key, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
+    { label: 'Bins taken out', category: closing.byLabel['Closing'].key, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
+    { label: 'Floors mopped', category: closing.byLabel['Closing'].key, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
+    { label: 'Doors locked', category: closing.byLabel['Closing'].key, assignee: role('manager'), proof: 'none', recurrence: DAILY },
     {
       label: 'Weekly deep clean (grease trap)',
       category: closing.byLabel['Closing'].key,
-      order: 5,
       assignee: role('kitchen'),
       proof: 'photo',
       recurrence: { kind: 'weekly', daysOfWeek: [2] }, // Tuesday
@@ -131,20 +141,20 @@ const FULL_DAY = {
   blurb: 'The 14-step sheet a full-service kitchen runs, opening to close — half of it ticks itself.',
   categories: fullDay.categories,
   tasks: [
-    { label: 'Opening photo', category: Opening.key, order: 0, assignee: role('supervisor'), proof: 'photo', recurrence: DAILY },
-    { label: 'Cleaning check', category: Opening.key, order: 1, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
-    { label: 'Stock check', category: Opening.key, order: 2, assignee: role('manager'), proof: 'none', recurrence: DAILY, autoSource: 'stock_submitted' },
-    { label: 'Kitchen prep with photo', category: Opening.key, order: 3, assignee: role('kitchen'), proof: 'photo', recurrence: DAILY },
-    { label: 'Equipment check', category: Opening.key, order: 4, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
-    { label: 'Uniform check', category: Opening.key, order: 5, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
-    { label: 'Apps switched on', category: Opening.key, order: 6, assignee: role('manager'), proof: 'none', recurrence: DAILY },
-    { label: 'Social posted', category: During.key, order: 7, assignee: role('manager'), proof: 'none', recurrence: DAILY },
-    { label: 'Inbox checked', category: During.key, order: 8, assignee: role('manager'), proof: 'none', recurrence: DAILY },
-    { label: 'Wastage entry', category: During.key, order: 9, assignee: role('kitchen'), proof: 'none', recurrence: DAILY, autoSource: 'waste_logged' },
-    { label: 'Night prep', category: Closing.key, order: 10, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
-    { label: 'Closing clean', category: Closing.key, order: 11, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
-    { label: 'Expenses sent', category: Closing.key, order: 12, assignee: role('accountant'), proof: 'none', recurrence: DAILY, autoSource: 'expense_recorded' },
-    { label: 'Day tally', category: Closing.key, order: 13, assignee: role('manager'), proof: 'none', recurrence: DAILY, autoSource: 'day_closed' },
+    { label: 'Opening photo', category: Opening.key, assignee: role('supervisor'), proof: 'photo', recurrence: DAILY },
+    { label: 'Cleaning check', category: Opening.key, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
+    { label: 'Stock check', category: Opening.key, assignee: role('manager'), proof: 'none', recurrence: DAILY, autoSource: 'stock_submitted' },
+    { label: 'Kitchen prep with photo', category: Opening.key, assignee: role('kitchen'), proof: 'photo', recurrence: DAILY },
+    { label: 'Equipment check', category: Opening.key, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
+    { label: 'Uniform check', category: Opening.key, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
+    { label: 'Apps switched on', category: Opening.key, assignee: role('manager'), proof: 'none', recurrence: DAILY },
+    { label: 'Social posted', category: During.key, assignee: role('manager'), proof: 'none', recurrence: DAILY },
+    { label: 'Inbox checked', category: During.key, assignee: role('manager'), proof: 'none', recurrence: DAILY },
+    { label: 'Wastage entry', category: During.key, assignee: role('kitchen'), proof: 'none', recurrence: DAILY, autoSource: 'waste_logged' },
+    { label: 'Night prep', category: Closing.key, assignee: role('kitchen'), proof: 'none', recurrence: DAILY },
+    { label: 'Closing clean', category: Closing.key, assignee: role('supervisor'), proof: 'none', recurrence: DAILY },
+    { label: 'Expenses sent', category: Closing.key, assignee: role('accountant'), proof: 'none', recurrence: DAILY, autoSource: 'expense_recorded' },
+    { label: 'Day tally', category: Closing.key, assignee: role('manager'), proof: 'none', recurrence: DAILY, autoSource: 'day_closed' },
   ],
 };
 

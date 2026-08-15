@@ -171,6 +171,25 @@ describe('StaffPreview', () => {
     render(<StaffPreview process={process} />);
     expect(screen.getByText(/nothing.*today/i)).toBeInTheDocument();
   });
+
+  // FINAL REVIEW, finding 4: `process.tasks` here is OpsBuilder.jsx's own
+  // local (possibly unsaved) shape, where a task the owner just clicked
+  // Remove on stays in the array — carrying `_removed: true` — until Save
+  // actually runs (the module docblock's soft-tombstone pattern). Without
+  // filtering it out, the live preview would show a task the owner just
+  // deleted as something staff will see today, which is exactly backwards
+  // for a panel whose whole job is showing what staff will actually see.
+  it('does not show a task the owner just removed but has not saved yet', () => {
+    const process = baseProcess({
+      tasks: [
+        task({ _key: 'r', label: 'Removed task', _removed: true }),
+        task({ _key: 'k', label: 'Kept task' }),
+      ],
+    });
+    render(<StaffPreview process={process} />);
+    expect(screen.queryByText('Removed task')).toBeNull();
+    expect(screen.getByText('Kept task')).toBeInTheDocument();
+  });
 });
 
 // task-8 brief's own test-hygiene warning: "A preview test that builds its

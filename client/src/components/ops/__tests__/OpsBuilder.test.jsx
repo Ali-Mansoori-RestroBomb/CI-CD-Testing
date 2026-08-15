@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../../../api/ops.js', () => ({
@@ -377,6 +377,24 @@ describe('OpsBuilder — sections (task-5)', () => {
     await user.click(screen.getByRole('button', { name: /save daily operations/i }));
     expect(await screen.findByText(/1 task in the "opening" section/i)).toBeInTheDocument();
   });
+
+  // FINAL REVIEW, finding 4: the client-side blank-label pre-check
+  // (handleSave, task-8 review round 2, Minor 9) had no test at any level —
+  // without it, "Add task" leaves `label: ''` with nothing stopping Save from
+  // reaching the network, and the owner would eventually see the server's raw
+  // `e.message` instead of a friendly, row-naming error. Asserts BOTH halves:
+  // the friendly message appears, AND the network is never reached — a save
+  // that merely failed server-side afterwards would still show a message, but
+  // would also have called updateOpsProcess first.
+  it('refuses to save a task with a blank label before ever reaching the server', async () => {
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Opening photo');
+    await user.click(screen.getByRole('button', { name: /^add task$/i }));
+    await user.click(screen.getByRole('button', { name: /save daily operations/i }));
+    expect(await screen.findByText(/task 2 needs a label before this can be saved/i)).toBeInTheDocument();
+    expect(updateOpsProcess).not.toHaveBeenCalled();
+  });
 });
 
 // task-5 review round 2, Important 1: `isUnknownCategory` excluded
@@ -538,12 +556,24 @@ describe('OpsBuilder — plain language, hints, progressive disclosure (task-6)'
     expect(await screen.findByRole('group', { name: /repeats/i })).toBeInTheDocument();
   });
 
-  it('a task with an explicit (non-manager) assignee starts expanded', async () => {
+  // CHANGED (final review, finding 3): an explicit (non-manager) assignee
+  // used to be a fifth trigger here, on top of proof/autoSource/recurrence.
+  // It defeated progressive disclosure for the one path it matters most —
+  // applying a template (task-7) — since nearly every template task names a
+  // real role (a cashier counts the till), so choosing one landed the owner
+  // on a wall of open rows instead of a scannable collapsed list. Unlike a
+  // photo requirement or a system signal, who is assigned does not change
+  // what staff must physically do, so hiding it behind "More options" isn't
+  // the same kind of invisible-requirement risk. This test now pins the
+  // OPPOSITE of what it originally asserted: an assignee alone, with
+  // everything else at its default, must NOT force a row open.
+  it('a task with only a non-manager assignee (nothing else non-default) still starts collapsed', async () => {
     const task = { ...DEFAULT_TASK, _id: 'pt4', label: 'Assigned task', assignee: { kind: 'role', role: 'kitchen' } };
     listOpsProcesses.mockResolvedValue({ processes: [{ ...DEFAULT_TASK_PROCESS, tasks: [task] }] });
     render(<OpsBuilder restaurantId="r1" />);
     await screen.findByDisplayValue('Assigned task');
-    expect(await screen.findByLabelText(/assign assigned task to/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/assign assigned task to/i)).toBeNull();
+    expect(screen.getByRole('button', { name: /^more options$/i })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('"More options" is a real toggle button that flips aria-expanded and reveals the rest', async () => {
@@ -565,8 +595,9 @@ describe('OpsBuilder — plain language, hints, progressive disclosure (task-6)'
   // not that it reaches the right control. The next test is the real one.
   it('explains each field without being asked', async () => {
     // Uses the shared beforeEach fixture (PROCESS.tasks[0]: proof 'photo',
-    // assignee 'supervisor') — already non-default on two counts, so the row
-    // is expanded on mount with no click needed.
+    // assignee 'supervisor') — non-default proof alone is enough (assignee no
+    // longer triggers expansion, see finding 3 above), so the row is expanded
+    // on mount with no click needed.
     render(<OpsBuilder restaurantId="r1" />);
     await screen.findByDisplayValue('Opening photo');
     expect(screen.getByText(/what staff will see on their phone/i)).toBeInTheDocument();
@@ -679,6 +710,37 @@ describe('OpsBuilder — templates for a first checklist (task-7)', () => {
     // network call happened as a result of the click.
     expect(createOpsProcess).not.toHaveBeenCalled();
     expect(updateOpsProcess).not.toHaveBeenCalled();
+  });
+
+  // FINAL REVIEW, finding 3: `hasNonDefaultConfig` used to treat any
+  // non-manager assignee as "non-default", which expanded almost every row a
+  // template produces — cafe-daily 10/10, full-day 11/14, closing-routine
+  // 5/6 (see final-fixes-report.md) — landing the flagship "start from a
+  // template" path on exactly the wall of open dropdowns progressive
+  // disclosure exists to prevent. No test at task 6 or task 7 asserted
+  // collapse state after applying a template; this is that assertion.
+  it('applying a template leaves ordinary tasks collapsed — only a real proof requirement or an unusual recurrence stays expanded', async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [EMPTY_PROCESS] });
+    const user = userEvent.setup();
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByText('Empty process');
+    await user.click(screen.getByRole('button', { name: /use the closing routine template/i }));
+    await screen.findByDisplayValue('Cash count');
+
+    // Plain daily tasks with nothing but a role assignee — including three
+    // assigned to a role OTHER than manager (kitchen, kitchen, supervisor) —
+    // stay collapsed now that assignee alone is no longer "advanced config".
+    for (const label of ['Equipment switched off', 'Bins taken out', 'Floors mopped', 'Doors locked']) {
+      const row = screen.getByDisplayValue(label).closest('.rounded-lg.border.border-gray-200');
+      expect(within(row).getByRole('button', { name: /^more options$/i })).toHaveAttribute('aria-expanded', 'false');
+    }
+
+    // A note-proof task and a weekly, photo-proof task genuinely need
+    // attention the collapsed view would hide, so they stay expanded.
+    const cashCountRow = screen.getByDisplayValue('Cash count').closest('.rounded-lg.border.border-gray-200');
+    expect(within(cashCountRow).getByRole('button', { name: /^fewer options$/i })).toBeInTheDocument();
+    const deepCleanRow = screen.getByDisplayValue('Weekly deep clean (grease trap)').closest('.rounded-lg.border.border-gray-200');
+    expect(within(deepCleanRow).getByRole('button', { name: /^fewer options$/i })).toBeInTheDocument();
   });
 
   it('only reaches the server once Save is clicked, and sends the template exactly as chosen', async () => {

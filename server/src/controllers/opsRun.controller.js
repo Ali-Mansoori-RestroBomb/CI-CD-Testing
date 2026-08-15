@@ -88,7 +88,16 @@ export async function getToday(req, res, next) {
     // (renaming/deleting a task must not rewrite what an old run says
     // happened — same rule as label/phase/proof); this only fills the hole
     // for a run that predates the snapshot.
-    const processes = await OpsProcess.find({ restaurantId }).select('name tasks categories').lean();
+    // NOT `.lean()`: `categories` carries a schema-level DEFAULT
+    // (OpsProcess.js), applied only on hydration. A pre-migration process has
+    // no `categories` field on disk, so `.lean()` returns `categories:
+    // undefined` for it — the `categoryLabel` fallback three lines below then
+    // has nothing to look the key up against and falls all the way through to
+    // the bare KEY (e.g. `"opening"`, lowercase, un-humanised) as a staff-
+    // screen section heading instead of the real default label ("Opening").
+    // Hydrating is what actually seeds the three defaults in memory for a
+    // restaurant that hasn't been through migrate-ops-categories.js yet.
+    const processes = await OpsProcess.find({ restaurantId }).select('name tasks categories');
     const names = new Map(processes.map((p) => [String(p._id), p.name]));
     const processById = new Map(processes.map((p) => [String(p._id), p]));
 

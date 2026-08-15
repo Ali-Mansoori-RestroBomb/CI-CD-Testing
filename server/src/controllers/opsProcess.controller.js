@@ -79,6 +79,18 @@ function categoryProblem(doc) {
   if (cats.length === 0) return 'A process needs at least one section.';
   if (cats.length > MAX_CATEGORIES) return `A process can have at most ${MAX_CATEGORIES} sections.`;
 
+  // Same reasoning as a blank TASK label (OpsBuilder.jsx's client-side
+  // pre-check, task-8 review round 2, Minor 9) — without this, CategorySchema's
+  // own `required: true` on `label` still refuses the save (see the empirical
+  // check in this branch's report: `trim: true` reduces a whitespace-only
+  // label to `''` before Mongoose's required check runs, so it fails there
+  // too), but only via `doc.validate()`'s raw message: `"OpsProcess
+  // validation failed: categories.0.label: Path \`label\` is required."` —
+  // meaningless to an owner who has never seen a Mongoose path in their life,
+  // and (unlike this function's other messages) names no section by position.
+  const blankLabelIndex = cats.findIndex((c) => !c.label || !String(c.label).trim());
+  if (blankLabelIndex !== -1) return `Section ${blankLabelIndex + 1} needs a name before this can be saved.`;
+
   const keys = cats.map((c) => c.key);
   if (new Set(keys).size !== keys.length) return 'Two sections cannot share a key.';
 
@@ -115,8 +127,17 @@ export async function listProcesses(req, res, next) {
   try {
     if (!isValidId(req.params.restaurantId)) return res.status(400).json({ error: 'Invalid restaurantId' });
     if (!ownsRestaurant(req)) return res.status(403).json({ error: 'Forbidden' });
-    const processes = await OpsProcess.find({ restaurantId: outletId(req) }).sort({ name: 1 }).lean();
-    res.json({ processes });
+    // NOT `.lean()`: `categories` carries a schema-level DEFAULT
+    // (OpsProcess.js), which only applies during Mongoose hydration — a
+    // pre-migration document has no `categories` field on disk at all, and
+    // `.lean()` returns the raw driver document with nothing to fill it in,
+    // so the builder would receive `categories: undefined` for exactly the
+    // documents this feature's own migration exists to backfill. Hydrating
+    // (then `.toObject()` for the wire) is what actually seeds the three
+    // defaults for a document that hasn't been through
+    // migrate-ops-categories.js yet.
+    const processes = await OpsProcess.find({ restaurantId: outletId(req) }).sort({ name: 1 });
+    res.json({ processes: processes.map((p) => p.toObject()) });
   } catch (err) { next(err); }
 }
 

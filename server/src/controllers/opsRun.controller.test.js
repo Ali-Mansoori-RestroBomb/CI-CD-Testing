@@ -64,6 +64,39 @@ test('today shows another outlet nothing', async () => {
   assert.equal(res.body.runs.length, 0);
 });
 
+// FINAL REVIEW, finding 1: getToday's own `processes` query used `.lean()`,
+// which skips the schema-level DEFAULT on `categories` (OpsProcess.js) —
+// a default that only applies on hydration. A pre-migration process (raw-
+// inserted, since `OpsProcess.create()` would apply the default before this
+// test could see a document that predates it) has no `categories` field on
+// disk. The run's entry below carries `category: 'opening'` but, on purpose,
+// no `categoryLabel` snapshot of its own — the shape a run built before
+// per-entry label-snapshotting existed would have — so getToday's fallback
+// (`process?.categories?.find(...)?.label`) is the ONLY thing that can supply
+// a human label. With `.lean()`, that lookup finds nothing and getToday falls
+// all the way through to the bare, lowercase KEY as the reported label.
+test('a legacy process with no `categories` field still resolves a proper label for an entry with only a category key', async () => {
+  const pid = new mongoose.Types.ObjectId();
+  const taskId = new mongoose.Types.ObjectId();
+  await mongoose.connection.db.collection('opsprocesses').insertOne({
+    _id: pid, restaurantId: RID, name: 'Legacy process', isActive: true,
+    tasks: [{ _id: taskId, label: 'Opening photo', category: 'opening', proof: 'none', recurrence: { kind: 'daily' }, order: 0 }],
+  });
+  const run = await OpsRun.create({
+    restaurantId: RID, processId: pid, date: '2026-08-12',
+    entries: [{ taskId, label: 'Opening photo', category: 'opening', proof: 'none' }],
+  });
+  const res = mockRes();
+  await getToday(req(), res, boom);
+  const found = res.body.runs.find((r) => r.id === String(run._id));
+  assert.ok(found, 'the legacy process\'s run is missing from today entirely');
+  assert.equal(
+    found.entries[0].categoryLabel,
+    'Opening',
+    `expected the humanised default label, got ${JSON.stringify(found.entries[0].categoryLabel)}`,
+  );
+});
+
 test('ticking records who did it and when', async () => {
   const p = await seed([T()]);
   await getToday(req(), mockRes(), boom);
@@ -408,6 +441,37 @@ test("a legacy run's entry keeps its OWN category snapshot when it has one, even
   const returned = res.body.runs.find((r) => r.id === String(run._id));
   assert.equal(returned.entries[0].category, 'opening');
   assert.equal(returned.entries[0].categoryLabel, 'Opening');
+});
+
+// ---------------------------------------------------------------- FINAL
+// REVIEW, finding 2: every fixture above (and every one of the 23 tests this
+// file had before this review) gives the live process a category label EQUAL
+// to the entry's own snapshot — DEFAULT_CATEGORIES seeds 'opening' ->
+// 'Opening' and every fixture leaves it there, so `e.categoryLabel ||
+// process?.categories?.find(...)?.label` and a bare
+// `process?.categories?.find(...)?.label` (with the snapshot term deleted)
+// return the exact same string. Deleting `e.categoryLabel ||` from
+// opsRun.controller.js left all 23 green. The spec's headline promise —
+// OpsRun.js:9-16's "history cannot be rewritten" — is about exactly the case
+// no fixture here creates: the LIVE category renamed to something DIFFERENT
+// after a run has already materialised. This is the only test in the file
+// where the live label and the snapshot label disagree by the time getToday
+// runs, so it is the only one that can tell which layer actually won.
+test("renaming a category after a run has materialised does not change what getToday reports for that run", async () => {
+  const p = await seed([T()]); // T()'s default category is 'opening'
+  await getToday(req(), mockRes(), boom); // materialises today's run; entry.categoryLabel snapshots 'Opening'
+
+  // Rename the LIVE category — the entire point of a stable `key` (task 1)
+  // and the snapshot-at-materialisation rule (task 2) is that this must not
+  // rewrite what an already-materialised run says.
+  p.categories[0].label = 'Morning Setup';
+  await p.save();
+
+  const res = mockRes();
+  await getToday(req(), res, boom);
+  const entry = res.body.runs[0].entries[0];
+  assert.equal(entry.category, 'opening');
+  assert.equal(entry.categoryLabel, 'Opening', 'a live rename rewrote an already-materialised run\'s reported label');
 });
 
 test("a legacy run's entry's own deprecated phase outranks the live task's CURRENT category, when the task has since been re-categorised", async () => {

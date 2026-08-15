@@ -71,9 +71,13 @@ export async function materialiseRun(restaurantId, processId, ymd) {
   );
 }
 
-/** Every active process for this outlet, materialised for the date. */
+/** Every active process for this outlet, materialised for the date, in
+ *  creation order — the spec's own promise for how Today's runs are ordered
+ *  (the client currently rides on the `_id` index's natural order, which is
+ *  creation order by construction, but nothing pinned that; an unrelated
+ *  index change or a different query plan could silently reorder this). */
 export async function materialiseAll(restaurantId, ymd) {
-  const processes = await OpsProcess.find({ restaurantId, isActive: true }).select('_id').lean();
+  const processes = await OpsProcess.find({ restaurantId, isActive: true }).select('_id').sort({ _id: 1 }).lean();
   const runs = [];
   for (const p of processes) {
     const run = await materialiseRun(restaurantId, p._id, ymd);

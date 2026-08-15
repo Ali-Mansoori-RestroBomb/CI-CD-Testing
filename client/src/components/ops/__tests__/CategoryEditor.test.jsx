@@ -242,6 +242,26 @@ describe('CategoryEditor', () => {
     expect(screen.queryByRole('button', { name: /add section/i })).toBeNull();
   });
 
+  // FINAL REVIEW, finding 5: the Add control used to just vanish at the cap
+  // with nothing telling the owner why, or that 12 is a deliberate soft cap
+  // (the spec's own words) rather than the screen being broken. This pins
+  // that a message actually takes its place.
+  it('explains the cap with a message once the Add control disappears', () => {
+    const many = Array.from({ length: MAX_CATEGORIES }, (_, i) => ({
+      key: `s${i}`, label: `Section ${i}`, order: i,
+    }));
+    render(<CategoryEditor value={many} onChange={() => {}} />);
+    expect(screen.getByText(new RegExp(`at most ${MAX_CATEGORIES} sections`, 'i'))).toBeInTheDocument();
+  });
+
+  it('says nothing about the cap while still below it', () => {
+    const many = Array.from({ length: MAX_CATEGORIES - 1 }, (_, i) => ({
+      key: `s${i}`, label: `Section ${i}`, order: i,
+    }));
+    render(<CategoryEditor value={many} onChange={() => {}} />);
+    expect(screen.queryByText(new RegExp(`at most ${MAX_CATEGORIES} sections`, 'i'))).toBeNull();
+  });
+
   it('the Add control is still offered one section below the cap', () => {
     const many = Array.from({ length: MAX_CATEGORIES - 1 }, (_, i) => ({
       key: `s${i}`, label: `Section ${i}`, order: i,
