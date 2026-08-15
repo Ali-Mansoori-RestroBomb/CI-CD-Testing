@@ -89,19 +89,42 @@ export const SITE = {
       },
     },
     skillsTitle: 'Twelve of them have a screen of their own.',
+    /* `size` drives the bento: 'lg' is two columns by two rows, 'wide' is two
+       columns. It is not decoration — a bigger cell earns its space by saying
+       more, which is what `more` is for. A skill with nothing extra to say
+       stays a single cell. */
     skills: [
-      { name: 'Pulse', line: 'The day so far, in a sentence — and what to do about it.' },
-      { name: 'Menu Doctor', line: 'Which dishes earn, which just take up space on the menu.' },
-      { name: 'Prep Predictor', line: 'How much to prep today, from how the last four weeks actually went.' },
-      { name: 'Inventory Alerts', line: 'What runs out before service does.' },
+      /* Ask anchors the grid rather than Pulse, for two reasons: its examples
+         genuinely fill a tall cell, where Pulse's would have been padding —
+         and Pulse's actual output is already dramatised by the escalator at
+         the top of this page, so putting it here twice says it once. */
+      {
+        name: 'Ask',
+        line: 'Anything, in your own words. It reads your own data to answer.',
+        examples: [
+          'What did Tuesday evening make?',
+          'Which dish lost me money last month?',
+          'Kal kitna paneer lagega?',
+          'Who was my best waiter this week?',
+        ],
+        size: 'lg',
+      },
+      {
+        name: 'Pulse',
+        line: 'The day so far, in a sentence — and what to do about it.',
+        more: 'Not a dashboard to read. It opens with the one thing that changed since yesterday, ranked by the rupees at stake.',
+        size: 'wide',
+      },
+      { name: 'Menu Doctor', line: 'Which dishes earn, which just take up space on the menu.', size: 'wide' },
+      { name: 'Offer Engine', line: 'The offer worth running in a dead hour — and who to send it to.', size: 'wide' },
+      { name: 'Inventory Alerts', line: 'What runs out before service does.', size: 'wide' },
+      { name: 'Churn', line: 'The regulars who quietly stopped coming.', size: 'wide' },
+      { name: 'Prep Predictor', line: 'How much to prep today, from how the last four weeks went.' },
       { name: 'Bottlenecks', line: 'Where the kitchen loses its minutes.' },
       { name: 'Pricing', line: 'What a dish should cost, given what it costs you.' },
-      { name: 'Offer Engine', line: 'The offer worth running in a dead hour — and who to send it to.' },
-      { name: 'Churn', line: 'The regulars who quietly stopped coming.' },
       { name: 'Staff Insights', line: 'Who is carrying the shift, and who is not.' },
       { name: 'Complaint Patterns', line: 'The same complaint, for the third time this week.' },
       { name: 'Revenue Forecast', line: 'Where this week ends if nothing changes.' },
-      { name: 'Ask', line: 'Anything, in your own words — “what did Tuesday evening make?”' },
     ],
   },
   marketing: {
