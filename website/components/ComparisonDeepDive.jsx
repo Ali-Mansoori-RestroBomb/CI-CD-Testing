@@ -8,18 +8,11 @@ import StructuredData from '@/components/StructuredData';
 import QuickAnswer from '@/components/QuickAnswer';
 import { breadcrumbSchema, faqPageSchema, articleSchema } from '@/lib/seo/schema';
 import { PAGE_FAQS } from '@/data/page-faqs';
+import { REVIEW_DISCLAIMER } from '@/data/competitors';
 
-function StarRating({ filled = 1, total = 5 }) {
-  return (
-    <div className="flex gap-0.5">
-      {Array.from({ length: total }, (_, i) => (
-        <svg key={i} className={`h-3.5 w-3.5 ${i < filled ? 'text-yellow-400' : 'text-gray-300'}`} fill="currentColor" viewBox="0 0 20 20">
-          <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-        </svg>
-      ))}
-    </div>
-  );
-}
+/* StarRating deleted along with its only caller. It hardcoded `filled={1}`
+   beside every quote, which asserted a one-star rating for reviews whose
+   rating we never recorded — and for several that were not reviews at all. */
 
 export default function ComparisonDeepDive({ competitor, slug: slugProp }) {
   const {
@@ -101,14 +94,20 @@ export default function ComparisonDeepDive({ competitor, slug: slugProp }) {
       </section>
 
       {/* Real complaints */}
-      <section className="bg-white py-16 sm:py-24">
+      {/* Rendered only when there are quotes with a real platform and year
+          behind them. This block used to caption every quote "Real reviews
+          from Capterra, SoftwareSuggest, and TrustRadius" and draw a one-star
+          rating beside it — including for quotes attributed to "Industry
+          analysis" and "Multiple user reports", which are not reviews, are not
+          from those platforms, and were never one star. */}
+      <section className={`bg-white py-16 sm:py-24 ${realComplaints.length === 0 ? 'hidden' : ''}`}>
         <div className="mx-auto max-w-5xl px-5 sm:px-6">
           <ScrollReveal>
             <h2 className="mb-3 text-center text-2xl sm:text-3xl font-bold text-gray-900">
-              What {name} Users Actually Say
+              Published reviews of {name}
             </h2>
-            <p className="mb-12 text-center text-gray-500">
-              Real reviews from Capterra, SoftwareSuggest, and TrustRadius (2024-2025)
+            <p className="mx-auto mb-12 max-w-2xl text-center text-sm text-gray-500">
+              {REVIEW_DISCLAIMER}
             </p>
           </ScrollReveal>
 
@@ -122,8 +121,7 @@ export default function ComparisonDeepDive({ competitor, slug: slugProp }) {
                 transition={{ delay: i * 0.1 }}
                 className="rounded-xl border border-gray-200 bg-gray-50 p-5 sm:p-6"
               >
-                <StarRating filled={1} />
-                <p className="mt-3 text-sm sm:text-base text-gray-700 italic leading-relaxed">
+                <p className="text-sm sm:text-base text-gray-700 italic leading-relaxed">
                   &ldquo;{complaint.quote}&rdquo;
                 </p>
                 <p className="mt-3 text-xs text-gray-400">
@@ -140,10 +138,12 @@ export default function ComparisonDeepDive({ competitor, slug: slugProp }) {
         <div className="mx-auto max-w-5xl px-5 sm:px-6">
           <ScrollReveal>
             <h2 className="mb-3 text-center text-2xl sm:text-3xl font-bold text-gray-900">
-              Feature-by-Feature Comparison
+              Compare the list, not the pitch
             </h2>
-            <p className="mb-12 text-center text-gray-500">
-              RestroBomb vs {name} — see every difference
+            <p className="mx-auto mb-12 max-w-2xl text-center text-gray-500">
+              What we do, and the question worth asking {name} about each one. We have not
+              filled in their column for them — take the questions and get the answers from
+              the source.
             </p>
           </ScrollReveal>
 
@@ -154,15 +154,20 @@ export default function ComparisonDeepDive({ competitor, slug: slugProp }) {
             className="overflow-x-auto rounded-2xl border border-gray-200 bg-white"
           >
             <div className="grid min-w-[540px] grid-cols-3 gap-px bg-gray-200">
-              <div className="bg-white p-4 font-semibold text-gray-900">Feature</div>
-              <div className="bg-primary-50 p-4 font-semibold text-primary-700 text-center">RestroBomb</div>
-              <div className="bg-white p-4 font-semibold text-gray-600 text-center">{name}</div>
+              <div className="bg-white p-4 font-semibold text-gray-900">What to compare</div>
+              <div className="bg-primary-50 p-4 font-semibold text-primary-700">RestroBomb</div>
+              <div className="bg-white p-4 font-semibold text-gray-600">Ask {name}</div>
 
+              {/* The third column is a question, not a claim. We can
+                  substantiate everything we say about ourselves; we cannot
+                  substantiate a feature matrix about somebody else's product,
+                  and the previous version of this table did not try — it just
+                  asserted. See data/competitors.js. */}
               {comparisonRows.map((row, i) => (
                 <div key={i} className="contents">
-                  <div className="bg-white p-4 text-sm text-gray-700">{row.feature}</div>
-                  <div className="bg-primary-50/50 p-4 text-sm text-gray-800 text-center font-medium">{row.restrobomb}</div>
-                  <div className="bg-white p-4 text-sm text-gray-500 text-center">{row.competitor}</div>
+                  <div className="bg-white p-4 text-sm font-medium text-gray-700">{row.feature}</div>
+                  <div className="bg-primary-50/50 p-4 text-sm text-gray-800">{row.restrobomb}</div>
+                  <div className="bg-white p-4 text-sm italic text-gray-500">“{row.ask}”</div>
                 </div>
               ))}
             </div>

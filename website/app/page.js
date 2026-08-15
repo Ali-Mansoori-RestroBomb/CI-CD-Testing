@@ -40,7 +40,7 @@ const SECTIONS = [
   { id: 'kiosk', label: 'Kiosk' },
   { id: 'brain', label: 'The brain' },
   { id: 'marketing', label: 'Marketing' },
-  { id: 'compare', label: 'vs Petpooja' },
+  { id: 'compare', label: 'Compare' },
   { id: 'finale', label: 'Book a demo' },
 ];
 
@@ -176,9 +176,6 @@ export default function Home() {
         <div className="mx-auto w-[min(1040px,92%)]">
           <Reveal><SectionIntro eyebrow={SITE.compare.eyebrow} title={SITE.compare.title} sub={SITE.compare.sub} /></Reveal>
           <Reveal delay={80}><div className="mt-8"><CompetitorPeek /></div></Reveal>
-          <Reveal delay={120}>
-            <p className="mt-7 text-[11.5px] text-low">{SITE.compare.quotesNote}</p>
-          </Reveal>
         </div>
       </section>
 

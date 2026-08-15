@@ -160,11 +160,14 @@ export const SITE = {
     sub: 'Reviews, WhatsApp and your own customer list — the marketing you keep meaning to get to. Every morning it hands you the one thing worth doing today, already written.',
     note: 'Demo data',
   },
+  /* No column of claims about anybody else — see the note at the top of
+     components/site/CompetitorPeek.jsx. The point lands harder this way: ten
+     things we do, and the ten questions that get an evasive answer from a
+     system built when a POS only had to print a bill. */
   compare: {
-    eyebrow: 'The honest comparison',
-    title: 'Why we’re not Petpooja.',
-    sub: 'They are a billing machine with software around it. Everything above this line — the guest’s phone, your own delivery, the kiosk, the brain, the marketing — is the difference, and it is all one system rather than five bills.',
-    quotesNote: 'Verified reviews on Capterra, SoftwareSuggest and TrustRadius, 2024–2025. Quoted as published.',
+    eyebrow: 'Before you sign anything',
+    title: 'Compare the list, not the pitch.',
+    sub: 'Everything above this line is one system on one plan. We have not filled in anyone else’s column for them — take these ten questions to whoever you are paying now, and to us, and see which answers need a follow-up call.',
   },
   /* Checked against data/customers.json: every outlet on the list is in
      Mumbai or on the Western line out of it — Goregaon, Malad, Kandivali,

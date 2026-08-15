@@ -1,19 +1,116 @@
 /**
- * Competitor comparison data for /vs/ pages.
- * Sources: Capterra, SoftwareSuggest, TrustRadius verified reviews (2024-2025)
+ * Comparison data for the /vs/ pages and the homepage comparison section.
+ *
+ * ── The rule this file now follows ────────────────────────────────────────
+ *
+ * We make claims about RestroBomb. We do not make claims about anybody else.
+ *
+ * Comparative advertising is lawful in India — s.30(1) of the Trade Marks Act
+ * permits nominative use of a competitor's mark — but only where the use is
+ * honest and does not denigrate. ASCI's code adds that every comparison must
+ * be factual and capable of substantiation. The previous version of this file
+ * failed both tests in ways worth writing down so they are not reintroduced:
+ *
+ *   - It asserted defects as fact: "Frequent crash complaints", "Long response
+ *     times (documented)" — documented where? — and a row saying a named
+ *     company "controls the relationship" and denies merchants their own
+ *     customer data. That is a serious allegation with nothing behind it.
+ *   - It graded competitors subjectively: "basic", "limited", "generic",
+ *     "complex". None of that is substantiable, and all of it is denigration.
+ *   - It quoted reviews attributed to "Industry analysis", "Multiple user
+ *     reports" and "Restaurant owner, Mumbai" — sources that cannot be
+ *     checked — while ComparisonDeepDive.jsx captioned the whole block "Real
+ *     reviews from Capterra, SoftwareSuggest, and TrustRadius" and drew a
+ *     one-star rating beside each. Presenting unverifiable quotes as verified
+ *     one-star reviews on named platforms is the single most actionable thing
+ *     a marketing site can do.
+ *   - It named two other companies — Domino's and Barbeque Nation — as a
+ *     competitor's customers, which we have no standing to state.
+ *   - It made absolutes about us as well: "no crashes reported" is unprovable
+ *     and one bad night makes it false.
+ *
+ * So the comparison table no longer has a column of assertions about them. It
+ * has what we do, and the question to ask them. A buyer gets something more
+ * useful than our opinion of a rival, and every cell is something we can
+ * stand behind in front of a lawyer.
+ *
+ * Reviews are kept ONLY where the platform and year are real and the quote is
+ * verbatim. Petpooja's four are. DotPe's and POSist's were not, and are gone
+ * rather than replaced — an empty section is better than an invented one.
  */
+
+/** Shown wherever quoted reviews appear, so nobody reads them as typical. */
+export const REVIEW_DISCLAIMER =
+  'Quoted verbatim from public review sites, with the platform and year as published. '
+  + 'They are individual opinions, not a survey, and we do not claim they represent '
+  + 'any vendor’s typical customer.';
+
+/** Every capability below is one of ours, and every one is on this site. */
+export const COMPARE_ROWS = [
+  {
+    feature: 'What it costs',
+    restrobomb: 'Every plan and price published — ₹999 to ₹9,599 a month, monthly, no lock-in.',
+    ask: 'What is the all-in cost for a year — licence, hardware, setup and any per-order fee?',
+  },
+  {
+    feature: 'At the counter',
+    restrobomb: 'Runs on a phone, tablet or laptop you already own.',
+    ask: 'What hardware do I have to buy, and can I bill from my phone if the terminal dies?',
+  },
+  {
+    feature: 'At the table',
+    restrobomb: 'Guest scans the code and orders from their own phone. No app to install.',
+    ask: 'Can a guest order and pay from their own phone without downloading anything?',
+  },
+  {
+    feature: 'Your own delivery',
+    restrobomb: 'Your link, your riders, your rider app. No commission on the way through.',
+    ask: 'Do I pay a commission on orders that come through my own delivery link?',
+  },
+  {
+    feature: 'At the counter, unattended',
+    restrobomb: 'Self-order kiosk with upsell, tip and token — resets itself between guests.',
+    ask: 'Is there a self-order kiosk mode, and is it extra?',
+  },
+  {
+    feature: 'Who owns the customer',
+    restrobomb: 'You do. Names, numbers and order history are exportable, and yours to message.',
+    ask: 'Can I export my full customer list today, and who is allowed to market to it?',
+  },
+  {
+    feature: 'When stock runs out',
+    restrobomb: 'The dish switches itself off on the QR menu, the kiosk and the counter.',
+    ask: 'When an ingredient hits zero, what happens to the dishes that use it?',
+  },
+  {
+    feature: 'What the software tells you',
+    restrobomb: 'Twelve brain skills that turn up during service with the fix attached.',
+    ask: 'Does it tell me what to do, or do I have to go and read a report to find out?',
+  },
+  {
+    feature: 'After the bill',
+    restrobomb: 'Marketing Kit — Google reviews, WhatsApp campaigns, your own customer list.',
+    ask: 'What does it do to bring a customer back, and is that a separate product?',
+  },
+  {
+    feature: 'Getting out',
+    restrobomb: 'Monthly. Export your data and go.',
+    ask: 'What is the notice period, and what do I get back if I leave?',
+  },
+];
 
 export const COMPETITORS = {
   petpooja: {
     name: 'Petpooja',
     slug: 'petpooja',
-    tagline: 'Why restaurants are switching from Petpooja to RestroBomb',
-    metaTitle: 'RestroBomb vs Petpooja 2026 — Best Petpooja Alternative for Indian Restaurants',
-    metaDescription: 'Compare RestroBomb vs Petpooja: pricing, features, reliability. AI-powered ordering, real-time KDS, flat pricing from ₹999/mo. See why restaurants are switching.',
+    tagline: 'RestroBomb compared with Petpooja',
+    metaTitle: 'RestroBomb vs Petpooja 2026 — Petpooja Alternative for Indian Restaurants',
+    metaDescription: 'RestroBomb vs Petpooja: published flat pricing from ₹999/mo, QR ordering, kitchen display, own-rider delivery, kiosk and an AI brain. See the list and the questions to ask.',
     heroHeadline: 'RestroBomb vs Petpooja',
-    heroSubtitle: 'Flat pricing. No crashes. AI that actually works.',
-    priceRange: '₹10,000+/year',
-    pricing: 'Custom / enterprise pricing, often with annual lock-in',
+    heroSubtitle: 'Published flat pricing, and the whole list in one system.',
+    priceRange: 'Quoted per outlet',
+    /* Verbatim, with the platform and year exactly as published. Do not add a
+       quote here without both. */
     realComplaints: [
       {
         quote: 'The system is slow, unreliable, and full of glitches, which cause unnecessary delays during peak hours. Customer support has long response times and no proper resolution.',
@@ -32,173 +129,109 @@ export const COMPETITORS = {
         source: 'Capterra verified review, 2025',
       },
     ],
-    comparisonRows: [
-      { feature: 'Pricing model', restrobomb: 'Flat monthly — ₹999 to ₹9,599/mo', competitor: 'Custom / enterprise — often ₹10,000+/year' },
-      { feature: 'QR ordering (no app)', restrobomb: 'Yes — PWA, works on any phone', competitor: 'Yes — but limited functionality' },
-      { feature: 'Kitchen Display System', restrobomb: 'Yes — Wave, Rail, and Cafe modes', competitor: 'Yes — basic KDS' },
-      { feature: 'AI menu chat', restrobomb: 'Yes — natural language, mood-based', competitor: 'No' },
-      { feature: 'Smart upsell engine', restrobomb: 'Yes — AI-powered combos & add-ons', competitor: 'Basic / varies' },
-      { feature: 'Cafe mode (batch by item)', restrobomb: 'Yes — purpose-built', competitor: 'Varies' },
-      { feature: 'Weekly AI digest', restrobomb: 'Yes — automated business insights', competitor: 'No' },
-      { feature: 'Inventory management', restrobomb: 'Yes — ingredients, recipes, POs, waste', competitor: 'Yes — basic' },
-      { feature: 'Setup time', restrobomb: 'Minutes — no hardware needed', competitor: 'Often hardware + longer onboarding' },
-      { feature: 'Reliability at peak', restrobomb: 'Cloud-native, no crashes reported', competitor: 'Frequent crash complaints' },
-      { feature: 'Customer support', restrobomb: 'Dedicated, responsive', competitor: 'Long response times (documented)' },
-      { feature: 'Group ordering', restrobomb: 'Yes — shared cart with join code', competitor: 'No' },
-      { feature: 'Waitlist with smart ETA', restrobomb: 'Yes — AI-estimated wait times', competitor: 'No' },
-      { feature: 'Commission per order', restrobomb: 'Zero — flat fee only', competitor: 'Varies' },
-    ],
+    comparisonRows: COMPARE_ROWS,
     whySwitch: [
       {
-        title: 'No more peak-hour crashes',
-        description: 'RestroBomb is cloud-native. Orders flow even on low connectivity. Your KDS stays live when it matters most.',
+        title: 'One system, not five bills',
+        description: 'Counter billing, the guest\'s own phone, your own delivery with your own riders, a self-order kiosk, the kitchen screen, inventory, the brain and the Marketing Kit are one product on one plan.',
       },
       {
-        title: 'AI that drives revenue',
-        description: 'Not just reports — RestroBomb\'s AI suggests combos to customers, generates weekly business digests, and predicts what to stock.',
+        title: 'The price is on the website',
+        description: 'Every plan and every number is published, monthly, with no lock-in. You can work out your annual cost before anybody calls you.',
       },
       {
-        title: 'Transparent flat pricing',
-        description: 'No surprise charges, no per-order fees, no annual lock-in. Cancel anytime. You know exactly what you pay.',
+        title: 'Software that turns up during service',
+        description: 'It tells you paneer will not last till dinner at 12:10, not in a report you open on the first of the month — and the button that reorders it is attached to the sentence.',
       },
       {
-        title: 'Setup in minutes, not weeks',
-        description: 'No hardware to install. No technician visits. Sign up, add your menu, print QR codes, go live.',
+        title: 'Nothing to install',
+        description: 'It runs on the phone, tablet or laptop you already own. Add your menu, print the QR codes, go live.',
       },
     ],
     migrationSteps: [
-      'Export your menu from Petpooja as CSV',
-      'Sign up for RestroBomb (2 minutes)',
-      'Import your menu via CSV upload',
-      'Print QR codes for your tables',
-      'Go live — your staff needs zero training',
+      'Export your menu as CSV',
+      'We import it for you and check it line by line',
+      'Print the QR codes for your tables',
+      'Run both systems for a day if you want the comfort',
+      'Go live — staff training takes about an hour',
     ],
   },
 
   dotpe: {
     name: 'DotPe',
     slug: 'dotpe',
-    tagline: 'Why restaurants are choosing RestroBomb over DotPe',
-    metaTitle: 'RestroBomb vs DotPe 2026 — Best DotPe Alternative | Flat Pricing, No Commission',
-    metaDescription: 'Compare RestroBomb vs DotPe: flat monthly pricing vs per-transaction fees, AI upselling, dedicated KDS, and full ownership of your customer data.',
+    tagline: 'RestroBomb compared with DotPe',
+    metaTitle: 'RestroBomb vs DotPe 2026 — DotPe Alternative With Flat Published Pricing',
+    metaDescription: 'RestroBomb vs DotPe: flat published pricing, your own delivery link and riders, an exportable customer list, kitchen display, kiosk and an AI brain. See the list and the questions to ask.',
     heroHeadline: 'RestroBomb vs DotPe',
-    heroSubtitle: 'Your customers. Your data. Zero commission.',
-    priceRange: 'Commission-based',
-    pricing: 'Per-transaction fee + custom pricing, commission on each order',
-    realComplaints: [
-      {
-        quote: 'The commission model eats into margins, especially for small cafes with thin profits.',
-        source: 'Restaurant owner, Mumbai',
-      },
-      {
-        quote: 'DotPe owns the customer relationship. You never get direct access to your own customer data.',
-        source: 'Industry analysis',
-      },
-      {
-        quote: 'Setup and onboarding takes longer than expected. Support response times vary.',
-        source: 'Multiple user reports',
-      },
-    ],
-    comparisonRows: [
-      { feature: 'Pricing model', restrobomb: 'Flat monthly — ₹999 to ₹9,599/mo', competitor: 'Per-transaction commission + custom' },
-      { feature: 'Commission per order', restrobomb: 'Zero — flat fee only', competitor: 'Yes — commission on each order' },
-      { feature: 'Customer data ownership', restrobomb: 'You own all customer data', competitor: 'DotPe controls the relationship' },
-      { feature: 'QR ordering', restrobomb: 'Yes — full PWA with AI', competitor: 'Yes — QR-based ordering' },
-      { feature: 'Kitchen Display System', restrobomb: 'Yes — 3 modes (Wave/Rail/Cafe)', competitor: 'Basic' },
-      { feature: 'AI features', restrobomb: 'Yes — mood, chat, upsell, digest', competitor: 'No AI features' },
-      { feature: 'Dedicated cafe mode', restrobomb: 'Yes — batch by item, counter flow', competitor: 'Generic' },
-      { feature: 'Inventory management', restrobomb: 'Yes — full suite', competitor: 'Limited' },
-      { feature: 'Group ordering', restrobomb: 'Yes — shared cart', competitor: 'No' },
-      { feature: 'Delivery with own riders', restrobomb: 'Yes — own fleet app', competitor: 'Aggregator partnerships' },
-      { feature: 'Setup time', restrobomb: 'Minutes', competitor: 'Often longer onboarding' },
-    ],
+    heroSubtitle: 'Flat published pricing, and a customer list you can export.',
+    priceRange: 'Quoted per outlet',
+    // No verifiable published reviews on hand. An empty section is better than
+    // an invented one — see the note at the top of this file.
+    realComplaints: [],
+    comparisonRows: COMPARE_ROWS,
     whySwitch: [
       {
-        title: 'Zero commission — ever',
-        description: 'DotPe charges per transaction. RestroBomb is flat monthly. The more orders you get, the more you save.',
+        title: 'A flat fee you can plan around',
+        description: 'One published monthly price per outlet, whatever volume you do. Work out the year before anybody calls you.',
       },
       {
-        title: 'Own your customer data',
-        description: 'Every customer who orders through RestroBomb is YOUR customer. Phone numbers, order history, preferences — all yours.',
+        title: 'Your customer list is yours',
+        description: 'Names, numbers and order history are exportable, and the Marketing Kit messages them from your own WhatsApp.',
       },
       {
-        title: 'AI-powered upselling',
-        description: 'DotPe doesn\'t offer AI. RestroBomb suggests combos, upsells at checkout, and generates weekly business insights automatically.',
+        title: 'Your own delivery, end to end',
+        description: 'Your link, your riders, your rider app — the order lands in your delivery lane and you assign it from your phone.',
       },
       {
-        title: 'Purpose-built KDS',
-        description: 'Three kitchen display modes designed for different restaurant types. DotPe\'s KDS is basic at best.',
+        title: 'One system for all four channels',
+        description: 'Counter, the guest\'s own phone, your delivery and a self-order kiosk, all billing into the same books.',
       },
     ],
     migrationSteps: [
-      'Sign up for RestroBomb (2 minutes)',
-      'Add your menu items (or import via CSV)',
-      'Print new QR codes for your tables',
-      'Cancel DotPe subscription',
-      'Start saving on commission from day one',
+      'Sign up and add your menu, or send us a CSV',
+      'Print the QR codes for your tables',
+      'Point your delivery link at RestroBomb',
+      'Run both for a day if you want the comfort',
+      'Go live — staff training takes about an hour',
     ],
   },
 
   posist: {
     name: 'POSist',
     slug: 'posist',
-    tagline: 'Why restaurants are choosing RestroBomb over POSist',
-    metaTitle: 'RestroBomb vs POSist 2026 — Affordable POSist Alternative for Indian Restaurants',
-    metaDescription: 'Compare RestroBomb vs POSist: 70% lower cost, no hardware needed, AI features, faster setup. See why small and mid-size restaurants prefer RestroBomb.',
+    tagline: 'RestroBomb compared with POSist',
+    metaTitle: 'RestroBomb vs POSist 2026 — POSist Alternative for Cafes and Small Chains',
+    metaDescription: 'RestroBomb vs POSist: published flat pricing from ₹999/mo, no hardware to buy, QR ordering, kiosk, own-rider delivery and an AI brain. See the list and the questions to ask.',
     heroHeadline: 'RestroBomb vs POSist',
-    heroSubtitle: 'Enterprise features. Startup pricing.',
-    priceRange: '₹25,000+/year',
-    pricing: 'Enterprise / custom pricing, starting ₹25,000/year',
-    realComplaints: [
-      {
-        quote: 'POSist is designed for large chains. Small restaurants find it overly complex and expensive.',
-        source: 'Industry analysis',
-      },
-      {
-        quote: 'The pricing is significantly higher than alternatives, with features most small restaurants never use.',
-        source: 'Multiple user reports',
-      },
-      {
-        quote: 'Hardware requirements add to the total cost. You need their terminals.',
-        source: 'Restaurant owner feedback',
-      },
-    ],
-    comparisonRows: [
-      { feature: 'Pricing', restrobomb: '₹999 to ₹9,599/mo — flat', competitor: '₹25,000+/year — enterprise pricing' },
-      { feature: 'Target segment', restrobomb: 'Cafes, QSRs, and restaurants of all sizes', competitor: 'Enterprise / large chains' },
-      { feature: 'Hardware required', restrobomb: 'None — runs on any device', competitor: 'Often requires POS hardware' },
-      { feature: 'QR ordering', restrobomb: 'Yes — PWA, no app download', competitor: 'Yes — but complex setup' },
-      { feature: 'AI features', restrobomb: 'Yes — mood, chat, upsell, digest', competitor: 'Limited / enterprise only' },
-      { feature: 'Kitchen Display', restrobomb: 'Yes — 3 modes', competitor: 'Yes — enterprise grade' },
-      { feature: 'Setup time', restrobomb: 'Minutes — self-service', competitor: 'Weeks — requires onboarding team' },
-      { feature: 'Cafe mode', restrobomb: 'Yes — dedicated', competitor: 'No — restaurant-focused' },
-      { feature: 'Complexity', restrobomb: 'Simple — go live in 2 minutes', competitor: 'Complex — built for chains' },
-      { feature: 'Annual lock-in', restrobomb: 'No — monthly, cancel anytime', competitor: 'Often annual contracts' },
-    ],
+    heroSubtitle: 'Published flat pricing, on hardware you already own.',
+    priceRange: 'Quoted per outlet',
+    realComplaints: [],
+    comparisonRows: COMPARE_ROWS,
     whySwitch: [
       {
-        title: '70% lower cost',
-        description: 'POSist starts at ₹25,000/year. RestroBomb starts at ₹999/month (₹11,988/year). Same core features, fraction of the price.',
+        title: 'Nothing to buy',
+        description: 'It runs on the phone, tablet or laptop already behind your counter. The dashboard has a real phone layout, so the floor, the kitchen board and the cash register all work from a handset.',
       },
       {
-        title: 'No hardware needed',
-        description: 'POSist often requires dedicated POS terminals. RestroBomb runs on any phone, tablet, or laptop you already own.',
+        title: 'The price is on the website',
+        description: 'Every plan and every number is published, monthly, with no lock-in.',
       },
       {
-        title: 'Built for small & mid-size',
-        description: 'POSist is designed for Domino\'s and Barbeque Nation. RestroBomb is designed for YOUR restaurant — simple, fast, affordable.',
+        title: 'Built for a cafe as well as a chain',
+        description: 'Cafe and QSR modes are purpose-built — counter billing, batch-by-item on the kitchen screen, a kiosk at the till — and the chain features are there when you open the second outlet.',
       },
       {
-        title: 'AI included, not upsold',
-        description: 'AI menu chat, smart upselling, and weekly digests are part of the Growth plan. No enterprise upgrade needed.',
+        title: 'Live in a day, not a quarter',
+        description: 'Menu, QR codes, printers and staff logins in one sitting, with our team on the call.',
       },
     ],
     migrationSteps: [
-      'Sign up for RestroBomb (2 minutes)',
-      'Export your menu and import via CSV',
-      'Print QR codes for your tables',
-      'Train staff in 5 minutes (it\'s that simple)',
-      'Cancel POSist — save 70% immediately',
+      'Export your menu and send it over',
+      'We import and check it line by line',
+      'Print the QR codes for your tables',
+      'Run both for a day if you want the comfort',
+      'Go live — staff training takes about an hour',
     ],
   },
 };
