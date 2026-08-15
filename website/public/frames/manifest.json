@@ -225,90 +225,6 @@
         "y": 0.0792
       }
     },
-    "delivery/01-cart": {
-      "src": "/frames/delivery/01-cart.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 21650,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The delivery cart on a phone with the address filled in, a minimum order note and the delivery charge on its own line",
-      "caption": "Your link, your delivery charge, your minimum order",
-      "hotspot": {
-        "x": 0.5,
-        "y": 0.9028
-      }
-    },
-    "delivery/02-place": {
-      "src": "/frames/delivery/02-place.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 18680,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The delivery order confirmed on the guest’s phone with its progress rail and a ready-in estimate",
-      "caption": "They get live status — from you, not from an app",
-      "hotspot": {
-        "x": 0.5,
-        "y": 0.1552
-      }
-    },
-    "delivery/03-assign": {
-      "src": "/frames/delivery/03-assign.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 19690,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The delivery lane on the owner’s phone with a sheet open listing every rider on the team and their number",
-      "caption": "It lands in your delivery lane. Pick a rider",
-      "hotspot": {
-        "x": 0.2276,
-        "y": 0.6232
-      }
-    },
-    "delivery/04-sendout": {
-      "src": "/frames/delivery/04-sendout.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 31884,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The same lane with the rider’s name against the order and a send-out action beside it, next to the other runs already out",
-      "caption": "Assigned. One more tap sends it out",
-      "hotspot": {
-        "x": 0.3472,
-        "y": 0.4701
-      }
-    },
-    "delivery/05-rider": {
-      "src": "/frames/delivery/05-rider.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 17844,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The rider app listing runs to collect with their delivery addresses, above the ones already delivered",
-      "caption": "Your rider opens their own app — no marketplace account",
-      "hotspot": {
-        "x": 0.1976,
-        "y": 0.2832
-      }
-    },
-    "delivery/06-run": {
-      "src": "/frames/delivery/06-run.webp",
-      "width": 420,
-      "height": 909,
-      "bytes": 15322,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "A single delivery run showing the address, a call button, every item on the order and the total to collect",
-      "caption": "Address, items, total — and one tap to start the run",
-      "hotspot": {
-        "x": 0.5,
-        "y": 0.5474
-      }
-    },
     "floor-m/01-map": {
       "src": "/frames/floor-m/01-map.webp",
       "width": 420,
@@ -405,6 +321,62 @@
       "hotspot": {
         "x": 0.284,
         "y": 0.1182
+      }
+    },
+    "delivery/01-assign": {
+      "src": "/frames/delivery/01-assign.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 18568,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The delivery lane on the owner’s phone with a sheet open listing every rider on the team and their number",
+      "caption": "Every rider on your team, one tap away",
+      "hotspot": {
+        "x": 0.2276,
+        "y": 0.6232
+      }
+    },
+    "delivery/02-sendout": {
+      "src": "/frames/delivery/02-sendout.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 29578,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The same lane with the rider’s name against the order and a send-out action beside it, next to the other runs already out",
+      "caption": "Their name goes on the order, beside the runs already out",
+      "hotspot": {
+        "x": 0.3472,
+        "y": 0.4701
+      }
+    },
+    "delivery/03-rider": {
+      "src": "/frames/delivery/03-rider.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 21094,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The rider app listing runs to collect with their delivery addresses, above the ones already delivered",
+      "caption": "Their runs to collect, and the ones already dropped",
+      "hotspot": {
+        "x": 0.2003,
+        "y": 0.1742
+      }
+    },
+    "delivery/04-run": {
+      "src": "/frames/delivery/04-run.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 14388,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "A single delivery run showing the address, a call button, every item on the order and the total to collect",
+      "caption": "The address, every item, and the total to collect",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.5142
       }
     }
   }

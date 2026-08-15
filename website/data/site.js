@@ -46,7 +46,9 @@ export const SITE = {
   delivery: {
     eyebrow: 'Delivery you own',
     title: 'Your delivery. Your rider. Your margin.',
-    sub: 'It lands in your own delivery lane. You assign your own rider from your phone; they run it in an app that is yours. No marketplace account, no commission on the way through, and the customer stays yours to message afterwards.',
+    // Says out loud that the ordering half is the same screens as the section
+    // above, which is why this one does not show them again.
+    sub: 'They order from a link of your own — the same menu as the table QR. Everything after that is yours too: it lands in your delivery lane, you assign your own rider from your phone, and they run it in your app. No marketplace account, no commission on the way through, and the customer stays yours to message.',
     note: 'Demo data',
   },
   kiosk: {

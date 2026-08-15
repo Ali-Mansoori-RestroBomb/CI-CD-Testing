@@ -34,18 +34,16 @@ export const JOURNEYS = {
     { Char: CharCook, label: 'Straight to the kitchen', enter: 'fade', cta: 'Notify me' },
   ],
 
-  /* Does not open on the menu. The delivery menu and the table-QR menu are the
-     same screen bar one word, so leading with it made this read as a repeat of
-     the section above. It starts where delivery actually differs — the address
-     — and spends its middle on your own dispatch. */
+  /* No guest screens at all. The delivery menu, cart and confirmation are the
+     table-QR ones with a different label, and `guest` above already spends
+     four frames on that flow — so this starts after the order has arrived and
+     shows only the half that is yours: your lane, your rider, your app. */
   delivery: [
-    { Char: CharGuest, label: 'Your link, your rules', cta: 'Place order' },
-    // `cut` where the screen changes hands: nothing on the guest's phone gets
-    // pressed to produce the owner's, and a finger landing on a confirmation
-    // heading would be inventing an interaction.
-    { Char: CharGuest, label: 'Confirmed, tracked live', enter: 'fade', cut: true },
-    { Char: CharOwner, label: 'Your lane, your riders', enter: 'modal', cta: 'Pick a rider' },
+    { Char: CharOwner, label: 'It lands in your lane', cta: 'Pick a rider' },
     { Char: CharOwner, label: 'Assigned in one tap', enter: 'fade', cta: 'Send it out' },
+    // Sending it out is a real tap with a real consequence, but the
+    // consequence shows up on somebody else's phone — so it arrives as a fade,
+    // a cut between devices, rather than as a navigation.
     { Char: CharRider, label: 'Your rider, your app', enter: 'fade', cta: 'Open the run' },
     { Char: CharRider, label: 'One tap starts it', enter: 'open', cta: 'Picked up' },
   ],

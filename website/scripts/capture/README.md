@@ -186,7 +186,37 @@ open session is one with no `closedAt`.
 Keeping the live order count under five also matters: at five the guest menu
 swaps its wait estimate for a red "high demand — your order may take a bit
 longer" banner (`public.controller.js`, `rush`), which is a true thing to say
-and a bad thing to photograph.
+and a bad thing to photograph. Same for age badges — anything past ~20 minutes
+goes red in the lanes, so freshen every live order before a run:
+
+```bash
+mongosh "mongodb://127.0.0.1:27017/restrobomb_capture" --quiet --eval '
+  const now = Date.now();
+  db.orders.find({status:{$in:["received","preparing","ready","out_for_delivery"]}}).toArray()
+    .forEach((o,i) => {
+      const t = new Date(now - [4,7,11,15][i % 4]*60*1000);
+      db.orders.updateOne({_id:o._id},{$set:{createdAt:t, updatedAt:t}});
+    });
+'
+```
+
+The delivery sequence photographs an order **waiting for a rider**, and nothing
+else in the run creates one — it used to fall out of the guest frames that the
+sequence no longer has. Seed one by handing a finished run back to the lane:
+
+```bash
+mongosh "mongodb://127.0.0.1:27017/restrobomb_capture" --quiet --eval '
+  const src = db.orders.findOne({orderType:"delivery", "delivery.address":{$exists:true}});
+  const copy = Object.assign({}, src); delete copy._id;
+  copy.orderNumber = "ORD-0201";
+  copy.status = "ready";
+  copy.customerName = "Ananya";
+  copy.createdAt = copy.updatedAt = new Date(Date.now() - 3*60*1000);
+  copy.delivery = Object.assign({}, src.delivery, { riderId: null, riderName: null });
+  db.orders.deleteMany({orderNumber: "ORD-0201"});
+  db.orders.insertOne(copy);
+'
+```
 
 ```bash
 cd website

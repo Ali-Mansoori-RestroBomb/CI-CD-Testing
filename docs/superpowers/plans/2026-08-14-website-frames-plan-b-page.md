@@ -20,7 +20,7 @@ produced:
 | `floor` | Fast POS / SpotMap / KDS | 5 | wide |
 | `floor-m` | the same, at phone width | 4 | phone |
 | `guest` | customer PWA, table QR | 4 | phone |
-| `delivery` | customer PWA + dashboard + fleet PWA | 6 | phone |
+| `delivery` | dashboard dispatch + fleet PWA | 4 | phone |
 | `kiosk` | customer PWA kiosk route | 4 | tablet |
 | `marketing` | Marketing Kit owner UI | 3 | wide |
 | `marketing-m` | the same, at phone width | 3 | phone |
@@ -140,12 +140,18 @@ rendering both sets would double the DOM, and CSS cannot pick between two
 aspect ratios without the container jumping. Safe here because every sequence
 is below the fold and holds its frames back until scrolled to anyway.
 
-**The delivery section stopped repeating itself.** It used to open on the
-delivery menu, which is the table-QR menu bar one word, so two consecutive
-sections led with near-identical frames. It now starts where delivery actually
-differs — the address, the charge, the minimum — and spends its middle on the
-part no marketplace gives you: the order landing in your own lane, you
-assigning your own rider from your phone, and them running it in your app.
+**The delivery section shows no guest screens at all.** It first opened on the
+delivery menu — the table-QR menu with one word changed — so two consecutive
+sections led with the same picture. Trimming it to the cart and the
+confirmation was not enough: those are the same PWA screens too, in the same
+chrome, and they still read as a repeat. So the sequence now starts *after*
+the order has arrived and shows only the half that is yours — your lane, your
+rider, your app — with the copy saying plainly that the ordering half is the
+same menu as the table QR. Four frames, two apps, none of them the guest's.
+
+That leaves the section needing an unassigned delivery order to photograph,
+which the guest frames used to create as a side effect. The reset in
+README.md now seeds one.
 
 **Two overflow bugs, one cause.** The page was 536px wide on a 390px phone.
 A grid item's default `min-width` is `auto` — its content's min-content width —

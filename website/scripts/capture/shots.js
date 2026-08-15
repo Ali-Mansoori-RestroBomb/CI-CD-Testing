@@ -247,54 +247,17 @@ export const SHOTS = [
   },
 
   /* ── Delivery you run yourself ──
-     Deliberately does NOT open on the menu. The delivery menu and the table-QR
-     menu are the same screen bar one word, and leading with it made this
-     section read as a repeat of the one above. What is actually different
-     about delivery is the address, the dispatch and the rider — so it starts
-     at the address and spends its middle on the part no marketplace gives you:
-     assigning your own rider from your own phone. Order matters, and this one
-     spans three apps: the guest's order in 01 is what 02 then has to dispatch. */
+     Shows no guest screens at all. The delivery menu, cart and confirmation are
+     the table-QR ones with a different label on them, and the section above
+     already spends four frames on that flow — running them again here made two
+     consecutive sections open on near-identical pictures. What is actually
+     yours about delivery is everything after the order arrives: your lane,
+     your rider, your app. So the sequence starts at the dispatch.
+
+     Needs an unassigned delivery order in the lane to photograph; see the
+     reset in README.md. */
   {
-    id: 'delivery/01-cart',
-    app: 'pwa',
-    route: '/r/{rid}/delivery',
-    viewport: PHONE_VIEWPORT,
-    dpr: 2,
-    waitFor: 'text:Curated for you',
-    actions: [
-      { type: 'click', target: 'role:button/Add' },
-      // The upsell sheet covers the bottom nav; the guest section is where
-      // that gets its own frame, so here it is simply dismissed.
-      { type: 'click', target: 'text:No thanks' },
-      { type: 'click', target: 'text:Cart' },
-      { type: 'fill', target: 'placeholder:Address', value: '12 Turner Road, Bandra West' },
-      { type: 'fill', target: 'placeholder:Pin code', value: '400050' },
-      { type: 'fill', target: 'placeholder:Phone', value: '9820011122' },
-      { type: 'fill', target: 'placeholder:Name', value: 'Ananya' },
-    ],
-    hotspotFrom: 'text:Place order',
-    clip: PHONE_CLIP,
-    width: PHONE_WIDTH,
-    alt: 'The delivery cart on a phone with the address filled in, a minimum order note and the delivery charge on its own line',
-    caption: 'Your link, your delivery charge, your minimum order',
-  },
-  {
-    id: 'delivery/02-place',
-    app: 'pwa',
-    route: '/r/{rid}/delivery',
-    viewport: PHONE_VIEWPORT,
-    dpr: 2,
-    continues: true,
-    waitFor: 'text:Order confirmed',
-    actions: [{ type: 'click', target: 'text:Place order' }],
-    hotspotFrom: 'text:Order confirmed',
-    clip: PHONE_CLIP,
-    width: PHONE_WIDTH,
-    alt: 'The delivery order confirmed on the guest’s phone with its progress rail and a ready-in estimate',
-    caption: 'They get live status — from you, not from an app',
-  },
-  {
-    id: 'delivery/03-assign',
+    id: 'delivery/01-assign',
     app: 'dashboard',
     route: '/qsr-pos',
     viewport: PHONE_VIEWPORT,
@@ -312,10 +275,12 @@ export const SHOTS = [
     clip: PHONE_CLIP,
     width: PHONE_WIDTH,
     alt: 'The delivery lane on the owner’s phone with a sheet open listing every rider on the team and their number',
-    caption: 'It lands in your delivery lane. Pick a rider',
+    // Captions describe the frame; the journey label and the tap prompt carry
+    // the narration. Repeating the label here just says it twice.
+    caption: 'Every rider on your team, one tap away',
   },
   {
-    id: 'delivery/04-sendout',
+    id: 'delivery/02-sendout',
     app: 'dashboard',
     route: '/qsr-pos',
     viewport: PHONE_VIEWPORT,
@@ -327,10 +292,10 @@ export const SHOTS = [
     clip: PHONE_CLIP,
     width: PHONE_WIDTH,
     alt: 'The same lane with the rider’s name against the order and a send-out action beside it, next to the other runs already out',
-    caption: 'Assigned. One more tap sends it out',
+    caption: 'Their name goes on the order, beside the runs already out',
   },
   {
-    id: 'delivery/05-rider',
+    id: 'delivery/03-rider',
     app: 'fleet',
     route: '/login',
     viewport: PHONE_VIEWPORT,
@@ -341,10 +306,10 @@ export const SHOTS = [
     clip: PHONE_CLIP,
     width: PHONE_WIDTH,
     alt: 'The rider app listing runs to collect with their delivery addresses, above the ones already delivered',
-    caption: 'Your rider opens their own app — no marketplace account',
+    caption: 'Their runs to collect, and the ones already dropped',
   },
   {
-    id: 'delivery/06-run',
+    id: 'delivery/04-run',
     app: 'fleet',
     route: '/login',
     viewport: PHONE_VIEWPORT,
@@ -356,7 +321,7 @@ export const SHOTS = [
     clip: PHONE_CLIP,
     width: PHONE_WIDTH,
     alt: 'A single delivery run showing the address, a call button, every item on the order and the total to collect',
-    caption: 'Address, items, total — and one tap to start the run',
+    caption: 'The address, every item, and the total to collect',
   },
 
   // ── The counter kiosk ──
