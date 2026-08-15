@@ -32,6 +32,6 @@
     "Virar",
     "bhyander"
   ],
-  "criteria": "active plan, not suspended, at least one order in the last 30 days",
-  "fetchedAt": "2026-08-15T08:47:34.423Z"
+  "criteria": "not one of ours, active plan, not suspended, at least one order in the last 30 days",
+  "fetchedAt": "2026-08-15T08:56:10.379Z"
 }

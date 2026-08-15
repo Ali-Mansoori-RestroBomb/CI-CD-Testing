@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test": "node --test lib/*.test.js",
     "stats": "node scripts/fetch-stats.mjs",
+    "tenants": "node scripts/list-tenants.mjs",
     "og": "node scripts/make-og.mjs",
     "capture:preflight": "node scripts/capture/preflight.mjs",
     "capture": "node scripts/capture/capture.mjs",

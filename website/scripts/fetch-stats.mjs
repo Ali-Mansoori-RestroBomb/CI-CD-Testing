@@ -45,14 +45,28 @@ function getUri() {
 }
 
 /**
- * Tenants that exist for our own purposes rather than for a customer's.
- * Matching on name is crude, so every exclusion is printed rather than
- * silently applied — a real restaurant called "Test Kitchen" should be caught
- * by a human reading the output, not by the regex being cleverer.
+ * Tenants that exist for our own purposes rather than for a customer's, listed
+ * by name in data/excluded-tenants.json. See that file for why it is a list
+ * and not a regex.
  */
-const NOT_A_CUSTOMER = /\b(demo|test|sample|dummy|dev|staging|trial|corner cafe|restrobomb|widski)\b/i;
+const EXCLUDED = JSON.parse(readFileSync(resolve(here, '../data/excluded-tenants.json'), 'utf8'));
+const notACustomer = (name) => {
+  const n = (name || '').trim();
+  if (n in EXCLUDED.exact) return EXCLUDED.exact[n];
+  for (const [prefix, why] of Object.entries(EXCLUDED.prefixes)) {
+    if (n.startsWith(prefix)) return why;
+  }
+  return null;
+};
 
-/** A brand is on the page only if it actually traded recently. */
+/**
+ * An outlet is "live" if it took an order in the last 30 days.
+ *
+ * It used to mean "has an active plan", which counted twelve Playwright
+ * fixtures, a tenant called TestBomb, our own account and a sales-demo café as
+ * live restaurants — 41 of them, when 21 were actually trading. A plan flag
+ * says somebody is set up. An order says somebody is open.
+ */
 const TRADING_DAYS = 30;
 
 /**
@@ -70,19 +84,17 @@ const db = client.db();
 
 const since = new Date(Date.now() - TRADING_DAYS * 24 * 60 * 60 * 1000);
 
-// The headline counts exclude our own tenants too, not just the marquee. Demo
-// accounts built for sales pitches carry real orders, and counting them makes
+// The headline counts exclude our own tenants too, not just the marquee. Our
+// test fixtures and demo accounts carry real orders, and counting them makes
 // "orders processed" a number about us rather than about our customers.
-const internalIds = (await db.collection('restaurants')
-  .find({}, { projection: { name: 1 } })
-  .toArray())
-  .filter((r) => NOT_A_CUSTOMER.test(r.name || ''))
-  .map((r) => r._id);
+const internal = (await db.collection('restaurants').find({}, { projection: { name: 1 } }).toArray())
+  .map((r) => ({ ...r, why: notACustomer(r.name) }))
+  .filter((r) => r.why);
+const internalIds = internal.map((r) => r._id);
 
 const realTenant = { restaurantId: { $nin: internalIds } };
 
-const [outletsLive, ordersProcessed, billsGenerated] = await Promise.all([
-  db.collection('restaurants').countDocuments({ 'plan.isActive': true, _id: { $nin: internalIds } }),
+const [ordersProcessed, billsGenerated] = await Promise.all([
   db.collection('orders').countDocuments(realTenant),
   db.collection('orders').countDocuments({ ...realTenant, status: { $in: ['served', 'delivered'] } }),
 ]);
@@ -108,12 +120,16 @@ const assessed = restaurants.map((r) => {
     last: a.last ? new Date(a.last) : null,
     activePlan: r.plan?.isActive === true,
     suspended: r.isSuspended === true,
-    internal: NOT_A_CUSTOMER.test(name),
+    internal: notACustomer(name),
   };
 });
 
-const trading = assessed.filter((r) => r.last && r.last >= since && !r.suspended);
-const publishable = trading.filter((r) => r.activePlan && !r.internal && r.name);
+// "Live" is the trading test, applied to customers only. Everything the site
+// publishes — the outlet count and the marquee alike — comes off this one set,
+// so the number under the hero and the names above it cannot disagree.
+const live = assessed.filter((r) => !r.internal && !r.suspended && r.last && r.last >= since);
+const publishable = live.filter((r) => r.activePlan && r.name);
+const outletsLive = live.length;
 
 // Dedupe after mapping, so a chain's outlets collapse into one brand, and
 // order by volume rather than alphabetically — a chain's four outlets add up,
@@ -126,9 +142,12 @@ for (const r of publishable) {
 const names = [...byBrand.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
 const cities = [...new Set(publishable.map((r) => r.city).filter(Boolean))].sort();
 
+console.log(`\n${assessed.length} tenants, of which ${internal.length} are ours and excluded everywhere:`);
+for (const r of internal) console.log(`  ${r.name} — ${r.why}`);
 console.log(
-  `\n${assessed.length} tenants (${internalIds.length} of them ours, excluded everywhere) · `
-  + `${outletsLive} customer outlets on an active plan · ${trading.length} traded in the last ${TRADING_DAYS} days\n`,
+  `\n${assessed.filter((r) => !r.internal).length} customer tenants · `
+  + `${assessed.filter((r) => !r.internal && r.activePlan).length} on an active plan · `
+  + `${outletsLive} took an order in the last ${TRADING_DAYS} days — that last one is what the page calls live\n`,
 );
 
 console.log(`publishing ${names.length} brand${names.length === 1 ? '' : 's'} from ${publishable.length} outlets:`);
@@ -147,12 +166,23 @@ if (unmapped.length) {
   console.log(`  ${unmapped.join('\n  ')}`);
 }
 
-const excluded = trading.filter((r) => !publishable.includes(r));
-if (excluded.length) {
-  console.log('\nexcluded (traded recently but not published):');
-  for (const r of excluded) {
-    const why = [r.internal && 'looks internal', !r.activePlan && 'plan inactive', !r.name && 'unnamed'].filter(Boolean);
-    console.log(`  ${r.name || '(unnamed)'} — ${why.join(', ')}`);
+const heldBack = live.filter((r) => !publishable.includes(r));
+if (heldBack.length) {
+  console.log('\ntrading, but not named on the page:');
+  for (const r of heldBack) {
+    console.log(`  ${r.name || '(unnamed)'} — ${[!r.activePlan && 'plan inactive', !r.name && 'unnamed'].filter(Boolean).join(', ')}`);
+  }
+}
+
+// Real restaurants that have simply gone quiet. Not counted as live, not
+// named — but worth seeing, because a customer going dark is news.
+const dormant = assessed
+  .filter((r) => !r.internal && r.orders > 0 && (!r.last || r.last < since))
+  .sort((a, b) => b.orders - a.orders);
+if (dormant.length) {
+  console.log(`\n${dormant.length} customer${dormant.length === 1 ? '' : 's'} with orders but none in the last ${TRADING_DAYS} days:`);
+  for (const r of dormant) {
+    console.log(`  ${String(r.orders).padStart(6)} orders · last ${r.last.toISOString().slice(0, 10)} · ${r.name}`);
   }
 }
 
@@ -163,9 +193,10 @@ const stats = {
   outletsLive,
   ordersProcessed,
   billsGenerated,
-  // Not rendered. Recorded because "on an active plan" and "actually taking
-  // orders" are different numbers, and the gap is worth being able to see.
-  outletsTrading: trading.length,
+  // Not rendered. Recorded because "set up on a plan" and "actually taking
+  // orders" are different numbers, and the gap is the thing worth watching.
+  outletsOnAPlan: assessed.filter((r) => !r.internal && r.activePlan).length,
+  brandsLive: names.length,
   fetchedAt: new Date().toISOString(),
 };
 writeFileSync(resolve(here, '../data/stats.json'), `${JSON.stringify(stats, null, 2)}\n`);
@@ -175,7 +206,7 @@ writeFileSync(
   `${JSON.stringify({
     names,
     cities,
-    criteria: `active plan, not suspended, at least one order in the last ${TRADING_DAYS} days`,
+    criteria: `not one of ours, active plan, not suspended, at least one order in the last ${TRADING_DAYS} days`,
     fetchedAt: new Date().toISOString(),
   }, null, 2)}\n`,
 );
