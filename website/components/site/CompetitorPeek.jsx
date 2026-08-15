@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { COMPETITORS, COMPARE_ROWS, REVIEW_DISCLAIMER } from '../../data/competitors';
+import { COMPETITORS, COMPARE_ROWS } from '../../data/competitors';
 
 /**
  * The homepage comparison.
@@ -16,25 +16,13 @@ import { COMPETITORS, COMPARE_ROWS, REVIEW_DISCLAIMER } from '../../data/competi
  * about each one. A buyer gets something more useful than our opinion of a
  * rival, and every word is something we can stand behind.
  *
- * Published reviews still appear, verbatim, with their platform and year, and
- * with a disclaimer that they are individual opinions rather than a survey.
- * Quotes are only ever shown for a vendor where the platform and year are
- * real — an empty section beats an invented one.
+ * There are no competitor reviews here either. Choosing which of a stranger's
+ * reviews to reprint is a claim about that company made by the act of choosing,
+ * however verbatim each quote is, and it is not one we can substantiate.
  */
 const VS = ['petpooja', 'dotpe', 'posist'];
 
 export default function CompetitorPeek() {
-  // Only vendors whose quotes carry a checkable platform and year.
-  const quoted = VS.map((k) => COMPETITORS[k]).filter((c) => c.realComplaints.length > 0);
-  const quotes = quoted.flatMap((c) =>
-    // One per platform, so a pair does not read as one disgruntled reviewer on
-    // one site — two of the four cited Petpooja reviews are SoftwareSuggest.
-    c.realComplaints
-      .filter((q, i, all) => all.findIndex((o) => o.source.split(' ')[0] === q.source.split(' ')[0]) === i)
-      .slice(0, 2)
-      .map((q) => ({ ...q, vendor: c.name })),
-  );
-
   return (
     <div>
       <div className="overflow-x-auto">
@@ -76,26 +64,6 @@ export default function CompetitorPeek() {
         ))}
       </div>
 
-      {quotes.length > 0 && (
-        <div className="mt-10 border-t border-glassline pt-7">
-          <h3 className="text-[11px] font-medium uppercase tracking-[.14em] text-low">
-            Published reviews, quoted verbatim
-          </h3>
-          <div className="mt-5 grid gap-5 sm:grid-cols-2">
-            {quotes.map((q) => (
-              /* Keyed by the quote, not the source: two of the four cited
-                 Petpooja reviews are the same SoftwareSuggest issue. */
-              <figure key={q.quote} className="border-l-2 border-glassline pl-5">
-                <blockquote className="text-[13.5px] leading-relaxed text-mid">“{q.quote}”</blockquote>
-                <figcaption className="mt-2 text-[11.5px] text-low">
-                  {q.vendor} · {q.source}
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-          <p className="mt-5 max-w-[640px] text-[11.5px] leading-relaxed text-low">{REVIEW_DISCLAIMER}</p>
-        </div>
-      )}
     </div>
   );
 }

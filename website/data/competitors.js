@@ -1,51 +1,53 @@
 /**
- * Comparison data for the /vs/ pages and the homepage comparison section.
+ * Content for the /vs/ pages and the homepage comparison section.
  *
- * ── The rule this file now follows ────────────────────────────────────────
+ * ── The rule this file follows ────────────────────────────────────────────
  *
  * We make claims about RestroBomb. We do not make claims about anybody else.
  *
  * Comparative advertising is lawful in India — s.30(1) of the Trade Marks Act
  * permits nominative use of a competitor's mark — but only where the use is
- * honest and does not denigrate. ASCI's code adds that every comparison must
- * be factual and capable of substantiation. The previous version of this file
- * failed both tests in ways worth writing down so they are not reintroduced:
+ * honest and does not denigrate, and ASCI's code adds that every comparison
+ * must be factual and capable of substantiation. An earlier version of this
+ * file failed both tests in ways worth keeping written down so they are not
+ * reintroduced:
  *
  *   - It asserted defects as fact: "Frequent crash complaints", "Long response
  *     times (documented)" — documented where? — and a row saying a named
  *     company "controls the relationship" and denies merchants their own
- *     customer data. That is a serious allegation with nothing behind it.
+ *     customer data. A serious allegation with nothing behind it.
  *   - It graded competitors subjectively: "basic", "limited", "generic",
  *     "complex". None of that is substantiable, and all of it is denigration.
  *   - It quoted reviews attributed to "Industry analysis", "Multiple user
- *     reports" and "Restaurant owner, Mumbai" — sources that cannot be
- *     checked — while ComparisonDeepDive.jsx captioned the whole block "Real
- *     reviews from Capterra, SoftwareSuggest, and TrustRadius" and drew a
- *     one-star rating beside each. Presenting unverifiable quotes as verified
- *     one-star reviews on named platforms is the single most actionable thing
- *     a marketing site can do.
+ *     reports" and "Restaurant owner, Mumbai" — sources nobody can check —
+ *     under a heading reading "Real reviews from Capterra, SoftwareSuggest and
+ *     TrustRadius", each with a one-star rating drawn beside it. Presenting
+ *     unverifiable quotes as verified one-star reviews on named platforms is
+ *     the single most actionable thing a marketing page can do.
  *   - It named two other companies — Domino's and Barbeque Nation — as a
  *     competitor's customers, which we have no standing to state.
- *   - It made absolutes about us as well: "no crashes reported" is unprovable
- *     and one bad night makes it false.
+ *   - It made absolutes about us too: "no crashes reported" is unprovable, and
+ *     one bad night makes it false.
  *
- * So the comparison table no longer has a column of assertions about them. It
- * has what we do, and the question to ask them. A buyer gets something more
- * useful than our opinion of a rival, and every cell is something we can
- * stand behind in front of a lawyer.
+ * ── Why there are no competitor reviews at all now ────────────────────────
  *
- * Reviews are kept ONLY where the platform and year are real and the quote is
- * verbatim. Petpooja's four are. DotPe's and POSist's were not, and are gone
- * rather than replaced — an empty section is better than an invented one.
+ * A previous pass kept four Petpooja quotes on the grounds that the platform
+ * and year were real. They are gone as well, and the reasoning is worth
+ * stating because it is a judgement, not a rule someone handed down:
+ *
+ * Selecting which of a stranger's reviews to reprint IS a claim about that
+ * company — the claim being "this is what their customers think" — and it is
+ * a claim made by the act of choosing, no matter how verbatim each quote is.
+ * We cannot substantiate that claim, we would not accept it aimed at us, and
+ * "we quoted it accurately" is a defence to misquotation, not to the
+ * impression the section as a whole creates.
+ *
+ * If we ever want reviews back, the bar is: the URL of each review on file,
+ * the sample not cherry-picked, and someone who is comfortable defending the
+ * selection. Until then the comparison stands on what we do.
  */
 
-/** Shown wherever quoted reviews appear, so nobody reads them as typical. */
-export const REVIEW_DISCLAIMER =
-  'Quoted verbatim from public review sites, with the platform and year as published. '
-  + 'They are individual opinions, not a survey, and we do not claim they represent '
-  + 'any vendor’s typical customer.';
-
-/** Every capability below is one of ours, and every one is on this site. */
+/** Every capability below is one of ours, and every one is elsewhere on this site. */
 export const COMPARE_ROWS = [
   {
     feature: 'What it costs',
@@ -99,45 +101,52 @@ export const COMPARE_ROWS = [
   },
 ];
 
+/* Asked on every /vs/ page, because they are the questions a switcher actually
+   has. Answers stay about us; the one question that is really about the other
+   vendor is answered by saying we will not answer it. */
+const SHARED_FAQS = (name) => [
+  {
+    q: `Why is there no column saying what ${name} does?`,
+    a: `Because we would be characterising somebody else's product from the outside, and getting one line wrong would be both unfair and actionable. Their pricing, their roadmap and their limits are theirs to state. What we can do is publish ours in full and hand you the questions that expose a difference either way — including where the answer favours them.`,
+  },
+  {
+    q: 'Can we run both for a while?',
+    a: 'Yes, and plenty of people do for a day or two. Take orders on both, compare the day\'s totals at close, and switch fully when the numbers match. Nothing about our side depends on you having cancelled anything first.',
+  },
+  {
+    q: 'What happens to our data if we leave?',
+    a: 'You export it — menu, orders, customers, stock — and go. We are monthly, so leaving is a decision you make once rather than a contract you wait out.',
+  },
+  {
+    q: 'Do you charge per outlet or per device?',
+    a: 'Per outlet. Add as many devices as you want — counter, kitchen screen, a manager\'s phone, a kiosk at the till — without the bill moving.',
+  },
+];
+
 export const COMPETITORS = {
   petpooja: {
     name: 'Petpooja',
     slug: 'petpooja',
-    tagline: 'RestroBomb compared with Petpooja',
-    metaTitle: 'RestroBomb vs Petpooja 2026 — Petpooja Alternative for Indian Restaurants',
-    metaDescription: 'RestroBomb vs Petpooja: published flat pricing from ₹999/mo, QR ordering, kitchen display, own-rider delivery, kiosk and an AI brain. See the list and the questions to ask.',
-    heroHeadline: 'RestroBomb vs Petpooja',
-    heroSubtitle: 'Published flat pricing, and the whole list in one system.',
-    priceRange: 'Quoted per outlet',
-    /* Verbatim, with the platform and year exactly as published. Do not add a
-       quote here without both. */
-    realComplaints: [
-      {
-        quote: 'The system is slow, unreliable, and full of glitches, which cause unnecessary delays during peak hours. Customer support has long response times and no proper resolution.',
-        source: 'SoftwareSuggest verified review, 2025',
-      },
-      {
-        quote: 'Many features were overpromised during sales but underdelivered in reality, making it difficult to manage day-to-day operations smoothly.',
-        source: 'SoftwareSuggest verified review, 2025',
-      },
-      {
-        quote: 'The online item on/off and add-on features sometimes do not work properly, causing frustration.',
-        source: 'TrustRadius verified review',
-      },
-      {
-        quote: 'Nothing. We used to be a genuine customer for many years but recent careless behaviour is pathetic. They take advance payment and do not respond.',
-        source: 'Capterra verified review, 2025',
-      },
-    ],
-    comparisonRows: COMPARE_ROWS,
-    whySwitch: [
+    tagline: 'RestroBomb vs Petpooja',
+    metaTitle: 'RestroBomb vs Petpooja — A Petpooja Alternative, Priced in Public',
+    metaDescription:
+      'What RestroBomb does, and the questions to put to Petpooja. Flat pricing from ₹999/mo, QR ordering, kitchen display, own-rider delivery, kiosk and an AI brain.',
+
+    title: 'The whole list, on one plan,',
+    titleAccent: 'at a price you can read.',
+    sub: 'Counter billing, the guest’s own phone, your own delivery with your own riders, a self-order kiosk, the kitchen screen, inventory, the brain and the Marketing Kit. One product, one monthly number, published on this site.',
+
+    rows: COMPARE_ROWS,
+
+    whyTitle: 'Why people move',
+    why: [
       {
         title: 'One system, not five bills',
-        description: 'Counter billing, the guest\'s own phone, your own delivery with your own riders, a self-order kiosk, the kitchen screen, inventory, the brain and the Marketing Kit are one product on one plan.',
+        description: 'Every channel a restaurant sells through bills into the same books, on the same plan. Nothing on this list is a module you find out about after you have signed.',
       },
       {
         title: 'The price is on the website',
-        description: 'Every plan and every number is published, monthly, with no lock-in. You can work out your annual cost before anybody calls you.',
+        description: 'Every plan and every number is published, monthly, with no lock-in. You can work out your annual cost tonight without booking a call first.',
       },
       {
         title: 'Software that turns up during service',
@@ -145,93 +154,144 @@ export const COMPETITORS = {
       },
       {
         title: 'Nothing to install',
-        description: 'It runs on the phone, tablet or laptop you already own. Add your menu, print the QR codes, go live.',
+        description: 'It runs on the phone, tablet or laptop already behind your counter. Add your menu, print the QR codes, go live.',
       },
     ],
-    migrationSteps: [
-      'Export your menu as CSV',
-      'We import it for you and check it line by line',
-      'Print the QR codes for your tables',
-      'Run both systems for a day if you want the comfort',
-      'Go live — staff training takes about an hour',
+
+    migrationNote: 'Most cafes are taking live orders the same afternoon. A larger kitchen with a long menu and printers to pair takes a day.',
+    migration: [
+      'Export your menu as a CSV — we will tell you which columns we need.',
+      'We import it and read it back to you line by line, prices and variants included.',
+      'Print the QR codes for your tables and pair the kitchen printer.',
+      'Run both systems for a service if you want the comfort of comparing the totals.',
+      'Go live. Staff training is about an hour, because the counter screen is the whole job.',
     ],
+
+    faqs: [
+      {
+        q: 'We have years of history in our current system. Does it come across?',
+        a: 'Your menu, your items and your customer list do, and that is what you operate on from day one. Historical order-by-order data usually stays where it is — export it before you close the account, and keep it as the archive it is.',
+      },
+      ...SHARED_FAQS('Petpooja'),
+    ],
+
+    close: {
+      title: 'Put the two side by side.',
+      sub: 'Fifteen minutes on your own menu, and you can judge it on your own screens rather than on ours.',
+    },
   },
 
   dotpe: {
     name: 'DotPe',
     slug: 'dotpe',
-    tagline: 'RestroBomb compared with DotPe',
-    metaTitle: 'RestroBomb vs DotPe 2026 — DotPe Alternative With Flat Published Pricing',
-    metaDescription: 'RestroBomb vs DotPe: flat published pricing, your own delivery link and riders, an exportable customer list, kitchen display, kiosk and an AI brain. See the list and the questions to ask.',
-    heroHeadline: 'RestroBomb vs DotPe',
-    heroSubtitle: 'Flat published pricing, and a customer list you can export.',
-    priceRange: 'Quoted per outlet',
-    // No verifiable published reviews on hand. An empty section is better than
-    // an invented one — see the note at the top of this file.
-    realComplaints: [],
-    comparisonRows: COMPARE_ROWS,
-    whySwitch: [
+    tagline: 'RestroBomb vs DotPe',
+    metaTitle: 'RestroBomb vs DotPe — A DotPe Alternative With a Flat Published Price',
+    metaDescription:
+      'What RestroBomb does, and the questions to put to DotPe. A flat published monthly price, your own delivery link and riders, and a customer list you can export today.',
+
+    title: 'A flat monthly number,',
+    titleAccent: 'and a customer list that is yours.',
+    sub: 'One published price per outlet whatever volume you do. Your own delivery link, your own riders, your own rider app — and names, numbers and order history you can export today and message from your own WhatsApp.',
+
+    rows: COMPARE_ROWS,
+
+    whyTitle: 'Why people move',
+    why: [
       {
         title: 'A flat fee you can plan around',
-        description: 'One published monthly price per outlet, whatever volume you do. Work out the year before anybody calls you.',
+        description: 'One published monthly price per outlet, whatever volume you do. A busy December costs the same as a quiet August, so the number goes into your budget rather than into a spreadsheet of estimates.',
       },
       {
         title: 'Your customer list is yours',
-        description: 'Names, numbers and order history are exportable, and the Marketing Kit messages them from your own WhatsApp.',
+        description: 'Names, numbers and order history are exportable, and the Marketing Kit messages them from your own WhatsApp number rather than from ours. The relationship is between you and the person who ate your food.',
       },
       {
         title: 'Your own delivery, end to end',
-        description: 'Your link, your riders, your rider app — the order lands in your delivery lane and you assign it from your phone.',
+        description: 'Your link, your riders, your rider app. The order lands in your delivery lane, you assign it from your phone, and the customer follows it without an aggregator in the middle.',
       },
       {
         title: 'One system for all four channels',
-        description: 'Counter, the guest\'s own phone, your delivery and a self-order kiosk, all billing into the same books.',
+        description: 'Counter, the guest’s own phone, your delivery and a self-order kiosk, all billing into the same books and the same reports.',
       },
     ],
-    migrationSteps: [
-      'Sign up and add your menu, or send us a CSV',
-      'Print the QR codes for your tables',
-      'Point your delivery link at RestroBomb',
-      'Run both for a day if you want the comfort',
-      'Go live — staff training takes about an hour',
+
+    migrationNote: 'The delivery link is the piece that needs planning — everything else can be live before it.',
+    migration: [
+      'Sign up and add your menu, or send us a CSV and we will do it.',
+      'Print the QR codes for your tables and set up the counter.',
+      'Add your riders and get them onto the rider app — it is a phone login, nothing to install.',
+      'Point your delivery link at RestroBomb when you are ready, not before.',
+      'Go live. Staff training is about an hour.',
     ],
+
+    faqs: [
+      {
+        q: 'We get orders from Swiggy and Zomato too. Where do those go?',
+        a: 'Into the same order list and the same kitchen screen as everything else, so your staff work one queue instead of three tablets. That runs through a connector on the counter PC and is switched on per outlet — worth a conversation about your specific setup.',
+      },
+      ...SHARED_FAQS('DotPe'),
+    ],
+
+    close: {
+      title: 'See your own delivery flow end to end.',
+      sub: 'Fifteen minutes: your menu behind a link, an order placed, a rider assigned, the customer tracking it.',
+    },
   },
 
   posist: {
     name: 'POSist',
     slug: 'posist',
-    tagline: 'RestroBomb compared with POSist',
-    metaTitle: 'RestroBomb vs POSist 2026 — POSist Alternative for Cafes and Small Chains',
-    metaDescription: 'RestroBomb vs POSist: published flat pricing from ₹999/mo, no hardware to buy, QR ordering, kiosk, own-rider delivery and an AI brain. See the list and the questions to ask.',
-    heroHeadline: 'RestroBomb vs POSist',
-    heroSubtitle: 'Published flat pricing, on hardware you already own.',
-    priceRange: 'Quoted per outlet',
-    realComplaints: [],
-    comparisonRows: COMPARE_ROWS,
-    whySwitch: [
+    tagline: 'RestroBomb vs POSist',
+    metaTitle: 'RestroBomb vs POSist — A POSist Alternative With No Hardware to Buy',
+    metaDescription:
+      'What RestroBomb does, and the questions to put to POSist. Published flat pricing from ₹999/mo on hardware you already own, with QR ordering, a kiosk and an AI brain.',
+
+    title: 'No terminal to buy,',
+    titleAccent: 'and no quarter-long rollout.',
+    sub: 'It runs on the phone, tablet or laptop already behind your counter. Cafe and QSR modes are purpose-built rather than a large-format system with the difficult parts turned off — and the chain features are waiting when you open the second outlet.',
+
+    rows: COMPARE_ROWS,
+
+    whyTitle: 'Why people move',
+    why: [
       {
         title: 'Nothing to buy',
-        description: 'It runs on the phone, tablet or laptop already behind your counter. The dashboard has a real phone layout, so the floor, the kitchen board and the cash register all work from a handset.',
+        description: 'The dashboard has a real phone layout, so the floor map, the kitchen board and the cash register all work from a handset. A tablet on a stand is the usual kitchen screen, and it is a browser tab.',
       },
       {
         title: 'The price is on the website',
-        description: 'Every plan and every number is published, monthly, with no lock-in.',
+        description: 'Every plan and every number is published, monthly, with no lock-in. Nothing is quoted per outlet after a discovery call.',
       },
       {
         title: 'Built for a cafe as well as a chain',
-        description: 'Cafe and QSR modes are purpose-built — counter billing, batch-by-item on the kitchen screen, a kiosk at the till — and the chain features are there when you open the second outlet.',
+        description: 'Counter billing, batch-by-item on the kitchen screen and a kiosk at the till are designed for a cafe rather than adapted down from a large-format system. The chain roles, the group reporting and the multi-outlet menu are there when you need them.',
       },
       {
         title: 'Live in a day, not a quarter',
-        description: 'Menu, QR codes, printers and staff logins in one sitting, with our team on the call.',
+        description: 'Menu, QR codes, printers and staff logins in one sitting, with our team on the call. There is no implementation phase to schedule.',
       },
     ],
-    migrationSteps: [
-      'Export your menu and send it over',
-      'We import and check it line by line',
-      'Print the QR codes for your tables',
-      'Run both for a day if you want the comfort',
-      'Go live — staff training takes about an hour',
+
+    migrationNote: 'The longest part is usually reading the menu back to you, and that is worth doing slowly.',
+    migration: [
+      'Export your menu and send it over in whatever shape it comes out.',
+      'We import it and check it with you line by line — prices, variants, add-ons, taxes.',
+      'Print the QR codes and pair the printers you already have.',
+      'Run both for a service if you want to compare the day’s totals.',
+      'Go live. Staff training is about an hour.',
     ],
+
+    faqs: [
+      {
+        q: 'We run more than one outlet. Does that work the same way?',
+        a: 'Yes — outlets sit under a group, staff are scoped to the outlets they actually work at, and the reporting rolls up across all of them. You are billed per outlet, so a second one costs what the first one does rather than moving you onto a different product.',
+      },
+      ...SHARED_FAQS('POSist'),
+    ],
+
+    close: {
+      title: 'Try it on the hardware you have.',
+      sub: 'Fifteen minutes on your own menu, on your own phone. Nothing to buy to find out.',
+    },
   },
 };
