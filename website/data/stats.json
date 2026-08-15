@@ -1,6 +1,7 @@
 {
-  "outletsLive": 31,
-  "ordersProcessed": 6173,
-  "billsGenerated": 5478,
-  "fetchedAt": "2026-07-18T17:30:41.735Z"
+  "outletsLive": 41,
+  "ordersProcessed": 17807,
+  "billsGenerated": 16425,
+  "outletsTrading": 21,
+  "fetchedAt": "2026-08-15T08:47:34.421Z"
 }

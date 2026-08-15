@@ -316,8 +316,11 @@ body {
 .site-reveal.is-visible { opacity: 1; transform: none; }
 
 /* ── Marquee (kept — components/site/Marquee.jsx depends on it) ── */
-@keyframes rb-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-.marquee-track { animation: rb-marquee 30s linear infinite; }
+/* The shift is one copy's worth of the track, so it depends on how many copies
+   Marquee.jsx rendered — which depends on how many customers there are. It
+   used to be a hardcoded -50%, correct only for exactly two copies. */
+@keyframes rb-marquee { from { transform: translateX(0); } to { transform: translateX(var(--rb-marquee-shift, -50%)); } }
+.marquee-track { animation: rb-marquee var(--rb-marquee-duration, 30s) linear infinite; }
 .marquee-track:hover { animation-play-state: paused; }
 
 @media (prefers-reduced-motion: reduce) {
