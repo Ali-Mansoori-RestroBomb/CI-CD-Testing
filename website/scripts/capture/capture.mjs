@@ -65,15 +65,23 @@ async function login(page) {
 }
 
 /**
- * `npm run capture -- guest kiosk` re-takes only those sequences.
+ * `npm run capture -- guest kiosk` re-takes those sequences;
+ * `npm run capture -- kds/03-rail` re-takes one shot.
  *
  * Sequences dirty the tenant they photograph — the floor run punches and
  * settles an order on Spot 4 — so re-taking everything to fix one sequence
  * means resetting and re-warming state that was already right. Existing raw
- * captures and hotspots for the sequences left out are kept.
+ * captures and hotspots for whatever is left out are kept.
+ *
+ * Single-shot selection exists because some frames need a tenant setting the
+ * others cannot tolerate: the KDS rail view only renders with
+ * `settings.kitchen.railModeEnabled` on, and that same flag hides the cafe
+ * board the neighbouring shots are of. Two runs, one flag flip between them.
  */
 const only = process.argv.slice(2);
-const selected = only.length ? SHOTS.filter((s) => only.includes(s.id.split('/')[0])) : SHOTS;
+const selected = only.length
+  ? SHOTS.filter((s) => only.includes(s.id.split('/')[0]) || only.includes(s.id))
+  : SHOTS;
 if (selected.length === 0) {
   console.error(`capture: no shots match ${only.join(', ')}`);
   process.exit(1);

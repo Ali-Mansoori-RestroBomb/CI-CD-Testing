@@ -378,6 +378,44 @@
         "x": 0.5,
         "y": 0.5142
       }
+    },
+    "kds/01-make": {
+      "src": "/frames/kds/01-make.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 28686,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kitchen board in make-next mode, each dish grouped across every ticket that needs it, with a done-all action per group",
+      "caption": "Make next: every ticket that needs the same dish, in one group",
+      "hotspot": {
+        "x": 0.2518,
+        "y": 0.6778
+      }
+    },
+    "kds/02-queue": {
+      "src": "/frames/kds/02-queue.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 30370,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The same orders shown as a queue of tickets in the order they arrived, each with its items and a time on the pass",
+      "caption": "Queue board: the tickets, in the order they came in",
+      "hotspot": {
+        "x": 0.4261,
+        "y": 0.2811
+      }
+    },
+    "kds/03-rail": {
+      "src": "/frames/kds/03-rail.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 20198,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The rail view with what is firing now, what is queued behind it and what is ready to go, filterable to one station",
+      "caption": "Rail: firing now, queued, ready — filtered to one station if you want"
     }
   }
 }

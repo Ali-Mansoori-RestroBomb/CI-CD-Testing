@@ -516,6 +516,56 @@ export const SHOTS = [
     caption: 'And the kitchen already has it',
   },
 
+  /* ── The kitchen board, in its three shapes ──
+     Not a journey — a comparison, so these are three independent shots rather
+     than a `continues` chain. Order does not matter between them, but the flag
+     does: 03 needs settings.kitchen.railModeEnabled on, and that same flag
+     replaces the cafe board that 01 and 02 are of. Capture in two runs, one
+     flag flip between them (see README). */
+  {
+    id: 'kds/01-make',
+    app: 'dashboard',
+    route: '/kitchen',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:MAKE NOW',
+    actions: [...DISMISS, { type: 'click', target: 'role:button/Make Next', optional: true }],
+    hotspotFrom: 'role:button/DONE ALL',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'The kitchen board in make-next mode, each dish grouped across every ticket that needs it, with a done-all action per group',
+    caption: 'Make next: every ticket that needs the same dish, in one group',
+  },
+  {
+    id: 'kds/02-queue',
+    app: 'dashboard',
+    route: '/kitchen',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:MAKE NOW',
+    actions: [...DISMISS, { type: 'click', target: 'role:button/Queue Board' }],
+    hotspotFrom: 'role:button/Queue Board',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'The same orders shown as a queue of tickets in the order they arrived, each with its items and a time on the pass',
+    caption: 'Queue board: the tickets, in the order they came in',
+  },
+  {
+    id: 'kds/03-rail',
+    app: 'dashboard',
+    route: '/kitchen',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    // Rail replaces the cafe board entirely, so MAKE NOW is not there to wait
+    // on — the column headings are.
+    waitFor: 'text:QUEUED',
+    actions: [...DISMISS],
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'The rail view with what is firing now, what is queued behind it and what is ready to go, filterable to one station',
+    caption: 'Rail: firing now, queued, ready — filtered to one station if you want',
+  },
+
   {
     id: 'marketing-m/01-move',
     app: 'dashboard',

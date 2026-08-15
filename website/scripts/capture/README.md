@@ -231,6 +231,45 @@ rest of the raw captures alone; `npm run frames` then rebuilds only what has a
 fresh PNG and keeps every other manifest entry. Re-taking one sequence should
 not mean resetting and re-warming state that was already right.
 
+`npm run capture -- kds/03-rail` re-takes a single shot. That exists because
+the KDS frames need two different tenant states — see below.
+
+### The kitchen board
+
+The three `kds` frames are alternatives, not a journey, and they cannot be
+captured in one run: `settings.kitchen.railModeEnabled` decides which board
+renders, and the rail replaces the cafe board the other two are of.
+
+```bash
+# tickets on the pass, freshly timestamped
+mongosh "mongodb://127.0.0.1:27017/restrobomb_capture" --quiet --eval '
+  const now = Date.now();
+  db.orders.find({orderType:{$in:["dine_in","counter"]}}).sort({createdAt:-1}).limit(7).toArray()
+    .forEach((o,i) => {
+      const t = new Date(now - [3,5,8,11,14,17,21][i]*60*1000);
+      db.orders.updateOne({_id:o._id},{$set:{status: i<4 ? "received" : "preparing", createdAt:t, updatedAt:t}});
+    });
+'
+
+npm run capture -- kds/01-make kds/02-queue      # rail OFF
+
+# rail on, with stations so the station filter is in the frame, and a couple
+# of tickets in the firing lane so "Firing Now" is not zero
+mongosh "mongodb://127.0.0.1:27017/restrobomb_capture" --quiet --eval '
+  db.restaurants.updateOne({}, {$set: {
+    "settings.kitchen.railModeEnabled": true,
+    "settings.kitchen.stations": [{name:"Hot",chefCount:2},{name:"Cold",chefCount:1},{name:"Bar",chefCount:1}]
+  }});
+  db.orders.find({status:"preparing"}).limit(2).toArray()
+    .forEach(o => db.orders.updateOne({_id:o._id},{$set:{activeWave:1}}));
+'
+
+npm run capture -- kds/03-rail
+```
+
+Turn `railModeEnabled` back off afterwards, or the next `floor` capture
+photographs the rail instead of the spot map.
+
 ### Warm the floor
 
 Four spots carrying real orders, so the map is not an empty room. Post to
