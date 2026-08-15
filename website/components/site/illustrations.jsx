@@ -152,6 +152,109 @@ export function GlyphTrack(props) {
   );
 }
 
+/* ── Inventory and analytics ──
+   The set above was drawn for QR ordering, and reaching for it here put a
+   phone-with-a-download-arrow beside "a dish removes itself from the menu".
+   A near-enough glyph is worse than none: the reader stops to work out what
+   the picture meant instead of reading the line it sits above. */
+
+/* Stock leaving the store because something sold.
+   Redrawn once: the first version tucked the out-arrow into the crate's top
+   right corner and at 22px it read as a speck of dirt on a box. The arrow is
+   the whole point, so it is now the same weight as the crate and clear of it. */
+export function GlyphDrawdown(props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M2.5 9.5L5 7h6l2.5 2.5v9A1.5 1.5 0 0112 20H4a1.5 1.5 0 01-1.5-1.5z" />
+      <path d="M2.5 9.5h11" />
+      <path className="text-ember" d="M15.5 13.5h6M18.5 10.5l3 3-3 3" />
+    </svg>
+  );
+}
+
+/* An append-only ledger: ruled lines and a new one being added. */
+export function GlyphLedger(props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M5 3.5h11a2 2 0 012 2v15H7a2 2 0 01-2-2z" />
+      <path d="M8.5 8h7M8.5 11.5h7" />
+      <path className="text-ember" d="M8.5 15h4" />
+      <path className="text-ember" d="M15.5 16.5h4M17.5 14.5v4" />
+    </svg>
+  );
+}
+
+/* A jar down to its last inch, against the mark you said never to pass.
+   Redrawn once: the first version put an arrow outside the container pointing
+   at nothing, which read as an artefact rather than as a level. */
+export function GlyphGauge(props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M8.5 2.5h5" />
+      <path d="M7 5.5h10v14a2 2 0 01-2 2H9a2 2 0 01-2-2z" />
+      {/* how much is left */}
+      <path className="text-ember" d="M7 17h10" />
+      {/* the level you set, marked on the outside */}
+      <path d="M18.5 11h3M2.5 11h3" />
+    </svg>
+  );
+}
+
+/* What a plate costs: a coin, not an abstraction. */
+export function GlyphRupee(props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path className="text-ember" d="M9.5 8h5M9.5 10.8h5M13 8v1.4a1.4 1.4 0 01-1.4 1.4H9.5L13.5 16" />
+    </svg>
+  );
+}
+
+/* Automatic, overridden by hand. */
+export function GlyphSwitch(props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <rect x="2.5" y="7" width="19" height="10" rx="5" />
+      <circle className="text-ember" cx="16.5" cy="12" r="3" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/* One line rising, one falling — what moved, and which way. */
+export function GlyphMovers(props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path className="text-ember" d="M3.5 15.5l5-5 3 3 5-5" />
+      <path className="text-ember" d="M14 8.5h3.5V12" />
+      <path d="M3.5 20h17" />
+    </svg>
+  );
+}
+
+/* Who came back: two figures, one of them already known. */
+export function GlyphPeople(props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <circle cx="9" cy="8" r="3.2" />
+      <path d="M3.5 19.5a5.5 5.5 0 0111 0" />
+      <circle className="text-ember" cx="17.5" cy="9.5" r="2.4" />
+      <path className="text-ember" d="M14 18.5a3.8 3.8 0 017 -2.2" />
+    </svg>
+  );
+}
+
+/* The last card on the page: a list you can act on. */
+export function GlyphList(props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M10.5 6.5h9M10.5 12h9M10.5 17.5h9" />
+      <path className="text-ember" d="M4 6.2l1.5 1.5L8 5" />
+      <path className="text-ember" d="M4 11.7l1.5 1.5L8 10.5" />
+      <path d="M4.2 17.5h3.6" />
+    </svg>
+  );
+}
+
 /* Data files name an illustration; this is the only place the name resolves. */
 export const ART = {
   table: ArtTable,
@@ -164,4 +267,12 @@ export const ART = {
   pair: GlyphPair,
   clock: GlyphClock,
   track: GlyphTrack,
+  drawdown: GlyphDrawdown,
+  ledger: GlyphLedger,
+  gauge: GlyphGauge,
+  rupee: GlyphRupee,
+  switch: GlyphSwitch,
+  movers: GlyphMovers,
+  people: GlyphPeople,
+  list: GlyphList,
 };

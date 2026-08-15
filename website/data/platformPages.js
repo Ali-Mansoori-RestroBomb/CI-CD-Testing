@@ -19,7 +19,7 @@
 export const PLATFORM = {
   'qr-ordering': {
     slug: 'qr-ordering',
-    metaTitle: 'QR Ordering for Restaurants — Guests Order From Their Own Phone | RestroBomb',
+    metaTitle: 'QR Ordering for Restaurants — No App, No Waiter Relay',
     metaDescription:
       'A code on the table, the menu in their browser, the order on your kitchen screen. No app to install, no waiter relay. Real screens from the running product.',
     breadcrumb: 'QR ordering',
@@ -85,9 +85,9 @@ export const PLATFORM = {
 
   'kitchen-display': {
     slug: 'kitchen-display',
-    metaTitle: 'Kitchen Display System — Three Ways to Lay Out the Pass | RestroBomb',
+    metaTitle: 'Kitchen Display System — Three Ways to Lay Out the Pass',
     metaDescription:
-      'Batch the same dish across tickets, work the queue in arrival order, or run a fire/queued/ready rail filtered to one station. Real screens from the running product.',
+      'Batch the same dish across tickets, work the queue in arrival order, or run a fire/queued/ready rail filtered to one station. Real screens, real product.',
     breadcrumb: 'Kitchen display',
 
     eyebrow: 'On the pass',
@@ -161,6 +161,138 @@ export const PLATFORM = {
     close: {
       title: 'Put your menu on a board.',
       sub: 'Fifteen minutes. We load your dishes and you see how your pass would actually read.',
+    },
+  },
+
+  inventory: {
+    slug: 'inventory',
+    metaTitle: 'Restaurant Inventory That Counts Itself as You Sell',
+    metaDescription:
+      'Link a dish to what it is made of and every sale takes the ingredients out for you. A dish you cannot cook leaves the menu on its own. Real screens.',
+    breadcrumb: 'Inventory',
+
+    eyebrow: 'In the store',
+    title: 'Stock that moves when you sell,',
+    titleAccent: 'not when someone remembers.',
+    sub: 'Tell it once what a dish is made of. After that, every order — table, counter, kiosk, delivery — takes the ingredients out on its way to the kitchen. You count once a day to check the books against the shelf, not to build them.',
+    note: 'Demo data',
+
+    sequence: { id: 'inv', shape: 'wide' },
+
+    proofTitle: 'What it actually does between counts',
+    proof: [
+      { art: 'drawdown', title: 'Sales take stock out', line: 'A recipe links a dish to its ingredients, and every order that goes to the kitchen deducts them. Nobody has to key the same thing twice.' },
+      { art: 'stock', title: 'A dish you cannot cook removes itself', line: 'When an ingredient runs out, every dish that needed it goes unavailable — on the guest’s menu, on the dashboard, on the kitchen board — in the same moment. No apology at the table.' },
+      { art: 'ledger', title: 'Every movement is written down', line: 'Purchase, consumption, waste, adjustment, production. Each one is a signed line in a log that only ever gets appended to, so “where did it go” has an answer.' },
+      { art: 'gauge', title: 'Told before it runs out, not after', line: 'Set the level you never want to drop below and the low-stock list is waiting when you open the page.' },
+      { art: 'rupee', title: 'What the plate costs you', line: 'Ingredient prices roll up into a cost per dish and a margin beside it, so a menu price is a decision rather than a guess.' },
+      { art: 'switch', title: 'Override it when the day calls for it', line: 'Mark a dish off by hand — for the evening, or until you turn it back on — and your decision sticks. Automatic goes back to automatic when you say so.' },
+    ],
+
+    howTitle: 'What the day looks like',
+    how: [
+      { title: 'Count once', line: 'Open the register, walk the store, type what is there. Grouped the way the store is — dairy, produce, dry goods — not in one alphabetical list.' },
+      { title: 'Sell all day', line: 'Nobody touches inventory again. Orders deduct as they are punched, from every channel.' },
+      { title: 'Check the two numbers', line: 'What the system expected against what you counted. They agree or they do not, and the gap is the thing worth five minutes.' },
+      { title: 'Order what is short', line: 'The low-stock list is already made. Raise a purchase order against a supplier, receive it, and the stock goes back up.' },
+    ],
+
+    alsoTitle: 'The rest of the store',
+    also: [
+      { name: 'Suppliers and purchase orders', line: 'Who you buy each thing from, at what price, and a receiving step that puts it back on the shelf.' },
+      { name: 'Waste log', line: 'Spoiled, dropped, comped. Logged as waste rather than quietly vanishing into a variance nobody can explain.' },
+      { name: 'Preparations', line: 'The chutney, the sauce, the base — made from ingredients, then used by dishes. Costed the same way.' },
+      { name: 'Stock take', line: 'A full physical count when you want one, separate from the daily register.' },
+    ],
+
+    faqs: [
+      {
+        q: 'Do we have to write a recipe for every dish before this is useful?',
+        a: 'No. Start with the dozen items that move the most and the ingredients that cost the most — that is where the money and the stock-outs are. Dishes without a recipe simply do not deduct; nothing breaks, and you can add the rest whenever.',
+      },
+      {
+        q: 'What happens when the count and the system disagree?',
+        a: 'The register shows both numbers side by side and asks you to say why — wastage, a delivery short, a free pour. That reason is what makes next month’s numbers mean something. A gap on its own tells you nothing.',
+      },
+      {
+        q: 'We buy in kilos but cook in grams. Does that work?',
+        a: 'Yes. An ingredient carries the unit you buy it in and its price against that unit; a recipe line can be in the smaller unit and the cost converts.',
+      },
+      {
+        q: 'Will it take a dish off the menu at the worst possible moment?',
+        a: 'It takes off dishes it cannot make, which is the moment you would rather find out. If you would rather decide yourself, switch that dish to manual and it stays exactly where you put it.',
+      },
+    ],
+
+    close: {
+      title: 'Bring your top ten dishes.',
+      sub: 'Fifteen minutes. We link them to ingredients and you watch an order pull stock out.',
+    },
+  },
+
+  analytics: {
+    slug: 'analytics',
+    metaTitle: 'Restaurant Analytics — What Sold, What It Cost, What To Do',
+    metaDescription:
+      'What is selling, what has gone quiet, what each dish leaves after it costs you something, and what to order before it runs out. Real screens, real product.',
+    breadcrumb: 'Analytics',
+
+    eyebrow: 'At the end of the day',
+    title: 'Reports are easy.',
+    titleAccent: 'Knowing what to do is not.',
+    sub: 'Every till gives you a sales total. This page opens on what has started selling and what has gone quiet, tells you what a dish leaves after it costs you something, and closes on a list of what to buy before it runs out.',
+    note: 'Demo data',
+
+    sequence: { id: 'analytics', shape: 'wide' },
+
+    proofTitle: 'The questions it answers without being asked',
+    proof: [
+      { art: 'movers', title: 'What moved, and which way', line: 'Selling well and needs a look, side by side, against the same period last time — so a dish that quietly halved is not something you notice in three months.' },
+      { art: 'clock', title: 'When the room actually fills', line: 'Breakfast, lunch and dinner as revenue, and the day hour by hour. Rostering is a different conversation once you can see it.' },
+      { art: 'rupee', title: 'Revenue is not profit', line: 'Once a dish has a recipe, it carries what it cost to make. The bestseller and the money-maker are frequently not the same dish.' },
+      { art: 'pair', title: 'Whether the upsell landed', line: 'How many suggestions were shown, how many were taken, and what the bill did when one was. A number you can act on rather than a feeling about the staff.' },
+      { art: 'people', title: 'New against returning', line: 'How many came back, and how often. A busy month of first-timers and a busy month of regulars are different businesses.' },
+      { art: 'list', title: 'It ends on a list, not a chart', line: 'What runs out first, roughly how many days you have, and what to order. That is the part of a report anybody uses.' },
+    ],
+
+    howTitle: 'How to read it in two minutes',
+    how: [
+      { title: 'Pick the period', line: 'Today, yesterday, this week, this month, or any two dates. Everything below re-reads at once.' },
+      { title: 'Start at the movers', line: 'Selling well on the left, needs a look on the right. If nothing surprises you, you are done.' },
+      { title: 'Check what it earned, not what it sold', line: 'Money-makers first, then the full dish table with cost and margin against every line.' },
+      { title: 'Leave with the reorder list', line: 'The last card is what to buy. Take it to the supplier or raise the purchase order from it.' },
+    ],
+
+    alsoTitle: 'Things people ask it for',
+    also: [
+      { name: 'Export to PDF', line: 'The whole period as a document — for a partner, an accountant, or a landlord who wants numbers.' },
+      { name: 'Revenue by table', line: 'Which spots earn and which are decoration. Awkward reading for most floor plans.' },
+      { name: 'Every dish, labelled', line: 'Star, rising, quick win, high value — the whole menu ranked rather than a top five.' },
+      { name: 'Channel by channel', line: 'Dine-in, counter, delivery and room service kept apart, because they do not cost the same to serve.' },
+    ],
+
+    faqs: [
+      {
+        q: 'How is this different from the sales report our current billing software prints?',
+        a: 'A sales report tells you what came in. This tells you what it cost to earn, which dishes moved against last week, whether the suggested add-on was taken, and what to order tomorrow. The total is the least useful number on the page.',
+      },
+      {
+        q: 'Do we need inventory set up for the profit numbers to work?',
+        a: 'For cost and margin, yes — a dish knows what it costs because a recipe says what it is made of. Everything else on the page works from the orders alone, so it is useful from day one and gets sharper as you fill recipes in.',
+      },
+      {
+        q: 'Can our manager see this without seeing everything else?',
+        a: 'Yes. Roles decide which screens a person opens, so a manager can be given the numbers without the settings, the staff records or the bank details.',
+      },
+      {
+        q: 'Is it live, or yesterday’s data?',
+        a: 'Live. Pick “today” and it is counting the orders you are taking right now.',
+      },
+    ],
+
+    close: {
+      title: 'See a month of your own numbers.',
+      sub: 'Fifteen minutes. Bring last month’s sales and we will show you the same page reading your menu.',
     },
   },
 };

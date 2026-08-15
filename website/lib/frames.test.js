@@ -26,28 +26,56 @@ test('every manifest frame resolves to a real file within budget', () => {
   }
 });
 
-// The whole page's image budget is 900KB, and frames are the bulk of it —
-// but no visitor loads every frame. The two desktop sequences have phone-
-// captured twins (`-m`), and a given viewport gets one set or the other, so
-// summing all of them would fail a budget nobody is actually spending.
-test('neither viewport loads more than the page budget', () => {
+/**
+ * The budget is 900KB of frames per page, and it is per page on purpose:
+ * summing the whole manifest measures a download nobody ever performs, and it
+ * would make adding a screen to /features/analytics fail a test about the
+ * homepage.
+ *
+ * A sequence with a `-m` twin is a viewport pair — a desktop visitor loads the
+ * wide one, a phone visitor the phone one, never both — so each page is weighed
+ * twice and the heavier viewport is the one that has to fit.
+ *
+ * Declared rather than parsed out of JSX: the mapping is small, and a regex
+ * over component props would go quietly wrong the first time somebody passed a
+ * sequence name through a variable. The completeness check below is what keeps
+ * it honest — a new sequence fails until a page claims it.
+ */
+const PAGES = {
+  '/': ['floor', 'guest', 'delivery', 'kiosk', 'marketing'],
+  '/features/qr-ordering': ['guest'],
+  '/features/kitchen-display': ['kds'],
+  '/features/inventory': ['inv'],
+  '/features/analytics': ['analytics'],
+};
+
+test('every captured sequence is loaded by some page', () => {
   const m = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  const weigh = (pred) => Object.entries(m.frames)
-    .filter(([id]) => pred(id.split('/')[0]))
+  const claimed = new Set(Object.values(PAGES).flat().flatMap((s) => [s, `${s}-m`]));
+  const captured = new Set(Object.keys(m.frames).map((id) => id.split('/')[0]));
+  for (const seq of captured) {
+    assert.ok(claimed.has(seq), `sequence "${seq}" is captured but no page in PAGES loads it — either wire it up or drop it from shots.js`);
+  }
+});
+
+test('no page loads more than the frame budget in either viewport', () => {
+  const m = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const has = (seq) => Object.keys(m.frames).some((id) => id.startsWith(`${seq}/`));
+  const weigh = (seqs) => Object.entries(m.frames)
+    .filter(([id]) => seqs.includes(id.split('/')[0]))
     .reduce((n, [, f]) => n + f.bytes, 0);
 
-  const twins = new Set(
-    Object.keys(m.frames)
-      .map((id) => id.split('/')[0])
-      .filter((seq) => seq.endsWith('-m'))
-      .map((seq) => seq.slice(0, -2)),
-  );
-
-  const desktop = weigh((seq) => !seq.endsWith('-m'));
-  const mobile = weigh((seq) => !twins.has(seq));
-
-  assert.ok(desktop <= 900 * 1024, `desktop loads ${Math.round(desktop / 1024)}KB, over the 900KB budget`);
-  assert.ok(mobile <= 900 * 1024, `mobile loads ${Math.round(mobile / 1024)}KB, over the 900KB budget`);
+  for (const [page, sequences] of Object.entries(PAGES)) {
+    // A phone loads the `-m` twin where one exists, and the wide one where it does not.
+    const phoneSet = sequences.map((s) => (has(`${s}-m`) ? `${s}-m` : s));
+    for (const [viewport, set] of [['desktop', sequences], ['phone', phoneSet]]) {
+      const bytes = weigh(set);
+      assert.ok(
+        bytes <= 900 * 1024,
+        `${page} loads ${Math.round(bytes / 1024)}KB on ${viewport}, over the 900KB budget`,
+      );
+    }
+  }
 });
 
 test('no frame path, alt or caption leaks an email address', () => {

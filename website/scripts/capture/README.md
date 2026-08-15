@@ -146,6 +146,20 @@ which photographs as an unused feature. Give it a history:
 mongosh "mongodb://127.0.0.1:27017/restrobomb_capture" --quiet --file scripts/capture/seed-marketing.js
 ```
 
+Inventory has the same problem in three places at once: Recipes says "No
+recipes created yet", the daily register shows every closing box empty under a
+"fill in all closing stock values" banner, and Analytics → Profitability books
+a 100% margin on every dish because nothing has a cost. Fill all three:
+
+```bash
+node scripts/capture/seed-inventory.mjs
+```
+
+Unlike `seed-marketing.js` this one goes over HTTP rather than into Mongo, so
+the **server and dashboard must already be running**. Recipe cost is computed
+server-side with unit conversion, and a seeder doing that arithmetic itself
+would publish a number the product does not actually produce.
+
 ### 5. Point the pipeline at it
 
 `website/scripts/capture/.env.capture` (gitignored):

@@ -158,13 +158,36 @@ for (const [index, shot] of selected.entries()) {
 
   // Some frames live below the fold on a long page. Declaring the anchor —
   // rather than a pixel offset — survives the page growing a card.
-  if (shot.scrollTo) {
-    await locate(page, shot.scrollTo).evaluate((el) => el.scrollIntoView({ block: 'start' }));
-    await page.waitForTimeout(400);
-  }
+  //
+  // Backed off by `scrollPad` (default 24px): `block: 'start'` puts the
+  // anchor's top edge flush against the viewport's, which shaves the ascenders
+  // off a heading and leaves its card looking cropped rather than framed.
+  //
+  // Done twice, with the settle wait in between. A dashboard route paints its
+  // shell, then swaps in charts and tables when the fetch lands, and the reflow
+  // discards the scroll — one analytics capture came back at the top of the
+  // page having definitely scrolled. Scrolling is idempotent, so the second
+  // pass costs nothing on a page that stayed put and fixes the one that did not.
+  // One instant scroll, not scrollIntoView followed by a nudge. The dashboard
+  // sets `scroll-behavior: smooth`, so scrollIntoView starts an *animation* —
+  // a second scroll call issued before it finishes cancels it, and since the
+  // animation had not moved yet, the nudge ran from 0 and landed on 0. That is
+  // what made three analytics frames come back identically at the top of the
+  // page. Computing the target and jumping to it takes one call and no timing
+  // assumption at all.
+  const applyScroll = async () => {
+    if (!shot.scrollTo) return 0;
+    await locate(page, shot.scrollTo).evaluate(
+      (el, pad) => window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - pad, behavior: 'instant' }),
+      shot.scrollPad ?? 24,
+    );
+    return page.evaluate(() => Math.round(window.scrollY));
+  };
+
+  await applyScroll();
 
   // Let the last interaction's transitions settle before the shutter.
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(1000);
 
   // Measure the control the next step taps, as a fraction of the clip, so the
   // tap indicator follows the app's real layout instead of a stale constant.
@@ -179,6 +202,23 @@ for (const [index, shot] of selected.entries()) {
 
   const out = join(RAW, `${shot.id}.png`);
   mkdirSync(dirname(out), { recursive: true });
+  // Scroll again immediately before the shutter, and keep at it until the page
+  // stops undoing it. The dashboard resets scroll to 0 asynchronously after a
+  // route's data lands — scrolling once and then waiting produced three
+  // analytics frames that were all identically at the top of the page despite
+  // scrollIntoView having reported a 585px scroll. So: scroll, check it stuck,
+  // and shoot in the same beat.
+  if (shot.scrollTo) {
+    let y = 0;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      y = await applyScroll();
+      await page.waitForTimeout(250);
+      const settled = await page.evaluate(() => Math.round(window.scrollY));
+      if (settled > 0 && Math.abs(settled - y) < 4) break;
+      y = settled;
+    }
+    if (y === 0) throw new Error(`${shot.id}: scrollTo "${shot.scrollTo}" would not stick — the page keeps resetting to the top`);
+  }
   await page.screenshot({ path: out, clip: shot.clip });
   console.log(`captured ${shot.id}${hotspots[shot.id] ? ` (tap ${hotspots[shot.id].x}, ${hotspots[shot.id].y})` : ''}`);
 

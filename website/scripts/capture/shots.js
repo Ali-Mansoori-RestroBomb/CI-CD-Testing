@@ -566,6 +566,106 @@ export const SHOTS = [
     caption: 'Rail: firing now, queued, ready — filtered to one station if you want',
   },
 
+  /* ── Inventory ── */
+  {
+    id: 'inv/01-overview',
+    app: 'dashboard',
+    route: '/inventory',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'role:button/Stock Overview',
+    actions: [...DISMISS, { type: 'click', target: 'role:button/Stock Overview' }],
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'Stock levels for every ingredient against its par level, with the ones running low called out',
+    caption: 'What is in the store right now, against what should be',
+  },
+  {
+    id: 'inv/02-register',
+    app: 'dashboard',
+    route: '/inventory',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'role:button/Daily Stock',
+    actions: [...DISMISS, { type: 'click', target: 'role:button/Daily Stock' }],
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'The daily stock register grouped by category — dairy, produce, dry goods — with a box to count each one into',
+    caption: 'The morning count, grouped the way the store is',
+  },
+  {
+    id: 'inv/03-recipes',
+    app: 'dashboard',
+    route: '/inventory',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'role:button/Recipes',
+    actions: [...DISMISS, { type: 'click', target: 'role:button/Recipes' }],
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'Recipes linking each dish to the ingredients it consumes, with the cost of making it',
+    caption: 'What each dish is made of — and what it costs you to make',
+  },
+
+  /* ── Analytics ── */
+  {
+    id: 'analytics/01-day',
+    app: 'dashboard',
+    route: '/analytics',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Selling well',
+    actions: [...DISMISS],
+    // Scrolled past the KPI tiles deliberately. Partly because "selling well /
+    // needs a look" is the part of this page that no spreadsheet gives you and
+    // the tiles are the part every product has — and partly because `money()`
+    // in KpiRow.jsx is toLocaleString with no fraction-digit cap, so an average
+    // bill renders as ₹1,523.379. That is a real bug in the product, and a
+    // marketing frame is not the place to work around it or to show it.
+    scrollPad: 36,
+    scrollTo: 'text:Selling well',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'The analytics page calling out which dishes are selling well and which need a look, with revenue day by day beneath',
+    caption: 'Opens on what is selling and what is not',
+  },
+  {
+    id: 'analytics/02-money',
+    app: 'dashboard',
+    route: '/analytics',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Selling well',
+    actions: [...DISMISS],
+    scrollTo: 'text:Your money-makers',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'Dishes ranked by what they actually earn, with margin per dish rather than revenue alone',
+    caption: 'Ranked by what they earn, not what they sell',
+  },
+  {
+    id: 'analytics/03-who',
+    app: 'dashboard',
+    route: '/analytics',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Selling well',
+    actions: [...DISMISS],
+    // Deliberately NOT the "Who's coming in" or reorder sections further down,
+    // even though the reorder card is the best thing on this page. Both sit
+    // below a "Top customer" table listing people by name and by what they
+    // spent — seeded and synthetic, but a marketing page showing a roster of
+    // individuals reads as a leak whether or not it is one — and the page
+    // bottoms out before that table can be scrolled off the top of the frame.
+    // Profitability sits above it and carries the same argument: the number
+    // that matters is what a dish leaves you, not what it takes.
+    scrollTo: 'text:Profitability',
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'Every dish with what it sells for, what it costs to make and what is left over, ranked by the margin it actually earns',
+    caption: 'And what is left after the dish costs you something',
+  },
+
   {
     id: 'marketing-m/01-move',
     app: 'dashboard',

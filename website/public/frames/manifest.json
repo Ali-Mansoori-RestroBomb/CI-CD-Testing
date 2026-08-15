@@ -416,6 +416,66 @@
       "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
       "alt": "The rail view with what is firing now, what is queued behind it and what is ready to go, filterable to one station",
       "caption": "Rail: firing now, queued, ready — filtered to one station if you want"
+    },
+    "inv/01-overview": {
+      "src": "/frames/inv/01-overview.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 18450,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Stock levels for every ingredient against its par level, with the ones running low called out",
+      "caption": "What is in the store right now, against what should be"
+    },
+    "inv/02-register": {
+      "src": "/frames/inv/02-register.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 21842,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The daily stock register grouped by category — dairy, produce, dry goods — with a box to count each one into",
+      "caption": "The morning count, grouped the way the store is"
+    },
+    "inv/03-recipes": {
+      "src": "/frames/inv/03-recipes.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 38258,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Recipes linking each dish to the ingredients it consumes, with the cost of making it",
+      "caption": "What each dish is made of — and what it costs you to make"
+    },
+    "analytics/01-day": {
+      "src": "/frames/analytics/01-day.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 21306,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The analytics page calling out which dishes are selling well and which need a look, with revenue day by day beneath",
+      "caption": "Opens on what is selling and what is not"
+    },
+    "analytics/02-money": {
+      "src": "/frames/analytics/02-money.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 22420,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Dishes ranked by what they actually earn, with margin per dish rather than revenue alone",
+      "caption": "Ranked by what they earn, not what they sell"
+    },
+    "analytics/03-who": {
+      "src": "/frames/analytics/03-who.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 29342,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Every dish with what it sells for, what it costs to make and what is left over, ranked by the margin it actually earns",
+      "caption": "And what is left after the dish costs you something"
     }
   }
 }
