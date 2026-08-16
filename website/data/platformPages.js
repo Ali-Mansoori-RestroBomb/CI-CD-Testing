@@ -174,7 +174,7 @@ export const PLATFORM = {
     eyebrow: 'In the store',
     title: 'Stock that moves when you sell,',
     titleAccent: 'not when someone remembers.',
-    sub: 'Tell it once what a dish is made of. After that, every order — table, counter, kiosk, delivery — takes the ingredients out on its way to the kitchen. You count once a day to check the books against the shelf, not to build them.',
+    sub: 'Tell it once what a dish is made of. After that every order — table, counter, kiosk, delivery — takes the ingredients out on its way to the kitchen. What is left for you is four jobs, and the screen tells you which one needs doing today.',
     note: 'Demo data',
 
     sequence: { id: 'inv', shape: 'wide' },
@@ -184,25 +184,25 @@ export const PLATFORM = {
       { art: 'drawdown', title: 'Sales take stock out', line: 'A recipe links a dish to its ingredients, and every order that goes to the kitchen deducts them. Nobody has to key the same thing twice.' },
       { art: 'stock', title: 'A dish you cannot cook removes itself', line: 'When an ingredient runs out, every dish that needed it goes unavailable — on the guest’s menu, on the dashboard, on the kitchen board — in the same moment. No apology at the table.' },
       { art: 'ledger', title: 'Every movement is written down', line: 'Purchase, consumption, waste, adjustment, production. Each one is a signed line in a log that only ever gets appended to, so “where did it go” has an answer.' },
-      { art: 'gauge', title: 'Told before it runs out, not after', line: 'Set the level you never want to drop below and the low-stock list is waiting when you open the page.' },
-      { art: 'rupee', title: 'What the plate costs you', line: 'Ingredient prices roll up into a cost per dish and a margin beside it, so a menu price is a decision rather than a guess.' },
+      { art: 'gauge', title: 'It works out the order for you', line: 'Current, par, the shortfall and how much to buy, per ingredient — and separately, what is closest to going off. You are approving a list, not building one.' },
+      { art: 'rupee', title: 'What the plate costs you', line: 'Ingredient prices roll up into a cost per dish and a margin beside it, with the thin ones flagged, so a menu price is a decision rather than a guess.' },
       { art: 'switch', title: 'Override it when the day calls for it', line: 'Mark a dish off by hand — for the evening, or until you turn it back on — and your decision sticks. Automatic goes back to automatic when you say so.' },
     ],
 
-    howTitle: 'What the day looks like',
+    howTitle: 'Four jobs, not ten tabs',
     how: [
-      { title: 'Count once', line: 'Open the register, walk the store, type what is there. Grouped the way the store is — dairy, produce, dry goods — not in one alphabetical list.' },
-      { title: 'Sell all day', line: 'Nobody touches inventory again. Orders deduct as they are punched, from every channel.' },
-      { title: 'Check the two numbers', line: 'What the system expected against what you counted. They agree or they do not, and the gap is the thing worth five minutes.' },
-      { title: 'Order what is short', line: 'The low-stock list is already made. Raise a purchase order against a supplier, receive it, and the stock goes back up.' },
+      { title: 'Take today’s stock', line: 'Walk the store and type what is there, grouped the way the store is. It counts you down — seven of twenty — so a shift that gets interrupted can be picked up rather than restarted.' },
+      { title: 'Sell all day', line: 'Nobody touches inventory again. Orders deduct as they are punched, from every channel, and a dish that can no longer be made comes off the menu on its own.' },
+      { title: 'Restock', line: 'The list is already made: what is under par, by how much, and the quantity to order. Start the purchase order from it.' },
+      { title: 'Log waste', line: 'Spoiled, dropped, comped — recorded as waste rather than quietly disappearing into a gap nobody can explain next month.' },
     ],
 
-    alsoTitle: 'The rest of the store',
+    alsoTitle: 'Behind the four',
     also: [
+      { name: 'Recipes and mixes', line: 'The bill of materials for every dish and every prep, with cost and margin recalculated as ingredient prices move.' },
       { name: 'Suppliers and purchase orders', line: 'Who you buy each thing from, at what price, and a receiving step that puts it back on the shelf.' },
-      { name: 'Waste log', line: 'Spoiled, dropped, comped. Logged as waste rather than quietly vanishing into a variance nobody can explain.' },
-      { name: 'Preparations', line: 'The chutney, the sauce, the base — made from ingredients, then used by dishes. Costed the same way.' },
-      { name: 'Stock take', line: 'A full physical count when you want one, separate from the daily register.' },
+      { name: 'Link to stock', line: 'Beverages and add-ons pointed straight at an ingredient, for the things that have no recipe worth writing.' },
+      { name: 'Reports', line: 'Usage, variance and stock reports when you want the whole picture rather than today’s job.' },
     ],
 
     faqs: [
@@ -212,7 +212,7 @@ export const PLATFORM = {
       },
       {
         q: 'What happens when the count and the system disagree?',
-        a: 'The register shows both numbers side by side and asks you to say why — wastage, a delivery short, a free pour. That reason is what makes next month’s numbers mean something. A gap on its own tells you nothing.',
+        a: 'You see both numbers on the same row while you are counting — what it has against what you found — so a gap is obvious in the moment rather than at the end of the month. You say why: wastage, a delivery short, a free pour. That reason is what makes next month’s numbers mean anything.',
       },
       {
         q: 'We buy in kilos but cook in grams. Does that work?',

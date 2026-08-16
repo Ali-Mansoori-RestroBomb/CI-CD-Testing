@@ -52,7 +52,11 @@ console.log('buttons:', JSON.stringify(btns.filter(Boolean).slice(0, 30)));
 const labels = await page.locator('[aria-label]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
 console.log('aria-labels:', JSON.stringify([...new Set(labels)].slice(0, 25)));
 
-await page.screenshot({ path: new URL(`explore${route.replace(/\//g, '-')}.png`, import.meta.url).pathname, fullPage: false });
+// Every non-word character becomes a dash, `?` and `=` included: a route with
+// a query string produced "explore-inventory?home=true.png", and Playwright
+// reads the extension off the end of the path to pick an encoder.
+const fileSafe = route.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
+await page.screenshot({ path: new URL(`explore-${fileSafe}.png`, import.meta.url).pathname, fullPage: false });
 console.log('screenshot written next to this script');
 
 await browser.close();

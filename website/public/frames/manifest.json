@@ -417,41 +417,11 @@
       "alt": "The rail view with what is firing now, what is queued behind it and what is ready to go, filterable to one station",
       "caption": "Rail: firing now, queued, ready — filtered to one station if you want"
     },
-    "inv/01-overview": {
-      "src": "/frames/inv/01-overview.webp",
-      "width": 1180,
-      "height": 664,
-      "bytes": 18450,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "Stock levels for every ingredient against its par level, with the ones running low called out",
-      "caption": "What is in the store right now, against what should be"
-    },
-    "inv/02-register": {
-      "src": "/frames/inv/02-register.webp",
-      "width": 1180,
-      "height": 664,
-      "bytes": 21842,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "The daily stock register grouped by category — dairy, produce, dry goods — with a box to count each one into",
-      "caption": "The morning count, grouped the way the store is"
-    },
-    "inv/03-recipes": {
-      "src": "/frames/inv/03-recipes.webp",
-      "width": 1180,
-      "height": 664,
-      "bytes": 38258,
-      "quality": 82,
-      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
-      "alt": "Recipes linking each dish to the ingredients it consumes, with the cost of making it",
-      "caption": "What each dish is made of — and what it costs you to make"
-    },
     "analytics/01-day": {
       "src": "/frames/analytics/01-day.webp",
       "width": 1180,
       "height": 664,
-      "bytes": 21306,
+      "bytes": 20990,
       "quality": 82,
       "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
       "alt": "The analytics page calling out which dishes are selling well and which need a look, with revenue day by day beneath",
@@ -461,7 +431,7 @@
       "src": "/frames/analytics/02-money.webp",
       "width": 1180,
       "height": 664,
-      "bytes": 22420,
+      "bytes": 22186,
       "quality": 82,
       "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
       "alt": "Dishes ranked by what they actually earn, with margin per dish rather than revenue alone",
@@ -471,11 +441,63 @@
       "src": "/frames/analytics/03-who.webp",
       "width": 1180,
       "height": 664,
-      "bytes": 29342,
+      "bytes": 28996,
       "quality": 82,
       "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
       "alt": "Every dish with what it sells for, what it costs to make and what is left over, ranked by the margin it actually earns",
       "caption": "And what is left after the dish costs you something"
+    },
+    "inv/01-home": {
+      "src": "/frames/inv/01-home.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 17610,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The inventory hub as a set of jobs — take today’s stock, restock, log waste, all stock, order supplies, recipes and reports — with the restock tile flagging six items running low",
+      "caption": "Not ten tabs. The jobs, and which one needs you today",
+      "hotspot": {
+        "x": 0.3006,
+        "y": 0.3189
+      }
+    },
+    "inv/02-take": {
+      "src": "/frames/inv/02-take.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 19266,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Today’s stock take part way through, grouped by category, each ingredient showing what the system has against a box to count into, with seven of twenty counted",
+      "caption": "Count once a day — it tracks how far you got",
+      "hotspot": {
+        "x": 0.9327,
+        "y": 0.9667
+      }
+    },
+    "inv/03-restock": {
+      "src": "/frames/inv/03-restock.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 26386,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The restock list: every ingredient below its par level with current stock, par, the shortfall and a suggested order quantity, above a list of what expires soonest",
+      "caption": "What is short, by how much, and how much to buy",
+      "hotspot": {
+        "x": 0.92,
+        "y": 0.2056
+      }
+    },
+    "inv/04-recipes": {
+      "src": "/frames/inv/04-recipes.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 37120,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Recipe cards for each dish showing what it is made of, what those ingredients cost and the margin left, with a low margin called out in amber",
+      "caption": "And every dish knows what it costs you to make"
     }
   }
 }

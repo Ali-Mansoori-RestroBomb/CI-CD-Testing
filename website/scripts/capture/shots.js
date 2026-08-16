@@ -41,6 +41,11 @@ const FLOOR_WIDTH = 1180;
 const DISMISS = [
   { type: 'click', target: 'role:button/Not now', optional: true },
   { type: 'click', target: 'role:button/Collapse sidebar' },
+  // The notification ticker slides in whenever an order lands mid-capture, and
+  // an amber "New PWA order ORD-0161 — delivery" bar across the top of an
+  // inventory screen is noise about a different feature. Optional: on a quiet
+  // run there is nothing to dismiss.
+  { type: 'click', target: 'label:Dismiss', optional: true },
 ];
 
 // The phone dashboard has a bottom nav instead of a sidebar, so there is
@@ -566,45 +571,69 @@ export const SHOTS = [
     caption: 'Rail: firing now, queued, ready — filtered to one station if you want',
   },
 
-  /* ── Inventory ── */
+  /* ── Inventory ──
+     The redesigned inventory, not the tabbed page that /inventory still opens
+     by default. `InventoryRouteGate` picks between three UIs: the legacy
+     tabbed `InventoryPage`, the `UnifiedInventoryPage`, and the task-tile
+     `InventoryHome` these frames photograph. `?home=true` reaches the last of
+     those without touching the tenant, which `flags.inventoryHome` would.
+
+     The job screens below it — /inventory/take, /restock, /recipes — are
+     ordinary routes with no gate, so only the hub needs the parameter. */
   {
-    id: 'inv/01-overview',
+    id: 'inv/01-home',
     app: 'dashboard',
-    route: '/inventory',
+    route: '/inventory?home=true',
     viewport: FLOOR_VIEWPORT,
     dpr: 2,
-    waitFor: 'role:button/Stock Overview',
-    actions: [...DISMISS, { type: 'click', target: 'role:button/Stock Overview' }],
+    waitFor: 'text:Enter opening counts',
+    actions: [...DISMISS],
+    hotspotFrom: 'text:Enter opening counts',
     clip: FLOOR_CLIP,
     width: FLOOR_WIDTH,
-    alt: 'Stock levels for every ingredient against its par level, with the ones running low called out',
-    caption: 'What is in the store right now, against what should be',
+    alt: 'The inventory hub as a set of jobs — take today’s stock, restock, log waste, all stock, order supplies, recipes and reports — with the restock tile flagging six items running low',
+    caption: 'Not ten tabs. The jobs, and which one needs you today',
   },
   {
-    id: 'inv/02-register',
+    id: 'inv/02-take',
     app: 'dashboard',
-    route: '/inventory',
+    route: '/inventory/take',
     viewport: FLOOR_VIEWPORT,
     dpr: 2,
-    waitFor: 'role:button/Daily Stock',
-    actions: [...DISMISS, { type: 'click', target: 'role:button/Daily Stock' }],
+    waitFor: 'text:Stock Take',
+    actions: [...DISMISS],
+    hotspotFrom: 'role:button/Submit stock take',
     clip: FLOOR_CLIP,
     width: FLOOR_WIDTH,
-    alt: 'The daily stock register grouped by category — dairy, produce, dry goods — with a box to count each one into',
-    caption: 'The morning count, grouped the way the store is',
+    alt: 'Today’s stock take part way through, grouped by category, each ingredient showing what the system has against a box to count into, with seven of twenty counted',
+    caption: 'Count once a day — it tracks how far you got',
   },
   {
-    id: 'inv/03-recipes',
+    id: 'inv/03-restock',
     app: 'dashboard',
-    route: '/inventory',
+    route: '/inventory/restock',
     viewport: FLOOR_VIEWPORT,
     dpr: 2,
-    waitFor: 'role:button/Recipes',
-    actions: [...DISMISS, { type: 'click', target: 'role:button/Recipes' }],
+    waitFor: 'role:button/Start order',
+    actions: [...DISMISS],
+    hotspotFrom: 'role:button/Start order',
     clip: FLOOR_CLIP,
     width: FLOOR_WIDTH,
-    alt: 'Recipes linking each dish to the ingredients it consumes, with the cost of making it',
-    caption: 'What each dish is made of — and what it costs you to make',
+    alt: 'The restock list: every ingredient below its par level with current stock, par, the shortfall and a suggested order quantity, above a list of what expires soonest',
+    caption: 'What is short, by how much, and how much to buy',
+  },
+  {
+    id: 'inv/04-recipes',
+    app: 'dashboard',
+    route: '/inventory/recipes',
+    viewport: FLOOR_VIEWPORT,
+    dpr: 2,
+    waitFor: 'text:Bills of materials',
+    actions: [...DISMISS],
+    clip: FLOOR_CLIP,
+    width: FLOOR_WIDTH,
+    alt: 'Recipe cards for each dish showing what it is made of, what those ingredients cost and the margin left, with a low margin called out in amber',
+    caption: 'And every dish knows what it costs you to make',
   },
 
   /* ── Analytics ── */
