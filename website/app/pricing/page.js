@@ -7,6 +7,7 @@ import SectionIntro from '../../components/site/SectionIntro';
 import GlassPanel from '../../components/site/GlassPanel';
 import DemoForm from '../../components/site/DemoForm';
 import Faq from '../../components/site/Faq';
+import PlanMatrix from '../../components/site/PlanMatrix';
 import StructuredData from '../../components/StructuredData';
 import { IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS, PRICE_FROM, PRICE_PERIOD } from '../../data/pricing';
 import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
@@ -108,6 +109,22 @@ export default function PricingPage() {
               ))}
             </ol>
           </Reveal>
+        </div>
+      </section>
+
+      <section className="relative z-10 border-t border-glassline py-14">
+        <div className="mx-auto w-[min(1100px,92%)]">
+          <Reveal>
+            <h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">
+              What separates the tiers
+            </h2>
+            <p className="mt-3 max-w-[62ch] text-[14px] leading-relaxed text-mid">
+              The number is quoted, but what you would actually be getting is not a secret. Pick the
+              kind of place you run and here is every tier, line by line, read off the same config
+              the product gates on.
+            </p>
+          </Reveal>
+          <div className="mt-8"><PlanMatrix /></div>
         </div>
       </section>
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
-import { PRICE_FROM, PRICE_LINE, IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS } from '../data/pricing.js';
+import { PRICE_FROM, PRICE_LINE, IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS, TIERS } from '../data/pricing.js';
 
 /**
  * One price on the site, and only one.
@@ -102,18 +102,59 @@ test('nothing still boasts about publishing full pricing', () => {
   assert.deepEqual(offenders, [], `these still claim the full price is published:\n  ${offenders.join('\n  ')}`);
 });
 
-test('no plan tier is named as something a reader could pick', () => {
-  // "Growth plans and above" means nothing once the tiers are not shown, and
-  // it strands the reader looking for a comparison table.
-  const tierTalk = /\b(Starter|Growth|Pro Chain|Cloud (Starter|Growth|Pro)|Cafe (Starter|Growth))\b[^.\n]{0,40}\b(plan|tier)\b/i;
-  const offenders = [];
-  for (const [file, src] of sources) {
-    if (file === 'data/blog/posts.jsx') continue;
-    for (const line of src.split('\n')) {
-      if (tierTalk.test(line)) offenders.push(`${file}: ${line.trim().slice(0, 90)}`);
+/**
+ * Tiers are named and compared; only the price is withheld. This is the guard
+ * on the comparison itself, because a table is a promise about what switches
+ * on when someone pays — a wrong tick is a refund, and a row whose cell count
+ * has drifted out of step with the column headings is a silently wrong table
+ * rather than a broken one.
+ */
+test('every comparison row has one cell per tier', () => {
+  for (const segment of TIERS) {
+    assert.ok(segment.tiers.length >= 2, `${segment.label} needs at least two tiers to compare`);
+    for (const group of segment.groups) {
+      assert.ok(group.rows.length > 0, `${segment.label} › ${group.title} has no rows`);
+      for (const row of group.rows) {
+        assert.equal(
+          row.cells.length,
+          segment.tiers.length,
+          `${segment.label} › ${group.title} › "${row.label}" has ${row.cells.length} cells for ${segment.tiers.length} tiers`,
+        );
+        for (const cell of row.cells) {
+          assert.ok(
+            typeof cell === 'boolean' || (typeof cell === 'string' && cell.trim()),
+            `${segment.label} › "${row.label}" has a cell that is neither a yes/no nor a quantity`,
+          );
+        }
+      }
     }
   }
-  assert.deepEqual(offenders, [], `these name a plan tier the reader cannot see:\n  ${offenders.join('\n  ')}`);
+});
+
+test('no comparison row is identical across every tier', () => {
+  // A row that is ticked everywhere belongs in IN_EVERY_PLAN, not in a table
+  // whose entire job is showing the difference. It reads as padding.
+  const offenders = [];
+  for (const segment of TIERS) {
+    for (const group of segment.groups) {
+      for (const row of group.rows) {
+        const [first, ...rest] = row.cells;
+        if (rest.every((c) => c === first)) {
+          // Ticked-everywhere rows are allowed only where the group exists to
+          // establish a floor — those read as "and this is in all of them".
+          if (first === true && group.rows.some((r) => new Set(r.cells).size > 1)) continue;
+          offenders.push(`${segment.label} › ${group.title} › ${row.label}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], `these rows are the same in every tier and show no difference:\n  ${offenders.join('\n  ')}`);
+});
+
+test('the tier comparison never carries a price', () => {
+  const blob = JSON.stringify(TIERS);
+  assert.doesNotMatch(blob, /₹/, 'the comparison table states a price — the whole point is that it does not');
+  assert.doesNotMatch(blob, /\b(per month|a month|\/mo|per year|a year)\b/i, 'the comparison table states a billing period');
 });
 
 test('the pricing page still answers what you get and why it is quoted', () => {
