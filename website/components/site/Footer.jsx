@@ -5,7 +5,7 @@ const COLUMNS = [
   {
     heading: 'Product',
     links: [
-      { href: '/features/ai-engine', label: 'Voice POS' },
+      { href: '/chotu', label: 'Chotu — voice' },
       { href: '/features/qr-ordering', label: 'QR Ordering' },
       { href: '/features/kitchen-display', label: 'Kitchen Display' },
       { href: '/features/inventory', label: 'Inventory' },
@@ -60,9 +60,10 @@ export default function SiteFooter() {
             <div key={col.heading}>
               <h3 className="text-[11px] font-semibold uppercase tracking-[.14em] text-low">{col.heading}</h3>
               <ul className="mt-4 space-y-2 text-sm">
-                {/* Keyed by label, not href: "Voice POS" and "AI Engine" both
-                    point at /features/ai-engine until Chotu has its own page,
-                    and keying by href made React drop one of them. */}
+                {/* Keyed by label rather than href. Two links pointed at
+                    /features/ai-engine before Chotu had a page of his own and
+                    React dropped one of them; the key stays on the label so a
+                    future duplicate cannot reintroduce that quietly. */}
                 {col.links.map((l) => (
                   <li key={l.label}>
                     <Link href={l.href} className="text-mid transition-colors hover:text-hi">{l.label}</Link>

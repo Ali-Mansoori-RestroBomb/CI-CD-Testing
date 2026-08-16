@@ -53,6 +53,7 @@ const ALLOWED = new Set([
   '₹6,400', // advisor card — "₹6,400 locked"
   '₹90',    // advisor card — "₹90/plate margin"
   '₹110', '₹205', '₹240', // the illustrative counter bill in panels.jsx
+  '₹840',   // a guest's table total inside a spoken example on /chotu
 ]);
 
 function walk(dir, out = []) {

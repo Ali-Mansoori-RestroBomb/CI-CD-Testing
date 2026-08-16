@@ -107,7 +107,7 @@ export default function SiteNav() {
                 ))}
               </div>
             </li>
-            <li><Link href="/features/ai-engine" className="transition-colors hover:text-hi">Chotu</Link></li>
+            <li><Link href="/chotu" className="transition-colors hover:text-hi">Chotu</Link></li>
             <li><Link href="/pricing" className="transition-colors hover:text-hi">Pricing</Link></li>
           </ul>
 
@@ -134,12 +134,23 @@ export default function SiteNav() {
               is a sheet you cannot read. */}
           <div ref={sheet} role="dialog" aria-modal="true" aria-label="Menu" className="rb-menu absolute bottom-0 right-0 top-0 flex w-[86%] max-w-sm flex-col rounded-l-3xl p-6">
             <button onClick={() => setOpen(false)} className="self-end p-2 text-hi" aria-label="Close menu"><IconX /></button>
-            <div className="mt-4 flex-1 space-y-1">
+            {/* Mirrors the desktop bar: The Brain, Platform, Chotu, Pricing.
+                Chotu was missing here entirely, and the six platform links ran
+                flat with no heading — eight equal-looking rows where the
+                desktop has four groups, so nothing told you Platform was a
+                section rather than a page. */}
+            <div className="mt-4 flex-1 overflow-y-auto">
               <Link href="/features/ai-engine" onClick={() => setOpen(false)} className="block rounded-2xl px-3 py-3 text-hi hover:bg-glass">The Brain</Link>
-              {PLATFORM_LINKS.map((l) => (
-                <Link key={l.href} href={l.href} onClick={() => setOpen(false)} className="block rounded-2xl px-3 py-3 text-mid hover:bg-glass">{l.label}</Link>
-              ))}
-              <Link href="/pricing" onClick={() => setOpen(false)} className="block rounded-2xl px-3 py-3 text-hi hover:bg-glass">Pricing</Link>
+              <Link href="/chotu" onClick={() => setOpen(false)} className="block rounded-2xl px-3 py-3 text-hi hover:bg-glass">Chotu</Link>
+
+              <p className="mt-4 px-3 text-[11px] font-semibold uppercase tracking-[.12em] text-low">Platform</p>
+              <div className="mt-1 space-y-1">
+                {PLATFORM_LINKS.map((l) => (
+                  <Link key={l.href} href={l.href} onClick={() => setOpen(false)} className="block rounded-2xl px-3 py-2.5 text-mid hover:bg-glass">{l.label}</Link>
+                ))}
+              </div>
+
+              <Link href="/pricing" onClick={() => setOpen(false)} className="mt-4 block rounded-2xl px-3 py-3 text-hi hover:bg-glass">Pricing</Link>
             </div>
             <div className="mb-4 flex gap-2"><BrainChip /><ChotuChip /></div>
             <Link href="/book-demo" onClick={() => setOpen(false)} className="block rounded-full bg-gradient-to-b from-white to-[#e8e2ff] py-3 text-center font-semibold text-[#170d2e]">

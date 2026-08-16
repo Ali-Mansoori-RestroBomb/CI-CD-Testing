@@ -8,10 +8,13 @@ export const SITE = {
     number: '', // digits incl. country code, e.g. '919876543210'. Empty = WhatsApp buttons hidden.
     prefill: 'Hi RestroBomb! I want a demo for my outlet.',
   },
+  /* "Talk to your POS" undersold it and pointed at the Brain page. Chotu is
+     not a mic bolted to a screen — the whole design rejects that. He speaks
+     first, into one person's ear. */
   announcement: {
     badge: 'Coming soon',
-    text: 'Just talk to your POS — meet Chotu, voice ordering.',
-    href: '/features/ai-engine',
+    text: 'Say “Suno Chotu” — and he talks back. Meet Chotu.',
+    href: '/chotu',
   },
   /* All three carry a "+", including the outlet count. It was briefly dropped
      on the reasoning that 21 is exact where the other two are cumulative — but
@@ -180,8 +183,8 @@ export const SITE = {
     { key: 'qr', title: 'QR ordering', panel: 'qr', problem: 'Staff run back and forth taking orders, and half of them come out wrong.', solution: 'Guests scan the table QR and order from their own phone. No app, nothing lost in translation.', href: '/features/qr-ordering' },
     { key: 'kds', title: 'Kitchen display', panel: 'kds', problem: 'Paper KOTs pile up, get lost, and nobody knows what’s pending.', solution: 'Orders fire straight to a kitchen screen, sequenced by station. No paper, no shouting.', href: '/features/kitchen-display' },
     { key: 'inventory', title: 'Live inventory', panel: 'inventory', problem: 'Dishes keep selling after the stock behind them has run out.', solution: 'Stock deducts with every order and a dish auto-86s the moment its ingredients hit zero.', href: '/features/inventory' },
-    { key: 'ai', title: 'AI insights', panel: 'ai', problem: 'You only find out what went wrong when you read the report next morning.', solution: 'Ask your restaurant anything — today’s sales, dead hours, what to prep — and get an answer now.', href: '/features/ai-engine' },
-    { key: 'voice', title: 'Voice ordering', panel: 'voice', comingSoon: true, problem: 'Hands full at the counter, and every order still needs taps on a screen.', solution: 'Just say it — “Chotu, do chai ek vada pav” — and the order punches itself. Coming soon.', href: '/features/ai-engine' },
+    { key: 'ai', title: 'AI insights', panel: 'ai', problem: 'You only find out what went wrong when you read the report next morning.', solution: 'Ask your restaurant anything — today’s sales, dead hours, what to prep — and get an answer now.', href: '/chotu' },
+    { key: 'voice', title: 'Chotu — voice', panel: 'voice', comingSoon: true, problem: 'Hands full at the counter, and every order still needs taps on a screen.', solution: 'Say “Suno Chotu, table 4 — do butter naan” and the order punches itself. Then he asks the kitchen himself.', href: '/chotu' },
   ],
   howItWorks: {
     title: 'Switching is the easy part',

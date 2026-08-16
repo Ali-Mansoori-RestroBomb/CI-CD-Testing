@@ -105,3 +105,46 @@ export function CharKiosk(props) {
     </svg>
   );
 }
+
+/**
+ * Head chef on the pass — figure with a tall toque and a ticket rail.
+ * CharCook already wears the short cap, so the height of the hat is what
+ * separates seniority at silhouette scale; the rail says "pass" rather than
+ * "station".
+ */
+export function CharHeadChef(props) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M15.6 5.2c-3 0-5.4 2.4-5.4 5.4 0 1.5.6 2.8 1.6 3.8v2.2h11.6v-2.2c1-1 1.6-2.3 1.6-3.8 0-3-2.4-5.4-5.4-5.4a5.3 5.3 0 0 0-2-.4c-.7 0-1.4.1-2 .4Z" />
+      <circle cx="17.6" cy="19.8" r="4.4" />
+      <path d="M17.6 25.6c-5.6 0-10 3.9-10 9.4V41a1.6 1.6 0 0 0 1.6 1.6h16.8A1.6 1.6 0 0 0 27.6 41v-6c0-5.5-4.4-9.4-10-9.4Z" />
+      <rect x="32" y="12" width="3" height="30" rx="1.5" />
+      <rect x="36" y="16" width="9" height="11" rx="1.4" />
+      <rect x="36" y="29" width="9" height="11" rx="1.4" />
+    </svg>
+  );
+}
+
+/**
+ * Chotu himself — a waveform, not a face.
+ *
+ * Deliberately not a mascot. He is a voice in one ear, and both the product
+ * specs and this site's icon rules point the same way: "no emoji in UI, inline
+ * SVG only", and the website design spec picked a thin voice waveform as his
+ * signature motif rather than a character. Giving him eyes would make him a
+ * cartoon assistant, which is the category he is trying not to be in.
+ *
+ * Stroked rather than filled, so he reads as sound against the solid people.
+ */
+export function CharChotu(props) {
+  return (
+    <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true" {...props}>
+      <path d="M6 24v0" />
+      <path d="M13 18.5v11" />
+      <path d="M20 12v24" />
+      <path d="M27 15.5v17" />
+      <path d="M34 20v8" />
+      <path d="M41 23v2" />
+    </svg>
+  );
+}

@@ -692,3 +692,12 @@ html.lenis {
     animation: none; transform: none; opacity: 1; }
   .rb-step:nth-of-type(n+5) { display: none; }
 }
+
+/* ── The Chotu shift tape (components/site/ShiftTape.jsx) ──────────────
+   Which lane a line lands in says who was spoken to, and the lane index is
+   per-row data rather than a class — so it arrives as a custom property. This
+   applies it only from `sm`, because below that the tape is a single column
+   and a grid-column-start of 4 would push rows out of the document. */
+@media (min-width: 640px) {
+  .rb-lane { grid-column-start: var(--lane); }
+}
