@@ -1,41 +1,38 @@
 /**
- * Plans and prices, derived from the product's own gating config.
+ * The one price this site publishes.
  *
- * Every price and every bullet below was checked against
- * `server/src/config/plans.js` — `PLAN_PRICES_INR`, `PLAN_FEATURES` and
- * `SEGMENT_PLAN_TEMPLATES`. That file is the single source of truth for what a
- * paying restaurant can actually open, and a pricing page that disagrees with
- * it is not a marketing problem, it is a refund.
+ * ── The rule ──────────────────────────────────────────────────────────────
  *
- * What the previous version of this file got wrong, kept here so it is not
- * reintroduced:
+ * A starting price and nothing else. No plan table, no per-tier number, no
+ * "from ₹X a month" anywhere on any page. Everything past the starting point
+ * is quoted on a call.
  *
- *   - It sold a "Pro Chain" cafe plan at ₹4,999. There is no cafe_pro
- *     template. Cafe has exactly two: cafe_starter and cafe_growth.
- *   - It had no QSR pricing at all, though qsr_starter, qsr_growth and
- *     qsr_pro exist at ₹999 / ₹2,499 / ₹4,499 — a whole segment we sell to
- *     with no price on the site.
- *   - It listed "Returning customer detection" under Restaurant Starter.
- *     `repeatCustomer` is false on the starter tier; the buyer would have
- *     paid and not found it.
- *   - It said Cafe Growth excludes "AI features". `brainAsk`,
- *     `deadHourOffers`, `brainExpectedStock` and `brainSuggestedPar` are all
- *     true on cafe_growth. The exclusion was scarier than the truth and also
- *     wrong.
- *   - It used emoji as bullet icons, against a standing rule on this project,
- *     and claimed a "99.9% SLA" that nothing in the codebase backs.
+ * This is a reversal, and it is worth writing down that it is deliberate,
+ * because the site used to argue the opposite loudly — "the price is on the
+ * website", "no number you have to book a call to find out" — on the homepage,
+ * on all three /vs pages and in the FAQ. Every one of those has been rewritten.
+ * If you find copy that still boasts about published pricing, it is a leftover
+ * and it is wrong, not a second opinion.
  *
- * Claims deliberately NOT made here, because the code does not support them:
- * white-label PWA, custom domain, an explicit "up to 5 branches" limit, and
- * any uptime figure. Multi-outlet itself is real — outlets sit under a group
- * with its own owner login — so that is what Pro says instead.
+ * `lib/pricing.test.js` enforces this across every data file: exactly one
+ * rupee figure is permitted in copy about what we charge, and it is this one.
+ *
+ * ── The number ────────────────────────────────────────────────────────────
+ *
+ * ₹6,500 a year is a commercial decision and does not correspond to a template
+ * in the product's own `server/src/config/plans.js` — the entry there is the
+ * ₹1,500/year Marketing Kit, and the POS floor is ₹999/month. Sales quotes
+ * against what someone actually runs, so the site states the floor and stops.
  */
 
-/** Yearly is 10 × monthly across every tier — see PLAN_PRICES_INR. */
-export const ANNUAL_MONTHS_FREE = 2;
+/** The only price on the site. Compose sentences from these, never inline it. */
+export const PRICE_FROM = '₹6,500';
+export const PRICE_PERIOD = 'a year';
+export const PRICE_LINE = `Starts at ${PRICE_FROM} ${PRICE_PERIOD}`;
 
-/* What every plan includes, at every price. Stated once rather than repeated
-   into each card, where it would pad three tiers into looking identical. */
+/* What every restaurant gets, at every size. Stated in place of a plan table:
+   the question a table answered was "what do I get for my money", and that
+   question still deserves an answer even when the money is quoted privately. */
 export const IN_EVERY_PLAN = [
   'Counter billing on a phone, tablet or laptop you already own',
   'QR ordering — the guest orders from their own browser, no app',
@@ -45,254 +42,54 @@ export const IN_EVERY_PLAN = [
   'Your menu with photos, variants, add-ons and combos',
   'Reviews and complaints, with the complaint escalating if nobody answers',
   'Unlimited devices and unlimited staff logins',
-  'Every plan monthly, no lock-in, and your data exportable on the way out',
+  'No per-order commission on your own tables or your own delivery link',
 ];
 
-export const SEGMENTS = [
+/* Why the number is not on the page. Answered directly rather than left for
+   the reader to assume the worst, which is what a missing price usually
+   means. */
+export const WHY_QUOTED = [
   {
-    key: 'cafe',
-    label: 'Cafe',
-    blurb: 'Counter-led, drinks-heavy, people waiting at the till rather than sitting down to a menu.',
-    plans: [
-      {
-        tier: 'cafe_starter',
-        name: 'Cafe Starter',
-        price: '₹999',
-        period: '/mo',
-        tagline: 'Up to 10 tables or spots',
-        adds: [
-          'Cafe mode on the kitchen board — the same drink batched across tickets',
-          'Fast POS at the counter, with keyboard shortcuts',
-          'Frequent items pinned where your hand already goes',
-          'Size nudge — the upsell to the larger cup, offered every time',
-          'Web push and shift reports',
-        ],
-        notYet: ['Analytics', 'Inventory', 'Online payments', 'The brain'],
-      },
-      {
-        tier: 'cafe_growth',
-        name: 'Cafe Growth',
-        price: '₹2,499',
-        period: '/mo',
-        tagline: 'Unlimited tables or spots',
-        badge: 'Most chosen',
-        highlight: true,
-        adds: [
-          'Everything in Cafe Starter, with the table limit removed',
-          'Full analytics, including what each dish leaves you',
-          'Inventory with recipes, and stock that moves as you sell',
-          'Ask your restaurant — the brain answers questions in plain language',
-          'Dead-hour offers, expected stock and suggested reorder levels',
-          'Upsell suggestions, repeat-customer detection and a loyalty programme',
-          'Online payments, split bills and CSV menu import',
-        ],
-        notYet: ['Delivery', 'Kitchen narrator', 'Course tracking'],
-      },
-    ],
-    note: 'A cafe that opens a second outlet moves onto the Restaurant plans, where the multi-outlet features live.',
+    title: 'What you need is not what the place next door needs',
+    line: 'A tea counter doing three hundred small bills and a forty-cover restaurant running courses are different products wearing the same name. A table would sell one of them something they will not use.',
   },
-
   {
-    key: 'qsr',
-    label: 'QSR',
-    blurb: 'Order at the counter or the kiosk, take a token, sit anywhere. Speed is the product.',
-    plans: [
-      {
-        tier: 'qsr_starter',
-        name: 'QSR Starter',
-        price: '₹999',
-        period: '/mo',
-        tagline: 'Counter and kiosk',
-        adds: [
-          'Counter flow — the punch screen built for a queue',
-          'Self-order kiosk mode, which resets itself between guests',
-          'Decision tree — the guided "what goes with it" prompts',
-          'Token board for pickup, on any screen',
-          'Fixed combos, QSR kitchen board, online payments and GST invoices',
-        ],
-        notYet: ['Analytics', 'Build-your-own combos', 'The brain', 'Delivery'],
-      },
-      {
-        tier: 'qsr_growth',
-        name: 'QSR Growth',
-        price: '₹2,499',
-        period: '/mo',
-        tagline: 'The numbers and the brain',
-        badge: 'Most chosen',
-        highlight: true,
-        adds: [
-          'Everything in QSR Starter',
-          'Full analytics, menu insights and peak-hour alerts',
-          'Build-your-own combos, and a suggester that proposes them',
-          'Ask your restaurant, dead-hour offers, expected stock, suggested pars',
-          'Upsell, repeat customers and a loyalty programme',
-          'Fast POS, WhatsApp kitchen alerts and CSV import',
-        ],
-        notYet: ['Delivery', 'Dynamic pricing hints', 'Combo analytics'],
-      },
-      {
-        tier: 'qsr_pro',
-        name: 'QSR Pro',
-        price: '₹4,499',
-        period: '/mo',
-        tagline: 'Everything switched on',
-        adds: [
-          'Everything in QSR Growth, with nothing held back',
-          'Your own delivery, with your riders and your rider app',
-          'Combo analytics and decision-tree optimisation',
-          'Dynamic pricing hints and reorder intelligence',
-          'Mood engine, kitchen narrator, profitability analytics and the menu matrix',
-        ],
-      },
-    ],
+    title: 'It is priced per outlet, not per device or per order',
+    line: 'Put it on the counter, the kitchen screen, a kiosk and every manager’s phone without the number moving. Staff logins are unlimited. Nothing is charged per order.',
   },
-
   {
-    key: 'cloud_kitchen',
-    label: 'Cloud kitchen',
-    blurb: 'No dining room. A link, a kitchen, and riders — yours or an aggregator’s.',
-    plans: [
-      {
-        tier: 'cloud_starter',
-        name: 'Cloud Starter',
-        price: '₹1,499',
-        period: '/mo',
-        tagline: 'Your link and your riders',
-        adds: [
-          'Your own ordering link, with delivery charge and minimum order',
-          'Delivery orders end to end — assign a rider, the customer follows it',
-          'Your rider app: a phone login, nothing to install',
-          'Online payments, split bills, GST invoices and shift reports',
-        ],
-        notYet: ['Analytics', 'Inventory', 'The brain'],
-      },
-      {
-        tier: 'cloud_growth',
-        name: 'Cloud Growth',
-        price: '₹2,999',
-        period: '/mo',
-        tagline: 'Analytics and inventory',
-        badge: 'Most chosen',
-        highlight: true,
-        adds: [
-          'Everything in Cloud Starter',
-          'Full analytics and recipe-linked inventory',
-          'Ask your restaurant, expected stock and suggested reorder levels',
-          'Adaptive delivery ETA that learns from your actual times',
-          'WhatsApp kitchen alerts, upsell, repeat customers and loyalty',
-          'CSV menu import',
-        ],
-        notYet: ['Mood engine', 'Kitchen narrator', 'Profitability analytics', 'Menu matrix'],
-      },
-      {
-        tier: 'cloud_pro',
-        name: 'Cloud Pro',
-        price: '₹5,999',
-        period: '/mo',
-        tagline: 'The full brain',
-        adds: [
-          'Everything in Cloud Growth',
-          'Mood engine and the kitchen narrator',
-          'Profitability analytics, the menu matrix and purchase suggestions',
-          'Dead-hour offers',
-        ],
-      },
-    ],
+    title: 'The quote is the whole cost',
+    line: 'No setup fee, no commission, no hardware you have to buy from us. If something would cost extra, you hear it on the call rather than on the invoice.',
   },
-
   {
-    key: 'restaurant',
-    label: 'Restaurant',
-    blurb: 'Tables, a floor to run, courses to time. Includes bars, hotels and room service.',
-    plans: [
-      {
-        tier: 'starter',
-        name: 'Starter',
-        price: '₹1,799',
-        period: '/mo',
-        tagline: 'Up to 15 tables',
-        adds: [
-          'The live floor map, and the whole of what every plan includes',
-          'Split bills and web push',
-          'The Marketing Kit — Google reviews and your own customer list',
-        ],
-        notYet: ['Analytics', 'Inventory', 'Delivery', 'Waitlist', 'The brain', 'Invoice PDF'],
-      },
-      {
-        tier: 'growth',
-        name: 'Growth',
-        price: '₹4,799',
-        period: '/mo',
-        tagline: 'Unlimited tables',
-        badge: 'Most chosen',
-        highlight: true,
-        adds: [
-          'Everything in Starter, with the table limit removed',
-          'Full analytics, recipe-linked inventory and profit and loss',
-          'The brain: ask your restaurant, dead-hour offers, expected stock, suggested pars',
-          'Mood engine and the weekly digest',
-          'Your own delivery, with your riders and rider app',
-          'Waitlist, group ordering, room service and course tracking',
-          'Wave KDS, adaptive ETA, upsell, loyalty and repeat customers',
-          'Offline mode, WhatsApp, invoice PDFs, online payments and CSV import',
-        ],
-        notYet: ['Kitchen narrator', 'Captain app', 'Profitability analytics', 'Menu matrix'],
-      },
-      {
-        tier: 'pro',
-        name: 'Pro',
-        price: '₹9,599',
-        period: '/mo',
-        tagline: 'Several outlets, everything on',
-        adds: [
-          'Everything in Growth, with nothing held back',
-          'Outlets under one group, with a group owner login over all of them',
-          'Kitchen narrator and the captain app',
-          'Profitability analytics, the menu matrix and purchase suggestions',
-          'WhatsApp kitchen alerts',
-        ],
-      },
-      {
-        tier: 'enterprise',
-        name: 'Enterprise',
-        price: 'Let’s talk',
-        period: '',
-        tagline: 'Beyond a handful of outlets',
-        adds: [
-          'Everything in Pro',
-          'Priced against what you actually run rather than off a list',
-          'Integration work against your existing systems where you need it',
-        ],
-        cta: 'Talk to us',
-      },
-    ],
-    note: 'Bars, hotel restaurants and hotel bars all price as Restaurant — room service is a Growth feature, not a separate product.',
+    title: 'You are not locked in',
+    line: 'If it is not doing what we said it does, you export your menu, orders, customers and stock, and go.',
   },
 ];
 
 export const PRICING_FAQS = [
   {
-    q: 'Is the price per outlet or per device?',
-    a: 'Per outlet. Put it on the counter, the kitchen screen, a kiosk at the till and every manager’s phone without the number moving. Staff logins are unlimited too.',
+    q: 'Why is the full price not on this page?',
+    a: `Because the honest answer depends on what you run, and a table would have to guess. ${PRICE_LINE} is the floor, and the rest is fifteen minutes on a call where we look at your outlet, your menu and your channels and give you one number for the year. If that number is more than you want to spend, we will say so rather than sell you the tier down and watch it not work.`,
   },
   {
-    q: 'What does paying yearly save?',
-    a: 'Two months. A year is ten times the monthly price on every plan, so ₹2,499 a month is ₹24,990 for the year rather than ₹29,988.',
+    q: 'Is it per outlet or per device?',
+    a: 'Per outlet. Counter, kitchen screen, kiosk, every manager’s phone — the number does not move, and staff logins are unlimited.',
   },
   {
-    q: 'Are we locked in?',
-    a: 'No. Every plan is monthly. If you leave, you export your menu, orders, customers and stock and take them with you.',
-  },
-  {
-    q: 'What if we outgrow the plan mid-month?',
-    a: 'Tell us and we move you up — the features switch on the same day and the billing follows. Nothing has to be reinstalled or set up again.',
+    q: 'Do you take a commission on orders?',
+    a: 'No. Not on your tables, not on your counter, not on your own delivery link. What you are quoted is what the software costs.',
   },
   {
     q: 'Is there a setup fee, or hardware to buy?',
-    a: 'No setup fee. It runs on the phone, tablet or laptop already behind your counter. If you want thermal printing you need a printer, and if you already have one it very likely works.',
+    a: 'No setup fee. It runs on the phone, tablet or laptop already behind your counter. If you want printed tickets you need a thermal printer, and if you already have one it very likely works.',
   },
   {
-    q: 'Which one is right for us?',
-    a: 'If you have tables and a floor to run, the Restaurant plans. If people order at a till and take a token, QSR. If it is drinks-led over a counter, Cafe. If there is no dining room at all, Cloud kitchen. If two of those describe you, book fifteen minutes and we will say which one honestly fits.',
+    q: 'Are we locked in?',
+    a: 'No. If you leave, you export your menu, orders, customers and stock and take them with you. Leaving is a decision you make once, not a contract you wait out.',
+  },
+  {
+    q: 'What if we grow, or open a second outlet?',
+    a: 'Tell us and we move you — the features switch on the same day and nothing has to be set up again. A second outlet is quoted the same way the first one was.',
   },
 ];

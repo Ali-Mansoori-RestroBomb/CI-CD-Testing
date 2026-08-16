@@ -7,25 +7,41 @@ import SectionIntro from '../../components/site/SectionIntro';
 import GlassPanel from '../../components/site/GlassPanel';
 import DemoForm from '../../components/site/DemoForm';
 import Faq from '../../components/site/Faq';
-import PricingTables from '../../components/site/PricingTables';
 import StructuredData from '../../components/StructuredData';
-import { IN_EVERY_PLAN, PRICING_FAQS } from '../../data/pricing';
+import { IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS, PRICE_FROM, PRICE_PERIOD } from '../../data/pricing';
 import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
 
 /**
- * Pricing.
+ * Pricing — one number and a conversation.
  *
- * The argument is that the numbers are here at all: the whole comparison story
- * on this site is "you can work out your annual cost tonight without booking a
- * call". So the plans come first, the caveats are stated on the cards rather
- * than in a footnote, and what every plan includes is said once instead of
- * padding three tiers into looking identical.
- *
- * ?plan=qsr lands an ad on the right segment. That is read client-side inside
- * PricingTables rather than from `searchParams` here: this site is a static
- * export, and touching searchParams in a server component opts the route into
- * dynamic rendering, which fails the build outright.
+ * There is no plan table here on purpose; see the note at the top of
+ * data/pricing.js. A page that withholds a price has one job the old one did
+ * not: say WHY, immediately and without squirming, because a missing number
+ * reads as an expensive one. So the reason sits above the fold and the "what
+ * you get regardless" list does the work the table used to.
  */
+export const metadata = {
+  // No "| RestroBomb" — the root layout's title template appends it.
+  title: 'Pricing — From ₹6,500 a Year, Quoted Per Outlet',
+  description:
+    'Starts at ₹6,500 a year. Priced per outlet with unlimited devices and staff, no setup fee and no per-order commission. Fifteen minutes and you get one number for the year.',
+  alternates: { canonical: 'https://restrobomb.com/pricing' },
+  openGraph: {
+    title: 'RestroBomb pricing — from ₹6,500 a year',
+    description:
+      'Priced per outlet. Unlimited devices and staff, no setup fee, no commission. One number for the year, after fifteen minutes on your actual menu.',
+    url: 'https://restrobomb.com/pricing',
+    type: 'website',
+    siteName: 'RestroBomb',
+    locale: 'en_IN',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'RestroBomb pricing — from ₹6,500 a year',
+    description: 'Per outlet, unlimited devices and staff, no setup fee, no commission.',
+  },
+};
+
 export default function PricingPage() {
   const crumbs = breadcrumbSchema([
     { name: 'Home', url: '/' },
@@ -39,30 +55,70 @@ export default function PricingPage() {
       <MeshBackdrop />
       <SiteNav />
 
-      <section className="relative z-10 pt-14 pb-10 md:pt-20">
+      <section className="relative z-10 pt-14 pb-12 md:pt-20">
         <div className="mx-auto w-[min(1100px,92%)]">
           <Reveal>
             <SectionIntro
               eyebrow="Pricing"
-              title={<>Per outlet. Monthly. <span className="text-mesh-ember">Published in full.</span></>}
-              sub="No setup fee, no per-order commission, no hardware to buy, and no number you have to book a call to find out. Pick the kind of place you run and the plans are below."
+              title={<>Starts at {PRICE_FROM} <span className="text-mesh-ember">{PRICE_PERIOD}.</span></>}
+              sub="Per outlet, with unlimited devices and unlimited staff logins. No setup fee, no hardware to buy from us, and no commission on your own orders. What it comes to for you depends on what you actually run, so we quote it in fifteen minutes rather than guess it on a page."
             />
           </Reveal>
-        </div>
-      </section>
 
-      <section className="relative z-10 pb-14">
-        <div className="mx-auto w-[min(1100px,92%)]">
-          <PricingTables />
+          <Reveal delay={120}>
+            <div className="mt-9 flex flex-wrap gap-3">
+              <a
+                href="#quote"
+                data-track="pricing_quote"
+                className="inline-flex rounded-full bg-gradient-to-b from-white to-[#e8e2ff] px-6 py-3 text-[14px] font-semibold text-[#170d2e] transition-opacity hover:opacity-90"
+              >
+                Get your number
+              </a>
+              <a
+                href="/features/qr-ordering"
+                className="inline-flex rounded-full border border-glassline px-6 py-3 text-[14px] font-semibold text-hi transition-colors hover:border-ember/40"
+              >
+                See what it does first
+              </a>
+            </div>
+          </Reveal>
         </div>
       </section>
 
       <section className="relative z-10 border-t border-glassline py-14">
         <div className="mx-auto grid w-[min(1100px,92%)] gap-10 lg:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)] lg:gap-16">
           <Reveal>
-            <h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">In every plan</h2>
+            <h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">
+              Why we quote it
+            </h2>
             <p className="mt-3 max-w-[42ch] text-[13.5px] leading-relaxed text-mid">
-              Including the cheapest one. These are not the upgrade — they are the floor.
+              A missing price usually means an expensive one, so here is the actual reason.
+            </p>
+          </Reveal>
+          <Reveal delay={70}>
+            <ol className="space-y-6">
+              {WHY_QUOTED.map((w, i) => (
+                <li key={w.title} className="flex gap-4">
+                  <span className="mt-0.5 w-5 shrink-0 font-mono text-[12px] tabular-nums text-low">{String(i + 1).padStart(2, '0')}</span>
+                  <span>
+                    <span className="block text-[14.5px] font-semibold tracking-[-.01em] text-hi">{w.title}</span>
+                    <span className="mt-1 block max-w-[54ch] text-[13.5px] leading-relaxed text-mid">{w.line}</span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </Reveal>
+        </div>
+      </section>
+
+      <section className="relative z-10 border-t border-glassline py-14">
+        <div className="mx-auto grid w-[min(1100px,92%)] gap-10 lg:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)] lg:gap-16">
+          <Reveal>
+            <h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">
+              In it at every size
+            </h2>
+            <p className="mt-3 max-w-[42ch] text-[13.5px] leading-relaxed text-mid">
+              Whatever your quote comes to, none of this is the upgrade. It is the floor.
             </p>
           </Reveal>
           <Reveal delay={70}>
@@ -87,13 +143,13 @@ export default function PricingPage() {
         </div>
       </section>
 
-      <section className="relative z-10 border-t border-glassline py-20">
+      <section id="quote" className="relative z-10 scroll-mt-24 border-t border-glassline py-20">
         <div className="mx-auto w-[min(680px,93%)]">
           <Reveal>
             <div className="mb-10 text-center">
-              <h2 className="text-[30px] font-semibold leading-[1.1] tracking-[-.032em] text-hi md:text-[38px]">Not sure which one?</h2>
+              <h2 className="text-[30px] font-semibold leading-[1.1] tracking-[-.032em] text-hi md:text-[38px]">Get your number.</h2>
               <p className="mt-4 text-[15px] text-mid">
-                Tell us what you run and we will say which plan fits — including when it is the cheaper one.
+                Fifteen minutes on your own menu and your own channels, and you leave with one figure for the year — including when the answer is that you need less than you thought.
               </p>
             </div>
           </Reveal>

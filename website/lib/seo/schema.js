@@ -21,7 +21,7 @@ export function organizationSchema() {
     url: SITE_URL,
     logo: { "@type": "ImageObject", url: ORG_LOGO, width: 1200, height: 630 },
     description:
-      "India's restaurant management platform: QR scan-to-order, real-time kitchen display, AI-powered analytics. Plans from ₹999/month.",
+      "India's restaurant management platform: QR scan-to-order, real-time kitchen display, AI-powered analytics. From ₹6,500 a year, quoted per outlet.",
     areaServed: { "@type": "Country", name: "India" },
     foundingDate: "2025",
     contactPoint: {

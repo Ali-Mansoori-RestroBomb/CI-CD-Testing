@@ -76,7 +76,7 @@ export default function PlatformPage({ page }) {
           <Reveal delay={140}>
             <div className="mt-9 flex flex-wrap gap-3">
               <Button href="/book-demo" track={`platform_${page.slug}`}>Book a demo</Button>
-              <Button href="/pricing" variant="ghost" track={`platform_${page.slug}_pricing`}>See pricing</Button>
+              <Button href="/pricing" variant="ghost" track={`platform_${page.slug}_pricing`}>What it costs</Button>
             </div>
           </Reveal>
         </div>

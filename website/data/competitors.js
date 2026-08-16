@@ -51,7 +51,7 @@
 export const COMPARE_ROWS = [
   {
     feature: 'What it costs',
-    restrobomb: 'Every plan and price published — ₹999 to ₹9,599 a month, monthly, no lock-in.',
+    restrobomb: 'From ₹6,500 a year, quoted per outlet. No setup fee, no per-order commission, no lock-in.',
     ask: 'What is the all-in cost for a year — licence, hardware, setup and any per-order fee?',
   },
   {
@@ -96,7 +96,7 @@ export const COMPARE_ROWS = [
   },
   {
     feature: 'Getting out',
-    restrobomb: 'Monthly. Export your data and go.',
+    restrobomb: 'No lock-in. Export your menu, orders, customers and stock, and go.',
     ask: 'What is the notice period, and what do I get back if I leave?',
   },
 ];
@@ -107,7 +107,7 @@ export const COMPARE_ROWS = [
 const SHARED_FAQS = (name) => [
   {
     q: `Why is there no column saying what ${name} does?`,
-    a: `Because we would be characterising somebody else's product from the outside, and getting one line wrong would be both unfair and actionable. Their pricing, their roadmap and their limits are theirs to state. What we can do is publish ours in full and hand you the questions that expose a difference either way — including where the answer favours them.`,
+    a: `Because we would be characterising somebody else's product from the outside, and getting one line wrong would be both unfair and actionable. Their pricing, their roadmap and their limits are theirs to state. What we can do is state ours plainly and hand you the questions that expose a difference either way — including where the answer favours them. Put the same list to us on a call.`,
   },
   {
     q: 'Can we run both for a while?',
@@ -128,13 +128,13 @@ export const COMPETITORS = {
     name: 'Petpooja',
     slug: 'petpooja',
     tagline: 'RestroBomb vs Petpooja',
-    metaTitle: 'RestroBomb vs Petpooja — A Petpooja Alternative, Priced in Public',
+    metaTitle: 'RestroBomb vs Petpooja — A Petpooja Alternative for Indian Kitchens',
     metaDescription:
-      'What RestroBomb does, and the questions to put to Petpooja. Flat pricing from ₹999/mo, QR ordering, kitchen display, own-rider delivery, kiosk and an AI brain.',
+      'What RestroBomb does, and the questions to put to Petpooja. QR ordering, kitchen display, own-rider delivery, a kiosk and an AI brain, from ₹6,500 a year.',
 
-    title: 'The whole list, on one plan,',
-    titleAccent: 'at a price you can read.',
-    sub: 'Counter billing, the guest’s own phone, your own delivery with your own riders, a self-order kiosk, the kitchen screen, inventory, the brain and the Marketing Kit. One product, one monthly number, published on this site.',
+    title: 'The whole list,',
+    titleAccent: 'on one bill.',
+    sub: 'Counter billing, the guest’s own phone, your own delivery with your own riders, a self-order kiosk, the kitchen screen, inventory, the brain and the Marketing Kit. One product and one number for the year, not a base plan with the useful parts sold separately.',
 
     rows: COMPARE_ROWS,
 
@@ -142,11 +142,11 @@ export const COMPETITORS = {
     why: [
       {
         title: 'One system, not five bills',
-        description: 'Every channel a restaurant sells through bills into the same books, on the same plan. Nothing on this list is a module you find out about after you have signed.',
+        description: 'Every channel a restaurant sells through bills into the same books, under one subscription — the counter, the table, your delivery link and the kiosk.',
       },
       {
-        title: 'The price is on the website',
-        description: 'Every plan and every number is published, monthly, with no lock-in. You can work out your annual cost tonight without booking a call first.',
+        title: 'One number, and it is the whole number',
+        description: 'From ₹6,500 a year, quoted per outlet against what you actually run. No setup fee, no per-order commission, and no module you find out about after you have signed.',
       },
       {
         title: 'Software that turns up during service',
@@ -185,13 +185,13 @@ export const COMPETITORS = {
     name: 'DotPe',
     slug: 'dotpe',
     tagline: 'RestroBomb vs DotPe',
-    metaTitle: 'RestroBomb vs DotPe — A DotPe Alternative With a Flat Published Price',
+    metaTitle: 'RestroBomb vs DotPe — A DotPe Alternative Without Per-Order Commission',
     metaDescription:
-      'What RestroBomb does, and the questions to put to DotPe. A flat published monthly price, your own delivery link and riders, and a customer list you can export today.',
+      'What RestroBomb does, and the questions to put to DotPe. A flat subscription, no per-order commission, your own riders, and a customer list you can export.',
 
-    title: 'A flat monthly number,',
+    title: 'A flat subscription,',
     titleAccent: 'and a customer list that is yours.',
-    sub: 'One published price per outlet whatever volume you do. Your own delivery link, your own riders, your own rider app — and names, numbers and order history you can export today and message from your own WhatsApp.',
+    sub: 'One price per outlet whatever volume you do, with nothing taken per order. Your own delivery link, your own riders, your own rider app — and names, numbers and order history you can export today and message from your own WhatsApp.',
 
     rows: COMPARE_ROWS,
 
@@ -199,7 +199,7 @@ export const COMPETITORS = {
     why: [
       {
         title: 'A flat fee you can plan around',
-        description: 'One published monthly price per outlet, whatever volume you do. A busy December costs the same as a quiet August, so the number goes into your budget rather than into a spreadsheet of estimates.',
+        description: 'One subscription per outlet, whatever volume you do, with no cut taken per order. A busy December costs the same as a quiet August, so the number goes into your budget rather than into a spreadsheet of estimates.',
       },
       {
         title: 'Your customer list is yours',
@@ -244,7 +244,7 @@ export const COMPETITORS = {
     tagline: 'RestroBomb vs POSist',
     metaTitle: 'RestroBomb vs POSist — A POSist Alternative With No Hardware to Buy',
     metaDescription:
-      'What RestroBomb does, and the questions to put to POSist. Published flat pricing from ₹999/mo on hardware you already own, with QR ordering, a kiosk and an AI brain.',
+      'What RestroBomb does, and the questions to put to POSist. Runs on hardware you already own, with QR ordering, a kiosk and an AI brain, from ₹6,500 a year.',
 
     title: 'No terminal to buy,',
     titleAccent: 'and no quarter-long rollout.',
@@ -259,8 +259,8 @@ export const COMPETITORS = {
         description: 'The dashboard has a real phone layout, so the floor map, the kitchen board and the cash register all work from a handset. A tablet on a stand is the usual kitchen screen, and it is a browser tab.',
       },
       {
-        title: 'The price is on the website',
-        description: 'Every plan and every number is published, monthly, with no lock-in. Nothing is quoted per outlet after a discovery call.',
+        title: 'Nothing to install and nothing to schedule',
+        description: 'From ₹6,500 a year, quoted per outlet, with no setup fee and no implementation phase to book. Menu, QR codes, printers and staff logins go in during one sitting.',
       },
       {
         title: 'Built for a cafe as well as a chain',

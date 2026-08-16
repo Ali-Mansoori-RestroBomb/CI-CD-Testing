@@ -56,23 +56,23 @@ export const FAQ_CATEGORIES = [
     questions: [
       {
         q: 'What does it cost?',
-        a: 'From ₹999 a month for a cafe or a QSR, ₹1,499 for a cloud kitchen and ₹1,799 for a restaurant, up to ₹9,599 for the top restaurant plan. Every plan and every number is on the pricing page — there is no figure you have to book a call to find out.',
+        a: 'It starts at ₹6,500 a year and is quoted per outlet against what you actually run. Fifteen minutes on your own menu and your own channels and you leave with one figure for the year — including when the honest answer is that you need less than you thought.',
       },
       {
         q: 'Is it per outlet or per device?',
         a: 'Per outlet. Put it on the counter, the kitchen screen, a kiosk at the till and every manager’s phone without the number moving. Staff logins are unlimited too.',
       },
       {
+        q: 'Why is the full price not on the site?',
+        a: 'Because a tea counter doing three hundred small bills and a forty-cover restaurant running courses are different products wearing the same name, and a price table would sell one of them something they will not use. The floor is published; the rest takes a look at your outlet.',
+      },
+      {
         q: 'Are there setup fees or per-order commissions?',
-        a: 'No setup fee, and no commission on orders that come through your own link or your own tables. What you see on the pricing page is the whole cost of the software.',
+        a: 'No setup fee, and no commission on orders that come through your own link or your own tables. The figure you are quoted is the whole cost of the software — if something would be extra, you hear it on the call rather than on the invoice.',
       },
       {
-        q: 'Is there a lock-in?',
-        a: 'No. Every plan is monthly. Pay for a year if you prefer and two months are free — the yearly price is ten times the monthly one on every tier.',
-      },
-      {
-        q: 'What happens to our data if we leave?',
-        a: 'You export it — menu, orders, customers, stock — and take it with you. Leaving is a decision you make once rather than a contract you wait out.',
+        q: 'Is there a lock-in, and what happens to our data if we leave?',
+        a: 'No lock-in. If you leave you export it all — menu, orders, customers, stock — and take it with you. Leaving is a decision you make once rather than a contract you wait out.',
       },
     ],
   },
@@ -95,7 +95,7 @@ export const FAQ_CATEGORIES = [
       },
       {
         q: 'How do online payments work?',
-        a: 'Through a payment gateway you connect to your own account, so the money goes to your bank rather than through us. Customers can pay by UPI, card or net banking from their phone, and cash and card at the counter work exactly as before. Online payment is on the Growth plans and above.',
+        a: 'Through a payment gateway you connect to your own account, so the money goes to your bank rather than through us. Customers can pay by UPI, card or net banking from their phone, and cash and card at the counter work exactly as before. Online payment is not on the entry tier; whether your quote includes it is one of the things the call settles.',
       },
       {
         q: 'Does it handle Swiggy and Zomato orders?',
@@ -122,7 +122,7 @@ export const FAQ_CATEGORIES = [
       },
       {
         q: 'Can we run our own delivery?',
-        a: 'Yes — your link, your riders, your rider app, and no commission on the way through. The order lands in your delivery lane, you assign it from your phone, and the customer follows it without an aggregator in the middle. Delivery is on the Growth plans and above.',
+        a: 'Yes — your link, your riders, your rider app, and no commission on the way through. The order lands in your delivery lane, you assign it from your phone, and the customer follows it without an aggregator in the middle. Delivery is not on the entry tier, so say on the call if you run your own riders and we will price for it.',
       },
       {
         q: 'Is there a self-order kiosk?',

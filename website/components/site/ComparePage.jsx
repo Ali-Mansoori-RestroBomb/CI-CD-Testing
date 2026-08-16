@@ -56,7 +56,7 @@ export default function ComparePage({ page }) {
           <Reveal delay={120}>
             <div className="mt-9 flex flex-wrap gap-3">
               <Button href="/book-demo" track={`vs_${page.slug}`}>Book a demo</Button>
-              <Button href="/pricing" variant="ghost" track={`vs_${page.slug}_pricing`}>See our pricing</Button>
+              <Button href="/pricing" variant="ghost" track={`vs_${page.slug}_pricing`}>What it costs</Button>
             </div>
           </Reveal>
         </div>

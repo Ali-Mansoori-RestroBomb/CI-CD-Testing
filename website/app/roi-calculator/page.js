@@ -17,14 +17,14 @@ import { breadcrumbSchema } from '../../lib/seo/schema';
  * why it went.
  */
 export const metadata = {
-  title: 'What It Costs — Compare Against What You Pay Now',
+  title: 'What Your Current Software Costs You in a Year',
   description:
-    'Put in your orders a day, what you pay your current software and any commission, and see the two annual costs side by side. Software cost only, on published prices.',
+    'Add up the licence, anything paid up front and any commission, and see the annual figure and the cost per order. Software cost only — nothing about it is estimated.',
   alternates: { canonical: 'https://restrobomb.com/roi-calculator' },
   openGraph: {
-    title: 'What RestroBomb costs, against what you pay now',
+    title: 'What your current software costs you in a year',
     description:
-      'A cost comparison on your own numbers and our published prices. No estimated revenue uplift, because we have not measured one.',
+      'The licence, the up-front and the commission, added up on your own numbers. No estimated revenue uplift, because we have not measured one.',
     url: 'https://restrobomb.com/roi-calculator',
     type: 'website',
     siteName: 'RestroBomb',
@@ -32,8 +32,8 @@ export const metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'What RestroBomb costs, against what you pay now',
-    description: 'A cost comparison on your own numbers and our published prices.',
+    title: 'What your current software costs you in a year',
+    description: 'The licence, the up-front and the commission, added up on your own numbers.',
   },
 };
 
@@ -54,8 +54,8 @@ export default function CostComparePage() {
           <Reveal>
             <SectionIntro
               eyebrow="What it costs"
-              title={<>Two annual numbers, <span className="text-mesh-ember">both of them real.</span></>}
-              sub="Put in your orders a day, what you pay your current software, anything you paid up front, and any commission on your own ordering link. It works out both years side by side and tells you the difference — including when the difference goes the other way."
+              title={<>Add up what you are <span className="text-mesh-ember">actually paying.</span></>}
+              sub="The monthly licence, whatever went out up front for setup or AMC, and any commission on your own ordering link. Most owners have never put the three in the same place, and the yearly figure is usually a surprise."
             />
           </Reveal>
         </div>
@@ -88,10 +88,10 @@ export default function CostComparePage() {
                 companies we could not have defended.
               </p>
               <p>
-                So the page computes the one thing we do know. Every input above is yours, every
-                price is one you can read on the pricing page, and the arithmetic is addition. If
-                the software genuinely earns its money at your place, it will show up in your own
-                numbers within a month — and you will not have needed us to guess at it.
+                So the page adds up one side and stops. Every figure above is one you typed, and
+                the arithmetic is addition. If the software genuinely earns its money at your
+                place, it will show up in your own numbers within a month — and you will not have
+                needed us to guess at it in advance.
               </p>
             </div>
           </Reveal>
@@ -102,9 +102,9 @@ export default function CostComparePage() {
         <div className="mx-auto w-[min(680px,93%)]">
           <Reveal>
             <div className="mb-10 text-center">
-              <h2 className="text-[30px] font-semibold leading-[1.1] tracking-[-.032em] text-hi md:text-[38px]">Run it against your real bill.</h2>
+              <h2 className="text-[30px] font-semibold leading-[1.1] tracking-[-.032em] text-hi md:text-[38px]">Put ours next to it.</h2>
               <p className="mt-4 text-[15px] text-mid">
-                Bring your current invoice to a fifteen-minute call and we will go through it line by line.
+                Bring that figure and your current invoice to a fifteen-minute call, and we will quote against what you actually run.
               </p>
             </div>
           </Reveal>

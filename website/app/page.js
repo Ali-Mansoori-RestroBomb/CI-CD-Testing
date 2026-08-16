@@ -216,7 +216,7 @@ export default function Home() {
             <p className="text-3xl font-semibold tracking-[-.03em] text-hi md:text-4xl">{SITE.pricingAnchor.line}</p>
             <p className="mt-3 text-mid">{SITE.pricingAnchor.note}</p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <Button href="/pricing" variant="ghost" track="home_pricing_anchor">See pricing</Button>
+              <Button href="/pricing" variant="ghost" track="home_pricing_anchor">What it costs</Button>
               <Button href="/book-demo" track="home_pricing_anchor_demo">Book a demo</Button>
             </div>
           </Reveal>

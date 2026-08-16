@@ -127,7 +127,7 @@ export default function SegmentPage({ data }) {
             <p className="font-heading text-2xl md:text-3xl font-bold">{SITE.pricingAnchor.line}</p>
             <p className="mt-3 text-low">{data.pricingNote}</p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <Button href="/pricing" variant="ghost" track={`${data.sourcePage}_pricing`}>See pricing</Button>
+              <Button href="/pricing" variant="ghost" track={`${data.sourcePage}_pricing`}>What it costs</Button>
               <Button href="/book-demo" track={`${data.sourcePage}_pricing_demo`}>Book a demo</Button>
             </div>
           </Reveal>

@@ -130,7 +130,7 @@ export const TERMS = {
     {
       h: 'Paying for it',
       p: [
-        'Prices are the ones published on the pricing page, charged per outlet. Plans are monthly unless you choose to pay for a year, in which case the yearly price is ten times the monthly one.',
+        'You are charged per outlet, at the figure quoted to you in writing before you start. Unlimited devices and unlimited staff logins are included, and nothing is charged per order.',
         'If we change a price, existing customers get notice before it applies to them. Nothing renews at a higher number without being told first.',
         'Refunds are handled case by case and in good faith. If the service did not do what we said it does, say so.',
       ],

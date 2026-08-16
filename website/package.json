@@ -14,7 +14,8 @@
     "capture:preflight": "node scripts/capture/preflight.mjs",
     "capture": "node scripts/capture/capture.mjs",
     "frames": "node scripts/capture/process.mjs",
-    "check:mobile": "node scripts/check-mobile.mjs"
+    "check:mobile": "node scripts/check-mobile.mjs",
+    "check:prices": "node scripts/check-prices.mjs"
   },
   "dependencies": {
     "framer-motion": "^12.34.3",

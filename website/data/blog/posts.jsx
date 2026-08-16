@@ -717,9 +717,12 @@ export const BLOG_POSTS = {
 
             <h3 className="text-xl font-semibold text-gray-900">&ldquo;It&rsquo;s too expensive for a small cafe&rdquo;</h3>
             <p>
-              Many QR ordering solutions (including RestroBomb&rsquo;s Starter plan) are free or under &#8377;1,500/month.
-              Compare that to the &#8377;15,000&ndash;&#8377;20,000/month salary of the extra waiter you
-              won&rsquo;t need to hire.
+              This is the objection worth taking seriously, because the honest answer depends on what you
+              run &mdash; a tea counter and a forty-cover restaurant are different problems wearing the same
+              name. What is worth doing before you talk to anybody is adding up what your current setup
+              already costs you across a year: the licence, whatever went out up front for setup or annual
+              maintenance, and any commission on your own ordering link. Most owners have never put those
+              three in the same place, and the total is usually the surprising part.
             </p>
           </section>
 

@@ -1,113 +1,145 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SEGMENTS, IN_EVERY_PLAN, PRICING_FAQS, ANNUAL_MONTHS_FREE } from '../data/pricing.js';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, relative } from 'node:path';
+import { PRICE_FROM, PRICE_LINE, IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS } from '../data/pricing.js';
 
 /**
- * The pricing page and the product's gating config have to agree.
+ * One price on the site, and only one.
  *
- * `server/src/config/plans.js` decides what a paying restaurant can actually
- * open. When this page disagrees with it the outcome is not a marketing miss,
- * it is a refund and a bad review — the previous version sold a cafe "Pro
- * Chain" tier at ₹4,999 that has no template behind it, and promised
- * returning-customer detection on a Starter plan where `repeatCustomer` is
- * false.
+ * The site publishes a starting figure and quotes everything else. This is the
+ * guard on that, and it is a whole-repo sweep rather than a check on one data
+ * file, because the last time pricing changed the numbers were scattered
+ * across nine files — data/pricing.js, site.js, faqs.js, page-faqs.js,
+ * segments.js, competitors.js, app/layout.js, app/pricing/layout.js and
+ * lib/seo/schema.js — several of which disagreed with each other and with the
+ * product. A single-file test would have passed through all of it.
  *
- * The numbers are duplicated here rather than imported: the server lives in a
- * different repo that this site does not depend on, and a test that read the
- * live config would pass by construction. Transcribing them means a price
- * change in the product fails here until somebody re-checks the page — which
- * is the whole point.
- *
- * Last checked against plans.js on 2026-08-16.
+ * The failure this prevents is not cosmetic. A stale "from ₹999/month" left in
+ * an OpenGraph description is the number that shows up in a search result and
+ * on a shared link, which is where a buyer forms their expectation.
  */
-const PRODUCT_PRICES = {
-  cafe_starter: 999,
-  cafe_growth: 2499,
-  qsr_starter: 999,
-  qsr_growth: 2499,
-  qsr_pro: 4499,
-  cloud_starter: 1499,
-  cloud_growth: 2999,
-  cloud_pro: 5999,
-  starter: 1799,
-  growth: 4799,
-  pro: 9599,
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * Files whose rupee figures are NOT a price we charge, with the reason.
+ * Test files are skipped wholesale further down: an assertion that a stale
+ * number is absent has to name the number.
+ */
+const NOT_OUR_PRICING = {
+  'data/advisorCards.js': 'demo brain cards about the restaurant’s own money — "₹6,400 locked", "₹90/plate margin"',
+  'components/site/panels.jsx': 'an illustrative bill — chai ₹60, vada pav ₹35',
+  'data/blog/posts.jsx': 'long-form copy about the industry; audited separately in lib/blog.test.js',
 };
 
-const plans = SEGMENTS.flatMap((s) => s.plans);
+function walk(dir, out = []) {
+  for (const e of readdirSync(dir)) {
+    if (e === 'node_modules' || e.startsWith('.')) continue;
+    const p = join(dir, e);
+    if (statSync(p).isDirectory()) walk(p, out);
+    else if (/\.jsx?$/.test(e)) out.push(p);
+  }
+  return out;
+}
 
-test('every published price matches the product plan config', () => {
-  for (const p of plans) {
-    if (!(p.tier in PRODUCT_PRICES)) {
-      assert.ok(
-        !/^₹/.test(p.price),
-        `"${p.name}" (${p.tier}) shows the price ${p.price} but has no entry in the product's plan config — either it is not a real plan or PRODUCT_PRICES is stale`,
-      );
-      continue;
+/**
+ * Comments are stripped before scanning. Every one of these files carries a
+ * note explaining what a number USED to be and why it changed — that is how
+ * the reasoning survives a year, and it is documentation rather than a claim.
+ */
+const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+const sources = ['app', 'components', 'data', 'lib']
+  .flatMap((d) => walk(join(root, d)))
+  .map((f) => relative(root, f))
+  .filter((f) => !f.endsWith('.test.js'))
+  .map((f) => [f, stripComments(readFileSync(join(root, f), 'utf8'))]);
+
+test('the published price is a single, composable constant', () => {
+  assert.match(PRICE_FROM, /^₹[\d,]+$/, 'PRICE_FROM should be just the figure');
+  assert.ok(PRICE_LINE.includes(PRICE_FROM), 'PRICE_LINE must be built from PRICE_FROM');
+});
+
+test('no file states a price for us other than the starting one', () => {
+  // Rupee figures of four digits or more. Three-digit ones are demo bill lines
+  // (a ₹60 chai) and never a plan price — the cheapest thing we ever sold was
+  // ₹999, and the floor is now ₹6,500.
+  const priceLike = /₹\s?\d[\d,]{2,}/g;
+  const offenders = [];
+
+  for (const [file, src] of sources) {
+    if (file in NOT_OUR_PRICING) continue;
+    for (const match of src.match(priceLike) || []) {
+      const normalised = match.replace(/\s/g, '');
+      if (normalised === PRICE_FROM) continue;
+      offenders.push(`${file}: ${match}`);
     }
-    const shown = Number(p.price.replace(/[₹,]/g, ''));
-    assert.equal(
-      shown,
-      PRODUCT_PRICES[p.tier],
-      `"${p.name}" shows ₹${shown}, the product charges ₹${PRODUCT_PRICES[p.tier]}`,
-    );
   }
+
+  assert.deepEqual(
+    offenders,
+    [],
+    `the site publishes ${PRICE_FROM} and quotes the rest — these state another figure:\n  ${offenders.join('\n  ')}`,
+  );
 });
 
-test('every real plan template appears somewhere on the page', () => {
-  const shown = new Set(plans.map((p) => p.tier));
-  for (const tier of Object.keys(PRODUCT_PRICES)) {
-    assert.ok(shown.has(tier), `${tier} is a sellable plan with no price on the site`);
-  }
-});
-
-test('each plan is complete enough to render', () => {
-  for (const p of plans) {
-    for (const field of ['tier', 'name', 'price', 'tagline']) {
-      assert.ok(p[field]?.trim(), `a plan is missing ${field}`);
+/**
+ * The site used to argue loudly that its pricing was public — "the price is on
+ * the website", "no number you have to book a call to find out" — on the
+ * homepage, on all three /vs pages and in the FAQ. Those lines are now false,
+ * and a false boast is worse than no boast because it invites the reader to go
+ * looking for a table that is not there.
+ */
+test('nothing still boasts about publishing full pricing', () => {
+  const boast = /(price|pricing|plan|number|cost)[^.\n]{0,60}\b(is on the (web)?site|published in full|every plan and (every )?(price|number)|without booking a call|no figure you have to book)/i;
+  const offenders = [];
+  for (const [file, src] of sources) {
+    for (const line of src.split('\n')) {
+      if (boast.test(line)) offenders.push(`${file}: ${line.trim().slice(0, 90)}`);
     }
-    assert.ok(Array.isArray(p.adds) && p.adds.length > 0, `${p.name} lists nothing it adds`);
   }
-  const tiers = plans.map((p) => p.tier);
-  assert.equal(new Set(tiers).size, tiers.length, 'two plans share a tier key');
+  assert.deepEqual(offenders, [], `these still claim the full price is published:\n  ${offenders.join('\n  ')}`);
 });
 
-test('one plan per segment is marked as the recommended one', () => {
-  for (const s of SEGMENTS) {
-    const highlighted = s.plans.filter((p) => p.highlight);
-    assert.ok(highlighted.length <= 1, `${s.label} highlights ${highlighted.length} plans`);
+test('no plan tier is named as something a reader could pick', () => {
+  // "Growth plans and above" means nothing once the tiers are not shown, and
+  // it strands the reader looking for a comparison table.
+  const tierTalk = /\b(Starter|Growth|Pro Chain|Cloud (Starter|Growth|Pro)|Cafe (Starter|Growth))\b[^.\n]{0,40}\b(plan|tier)\b/i;
+  const offenders = [];
+  for (const [file, src] of sources) {
+    if (file === 'data/blog/posts.jsx') continue;
+    for (const line of src.split('\n')) {
+      if (tierTalk.test(line)) offenders.push(`${file}: ${line.trim().slice(0, 90)}`);
+    }
   }
+  assert.deepEqual(offenders, [], `these name a plan tier the reader cannot see:\n  ${offenders.join('\n  ')}`);
+});
+
+test('the pricing page still answers what you get and why it is quoted', () => {
+  assert.ok(IN_EVERY_PLAN.length >= 6, 'withholding the price makes the "what do I get" list more important, not less');
+  assert.ok(WHY_QUOTED.length >= 3, 'a missing price reads as an expensive one unless the reason is stated');
+  const asksWhy = PRICING_FAQS.some((f) => /why.*(not|quote)/i.test(f.q));
+  assert.ok(asksWhy, 'the FAQ must face the question the page invites: why is the price not here');
 });
 
 /**
  * A standing rule on this project: inline SVG, never emoji. The old plan
  * bullets used 📊 📥 📦 🔔 🤖 🛵 👥 📋 🧾 as icons, which screen readers
- * announce as their unicode names mid-sentence and which render as a different
- * picture on every platform.
+ * announce as their unicode names mid-sentence.
  */
-test('no emoji anywhere in the pricing copy', () => {
+test('no emoji in the pricing copy', () => {
   const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/u;
   const strings = [
     ...IN_EVERY_PLAN,
+    ...WHY_QUOTED.flatMap((w) => [w.title, w.line]),
     ...PRICING_FAQS.flatMap((f) => [f.q, f.a]),
-    ...SEGMENTS.flatMap((s) => [s.label, s.blurb, s.note ?? '']),
-    ...plans.flatMap((p) => [p.name, p.tagline, p.badge ?? '', ...p.adds, ...(p.notYet ?? [])]),
   ];
-  for (const s of strings) {
-    assert.doesNotMatch(s, emoji, `"${s.slice(0, 50)}…" contains an emoji`);
-  }
+  for (const s of strings) assert.doesNotMatch(s, emoji, `"${s.slice(0, 50)}…" contains an emoji`);
 });
 
-// "99.9% SLA" was on the Enterprise card with nothing in the codebase behind it.
+// "99.9% SLA" was on the old Enterprise card with nothing in the codebase behind it.
 test('no uptime or availability figure is promised', () => {
-  const blob = JSON.stringify({ SEGMENTS, IN_EVERY_PLAN, PRICING_FAQS });
-  assert.doesNotMatch(blob, /\b(SLA|uptime|\d+(\.\d+)?\s*%\s*(uptime|availability))\b/i,
-    'an uptime or SLA promise appears in pricing copy');
-});
-
-test('the annual saving stated in prose matches the constant', () => {
-  assert.equal(ANNUAL_MONTHS_FREE, 2, 'yearly is 10x monthly in plans.js, which is two months free');
-  const yearly = PRICING_FAQS.find((f) => /yearly|year/i.test(f.q));
-  assert.ok(yearly, 'no FAQ explains the annual price');
-  assert.match(yearly.a, /two months|2 months/i, 'the annual FAQ does not state the saving');
+  const blob = JSON.stringify({ IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS });
+  assert.doesNotMatch(blob, /\b(SLA|uptime|\d+(\.\d+)?\s*%\s*(uptime|availability))\b/i);
 });

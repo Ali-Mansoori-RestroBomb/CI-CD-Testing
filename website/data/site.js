@@ -204,35 +204,15 @@ export const SITE = {
       href: '/for/restaurants',
     },
   },
-  /* Prices here are the ones in the product's own config/plans.js: the POS
-     floor is ₹999/mo (Cafe and QSR Starter) and the entry tier is the ₹1,500
-     a year Marketing Kit. This file used to say ₹649/month, which undercut
-     the real floor by 35% and disagreed with data/pricing.js and
-     /vs/petpooja, both of which already said ₹999. */
+  /* One figure and a conversation. This block used to carry a three-tier plan
+     table with a price on each — and before that a ₹649/month floor that
+     undercut the product's real one by 35%. The site now publishes the
+     starting price and nothing else; see the note at the top of
+     data/pricing.js for why, and lib/pricing.test.js enforces it. */
   pricingAnchor: {
-    line: 'Marketing Kit at ₹1,500 a year. The whole system from ₹999 a month.',
-    note: 'Exact quote on your demo call. No games.',
+    line: 'Starts at ₹6,500 a year, quoted per outlet.',
+    note: 'Unlimited devices and staff. No setup fee, no commission. Your exact number takes fifteen minutes.',
   },
-  plans: [
-    {
-      key: 'starter', name: 'Starter', priceLine: 'from ₹999/mo',
-      story: 'Get billing, QR menu and a Google-review booster — everything a counter needs to go digital.',
-      bullets: ['Fast counter billing', 'QR menu + scan-to-order', 'WhatsApp e-bills', 'Google review nudges', 'Daily report on your phone'],
-      cta: 'Book a demo', highlight: false,
-    },
-    {
-      key: 'growth', name: 'Growth', priceLine: 'from ₹2,499/mo', badge: 'Most popular',
-      story: 'The full OS: QR ordering, kitchen display, live inventory and AI insights.',
-      bullets: ['Everything in Starter', 'Kitchen Display (KDS)', 'Inventory that auto-86s dishes', 'AI insights — ask your restaurant anything', 'Offers, repeat-customer marketing', 'Full analytics'],
-      cta: 'Book a demo', highlight: true,
-    },
-    {
-      key: 'enterprise', name: 'Enterprise', priceLine: 'Custom',
-      story: 'Multi-branch, master reports, central menu — for 2 to 50 outlets.',
-      bullets: ['Everything in Growth', 'Multi-branch dashboard', 'Master cash-register reports', 'Central menu control', 'Priority support'],
-      cta: 'Book a demo', highlight: false,
-    },
-  ],
   finale: {
     title: 'Book a 15-minute demo.',
     sub: 'We’ll take an order by voice while you watch.',

@@ -7,11 +7,11 @@ export const SEGMENTS = {
     meta: {
       title: 'Cafe & QSR Billing Software with Voice POS',
       description:
-        'Fast counter POS for cafes, tea shops and QSRs: hotkey billing, voice orders, WhatsApp e-bills, cash register and daily reports. From ₹649/month. Book a demo.',
+        'Fast counter POS for cafes, tea shops and QSRs: hotkey billing, voice orders, WhatsApp e-bills, cash register and daily reports. From ₹6,500 a year. Book a demo.',
     },
     hero: {
       headline: 'Bill faster than your barista can say ‘anything else?’',
-      sub: 'Fast POS built for the counter: hotkeys, WhatsApp e-bills, cash register and a daily report on your phone. From ₹649/month.',
+      sub: 'Fast POS built for the counter: hotkeys, WhatsApp e-bills, cash register and a daily report on your phone. From ₹6,500 a year.',
     },
     pains: [
       { pain: 'Queue billing is slow at rush hour', answer: 'Hotkey POS punches an order in under 5 seconds — by touch or by voice.' },
