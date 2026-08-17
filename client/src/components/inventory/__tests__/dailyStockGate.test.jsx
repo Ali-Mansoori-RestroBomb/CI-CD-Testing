@@ -11,8 +11,15 @@
  * Assertions:
  *   1. Flags off + plan lacks `inventory` → legacy, NOT the plan-refusal
  *      notice (the live-outlet case Finding 1 is about)
- *   2. Restaurant still loading → legacy immediately, not null (matches
- *      pre-slice InventoryRouteGate, which never blocked on the fetch)
+ *   2. Restaurant still loading (null) → nothing renders — neither legacy
+ *      nor v2. This replaces an earlier version of this case that asserted
+ *      legacy rendered immediately on a null restaurant: that was itself the
+ *      regression a later re-review caught. On the real `/daily-stock` call
+ *      site `legacy` is `InventoryRouteGate`, which with no `?tab` redirects
+ *      to `/owner/inventory?tab=daily-stock` — and `restaurant` starts null
+ *      on every hard load (refresh, bookmark, direct hit), so rendering
+ *      `legacy` here redirected a fully-flagged outlet away before its flags
+ *      ever arrived. See DailyStockGate.jsx's own comment for the fix.
  *   3. inventoryV2 on, dailyRegisterV2 off, plan lacks `inventory` → legacy
  *      (the dark-ship case survives even when the plan check would also
  *      have refused)
@@ -55,11 +62,12 @@ describe('DailyStockGate', () => {
     expect(screen.queryByText('V2 SCREEN')).not.toBeInTheDocument();
   });
 
-  it('renders legacy immediately while the restaurant is still loading, not null', () => {
+  it('renders nothing — no legacy, no redirect — while the restaurant is still loading (regression: a hard load must not redirect before flags are known)', () => {
     mockRestaurant = null;
     const { container } = render(<DailyStockGate v2={V2} legacy={LEGACY} alsoRequiresFlag="dailyRegisterV2" />);
-    expect(screen.getByText('LEGACY SCREEN')).toBeInTheDocument();
-    expect(container.textContent).not.toContain('V2 SCREEN');
+    expect(screen.queryByText('LEGACY SCREEN')).not.toBeInTheDocument();
+    expect(screen.queryByText('V2 SCREEN')).not.toBeInTheDocument();
+    expect(container.textContent).toBe('');
   });
 
   it('renders legacy when inventoryV2 is on but dailyRegisterV2 is off, even for an out-of-plan outlet', () => {
