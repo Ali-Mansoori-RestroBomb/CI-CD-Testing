@@ -68,3 +68,68 @@ test('kitchen.mode invalid does not clobber existing kitchen keys', async () => 
   assert.equal(after.settings.kitchen.autoFireBufferMinutes, 5, 'autoFireBufferMinutes should be preserved');
   assert.equal(after.settings.kitchen.mode, 'kds', 'invalid mode should not be set, default preserved');
 });
+
+// ── The Kitchen settings screen actually saving ───────────────────────────────
+//
+// The merge above whitelists what may be written. It once named only `mode`, so
+// every other control on the Kitchen screen posted 200 and changed nothing: the
+// incoming value was dropped and the stored one echoed straight back. Reported as
+// "Smart KOT Rail won't turn off" — it would not turn ON either.
+
+/** A store with the rail already running, as Sip & Kush was. */
+async function railStore(overrides = {}) {
+  return Restaurant.create({
+    name: 'Rail Cafe',
+    segment: 'cafe',
+    owner: { name: 'Owner', email: `owner${Math.random()}@test.com`, phone: '9999999999', passwordHash: 'hash' },
+    settings: { kitchen: { railModeEnabled: true, autoFireBufferMinutes: 5, ...overrides } },
+  });
+}
+
+test('Smart KOT Rail can be turned OFF — the reported bug', async () => {
+  const r = await railStore();
+  const { req, res } = mockReqRes(r._id.toString(), { settings: { kitchen: { railModeEnabled: false, autoFireBufferMinutes: 5 } } });
+  await patchMe(req, res, (e) => { if (e) throw e; });
+  const after = await Restaurant.findById(r._id);
+  assert.equal(after.settings.kitchen.railModeEnabled, false, 'the rail must actually switch off');
+});
+
+test('Smart KOT Rail can be turned back ON', async () => {
+  const r = await railStore({ railModeEnabled: false });
+  const { req, res } = mockReqRes(r._id.toString(), { settings: { kitchen: { railModeEnabled: true, autoFireBufferMinutes: 3 } } });
+  await patchMe(req, res, (e) => { if (e) throw e; });
+  const after = await Restaurant.findById(r._id);
+  assert.equal(after.settings.kitchen.railModeEnabled, true);
+});
+
+test('the auto-fire buffer saves, and stays inside its range', async () => {
+  const r = await railStore();
+  const { req, res } = mockReqRes(r._id.toString(), { settings: { kitchen: { railModeEnabled: true, autoFireBufferMinutes: 9 } } });
+  await patchMe(req, res, (e) => { if (e) throw e; });
+  assert.equal((await Restaurant.findById(r._id)).settings.kitchen.autoFireBufferMinutes, 9);
+
+  const { req: r2, res: s2 } = mockReqRes(r._id.toString(), { settings: { kitchen: { railModeEnabled: true, autoFireBufferMinutes: 999 } } });
+  await patchMe(r2, s2, (e) => { if (e) throw e; });
+  assert.equal((await Restaurant.findById(r._id)).settings.kitchen.autoFireBufferMinutes, 15, 'clamped to the 15 minute ceiling');
+});
+
+test('kitchen stations save, including a station printer', async () => {
+  const r = await railStore();
+  const { req, res } = mockReqRes(r._id.toString(), {
+    settings: { kitchen: { railModeEnabled: true, stations: [{ name: 'Tandoor', courseOrders: [1], chefCount: 2, printerKey: 'kot-tandoor' }] } },
+  });
+  await patchMe(req, res, (e) => { if (e) throw e; });
+  const [station] = (await Restaurant.findById(r._id)).settings.kitchen.stations;
+  assert.equal(station.name, 'Tandoor');
+  assert.equal(station.printerKey, 'kot-tandoor', 'KOT printer routing could never be saved either');
+});
+
+test('a key the screen did not send is still preserved', async () => {
+  // The property the original merge was written to protect — it must survive.
+  const r = await railStore({ cafeMode: true });
+  const { req, res } = mockReqRes(r._id.toString(), { settings: { kitchen: { railModeEnabled: false } } });
+  await patchMe(req, res, (e) => { if (e) throw e; });
+  const after = await Restaurant.findById(r._id);
+  assert.equal(after.settings.kitchen.cafeMode, true, 'untouched keys must not be dropped');
+  assert.equal(after.settings.kitchen.railModeEnabled, false);
+});

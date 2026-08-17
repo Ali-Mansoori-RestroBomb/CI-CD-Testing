@@ -4,6 +4,9 @@ import { PlusIcon, MinusIcon, ReceiptIcon, XIcon, ArrowRightIcon, MergeIcon } fr
 import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem, decrementOrderItem } from '../../../api/orders.js';
 import { transferTableSession, previewTableTransfer } from '../../../api/spotmap.js';
 import { removeOp } from '../../../services/offlineOutbox.js';
+import { useRestaurant } from '../../../context/RestaurantContext.jsx';
+import { gstOnBase } from '../../../utils/orderBill.js';
+import { rupees2 } from '../../../utils/money.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -303,6 +306,7 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
  */
 export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose, onItemsChanged, freeTables = [], occupiedTables = [], onTransferred }) {
   const c = statusColor(table.status);
+  const restaurant = useRestaurant();
   const [showCancel,  setShowCancel]  = useState(false);
   const [cancelBusy,  setCancelBusy]  = useState(false);
   const [cancelError, setCancelError] = useState('');
@@ -324,6 +328,14 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const settled = table.sessionPaymentStatus === 'paid';
   const items   = Array.isArray(table.items) ? table.items : [];
   const grandTotal = table.runningTotal;
+  // runningTotal is the sum of the spot's order totals, which are GST-inclusive.
+  // Show what the tax inside it is, so the running figure reads the same way the
+  // bill will. Item lines are pre-tax, so the two used to look inconsistent.
+  const gst = gstOnBase({
+    subtotal: items.reduce((s, it) => (it.voided ? s : s + (Number(it.lineTotal ?? (it.quantity * it.price)) || 0)), 0),
+    storedTotal: grandTotal,
+    gstRatePercent: restaurant?.settings?.gstRatePercent,
+  });
 
   async function handleConfirmCancel({ reason, password }) {
     setCancelBusy(true);
@@ -464,12 +476,16 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
         onClick={onClose}
       >
         <div
-          className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl"
+          className="bg-white w-full sm:max-w-md rounded-t-2xl max-sm:rounded-t-[28px] sm:rounded-2xl overflow-hidden shadow-2xl max-sm:pb-[env(safe-area-inset-bottom)]"
           onClick={(e) => e.stopPropagation()}
         >
+          {/* Grab handle — mobile only */}
+          <div className="sm:hidden flex justify-center pt-2.5 pb-0.5" style={{ background: c.tint }}>
+            <span className="h-1.5 w-10 rounded-full bg-black/15" aria-hidden="true" />
+          </div>
           {/* Header: spot number + status badge */}
           <div
-            className="flex items-center justify-between px-4 py-3"
+            className="flex items-center justify-between px-4 pb-3 pt-1.5 sm:py-3"
             style={{ background: c.tint }}
           >
             <div>
@@ -598,7 +614,30 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
               <p className="pt-1 text-xs text-red-600 font-semibold" role="alert">{addError}</p>
             )}
 
-            {/* Grand total row */}
+            {/* Tax split, then grand total. Amounts here are formatted to paise:
+                a ₹7.50 CGST shown as "₹8" twice makes a ₹315 bill read as ₹316. */}
+            {gst && (
+              <div className="space-y-0.5 pt-2 text-[13px] text-gray-500">
+                <div className="flex justify-between">
+                  <span>Subtotal</span>
+                  <span className="tabular-nums">{rupees2(gst.taxableValue)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>CGST @ {gst.cgstPercent.toFixed(1)}%</span>
+                  <span className="tabular-nums">{rupees2(gst.cgstAmount)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>SGST @ {gst.sgstPercent.toFixed(1)}%</span>
+                  <span className="tabular-nums">{rupees2(gst.sgstAmount)}</span>
+                </div>
+                {gst.roundOff !== 0 && (
+                  <div className="flex justify-between">
+                    <span>Round off</span>
+                    <span className="tabular-nums">{gst.roundOff > 0 ? '+' : ''}{gst.roundOff.toFixed(2)}</span>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex justify-between items-center pt-2 pb-1">
               <span className="text-base font-black text-gray-900">Total</span>
               <span className="text-base font-black text-gray-900 tabular-nums">
@@ -608,10 +647,10 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
           </div>
 
           {/* Action buttons: + Add items | Bill | Transfer */}
-          <div className="flex gap-2 px-3 pt-1 pb-1 border-t border-gray-100">
+          <div className="flex gap-2 px-3 pt-1 pb-1 max-sm:pt-2 max-sm:pb-2 border-t border-gray-100">
             <button
               onClick={onAddItems}
-              className="flex-[2] flex items-center justify-center gap-2 bg-blue-600 text-white rounded-xl py-4 text-base font-extrabold"
+              className="flex-[2] flex items-center justify-center gap-2 bg-blue-600 max-sm:bg-gradient-to-b max-sm:from-blue-600 max-sm:to-blue-700 text-white rounded-xl max-sm:rounded-2xl py-4 text-base font-extrabold max-sm:shadow-[0_10px_24px_-10px_rgba(37,99,235,0.6)]"
               style={{ minHeight: 52 }}
             >
               <PlusIcon className="w-5 h-5" />
@@ -619,7 +658,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
             </button>
             <button
               onClick={onBill}
-              className="flex-1 flex flex-col items-center gap-1 bg-gray-100 text-gray-900 rounded-xl py-3 text-sm font-extrabold border border-gray-200"
+              className="flex-1 flex flex-col items-center gap-1 bg-gray-100 text-gray-900 rounded-xl max-sm:rounded-2xl py-3 text-sm font-extrabold border border-gray-200 max-sm:shadow-sm"
               style={{ minHeight: 52 }}
             >
               <ReceiptIcon className="w-5 h-5" />
@@ -630,7 +669,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                 onClick={() => { setShowTransfer((v) => !v); setShowMerge(false); setTransferError(''); setTransferTarget(''); setTransferIsMerge(false); setTransferPreview(null); }}
                 aria-label="Transfer to another table"
                 aria-expanded={showTransfer}
-                className="flex-1 flex flex-col items-center gap-1 bg-orange-50 text-orange-600 rounded-xl py-3 text-sm font-extrabold border border-orange-200 hover:bg-orange-100 transition-colors"
+                className="flex-1 flex flex-col items-center gap-1 bg-orange-50 text-orange-600 rounded-xl max-sm:rounded-2xl py-3 text-sm font-extrabold border border-orange-200 hover:bg-orange-100 transition-colors max-sm:shadow-sm"
                 style={{ minHeight: 52 }}
               >
                 <ArrowRightIcon className="w-5 h-5" />
@@ -642,7 +681,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                 onClick={() => { setShowMerge((v) => !v); setShowTransfer(false); setTransferError(''); setTransferTarget(''); setTransferIsMerge(true); setTransferPreview(null); }}
                 aria-label="Merge tables"
                 aria-expanded={showMerge}
-                className="flex-1 flex flex-col items-center gap-1 bg-purple-50 text-purple-700 rounded-xl py-3 text-sm font-extrabold border border-purple-200 hover:bg-purple-100 transition-colors"
+                className="flex-1 flex flex-col items-center gap-1 bg-purple-50 text-purple-700 rounded-xl max-sm:rounded-2xl py-3 text-sm font-extrabold border border-purple-200 hover:bg-purple-100 transition-colors max-sm:shadow-sm"
                 style={{ minHeight: 52 }}
               >
                 <MergeIcon className="w-5 h-5" />

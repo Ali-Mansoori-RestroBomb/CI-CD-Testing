@@ -19,6 +19,28 @@ const RestaurantSchema = new Schema(
       otpLockedUntil: { type: Date },
     },
     logo: { type: String },
+    /**
+     * Print-ready derivatives of `logo`, produced in the browser at upload time.
+     *
+     * Thermal printers are 1-bit: no greyscale, no colour. A photo or a coloured
+     * mark dithers into mush at 384 dots, so the owner converts + previews the
+     * monochrome version before saving, and we store exactly what will print.
+     *
+     * Done client-side deliberately — canvas already decodes every image format,
+     * which avoids a native server dependency (sharp/canvas) for one small feature.
+     *
+     * - `dataUrl` — monochrome PNG data URI. Inlined into the browser-print bill so
+     *   there is no network fetch racing `window.print()` (a remote <img> can print
+     *   blank).
+     * - `escpos`  — base64 of the packed 1-bit raster rows fed to ESC/POS `GS v 0`.
+     * - `width`   — dots, always a multiple of 8 (GS v 0 addresses whole bytes).
+     */
+    logoPrint: {
+      dataUrl: { type: String },
+      escpos: { type: String },
+      width: { type: Number },
+      height: { type: Number },
+    },
     city: { type: String },
     address: { type: String },
     addressLine2: { type: String },
@@ -35,7 +57,7 @@ const RestaurantSchema = new Schema(
     plan: {
       tier: {
         type: String,
-        enum: ['starter', 'growth', 'pro', 'enterprise', 'custom'],
+        enum: ['starter', 'growth', 'pro', 'enterprise', 'custom', 'marketing'],
         default: 'starter',
       },
       billingInterval: {
@@ -63,6 +85,15 @@ const RestaurantSchema = new Schema(
       default: null,
     },
     settings: {
+      /**
+       * Owner opt-outs, keyed by plan-feature name: `{ digest: false }`.
+       *
+       * The third and last layer in `getPlanFeatures()` — it can only SUBTRACT from
+       * what the tier and any hand-granted overrides allow, so a `true` here grants
+       * nothing. Absent on every store that has not visited the Smart Features
+       * screen, which is what makes the layer safe to deploy.
+       */
+      smartFeatures: { type: Schema.Types.Mixed },
       deliveryEnabled: { type: Boolean, default: false },
       deliveryCharge: { type: Number, default: 0 },
       deliveryRadius: { type: Number, default: 5 },
@@ -84,6 +115,22 @@ const RestaurantSchema = new Schema(
       currency: { type: String, default: 'INR' },
       timezone: { type: String, default: 'Asia/Kolkata' },
       printerType: { type: String, enum: ['none', 'agent', 'bluetooth', 'browser_print'], default: 'none' },
+      /**
+       * Thermal paper width in mm. Only two sizes exist in the market: 58mm
+       * ("2 inch", 32 characters / 384 dots) and 80mm ("3 inch", 48 / 576).
+       *
+       * Defaults to 58 because that is what every receipt printed before this
+       * setting existed — the layout was hardcoded to 32 columns. An 80mm store
+       * was therefore printing at two-thirds width and wasting a third of its
+       * paper; it was never broken, just cramped.
+       *
+       * Not auto-detected: ESC/POS has status commands, but most Bluetooth
+       * thermal printers either do not implement the width query or the transport
+       * is effectively write-only, so detection would silently guess wrong on
+       * some hardware. The Settings screen offers a calibration test print
+       * instead — a ruler line the owner prints once to see which size they have.
+       */
+      paperWidth: { type: Number, enum: [58, 80], default: 58 },
       printerUrl: { type: String },
       /** Raw ESC/POS over TCP (thermal LAN, port usually 9100) */
       lanPrinterIp: { type: String },
@@ -140,6 +187,12 @@ const RestaurantSchema = new Schema(
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
         cafeMode: { type: Boolean, default: false },
+        /**
+         * Group identical items across open orders onto one card (four lattes made
+         * together), or give every order its own ticket. Default true — that is what
+         * every counter kitchen does today, so an unset value must not change a board.
+         */
+        batchItems: { type: Boolean, default: true },
         autoFireBufferMinutes: { type: Number, default: 3 },
         mode: { type: String, enum: ['kds', 'kot_only'], default: 'kds' },
         stations: {
@@ -147,6 +200,13 @@ const RestaurantSchema = new Schema(
             name: { type: String, required: true },
             courseOrders: { type: [Number], default: [] },
             chefCount: { type: Number, default: 2, min: 1 },
+            /**
+             * KOT printer for this station (#30). Matches a key an agent registers
+             * in printAgents[].printerKeys. Unset = this station's lines print on
+             * the main kitchen ticket, which is also the fallback for any course
+             * no station covers.
+             */
+            printerKey: { type: String, default: undefined },
           }],
           default: undefined,
         },
@@ -245,10 +305,22 @@ const RestaurantSchema = new Schema(
         dineInLabel: { type: String, default: 'Dine-in' },
         defaultDashboard: { type: String, enum: ['tablemap', 'tokens', 'orders'], default: 'tablemap' },
       },
+      // Self-order QR (printed QR → customer phone → counter route). Separate
+      // from kiosk.paymentMode by design: a tablet kiosk and a customer's own
+      // phone often want different rules. Default 'counter' = today's behavior.
+      selfOrderQr: {
+        paymentMode: { type: String, enum: ['counter', 'online', 'both'], default: 'counter' },
+        // What the scanned self-order QR opens: 'standard' (PWA menu) or 'kiosk'
+        // (branded kiosk-style UI, phone-adapted). Store-wide.
+        experience: { type: String, enum: ['standard', 'kiosk'], default: 'standard' },
+      },
       // Cash-register (drawer) open/close push reminders. On by default for outlets
       // using the register (shiftReports feature). Owner-toggleable.
       cashRegister: {
         remindersEnabled: { type: Boolean, default: true },
+        // Fixed change-money float kept in the till. Shown separately in the Cash-position
+        // panel; NOT part of either running pool total (cash-in-hand / cash-in-bank). Owner-set once.
+        fixedFloat: { type: Number, default: 0, min: 0 },
         // Which Quick-add buttons the drawer shows. pettyCash also hides the
         // in-modal petty toggle; salary adds a Salary / Wages shortcut.
         quickAdd: {
@@ -277,6 +349,69 @@ const RestaurantSchema = new Schema(
         redeemValuePerPoint: { type: Number, default: 0 },
         minRedeemPoints:     { type: Number, default: 0 },
       },
+      marketing: {
+        googleReviewUrl: { type: String, default: '' },
+        googlePlaceId: { type: String, default: '' },
+        instagramHandle: { type: String, default: '' },
+        followRewardEnabled: { type: Boolean, default: true },
+        followRewardText: { type: String, default: '' },
+        /** Days a follow-reward voucher stays valid. */
+        followRewardExpiryDays: { type: Number, default: 30 },
+        /** Owner's rough average bill per visit — powers the attribution ₹ estimate. */
+        avgSpendPerVisit: { type: Number, default: 250 },
+        /** Soft daily cap on "Post on Google" offers — velocity smoothing (marketing-kit spec, anti-spam). */
+        dailyGoogleTarget: { type: Number, default: 8 },
+        /** Hard daily cap on AI review generations (abuse control). */
+        reviewDailyCap: { type: Number, default: 200 },
+        /** Customer menu page look — owner-selectable (Settings) or set at onboarding. */
+        menuTheme: { type: String, enum: ['lively', 'royal', 'fresh'], default: 'lively' },
+        /** Brand accent hex (e.g. #E23744) tinting the chosen theme; empty = theme default. */
+        menuAccent: { type: String, default: '' },
+        todaySpecial: {
+          text: { type: String, default: '' },
+          updatedAt: { type: Date },
+        },
+        /** AI voice for owner reply drafts (and flavour of the customer shayari option). */
+        aiPersona: { type: String, enum: ['standard', 'shayar', 'filmy', 'nawabi', 'tapori'], default: 'standard' },
+        /** Scratch-card reward tiers — lucky/jackpot empty ⇒ plain single reward. */
+        scratchTiers: {
+          luckyText: { type: String, default: '' },
+          jackpotText: { type: String, default: '' },
+        },
+        /**
+         * Structured reward builder state per slot (main / lucky / jackpot) so the
+         * Settings reward builder re-hydrates on reload. The customer-facing text
+         * lives in followRewardText / scratchTiers.*Text; this only remembers HOW
+         * the owner composed it (type + menu item + values). mode ∈
+         * custom|free_item|percent|flat|bogo.
+         */
+        rewardBuild: {
+          main:    { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
+          lucky:   { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
+          jackpot: { mode: { type: String, default: 'custom' }, itemId: { type: String, default: '' }, itemName: { type: String, default: '' }, amt: { type: String, default: '' }, minBill: { type: String, default: '' }, _id: false },
+        },
+        /**
+         * Google Business Profile connection (owner OAuth). Only the refresh token
+         * is kept, encrypted at rest; access tokens are minted on demand.
+         */
+        googleBusiness: {
+          connected: { type: Boolean, default: false },
+          refreshTokenEnc: { type: String, default: '' },
+          scope: { type: String, default: '' },
+          accountName: { type: String, default: '' },   // "accounts/123"
+          locationName: { type: String, default: '' },  // "locations/456"
+          locationTitle: { type: String, default: '' },
+          connectedAt: { type: Date },
+        },
+        /** Owner WhatsApp broadcasts per calendar month. */
+        broadcastMonthlyCap: { type: Number, default: 4 },
+        winback: {
+          enabled: { type: Boolean, default: false },
+          days: { type: Number, default: 30 },
+          offerText: { type: String, default: '' },
+        },
+        finderRestaurantId: { type: Schema.Types.ObjectId, ref: 'FinderRestaurant', default: null },
+      },
       /** Sling AI assistant persona (name + gender) used by the brain's owner-facing consultant. */
       assistant: {
         name: { type: String, default: 'Sling', trim: true, maxlength: 40 },
@@ -304,6 +439,41 @@ const RestaurantSchema = new Schema(
         addressLine: { type: String, default: '' },
         showUpiQr: { type: Boolean, default: true },
       },
+      /**
+       * Owner's menu-category display order (#12). A list of category NAMES, not
+       * numbers: categories are plain strings on MenuItem with no collection of
+       * their own, so there is nothing to hang a sortOrder off. A name list also
+       * degrades gracefully — rename or delete a category and it drops out of the
+       * ordering instead of leaving a dangling index.
+       *
+       * Unset = alphabetical. Categories missing from the list sort alphabetically
+       * after the arranged ones, so a newly added category appears predictably at
+       * the bottom rather than in an arbitrary slot.
+       */
+      /**
+       * Password gate on inventory edits (#5, Radhe Dessert).
+       *
+       * OFF by default — outlets that do not want the friction are unaffected,
+       * and turning it on is an explicit decision.
+       *
+       * `mode` answers the question the request left open:
+       *   account — staff re-enter their OWN login password. No new secret to
+       *             distribute or rotate, and the audit trail already names them.
+       *   pin     — a separate shared inventory PIN, for outlets where the person
+       *             doing stock does not have their own login.
+       *
+       * `pinHash` is bcrypt, never the PIN itself. Enforcement lives in
+       * requireInventoryUnlock middleware; the client prompt is only UX — a
+       * client-side gate would be trivially bypassed by calling the API directly.
+       */
+      inventoryLock: {
+        enabled: { type: Boolean, default: false },
+        mode: { type: String, enum: ['account', 'pin'], default: 'account' },
+        pinHash: { type: String, default: null },
+        /** How long one unlock lasts before staff must re-authenticate. */
+        ttlMinutes: { type: Number, default: 15, min: 1, max: 240 },
+      },
+      categoryOrder: { type: [String], default: undefined },
       categoryColors: { type: Map, of: String, default: undefined },
       fastKeys: { type: Map, of: String, default: undefined },
       discounts: {
@@ -387,9 +557,11 @@ const RestaurantSchema = new Schema(
         secretKeyEncrypted: { type: String },
       },
       phonepe: {
-        merchantId: { type: String },
-        saltKeyEncrypted: { type: String },
-        saltIndex: { type: Number, default: 1 },
+        // Standard Checkout v2 (OAuth). Salt-key fields removed — see
+        // docs/superpowers/specs/2026-07-24-phonepe-v2-design.md.
+        clientId: { type: String },
+        clientSecretEncrypted: { type: String },
+        clientVersion: { type: String },
       },
       paytm: {
         mid: { type: String },
@@ -424,6 +596,26 @@ const RestaurantSchema = new Schema(
      * field. A future hardening pass should switch to SHA-256(token) at rest with raw token shown
      * only at pair-claim time (search for TODO(print-agent-v2) to find all touch points).
      */
+    /**
+     * Devices that may punch while offline, each with a short label (A, B, C…).
+     *
+     * This is an IDENTITY, not a reservation. It replaces NumberLease, which handed a
+     * device a contiguous block of order/token/invoice numbers carved out of the live
+     * counters — reserving 200 tokens advanced the day by 200, so the first real customer
+     * was called #201. A label reserves nothing, never expires, and re-registering the
+     * same deviceId returns the same letter.
+     */
+    offlineDevices: {
+      type: [{
+        _id: false,
+        deviceId: { type: String, required: true },
+        label: { type: String, required: true, maxlength: 4 },
+        registeredAt: { type: Date, default: Date.now },
+        lastSeenAt: { type: Date },
+      }],
+      default: [],
+    },
+
     printAgents: {
       type: [{
         _id: false,
@@ -433,10 +625,49 @@ const RestaurantSchema = new Schema(
         platform: { type: String, enum: ['windows', 'android'] },
         version: { type: String, maxlength: 64 },
         printerKeys: { type: [String], default: undefined },
+        /**
+         * True once the OWNER assigns this device's printer keys from the
+         * dashboard. Agents report their keys on every connect and every build
+         * currently hardcodes ['bill','kot'], so without this flag a reconnect
+         * would wipe the assignment and collapse KOT routing back to one printer.
+         */
+        printerKeysManual: { type: Boolean, default: false },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],
       default: [],
+    },
+    /**
+     * Paired kitchen screens (Android TV). Deliberately NOT reused from printAgents[]:
+     * the two kinds are listed, authorised and revoked differently, and printerKeys is
+     * meaningless for a screen. Shapes mirror each other so one Settings component can
+     * render both.
+     *
+     * Security note: token is plaintext for parity with printAgents[].token.
+     * TODO(print-agent-v2): hash at rest alongside that migration.
+     */
+    kdsDevices: {
+      type: [{
+        _id: false,
+        token: { type: String, required: true },
+        // Required: the claim endpoint always supplies it and nothing else writes
+        // kdsDevices. Without it, deviceAuth's req.user.id becomes 'kds:undefined'
+        // and revocation (which $pulls by deviceId) can't target the row.
+        deviceId: { type: String, required: true },
+        deviceLabel: { type: String, maxlength: 80 },
+        platform: { type: String, enum: ['android_tv'] },
+        version: { type: String, maxlength: 64 },
+        /**
+         * What this screen shows. 'kitchen' is the board staff cook from;
+         * 'pickup' is the customer-facing board of ready orders, for a self-serve
+         * counter. Default 'kitchen' — every screen paired before this existed is
+         * a kitchen board and must stay one.
+         */
+        screen: { type: String, enum: ['kitchen', 'pickup'], default: 'kitchen' },
+        lastSeenAt: { type: Date },
+        createdAt: { type: Date, default: Date.now },
+      }],
+      default: undefined,
     },
     isTestStore: { type: Boolean, default: false },
     healthScore: { type: Number, default: null },
@@ -504,6 +735,60 @@ const RestaurantSchema = new Schema(
       inventoryHome: { type: Boolean, default: false },
       /** Shows the POS ⇄ Pickup-board switch on the full-screen POS (/pos). Per-store opt-in. */
       pickupBoard: { type: Boolean, default: false },
+      /** Extended "9 Teas-style" daily cash report: GRAND TOTAL SALE + Float-kept/Cash-to-bank. Per-store opt-in. */
+      dailyReportBankOut: { type: Boolean, default: false },
+      /** Cutover marker for the v2 inventory rewrite (Slice 2+). Set manually by a human after
+       *  reading migrate-inventory-v2.js's report — the migration script itself never sets this.
+       *  Its presence is also what migrate-inventory-v2.js's runMigration refuses to re-run against. */
+      inventoryV2: { type: Boolean, default: false },
+      /**
+       * Station-wise KOT printer routing (#30). OFF everywhere by default: a store
+       * without this prints the one kitchen ticket it always did, regardless of what
+       * sits in settings.kitchen.stations[].printerKey. Being opt-in per store means
+       * a stray printerKey can never quietly split a live kitchen's slips in two.
+       */
+      kotStationRouting: { type: Boolean, default: false },
+      /** Shows the Smart Features settings screen. Off everywhere until piloted. */
+      smartFeatures: { type: Boolean, default: false },
+      /**
+       * The kitchen-board changes that are visible without anyone opting in: the
+       * Queue Board splitting on chef capacity, station tabs on the plain board,
+       * and the Kitchen Stations editor outside rail mode. Each is small and
+       * arguably corrective, but all three appear unasked-for on a store that was
+       * never piloted — which is what this flag exists to prevent.
+       *
+       * NOT gated by this, deliberately: station filtering moved from a
+       * client-side course match to the server resolver. Only a board that
+       * already had station tabs can select one, so the outcome a user sees is
+       * the same filter, more correctly applied — not a new feature appearing.
+       */
+      kitchenBoardV2: { type: Boolean, default: false },
+      /**
+       * Per-item dine-in / takeaway / delivery restrictions filter the staff POS
+       * screens. Off means today's behaviour exactly, including SpotMap's
+       * tap-to-flip on a takeaway-only dish.
+       */
+      menuServiceTypes: { type: Boolean, default: false },
+      /**
+       * Settling a takeaway or delivery order also closes it, so it leaves the
+       * kitchen/pickup board instead of waiting for a Done tap that staff often
+       * forget. OFF by default because it is only true where the money is taken
+       * at pickup: at a prepay counter the bill is settled before the food is
+       * made, and closing there would empty the board mid-cook. Direct counter
+       * punches are never closed this way; dine-in is closed by markBillDone.
+       */
+      settleClosesOrder: { type: Boolean, default: false },
+      /**
+       * Android TV kitchen-screen pairing (Settings → Kitchen & printing →
+       * Kitchen screens). OFF everywhere by default per the standing rollout
+       * rule — new features ship flag-gated, Sip & Kush first. Gates both the
+       * Settings section (client) and POST .../kds/pair/start (server); the
+       * claim and revoke endpoints are deliberately NOT gated, so a screen
+       * paired before the flag was turned off stays revocable.
+       */
+      tvKds: { type: Boolean, default: false },
+      /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
+      ops: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
@@ -588,6 +873,16 @@ const RestaurantSchema = new Schema(
 /** Multikey index on printAgents[].token for fast socket-auth lookup.
  *  Sparse — only restaurants with paired devices are indexed. */
 RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
+
+/** Unique multikey index on kdsDevices[].token — allowKdsDevice resolves this token
+ *  to a tenant on every request a kitchen screen makes, so a collision (e.g. a
+ *  restaurant doc cloned for a demo/chain-branch seed, carrying its kdsDevices
+ *  along) would silently authenticate a TV in outlet A as outlet B. Unique turns
+ *  that into a loud write-time failure instead. Mirrors connectAgents.token, the
+ *  corrected precedent for this exact class of credential — NOT printAgents.token,
+ *  which stayed non-unique for historical reasons.
+ *  Sparse — only restaurants with paired screens are indexed. */
+RestaurantSchema.index({ 'kdsDevices.token': 1 }, { unique: true, sparse: true });
 
 /** Connect: unique multikey index on connectAgents[].token — collisions across tenants must fail loudly at write time. */
 RestaurantSchema.index({ 'connectAgents.token': 1 }, { unique: true, sparse: true });

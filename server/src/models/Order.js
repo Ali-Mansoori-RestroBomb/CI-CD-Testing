@@ -26,6 +26,16 @@ const ComboSelectionSchema = new Schema(
 
 const OrderItemSchema = new Schema({
   menuItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
+  /**
+   * The aggregator's own id for this line (Swiggy `item_id` / Zomato `itemId`).
+   * Aggregator lines arrive with this and no `menuItemId`; the webhook already
+   * set it on every Swiggy/Zomato order line, but strict mode dropped it here,
+   * so a stored aggregator order identified its dishes by nothing at all. That
+   * is what a rejection needs to give the right stock back — it must resolve
+   * the same lines the arrival deducted, and there was no field left to do it
+   * with. Absent on every non-aggregator channel.
+   */
+  externalItemId: { type: String },
   name: { type: String },
   price: { type: Number },
   quantity: { type: Number, required: true },
@@ -34,6 +44,12 @@ const OrderItemSchema = new Schema({
   variantLabel: { type: String },
   selectedModifiers: { type: [SelectedModifierSchema], default: undefined },
   courseOrder: { type: Number },
+  /**
+   * Which round this line arrived in. 1 (or absent) = the punch that opened the
+   * order; 2,3… = Flash POS "continue order" rounds appended to the same token.
+   * Drives the round grouping in the token tab sheet and the per-round KOT.
+   */
+  roundSeq: { type: Number },
   source: { type: String, enum: ['manual', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'], default: 'manual' },
   /** Cafe KDS: prepared quantity so far (when === quantity, line is done). */
   preparedQty: { type: Number, default: 0 },
@@ -81,6 +97,16 @@ const OrderSchema = new Schema(
     roundSeq: { type: Number, default: 1 }, // 1 = first round / standalone; 2,3… = later rounds
     tokenNumber: { type: Number },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
+    /**
+     * Intake channel — which surface created this order. Distinguishes the three
+     * flows that all use orderType:'counter' (self-order QR, kiosk, staff punch).
+     *   pos        — staff-punched (Fast POS / take-order). Default.
+     *   self_qr    — customer's own phone via the printed self-order QR.
+     *   kiosk      — locked-tablet kiosk app.
+     *   qr_dinein  — dine-in QR-scan flow.
+     *   online     — aggregator / online-direct.
+     */
+    intake: { type: String, enum: ['pos', 'self_qr', 'kiosk', 'qr_dinein', 'online'], default: 'pos' },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },
     sessionId: { type: Schema.Types.ObjectId, ref: 'TableSession' },
@@ -94,7 +120,14 @@ const OrderSchema = new Schema(
     offline: {
       clientOpId: { type: String },
       deviceId: { type: String },
+      /** Deprecated with the NumberLease removal (2026-08-10). Kept so historical
+       *  orders keep their provenance; never written by new code. */
       leaseId: { type: String },
+      /** The label this order carried while it existed only on the device, e.g. "A-3".
+       *  It is what printed on the offline KOT/bill, so it stays on the order for ever:
+       *  the paper slip a customer walked out with has to remain findable. The real
+       *  orderNumber/tokenNumber are assigned server-side at replay. */
+      ref: { type: String },
       origin: { type: String, enum: ['offline_device', 'offline_relay'] },
     },
     delivery: {
@@ -103,6 +136,30 @@ const OrderSchema = new Schema(
       phone: { type: String },
       riderId: { type: Schema.Types.ObjectId, ref: 'Rider' },
       riderName: { type: String },
+      /** Rider named for this run. Naming does NOT dispatch — see delivery.dispatchedAt. */
+      assignedAt: { type: Date },
+      assignedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
+      /**
+       * The moment the food actually left. This — not assignment — flips status to
+       * out_for_delivery and starts the delivery clock. `pickedUpAt` mirrors it.
+       */
+      dispatchedAt: { type: Date },
+      dispatchedBy: { type: String, enum: ['rider', 'staff'] },
+      /** Staff id or Rider id, per dispatchedBy. Not a ref — the collection differs. */
+      dispatchedByUser: { type: Schema.Types.ObjectId },
+      /** Staff sent it out before the kitchen marked it ready. Recorded, not forbidden. */
+      dispatchedEarly: { type: Boolean, default: false },
+      /** Every rider this run has been on, so reassignment keeps a timeline. */
+      riderHistory: {
+        type: [{
+          _id: false,
+          riderId: { type: Schema.Types.ObjectId, ref: 'Rider' },
+          riderName: { type: String },
+          assignedAt: { type: Date },
+          clearedAt: { type: Date },
+        }],
+        default: undefined,
+      },
       pinCode: { type: String },
       customerCoords: [Number],
       locationSource: { type: String, enum: ['gps', 'pincode'] },
@@ -200,6 +257,16 @@ const OrderSchema = new Schema(
       label: { type: String },
       discountAmount: { type: Number, default: 0 },
     },
+    appliedCombos: {
+      type: [{
+        offerId: { type: Schema.Types.ObjectId, ref: 'Offer' },
+        label: { type: String },
+        comboPrice: { type: Number },
+        sets: { type: Number, default: 1 },
+        discountAmount: { type: Number, default: 0 },
+      }],
+      default: undefined,
+    },
     waveProgress: {
       type: [{
         courseOrder: { type: Number, required: true },
@@ -277,6 +344,29 @@ const OrderSchema = new Schema(
     cancelledBy: { type: String },
     cancelledAt: { type: Date },
     /**
+     * When a WHOLE-order stock deduction last succeeded for this order.
+     *
+     * Only the aggregator arrival path writes it today, and only the aggregator
+     * restore paths read it. That asymmetry is deliberate: aggregator orders
+     * never deducted anything before this slice, so an aggregator order with no
+     * marker provably consumed nothing and must not be "restored" — whereas
+     * every other channel has deducted at punch for years, and gating those on a
+     * marker no in-flight order carries would stop restoring stock that really
+     * was taken. Widening this to the other channels needs a backfill first.
+     */
+    stockAppliedAt: { type: Date },
+    /**
+     * When the once-per-bill stock restore was claimed for this order.
+     *
+     * A bill can die more than once — drawer Reject, then a status PATCH to
+     * cancelled, then Dyno reporting 6 — and each death path used to hand the
+     * whole bill back again, so a carry bag went 100 → 99 → 100 → 101. Claimed
+     * with a conditional update (the same first-to-ack pattern PrintJob uses),
+     * so only the winner restores. Per-item voids and decrements are NOT
+     * guarded — they legitimately restore many times for one order.
+     */
+    stockRestoredAt: { type: Date },
+    /**
      * Discount applied at counter-order settle time (FastPOS / OrdersPage Settle sheet).
      * Mirrors the semantics of TableSession.manualDiscount but lives on the Order itself
      * because counter orders are not wrapped in a session.
@@ -303,30 +393,27 @@ const OrderSchema = new Schema(
  * never use COUNT(*) — we use MAX(suffix) + 1.
  */
 async function computeNextOrderNumber(restaurantId) {
-  // Also skip past any active offline number leases so online orders never collide
-  // with a range reserved to a disconnected device. Guarded — no-op if the offline
-  // feature (NumberLease model) isn't loaded.
-  const NumberLease = mongoose.models.NumberLease;
-  const [result, leaseAgg] = await Promise.all([
-    mongoose.model('Order').aggregate([
-      { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
-      {
-        $project: {
-          num: {
-            $toLong: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
-          },
+  // This used to also skip past any active offline NumberLease, so an online order could
+  // never land inside a range reserved to a disconnected device. That join is gone with
+  // the leases (2026-08-10): offline devices no longer reserve numbers at all, they label
+  // their orders in their own namespace and get a real number at replay.
+  //
+  // Removing the join is also what makes the 98 stale leases on prod stop mattering: they
+  // were never expired, and every one of them was still pushing this sequence up — Sip &
+  // Kush reached ORD-6253 on 1,692 real orders. Numbers never move backwards (MAX+1 over
+  // real orders), so nothing already issued is affected.
+  const result = await mongoose.model('Order').aggregate([
+    { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
+    {
+      $project: {
+        num: {
+          $toLong: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] },
         },
       },
-      { $group: { _id: null, max: { $max: '$num' } } },
-    ]),
-    NumberLease
-      ? NumberLease.aggregate([
-          { $match: { restaurantId, status: 'active', 'orderNumber.end': { $ne: null } } },
-          { $group: { _id: null, max: { $max: '$orderNumber.end' } } },
-        ])
-      : Promise.resolve([]),
+    },
+    { $group: { _id: null, max: { $max: '$num' } } },
   ]);
-  const next = Math.max(result[0]?.max ?? 0, leaseAgg[0]?.max ?? 0) + 1;
+  const next = (result[0]?.max ?? 0) + 1;
   return `ORD-${String(next).padStart(4, '0')}`;
 }
 
@@ -444,6 +531,9 @@ OrderSchema.index({ restaurantId: 1, status: 1, tableType: 1 });
 // previously seeked on the restaurantId prefix and sorted createdAt in memory.
 OrderSchema.index({ restaurantId: 1, createdAt: -1 });
 OrderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
+// Backs the ETA historical queries (filter by restaurant+status+createdAt window,
+// sort by readyAt) so they use an index instead of an in-memory sort.
+OrderSchema.index({ restaurantId: 1, readyAt: -1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });

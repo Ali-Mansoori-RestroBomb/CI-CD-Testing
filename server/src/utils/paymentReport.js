@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import { LIVE_STATUSES } from './orderRollup.js';
+import { tenderProjectStages } from './paymentTender.js';
 
 const METHOD_KEYS = ['cash', 'upi', 'card', 'online', 'unpaid'];
 const SOURCE_KEYS = ['direct', 'swiggy', 'zomato', 'other'];
@@ -33,11 +34,12 @@ export async function computePaymentMixReport(restaurantId, { start, end }) {
     {
       $facet: {
         byMethod: [
+          ...tenderProjectStages(),
           {
             $group: {
-              _id: { $ifNull: ['$paymentMethod', 'unpaid'] },
+              _id: '$__tenders.method',
               orders: { $sum: 1 },
-              revenue: { $sum: { $ifNull: ['$total', 0] } },
+              revenue: { $sum: '$__tenders.amount' },
             },
           },
         ],

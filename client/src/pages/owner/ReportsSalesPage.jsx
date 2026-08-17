@@ -10,6 +10,7 @@ const TYPES = [
   { key: 'category', label: 'Categories' },
   { key: 'payments', label: 'Payments' },
   { key: 'channels', label: 'Channels' },
+  { key: 'zones', label: 'AC / Non-AC' },
 ];
 const PRESETS = [
   { key: 'today', label: 'Today' },
@@ -22,10 +23,14 @@ const PRESETS = [
 const inr = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 function Kpi({ label, value, sub, hero }) {
+  // Premium soft shadow on mobile; non-hero tiles drop the border, hero keeps its tint.
+  const premiumMobile = hero
+    ? 'max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]'
+    : 'max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]';
   return (
-    <div className={`rounded-xl border p-4 ${hero ? 'border-primary-200 bg-primary-50/50' : 'border-gray-200 bg-white'}`}>
+    <div className={`rounded-xl border p-4 max-md:rounded-2xl ${premiumMobile} ${hero ? 'border-primary-200 bg-primary-50/50' : 'border-gray-200 bg-white'}`}>
       <div className="text-xs font-medium text-gray-500">{label}</div>
-      <div className={`mt-1 font-semibold tabular-nums ${hero ? 'text-2xl text-primary-700' : 'text-lg text-gray-900'}`}>{value}</div>
+      <div className={`mt-1 font-semibold tabular-nums tracking-tight ${hero ? 'text-2xl text-primary-700' : 'text-lg text-gray-900'}`}>{value}</div>
       {sub != null && <div className="mt-0.5 text-xs text-gray-400">{sub}</div>}
     </div>
   );
@@ -47,7 +52,7 @@ function CalendarIcon() {
 }
 function Table({ head, rows, right = [] }) {
   return (
-    <div className="overflow-x-auto rounded-lg border border-gray-200">
+    <div className="overflow-x-auto rounded-lg border border-gray-200 max-md:rounded-2xl">
       <table className="min-w-full text-sm">
         <thead className="bg-gray-50 text-gray-600">
           <tr>{head.map((h, i) => <th key={i} className={`px-3 py-2 font-medium ${right.includes(i) ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr>
@@ -79,7 +84,7 @@ function CategoryTable({ categories }) {
   const [open, setOpen] = useState({});
   const toggle = (c) => setOpen((o) => ({ ...o, [c]: !o[c] }));
   return (
-    <div className="overflow-x-auto rounded-lg border border-gray-200">
+    <div className="overflow-x-auto rounded-lg border border-gray-200 max-md:rounded-2xl">
       <table className="min-w-full text-sm">
         <thead className="bg-gray-50 text-gray-600">
           <tr>
@@ -154,6 +159,7 @@ function SummaryView({ d }) {
         <Kpi label="Item sales" value={inr(d.itemSales)} />
         <Kpi label="Discounts" value={inr(d.discounts)} />
         <Kpi label="Charges" value={inr(d.charges)} />
+        <Kpi label="GST collected" value={inr(d.gstCollected)} />
         <Kpi label="AOV" value={inr(d.aov)} />
         <Kpi label="Covers" value={d.covers} />
         <Kpi label="Round-off" value={inr(d.roundOff)} />
@@ -216,15 +222,15 @@ export default function ReportsSalesPage() {
     `rounded-lg px-3 py-1.5 text-sm font-medium transition ${on ? 'bg-primary-600 text-white shadow-sm' : 'bg-white text-gray-600 ring-1 ring-inset ring-gray-200 hover:bg-gray-50'}`;
 
   return (
-    <div className="space-y-5 px-4 pb-8">
-      {/* Report-type switcher — segmented control */}
-      <div className="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1">
+    <div className="space-y-5 px-4 pb-8 max-md:px-0">
+      {/* Report-type switcher — segmented control; scrolls horizontally on mobile (7 types) */}
+      <div className="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&::-webkit-scrollbar]:hidden">
         {TYPES.map((t) => {
           const on = type === t.key;
           return (
             <button key={t.key} type="button"
               onClick={() => { if (t.key !== type) { setData(null); setType(t.key); } }}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${on ? 'bg-white text-gray-900 shadow-sm ring-1 ring-black/5' : 'text-gray-500 hover:text-gray-900'}`}>
+              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition max-md:shrink-0 max-md:whitespace-nowrap ${on ? 'bg-white text-gray-900 shadow-sm ring-1 ring-black/5' : 'text-gray-500 hover:text-gray-900'}`}>
               {t.label}
             </button>
           );
@@ -290,7 +296,7 @@ export default function ReportsSalesPage() {
           {type === 'hourly' && <Table head={['Hour', 'Orders', 'Net sales']} right={[1, 2]} rows={(data.hourly || []).filter((h) => h.orders > 0).map((h) => [`${String(h.hour).padStart(2, '0')}:00`, h.orders, inr(h.netSales)])} />}
           {type === 'items' && (
             <div className="space-y-3">
-              <div className="overflow-x-auto rounded-lg border border-gray-200">
+              <div className="overflow-x-auto rounded-lg border border-gray-200 max-md:rounded-2xl">
                 <table className="min-w-full text-sm">
                   <thead className="bg-gray-50 text-gray-600">
                     <tr>
@@ -310,6 +316,34 @@ export default function ReportsSalesPage() {
           )}
           {type === 'category' && <CategoryTable categories={data.categories || []} />}
           {type === 'payments' && <Table head={['Method', 'Orders', 'Revenue']} right={[1, 2]} rows={(data.payments || []).map((p) => [p.method.toUpperCase(), p.orders, inr(p.revenue)])} />}
+          {type === 'zones' && (
+            <div className="space-y-3">
+              {!data.hasAcZone && (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                  No tables are marked as AC yet, so everything shows under Non-AC.
+                  Mark your air-conditioned tables in Tables to split this report.
+                </p>
+              )}
+              <Table
+                head={['Zone', 'Bills', 'Revenue', 'Avg bill', 'Share', 'Covers']}
+                right={[1, 2, 3, 4, 5]}
+                rows={(data.byZone || []).map((z) => [
+                  z.label, z.orders, inr(z.revenue), inr(z.avgBill), `${z.sharePct}%`, z.covers,
+                ])}
+              />
+              {!data.coversTracked && (
+                <p className="text-xs text-gray-500">
+                  Covers show 0 because guest counts are not recorded yet — party size
+                  is not captured when a table is seated.
+                </p>
+              )}
+              <p className="text-xs text-gray-500">
+                Counter, takeaway and delivery orders have no table, so they are listed
+                separately rather than counted as Non-AC.
+              </p>
+            </div>
+          )}
+
           {type === 'channels' && (
             <div className="grid gap-4 md:grid-cols-2">
               <div><div className="mb-1 text-sm font-medium text-gray-700">By channel</div>

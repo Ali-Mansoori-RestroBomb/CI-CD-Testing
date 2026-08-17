@@ -53,6 +53,36 @@ export const TONES = {
     { freq: 660, durMs: 100, delayMs: 0,   type: 'sine' },
     { freq: 440, durMs: 140, delayMs: 115, type: 'sine' },
   ],
+
+  // ── Loud tones — for noisy kitchens and counters where the polite chimes
+  //    above simply are not heard. Square waves rather than sine: a square wave
+  //    is packed with odd harmonics, so it carries far better over extraction
+  //    fans and chatter at the same measured volume. Frequencies sit in the
+  //    2-3.5kHz band the ear is most sensitive to, which is also why smoke
+  //    alarms live there.
+
+  /** Six sharp beeps — hard to miss without being a continuous siren. */
+  urgent: [
+    { freq: 2300, durMs: 90, delayMs: 0,   type: 'square' },
+    { freq: 2900, durMs: 90, delayMs: 120, type: 'square' },
+    { freq: 2300, durMs: 90, delayMs: 240, type: 'square' },
+    { freq: 2900, durMs: 90, delayMs: 360, type: 'square' },
+    { freq: 2300, durMs: 90, delayMs: 480, type: 'square' },
+    { freq: 2900, durMs: 140, delayMs: 600, type: 'square' },
+  ],
+
+  /** Rising-falling wail, twice. The loudest option — an unattended counter
+   *  where a missed order costs a customer. */
+  siren: [
+    { freq: 1800, durMs: 120, delayMs: 0,   type: 'square' },
+    { freq: 2400, durMs: 120, delayMs: 110, type: 'square' },
+    { freq: 3000, durMs: 140, delayMs: 220, type: 'square' },
+    { freq: 2400, durMs: 120, delayMs: 350, type: 'square' },
+    { freq: 1800, durMs: 120, delayMs: 460, type: 'square' },
+    { freq: 2400, durMs: 120, delayMs: 570, type: 'square' },
+    { freq: 3000, durMs: 200, delayMs: 680, type: 'square' },
+    { freq: 3000, durMs: 200, delayMs: 900, type: 'square' },
+  ],
 };
 
 // ---------------------------------------------------------------------------
@@ -89,6 +119,11 @@ function getCtx() {
       if (!Ctor) return null;
       _ctx = new Ctor();
     }
+    // Browsers suspend an idle or backgrounded AudioContext. Scheduling
+    // oscillators onto a suspended context is SILENT and throws nothing, so the
+    // "sound off → sound back on" toggle appeared to be one-way: muting worked,
+    // unmuting after any quiet period did not (#24).
+    if (_ctx.state === 'suspended') _ctx.resume?.();
     return _ctx;
   } catch (_) {
     return null;

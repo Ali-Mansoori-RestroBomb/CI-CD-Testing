@@ -13,6 +13,11 @@ const ExpenseSchema = new Schema(
     subCategory: { type: String, trim: true, default: '' },
 
     paymentMode: { type: String, enum: ['cash', 'upi', 'card', 'bank', 'credit'], required: true },
+    // Which cash pool a CASH expense was paid from. 'reserve' = paid from the accumulated
+    // overall cash-in-hand (today's drawer was short) → excluded from the daily drawer's
+    // expected cash so the till still tallies, but still reduces the cumulative Total cash in
+    // hand. Only meaningful when paymentMode === 'cash'.
+    cashSource: { type: String, enum: ['drawer', 'reserve'], default: 'drawer' },
     paidTo: { type: String, trim: true, default: '' },
     supplierId: { type: Schema.Types.ObjectId, ref: 'Supplier', default: null },
     poId: { type: Schema.Types.ObjectId, ref: 'PurchaseOrder', default: null },

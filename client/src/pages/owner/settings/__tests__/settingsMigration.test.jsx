@@ -24,6 +24,7 @@ import { SETTINGS_CATEGORIES, getVisibleCategories } from '../settingsCategories
 
 const CANONICAL_SECTION_IDS = [
   'business-type',
+  'web-address',
   'operating-hours',
   'qsr-counter',
   'table-sessions',
@@ -38,8 +39,15 @@ const CANONICAL_SECTION_IDS = [
   'receipt-designer',
   'keyboard-shortcuts',
   'kot',
+  'smart-features',
+  'kot-routing',
+  'paper-width',
+  'inventory-lock',
   'printer-mode',
   'kitchen-extras',
+  // Android TV KDS pairing (2026-08-10 spec, Task 5) — same devices section
+  // as printer-mode, one section down.
+  'kitchen-screens',
   'charges',
   'zone-pricing',
   'payment-gateway',

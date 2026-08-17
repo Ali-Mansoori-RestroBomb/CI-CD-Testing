@@ -3,6 +3,7 @@ import Preparation from '../models/Preparation.js';
 import MenuItem from '../models/MenuItem.js';
 import Ingredient from '../models/Ingredient.js';
 import { updateIngredientStock } from './stockMutator.service.js';
+import { resolveOptionStockLink } from '../utils/variantModifiers.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
 import { resolveStockLinkPieces } from '../utils/resolveStockLinkPieces.js';
@@ -112,7 +113,10 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
           const grp = mi.modifierGroups.find((g) => g.id === sm.modifierGroupId);
           const opt = grp?.options?.find((o) => o.id === sm.optionId);
           if (opt?.preparationId) prepIdSet.add(String(opt.preparationId));
-          if (opt?.ingredientLink?.ingredientId) addonIngIdSet.add(String(opt.ingredientLink.ingredientId));
+          // Size-resolved (#11): a Large cup draws the Large packet, so it is
+          // that ingredient's unit we need for conversion, not the generic one.
+          const link = resolveOptionStockLink(opt, oi.variantKey);
+          if (link?.ingredientId) addonIngIdSet.add(String(link.ingredientId));
         }
       }
 
@@ -151,9 +155,11 @@ export async function deductRecipeStock(orderItems, restaurantId, options = {}) 
             }
           }
           // Direct ingredient-linked add-on (Extra Cheese -> 30g Cheese), independent of the recipe.
-          if (opt.ingredientLink?.ingredientId) {
-            const id = String(opt.ingredientLink.ingredientId);
-            const baseQty = toBaseQuantity(opt.ingredientLink.quantity, opt.ingredientLink.unit, prepIngUnitById[id]);
+          // Draw the packet for the size actually ordered (#11).
+          const link = resolveOptionStockLink(opt, orderItem.variantKey);
+          if (link?.ingredientId) {
+            const id = String(link.ingredientId);
+            const baseQty = toBaseQuantity(link.quantity, link.unit, prepIngUnitById[id]);
             const d = baseQty * qty;
             if (d > 0) prepInc.set(id, (prepInc.get(id) || 0) + d);
           }
@@ -299,7 +305,10 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
           const grp = mi.modifierGroups.find((g) => g.id === sm.modifierGroupId);
           const opt = grp?.options?.find((o) => o.id === sm.optionId);
           if (opt?.preparationId) prepIdSet.add(String(opt.preparationId));
-          if (opt?.ingredientLink?.ingredientId) addonIngIdSet.add(String(opt.ingredientLink.ingredientId));
+          // Size-resolved (#11): a Large cup draws the Large packet, so it is
+          // that ingredient's unit we need for conversion, not the generic one.
+          const link = resolveOptionStockLink(opt, oi.variantKey);
+          if (link?.ingredientId) addonIngIdSet.add(String(link.ingredientId));
         }
       }
 
@@ -336,9 +345,11 @@ export async function restoreRecipeStock(orderItems, restaurantId, options = {})
               prepInc.set(id, (prepInc.get(id) || 0) + (baseQty * qty) / y);
             }
           }
-          if (opt.ingredientLink?.ingredientId) {
-            const id = String(opt.ingredientLink.ingredientId);
-            const baseQty = toBaseQuantity(opt.ingredientLink.quantity, opt.ingredientLink.unit, prepIngUnitById[id]);
+          // Draw the packet for the size actually ordered (#11).
+          const link = resolveOptionStockLink(opt, orderItem.variantKey);
+          if (link?.ingredientId) {
+            const id = String(link.ingredientId);
+            const baseQty = toBaseQuantity(link.quantity, link.unit, prepIngUnitById[id]);
             const r = baseQty * qty;
             if (r > 0) prepInc.set(id, (prepInc.get(id) || 0) + r);
           }

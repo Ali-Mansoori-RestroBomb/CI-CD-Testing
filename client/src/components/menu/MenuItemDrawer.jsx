@@ -7,6 +7,8 @@ import Skeleton from '../ui/Skeleton.jsx';
 import { resolveZonePrice } from '../../utils/zonePrice.js';
 import AddonsEditor from '../owner/AddonsEditor.jsx';
 import { SPICE_OPTIONS, getOrderedTemplates } from './variantTemplates.js';
+import { SERVICE_TYPES, SERVICE_TYPE_LABELS } from '../../utils/serviceTypes.js';
+import { CHANNEL_KEYS, CHANNEL_ROWS, buildChannelVariants } from '../../utils/channelPrice.js';
 
 // Derive a URL-safe slug from a label — used for price-variant keys
 function slugFromLabel(label) {
@@ -35,6 +37,7 @@ const BLANK = {
   unavailableReason: '',
   isTodaysSpecial: false,
   isChefSpecial: false,
+  serviceTypes: [...SERVICE_TYPES],
   isManualBestseller: false,
   isLimitedTime: false,
   limitedUntil: '',
@@ -83,6 +86,10 @@ function seedFromItem(item, mode) {
     unavailableReason: isEdit ? (item.unavailableReason || '') : '',
     isTodaysSpecial: item.isTodaysSpecial === true,
     isChefSpecial: item.isChefSpecial === true,
+    // Absent means all three, so an untouched item shows every box ticked.
+    serviceTypes: Array.isArray(item.serviceTypes) && item.serviceTypes.length > 0
+      ? item.serviceTypes
+      : [...SERVICE_TYPES],
     isManualBestseller: item.isManualBestseller === true,
     isLimitedTime: item.isLimitedTime === true,
     limitedUntil: item.limitedUntil ? (typeof item.limitedUntil === 'string' ? item.limitedUntil.slice(0, 10) : new Date(item.limitedUntil).toISOString().slice(0, 10)) : '',
@@ -99,6 +106,17 @@ function seedFromItem(item, mode) {
             priceAdjust: Number(o.priceAdjust) || 0,
             preparationId: o.preparationId ? String(o.preparationId) : '',
             zonePriceAc: o.zonePrices?.find((z) => z.zone === 'ac')?.price ?? '',
+            // Size scoping + per-size stock (#11). Both paths rebuild options
+            // field-by-field, so anything not named here is dropped on save.
+            variantKeys: Array.isArray(o.variantKeys) ? o.variantKeys.map(String) : undefined,
+            variantLinks: Array.isArray(o.variantLinks)
+              ? o.variantLinks.map((l) => ({
+                  variantKey: String(l.variantKey),
+                  ingredientId: l.ingredientId ? String(l.ingredientId) : undefined,
+                  quantity: l.quantity,
+                  unit: l.unit,
+                }))
+              : undefined,
           })),
         }))
       : [],
@@ -127,6 +145,28 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
   const [showVisibility, setShowVisibility] = useState(false);
   const [showKitchen, setShowKitchen] = useState(flags.isRestroLike || flags.isCloudKitchen);
   const editingId = mode === 'edit' ? item?._id : null;
+  // Ingredients for the per-size packet picker (#11). Fetched lazily — only an
+  // item with more than one size can use it, so most drawers never ask.
+  const [addonIngredients, setAddonIngredients] = useState([]);
+
+  // Load ingredients once the drawer is open on a multi-size item. Guarded on
+  // size count so a plain item never pays for a request it cannot use, and
+  // failures stay silent — the panel simply hides the stock rows.
+  useEffect(() => {
+    if (!open) return;
+    if ((form.priceVariants || []).length <= 1) return;
+    if (addonIngredients.length) return;
+    let dead = false;
+    axios
+      .get(`/restaurants/${restaurant._id}/inventory/ingredients`)
+      .then((r) => {
+        const list = Array.isArray(r.data) ? r.data : r.data?.ingredients || [];
+        if (!dead) setAddonIngredients(list);
+      })
+      .catch(() => {});
+    return () => { dead = true; };
+  }, [open, form.priceVariants, restaurant?._id, addonIngredients.length]);
+
   const orderedTemplates = getOrderedTemplates(restaurant?.segment);
 
   // Seed form each time the drawer opens.
@@ -188,7 +228,37 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     onClose();
   };
 
-  const usePriceVariants = form.priceVariants.length > 0;
+  /**
+   * Channel pricing — a dine-in price and a takeaway price on one item.
+   *
+   * Gated per outlet: the flag decides whether the OWNER is shown these controls. It does
+   * not gate the runtime — channelPrice.js keeps resolving these prices for any item that
+   * already carries the keys, so turning the flag off never re-prices a menu.
+   * Cloud kitchens have no dine-in, so the whole idea is meaningless there.
+   */
+  const channelPricingOn =
+    restaurant?.flags?.channelPricing === true && restaurant?.segment !== 'cloud_kitchen';
+  const isChannelForm = form.priceVariants.some((v) => CHANNEL_KEYS.includes(v.key));
+  const channelPriceFor = (key) => form.priceVariants.find((v) => v.key === key)?.price ?? '';
+
+  const setChannelPricing = (on) => {
+    patchForm((p) => (on
+      ? { ...p, variantType: 'custom', priceVariants: CHANNEL_ROWS.map((r) => ({ ...r, price: p.price ?? '', zonePriceAc: '' })) }
+      : { ...p, variantType: '', priceVariants: [] }));
+  };
+
+  const updateChannelPrice = (key, value) => {
+    patchForm((p) => ({
+      ...p,
+      priceVariants: p.priceVariants.map((v) => (v.key === key ? { ...v, price: value } : v)),
+    }));
+  };
+
+  // Sizes and channel pricing both live in priceVariants, so an item can only be one or
+  // the other — there is nowhere to put a Half-takeaway price, and the POS hides the
+  // variant picker entirely once a channel key is present, which would make Half/Full
+  // unpickable. The size editor therefore ignores channel variants outright.
+  const usePriceVariants = form.priceVariants.length > 0 && !isChannelForm;
   const applyVariantTemplate = (templateId) => {
     const t = orderedTemplates.find((x) => x.id === templateId);
     if (!t) return;
@@ -261,7 +331,17 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     let price = Number(form.price) || 0;
     let priceVariants = undefined;
     const zonePricingMode = form.zonePricingMode || 'inherit';
-    if (usePriceVariants && form.priceVariants.length > 0) {
+    if (isChannelForm) {
+      // Dine-in FIRST: `price` below is taken from priceVariants[0], and channelVariant()
+      // falls back to dine-in for any channel it does not recognise, so a takeaway-first
+      // item would price a delivery order at the takeaway rate.
+      priceVariants = buildChannelVariants({
+        dinein: channelPriceFor('dinein'),
+        takeaway: channelPriceFor('takeaway'),
+        base: form.price,
+      });
+      price = priceVariants[0].price;
+    } else if (usePriceVariants && form.priceVariants.length > 0) {
       priceVariants = form.priceVariants
         .map((v) => {
           const base = {
@@ -303,6 +383,9 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       unavailableReason: form.unavailableReason?.trim()?.slice(0, 100) || undefined,
       isTodaysSpecial: !!form.isTodaysSpecial,
       isChefSpecial: !!form.isChefSpecial,
+      // null when everything is ticked, so an unrestricted item keeps NO field
+      // rather than storing a full array — one meaning, one encoding.
+      serviceTypes: form.serviceTypes.length === SERVICE_TYPES.length ? null : form.serviceTypes,
       isManualBestseller: !!form.isManualBestseller,
       isLimitedTime: !!form.isLimitedTime,
       limitedUntil: form.isLimitedTime && form.limitedUntil ? new Date(form.limitedUntil).toISOString() : undefined,
@@ -320,6 +403,21 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                 priceAdjust: Number(o.priceAdjust) || 0,
               };
               if (o.preparationId) row.preparationId = o.preparationId;
+              // Size scoping + per-size stock (#11).
+              if (Array.isArray(o.variantKeys) && o.variantKeys.length) {
+                row.variantKeys = o.variantKeys.map(String);
+              }
+              if (Array.isArray(o.variantLinks) && o.variantLinks.length) {
+                row.variantLinks = o.variantLinks
+                  .filter((l) => l?.variantKey && l?.ingredientId)
+                  .map((l) => ({
+                    variantKey: String(l.variantKey),
+                    ingredientId: String(l.ingredientId),
+                    quantity: Number(l.quantity) || 0,
+                    unit: (l.unit || 'piece').trim(),
+                  }));
+                if (!row.variantLinks.length) delete row.variantLinks;
+              }
               const zAc = o.zonePriceAc;
               if (zAc !== '' && zAc != null && !isNaN(Number(zAc))) row.zonePrices = [{ zone: 'ac', price: Number(zAc) }];
               return row;
@@ -365,17 +463,40 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     }
   };
 
+  /**
+   * A store with no delivery should not be asked about it. Delivery then
+   * MIRRORS takeaway rather than being dropped: both mean "packed", so if the
+   * owner enables delivery later, packed dishes are already available and
+   * dine-in-only ones are already excluded — no silent re-configuration.
+   */
+  const deliveryOffered =
+    restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen';
+  const visibleServiceTypes = deliveryOffered ? SERVICE_TYPES : ['dine_in', 'takeaway'];
+
+  const nextServiceTypes = (current, toggled, checked) => {
+    const wanted = new Set(current);
+    if (checked) wanted.add(toggled); else wanted.delete(toggled);
+    if (!deliveryOffered) {
+      if (wanted.has('takeaway')) wanted.add('delivery');
+      else wanted.delete('delivery');
+    }
+    // Rebuilt from SERVICE_TYPES so the stored order is canonical.
+    return SERVICE_TYPES.filter((x) => wanted.has(x));
+  };
+
   if (!open) return null;
 
+  // z-50: above the mobile bottom nav, which is also fixed at z-40 — at equal
+  // stacking the nav wins on DOM order and covers the Save/Cancel row.
   return (
-    <div className="fixed inset-0 z-40">
+    <div className="fixed inset-0 z-50">
       <div className="absolute inset-0 bg-black/50" onClick={requestClose} aria-hidden="true" />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={editingId ? 'Edit menu item' : 'Add menu item'}
-        className="absolute inset-y-0 right-0 flex w-full max-w-xl flex-col bg-white shadow-xl motion-safe:transition-transform"
+        className="absolute inset-y-0 right-0 flex h-[100dvh] w-full max-w-xl flex-col bg-white shadow-xl motion-safe:transition-transform"
       >
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
           <h2 className="text-lg font-semibold text-gray-900">{editingId ? `Edit · ${form.name || 'item'}` : 'Add item'}</h2>
@@ -424,11 +545,68 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
               label="Price (₹)"
               value={form.price}
               onChange={(e) => patchForm((p) => ({ ...p, price: e.target.value }))}
-              required={!usePriceVariants}
+              required={!usePriceVariants && !isChannelForm}
             />
 
+            {/* Channel pricing — a different price when the dish is packed to go.
+                Its own box rather than another size template, because staff never pick
+                it: the order's Dine-in/Takeaway toggle decides. */}
+            {channelPricingOn && (
+              <div className="rounded-xl border border-gray-200 bg-surface-50 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-gray-800">
+                      Channel pricing
+                      <span className="ml-1 text-xs font-semibold text-gray-400">· optional</span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-gray-500">
+                      Charge less (or more) when the dish is packed to go — ₹230 on the table, ₹210 takeaway.
+                    </p>
+                  </div>
+                  <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-bold text-gray-700 select-none">
+                    <input
+                      type="checkbox"
+                      aria-label="Charge a different amount when packed"
+                      checked={isChannelForm}
+                      onChange={(e) => setChannelPricing(e.target.checked)}
+                      className="rounded border-gray-300"
+                    />
+                    Different when packed
+                  </label>
+                </div>
+
+                {isChannelForm && (
+                  <div className="mt-3 space-y-2">
+                    {CHANNEL_ROWS.map((row) => (
+                      <div key={row.key} className="flex items-center gap-2">
+                        <span className="w-24 shrink-0 text-sm font-medium text-gray-700">{row.label}</span>
+                        <span className="shrink-0 text-sm text-gray-500">₹</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          aria-label={`${row.label} price`}
+                          placeholder={row.label}
+                          value={channelPriceFor(row.key)}
+                          onChange={(e) => updateChannelPrice(row.key, e.target.value)}
+                          className="w-28 rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+                        />
+                      </div>
+                    ))}
+                    <p className="flex items-start gap-1.5 text-xs text-gray-500">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                        strokeLinecap="round" aria-hidden="true" className="mt-0.5 shrink-0 text-gray-400">
+                        <circle cx="12" cy="12" r="9" /><path d="M12 16v-4M12 8h.01" />
+                      </svg>
+                      Staff never pick this — it follows the order&apos;s Dine-in/Takeaway toggle.
+                      An item priced this way can&apos;t also have sizes.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Price by size — compact optional box */}
-            <div className="rounded-xl border border-gray-200 bg-surface-50 p-3">
+            <div className={`rounded-xl border border-gray-200 bg-surface-50 p-3 ${isChannelForm ? 'opacity-50' : ''}`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-gray-900">
@@ -444,6 +622,10 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                     type="checkbox"
                     aria-label="Add sizes"
                     checked={usePriceVariants}
+                    // Both live in priceVariants, so they cannot coexist. Disabled rather
+                    // than silently clobbering the takeaway price the owner just set.
+                    disabled={isChannelForm}
+                    title={isChannelForm ? 'Turn off the takeaway price to use sizes' : undefined}
                     onChange={() => {
                       if (usePriceVariants) {
                         patchForm((p) => ({ ...p, priceVariants: [], variantType: '' }));
@@ -451,7 +633,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                         addPriceVariant();
                       }
                     }}
-                    className="rounded border-gray-300"
+                    className="rounded border-gray-300 disabled:cursor-not-allowed"
                   />
                   Add sizes
                 </label>
@@ -822,6 +1004,8 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                   value={form.modifierGroups || []}
                   onChange={(g) => patchForm((p) => ({ ...p, modifierGroups: g }))}
                   preparations={preparations}
+                  priceVariants={form.priceVariants || []}
+                  ingredients={addonIngredients}
                 />
 
                 {/* Upsell items — pitched as "Goes well with" in the POS add-on
@@ -890,7 +1074,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                 <svg className={`h-4 w-4 transition-transform ${showVisibility ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
                 </svg>
-                Specials, slots, sort order
+                Specials, where it&apos;s sold, slots, sort order
               </button>
             </div>
             {showVisibility && (
@@ -914,6 +1098,36 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                     />
                     <span className="text-sm font-medium text-gray-700">{labels.chefSpecial}</span>
                   </label>
+                  {/* Where this item can be sold. All three is the default; an
+                      item with every box ticked stores no restriction at all. */}
+                  <div className="col-span-full">
+                    <p className="mb-1.5 text-sm font-medium text-gray-700">Available for</p>
+                    <div className="flex flex-wrap gap-4">
+                      {visibleServiceTypes.map((t) => (
+                        <label key={t} className="flex cursor-pointer items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={form.serviceTypes.includes(t)}
+                            onChange={(e) =>
+                              patchForm((p) => ({
+                                ...p,
+                                // Rebuilt from SERVICE_TYPES rather than appended, so the
+                                // stored order is canonical and never depends on click order.
+                                serviceTypes: nextServiceTypes(p.serviceTypes, t, e.target.checked),
+                              }))
+                            }
+                            className="rounded border-gray-300"
+                          />
+                          <span className="text-sm text-gray-700">{SERVICE_TYPE_LABELS[t]}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {form.serviceTypes.length === 0 && (
+                      <p className="mt-1.5 text-sm text-danger-700">
+                        Pick at least one. To stop selling this item, mark it unavailable instead.
+                      </p>
+                    )}
+                  </div>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1087,8 +1301,12 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
               </div>
             )}
           </div>
-          <div className="flex gap-2 border-t border-gray-200 bg-white px-5 py-3">
-            <Button type="submit">{editingId ? 'Save' : 'Add'}</Button>
+          <div className="flex gap-2 border-t border-gray-200 bg-white px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {/* An item sellable in no channel would exist but be unreachable —
+                the owner already has "unavailable" for taking it off sale. */}
+            <Button type="submit" disabled={form.serviceTypes.length === 0}>
+              {editingId ? 'Save' : 'Add'}
+            </Button>
             <Button type="button" variant="secondary" onClick={requestClose}>Cancel</Button>
           </div>
         </form>

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import axios from '../../api/axiosInstance.js';
 import { useSocket } from '../../hooks/useSocket.js';
@@ -130,6 +130,11 @@ export default function Dashboard() {
   const canDigest = restaurant && hasPlanFeature(restaurant, 'digest');
   const canRepeatCustomer = restaurant && hasPlanFeature(restaurant, 'repeatCustomer');
 
+  // Marketing-tier owners get the Marketing Kit home instead of the POS dashboard.
+  if (restaurant?.plan?.tier === 'marketing') {
+    return <Navigate to="/marketing-kit" replace />;
+  }
+
   return (
     <div className="mx-auto max-w-4xl">
       {/* Hero / Welcome */}
@@ -233,17 +238,17 @@ export default function Dashboard() {
       {/* Live pipeline cards */}
       {pipeline && (
         <div className="mb-6 grid grid-cols-3 gap-3">
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-center">
-            <p className="text-3xl font-bold text-amber-700">{pipeline.received}</p>
-            <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-amber-600">{labels.received}</p>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-center max-md:rounded-2xl">
+            <p className="text-3xl font-bold tabular-nums text-amber-700">{pipeline.received}</p>
+            <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-amber-600 max-md:text-[10px]">{labels.received}</p>
           </div>
-          <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-center">
-            <p className="text-3xl font-bold text-blue-700">{pipeline.preparing}</p>
-            <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-blue-600">{labels.preparing}</p>
+          <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-center max-md:rounded-2xl">
+            <p className="text-3xl font-bold tabular-nums text-blue-700">{pipeline.preparing}</p>
+            <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-blue-600 max-md:text-[10px]">{labels.preparing}</p>
           </div>
-          <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-center">
-            <p className="text-3xl font-bold text-green-700">{pipeline.ready}</p>
-            <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-green-600">Ready</p>
+          <div className="rounded-xl border border-green-200 bg-green-50 p-4 text-center max-md:rounded-2xl">
+            <p className="text-3xl font-bold tabular-nums text-green-700">{pipeline.ready}</p>
+            <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-green-600 max-md:text-[10px]">Ready</p>
           </div>
         </div>
       )}

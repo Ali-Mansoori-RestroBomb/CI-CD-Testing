@@ -14,6 +14,7 @@ import {
   getStockLinkSuggestions, saveStockLinks, removeStockLink,
   getAddonLinkSuggestions, saveAddonLinks, removeAddonLink,
 } from '../../../api/inventory.js';
+import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
 
 const SELECT = 'w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900 focus:border-orange-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40';
 const NUM = 'w-20 min-h-[40px] rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 tabular-nums focus:border-orange-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40';
@@ -21,12 +22,12 @@ const BTN = 'min-h-[40px] rounded-lg px-3 text-sm font-semibold focus-visible:ou
 
 function IngredientSelect({ value, ingredients, onChange }) {
   return (
-    <select className={SELECT} value={value || ''} onChange={(e) => onChange(e.target.value)}>
+    <SearchableSelect className={SELECT} value={value || ''} onChange={(e) => onChange(e.target.value)} aria-label="Pick ingredient">
       <option value="">Pick ingredient…</option>
       {ingredients.map((i) => (
         <option key={i._id} value={i._id}>{i.name}</option>
       ))}
-    </select>
+    </SearchableSelect>
   );
 }
 

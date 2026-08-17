@@ -20,7 +20,7 @@ function formatCountdown(seconds) {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-export default function SelfPayQr({ qrValue, amount, timeoutSeconds, isPaid, onPaid, onFallback }) {
+export default function SelfPayQr({ qrDataUrl, qrValue, amount, timeoutSeconds, isPaid, onPaid, onFallback }) {
   const [secondsLeft, setSecondsLeft] = useState(timeoutSeconds);
   const settledRef = useRef(false);
 
@@ -68,9 +68,13 @@ export default function SelfPayQr({ qrValue, amount, timeoutSeconds, isPaid, onP
 
       <div
         data-testid="kiosk-self-pay-qr-image"
-        className="flex h-56 w-56 items-center justify-center break-all rounded-2xl border-2 border-dashed border-gray-300 bg-white p-4 text-[10px] leading-tight text-gray-400"
+        className="flex h-56 w-56 items-center justify-center break-all rounded-2xl border-2 border-gray-200 bg-white p-3 text-[10px] leading-tight text-gray-400"
       >
-        {qrValue}
+        {qrDataUrl ? (
+          <img src={qrDataUrl} alt="Scan to pay" className="h-full w-full object-contain" />
+        ) : (
+          qrValue
+        )}
       </div>
 
       <p className="text-sm text-gray-500">UPI · GPay · PhonePe · Paytm</p>

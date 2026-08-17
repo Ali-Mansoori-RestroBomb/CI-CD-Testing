@@ -59,6 +59,7 @@ const ALL_FALSE = {
   loyaltyProgram: false,
   whatsapp: false,
   offlineMode: false,
+  marketingKit: false,
 };
 
 export const PLAN_FEATURES = {
@@ -68,10 +69,12 @@ export const PLAN_FEATURES = {
     orderLimit: null,
     push: true,
     splitBill: true,
+    marketingKit: true,
   },
   growth: {
     tableLimit: null,
     orderLimit: null,
+    marketingKit: true,
     mood: true,
     analytics: true,
     digest: true,
@@ -111,6 +114,7 @@ export const PLAN_FEATURES = {
   pro: {
     tableLimit: null,
     orderLimit: null,
+    marketingKit: true,
     mood: true,
     analytics: true,
     digest: true,
@@ -150,6 +154,7 @@ export const PLAN_FEATURES = {
   enterprise: {
     tableLimit: null,
     orderLimit: null,
+    marketingKit: true,
     mood: true,
     analytics: true,
     digest: true,
@@ -190,6 +195,12 @@ export const PLAN_FEATURES = {
     ...ALL_FALSE,
     tableLimit: 15,
     orderLimit: null,
+  },
+  marketing: {
+    ...ALL_FALSE,
+    tableLimit: 0,
+    orderLimit: null,
+    marketingKit: true,
   },
 };
 
@@ -258,6 +269,7 @@ export const PLAN_PRICES_INR = {
   growth: { monthly: 4799, yearly: 47990 },
   pro: { monthly: 9599, yearly: 95990 },
   enterprise: { monthly: null, yearly: null },
+  marketing: { monthly: null, yearly: 1500 },
 };
 
 /** Segment plan preset: feature overrides + tier. Used when superadmin selects a template. */
@@ -508,12 +520,26 @@ export function getAllowedStaffRoles(restaurant) {
   return ['kitchen', 'manager', 'supervisor', 'cashier', 'captain', 'accountant'];
 }
 
+/**
+ * Which features are live for a restaurant, resolved through three layers that
+ * answer three different questions:
+ *
+ *   1. `plan.tier`              — what the store pays for
+ *   2. `plan.featureOverrides`  — what we granted or revoked by hand (support)
+ *   3. `settings.smartFeatures` — what the OWNER chose to switch off
+ *
+ * The owner's layer can only ever SUBTRACT. A checkbox that switched a feature ON
+ * would let any store grant itself anything it had not paid for, so `true` there is
+ * deliberately inert — only an explicit `false` does anything. That also makes the
+ * layer safe to deploy: every store today has no `smartFeatures` map, so every
+ * store resolves exactly as it did before this existed.
+ */
 export function getPlanFeatures(restaurant) {
   const tier = (restaurant?.plan?.tier || 'starter').toLowerCase();
   const base = { ...(PLAN_FEATURES[tier] || PLAN_FEATURES.starter) };
+  const baseKeys = Object.keys(PLAN_FEATURES.starter);
   const overrides = restaurant?.plan?.featureOverrides;
   if (overrides && typeof overrides === 'object') {
-    const baseKeys = Object.keys(PLAN_FEATURES.starter);
     for (const key of Object.keys(overrides)) {
       if (!baseKeys.includes(key)) continue;
       if ((key === 'tableLimit' || key === 'orderLimit') && (typeof overrides[key] === 'number' || overrides[key] === null)) {
@@ -521,6 +547,18 @@ export function getPlanFeatures(restaurant) {
       } else if (typeof overrides[key] === 'boolean') {
         base[key] = overrides[key];
       }
+    }
+  }
+
+  // Owner opt-outs last, so an owner switching something off wins over a hand
+  // grant — their choice is the more specific and more recent one. Arrays are
+  // objects too, hence the explicit shape check.
+  const optOuts = restaurant?.settings?.smartFeatures;
+  if (optOuts && typeof optOuts === 'object' && !Array.isArray(optOuts)) {
+    for (const key of Object.keys(optOuts)) {
+      // tableLimit/orderLimit are commercial quantities, never owner switches.
+      if (!baseKeys.includes(key) || key === 'tableLimit' || key === 'orderLimit') continue;
+      if (optOuts[key] === false) base[key] = false;
     }
   }
   return base;

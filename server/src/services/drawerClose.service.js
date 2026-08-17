@@ -17,6 +17,8 @@ import Order from '../models/Order.js';
 import Expense from '../models/Expense.js';
 import Restaurant from '../models/Restaurant.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { orderTenderBuckets } from '../utils/paymentTender.js';
+import { sumGstCollected } from './gstCollected.service.js';
 
 /** Most recent business-day start at or before `now` (server-local, like openShift). */
 export function businessDayStartFor(now, offsetMin) {
@@ -27,13 +29,58 @@ export function businessDayStartFor(now, offsetMin) {
   return dayStart;
 }
 
-/** Compute the full close-report fields for [shiftStart, shiftEnd]. Caller adds closedBy/openedBy. */
-export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEnd, openingFloat, actualCash, notes, denominations = [] }) {
+/**
+ * The IST business date `instant` falls in, given `offsetMin` (minutes after
+ * IST midnight the business day starts — same unit `businessDayOffsetMinutes`
+ * returns).
+ *
+ * Deliberately NOT `businessDayStartFor`: that one reads `now` through the
+ * host PROCESS's own local clock (`setHours`), so on a server not running in
+ * IST it silently disagrees with `businessDayOffsetMinutes`, `todayIST()`
+ * (opsAutoSatisfy.service.js) and every other "which day is this" answer in
+ * the product — which all reason in IST explicitly, not in "whatever TZ this
+ * box happens to be". This one does the same via `Intl`'s `timeZone` option,
+ * which fixes the zone independent of the host's own timezone.
+ */
+export function businessDateIST(instant, offsetMin = 0) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(instant);
+  const get = (t) => Number(parts.find((p) => p.type === t).value);
+  const minutesOfDay = get('hour') * 60 + get('minute') + get('second') / 60;
+  // A UTC-midnight marker for the IST calendar date, so day arithmetic below
+  // is whole days with no host-TZ or DST involvement (IST has none anyway —
+  // see opsRecurrence.service.js's parseYmd for the same reasoning).
+  const day = new Date(Date.UTC(get('year'), get('month') - 1, get('day')));
+  // Before the business day has actually started (e.g. 04:00 IST against a
+  // 05:00 start) belongs to the PREVIOUS business day — same rule
+  // businessDayStartFor encodes, applied here to an explicit IST instant.
+  if (minutesOfDay < (offsetMin || 0)) day.setUTCDate(day.getUTCDate() - 1);
+  return day.toISOString().slice(0, 10);
+}
+
+/**
+ * Compute the full close-report fields for [shiftStart, shiftEnd]. Caller adds closedBy/openedBy.
+ *
+ * `opsDateInstant`, when given, is a REAL instant (never a synthesised
+ * marker) the caller wants the ops-checklist "day" derived from — see
+ * `businessDateIST` above. Computed here, not by the caller, so closing a
+ * shift never needs a second Restaurant read purely to feed a checklist
+ * signal: this function already loads the restaurant doc for
+ * `gstRatePercent`, so `businessDayStart` rides along on that same query.
+ */
+export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEnd, openingFloat, actualCash, notes, denominations = [], opsDateInstant } = {}) {
   const orders = await Order.find({
     restaurantId,
     createdAt: { $gte: shiftStart, $lte: shiftEnd },
     'internal.isInternal': { $ne: true },
   }).lean();
+
+  const restaurantDoc = await Restaurant.findById(restaurantId).select('settings.gstRatePercent settings.businessDayStart').lean();
+  const gstRatePercent = restaurantDoc?.settings?.gstRatePercent;
 
   let cashExpected = 0;
   let cardTotal = 0;
@@ -51,24 +98,37 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     }
     const amount = order.total || 0;
     totalRevenue += amount;
-    switch (order.paymentMethod) {
-      case 'cash':
-      case 'manual': // manual folds into cash — must match getCurrentShift's live drawer math
-        cashExpected += amount;
-        break;
-      case 'card':
-        cardTotal += amount;
-        break;
-      case 'upi':
-        upiTotal += amount;
-        break;
-      default:
-        onlineTotal += amount;
-        break;
+    // Split-aware (must match getCurrentShift's live drawer math): a split bill's ₹ lands in
+    // each method it was paid with, so only its CASH portion raises the expected drawer.
+    // manual folds into cash; online/unpaid bucket into onlineTotal (as the old default did).
+    for (const t of orderTenderBuckets(order)) {
+      if (t.method === 'cash') cashExpected += t.amount;
+      else if (t.method === 'card') cardTotal += t.amount;
+      else if (t.method === 'upi') upiTotal += t.amount;
+      else onlineTotal += t.amount;
     }
   }
 
+  // Revenue on this report is GST-inclusive; surface how much of it is tax so the
+  // drawer can be read against what is owed. Billed per session, not per order.
+  const gstCollected = await sumGstCollected(orders, gstRatePercent);
+
   const cashSales = cashExpected; // the loop above summed cash-payment orders
+
+  // Flash POS: counter tokens still carrying an unpaid tab when the drawer closes.
+  // Surfaced on the close report so forgotten tabs are seen instead of silently
+  // rolling over — informational only, it never blocks or auto-settles anything.
+  // Read off the orders already fetched above, so no extra query.
+  const unpaidTabs = orders.filter(
+    (o) => o.orderType === 'counter'
+      && o.status !== 'cancelled'
+      && o.status !== 'rejected'
+      && o.payment?.status !== 'paid',
+  );
+  const openTokenTabs = {
+    count: unpaidTabs.length,
+    total: Math.round(unpaidTabs.reduce((sum, o) => sum + (Number(o.total) || 0), 0)),
+  };
 
   const cleanDenominations = Array.isArray(denominations)
     ? denominations
@@ -82,6 +142,9 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
       $match: {
         restaurantId: new mongoose.Types.ObjectId(String(restaurantId)),
         paymentMode: 'cash',
+        // Reserve-paid cash expenses came from the accumulated reserve, not today's till —
+        // exclude them so the drawer still tallies. ($ne keeps 'drawer' + legacy/missing.)
+        cashSource: { $ne: 'reserve' },
         'approval.status': 'approved',
         'voided.isVoided': { $ne: true },
         occurredAt: { $gte: shiftStart, $lte: shiftEnd },
@@ -123,9 +186,17 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     },
     totalOrders: orders.filter((o) => o.status !== 'cancelled').length,
     totalRevenue,
+    gstCollected,
     cancelledOrders,
     cancelledAmount,
+    openTokenTabs,
     notes: notes || '',
+    // Ops-checklist signal only — NOT a ShiftReport field (callers must strip
+    // it before spreading this object onto a document to save; see
+    // shift.controller.js's closeShift). Falls back to `null`, which
+    // markAutoSatisfied's own isValidYmd treats the same as "no date given"
+    // and resolves to today.
+    opsBusinessDate: opsDateInstant ? businessDateIST(opsDateInstant, businessDayOffsetMinutes(restaurantDoc)) : null,
   };
 }
 

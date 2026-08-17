@@ -12,7 +12,9 @@ let bc = null;
 try {
   bc = new BroadcastChannel('rb-offline');
   bc.onmessage = (e) => {
-    if (e.data && typeof e.data.online === 'boolean') useConnectionStore.setState({ online: e.data.online });
+    if (e.data && typeof e.data.online === 'boolean') {
+      useConnectionStore.getState().applyRemoteOnline(e.data.online);
+    }
   };
 } catch { /* BroadcastChannel unsupported — single-tab only */ }
 
@@ -24,6 +26,10 @@ export const useConnectionStore = create((set, get) => ({
   unsyncedCount: 0,
   forcedOffline: false, // "Simulate offline (test)" — sticky, ignored by the ping
   setUnsyncedCount: (n) => set({ unsyncedCount: Number(n) || 0 }),
+  /** Ops we have stopped retrying. Surfaced even when online — a silent stuck op
+   *  is what made a frozen spot look like a mystery. */
+  stuckCount: 0,
+  setStuckCount: (n) => set({ stuckCount: Number(n) || 0 }),
   setForcedOffline: (v) => {
     set({ forcedOffline: !!v });
     if (v) get().setOnline(false);
@@ -35,6 +41,27 @@ export const useConnectionStore = create((set, get) => ({
       set({ online });
       try { bc?.postMessage({ online }); } catch { /* ignore */ }
     }
+  },
+  /**
+   * A sibling tab told us its state. Goes through setOnline rather than a raw
+   * setState so the forced-offline guard still applies — otherwise a broadcast
+   * could quietly switch a tab that is deliberately pinned offline for testing.
+   * No re-broadcast: setOnline only posts when the value actually changes, and
+   * the sender already told everyone.
+   */
+  applyRemoteOnline: (online) => get().setOnline(online),
+  /**
+   * A request came back with no HTTP response. That is ONE data point, not proof
+   * the network is gone — the same shape arrives when a request is reset mid-flight
+   * (a pm2 restart, a sleeping device). So count it as a single strike and let the
+   * health ping cast the deciding vote: if the network really is down the ping
+   * fails too and we flip within ~4s; if it was a one-off the ping clears the strike
+   * and the banner never appears.
+   */
+  noteNetworkFailure: async () => {
+    fails += 1;
+    if (fails >= FAIL_THRESHOLD) { get().setOnline(false); return false; }
+    return get().ping();
   },
   /** Ping /health and require a real restrobomb body (defeats captive portals). */
   ping: async () => {

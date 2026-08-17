@@ -15,7 +15,7 @@ function toCsv(type, d) {
     case 'summary': {
       const rows = [['Metric', 'Value'],
         ['Orders', d.orders], ['Item sales', d.itemSales], ['Discounts', d.discounts],
-        ['Charges', d.charges], ['Round-off', d.roundOff], ['Net sales', d.netSales],
+        ['Charges', d.charges], ['GST collected', d.gstCollected], ['Round-off', d.roundOff], ['Net sales', d.netSales],
         ['AOV', d.aov], ['Covers', d.covers], ['Cancelled', d.cancelled], ['Cancelled amount', d.cancelledAmount],
         [], ['Payment', 'Revenue'], ...Object.entries(d.byPayment).map(([k, v]) => [k, v]),
         [], ['Channel', 'Orders', 'Revenue'], ...Object.entries(d.byChannel).map(([k, v]) => [k, v.orders, v.revenue])];
@@ -47,6 +47,10 @@ function toCsv(type, d) {
     case 'payments': return csvRows([['Method', 'Orders', 'Revenue'], ...d.payments.map((p) => [p.method, p.orders, p.revenue])]);
     case 'channels': return csvRows([['Channel', 'Orders', 'Revenue'], ...d.byChannel.map((c) => [c.channel, c.orders, c.revenue]),
       [], ['Source', 'Orders', 'Revenue'], ...d.bySource.map((s) => [s.source, s.orders, s.revenue])]);
+    case 'zones': return csvRows([
+      ['Zone', 'Bills', 'Revenue', 'Avg bill', 'Share %', 'Covers'],
+      ...d.byZone.map((z) => [z.label, z.orders, z.revenue, z.avgBill, z.sharePct, z.covers]),
+    ]);
     default: return '';
   }
 }

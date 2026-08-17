@@ -5,12 +5,43 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    /* #26 — hold the app at one scale on mobile.
+       text-size-adjust: mobile browsers inflate text in blocks they judge too
+       narrow to read. In a dashboard that means one column silently renders at
+       a different size from its neighbour.
+       touch-action: manipulation removes double-tap-to-zoom, so a fast second
+       tap on a POS tile punches the item instead of zooming the page. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
   body {
     @apply antialiased text-gray-900;
+    touch-action: manipulation;
   }
   *:focus-visible {
     @apply outline-none ring-2 ring-primary-500 ring-offset-2;
+  }
+
+  /* A TV is driven by a D-pad when the mouse goes missing. Without a visible ring,
+     navigating the board is guesswork. :focus-visible keeps mouse/touch untouched.
+     Scoped to .kds-board (the wrapper KitchenRoute puts around every /kitchen
+     view — see App.jsx) rather than applied dashboard-wide: 93 components
+     elsewhere already pair `focus-visible:outline-none` with their own
+     deliberately-styled `ring-*` focus indicator (NotificationBell, Settings,
+     Orders, Inventory...) — those are correct today and a second, differently
+     coloured outline on top of each would be a regression, not a fix. The KDS
+     board has no such per-control styling to collide with.
+     !important is still needed *within this scope*: Button.jsx (used for
+     DONE / Mark Served, the controls a D-pad hits most) ships its own
+     `focus:outline-none`, a class selector at equal-or-higher specificity —
+     confirmed against the compiled CSS, not assumed — which would otherwise
+     cancel the ring right where it matters most.
+     No border-radius override here: modern browsers already round the outline
+     to match each element's own corners, and forcing one would reshape every
+     focused control (e.g. rounded-lg buttons) to a flat 4px on focus. */
+  .kds-board :focus-visible {
+    outline: 3px solid #ea580c !important;
+    outline-offset: 2px !important;
   }
 }
 

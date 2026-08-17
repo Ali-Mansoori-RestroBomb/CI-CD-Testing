@@ -24,6 +24,7 @@ vi.mock('../../../api/expenses.js', () => ({
 vi.mock('../expenses/VendorPicker.jsx', () => ({ default: () => null }));
 
 import QuickAdd from './QuickAdd.jsx';
+import { pickOption } from '../../../test-utils/pickOption.js';
 import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
 
 const withQuickAddCfg = (quickAdd, ui) => (
@@ -38,7 +39,7 @@ async function openExpenseModal() {
   await waitFor(() => expect(screen.getByText('Paid by')).toBeInTheDocument());
   fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '250' } });
   await waitFor(() => expect(screen.getByRole('combobox')).toBeInTheDocument());
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'c1' } });
+  pickOption(screen.getByRole('combobox'), 'c1');
 }
 
 describe('QuickAdd payment mode', () => {

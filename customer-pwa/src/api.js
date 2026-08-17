@@ -196,6 +196,39 @@ export function getOrderStatus(orderNumber, restaurantId) {
     .then((r) => r.data);
 }
 
+// Confirm a redirect/QR-flow payment (PhonePe v2) by asking the server to poll the
+// gateway status API. Returns { status: 'paid' | 'pending' | 'failed' }.
+export function confirmPaymentStatus(restaurantId, orderId) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/payments/status`, { orderId })
+    .then((r) => r.data);
+}
+
+/**
+ * Record a Marketing-Kit scan + (optionally) a WhatsApp offers opt-in. Used by the
+ * kiosk "Join WhatsApp for offers" button — the opted-in phone joins win-back/offer broadcasts.
+ */
+export function recordMarketingScan(restaurantId, { phone, name, whatsappOptIn, surface } = {}) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/marketing/scan`, {
+      phone: phone?.trim ? phone.trim() : phone,
+      name: name?.trim ? name.trim() || undefined : name || undefined,
+      whatsappOptIn: !!whatsappOptIn,
+      surface: surface || 'kiosk',
+    })
+    .then((r) => r.data);
+}
+
+/** Attach a phone (+ name) to an already-placed order so loyalty points can bank on settle. */
+export function attachOrderContact(restaurantId, orderId, { phone, name } = {}) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/orders/${orderId}/contact`, {
+      phone: phone?.trim ? phone.trim() : phone,
+      name: name?.trim ? name.trim() || undefined : name || undefined,
+    })
+    .then((r) => r.data);
+}
+
 export function submitReview(payload) {
   return api.post('/public/reviews', payload).then((r) => r.data);
 }

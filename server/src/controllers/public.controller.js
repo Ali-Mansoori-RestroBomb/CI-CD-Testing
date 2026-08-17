@@ -7,6 +7,7 @@ import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import Offer from '../models/Offer.js';
 import Order from '../models/Order.js';
+import { isValidPhone } from '../utils/phone.js';
 import Review from '../models/Review.js';
 import Complaint from '../models/Complaint.js';
 import Lead from '../models/Lead.js';
@@ -714,7 +715,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture banners paymentConfig')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.selfOrderQr banners paymentConfig')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -835,6 +836,8 @@ export async function getPublicMenu(req, res, next) {
       settings: {
         zonePricing: restaurant.settings?.zonePricing ?? undefined,
         pwaCustomerCapture: restaurant.settings?.pwaCustomerCapture ?? 'optional',
+        selfOrderPaymentMode: restaurant.settings?.selfOrderQr?.paymentMode ?? 'counter',
+        selfOrderExperience: restaurant.settings?.selfOrderQr?.experience ?? 'standard',
       },
     });
   } catch (err) {
@@ -2008,6 +2011,7 @@ export async function identifyCustomer(req, res, next) {
           phone: customer.phone,
           orderCount: customer.orderCount ?? 0,
           lastOrderAt: customer.lastOrderAt,
+          loyaltyPoints: customer.loyaltyPoints ?? 0,
         },
         isReturning: true,
       };
@@ -2024,6 +2028,22 @@ export async function identifyCustomer(req, res, next) {
           });
           if (brainResult) {
             payload.brain = brainResult;
+          }
+        }
+        // Fallback for "Your usual": the Sling brain may be unavailable or hold no
+        // history — derive the customer's last order straight from Mongo so the
+        // reorder flow works regardless of the brain.
+        if (!(payload.brain?.last_order_items?.length)) {
+          const lastOrder = await Order.findOne({
+            restaurantId,
+            $or: [{ customerId: customer._id }, { customerPhone: normalized }],
+            status: { $in: ['received', 'preparing', 'ready', 'served', 'delivered'] },
+          }).sort({ createdAt: -1 }).select('items').lean();
+          const lastItems = (lastOrder?.items || [])
+            .filter((l) => l.menuItemId)
+            .map((l) => ({ menuItemId: l.menuItemId?.toString?.() ?? l.menuItemId, name: l.name, quantity: l.quantity || 1 }));
+          if (lastItems.length) {
+            payload.brain = { ...(payload.brain || {}), last_order_items: lastItems };
           }
         }
       }
@@ -2044,6 +2064,7 @@ export async function identifyCustomer(req, res, next) {
         phone: newCustomer.phone,
         orderCount: 0,
         lastOrderAt: null,
+        loyaltyPoints: 0,
       },
       isReturning: false,
     };
@@ -2912,20 +2933,70 @@ export async function validateOffer(req, res, next) {
  * (`verifyKioskExitPin` below) that only ever returns a boolean verdict.
  * GET /public/restaurants/:restaurantId/kiosk-config
  */
+/**
+ * POST /public/restaurants/:restaurantId/orders/:orderId/contact  Body: { phone, name? }
+ * Attach a customer's phone (+ name when blank) to an already-placed order, so a
+ * customer who skipped their number can still bank loyalty points (credited on
+ * settle by the order's customerPhone). Never overwrites an existing name.
+ */
+export async function attachOrderContact(req, res, next) {
+  try {
+    const { restaurantId, orderId } = req.params;
+    const { phone, name } = req.body || {};
+    if (!phone || !isValidPhone(phone)) {
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+    }
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    order.customerPhone = String(phone).trim().slice(0, 20);
+    if (name && String(name).trim() && !order.customerName) {
+      order.customerName = String(name).trim().slice(0, 100);
+    }
+    await order.save();
+    return res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getKioskConfig(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk settings.serviceModel').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk settings.serviceModel settings.selfOrderQr settings.loyalty settings.whatsappOrderAlerts').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    // Self-order QR payment mode + experience are surfaced even when the tablet
+    // kiosk is off, because the counter self-order route (customer phones) reads
+    // them independently.
+    const selfOrderPaymentMode = restaurant.settings?.selfOrderQr?.paymentMode ?? 'counter';
+    const selfOrderExperience = restaurant.settings?.selfOrderQr?.experience ?? 'standard';
+    // "Decide for me" chips: which are available for this store.
+    const moodEnabled = hasPlanFeature(restaurant, 'mood');
+    const repeatCustomerEnabled = hasPlanFeature(restaurant, 'repeatCustomer');
+    const moodPresets = PRD_MOODS.map((m) => ({ mood: m, label: MOOD_LABELS[m] || m }));
+    // Post-order engagement flags.
+    const loyaltyEnabled = hasPlanFeature(restaurant, 'loyaltyProgram') && restaurant.settings?.loyalty?.enabled === true;
+    const loyaltyEarnPer100 = restaurant.settings?.loyalty?.earnPointsPer100 ?? 0;
+    const loyaltyRedeemPerPoint = restaurant.settings?.loyalty?.redeemValuePerPoint ?? 0;
+    const loyaltyMinRedeem = restaurant.settings?.loyalty?.minRedeemPoints ?? 0;
+    const whatsappAlertsEnabled = restaurant.settings?.whatsappOrderAlerts === true;
+    const marketingOptInEnabled = hasPlanFeature(restaurant, 'marketingKit');
+    const engagement = { loyaltyEnabled, loyaltyEarnPer100, loyaltyRedeemPerPoint, loyaltyMinRedeem, whatsappAlertsEnabled, marketingOptInEnabled };
 
     const kiosk = restaurant.settings?.kiosk;
     if (!kiosk?.enabled || !hasPlanFeature(restaurant, 'kioskMode')) {
-      return res.json({ enabled: false });
+      return res.json({ enabled: false, selfOrderPaymentMode, selfOrderExperience, moodEnabled, repeatCustomerEnabled, moodPresets, ...engagement });
     }
 
     res.json({
       enabled: true,
       paymentMode: kiosk.paymentMode ?? 'counter',
+      selfOrderPaymentMode,
+      selfOrderExperience,
+      moodEnabled,
+      repeatCustomerEnabled,
+      moodPresets,
+      ...engagement,
       orderTypes: {
         dineIn: kiosk.orderTypes?.dineIn ?? true,
         takeaway: kiosk.orderTypes?.takeaway ?? true,

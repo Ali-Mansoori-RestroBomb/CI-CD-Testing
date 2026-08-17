@@ -54,7 +54,9 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
   const [takeawayEnabled, setTakeawayEnabled] = useState(
     restaurant?.settings?.takeawayEnabled ?? false,
   );
+  const [kitchenMode, setKitchenMode] = useState('kds');
   const [railEnabled, setRailEnabled] = useState(false);
+  const boardV2 = restaurant?.flags?.kitchenBoardV2 === true;
   const [autoFireBuffer, setAutoFireBuffer] = useState(3);
   const [stations, setStations] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -67,6 +69,7 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
     setTakeawayEnabled(restaurant.settings?.takeawayEnabled ?? false);
     const k = restaurant.settings?.kitchen;
     if (k) {
+      setKitchenMode(k.mode === 'kot_only' ? 'kot_only' : 'kds');
       setRailEnabled(k.railModeEnabled === true);
       setAutoFireBuffer(k.autoFireBufferMinutes ?? 3);
       setStations(k.stations || []);
@@ -80,6 +83,7 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
         settings: {
           takeawayEnabled,
           kitchen: {
+            mode: kitchenMode,
             railModeEnabled: railEnabled,
             autoFireBufferMinutes: Number(autoFireBuffer) || 3,
             stations: stations.length > 0 ? stations : undefined,
@@ -141,6 +145,48 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
 
   return (
     <div className="space-y-4">
+      {/* How the kitchen works — screen, or printed tickets only */}
+      <Card className="mb-0">
+        <h3 className="text-base font-semibold text-gray-900">How the kitchen works</h3>
+        <p className="mt-1 text-sm text-gray-500">
+          Some kitchens work from a screen; others work from the printed ticket.
+        </p>
+        <div className="mt-3 space-y-2">
+          <label className="flex items-start gap-3 text-sm text-gray-700">
+            <input
+              type="radio"
+              name="kitchenMode"
+              value="kds"
+              checked={kitchenMode === 'kds'}
+              onChange={() => setKitchenMode('kds')}
+              aria-label="Kitchen display"
+              className="mt-0.5"
+            />
+            <span>
+              <span className="font-medium">Kitchen display</span>
+              <span className="block text-xs text-gray-500">The kitchen works from a screen.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3 text-sm text-gray-700">
+            <input
+              type="radio"
+              name="kitchenMode"
+              value="kot_only"
+              checked={kitchenMode === 'kot_only'}
+              onChange={() => setKitchenMode('kot_only')}
+              aria-label="Printed tickets only"
+              className="mt-0.5"
+            />
+            <span>
+              <span className="font-medium">Printed tickets only</span>
+              <span className="block text-xs text-gray-500">
+                No kitchen screen anywhere in the app. Tickets print exactly as they do now.
+              </span>
+            </span>
+          </label>
+        </div>
+      </Card>
+
       {/* Enable takeaway */}
       <Card className="mb-0">
         <div className="flex items-center justify-between">
@@ -191,32 +237,45 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
         </div>
       </Card>
 
-      {/* Auto-fire delay + Stations — only when rail is on */}
+      {/* Auto-fire delay is genuinely rail-only: it is the wait before firing the
+          next WAVE, and waves exist only on the rail. Stations are NOT — they drive
+          KOT printer routing and the station picker on every board — so the editor
+          below sits outside this gate. It used to be inside, which meant an owner
+          who had not turned the rail on could not define a station at all, with
+          nothing on screen to say that the rail toggle was what was hiding it. */}
       {railEnabled && (
-        <>
-          <Card title="Auto-fire delay" className="mb-0">
-            <p className="mb-3 text-sm text-gray-500">
-              After kitchen taps &quot;Done&quot; on a wave, how many minutes to wait before firing
-              the next course. This gives runners time to walk food to the table.
-            </p>
-            <div className="flex items-center gap-3">
-              <Input
-                type="number"
-                min="1"
-                max="15"
-                value={autoFireBuffer}
-                onChange={(e) => setAutoFireBuffer(e.target.value)}
-                className="w-24"
-              />
-              <span className="text-sm text-gray-600">minutes</span>
-            </div>
-          </Card>
+        <Card title="Auto-fire delay" className="mb-0">
+          <p className="mb-3 text-sm text-gray-500">
+            After kitchen taps &quot;Done&quot; on a wave, how many minutes to wait before firing
+            the next course. This gives runners time to walk food to the table.
+          </p>
+          <div className="flex items-center gap-3">
+            <Input
+              type="number"
+              min="1"
+              max="15"
+              value={autoFireBuffer}
+              onChange={(e) => setAutoFireBuffer(e.target.value)}
+              className="w-24"
+            />
+            <span className="text-sm text-gray-600">minutes</span>
+          </div>
+        </Card>
+      )}
 
-          <Card title="Kitchen Stations" className="mb-0">
-            <p className="mb-4 text-sm text-gray-500">
-              Define your kitchen stations. Each station handles specific courses and has a set
-              number of active slots (chefs).
-            </p>
+      {/* Outside the rail gate only where flags.kitchenBoardV2 is on. The editor
+          being rail-only was a bug — stations drive printer routing and every
+          board — but un-hiding it makes a card appear in every outlet's settings
+          on deploy, which is a change nobody asked for. Rail stores keep seeing it
+          exactly as before either way. */}
+      {(railEnabled || boardV2) && (
+      <Card title="Kitchen Stations" className="mb-0">
+        <p className="mb-4 text-sm text-gray-500">
+          Define your kitchen stations. Each station handles specific courses and has a set
+          number of active slots (chefs). Stations decide which printer a dish&apos;s KOT
+          goes to, and let a screen show one station&apos;s work — on any kitchen board,
+          not just the rail.
+        </p>
 
             <div className="mb-4 flex flex-wrap gap-2">
               <span className="self-center text-xs font-medium text-gray-500">Presets:</span>
@@ -316,13 +375,12 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
                   </Button>
                 </div>
               </div>
-            ) : (
-              <Button size="sm" variant="secondary" onClick={addStation}>
-                + Add Station
-              </Button>
-            )}
-          </Card>
-        </>
+        ) : (
+          <Button size="sm" variant="secondary" onClick={addStation}>
+            + Add Station
+          </Button>
+        )}
+      </Card>
       )}
 
       <div className="flex justify-end pt-2">

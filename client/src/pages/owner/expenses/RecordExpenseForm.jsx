@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { createExpense, uploadReceipt } from '../../../api/expenses.js';
+import { createExpense, uploadReceipt, createExpenseCategory } from '../../../api/expenses.js';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import Card from '../../../components/ui/Card.jsx';
@@ -7,6 +7,11 @@ import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import VendorPicker from './VendorPicker.jsx';
+import CategoryPicker from './CategoryPicker.jsx';
+import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
+import { purchaseUnitOptions, convertQuantity } from '../../../utils/unitConvert.js';
+import { getCurrentShift } from '../../../api/cashRegister.js';
+import { resolveCashSource } from '../cash-register/reserveDecision.js';
 
 const TYPES = ['expense', 'withdrawal', 'deposit'];
 const MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -15,13 +20,16 @@ function todayStr() {
   return new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD (local)
 }
 
-const emptyRow = () => ({ ingredientId: '', quantity: '', amount: '' });
+const emptyRow = () => ({ ingredientId: '', quantity: '', amount: '', unit: '' });
 
 export default function RecordExpenseForm({ restaurantId, categories, staff, defaultSpentByName, onCreated }) {
   const [type, setType] = useState('expense');
   const [amount, setAmount] = useState('');
   const [occurredAt, setOccurredAt] = useState(todayStr());
   const [categoryId, setCategoryId] = useState('');
+  const [categoryName, setCategoryName] = useState(''); // typed/picked category text (create-on-the-fly)
+  const [createdCats, setCreatedCats] = useState([]); // categories created inline this session
+  const [subCategory, setSubCategory] = useState(''); // "Used for" — what the money was spent on
   const [paymentMode, setPaymentMode] = useState('cash');
   const [paidTo, setPaidTo] = useState('');
   const [supplierId, setSupplierId] = useState(null); // set when a saved vendor is picked/created
@@ -31,6 +39,13 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
   const fileInputRef = useRef(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // Today's drawer available cash (expected). null = no open drawer → a cash expense never prompts.
+  const [drawerExpected, setDrawerExpected] = useState(null);
+  useEffect(() => {
+    getCurrentShift(restaurantId)
+      .then(({ data }) => setDrawerExpected(data?.open ? (data.cash?.expected ?? null) : null))
+      .catch(() => setDrawerExpected(null));
+  }, [restaurantId]);
 
   // Stock-purchase mode: this expense also adds ingredients to inventory. Owner/manager only
   // (they have inventory access — needed to load the ingredient list).
@@ -43,7 +58,9 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
   // 'deposit' is just cash into the drawer — no category / vendor / spent-by.
   const isDeposit = type === 'deposit';
   const categoryKind = type === 'withdrawal' ? 'withdrawal' : 'expense';
-  const visibleCategories = (categories || []).filter((c) => c.kind === categoryKind && !c.archived);
+  // Merge server categories with any created inline this session so they show immediately.
+  const allCategories = [...(categories || []), ...createdCats];
+  const visibleCategories = allCategories.filter((c) => c.kind === categoryKind && !c.archived);
   const staffList = (staff || []).filter((s) => s.isActive !== false);
 
   useEffect(() => {
@@ -66,14 +83,15 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
   };
 
   const reset = () => {
-    setAmount(''); setPaidTo(''); setSupplierId(null); setNotes(''); setFile(null); setCategoryId('');
+    setAmount(''); setPaidTo(''); setSupplierId(null); setNotes(''); setFile(null);
+    setCategoryId(''); setCategoryName(''); setSubCategory('');
     setRows([emptyRow()]);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const onTypeChange = (e) => {
     setType(e.target.value);
-    setCategoryId(''); // a category from the previous kind must not carry over
+    setCategoryId(''); setCategoryName(''); // a category from the previous kind must not carry over
     if (e.target.value !== 'expense') setStockMode(false);
   };
 
@@ -81,7 +99,31 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
     setStockMode(on);
     if (on && !categoryId) {
       const pref = visibleCategories.find((c) => /vegetable|raw material|grocer|dairy|bread|meat/i.test(c.name));
-      if (pref) setCategoryId(String(pref._id));
+      if (pref) { setCategoryId(String(pref._id)); setCategoryName(pref.name); }
+    }
+  };
+
+  // Resolve the category to an id: use the picked one, else create the typed name on the fly.
+  // Returns '' when there's nothing to use (caller shows "choose a category").
+  const ensureCategoryId = async () => {
+    if (categoryId) return categoryId;
+    const name = categoryName.trim();
+    if (!name) return '';
+    // Maybe it matches an existing category by name (typed but not explicitly picked).
+    const match = visibleCategories.find((c) => c.name.trim().toLowerCase() === name.toLowerCase());
+    if (match) { setCategoryId(String(match._id)); return String(match._id); }
+    try {
+      const { data } = await createExpenseCategory(restaurantId, { name, kind: categoryKind });
+      const cat = data?._id ? data : { _id: data?.id, name, kind: categoryKind };
+      setCreatedCats((cs) => [...cs, cat]);
+      setCategoryId(String(cat._id));
+      return String(cat._id);
+    } catch (err) {
+      if (err?.response?.status === 409) {
+        const existing = visibleCategories.find((c) => c.name.trim().toLowerCase() === name.toLowerCase());
+        if (existing) { setCategoryId(String(existing._id)); return String(existing._id); }
+      }
+      throw err;
     }
   };
 
@@ -97,17 +139,25 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
     // Stock purchase: build inventory lines; amount is the sum (server authoritative).
     if (stockMode) {
       const items = rows
-        .map((r) => ({ ingredientId: r.ingredientId, quantity: Number(r.quantity), amount: Number(r.amount) }))
+        .map((r) => {
+          const ing = ingById(r.ingredientId);
+          // Convert the entered qty (in the row's chosen unit) to the ingredient's
+          // stock unit, so currentStock + costPerUnit stay in that unit.
+          const quantity = convertQuantity(Number(r.quantity), r.unit || ing?.unit, ing?.unit);
+          return { ingredientId: r.ingredientId, quantity, amount: Number(r.amount) };
+        })
         .filter((r) => r.ingredientId && Number.isFinite(r.quantity) && r.quantity > 0 && Number.isFinite(r.amount) && r.amount >= 0);
       if (!items.length) { setError('Add at least one ingredient with quantity and amount'); return; }
-      if (!categoryId) { setError('Choose a category'); return; }
+      if (!categoryId && !categoryName.trim()) { setError('Choose or type a category'); return; }
       setSaving(true);
       try {
+        const catId = await ensureCategoryId();
+        if (!catId) { setError('Choose or type a category'); setSaving(false); return; }
         let receiptUrl = '';
         if (file) { const up = await uploadReceipt(restaurantId, file); receiptUrl = up.data?.url || ''; }
         await createExpense(restaurantId, {
           type: 'expense', occurredAt: occAt, paymentMode, notes: notes.trim(), receiptUrl,
-          category: categoryId, paidTo: paidTo.trim(), spentBy: resolveSpentBy(), inventoryItems: items,
+          category: catId, subCategory: subCategory.trim(), paidTo: paidTo.trim(), spentBy: resolveSpentBy(), inventoryItems: items,
           ...(supplierId ? { supplierId } : {}),
         });
         reset(); setStockMode(false);
@@ -120,9 +170,14 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
 
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) { setError('Enter an amount greater than 0'); return; }
-    if (!isDeposit && !categoryId) { setError('Choose a category'); return; }
+    if (!isDeposit && !categoryId && !categoryName.trim()) { setError('Choose or type a category'); return; }
     setSaving(true);
     try {
+      let catId = '';
+      if (!isDeposit) {
+        catId = await ensureCategoryId();
+        if (!catId) { setError('Choose or type a category'); setSaving(false); return; }
+      }
       let receiptUrl = '';
       if (file) {
         const up = await uploadReceipt(restaurantId, file);
@@ -130,10 +185,20 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
       }
       const body = { type, amount: amt, occurredAt: occAt, paymentMode, notes: notes.trim(), receiptUrl };
       if (!isDeposit) {
-        body.category = categoryId;
+        body.category = catId;
+        body.subCategory = subCategory.trim();
         body.paidTo = paidTo.trim();
         body.spentBy = resolveSpentBy();
         if (supplierId) body.supplierId = supplierId;
+      }
+      // A cash EXPENSE bigger than today's drawer asks to be paid from the overall reserve.
+      if (type === 'expense') {
+        const cashSource = resolveCashSource({
+          paymentMode, amount: amt, drawerExpected,
+          confirm: () => window.confirm(`Today's drawer has ₹${drawerExpected}. Take ₹${amt} from overall cash in hand instead?`),
+        });
+        if (cashSource === null) { setSaving(false); return; } // owner declined
+        body.cashSource = cashSource;
       }
       await createExpense(restaurantId, body);
       reset();
@@ -175,14 +240,25 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
           value={occurredAt} onChange={(e) => setOccurredAt(e.target.value)} />
 
         {!isDeposit && (
-          <label className="text-sm font-medium text-gray-700">
-            Category
-            <select aria-label="Category" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
-              <option value="">Select…</option>
-              {visibleCategories.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
-            </select>
-          </label>
+          <CategoryPicker
+            restaurantId={restaurantId}
+            kind={categoryKind}
+            categories={allCategories}
+            value={categoryName}
+            categoryId={categoryId}
+            onChange={({ name, categoryId: cid }) => { setCategoryName(name); setCategoryId(cid); }}
+            onCreated={(cat) => setCreatedCats((cs) => [...cs, cat])}
+          />
+        )}
+
+        {!isDeposit && (
+          <Input
+            label={type === 'withdrawal' ? 'For (person / reason)' : 'Used for'}
+            name="subCategory"
+            placeholder={type === 'withdrawal' ? 'e.g. Amit — salary advance' : 'e.g. Gas cylinder, repairs, cleaning'}
+            value={subCategory}
+            onChange={(e) => setSubCategory(e.target.value)}
+          />
         )}
 
         {/* Ingredient rows — stock-purchase mode */}
@@ -194,17 +270,24 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
                 const ing = ingById(r.ingredientId);
                 return (
                   <div key={i} className="flex items-center gap-2">
-                    <select aria-label={`Ingredient ${i + 1}`} value={r.ingredientId}
-                      onChange={(e) => setRow(i, { ingredientId: e.target.value })}
+                    <SearchableSelect aria-label={`Ingredient ${i + 1}`} value={r.ingredientId}
+                      onChange={(e) => setRow(i, { ingredientId: e.target.value, unit: '' })}
                       className="min-w-0 flex-[2] rounded-lg border border-gray-200 px-2 py-2 text-sm">
                       <option value="">Ingredient…</option>
                       {ingredients.map((x) => <option key={x._id} value={String(x._id)}>{x.name}</option>)}
-                    </select>
+                    </SearchableSelect>
                     <div className="flex items-center gap-1">
                       <input aria-label={`Quantity ${i + 1}`} type="number" min="0" step="0.001" placeholder="Qty"
                         value={r.quantity} onChange={(e) => setRow(i, { quantity: e.target.value })}
                         className="w-20 rounded-lg border border-gray-200 px-2 py-2 text-sm" />
-                      <span className="w-10 text-xs text-gray-400">{ing?.unit || ''}</span>
+                      {ing ? (
+                        <select aria-label={`Unit ${i + 1}`} value={r.unit || ing.unit}
+                          onChange={(e) => setRow(i, { unit: e.target.value })}
+                          disabled={purchaseUnitOptions(ing.unit).length <= 1}
+                          className="w-16 rounded-lg border border-gray-200 px-1 py-2 text-xs text-gray-700 disabled:bg-gray-50 disabled:text-gray-400">
+                          {purchaseUnitOptions(ing.unit).map((u) => <option key={u} value={u}>{u}</option>)}
+                        </select>
+                      ) : <span className="w-16 text-xs text-gray-400" />}
                     </div>
                     <input aria-label={`Amount ${i + 1}`} type="number" min="0" step="0.01" placeholder="₹ Amount"
                       value={r.amount} onChange={(e) => setRow(i, { amount: e.target.value })}

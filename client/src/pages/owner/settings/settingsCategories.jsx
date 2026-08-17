@@ -17,6 +17,8 @@
 
 import ChargesSettings from '../../../components/owner/ChargesSettings.jsx';
 import KotSettings from '../../../components/owner/KotSettings.jsx';
+import KotStationRouting from '../../../components/owner/KotStationRouting.jsx';
+import SmartFeaturesSettings from '../../../components/owner/SmartFeaturesSettings.jsx';
 import LoyaltySettings from '../../../components/owner/LoyaltySettings.jsx';
 import NotificationSettings from '../../../components/owner/NotificationSettings.jsx';
 import OperatingHoursSettings from '../../../components/owner/OperatingHoursSettings.jsx';
@@ -25,6 +27,8 @@ import DiscountPresetsSettings from '../../../components/owner/DiscountPresetsSe
 import UpiQrSettings from '../../../components/owner/UpiQrSettings.jsx';
 import ReceiptDesigner from '../../../components/owner/ReceiptDesigner.jsx';
 import PrinterModeSelector from '../../../components/owner/PrinterModeSelector.jsx';
+import PaperWidthSelector from '../../../components/owner/PaperWidthSelector.jsx';
+import InventoryLockSettings from '../../../components/owner/InventoryLockSettings.jsx';
 import FastKeysSection from './sections/FastKeysSection.jsx';
 
 import { hasPlanFeature } from '../../../config/plans.js';
@@ -49,6 +53,8 @@ import CurrentPlanSection from './sections/CurrentPlanSection.jsx';
 import WhatsappSection from './sections/WhatsappSection.jsx';
 import OfflineSection from './sections/OfflineSection.jsx';
 import KioskSettingsSection from './sections/KioskSettingsSection.jsx';
+import WebAddressSection from './sections/WebAddressSection.jsx';
+import KdsScreensSection from './sections/KdsScreensSection.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons — 20×20 viewBox, 1.5 stroke-width, currentColor, no fill.
@@ -262,6 +268,13 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
+        id: 'web-address',
+        label: 'Your link (web address)',
+        render: ({ restaurant, refetch, notify }) => (
+          <WebAddressSection restaurant={restaurant} refetch={refetch} notify={notify} />
+        ),
+      },
+      {
         id: 'operating-hours',
         label: 'Operating hours',
         render: ({ restaurant, save }) => (
@@ -409,27 +422,6 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
-        id: 'upi-pos',
-        label: 'UPI payment QR',
-        render: ({ restaurant, save }) => (
-          <UpiQrSettings
-            restaurant={restaurant}
-            onSave={({ paymentConfig }) => save({ paymentConfig })}
-          />
-        ),
-      },
-      {
-        id: 'receipt-designer',
-        label: 'Receipt designer',
-        render: ({ restaurant, save }) => (
-          <ReceiptDesigner
-            settings={restaurant?.settings}
-            restaurant={restaurant}
-            onSave={({ settings: billSettings }) => save({ settings: billSettings })}
-          />
-        ),
-      },
-      {
         id: 'keyboard-shortcuts',
         label: 'Keyboard shortcuts',
         render: ({ restaurant, save }) => (
@@ -459,6 +451,48 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
+        // Advisory features the plan already includes, plus how the kitchen screen
+        // groups work. Flag-gated like the two sections below: house rule is new
+        // features ship OFF everywhere and go to Sip & Kush first. Nothing here
+        // grants a feature — the checkboxes can only switch one off (see
+        // getPlanFeatures), so a store that never opens this screen is unaffected.
+        id: 'smart-features',
+        label: 'Smart features',
+        gate: (r) => r?.flags?.smartFeatures === true,
+        render: ({ restaurant, refetch, notify }) => (
+          <SmartFeaturesSettings
+            restaurant={restaurant}
+            onSaved={() => { refetch(); notify('success', 'Saved'); }}
+          />
+        ),
+      },
+      {
+        // Beside the KOT toggles — it is a KOT concern, not a printer-mode one.
+        id: 'kot-routing',
+        label: 'KOT printer routing',
+        // Per-store opt-in, off by default. Most kitchens run one printer and one
+        // ticket; showing them a routing table invites a mis-set that splits their
+        // slips. The server ignores routing for the same stores (kot.service.js).
+        gate: (r) => r?.flags?.kotStationRouting === true,
+        render: ({ restaurant, refetch, notify }) => (
+          <KotStationRouting
+            restaurant={restaurant}
+            onSaved={() => { refetch(); notify('success', 'Routing saved'); }}
+          />
+        ),
+      },
+      {
+        id: 'paper-width',
+        label: 'Paper size',
+        render: ({ restaurant, refetch, notify }) => (
+          <PaperWidthSelector
+            restaurant={restaurant}
+            notify={notify}
+            onSaved={() => { refetch(); notify('success', 'Paper size saved'); }}
+          />
+        ),
+      },
+      {
         id: 'printer-mode',
         label: 'Printer mode',
         render: ({ restaurant, refetch, notify }) => (
@@ -482,6 +516,22 @@ export const SETTINGS_CATEGORIES = [
           />
         ),
       },
+      {
+        // Same devices section as print agents (printer-mode, above) — a
+        // paired kitchen screen and a paired print agent are the same kind
+        // of thing to an owner, just two different device kinds.
+        //
+        // Flag-gated: house rule is new features ship OFF everywhere and go
+        // to Sip & Kush first (see set-store-flag.js). An outlet without the
+        // flag must not see this section at all, not a disabled one — same
+        // gate shape as kot-routing, above.
+        id: 'kitchen-screens',
+        label: 'Kitchen screens',
+        gate: (r) => r?.flags?.tvKds === true,
+        render: ({ restaurant, notify }) => (
+          <KdsScreensSection restaurant={restaurant} notify={notify} />
+        ),
+      },
     ],
   },
 
@@ -492,13 +542,28 @@ export const SETTINGS_CATEGORIES = [
     icon: IconBilling,
     sections: [
       {
+        // The ONE place bill design lives — logo, sections, footer, UPI QR.
+        // Previously duplicated under Fast POS, which drifted from this screen
+        // and silently switched the UPI QR off.
+        id: 'receipt-designer',
+        label: 'Receipt designer',
+        render: ({ restaurant, save }) => (
+          <ReceiptDesigner
+            settings={restaurant?.settings}
+            restaurant={restaurant}
+            logoPrint={restaurant?.logoPrint}
+            onSave={({ settings: billSettings }) => save({ settings: billSettings })}
+          />
+        ),
+      },
+      {
         id: 'charges',
-        label: 'Charges & bill layout',
+        label: 'Charges & GST',
         render: ({ restaurant, save }) => (
           <ChargesSettings
             settings={restaurant?.settings}
-            onSave={({ charges, billLayout, gstRatePercent }) =>
-              save({ settings: { charges, billLayout, gstRatePercent } })
+            onSave={({ charges, gstRatePercent }) =>
+              save({ settings: { charges, gstRatePercent } })
             }
           />
         ),
@@ -512,6 +577,21 @@ export const SETTINGS_CATEGORIES = [
             save={save}
             refetch={refetch}
             notify={notify}
+          />
+        ),
+      },
+      {
+        // Moved here from Fast POS. It never belonged there: `upiId` is what the
+        // PRINTED bill turns into a scannable QR, so it applies to every store —
+        // but the Fast POS category is gated on the fastPos plan feature, which
+        // meant a store without Fast POS could not reach its own UPI settings at
+        // all. Sitting next to the gateways is also where an owner looks for it.
+        id: 'upi-pos',
+        label: 'UPI payment QR',
+        render: ({ restaurant, save }) => (
+          <UpiQrSettings
+            restaurant={restaurant}
+            onSave={({ paymentConfig }) => save({ paymentConfig })}
           />
         ),
       },
@@ -597,7 +677,18 @@ export const SETTINGS_CATEGORIES = [
     label: 'Account & plan',
     icon: IconAccount,
     sections: [
+
       {
+        // Security control, so it lives with the account rather than with
+        // inventory operations. Gated on the inventory plan feature — no point
+        // offering a lock for a module the outlet cannot use.
+        id: 'inventory-lock',
+        label: 'Inventory password',
+        gate: (r) => hasPlanFeature(r, 'inventory'),
+        render: ({ restaurant, refetch, notify }) => (
+          <InventoryLockSettings restaurant={restaurant} notify={notify} onSaved={refetch} />
+        ),
+      },      {
         id: 'current-plan',
         label: 'Current plan',
         render: ({ restaurant, refetch, notify }) => (

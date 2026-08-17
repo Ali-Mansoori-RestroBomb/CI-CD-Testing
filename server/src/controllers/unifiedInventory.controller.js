@@ -7,6 +7,15 @@
  *   - Linked dishes per ingredient (from Recipe) with maxServable
  *   - Optional brain `expectedStockNow` (Growth+ only)
  *   - A summary block for the header (belowPar / expiring / dishesAffected)
+ *
+ * SLICE 3 MUST MOVE THIS. It reads the LEGACY `Ingredient` and `Recipe` collections.
+ * Slice 2 made it share `servableAnyVariantDetail` with the deduction engine, which
+ * removed one divergence (the page used to quote one line's ratio with no unit
+ * conversion) but not the other: on a cut-over outlet the page and the engine now
+ * share a *function* and answer from *different stores*, so the row prints what
+ * legacy thinks while the menu shows what v2 thinks. It is the read half of the
+ * cutover precondition recorded in the Slice 2 plan ("stock must be able to go IN");
+ * both halves have to move together or the page simply disagrees in a new way.
  */
 
 import Ingredient from '../models/Ingredient.js';
@@ -16,6 +25,7 @@ import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import { brain } from '../services/brainClient.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { servableAnyVariantDetail } from '../services/v2/servable.js';
 
 function startOfDay(date) {
   const d = new Date(date);
@@ -102,18 +112,69 @@ export async function getUnifiedInventory(req, res, next) {
       }
     }
 
+    // One shared view of stock for the servable calculation. Only active
+    // ingredients are loaded above, so a recipe line pointing at anything absent
+    // here is deactivated or deleted — and leaving it out of the map is exactly
+    // how servableFromLines (and the deduction engine) read "cannot serve".
+    const ingById = new Map(ingredients.map((i) => [
+      String(i._id), { stock: i.currentStock || 0, unit: i.unit, isActive: true },
+    ]));
+
+    // A recipe shows up once per ingredient it uses, so memoise per dish.
+    // (Recipe has a unique index on restaurantId + menuItemId.)
+    const servableCache = new Map();
+    const servableForRecipe = (recipe) => {
+      const key = String(recipe.menuItemId);
+      if (servableCache.has(key)) return servableCache.get(key);
+      // Shared with the deduction engine. The previous inline version used the
+      // raw line quantity with no unit conversion, so a 200g line against a kg
+      // ingredient read 1000x too low and the page contradicted what the engine
+      // would actually do. It also quoted one line's ratio rather than the
+      // recipe's real limit.
+      const lines = (recipe.ingredients || []).map((x) => ({
+        ingredientId: x.ingredientId,
+        qty: x.quantity,
+        unit: x.unit,
+        variants: (x.variantQuantities || []).map((v) => ({
+          key: v.variantKey, label: v.variantLabel, qty: v.quantity,
+        })),
+      }));
+      // The page has no variant context and one column to fill, so it asks the
+      // dish-level question: how many can I still serve, in whatever size is still
+      // cookable. Quoting the base quantity — what this did — contradicted the
+      // menu flag the engine sets, which keeps a dish on sale while ANY size is
+      // makeable: an 80 g-of-rice Biryani printed "0 portions" on a row the menu
+      // still showed as available, and nothing on the screen said which was right.
+      // Same function, same fold, so the two now agree by construction: this
+      // number is > 0 exactly when the engine leaves the dish on the menu.
+      //
+      // The fold changes what the number MEANS, though — best size still cookable
+      // is an upper bound, where the base quantity erred low — so send the size it
+      // is about alongside it. A "3" on a Biryani that sells mostly Full is two
+      // Fulls and a Half, and the operator has to be able to see that.
+      const { portions, variant } = servableAnyVariantDetail(lines, ingById);
+      const value = Number.isFinite(portions)
+        ? {
+          maxServable: portions,
+          maxServableVariant: variant?.variantLabel || variant?.variantKey || null,
+        }
+        : { maxServable: null, maxServableVariant: null };
+      servableCache.set(key, value);
+      return value;
+    };
+
     const out = ingredients.map((i) => {
       const perUnitRecipes = ingToRecipes.get(String(i._id)) || [];
       const linked = perUnitRecipes.map(({ recipe, menuItem }) => {
-        const perUnit = (recipe.ingredients || [])
-          .find((x) => String(x.ingredientId) === String(i._id))?.quantity || 0;
-        const maxServable = perUnit > 0 ? Math.floor((i.currentStock || 0) / perUnit) : null;
+        const { maxServable, maxServableVariant } = servableForRecipe(recipe);
         return {
           menuItemId: String(menuItem._id),
           name: menuItem.name,
           isAvailable: menuItem.isAvailable,
           availabilityMode: menuItem.availabilityMode,
           maxServable,
+          // Which size `maxServable` counts, or null on a dish that has no sizes.
+          maxServableVariant,
         };
       });
       const ds = dsMap[String(i._id)];

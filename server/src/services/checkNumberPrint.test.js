@@ -27,7 +27,10 @@ describe('receipt shows the check number', () => {
       billSummary: null,
     });
     const text = bufToText(buf);
-    assert.ok(text.includes('Bill No.'), 'invoice should have a Bill No. line');
+    // "BILL NO:" — the labelled form the punch slip already used. The settled bill
+    // said "Bill No.:", so the two slips for one order read differently.
+    assert.ok(text.includes('BILL NO:'), 'invoice should have a BILL NO line');
     assert.ok(text.includes('ORD-0100'), 'invoice Bill line should show the check number');
+    assert.ok(text.includes('TABLE NO: 5'), 'invoice should label the table');
   });
 });

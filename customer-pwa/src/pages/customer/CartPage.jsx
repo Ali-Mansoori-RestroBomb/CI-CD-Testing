@@ -148,6 +148,17 @@ export default function CartPage() {
     return { label: combo.label, missing: combo.missing };
   }, [appliedOffer?.id, comboProgress]);
 
+  // Auto-applied combos: every complete combo in the cart is discounted server-side
+  // at checkout (resolveOrderCombos). Preview them here from the server-computed
+  // comboProgress. (Overlapping complete combos are a rare edge — the server's
+  // greedy disjoint allocation is authoritative; this preview may slightly overstate.)
+  const completeCombos = useMemo(
+    () => (Array.isArray(comboProgress) ? comboProgress.filter((c) => c.isComplete && (Number(c.savings) || 0) > 0) : []),
+    [comboProgress]);
+  const comboSavings = useMemo(
+    () => completeCombos.reduce((s, c) => s + (Number(c.savings) || 0), 0),
+    [completeCombos]);
+
   // No auto-apply: offers are never prefilled. The customer applies one from the
   // "Available offers" list (only shown as Apply when the cart actually qualifies),
   // and we surface "add ₹X more" / "add items to get the combo" nudges instead.
@@ -579,6 +590,12 @@ export default function CartPage() {
               <span>Item total</span>
               <span>₹{subtotal.toFixed(0)}</span>
             </div>
+            {completeCombos.map((c) => (
+              <div key={String(c.offerId)} className="flex justify-between text-green-600">
+                <span>{c.label}</span>
+                <span>- ₹{Number(c.savings).toFixed(0)}</span>
+              </div>
+            ))}
             {appliedOffer && (
               <div className="flex justify-between text-green-600">
                 <span>{validatedDiscount?.label ?? appliedOffer.label}</span>
@@ -613,8 +630,8 @@ export default function CartPage() {
                 <span>To pay</span>
                 <span>
                   {validatedDiscount?.discountAmount > 0
-                    ? `₹${Math.max(0, displayTotal - validatedDiscount.discountAmount).toFixed(0)}`
-                    : `₹${displayTotal.toFixed(0)}${appliedOffer && !validatedDiscount ? ' (before offer)' : ''}`}
+                    ? `₹${Math.max(0, displayTotal - comboSavings - validatedDiscount.discountAmount).toFixed(0)}`
+                    : `₹${Math.max(0, displayTotal - comboSavings).toFixed(0)}${appliedOffer && !validatedDiscount ? ' (before offer)' : ''}`}
                 </span>
               </div>
             </div>

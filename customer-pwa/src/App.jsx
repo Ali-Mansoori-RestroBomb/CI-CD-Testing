@@ -9,11 +9,16 @@ import { RouteErrorBoundary } from './RouteErrorBoundary.jsx';
 import { debug } from './debug.js';
 import { isStandalone } from './utils/device.js';
 import ScanPage from './pages/ScanPage.jsx';
+import PaymentCallback from './components/menu/PaymentCallback.jsx';
 import SlugResolverPage from './pages/SlugResolverPage.jsx';
 
 function HomeOrLanding() {
   return isStandalone() ? <PWAHomePage /> : <LandingPage />;
 }
+
+const MarketingMenuPage = lazy(() => import('./pages/marketing/MarketingMenuPage.jsx'));
+const MarketingReviewPage = lazy(() => import('./pages/marketing/MarketingReviewPage.jsx'));
+const EventRsvpPage = lazy(() => import('./pages/marketing/EventRsvpPage.jsx'));
 
 const SessionRoutesDineIn = lazy(() =>
   import('./SessionRoutes.jsx')
@@ -79,7 +84,32 @@ function AppRoutes() {
       <Route path="/order/:slug" element={<SlugResolverPage />} />
       <Route path="/w/:restaurantId" element={<WaitlistViewPage />} />
       <Route path="/r/:restaurantId/menu-preview" element={<MenuPreviewPage />} />
+      <Route
+        path="/menu/:restaurantId"
+        element={
+          <Suspense fallback={<SessionFallback />}>
+            <MarketingMenuPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/e/:restaurantId/:eventId"
+        element={
+          <Suspense fallback={<SessionFallback />}>
+            <EventRsvpPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/rev/:restaurantId"
+        element={
+          <Suspense fallback={<SessionFallback />}>
+            <MarketingReviewPage />
+          </Suspense>
+        }
+      />
       <Route path="/scan" element={<ScanPage />} />
+      <Route path="/payment/callback" element={<PaymentCallback />} />
       <Route
         path="/r/:restaurantId/t/:tableToken/*"
         element={

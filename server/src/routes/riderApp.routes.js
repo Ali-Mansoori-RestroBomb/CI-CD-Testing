@@ -12,6 +12,9 @@ router.get('/me', requireRiderAuth, riderAuthController.getRiderMe);
 router.post('/logout', requireRiderAuth, riderAuthController.riderLogout);
 router.get('/orders', requireRiderAuth, riderDeliveryController.listMyDeliveries);
 router.get('/orders/:orderId', requireRiderAuth, riderDeliveryController.getDeliveryDetail);
+router.get('/push-config', requireRiderAuth, riderDeliveryController.getRiderPushConfig);
+router.post('/push-subscription', requireRiderAuth, riderDeliveryController.saveRiderPush);
+router.post('/orders/:orderId/pickup', requireRiderAuth, riderDeliveryController.riderPickup);
 router.patch('/orders/:orderId/status', requireRiderAuth, riderDeliveryController.markDelivered);
 
 export default router;

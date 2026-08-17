@@ -2,15 +2,16 @@ import { randomUUID } from 'crypto';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
-import { slugify, ensureUniqueSlug } from '../utils/slug.js';
+import { validateSlug } from '../utils/slug.js';
 import { generateDeliveryQRPng } from '../services/qr.service.js';
-import { hasPlanFeature } from '../config/plans.js';
+import { hasPlanFeature, PLAN_FEATURES } from '../config/plans.js';
 import { sendPushForMarketing, isPushConfigured, saveOwnerPushSubscription } from '../services/push.service.js';
 import { encryptSecret } from '../services/payment.service.js';
 import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 import { applyAutoAvailability, clearStockDisables } from '../services/stockMutator.service.js';
-import { buildEscPosOrderReceipt, queuePrintJob } from '../services/printer.service.js';
+import { buildEscPosOrderReceipt, buildEscPosCalibration, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
+import { disconnectKdsDevice } from '../sockets/order.socket.js';
 
 const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
 
@@ -128,9 +129,14 @@ export async function patchMe(req, res, next) {
     }
     if (req.body.slug !== undefined) {
       const raw = req.body.slug != null ? String(req.body.slug).trim() : '';
-      const baseSlug = raw ? slugify(raw) : null;
-      if (baseSlug) {
-        updates.slug = await ensureUniqueSlug(baseSlug, restaurantId);
+      // Empty string is ignored (never unset an existing slug); a real value must validate.
+      if (raw) {
+        const v = validateSlug(raw);
+        if (!v.ok) return res.status(400).json({ error: v.error });
+        const taken = await Restaurant.findOne({ slug: v.slug, _id: { $ne: restaurantId } })
+          .select('_id').lean();
+        if (taken) return res.status(409).json({ error: 'That link is already taken — please choose another.' });
+        updates.slug = v.slug;
       }
     }
     const validSegments = ['cafe', 'qsr', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
@@ -160,6 +166,60 @@ export async function patchMe(req, res, next) {
             ...(Number.isFinite(Number(d.maxAmount)) && { maxAmount: Number(d.maxAmount) }),
             enabled: d.enabled !== false,
           }));
+      }
+      if (incoming.inventoryLock !== undefined) {
+        const il = incoming.inventoryLock || {};
+        const out = {};
+        if (typeof il.enabled === 'boolean') out.enabled = il.enabled;
+        if (il.mode === 'account' || il.mode === 'pin') out.mode = il.mode;
+        if (il.ttlMinutes !== undefined) {
+          const t = Number(il.ttlMinutes);
+          if (!Number.isFinite(t) || t < 1 || t > 240) {
+            return res.status(400).json({ error: 'ttlMinutes must be between 1 and 240' });
+          }
+          out.ttlMinutes = Math.round(t);
+        }
+        // A PIN arrives in plaintext once and is stored only as a bcrypt hash.
+        // `pin: ''` clears it; the raw value is never persisted or echoed back.
+        if (il.pin !== undefined) {
+          const pin = String(il.pin);
+          if (pin === '') {
+            out.pinHash = null;
+          } else if (!/^\d{4,8}$/.test(pin)) {
+            return res.status(400).json({ error: 'PIN must be 4-8 digits' });
+          } else {
+            const { hashPassword } = await import('../services/auth.service.js');
+            out.pinHash = await hashPassword(pin);
+          }
+        }
+        const currentLock = current?.settings?.inventoryLock || {};
+        const merged = { ...currentLock, ...out };
+        // Refuse to arm PIN mode with no PIN — that would lock inventory behind a
+        // secret nobody has, and only the API could recover it.
+        if (merged.enabled && merged.mode === 'pin' && !merged.pinHash) {
+          return res.status(400).json({ error: 'Set a PIN before enabling PIN mode' });
+        }
+        incoming.inventoryLock = merged;
+      }
+      if (incoming.categoryOrder !== undefined) {
+        if (!Array.isArray(incoming.categoryOrder)) {
+          return res.status(400).json({ error: 'categoryOrder must be an array of category names' });
+        }
+        // Names only, de-duped, trimmed. Capped so a malformed client cannot
+        // write an unbounded array onto the restaurant document.
+        incoming.categoryOrder = [...new Set(
+          incoming.categoryOrder
+            .filter((c) => typeof c === 'string' && c.trim())
+            .map((c) => c.trim().slice(0, 80))
+        )].slice(0, 200);
+      }
+      if (incoming.paperWidth !== undefined) {
+        // Only two thermal sizes exist; anything else would produce a broken layout.
+        const w = Number(incoming.paperWidth);
+        if (w !== 58 && w !== 80) {
+          return res.status(400).json({ error: 'paperWidth must be 58 or 80' });
+        }
+        incoming.paperWidth = w;
       }
       if (incoming.billLayout && typeof incoming.billLayout === 'object') {
         const bl = incoming.billLayout; const out = {};
@@ -196,9 +256,39 @@ export async function patchMe(req, res, next) {
         delete incoming.fastOrderMode;
       }
       if (incoming.kitchen && typeof incoming.kitchen === 'object') {
+        // Whitelist, merged onto what is already stored. It has to name EVERY key
+        // the Kitchen settings screen sends: this once allowed `mode` alone, so
+        // toggling Smart KOT Rail, editing the auto-fire buffer or building a
+        // station all posted successfully and changed nothing — the incoming value
+        // was dropped and the stored one echoed back. Turning the rail OFF failed
+        // the same way, which is how it was noticed.
+        const k = incoming.kitchen;
         const validKitchen = {};
-        if (['kds', 'kot_only'].includes(incoming.kitchen.mode)) validKitchen.mode = incoming.kitchen.mode;
+        if (['kds', 'kot_only'].includes(k.mode)) validKitchen.mode = k.mode;
+        if (typeof k.railModeEnabled === 'boolean') validKitchen.railModeEnabled = k.railModeEnabled;
+        // Both are range-checked / sanitised further down, once merged.
+        if (k.autoFireBufferMinutes !== undefined) validKitchen.autoFireBufferMinutes = k.autoFireBufferMinutes;
+        if (Array.isArray(k.stations)) validKitchen.stations = k.stations;
+        if (typeof k.batchItems === 'boolean') validKitchen.batchItems = k.batchItems;
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
+      }
+      if (incoming.smartFeatures !== undefined) {
+        // Owner opt-outs, merged onto what is stored so switching one feature off
+        // does not wipe the rest. Only known feature keys, only booleans, and never
+        // the commercial limits — see getPlanFeatures() for why this can subtract
+        // but never grant. Junk (a string, an array, null) leaves the map untouched.
+        const sf = incoming.smartFeatures;
+        if (sf && typeof sf === 'object' && !Array.isArray(sf)) {
+          const featureKeys = Object.keys(PLAN_FEATURES.starter);
+          const validSmart = {};
+          for (const key of Object.keys(sf)) {
+            if (!featureKeys.includes(key) || key === 'tableLimit' || key === 'orderLimit') continue;
+            if (typeof sf[key] === 'boolean') validSmart[key] = sf[key];
+          }
+          incoming.smartFeatures = { ...(current?.settings?.smartFeatures || {}), ...validSmart };
+        } else {
+          delete incoming.smartFeatures;
+        }
       }
       if (incoming.inventory && typeof incoming.inventory === 'object') {
         const validInv = {};
@@ -229,6 +319,16 @@ export async function patchMe(req, res, next) {
         // `mode` is superadmin-only — deliberately not read here.
         incoming.serviceModel = { ...(current?.settings?.serviceModel || {}), ...validSM };
       }
+      if (incoming.selfOrderQr && typeof incoming.selfOrderQr === 'object') {
+        const validSO = {};
+        if (['counter', 'online', 'both'].includes(incoming.selfOrderQr.paymentMode)) {
+          validSO.paymentMode = incoming.selfOrderQr.paymentMode;
+        }
+        if (['standard', 'kiosk'].includes(incoming.selfOrderQr.experience)) {
+          validSO.experience = incoming.selfOrderQr.experience;
+        }
+        incoming.selfOrderQr = { ...(current?.settings?.selfOrderQr || {}), ...validSO };
+      }
       updates.settings = { ...(current?.settings || {}), ...incoming };
       if (updates.settings.deliveryEnabled === true && !hasPlanFeature(current, 'delivery')) {
         updates.settings.deliveryEnabled = false;
@@ -253,6 +353,10 @@ export async function patchMe(req, res, next) {
             s.chefCount = Math.max(1, Math.min(20, Number(s.chefCount) || 2));
             s.courseOrders = (Array.isArray(s.courseOrders) ? s.courseOrders : [])
               .map(Number).filter((v) => v >= 1 && v <= 5);
+            // KOT printer for this station (#30). Blank means "main kitchen ticket",
+            // so it is dropped rather than stored as an empty string.
+            const pk = typeof s.printerKey === 'string' ? s.printerKey.trim().slice(0, 40) : '';
+            if (pk) s.printerKey = pk; else delete s.printerKey;
             return true;
           });
           if (k.stations.length === 0) k.stations = undefined;
@@ -341,22 +445,25 @@ export async function testPrint(req, res, next) {
     if (!restaurantId) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
-    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     const settings = restaurant.settings || {};
     if (!settings.printerType || settings.printerType === 'none') {
       return res.status(400).json({ error: 'Printing is disabled in Settings → Printer' });
     }
 
-    const variant = req.query?.type === 'kot' ? 'kot' : 'receipt';
-    const buf = variant === 'kot'
+    const rawVariant = req.query?.type;
+    const variant = ['kot', 'calibration'].includes(rawVariant) ? rawVariant : 'receipt';
+    const buf = variant === 'calibration'
+      ? buildEscPosCalibration(restaurant)
+      : variant === 'kot'
       ? buildEscPosKOTSample(restaurant)
       : buildEscPosOrderReceipt(
           { orderNumber: 'TEST-0001', items: [{ name: 'Test Item', quantity: 1, price: 100 }], total: 100, createdAt: new Date() },
           restaurant
         );
 
-    const label = variant === 'kot' ? 'Test KOT' : 'Test receipt';
+    const label = variant === 'kot' ? 'Test KOT' : variant === 'calibration' ? 'Paper width check' : 'Test receipt';
     await queuePrintJob(restaurantId, buf, {
       type: variant === 'kot' ? 'kot' : 'receipt',
       printerKey: variant === 'kot' ? 'kot' : 'bill',
@@ -395,9 +502,9 @@ export async function getPaymentConfigOwner(req, res, next) {
         secretKeySet: !!pc.cashfree?.secretKeyEncrypted,
       },
       phonepe: {
-        merchantId: pc.phonepe?.merchantId || '',
-        saltKeySet: !!pc.phonepe?.saltKeyEncrypted,
-        saltIndex: pc.phonepe?.saltIndex || 1,
+        clientId: pc.phonepe?.clientId || '',
+        clientVersion: pc.phonepe?.clientVersion || '',
+        clientSecretSet: !!pc.phonepe?.clientSecretEncrypted,
       },
       paytm: {
         mid: pc.paytm?.mid || '',
@@ -460,16 +567,16 @@ export async function updatePaymentConfig(req, res, next) {
       }
     }
 
-    // PhonePe credentials
+    // PhonePe credentials (Standard Checkout v2)
     if (body.phonepe) {
-      if (body.phonepe.merchantId !== undefined) {
-        updates['paymentConfig.phonepe.merchantId'] = body.phonepe.merchantId || '';
+      if (body.phonepe.clientId !== undefined) {
+        updates['paymentConfig.phonepe.clientId'] = body.phonepe.clientId || '';
       }
-      if (body.phonepe.saltKey) {
-        updates['paymentConfig.phonepe.saltKeyEncrypted'] = encryptSecret(body.phonepe.saltKey);
+      if (body.phonepe.clientVersion !== undefined) {
+        updates['paymentConfig.phonepe.clientVersion'] = body.phonepe.clientVersion || '1';
       }
-      if (body.phonepe.saltIndex !== undefined) {
-        updates['paymentConfig.phonepe.saltIndex'] = Number(body.phonepe.saltIndex) || 1;
+      if (body.phonepe.clientSecret) {
+        updates['paymentConfig.phonepe.clientSecretEncrypted'] = encryptSecret(body.phonepe.clientSecret);
       }
     }
 
@@ -505,9 +612,9 @@ export async function updatePaymentConfig(req, res, next) {
         secretKeySet: !!pc.cashfree?.secretKeyEncrypted,
       },
       phonepe: {
-        merchantId: pc.phonepe?.merchantId || '',
-        saltKeySet: !!pc.phonepe?.saltKeyEncrypted,
-        saltIndex: pc.phonepe?.saltIndex || 1,
+        clientId: pc.phonepe?.clientId || '',
+        clientVersion: pc.phonepe?.clientVersion || '',
+        clientSecretSet: !!pc.phonepe?.clientSecretEncrypted,
       },
       paytm: {
         mid: pc.paytm?.mid || '',
@@ -566,7 +673,12 @@ export async function getFrequentItems(req, res, next) {
     const ids = restaurant?.settings?.frequentItemIds || [];
     if (ids.length === 0) return res.json([]);
     const items = await MenuItem.find({ _id: { $in: ids }, restaurantId })
-      .select('_id name price category imageUrl isVeg')
+      // Everything a POS tile needs to be punched correctly, not just drawn.
+      // The old six-field projection made a frequent item look unrestricted and
+      // unpriced-by-channel: serviceTypes was absent, which reads as "sellable
+      // everywhere", so a takeaway-only dish stayed on the strip in Dine-in, and
+      // a channel-priced dish charged its base price whatever the mode.
+      .select('_id name price category imageUrl isVeg serviceTypes priceVariants modifierGroups isAvailable takeawayOnly isCombo')
       .lean();
     res.json(items);
   } catch (err) {
@@ -859,6 +971,95 @@ export async function revokePrintAgent(req, res, next) {
   }
 }
 
+/**
+ * GET /api/v1/restaurants/me/kds-devices — auth: requireOwnerOrManager.
+ * Paired kitchen screens with liveness.
+ *
+ * `kdsDevices` has no schema default — a restaurant that never paired a screen
+ * has it as `undefined`, not `[]`. That's the very first thing every owner
+ * sees, so the `?? []` below is load-bearing, not decoration.
+ */
+export async function getKdsDevices(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const r = await Restaurant.findById(restaurantId).select('kdsDevices').lean();
+    if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+    const now = Date.now();
+    const devices = (r.kdsDevices ?? []).map((d) => ({
+      deviceId: d.deviceId,
+      deviceLabel: d.deviceLabel || 'Kitchen screen',
+      version: d.version || null,
+      // Defaulted here too: a row paired before the field existed is a kitchen board.
+      screen: d.screen === 'pickup' ? 'pickup' : 'kitchen',
+      lastSeenAt: d.lastSeenAt || null,
+      connected: !!d.lastSeenAt && now - new Date(d.lastSeenAt).getTime() < AGENT_STALE_MS,
+    }));
+    res.json({ devices, total: devices.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PATCH /api/v1/restaurants/me/kds-devices/:deviceId — auth: requireOwnerOrManager.
+ * Body: { screen: 'kitchen' | 'pickup' }
+ *
+ * Which board a paired screen renders. Set after pairing rather than during it, so
+ * the pairing flow and its session state machine are untouched — a screen is
+ * claimed the same way it always was, then pointed at a board.
+ */
+export async function updateKdsDevice(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const { deviceId } = req.params;
+    const { screen } = req.body || {};
+    if (!['kitchen', 'pickup'].includes(screen)) {
+      return res.status(400).json({ error: "screen must be 'kitchen' or 'pickup'" });
+    }
+    const result = await Restaurant.updateOne(
+      { _id: restaurantId, 'kdsDevices.deviceId': deviceId },
+      { $set: { 'kdsDevices.$.screen': screen } },
+    );
+    if (!result.matchedCount) return res.status(404).json({ error: 'Device not found' });
+    res.json({ ok: true, deviceId, screen });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * DELETE /api/v1/restaurants/me/kds-devices/:deviceId — auth: requireOwnerOrManager.
+ * Removes the paired screen AND drops its live socket immediately.
+ *
+ * `$pull` alone only closes the HTTP half of this: a screen with an open
+ * socket keeps receiving the live feed until something drops it, and a TV
+ * powered on in a kitchen never reconnects on its own to pick up the refusal.
+ * `findOneAndUpdate` with the default `new: false` hands back the pre-update
+ * document, so the token is read before the row disappears; `disconnectKdsDevice`
+ * then drops exactly that screen's socket, scoped by token so revoking one
+ * screen never touches another one paired in the same kitchen.
+ */
+export async function revokeKdsDevice(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const { deviceId } = req.params;
+    const before = await Restaurant.findOneAndUpdate(
+      { _id: restaurantId, 'kdsDevices.deviceId': deviceId },
+      { $pull: { kdsDevices: { deviceId } } },
+      { projection: { kdsDevices: 1 } },
+    ).lean();
+    if (!before) return res.status(404).json({ error: 'Device not found' });
+    const removed = (before.kdsDevices ?? []).find((d) => d.deviceId === deviceId);
+    if (removed?.token) await disconnectKdsDevice(restaurantId, removed.token);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
 /** PATCH /api/v1/restaurants/me/settings/assistant — auth: requireOwner.
  *  Body: { name?, gender? } — sets the Sling AI assistant persona (name/gender). */
 export async function updateAssistantSettings(req, res, next) {
@@ -878,3 +1079,252 @@ export async function updateAssistantSettings(req, res, next) {
   } catch (err) { next(err); }
 }
 
+
+/**
+ * PUT /restaurants/me/logo — store the restaurant logo and its print derivatives.
+ *
+ * The browser does the image work (canvas → resize → threshold → pack 1-bit rows)
+ * because canvas already decodes every format the owner might upload, and thermal
+ * output is 1-bit anyway. That keeps a native image dependency (sharp/canvas) out
+ * of the server for one small feature, and lets the owner preview the harsh
+ * monochrome result before committing to it.
+ *
+ * Validation is strict on purpose: `escpos` is handed to a printer via GS v 0, and
+ * a raster whose byte count disagrees with its declared width/height makes the
+ * printer consume the rest of the receipt as pixel data — every bill after it comes
+ * out shredded. Reject here rather than in a shop.
+ *
+ * Sending `{ dataUrl: null }` clears the logo.
+ */
+export async function uploadLogo(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { dataUrl, escpos, width, height } = req.body || {};
+
+    // Clear.
+    if (!dataUrl) {
+      await Restaurant.updateOne(
+        { _id: restaurantId },
+        { $unset: { logo: '', logoPrint: '' } }
+      );
+      return res.json({ logo: null, logoPrint: null });
+    }
+
+    if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp);base64,/.test(dataUrl)) {
+      return res.status(400).json({ error: 'logo must be a PNG, JPEG or WebP data URL' });
+    }
+
+    const w = Number(width) | 0;
+    const h = Number(height) | 0;
+    if (w <= 0 || h <= 0 || w % 8 !== 0) {
+      return res.status(400).json({ error: 'width must be a positive multiple of 8, height must be positive' });
+    }
+    if (typeof escpos !== 'string' || !escpos) {
+      return res.status(400).json({ error: 'escpos raster is required' });
+    }
+
+    let raster;
+    try {
+      raster = Buffer.from(escpos, 'base64');
+    } catch (_) {
+      return res.status(400).json({ error: 'escpos must be base64' });
+    }
+    const expected = (w / 8) * h;
+    if (raster.length !== expected) {
+      return res.status(400).json({
+        error: `escpos raster is ${raster.length} bytes but ${w}x${h} needs exactly ${expected}`,
+      });
+    }
+
+    // Best-effort upload of the display copy to object storage. The bill itself only
+    // needs logoPrint, so a storage outage must not block saving the logo.
+    let logoUrl = null;
+    try {
+      const { putPublicObject, getObjectStorage } = await import('../services/storage.service.js');
+      if (getObjectStorage().mode !== 'none') {
+        const [, mime, b64] = dataUrl.match(/^data:(image\/[a-z]+);base64,(.+)$/) || [];
+        if (b64) {
+          logoUrl = await putPublicObject({
+            key: `logos/${restaurantId}-${Date.now()}.${mime.split('/')[1]}`,
+            body: Buffer.from(b64, 'base64'),
+            contentType: mime,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('[logo] object-storage upload failed, keeping inline copy only:', err.message);
+    }
+
+    const update = { logoPrint: { dataUrl, escpos, width: w, height: h } };
+    if (logoUrl) update.logo = logoUrl;
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: update });
+
+    res.json({ logo: logoUrl, logoPrint: update.logoPrint });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /restaurants/me/inventory/unlock — exchange a password for a short-lived
+ * grant so staff are not retyping it for every line of a stock-take (#5).
+ *
+ * `mode` decides what is checked, answering the open question in the request:
+ *   account — the caller's OWN login password. No new secret to distribute, and
+ *             the audit trail already names them.
+ *   pin     — a shared inventory PIN, for outlets where whoever counts stock has
+ *             no login of their own.
+ *
+ * Failures are deliberately vague ('Incorrect password') and never reveal which
+ * mode is configured or whether a PIN has been set.
+ */
+export async function unlockInventory(req, res, next) {
+  try {
+    const restaurantId = req.user?.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.inventoryLock owner.passwordHash').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    const lock = restaurant.settings?.inventoryLock || {};
+    if (lock.enabled !== true) {
+      // Nothing to unlock — say so rather than minting a pointless grant.
+      return res.json({ locked: false });
+    }
+
+    const supplied = String(req.body?.password ?? '');
+    if (!supplied) return res.status(400).json({ error: 'Password required' });
+
+    const { comparePassword } = await import('../services/auth.service.js');
+    let ok = false;
+
+    if (lock.mode === 'pin') {
+      ok = !!lock.pinHash && await comparePassword(supplied, lock.pinHash);
+    } else {
+      // Account mode — check against whoever is actually calling.
+      if (req.user.role === 'owner') {
+        ok = !!restaurant.owner?.passwordHash && await comparePassword(supplied, restaurant.owner.passwordHash);
+      } else {
+        const Staff = (await import('../models/Staff.js')).default;
+        const staff = await Staff.findById(req.user.id).select('passwordHash').lean();
+        ok = !!staff?.passwordHash && await comparePassword(supplied, staff.passwordHash);
+      }
+    }
+
+    if (!ok) return res.status(401).json({ error: 'Incorrect password' });
+
+    const { issueUnlockGrant } = await import('../services/inventoryLock.service.js');
+    const { token, expiresAt } = issueUnlockGrant({
+      restaurantId: String(restaurantId),
+      userId: String(req.user.id),
+      ttlMinutes: lock.ttlMinutes,
+    });
+    res.json({ locked: true, token, expiresAt });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PUT /restaurants/me/upi-qr — upload the store's own UPI QR image (#23).
+ *
+ * The field used to accept only a URL, which meant an owner had to host the image
+ * somewhere public first. That was reported as a real blocker during Sip & Kush
+ * and Bennepodi setup — nobody running a cafe has a CDN.
+ *
+ * Note this image is for ON-SCREEN display at settle (SettleSheet). The printed
+ * bill generates its own scannable QR from paymentConfig.upiId, so a store that
+ * only wants a QR on the bill does not need to upload anything at all.
+ *
+ * Send { dataUrl: null } to remove.
+ */
+export async function uploadUpiQr(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { dataUrl } = req.body || {};
+
+    if (!dataUrl) {
+      await Restaurant.updateOne({ _id: restaurantId }, { $set: { 'paymentConfig.upiQrImageUrl': '' } });
+      return res.json({ upiQrImageUrl: '' });
+    }
+
+    const m = String(dataUrl).match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/);
+    if (!m) return res.status(400).json({ error: 'QR must be a PNG, JPEG or WebP image' });
+
+    const body = Buffer.from(m[2], 'base64');
+    // A QR is a small graphic; anything larger is a photo pasted by mistake and
+    // would bloat the settle sheet for every cashier on every bill.
+    if (body.length > 2 * 1024 * 1024) {
+      return res.status(400).json({ error: 'QR image must be under 2MB' });
+    }
+
+    const { putPublicObject, getObjectStorage } = await import('../services/storage.service.js');
+    if (getObjectStorage().mode === 'none') {
+      return res.status(503).json({ error: 'Image storage is not configured' });
+    }
+
+    const url = await putPublicObject({
+      key: `upi-qr/${restaurantId}-${Date.now()}.${m[1].split('/')[1]}`,
+      body,
+      contentType: m[1],
+    });
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: { 'paymentConfig.upiQrImageUrl': url } });
+    res.json({ upiQrImageUrl: url });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PATCH /restaurants/me/print-agent/:agentId — name a paired device and say which
+ * printers it drives (#30).
+ *
+ * Without this, KOT station routing has nothing to target: agents report their own
+ * printer keys on connect and every build hardcodes ['bill','kot'], so two paired
+ * devices both claim 'kot' and race for the same ticket (first ack wins).
+ *
+ * Assigning distinct keys — say 'kot-tandoor' on one and 'kot-dessert' on the
+ * other — is what makes a station's printerKey resolve to a physical machine.
+ * Setting keys marks the entry manual so a reconnect cannot undo it.
+ */
+export async function updatePrintAgent(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const { agentId } = req.params;
+    const { deviceLabel, printerKeys } = req.body || {};
+
+    const set = {};
+    if (typeof deviceLabel === 'string') {
+      set['printAgents.$.deviceLabel'] = deviceLabel.trim().slice(0, 60);
+    }
+    if (printerKeys !== undefined) {
+      if (!Array.isArray(printerKeys)) {
+        return res.status(400).json({ error: 'printerKeys must be an array' });
+      }
+      const keys = [...new Set(
+        printerKeys.map((k) => String(k || '').trim().slice(0, 40)).filter(Boolean)
+      )].slice(0, 32);
+      if (!keys.length) {
+        return res.status(400).json({ error: 'A device needs at least one printer key' });
+      }
+      set['printAgents.$.printerKeys'] = keys;
+      set['printAgents.$.printerKeysManual'] = true;
+    }
+    if (!Object.keys(set).length) {
+      return res.status(400).json({ error: 'Nothing to update' });
+    }
+
+    const result = await Restaurant.updateOne(
+      { _id: restaurantId, 'printAgents.agentId': agentId },
+      { $set: set }
+    );
+    if (!result.matchedCount) return res.status(404).json({ error: 'Device not found' });
+
+    const fresh = await Restaurant.findById(restaurantId).select('printAgents').lean();
+    res.json({ agents: (fresh?.printAgents || []).map((a) => ({
+      agentId: a.agentId, deviceLabel: a.deviceLabel, platform: a.platform,
+      printerKeys: a.printerKeys, printerKeysManual: a.printerKeysManual,
+    })) });
+  } catch (err) {
+    next(err);
+  }
+}

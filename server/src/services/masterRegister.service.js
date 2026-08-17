@@ -13,8 +13,10 @@ import Order from '../models/Order.js';
 import Expense from '../models/Expense.js';
 import TableSession from '../models/TableSession.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
+import Staff from '../models/Staff.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { orderTenderBuckets } from '../utils/paymentTender.js';
 
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
 const round2 = (n) => Math.round((n || 0) * 100) / 100;
@@ -69,7 +71,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     Order.find({
       restaurantId, createdAt: { $gte: start, $lt: end },
       isPlaceholder: { $ne: true }, isDummy: { $ne: true },
-    }).select('createdAt total paymentMethod status internal').lean(),
+    }).select('createdAt total paymentMethod payment.split status internal items').lean(),
     Expense.find({
       restaurantId, occurredAt: { $gte: start, $lt: end },
       'voided.isVoided': { $ne: true }, 'approval.status': 'approved',
@@ -90,9 +92,12 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     if (!LIVE_STATUSES.includes(o.status)) continue;
     const k = key(o.createdAt);
     const bucket = salesByDay.get(k) || { sales: 0, byMethod: emptyByMethod(), orderCount: 0 };
-    const method = o.paymentMethod === 'manual' ? 'cash' : (o.paymentMethod || 'unpaid');
     bucket.sales += o.total || 0;
-    bucket.byMethod[method] = (bucket.byMethod[method] || 0) + (o.total || 0);
+    // Split-aware: distribute the bill's ₹ across the methods it was paid with (folds
+    // manual → cash) so cash and digital columns reconcile against the physical drawer.
+    for (const t of orderTenderBuckets(o)) {
+      bucket.byMethod[t.method] = (bucket.byMethod[t.method] || 0) + (t.amount || 0);
+    }
     bucket.orderCount += 1;
     salesByDay.set(k, bucket);
   }
@@ -118,6 +123,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
 
   const internalByStaff = new Map();
   const internalByReason = new Map();
+  const internalByDish = new Map(); // which dishes went out as bogus punches this month
   for (const o of orders) {
     const k = key(o.createdAt);
     if (o.status === 'cancelled') {
@@ -134,11 +140,35 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     const rr = internalByReason.get(rName) || { reason: rName, count: 0, menu: 0, cost: 0 };
     rr.count += 1; rr.menu += o.internal.menuValue || 0; rr.cost += o.internal.costValue || 0;
     internalByReason.set(rName, rr);
+    for (const it of o.items || []) {
+      const q = Number(it.quantity) || 0;
+      if (!q) continue;
+      const dk = it.menuItemId ? String(it.menuItemId) : (it.name || 'Item');
+      const dd = internalByDish.get(dk) || { name: it.name || 'Item', count: 0, qty: 0, menu: 0 };
+      dd.count += 1; dd.qty += q; dd.menu += (Number(it.price) || 0) * q;
+      internalByDish.set(dk, dd);
+    }
   }
+
+  // Resolve TableSession.closedBy — it stores req.user.id (the owner account's id equals
+  // the restaurant id; staff store their Staff._id) or a literal like 'merge'/'idle_timeout'.
+  // Turn those into human names so the leak panel never shows a bare ObjectId.
+  const isObjectId = (v) => /^[a-f0-9]{24}$/i.test(v || '');
+  const LITERAL_NAMES = { owner: 'Owner', merge: 'Merged bill', idle_timeout: 'Auto-closed', '': 'Unknown' };
+  const closerIds = [...new Set(discountSessions.map((s) => s.closedBy).filter(isObjectId))];
+  const staffDocs = closerIds.length ? await Staff.find({ _id: { $in: closerIds } }).select('name').lean() : [];
+  const staffNameById = new Map(staffDocs.map((s) => [String(s._id), s.name || 'Staff']));
+  const resolveCloser = (cb) => {
+    if (!cb) return 'Unknown';
+    if (staffNameById.has(cb)) return staffNameById.get(cb);
+    if (String(restaurantId) === cb) return 'Owner';
+    if (LITERAL_NAMES[cb] != null) return LITERAL_NAMES[cb];
+    return isObjectId(cb) ? 'Owner' : cb; // unresolved id = owner/removed account
+  };
 
   const discountsByStaff = new Map();
   for (const s of discountSessions) {
-    const name = s.closedBy || 'Unknown';
+    const name = resolveCloser(s.closedBy);
     const d = discountsByStaff.get(name) || { name, amount: 0, bills: 0 };
     d.amount += s.discountAmount || 0; d.bills += 1;
     discountsByStaff.set(name, d);
@@ -259,6 +289,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
     discountsByStaff: [...discountsByStaff.values()].map((d) => ({ ...d, amount: round2(d.amount) })).sort(byDesc('amount')),
     internalByStaff: [...internalByStaff.values()].map((s) => ({ ...s, menu: round2(s.menu), cost: round2(s.cost) })).sort(byDesc('menu')),
     internalByReason: [...internalByReason.values()].map((r) => ({ ...r, menu: round2(r.menu), cost: round2(r.cost) })).sort(byDesc('menu')),
+    internalByDish: [...internalByDish.values()].map((d) => ({ ...d, menu: round2(d.menu) })).sort(byDesc('menu')),
     creditPOs: {
       items: creditPOsRaw.map((p) => ({ poId: String(p._id), supplierName: p.supplierId?.name || 'Supplier', amount: round2(p.totalAmount || 0), receivedAt: p.receivedAt })),
       total: round2(creditPOsRaw.reduce((s, p) => s + (p.totalAmount || 0), 0)),

@@ -48,10 +48,35 @@ export function playOverdueBeep() {
   } catch (_) {}
 }
 
+/**
+ * How long an order has been waiting, in a form a cook can read at a glance.
+ * Past an hour it reads "5h 02m" rather than "302m" — a raw minute count on a
+ * stale order is exactly why the ghosts on the board go unnoticed.
+ */
 export function elapsed(createdAt) {
   if (!createdAt) return '0m';
-  const min = Math.floor((Date.now() - new Date(createdAt).getTime()) / 60000);
-  return `${min}m`;
+  const ms = Date.now() - new Date(createdAt).getTime();
+  // A tablet whose clock runs ahead of the server must not show negative time.
+  const min = Math.max(0, Math.floor(ms / 60000));
+  if (min < 60) return `${min}m`;
+  return `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}m`;
+}
+
+/**
+ * The wall-clock time the order landed, in the outlet's timezone — the number
+ * staff match against the customer standing at the counter ("the 8:40 one").
+ */
+export function arrivedAt(createdAt, locale = undefined, timeZone = undefined) {
+  if (!createdAt) return '';
+  const d = new Date(createdAt);
+  if (Number.isNaN(d.getTime())) return '';
+  const opts = { hour: 'numeric', minute: '2-digit', hour12: true };
+  try {
+    return new Intl.DateTimeFormat(locale, { ...opts, timeZone }).format(d);
+  } catch (_) {
+    // Unusable timezone from restaurant settings — fall back to the device clock.
+    return new Intl.DateTimeFormat(locale, opts).format(d);
+  }
 }
 
 export function statusVariant(s) {
@@ -60,6 +85,10 @@ export function statusVariant(s) {
 
 export function getNextStatus(current, orderType) {
   const flow = orderType === 'delivery' ? STATUS_FLOW_DELIVERY : STATUS_FLOW;
+  // The kitchen's job ends at `ready` for a delivery run. Sending it out needs a
+  // rider and belongs to dispatch (Orders page / SpotMap / the Fleet app), so the
+  // KDS must not offer ready → out_for_delivery.
+  if (orderType === 'delivery' && current === 'ready') return null;
   const i = flow.indexOf(current);
   return i < flow.length - 1 ? flow[i + 1] : null;
 }

@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import axios from '../../api/axiosInstance.js';
+import axios, { isNetworkError } from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { useSocket } from '../../hooks/useSocket.js';
 import { getLabels } from '../../utils/labels.js';
+import { sumMoney } from '../../utils/money.js';
 import { orderDisplayNo } from '../../utils/orderNumber.js';
 import { businessToday } from '../../utils/businessDay.js';
 import { hasPlanFeature } from '../../config/plans.js';
@@ -16,7 +17,10 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
+import usePullToRefresh from '../../hooks/usePullToRefresh.js';
+import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import { dispatchPrint } from '../../services/printDispatcher.js';
+import { queuedOrders } from '../../services/offlineOrders.js';
 import OrderDetailDrawer from './OrderDetailDrawer.jsx';
 import KotReprintMenu from '../../components/owner/KotReprintMenu.jsx';
 import CancelOrderModal from '../../components/owner/CancelOrderModal.jsx';
@@ -28,9 +32,20 @@ import DynoSyncStatus from '../../components/aggregator/DynoSyncStatus.jsx';
 import SettleSheet from './spotmap/SettleSheet.jsx';
 import OrdersActionBar from '../../components/owner/OrdersActionBar.jsx';
 import OrdersFilterChips from '../../components/owner/OrdersFilterChips.jsx';
-import { ACTION_PRESETS, activePreset, presetLabel, PAYMENT_LABEL, SOURCE_LABEL } from './ordersFilters.js';
+import MobileSheet from '../../components/mobile/MobileSheet.jsx';
+import { ACTION_PRESETS, activePreset, presetLabel, PAYMENT_LABEL, METHOD_LABEL, METHOD_OPTIONS, SOURCE_LABEL } from './ordersFilters.js';
 
 const PAGE_SIZE = 25;
+
+/**
+ * Did this read fail because the device has no connection?
+ *
+ * Two shapes reach here: the request interceptor's synthetic ERR_OFFLINE (app knows
+ * it is offline and refused to touch the network) and a genuine network error that
+ * got past it (wifi dropped mid-flight). Neither is a reason to tell the user the
+ * orders failed to load.
+ */
+const isOfflineError = (err) => err?.code === 'ERR_OFFLINE' || isNetworkError(err);
 
 function getStatusOptions(labels) {
   return [
@@ -110,13 +125,15 @@ function getOrderContext(order, labels) {
   return `${labels.table} ${order.tableNumber} · Dine-in`;
 }
 
-function getNextAction(order) {
+export function getNextAction(order) {
   // Kitchen-prep transitions (received→preparing, preparing→ready) are owned by the
   // KDS — intentionally NOT surfaced here. The Orders page keeps front-of-house actions.
   if (order.status === 'ready' && (order.orderType === 'dine_in' || order.orderType === 'counter'))
     return { label: 'Served ✓', next: 'served' };
-  if (order.status === 'ready' && order.orderType === 'delivery' && order.delivery?.riderId)
-    return { label: 'Out for delivery', next: 'out_for_delivery' };
+  // Naming a rider no longer sends the food out — dispatch is its own act.
+  if (order.orderType === 'delivery' && order.delivery?.riderId && !order.delivery?.dispatchedAt
+      && (order.status === 'ready' || order.status === 'preparing'))
+    return { label: 'Send out', kind: 'dispatch', early: order.status === 'preparing' };
   if (order.status === 'out_for_delivery') return { label: 'Delivered ✓', next: 'delivered' };
   return null;
 }
@@ -124,6 +141,27 @@ function getNextAction(order) {
 const INTERNAL_REASON_LABEL = {
   staff_meal: 'Staff meal', complimentary: 'Complimentary', tasting: 'Tasting', owner: 'Owner', remake: 'Remake',
 };
+
+/**
+ * Marks a row that exists only on this device. Without it a queued punch is
+ * indistinguishable from a synced order, and staff reading the list have no way to
+ * tell what the kitchen and the accounts have actually received.
+ */
+function OfflineBadge({ order }) {
+  if (!order?.offlineQueued) return null;
+  return (
+    <span
+      title="Punched offline — will sync when this device reconnects"
+      className="ml-1 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700"
+    >
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+        strokeLinecap="round" aria-hidden="true">
+        <path d="M12 6v6l4 2" /><circle cx="12" cy="12" r="9" />
+      </svg>
+      Not synced
+    </span>
+  );
+}
 
 function InternalBadge({ order }) {
   if (!order?.internal?.isInternal) return null;
@@ -194,12 +232,16 @@ export function mergeDineInBySession(orders) {
       // Tag each item with its round's order id so the detail drawer can void the correct
       // round-order (the merged bill's own _id is only the first round).
       items: contributing.flatMap((r) => (r.items || []).map((it) => ({ ...it, _orderId: r._id }))),
-      subtotal: contributing.reduce((s, r) => s + (Number(r.subtotal ?? r.total) || 0), 0),
-      total: contributing.reduce((s, r) => s + (Number(r.total) || 0), 0),
-      discountAmount: contributing.reduce(
-        (s, r) => s + (Number(r.discountAmount ?? r.appliedOffer?.discountAmount ?? 0) || 0),
-        0,
-      ),
+      subtotal: sumMoney(contributing, (r) => r.subtotal ?? r.total),
+      total: sumMoney(contributing, (r) => r.total),
+      discountAmount: sumMoney(contributing, (r) => {
+        // discountAmount (set on settle) already includes combos; for punch
+        // orders it's absent, so fall back to the offer + combo amounts.
+        const comboTotal = sumMoney(r.appliedCombos, (c) => c.discountAmount);
+        return r.discountAmount != null
+          ? Number(r.discountAmount) || 0
+          : (Number(r.appliedOffer?.discountAmount) || 0) + comboTotal;
+      }),
       status: pickGroupStatus(rounds),
     };
   });
@@ -218,6 +260,17 @@ function isCounterOrder(order) {
 }
 function isCounterPaid(order) {
   return order.payment?.status === 'paid';
+}
+
+/**
+ * Badge for a self-order-QR order (customer's phone via the printed QR).
+ * Paid-online → PAID; pay-at-counter → COLLECT ₹total. null for other intakes.
+ */
+export function selfOrderBadge(order) {
+  if (order?.intake !== 'self_qr') return null;
+  return order.payment?.status === 'paid'
+    ? { label: 'PAID', tone: 'success' }
+    : { label: `COLLECT ₹${order.total ?? 0}`, tone: 'warning' };
 }
 
 /** Per-row overflow (⋮) menu — currently holds Cancel order (when allowed). */
@@ -267,6 +320,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const focusConsumedRef = useRef(false);
 
   const [orders, setOrders] = useState([]);
+  const [queued, setQueued] = useState([]); // punched offline, not yet replayed
   const [total, setTotal] = useState(0);
   const [riders, setRiders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -274,6 +328,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [success, setSuccess] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [paymentFilter, setPaymentFilter] = useState(''); // '' | 'paid' | 'unpaid'
+  const [methodFilter, setMethodFilter] = useState('');   // '' | 'cash' | 'upi' | 'card' | 'online'
   const [discountedOnly, setDiscountedOnly] = useState(false);
   const [sourceFilter, setSourceFilter] = useState(''); // '' | 'direct' | 'swiggy' | 'zomato'
   const [typeTab, setTypeTab] = useState('all');
@@ -290,6 +345,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [sortOrder, setSortOrder] = useState('desc');
   const [settleSheetOrder, setSettleSheetOrder] = useState(null);
   const [settleSheetLoyalty, setSettleSheetLoyalty] = useState(null);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false); // mobile filters bottom sheet
   // Inline reject state for the pending-approval banner
   const [bannerRejectOrderId, setBannerRejectOrderId] = useState(null);
   const [bannerRejectReason,  setBannerRejectReason]  = useState('');
@@ -304,14 +360,24 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     [datePreset, customStart, customEnd, restaurant]
   );
 
+  // Orders this device punched while offline. They exist only in the outbox until it
+  // reconnects, so they are re-read on every fetch and whenever the outbox drains.
+  const refreshQueued = useCallback(() => {
+    queuedOrders(restaurantId).then(setQueued).catch(() => setQueued([]));
+  }, [restaurantId]);
+
+  // Returns the promise: this is the callback handed to usePullToRefresh below, and
+  // the gesture races it against the 10s cap. Returning undefined settled the arrow
+  // on the 400ms floor while the list was still loading.
   const fetchOrders = useCallback(() => {
-    if (!restaurantId) return;
+    if (!restaurantId) return Promise.resolve();
     setLoading(true);
     const params = {
       limit: PAGE_SIZE,
       skip: page * PAGE_SIZE,
       ...(statusFilter ? { status: statusFilter } : {}),
       ...(paymentFilter ? { paymentStatus: paymentFilter } : {}),
+      ...(methodFilter ? { paymentMethod: methodFilter } : {}),
       ...(discountedOnly ? { discounted: 'true' } : {}),
       ...(sourceFilter ? { source: sourceFilter } : {}),
       ...(isRoomOnlyPage ? { tableType: 'room' } : typeTab !== 'all' ? { scope: typeTab } : {}),
@@ -319,14 +385,21 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       startDate, endDate,
       sortOrder,
     };
-    axios.get(`/restaurants/${restaurantId}/orders`, { params })
+    return axios.get(`/restaurants/${restaurantId}/orders`, { params })
       .then(({ data }) => {
         if (Array.isArray(data)) { setOrders(data); setTotal(data.length); }
         else { setOrders(data.orders || []); setTotal(data.total || 0); }
+        setError('');
       })
-      .catch(() => setError('Failed to load orders'))
-      .finally(() => setLoading(false));
-  }, [restaurantId, statusFilter, paymentFilter, discountedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
+      // Being offline is not a load failure. The cached copy of this exact query (or,
+      // failing that, the queued-order overlay) is what the screen shows, and
+      // "Failed to load orders" printed over a list that is about to render the
+      // punches this device just took reads as data loss.
+      .catch((err) => { if (!isOfflineError(err)) setError('Failed to load orders'); })
+      .finally(() => { setLoading(false); refreshQueued(); });
+  }, [restaurantId, statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
+
+  const pull = usePullToRefresh(fetchOrders);
 
   // Whole-order cancel (shared hook — settled-password gate + inventory restore).
   const cancel = useCancelOrder({ restaurantId, onCancelled: () => fetchOrders() });
@@ -364,6 +437,17 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     }
   }, [focusParam, orders, loading]);
 
+  // The outbox drained: the queued rows are now real orders on the server. Re-fetch so
+  // they arrive with their server-side totals, and drop the overlay that stood in for
+  // them. Only the spot map used to listen for this, so an operator sitting on the
+  // Orders tab when the wifi came back kept seeing the pre-outage list — the reconnect
+  // burst races the socket's own reconnect, so `order:new` cannot be relied on here.
+  useEffect(() => {
+    const onSynced = () => { fetchOrders(); fetchSummary(); refreshQueued(); };
+    window.addEventListener('rb-offline-synced', onSynced);
+    return () => window.removeEventListener('rb-offline-synced', onSynced);
+  }, [fetchOrders, fetchSummary, refreshQueued]);
+
   useEffect(() => {
     if (!socket || !restaurantId) return;
     const refresh = () => { fetchOrders(); fetchSummary(); };
@@ -378,7 +462,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   }, [socket, restaurantId, fetchOrders, fetchSummary]);
 
   // Reset page when filters change
-  useEffect(() => { setPage(0); }, [statusFilter, paymentFilter, discountedOnly, sourceFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
+  useEffect(() => { setPage(0); }, [statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
 
   const updateStatus = (orderId, status) => {
     axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, { status })
@@ -397,21 +481,49 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     updateStatus(order._id, status);
   };
 
+  /**
+   * Queued orders belong in the operational view only: today, unfiltered, first page.
+   * A status/payment/date-filtered query is a question about what the SERVER holds,
+   * and injecting rows it has never seen would answer that question wrongly. The type
+   * tab is honoured rather than suppressed, so an offline delivery punch still shows
+   * under Delivery.
+   */
+  const visibleQueued = useMemo(() => {
+    const unfiltered = page === 0 && !statusFilter && !paymentFilter && !methodFilter
+      && !discountedOnly && !sourceFilter && !search && datePreset === 'today' && !isRoomOnlyPage;
+    if (!unfiltered) return [];
+    if (typeTab === 'all') return queued;
+    return queued.filter((o) => (o.orderType || 'counter') === typeTab);
+  }, [queued, page, statusFilter, paymentFilter, methodFilter, discountedOnly,
+      sourceFilter, search, datePreset, isRoomOnlyPage, typeTab]);
+
   // Orders list with a dine-in table's rounds merged into one row.
   // Group dine-in rounds into one bill, then sort by each row's own createdAt. A grouped
   // row's createdAt is its FIRST round (open time) — the same instant its Order # was set —
   // so the list reads in Order-# order instead of jumping when an old bill gets a late round.
   const displayOrders = useMemo(() => {
     const merged = mergeDineInBySession(orders);
+    // A queued row whose create has already replayed is now in `orders` too. The server
+    // copy wins: it carries the real total and the id every action needs.
+    const syncedOpIds = new Set(orders.map((o) => o.offline?.clientOpId).filter(Boolean));
+    const pending = visibleQueued.filter((q) => !syncedOpIds.has(q.clientOpId));
     const dir = sortOrder === 'asc' ? 1 : -1;
-    return merged.sort((a, b) => dir * (new Date(a.createdAt) - new Date(b.createdAt)));
-  }, [orders, sortOrder]);
+    return [...merged, ...pending].sort((a, b) => dir * (new Date(a.createdAt) - new Date(b.createdAt)));
+  }, [orders, visibleQueued, sortOrder]);
 
   const assignRider = (orderId, riderId) => {
-    if (!riderId) return;
+    // riderId === null unassigns; '' is the placeholder option and means "no change".
+    if (riderId === '') return;
     axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/assign-rider`, { riderId })
       .then(() => fetchOrders())
       .catch((err) => setError(err.response?.data?.error || 'Assign failed'));
+  };
+
+  const dispatchOrder = (order, early) => {
+    if (early && !window.confirm("The kitchen hasn't marked this ready. Send it out anyway?")) return;
+    axios.post(`/restaurants/${restaurantId}/orders/${order._id}/dispatch`, early ? { force: true } : {})
+      .then(() => { fetchOrders(); fetchSummary(); })
+      .catch((err) => setError(err.response?.data?.error || 'Dispatch failed'));
   };
 
   const settleOrder = (orderId, payment) => {
@@ -541,12 +653,13 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     if (statusFilter) filterChips.push({ key: 'status', label: statusLabelFor(statusFilter), clear: () => setStatusFilter('') });
     if (paymentFilter) filterChips.push({ key: 'payment', label: PAYMENT_LABEL[paymentFilter], clear: () => setPaymentFilter('') });
   }
+  if (methodFilter) filterChips.push({ key: 'method', label: METHOD_LABEL[methodFilter], clear: () => setMethodFilter('') });
   if (discountedOnly) filterChips.push({ key: 'discounted', label: 'Discounted', clear: () => setDiscountedOnly(false) });
   if (sourceFilter) filterChips.push({ key: 'source', label: SOURCE_LABEL[sourceFilter], clear: () => setSourceFilter('') });
   if (!isRoomOnlyPage && typeTab !== 'all') filterChips.push({ key: 'type', label: TYPE_LABEL[typeTab] || typeTab, clear: () => setTypeTab('all') });
   if (datePreset !== 'today') filterChips.push({ key: 'date', label: DATE_LABEL[datePreset] || datePreset, clear: () => setDatePreset('today') });
   const clearAllFilters = () => {
-    setStatusFilter(''); setPaymentFilter(''); setDiscountedOnly(false); setSourceFilter('');
+    setStatusFilter(''); setPaymentFilter(''); setMethodFilter(''); setDiscountedOnly(false); setSourceFilter('');
     if (!isRoomOnlyPage) setTypeTab('all');
     setDatePreset('today');
   };
@@ -555,30 +668,37 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const selectArrow = { appearance: 'none', backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center' };
 
   return (
-    <div className="min-h-screen px-8 py-8 lg:px-12 lg:py-10">
-      {/* Header */}
-      <div className="flex items-end justify-between">
-        <div>
+    <div className="px-0 py-0 md:min-h-screen md:px-8 md:py-8 lg:px-12 lg:py-10">
+      <PullIndicator state={pull.state} distance={pull.distance} />
+      {/* Header — on mobile the app bar already shows the page title + the layout gives the
+          gutter, so the big <h1> and its column collapse (max-md:hidden); search goes full-width. */}
+      <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-end md:justify-between md:gap-0">
+        <div className="max-md:hidden">
           <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">{title}</h1>
           <p className="mt-1 text-[15px] text-gray-400">{loading ? 'Loading…' : `${summary ? summary.totalOrders : total} order${(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}`}</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 max-md:flex-col max-md:items-stretch">
           {/* Search */}
-          <div className="relative">
+          <div className="relative max-md:w-full">
             <input
               type="text"
               placeholder="Search orders…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-9 w-56 rounded-full bg-black/[0.04] pl-9 pr-3 text-[13px] text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              className="h-9 w-56 rounded-full bg-black/[0.04] pl-9 pr-3 text-[13px] text-gray-700 placeholder:text-gray-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-gray-900/10 max-md:h-11 max-md:w-full max-md:rounded-2xl max-md:bg-white max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)]"
             />
-            <svg className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+            <svg className="absolute left-3 top-2.5 h-4 w-4 text-gray-400 max-md:top-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path strokeLinecap="round" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" />
             </svg>
           </div>
-          {/* View toggle */}
+          {/* Mobile-only order count (the <h1> column is hidden on mobile) */}
+          <p className="md:hidden px-1 text-[13px] text-gray-400">
+            {loading ? 'Loading…' : `${summary ? summary.totalOrders : total} order${(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}`}
+          </p>
+          {/* View toggle — desktop/tablet only; mobile always uses cards (a 7-col table can't
+              fit a phone). */}
           {!isRoomOnlyPage && (
-            <div className="flex overflow-hidden rounded-lg border border-gray-200">
+            <div className="flex overflow-hidden rounded-lg border border-gray-200 max-md:hidden">
               <button onClick={() => setViewMode('table')}
                 className={`px-3 py-1.5 text-[12px] font-medium ${viewMode === 'table' ? 'bg-gray-900 text-white' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>
                 Table
@@ -651,13 +771,13 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   )}
                   <p className="text-[12px] text-gray-400 mt-0.5 truncate">{truncateItems(order.items)}</p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center gap-2 shrink-0 max-md:flex-wrap max-md:justify-end" onClick={(e) => e.stopPropagation()}>
                   <TotalCell order={order} />
                   {/* Inline Accept */}
                   <button
                     aria-label="Accept"
                     onClick={() => approveOrderInline(order._id)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-orange-500 px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-orange-600 active:scale-[0.97]"
+                    className="inline-flex items-center gap-1 rounded-lg bg-orange-500 px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-orange-600 active:scale-[0.97] max-md:min-h-[40px] max-md:px-4"
                     style={{ minHeight: 32 }}
                   >
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
@@ -670,7 +790,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                     <button
                       aria-label="Reject"
                       onClick={() => { setBannerRejectOrderId(order._id); setBannerRejectReason(''); }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[12px] font-semibold text-red-700 transition hover:bg-red-100 active:scale-[0.97]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-[12px] font-semibold text-red-700 transition hover:bg-red-100 active:scale-[0.97] max-md:min-h-[40px] max-md:px-4"
                       style={{ minHeight: 32 }}
                     >
                       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
@@ -683,7 +803,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   <button
                     aria-label="View details"
                     onClick={() => setSelectedOrder(order)}
-                    className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.07]"
+                    className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.07] max-md:min-h-[40px] max-md:px-4"
                     style={{ minHeight: 32 }}
                   >
                     View
@@ -723,15 +843,21 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         </div>
       )}
 
-      {/* Needs-you-now action bar — tap to filter by what needs doing */}
-      <div className="mt-5">
+      {/* Needs-you-now action bar — tap to filter by what needs doing. On mobile the row
+          scrolls horizontally instead of wrapping into a tall wall. */}
+      <div className="mt-5 max-md:overflow-x-auto max-md:-mx-4 max-md:px-4 max-md:[&::-webkit-scrollbar]:hidden">
         <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Needs you now</p>
-        <OrdersActionBar counts={summary?.countsByAction} active={currentPreset} onSelect={applyPreset} />
+        <OrdersActionBar
+          counts={summary?.countsByAction}
+          active={currentPreset}
+          onSelect={applyPreset}
+          wrapClassName="flex gap-2 flex-wrap max-md:flex-nowrap"
+        />
       </div>
 
-      {/* Tabs */}
+      {/* Tabs — wrap on desktop, scroll horizontally on mobile */}
       {!isRoomOnlyPage && (
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-4 flex flex-wrap gap-2 max-md:flex-nowrap max-md:overflow-x-auto max-md:-mx-4 max-md:px-4 max-md:[&::-webkit-scrollbar]:hidden">
           {[
             { id: 'all', label: 'All' },
             { id: 'dine_in', label: 'Dine-in' },
@@ -741,7 +867,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
             { id: 'internal', label: 'Internal' },
           ].map((tab) => (
             <button key={tab.id} type="button" onClick={() => setTypeTab(tab.id)}
-              className={`rounded-full px-3 py-1.5 text-[13px] font-medium transition ${
+              className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium transition ${
                 typeTab === tab.id ? 'bg-gray-900 text-white' : 'bg-black/[0.04] text-gray-500 hover:bg-black/[0.06]'
               }`}>
               {tab.label}
@@ -753,8 +879,45 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         </div>
       )}
 
-      {/* Filters row */}
-      <div className="mt-4 flex flex-wrap items-end gap-3">
+      {/* Mobile filter control row — date pill inline (high-frequency) + a single Filters
+          button that opens the bottom sheet with the rest. The full inline row below is
+          hidden on mobile (max-md:hidden) and unchanged on desktop. */}
+      <div className="mt-4 flex items-center gap-2 md:hidden">
+        <select value={datePreset} onChange={(e) => setDatePreset(e.target.value)}
+          aria-label="Date range"
+          className="h-11 flex-1 rounded-2xl bg-white px-3 pr-7 text-[13px] font-medium text-gray-600 shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)] focus:outline-none"
+          style={{ appearance: 'none', backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 12px center' }}>
+          <option value="today">Today</option>
+          <option value="yesterday">Yesterday</option>
+          <option value="week">This week</option>
+          <option value="month">This month</option>
+          <option value="custom">Custom</option>
+        </select>
+        <button
+          type="button"
+          onClick={() => setFilterSheetOpen(true)}
+          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-white px-4 text-[13px] font-semibold text-gray-700 shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)]"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z" />
+          </svg>
+          Filters
+          {(() => { const n = filterChips.filter((c) => c.key !== 'date' && c.key !== 'type').length; return n > 0 ? (
+            <span className="ml-0.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold tabular-nums text-white">{n}</span>
+          ) : null; })()}
+        </button>
+      </div>
+      {datePreset === 'custom' && (
+        <div className="mt-2 flex gap-2 md:hidden">
+          <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)}
+            className="h-11 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
+          <input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)}
+            className="h-11 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
+        </div>
+      )}
+
+      {/* Filters row (desktop/tablet) */}
+      <div className="mt-4 flex flex-wrap items-end gap-3 max-md:hidden">
         <select value={datePreset} onChange={(e) => setDatePreset(e.target.value)}
           className="h-9 rounded-full bg-black/[0.04] px-3 pr-7 text-[13px] font-medium text-gray-500 focus:outline-none"
           style={{ appearance: 'none', backgroundImage: `url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center' }}>
@@ -785,6 +948,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           <option value="">Any payment</option>
           <option value="paid">Paid</option>
           <option value="unpaid">Unpaid</option>
+        </select>
+
+        {/* Payment method — how the bill was tendered. A split bill matches every method it used. */}
+        <select value={methodFilter} onChange={(e) => setMethodFilter(e.target.value)} className={selectCls} style={selectArrow} aria-label="Payment method">
+          <option value="">Any method</option>
+          {METHOD_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
 
         {/* Source (only when the aggregator is connected) */}
@@ -820,7 +989,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           <div className="space-y-4">
             {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
           </div>
-        ) : orders.length === 0 ? (
+        ) : displayOrders.length === 0 ? (
+          // displayOrders, not orders: during an outage the server list is empty but the
+          // queued punches are real orders, and "No orders yet" over them is a lie.
           filterChips.length > 0 || search ? (
             <EmptyState
               icon={<IconOrders />}
@@ -830,9 +1001,11 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           ) : (
             <EmptyState icon={<IconOrders />} title="No orders yet" description="New orders will appear here when customers place them." />
           )
-        ) : viewMode === 'table' ? (
-          /* TABLE VIEW */
-          <div className="overflow-x-auto rounded-2xl bg-white shadow-sm">
+        ) : (
+          <>
+          {/* TABLE VIEW — desktop/tablet only; mobile always renders the card list below */}
+          {viewMode === 'table' && (
+          <div className="hidden md:block overflow-x-auto rounded-2xl bg-white shadow-sm">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-gray-100 bg-gray-50/50">
@@ -883,13 +1056,18 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                           {order.status?.replace(/_/g, ' ')}
                         </Badge>
-                        <InternalBadge order={order} /><RoundsTag order={order} />
+                        <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} />
                         <DynoSyncStatus order={order} />
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                          {order.intake === 'self_qr' && (
+                            <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
+                              Self-order
+                            </span>
+                          )}
                           {action && (
-                            <button onClick={() => advanceOrder(order, action.next)}
+                            <button onClick={() => (action.kind === 'dispatch' ? dispatchOrder(order, action.early) : advanceOrder(order, action.next))}
                               className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800">
                               {action.label}
                             </button>
@@ -922,6 +1100,20 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                               {riders.map((r) => <option key={r._id} value={r._id}>{r.name}</option>)}
                             </select>
                           )}
+                          {order.orderType === 'delivery' && order.delivery?.riderId && !order.delivery?.dispatchedAt && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
+                              {order.delivery.riderName}
+                              <button
+                                type="button"
+                                onClick={() => assignRider(order._id, null)}
+                                aria-label={`Unassign ${order.delivery.riderName}`}
+                                className="text-amber-500 hover:text-amber-800">
+                                <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+                                  <path d="M18 6 6 18M6 6l12 12" />
+                                </svg>
+                              </button>
+                            </span>
+                          )}
                           <OrderRowMenu order={order} onCancel={cancel.open} />
                         </div>
                       </td>
@@ -931,23 +1123,24 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               </tbody>
             </table>
           </div>
-        ) : (
-          /* CARD VIEW */
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          )}
+          {/* CARD VIEW — always shown on mobile; on desktop only when the card toggle is active */}
+          <div className={viewMode === 'table' ? 'md:hidden' : ''}>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 max-sm:gap-3">
             {displayOrders.map((order) => {
               const action = getNextAction(order);
               return (
                 <div key={order._id} onClick={() => setSelectedOrder(order)}
-                  className="cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md">
+                  className="cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:hover:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:active:scale-[0.99]">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-sm font-semibold text-gray-900">
+                    <span className="font-mono text-sm font-semibold tabular-nums text-gray-900">
                       {orderDisplayNo(order)}
                     </span>
                     <div className="flex flex-col items-end gap-1">
                       <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                         {order.status?.replace(/_/g, ' ')}
                       </Badge>
-                      <InternalBadge order={order} /><RoundsTag order={order} />
+                      <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} />
                       <DynoSyncStatus order={order} />
                     </div>
                   </div>
@@ -955,19 +1148,24 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   <p className="mt-2 text-sm font-medium text-gray-900">{order.customerName || '—'}</p>
                   <p className="text-[12px] text-gray-400">{getOrderContext(order, labels)}</p>
                   <p className="mt-2 truncate text-[12px] text-gray-500">{truncateItems(order.items)}</p>
-                  <div className="mt-3 flex items-center justify-between">
-                    <TotalCell order={order} />
-                    <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+                  <div className="mt-3 flex items-center justify-between max-md:mt-4">
+                    <span className="max-md:tabular-nums max-md:tracking-tight"><TotalCell order={order} /></span>
+                    <div className="flex gap-1 max-md:flex-wrap max-md:justify-end max-md:gap-2" onClick={(e) => e.stopPropagation()}>
+                      {order.intake === 'self_qr' && (
+                        <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
+                          Self-order
+                        </span>
+                      )}
                       {action && (
-                        <button onClick={() => advanceOrder(order, action.next)}
-                          className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800">
+                        <button onClick={() => (action.kind === 'dispatch' ? dispatchOrder(order, action.early) : advanceOrder(order, action.next))}
+                          className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800 max-md:rounded-xl max-md:bg-gradient-to-b max-md:from-blue-600 max-md:to-blue-700 max-md:px-4 max-md:py-2 max-md:text-[13px] max-md:font-semibold max-md:shadow-[0_4px_12px_-4px_rgba(37,99,235,0.6)]">
                           {action.label}
                         </button>
                       )}
                       {isCounterOrder(order) && !isCounterPaid(order) && (
                         <button
-                          onClick={() => setSettleSheetOrder(order)}
-                          className="rounded-full bg-green-600 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-green-700"
+                          onClick={() => openSettleSheet(order)}
+                          className="rounded-full bg-green-600 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-green-700 max-md:rounded-xl max-md:bg-gradient-to-b max-md:from-green-600 max-md:to-green-700 max-md:px-4 max-md:py-2 max-md:text-[13px] max-md:font-semibold max-md:shadow-[0_4px_12px_-4px_rgba(22,163,74,0.5)]"
                           style={{ minHeight: 28 }}
                         >
                           Settle / Pay
@@ -989,25 +1187,31 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               );
             })}
           </div>
+          </div>
+          </>
         )}
       </div>
 
-      {/* Pagination */}
+      {/* Pagination — full numbered pager on desktop; Prev · "Page x of y" · Next (thumb-sized)
+          on mobile. */}
       {totalPages > 1 && (
-        <div className="mt-6 flex items-center justify-between">
-          <span className="text-[13px] text-gray-400">
+        <div className="mt-6 flex items-center justify-between max-md:gap-2">
+          <span className="text-[13px] text-gray-400 max-md:hidden">
             Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of {total}
           </span>
-          <div className="flex gap-1">
+          <div className="flex gap-1 max-md:w-full max-md:items-center max-md:gap-2">
             <button onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0}
-              className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.06] disabled:opacity-40">
+              className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.06] disabled:opacity-40 max-md:flex-1 max-md:rounded-xl max-md:py-2.5 max-md:text-[14px]">
               ← Prev
             </button>
+            <span className="hidden text-[13px] font-medium tabular-nums text-gray-500 max-md:inline-block">
+              Page {page + 1} of {totalPages}
+            </span>
             {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
               const pageNum = totalPages <= 5 ? i : Math.max(0, Math.min(page - 2, totalPages - 5)) + i;
               return (
                 <button key={pageNum} onClick={() => setPage(pageNum)}
-                  className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition ${
+                  className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition max-md:hidden ${
                     page === pageNum ? 'bg-gray-900 text-white' : 'bg-black/[0.04] text-gray-500 hover:bg-black/[0.06]'
                   }`}>
                   {pageNum + 1}
@@ -1015,7 +1219,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               );
             })}
             <button onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))} disabled={page >= totalPages - 1}
-              className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.06] disabled:opacity-40">
+              className="rounded-lg bg-black/[0.04] px-3 py-1.5 text-[12px] font-medium text-gray-500 transition hover:bg-black/[0.06] disabled:opacity-40 max-md:flex-1 max-md:rounded-xl max-md:py-2.5 max-md:text-[14px]">
               Next →
             </button>
           </div>
@@ -1065,6 +1269,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           upiId={upiId}
           primaryLabel="Pay & print bill"
           loyalty={settleSheetLoyalty || undefined}
+          customerName={settleSheetOrder.customerName || undefined}
           customerPhone={settleSheetOrder.customerPhone || undefined}
           ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
           offers={restaurant?.offers || []}
@@ -1079,6 +1284,87 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           onClose={() => { setSettleSheetOrder(null); setSettleSheetLoyalty(null); }}
         />
       )}
+
+      {/* Mobile filters bottom sheet — status / payment / source / discounted. Date preset
+          stays inline (Step 4). Filters apply live, so the primary button just closes. */}
+      <MobileSheet open={filterSheetOpen} onClose={() => setFilterSheetOpen(false)} title="Filters">
+        <div className="space-y-4 px-4 py-4">
+          <div>
+            <label className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wide text-gray-400">Status</label>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-11 w-full rounded-2xl bg-gray-50 px-3 pr-8 text-[14px] font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              style={selectArrow}>
+              {resolvedStatusOptions.map((opt) => (
+                <option key={opt.value || 'all'} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wide text-gray-400">Payment</label>
+            <select value={paymentFilter} onChange={(e) => setPaymentFilter(e.target.value)}
+              className="h-11 w-full rounded-2xl bg-gray-50 px-3 pr-8 text-[14px] font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              style={selectArrow}>
+              <option value="">Any payment</option>
+              <option value="paid">Paid</option>
+              <option value="unpaid">Unpaid</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wide text-gray-400">Payment method</label>
+            <select value={methodFilter} onChange={(e) => setMethodFilter(e.target.value)}
+              className="h-11 w-full rounded-2xl bg-gray-50 px-3 pr-8 text-[14px] font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+              style={selectArrow}>
+              <option value="">Any method</option>
+              {METHOD_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+          {showSource && (
+            <div>
+              <label className="mb-1.5 block text-[12px] font-semibold uppercase tracking-wide text-gray-400">Source</label>
+              <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}
+                className="h-11 w-full rounded-2xl bg-gray-50 px-3 pr-8 text-[14px] font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10"
+                style={selectArrow}>
+                <option value="">Any source</option>
+                <option value="direct">Direct</option>
+                <option value="swiggy">Swiggy</option>
+                <option value="zomato">Zomato</option>
+              </select>
+            </div>
+          )}
+          <button
+            type="button"
+            aria-pressed={discountedOnly}
+            onClick={() => setDiscountedOnly((v) => !v)}
+            className={`flex w-full items-center justify-between rounded-2xl px-4 py-3 text-[14px] font-semibold transition ${discountedOnly ? 'bg-gray-900 text-white' : 'bg-gray-50 text-gray-600'}`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M15 3l-6 6m0-6 6 6" />
+              </svg>
+              Discounted only
+            </span>
+            <span className={`inline-flex h-6 w-10 items-center rounded-full p-0.5 transition ${discountedOnly ? 'bg-white/30' : 'bg-gray-300'}`}>
+              <span className={`h-5 w-5 rounded-full bg-white shadow transition ${discountedOnly ? 'translate-x-4' : ''}`} />
+            </span>
+          </button>
+          <div className="flex items-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="shrink-0 rounded-2xl px-4 py-3 text-[14px] font-semibold text-gray-500 hover:text-gray-800"
+            >
+              Clear all
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterSheetOpen(false)}
+              className="flex-1 rounded-2xl bg-gradient-to-b from-blue-600 to-blue-700 py-3 text-center text-[15px] font-bold text-white shadow-[0_6px_16px_-6px_rgba(37,99,235,0.6)] active:scale-[0.99]"
+            >
+              Show {summary ? summary.totalOrders : total} order{(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}
+            </button>
+          </div>
+        </div>
+      </MobileSheet>
 
       <AudioUnlockBanner />
       <AggregatorRingModal

@@ -16,7 +16,12 @@ export function buildKotBytes(order, restaurant, opts = {}) {
     : (order?.tableNumber ? `TABLE ${order.tableNumber}` : 'DINE-IN');
   p.line(channel).bold(false);
   p.align('left').line(rule());
-  p.line(`Order: ${order?.orderNumber || ''}`);
+  // An order punched offline has no real number yet — the server assigns one at replay.
+  // Its device reference ("A-3") is printed instead, big, because during an outage that
+  // is the only thing the counter and the kitchen can match on.
+  const ref = order?.offlineRef || order?.offline?.ref;
+  if (order?.orderNumber) p.line(`Order: ${order.orderNumber}`);
+  if (ref) p.bold(true).size(true, true).line(ref).size(false, false).bold(false);
   if (order?.tokenNumber != null) p.line(`Token: ${order.tokenNumber}`);
   p.line(fmtTime(order?.createdAt, tz));
   p.line(rule());

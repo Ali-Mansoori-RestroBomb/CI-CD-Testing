@@ -3,6 +3,94 @@
  * Works with any OS-configured printer. The browser always shows the print UI — silent “print to default” is not allowed on the web.
  */
 
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { QRCodeSVG } from 'qrcode.react';
+
+/**
+ * Restaurant logo for the top of a printed bill.
+ *
+ * Uses the stored `logoPrint.dataUrl` — the monochrome version generated at upload
+ * time — rather than the remote `logo` URL, for two reasons: the print iframe can
+ * fire window.print() before a remote image finishes loading (blank logo), and the
+ * monochrome copy is what the thermal path prints, so both renderers agree.
+ *
+ * Gated on billLayout.showLogo, matching the ESC/POS builder.
+ */
+export function logoBlockHtml(restaurant) {
+  const r = restaurant || {};
+  if (r.settings?.billLayout?.showLogo === false) return '';
+  const src = r.logoPrint?.dataUrl;
+  if (!src) return '';
+  return `<div class="center" style="margin-bottom:4px"><img src="${escapeHtml(src)}" alt="" style="max-width:100%;height:auto"></div>`;
+}
+
+/**
+ * UPI "scan to pay" block, mirroring the ESC/POS bill (printer.service.js).
+ *
+ * This renderer had NO QR at all, so any store whose print agent was offline fell
+ * back to browser print via printDispatcher and silently got a bill with no QR —
+ * even after the server-side projection fix. Both renderers must agree.
+ *
+ * Rendered as an inline SVG rather than an <img>: the print iframe has no network
+ * round-trip guarantee before window.print() fires, so a remote/async image can
+ * print blank. Inline SVG is in the DOM the moment the markup is written.
+ *
+ * @param {object} restaurant lean restaurant (needs paymentConfig.upiId + settings.billLayout)
+ * @param {number} amount     bill total, encoded into the UPI URI so the payer needn't type it
+ * @returns {string} HTML, or '' when the store has no UPI id or has hidden the QR
+ */
+export function upiQrBlockHtml(restaurant, amount) {
+  const r = restaurant || {};
+  const layout = r.settings?.billLayout || {};
+  const upiId = r.paymentConfig?.upiId;
+  if (layout.showUpiQr === false || !upiId) return '';
+
+  const payee = layout.businessName || r.legalName || r.name || 'Restaurant';
+  const amt = Number(amount) || 0;
+  const upiUri = `upi://pay?pa=${upiId}&pn=${encodeURIComponent(payee)}&am=${amt.toFixed(2)}&cu=INR`;
+  const svg = renderToStaticMarkup(
+    createElement(QRCodeSVG, { value: upiUri, size: 132, level: 'L', includeMargin: false })
+  );
+
+  return `
+    <div class="center" style="margin-top:6px">${escapeHtml(`SCAN TO PAY ${formatMoney(amt, r.settings?.currency || 'INR')}`)}</div>
+    <div class="center" style="margin:4px 0">${svg}</div>
+    <div class="center muted">UPI: ${escapeHtml(upiId)}</div>
+  `;
+}
+
+/**
+ * Payment status block. Mirrors server/src/utils/billPaymentState.js — the two
+ * renderers must agree, and this one cannot import from the server.
+ *
+ * Always states PAID or UNPAID. It used to print only when settled, so an unpaid
+ * slip said nothing and a counter could not tell whether money had been taken.
+ */
+const SELF_SERVICE_INTAKE = new Set(['self_qr', 'kiosk', 'qr_dinein', 'online']);
+const COUNTER_TENDERS = new Set(['cash', 'manual', '', null, undefined]);
+const TENDER_LABEL = {
+  cash: 'Cash', upi: 'UPI', card: 'Card', online: 'Online', manual: 'Manual',
+  razorpay: 'Online', cashfree: 'Online', phonepe: 'PhonePe', paytm: 'Paytm',
+};
+
+export function paymentBlockHtml(order) {
+  const o = order || {};
+  const paid = o.payment?.status === 'paid';
+  const method = o.paymentMethod ?? o.payment?.method ?? null;
+  const payAtCounter = !paid && SELF_SERVICE_INTAKE.has(o.intake) && COUNTER_TENDERS.has(method);
+  // Only name a tender once collected — "Cash" on an unpaid bill reads as taken.
+  const label = paid ? (TENDER_LABEL[method] || method || null) : null;
+
+  return `
+    <div class="center" style="margin-top:4px">
+      <span style="display:inline-block;padding:1px 8px;background:#000;color:#fff;font-weight:bold">${paid ? 'PAID' : 'UNPAID'}</span>
+    </div>
+    ${label ? `<div class="center muted">Paid via ${escapeHtml(label)}</div>` : ''}
+    ${payAtCounter ? '<div class="center bold">PAY AT COUNTER</div>' : ''}
+  `;
+}
+
 function escapeHtml(s) {
   if (s == null) return '';
   return String(s)
@@ -141,10 +229,9 @@ export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
   const gstRate = Number(settings.gstRatePercent) || 0;
   const cgst = gstRate > 0 ? Math.round((sub * (gstRate / 2)) / 100 * 100) / 100 : 0;
   const total = order.total ?? (sub - disc + cgst * 2);
-  const paid = order.payment?.status === 'paid';
-  const methodLabel = { cash: 'Cash', upi: 'UPI', card: 'Card', online: 'Online', manual: 'Manual' };
 
   const body = `
+    ${logoBlockHtml(r)}
     <div class="center bold big">${escapeHtml(name)}</div>
     ${addr ? `<div class="center muted">${escapeHtml(addr)}</div>` : ''}
     ${phone ? `<div class="center muted">Mob No: ${escapeHtml(phone)}</div>` : ''}
@@ -162,9 +249,10 @@ export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
     ${gstRate > 0 ? `<div class="row"><span>CGST ${(gstRate / 2).toFixed(1)}%</span><span>${formatMoney(cgst, currency)}</span></div><div class="row"><span>SGST ${(gstRate / 2).toFixed(1)}%</span><span>${formatMoney(cgst, currency)}</span></div>` : ''}
     <div class="line"></div>
     <div class="row bold big"><span>GRAND TOTAL</span><span>${formatMoney(total, currency)}</span></div>
-    ${paid ? `<div>Paid via ${escapeHtml(methodLabel[order.paymentMethod] || order.paymentMethod || '-')}</div>` : ''}
+    ${paymentBlockHtml(order)}
     <div class="line"></div>
     <div class="center">${escapeHtml(layout.customFooter || 'Thank You Visit Us Again!!!')}</div>
+    ${upiQrBlockHtml(r, total)}
   `;
   openPrintWindow(body);
 }
@@ -212,6 +300,7 @@ export function printInvoiceViaBrowser(bill, restaurant) {
   const typeLabel = bill.tableNumber != null ? 'DINE IN' : 'COUNTER';
 
   const body = `
+    ${logoBlockHtml(r)}
     <div class="center bold big">${escapeHtml(name)}</div>
     ${addr ? `<div class="center muted">${escapeHtml(addr)}</div>` : ''}
     ${phone ? `<div class="center muted">Mob No: ${escapeHtml(phone)}</div>` : ''}
@@ -230,9 +319,10 @@ export function printInvoiceViaBrowser(bill, restaurant) {
     ${(gst.sgstAmount ?? 0) > 0 ? `<div class="row"><span>SGST ${(gst.sgstPercent ?? 0).toFixed(1)}%</span><span>${formatMoney(gst.sgstAmount, currency)}</span></div>` : ''}
     <div class="line"></div>
     <div class="row bold big"><span>GRAND TOTAL</span><span>${formatMoney(gst.grandTotal ?? bd.grandTotal ?? bill.totalSum ?? 0, currency)}</span></div>
-    ${paidAll ? '<div>Paid</div>' : ''}
+    <div class="center" style="margin-top:4px"><span style="display:inline-block;padding:1px 8px;background:#000;color:#fff;font-weight:bold">${paidAll ? 'PAID' : 'UNPAID'}</span></div>
     <div class="line"></div>
     <div class="center">${escapeHtml(layout.customFooter || 'Thank You Visit Us Again!!!')}</div>
+    ${upiQrBlockHtml(r, gst.grandTotal ?? bd.grandTotal ?? bill.totalSum ?? 0)}
   `;
   openPrintWindow(body);
 }

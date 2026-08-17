@@ -125,6 +125,7 @@ app = FastAPI(
 )
 
 from src.routes.mood import router as mood_router
+from src.routes.marketing import router as marketing_router
 from src.routes.chat import router as chat_router
 from src.routes.customer import router as customer_router
 from src.routes.pulse import router as pulse_router
@@ -152,6 +153,7 @@ from src.routes import connect_ingest
 from src.routes.finder import router as finder_router
 
 app.include_router(mood_router, tags=["brain"])
+app.include_router(marketing_router, tags=["brain"])
 app.include_router(chat_router, tags=["brain"])
 app.include_router(customer_router, tags=["brain"])
 app.include_router(pulse_router, tags=["brain"])

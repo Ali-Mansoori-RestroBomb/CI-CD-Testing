@@ -56,7 +56,7 @@ export default function OwnerRegister() {
     <PageLayout>
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <div className="flex justify-center"><BrandLogo size={46} showWordmark /></div>
+          <div className="flex justify-center"><BrandLogo size={72} showWordmark /></div>
           <p className="mt-2 text-sm text-gray-500">Create your restaurant account</p>
         </div>
         <Card>

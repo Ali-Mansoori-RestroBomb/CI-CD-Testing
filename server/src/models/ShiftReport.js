@@ -15,6 +15,10 @@ const ShiftReportSchema = new Schema(
     closedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     closedByName: { type: String },
     openingFloat: { type: Number, default: 0 },
+    // Cash kept in the drawer as the next day's opening float (owner enters at close).
+    // Drives the "Cash to bank" split on the extended (9 Teas-style) daily report.
+    // null = not captured (feature off, or a legacy/auto close).
+    retainedFloat: { type: Number, default: null },
     openedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     openedByName: { type: String },
     denominations: [{ note: { type: Number }, count: { type: Number } }],
@@ -35,6 +39,11 @@ const ShiftReportSchema = new Schema(
     totalRevenue: { type: Number, default: 0 },
     cancelledOrders: { type: Number, default: 0 },
     cancelledAmount: { type: Number, default: 0 },
+    /** Flash POS tokens still unpaid when this drawer closed — a warning, not a block. */
+    openTokenTabs: {
+      count: { type: Number, default: 0 },
+      total: { type: Number, default: 0 },
+    },
     notes: { type: String },
     status: { type: String, enum: ['open', 'closed'], default: 'closed' },
     // Closed by the day-end cron (drawer left open past the business-day boundary).

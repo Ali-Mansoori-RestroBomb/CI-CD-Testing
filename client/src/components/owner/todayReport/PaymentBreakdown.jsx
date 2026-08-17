@@ -24,7 +24,7 @@ export default function PaymentBreakdown({ byPayment }) {
   const total = entries.reduce((sum, e) => sum + e.revenue, 0);
 
   return (
-    <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-card">
+    <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-card max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
       <div className="mb-3 flex items-baseline justify-between">
         <h3 className="text-sm font-semibold text-gray-900">Payments</h3>
         <span className="text-xs text-gray-500">{formatMoney(total)} collected</span>

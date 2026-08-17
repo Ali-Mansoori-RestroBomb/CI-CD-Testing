@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef } from 'react';
+import MoveToTableModal from '../../components/owner/MoveToTableModal.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import { orderDisplayNo } from '../../utils/orderNumber.js';
 import { voidOrderItem, approveOrder, rejectOrder } from '../../api/orders.js';
@@ -7,6 +8,8 @@ import CancelOrderModal from '../../components/owner/CancelOrderModal.jsx';
 import { useCancelOrder, canCancelOrder } from '../../components/owner/useCancelOrder.js';
 import OrderReconcilePanel from './OrderReconcilePanel.jsx';
 import OrderHistoryList from './OrderHistoryList.jsx';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { orderGstBreakdown } from '../../utils/orderBill.js';
 
 const STATUS_COLORS = {
   pending_approval: 'warning',
@@ -341,6 +344,7 @@ export default function OrderDetailDrawer({
   printerActions,
 }) {
   const [order,               setOrder]               = useState(initialOrder);
+  const [movingToTable,       setMovingToTable]       = useState(false); // #9 move-to-table picker
   const [voidingItemId,       setVoidingItemId]       = useState(null); // which item is open for voiding
   const [approvalHandled,     setApprovalHandled]     = useState(false); // 409 friendly message
   const [approvalHandledMsg,  setApprovalHandledMsg]  = useState('');
@@ -349,6 +353,12 @@ export default function OrderDetailDrawer({
 
   const restaurantId = useAuthStore((s) => s.user?.restaurantId);
   const role         = useAuthStore((s) => s.user?.role);
+  const restaurant   = useRestaurant();
+  // Tax rows for the Payment block. Null when the outlet runs without GST.
+  const gstBreakdown = useMemo(
+    () => orderGstBreakdown(order, restaurant?.settings?.gstRatePercent),
+    [order, restaurant?.settings?.gstRatePercent],
+  );
   const canReconcile = (role === 'owner' || role === 'manager') && order?.status !== 'cancelled';
   const canViewHistory = role === 'owner' || role === 'manager';
   // Whole-order cancel flow (shared hook — settled-password gate + inventory restore).
@@ -658,12 +668,24 @@ export default function OrderDetailDrawer({
                   <span className="text-gray-700">₹{order.deliveryCharge}</span>
                 </div>
               )}
+              {/* Auto-applied combos — one line each (stacked). */}
+              {(order.appliedCombos || []).map((c) => (
+                <div key={c.offerId} className="flex justify-between text-emerald-600">
+                  <span>{c.label}{c.sets > 1 ? ` ×${c.sets}` : ''}</span>
+                  <span>-₹{c.discountAmount}</span>
+                </div>
+              ))}
               {(() => {
-                // Unified discount line: manual/preset discount OR an applied offer.
-                // order.discountAmount is written on settle (counter + dine-in); fall
-                // back to the offer's own amount for historical orders.
+                // Unified discount line for the NON-combo portion (manual/preset
+                // discount OR an applied offer). order.discountAmount is written on
+                // settle and includes combos, so subtract the combo total here to
+                // avoid double-showing. Fall back to the offer's own amount for
+                // historical orders.
+                const comboTotal = (order.appliedCombos || [])
+                  .reduce((s, c) => s + (Number(c.discountAmount) || 0), 0);
                 const discountAmt = Number(order.discountAmount) || Number(order.appliedOffer?.discountAmount) || 0;
-                if (discountAmt <= 0) return null;
+                const nonCombo = Math.round((discountAmt - comboTotal) * 100) / 100;
+                if (nonCombo <= 0) return null;
                 const label = order.manualDiscount?.name
                   || order.appliedOffer?.label
                   || order.appliedOffer?.code
@@ -671,20 +693,77 @@ export default function OrderDetailDrawer({
                 return (
                   <div className="flex justify-between text-emerald-600">
                     <span>Discount ({label})</span>
-                    <span>-₹{discountAmt}</span>
+                    <span>-₹{nonCombo}</span>
                   </div>
                 );
               })()}
+              {/* Extra charges (container, packaging, service) — taxed, so they belong
+                  above the GST rows, not folded silently into the total. */}
+              {(order.charges || []).map((c, i) => (
+                <div key={`${c.name}-${i}`} className="flex justify-between">
+                  <span className="text-gray-400">{c.name}</span>
+                  <span className="text-gray-700">₹{c.amount}</span>
+                </div>
+              ))}
+              {gstBreakdown && (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">Taxable value</span>
+                    <span className="text-gray-700">₹{gstBreakdown.taxableValue.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">CGST @ {gstBreakdown.cgstPercent.toFixed(1)}%</span>
+                    <span className="text-gray-700">₹{gstBreakdown.cgstAmount.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-400">SGST @ {gstBreakdown.sgstPercent.toFixed(1)}%</span>
+                    <span className="text-gray-700">₹{gstBreakdown.sgstAmount.toFixed(2)}</span>
+                  </div>
+                  {gstBreakdown.roundOff !== 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-gray-400">Round off</span>
+                      <span className="text-gray-700">
+                        {gstBreakdown.roundOff > 0 ? '+' : ''}{gstBreakdown.roundOff.toFixed(2)}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="flex justify-between border-t border-gray-200 pt-1 font-semibold">
                 <span className="text-gray-900">Total</span>
                 <span className="text-gray-900">₹{order.total}</span>
               </div>
-              {order.paymentMethod && (
-                <div className="flex justify-between pt-1">
-                  <span className="text-gray-400">Method</span>
-                  <span className="text-gray-700 capitalize">{order.paymentMethod}</span>
-                </div>
-              )}
+              {(() => {
+                // Split-tender bill: show the real breakdown (Cash ₹X · UPI ₹Y) instead of the
+                // bare "manual" the top-level paymentMethod collapses to for a split.
+                const LABEL = { cash: 'Cash', manual: 'Cash', upi: 'UPI', card: 'Card', online: 'Online' };
+                const splitRows = Array.isArray(order.payment?.split)
+                  ? order.payment.split.filter((r) => r && Number(r.amount) > 0)
+                  : [];
+                if (splitRows.length > 1) {
+                  return (
+                    <>
+                      <div className="flex justify-between pt-1">
+                        <span className="text-gray-400">Method</span>
+                        <span className="text-gray-700">Split</span>
+                      </div>
+                      {splitRows.map((r, i) => (
+                        <div key={i} className="flex justify-between pl-3 text-[13px]">
+                          <span className="text-gray-400">{LABEL[r.method] || r.method}</span>
+                          <span className="text-gray-600">₹{Math.round(Number(r.amount))}</span>
+                        </div>
+                      ))}
+                    </>
+                  );
+                }
+                if (!order.paymentMethod) return null;
+                return (
+                  <div className="flex justify-between pt-1">
+                    <span className="text-gray-400">Method</span>
+                    <span className="text-gray-700">{LABEL[order.paymentMethod] || order.paymentMethod}</span>
+                  </div>
+                );
+              })()}
               {order.payment?.status && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Payment status</span>
@@ -787,6 +866,18 @@ export default function OrderDetailDrawer({
                 {riders.map((r) => <option key={r._id} value={r._id}>{r.name}</option>)}
               </select>
             )}
+            {/* Takeaway/counter order that has not been settled → offer a table (#9).
+                Hidden once paid: the money is reconciled at the counter. */}
+            {(order.orderType === 'counter' || order.isTakeaway)
+              && order.payment?.status !== 'paid'
+              && !['cancelled', 'rejected'].includes(order.status) && (
+              <button
+                onClick={() => setMovingToTable(true)}
+                className="rounded-full border border-gray-300 bg-white px-5 py-2 text-[13px] font-medium text-gray-700 transition hover:bg-gray-50"
+              >
+                Move to table
+              </button>
+            )}
             {printerActions?.(order)}
             {canCancelOrder(order) && (
               <button
@@ -801,6 +892,15 @@ export default function OrderDetailDrawer({
           )}
         </div>
       </div>
+
+      {movingToTable && (
+        <MoveToTableModal
+          restaurantId={restaurantId}
+          order={order}
+          onClose={() => setMovingToTable(false)}
+          onMoved={(data) => setOrder(data.order)}
+        />
+      )}
 
       {cancel.target && (
         <CancelOrderModal

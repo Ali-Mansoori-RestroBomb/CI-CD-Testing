@@ -300,9 +300,10 @@ describe('SettleSheet', () => {
 
   it('lets the cashier add customer details when none were captured', async () => {
     const noCust = { ...baseBill, customerName: '', customerPhone: '' };
-    axios.get.mockResolvedValueOnce({ data: noCust }); // mount fetch (bill={null})
-    axios.patch.mockResolvedValueOnce({ data: { success: true, customerName: 'Asha', customerPhone: '9000000000' } });
-    axios.get.mockResolvedValueOnce({ data: { ...noCust, customerName: 'Asha', customerPhone: '9000000000' } }); // refetch after save
+    // mockResolvedValue, not …Once: the sheet also GETs loyalty/customer-search, and a
+    // stray undefined response breaks the render before the form can open.
+    axios.get.mockResolvedValue({ data: noCust });
+    axios.patch.mockResolvedValue({ data: { success: true, customerName: 'Asha', customerPhone: '9000000000' } });
 
     render(
       <SettleSheet
@@ -429,6 +430,44 @@ describe('SettleSheet mode="cart"', () => {
     );
   });
 
+  it('order mode: shows the customerName passed from the punched order (name captured at Fast POS)', () => {
+    render(
+      <SettleSheet
+        {...cartProps}
+        mode="order"
+        customerName="Meera"
+        customerPhone="9812345678"
+      />
+    );
+    // Header must surface the name + phone captured at punch time.
+    expect(screen.getByText(/Meera/)).toBeInTheDocument();
+    expect(screen.getByText(/9812345678/)).toBeInTheDocument();
+    // And the "Add customer details" prompt must NOT appear — we already have them.
+    expect(screen.queryByRole('button', { name: /add customer details/i })).not.toBeInTheDocument();
+  });
+
+  it('order mode: settle body carries the passed customerName even without re-typing', async () => {
+    const onConfirm = vi.fn();
+    render(
+      <SettleSheet
+        {...cartProps}
+        mode="order"
+        customerName="Meera"
+        customerPhone="9812345678"
+        onConfirm={onConfirm}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+    await waitFor(() =>
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ paymentMethod: 'cash', customerName: 'Meera' }),
+        null,
+        null
+      )
+    );
+  });
+
   it('does NOT call axios /bill or /bill-done in cart mode', async () => {
     const onConfirm = vi.fn();
     render(<SettleSheet {...cartProps} onConfirm={onConfirm} />);
@@ -439,5 +478,134 @@ describe('SettleSheet mode="cart"', () => {
     expect(axios.get).not.toHaveBeenCalled();
     // No POST /bill-done
     expect(axios.post).not.toHaveBeenCalled();
+  });
+});
+
+// ─── E-bill requires a customer ───────────────────────────────────────────────
+// Sending an e-bill on WhatsApp needs BOTH a name and a number: the number to send
+// it to, the name so the message and the customer record are not anonymous.
+describe('SettleSheet — Settle & e-bill customer capture', () => {
+  const noCust = { ...baseBill, customerName: '', customerPhone: '' };
+  const sessionProps = {
+    restaurantId: 'r1',
+    table: { tableId: 'tbl1', tableNumber: 3 },
+    bill: null,
+    discounts: [],
+    charges: [],
+    upiId: null,
+    ebillEnabled: true,
+    onSettled: () => {},
+    onClose: () => {},
+  };
+  const ebillBtn = () => screen.getByRole('button', { name: /settle and send e-bill/i });
+
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('asks for name AND number, naming both, when neither was captured', async () => {
+    axios.get.mockResolvedValue({ data: noCust });
+    render(<SettleSheet {...sessionProps} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^cash$/i }));
+    fireEvent.click(ebillBtn());
+
+    // prompts, and does NOT settle
+    await waitFor(() => expect(screen.getByText(/name and mobile number/i)).toBeTruthy());
+    expect(axios.post).not.toHaveBeenCalled();
+    // the form is open, ready to type into
+    expect(screen.getByLabelText(/customer name/i)).toBeTruthy();
+    expect(screen.getByLabelText(/mobile number/i)).toBeTruthy();
+  });
+
+  it('still refuses when only the number is given — the name is required too', async () => {
+    axios.get.mockResolvedValue({ data: { ...noCust, customerPhone: '9000000000' } });
+    render(<SettleSheet {...sessionProps} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^cash$/i }));
+    fireEvent.click(ebillBtn());
+
+    await waitFor(() => expect(screen.getByText(/name/i)).toBeTruthy());
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('saves what was typed and settles in one tap — no separate Save customer step', async () => {
+    axios.get.mockResolvedValue({ data: noCust });
+    axios.patch.mockResolvedValue({ data: { success: true } });
+    axios.post.mockResolvedValue({ data: { success: true } });
+
+    render(<SettleSheet {...sessionProps} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^cash$/i }));
+    fireEvent.click(ebillBtn());                       // opens the form
+    await screen.findByLabelText(/customer name/i);
+
+    fireEvent.change(screen.getByLabelText(/customer name/i), { target: { value: 'Asha' } });
+    fireEvent.change(screen.getByLabelText(/mobile number/i), { target: { value: '9000000000' } });
+    fireEvent.click(ebillBtn());                       // straight to settle
+
+    await waitFor(() => expect(axios.patch).toHaveBeenCalledWith(
+      '/restaurants/r1/tables/tbl1/session-guest',
+      expect.objectContaining({ customerName: 'Asha', customerPhone: '9000000000' }),
+    ));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+      '/restaurants/r1/tables/tbl1/bill-done',
+      expect.objectContaining({ sendEbill: true }),
+    ));
+  });
+
+  it('rejects a malformed number instead of settling', async () => {
+    axios.get.mockResolvedValue({ data: noCust });
+    render(<SettleSheet {...sessionProps} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^cash$/i }));
+    fireEvent.click(ebillBtn());
+    await screen.findByLabelText(/customer name/i);
+
+    fireEvent.change(screen.getByLabelText(/customer name/i), { target: { value: 'Asha' } });
+    fireEvent.change(screen.getByLabelText(/mobile number/i), { target: { value: '123' } });
+    fireEvent.click(ebillBtn());
+
+    // shown both inline under the field and in the error banner
+    await waitFor(() => expect(screen.getAllByText(/valid 10-digit mobile number/i).length).toBeGreaterThan(0));
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('does not demand a customer for a plain settle', async () => {
+    axios.get.mockResolvedValue({ data: noCust });
+    axios.post.mockResolvedValue({ data: { success: true } });
+
+    render(<SettleSheet {...sessionProps} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^cash$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /settle without printing/i }));
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    expect(axios.post.mock.calls[0][1].sendEbill).toBeUndefined();
+  });
+
+  it('sends the typed customer with the settle in takeaway (order) mode', async () => {
+    const onConfirm = vi.fn();
+    render(
+      <SettleSheet
+        restaurantId="r1"
+        table={{ tableId: 'tbl1', tableNumber: 3 }}
+        mode="order"
+        lineItems={[{ name: 'Chai', quantity: 1, price: 100 }]}
+        total={100}
+        discounts={[]}
+        charges={[]}
+        upiId={null}
+        ebillEnabled
+        onConfirm={onConfirm}
+        onClose={() => {}}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(ebillBtn());
+    await screen.findByLabelText(/customer name/i);
+
+    fireEvent.change(screen.getByLabelText(/customer name/i), { target: { value: 'Asha' } });
+    fireEvent.change(screen.getByLabelText(/mobile number/i), { target: { value: '9000000000' } });
+    fireEvent.click(ebillBtn());
+
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({ sendEbill: true, customerName: 'Asha', customerPhone: '9000000000' }),
+      null,
+      null,
+    ));
   });
 });

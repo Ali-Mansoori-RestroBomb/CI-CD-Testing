@@ -21,13 +21,22 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, createPaymentOrder, getOrderStatus, getPaymentConfig, placeOrder } from '../api.js';
+import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, getUpsellCheckoutSuggestions, trackUpsell, recordMarketingScan, attachOrderContact, getBestsellers, getCustomerSuggestions, placeOrder } from '../api.js';
+import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../orderStorage.js';
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
+import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated, redeemPreview } from './kioskMode.js';
+import { recordSelfOrder } from '../layouts/counterWallet.js';
+import { savePendingPayment } from '../layouts/pwaPay.js';
+import { getOrders, updateOrderStatus } from '../selfOrderWallet.js';
+import MyOrders from '../components/menu/MyOrders.jsx';
+import MoodSheet from './screens/MoodSheet.jsx';
+import UsualSheet from './screens/UsualSheet.jsx';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
+import { kioskBillTotals } from './kioskTotals.js';
 import ExitPinOverlay from './ExitPinOverlay.jsx';
 import './kiosk-theme.css';
 import AttractScreen from './screens/AttractScreen.jsx';
@@ -62,7 +71,7 @@ function findModifierGroupId(menuItem, optionId) {
 }
 
 /** Builds the payload for the existing public order endpoint from the kiosk cart. */
-function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems, customer, menuItemsById, paymentMethod, orderNote, tip }) {
+function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems, customer, menuItemsById, paymentMethod, orderNote, tip, loyaltyRedeemPoints }) {
   const items = (cartItems || []).map((line) => {
     const menuItem = menuItemsById[line.itemId];
     const selectedModifiers = (line.addOns || []).map((addOn) => ({
@@ -86,6 +95,7 @@ function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems
   return {
     restaurantId,
     orderType: 'counter',
+    intake: 'kiosk',
     tableToken,
     isTakeaway: orderType === 'takeaway',
     items,
@@ -94,15 +104,16 @@ function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems
     customerNote: orderNote?.trim() || undefined,
     tip: tip || undefined,
     paymentMethod,
+    loyaltyRedeemPoints: loyaltyRedeemPoints || undefined,
   };
 }
 
-export default function KioskApp() {
+export default function KioskApp({ mode = 'tablet' }) {
   const { restaurantId } = useParams();
   const { config, loading: configLoading, error: configError } = useKioskConfig(restaurantId);
   const cart = useKioskCart();
 
-  const [stage, setStage] = useState('attract');
+  const [stage, setStage] = useState(() => initialKioskStage(mode));
   const [orderType, setOrderType] = useState(null);
   const [customer, setCustomer] = useState({ name: '', phone: '' });
   const [orderNote, setOrderNote] = useState('');
@@ -110,7 +121,35 @@ export default function KioskApp() {
   const [counterTableToken, setCounterTableToken] = useState(null);
   const [counterError, setCounterError] = useState('');
   const [openItem, setOpenItem] = useState(null);
+  // "✨ Suggest me" (mood) flow.
+  const [showMoodSheet, setShowMoodSheet] = useState(false);
+  const [moodSuggestions, setMoodSuggestions] = useState([]);
+  const [moodLoading, setMoodLoading] = useState(false);
+  // Cart upsell ("You might also like").
+  const [upsell, setUpsell] = useState([]);
+  // Post-order "Join WhatsApp for offers" opt-in state.
+  const [optInDone, setOptInDone] = useState(false);
+  // Loyalty magnet: points banked after a no-contact customer adds their number.
+  const [pointsClaimed, setPointsClaimed] = useState(false);
+  // "↺ Your usual" (reorder) flow — phone kiosk only.
+  // Loyalty: a recognized customer's balance (+ redeem params from config) and
+  // whether they've toggled "use max" on the cart.
+  const [loyalty, setLoyalty] = useState(null); // { points, perPoint, min } | null
+  const [redeemOn, setRedeemOn] = useState(false);
+  const [usual, setUsual] = useState(null); // last_order_items | null
+  const [showUsualSheet, setShowUsualSheet] = useState(false);
+  const [usualUnavailable, setUsualUnavailable] = useState(0);
+  const [usualPrompt, setUsualPrompt] = useState(false);
+  const [usualPhone, setUsualPhone] = useState('');
+  const [usualMsg, setUsualMsg] = useState('');
   const [placedOrder, setPlacedOrder] = useState(null);
+
+  const [curated, setCurated] = useState([]); // full menu items — favourites or bestsellers
+  const [curatedLabel, setCuratedLabel] = useState('Curated for you');
+  // Self-order device wallet ("My orders") — phone (counter-QR) kiosk only; a
+  // shared wall tablet has no per-customer device to remember.
+  const [showMyOrders, setShowMyOrders] = useState(false);
+  const [myOrdersCount, setMyOrdersCount] = useState(0);
   const [orderError, setOrderError] = useState('');
   const [selfPay, setSelfPay] = useState({ active: false, qrValue: '', paid: false });
   const [exitPinOpen, setExitPinOpen] = useState(false);
@@ -125,6 +164,18 @@ export default function KioskApp() {
     });
     return map;
   }, [menu.itemsByCategory]);
+
+  // What the customer actually owes — GST-inclusive, matching the total the server
+  // stores on the order. The payment screens used to quote cart.total (pre-tax), so
+  // with GST configured they asked for less than the bill came to.
+  const payableTotal = useMemo(() => {
+    const redeemAmount = redeemOn && loyalty
+      ? redeemPreview(loyalty.points, cart.total, loyalty.perPoint, loyalty.min).amount
+      : 0;
+    return kioskBillTotals({
+      subtotal: cart.total, redeemAmount, tip, gstRatePercent: menu.gstRatePercent,
+    }).grandTotal;
+  }, [cart.total, redeemOn, loyalty, tip, menu.gstRatePercent]);
 
   // Guards PaymentScreen's auto-invoked onCounter/onSelfPay against firing
   // twice (e.g. React StrictMode's double effect-mount). Reset synchronously
@@ -210,8 +261,35 @@ export default function KioskApp() {
     setPlacedOrder(null);
     setOrderError('');
     setSelfPay({ active: false, qrValue: '', paid: false });
-    setStage('attract');
-  }, [cart, stopSelfPayPoll]);
+    setOptInDone(false);
+    setPointsClaimed(false);
+    setLoyalty(null);
+    setRedeemOn(false);
+    // Tablet returns to its attract loop; a phone (counter-QR) has no attract
+    // screen, so "start over" lands on a fresh order screen instead.
+    setStage(initialKioskStage(mode));
+  }, [cart, stopSelfPayPoll, mode]);
+
+  const handleOptIn = useCallback(() => {
+    if (!customer?.phone) return;
+    recordMarketingScan(restaurantId, { phone: customer.phone, name: customer.name, whatsappOptIn: true, surface: 'kiosk' })
+      .then(() => setOptInDone(true))
+      .catch(() => {});
+  }, [restaurantId, customer]);
+
+  // Loyalty magnet: a customer who skipped their number adds it on the token
+  // screen → attach it to the placed order so the points bank on settle.
+  const handleClaimPoints = useCallback((phone) => {
+    const orderId = placedOrder?.orderId;
+    if (!orderId || !phone) return;
+    attachOrderContact(restaurantId, orderId, { phone, name: customer?.name })
+      .then(() => {
+        setCustomer((prev) => ({ ...prev, phone }));
+        saveCustomerForRestaurant(restaurantId, { phone, name: customer?.name });
+        setPointsClaimed(true);
+      })
+      .catch(() => {});
+  }, [restaurantId, placedOrder, customer]);
 
   // Idle watchdog: any stage other than Attract is a mid-flow, potentially
   // customer-identifying state (cart contents, name/phone, payment). After
@@ -222,10 +300,192 @@ export default function KioskApp() {
   // already 'attract' is a no-op, so they never fight. Keep it idempotent if
   // TokenScreen's timer ever changes.
   useIdleReset({
-    enabled: stage !== 'attract',
+    enabled: idleEnabled(mode, stage),
     timeoutMs: IDLE_RESET_MS,
     onIdle: resetToAttract,
   });
+
+  const refreshMyOrders = useCallback(() => {
+    if (mode === 'phone' && restaurantId) setMyOrdersCount(getOrders(restaurantId).length);
+  }, [mode, restaurantId]);
+  useEffect(() => { refreshMyOrders(); }, [refreshMyOrders]);
+
+  const fetchMood = useCallback(async (params) => {
+    setMoodLoading(true);
+    try {
+      const res = await getMoodSuggestions(restaurantId, params);
+      setMoodSuggestions(Array.isArray(res?.suggestions) ? res.suggestions : []);
+    } catch (err) {
+      debug('KioskApp', 'mood suggestions failed', err);
+      setMoodSuggestions([]);
+    } finally {
+      setMoodLoading(false);
+    }
+  }, [restaurantId]);
+
+  // Whole-cart upsell suggestions — fetched on the cart stage; adapts to cart changes.
+  const cartIds = useMemo(() => cartItemIds(cart.items), [cart.items]);
+  useEffect(() => {
+    if (stage !== 'cart' || !restaurantId || cartIds.length === 0) { setUpsell([]); return; }
+    let cancelled = false;
+    getUpsellCheckoutSuggestions(restaurantId, cartIds)
+      .then((list) => { if (!cancelled) setUpsell(Array.isArray(list) ? list : []); })
+      .catch(() => { if (!cancelled) setUpsell([]); });
+    return () => { cancelled = true; };
+  }, [stage, restaurantId, cartIds]);
+
+  const onAddUpsell = useCallback((menuItemId) => {
+    const item = menuItemsById[menuItemId];
+    if (item) cart.add(item, { qty: 1 });
+    trackUpsell(restaurantId, { suggestedItemId: menuItemId, source: 'checkout_upsell' });
+  }, [menuItemsById, cart, restaurantId]);
+
+  const addMoodItem = useCallback((menuItemId) => {
+    const item = menuItemsById[menuItemId];
+    if (!item) return;
+    if (item.priceVariants?.length || item.modifierGroups?.length) {
+      setShowMoodSheet(false);
+      setOpenItem(item); // let the customer customize via ItemSheet
+    } else {
+      cart.add(item, { qty: 1 });
+    }
+  }, [menuItemsById, cart]);
+
+  // Turn an identifyCustomer result into the cart's loyalty state (balance +
+  // redeem params from kiosk-config). Only when loyalty is enabled.
+  const applyLoyaltyFromIdentify = useCallback((res) => {
+    if (!config?.loyaltyEnabled) return;
+    setLoyalty({
+      points: res?.customer?.loyaltyPoints ?? 0,
+      perPoint: config?.loyaltyRedeemPerPoint ?? 0,
+      min: config?.loyaltyMinRedeem ?? 0,
+    });
+  }, [config]);
+
+  // Auto-recognize a returning customer from this device (phone kiosk only) so
+  // the "Your usual" chip can appear silently with their last order.
+  const repeatEnabled = mode === 'phone' && Boolean(config?.repeatCustomerEnabled);
+  useEffect(() => {
+    if (!repeatEnabled || !restaurantId) return;
+    const saved = loadCustomerForRestaurant(restaurantId);
+    const phone = (saved?.phone || '').trim();
+    if (!phone) return;
+    let cancelled = false;
+    identifyCustomer(restaurantId, { phone, name: (saved?.name || '').trim() })
+      .then((res) => { if (!cancelled) { setUsual(resolveUsual(res)); applyLoyaltyFromIdentify(res); } })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [repeatEnabled, restaurantId, applyLoyaltyFromIdentify]);
+
+  // "For you" rail on the mobile kiosk menu: a recognized customer sees their
+  // favourites ("Curated for you"), everyone else sees the crowd bestsellers
+  // ("Popular here"). Resolved to full menu items so they render as tiles.
+  // Keep a live ref to the menu map so the fetch below can resolve picks to full
+  // items WITHOUT listing menuItemsById in the effect deps — its identity can
+  // change every render, which would re-fire the effect (and setCurated) in a
+  // loop. We depend only on the stable `menuLoaded` boolean instead.
+  const menuItemsByIdRef = useRef(menuItemsById);
+  menuItemsByIdRef.current = menuItemsById;
+  const menuLoaded = Object.keys(menuItemsById).length > 0;
+  const clearCurated = useCallback(() => setCurated((c) => (c.length ? [] : c)), []);
+  useEffect(() => {
+    if (mode !== 'phone' || !restaurantId || !menuLoaded) { clearCurated(); return; }
+    const saved = loadCustomerForRestaurant(restaurantId);
+    const phone = (customer?.phone || saved?.phone || '').trim();
+    let cancelled = false;
+    (async () => {
+      try {
+        if (phone) {
+          const res = await getCustomerSuggestions(restaurantId, phone);
+          const list = resolveCurated(res?.suggestions, menuItemsByIdRef.current);
+          if (cancelled) return;
+          if (list.length) { setCurated(list); setCuratedLabel('Curated for you'); return; }
+        }
+        const res = await getBestsellers(restaurantId);
+        if (cancelled) return;
+        setCurated(resolveCurated(res?.bestsellers, menuItemsByIdRef.current));
+        setCuratedLabel('Popular here');
+      } catch (err) {
+        if (!cancelled) { debug('KioskApp', 'curated fetch failed', err); clearCurated(); }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [mode, restaurantId, menuLoaded, customer?.phone, clearCurated]);
+
+  const usualEnriched = useMemo(() => (usual || []).map((it) => {
+    const item = menuItemsById[it.menuItemId];
+    return {
+      menuItemId: it.menuItemId,
+      name: it.name || item?.name,
+      quantity: it.quantity ?? it.qty ?? 1,
+      price: item?.price,
+      imageUrl: item?.imageUrl,
+      available: item ? item.isAvailable !== false : false,
+    };
+  }), [usual, menuItemsById]);
+
+  const addUsualItem = useCallback((menuItemId, qty) => {
+    const item = menuItemsById[menuItemId];
+    if (item) cart.add(item, { qty: qty || 1 });
+  }, [menuItemsById, cart]);
+
+  const addUsualAll = useCallback(() => {
+    let missing = 0;
+    (usual || []).forEach((it) => {
+      const item = menuItemsById[it.menuItemId];
+      if (item && item.isAvailable !== false) cart.add(item, { qty: it.quantity ?? it.qty ?? 1 });
+      else missing += 1;
+    });
+    setShowUsualSheet(false);
+    goTo('cart');
+    void missing;
+  }, [usual, menuItemsById, cart, goTo]);
+
+  const onYourUsual = useCallback(() => {
+    if (usual) {
+      const missing = (usual || []).filter((it) => {
+        const item = menuItemsById[it.menuItemId];
+        return !item || item.isAvailable === false;
+      }).length;
+      setUsualUnavailable(missing);
+      setShowUsualSheet(true);
+    } else {
+      setUsualMsg('');
+      setUsualPrompt(true);
+    }
+  }, [usual, menuItemsById]);
+
+  const submitUsualPhone = useCallback(async () => {
+    const phone = usualPhone.trim();
+    if (phone.length < 10) { setUsualMsg('Enter a valid mobile number.'); return; }
+    try {
+      const res = await identifyCustomer(restaurantId, { phone });
+      // Capture the number + loyalty balance regardless of order history — the
+      // same prompt backs the cart's "Add your number" (redeem) entry point.
+      saveCustomerForRestaurant(restaurantId, { phone });
+      setCustomer((prev) => ({ ...prev, phone }));
+      applyLoyaltyFromIdentify(res);
+      const items = resolveUsual(res);
+      if (items) {
+        setUsual(items);
+        setUsualPrompt(false);
+        const missing = items.filter((it) => {
+          const item = menuItemsById[it.menuItemId];
+          return !item || item.isAvailable === false;
+        }).length;
+        setUsualUnavailable(missing);
+        setShowUsualSheet(true);
+      } else if (config?.loyaltyEnabled && (res?.customer?.loyaltyPoints ?? 0) > 0) {
+        // No reorderable history, but they have points — close the prompt; the
+        // cart's redeem card now reflects their balance.
+        setUsualPrompt(false);
+      } else {
+        setUsualMsg('No past orders found for that number.');
+      }
+    } catch {
+      setUsualMsg('Could not look that up. Try again.');
+    }
+  }, [usualPhone, restaurantId, menuItemsById, applyLoyaltyFromIdentify, config]);
 
   const buildPayload = useCallback(
     (paymentMethod) =>
@@ -239,8 +499,11 @@ export default function KioskApp() {
         paymentMethod,
         orderNote,
         tip,
+        loyaltyRedeemPoints: redeemOn && loyalty
+          ? (redeemPreview(loyalty.points, cart.total, loyalty.perPoint, loyalty.min).points || undefined)
+          : undefined,
       }),
-    [restaurantId, counterTableToken, orderType, cart.items, customer, menuItemsById, orderNote, tip]
+    [restaurantId, counterTableToken, orderType, cart.items, cart.total, customer, menuItemsById, orderNote, tip, redeemOn, loyalty]
   );
 
   const handleCounterPay = useCallback(async () => {
@@ -251,7 +514,8 @@ export default function KioskApp() {
       const order = await placeOrder(buildPayload('cash'));
       if (order?.error) throw new Error(order.error);
       cart.clear();
-      setPlacedOrder({ tokenNumber: order.tokenNumber, total: order.total, paid: false });
+      if (mode === 'phone') { recordSelfOrder(restaurantId, order); refreshMyOrders(); }
+      setPlacedOrder({ orderId: order._id, tokenNumber: order.tokenNumber, total: order.total, paid: false });
       goTo('token');
     } catch (err) {
       debug('KioskApp', 'place order (counter) failed', err);
@@ -264,9 +528,15 @@ export default function KioskApp() {
   const handleSelfPayConfirmed = useCallback(() => {
     stopSelfPayPoll();
     setSelfPay({ active: false, qrValue: '', paid: false });
-    setPlacedOrder((prev) => (prev ? { ...prev, paid: true } : prev));
+    setPlacedOrder((prev) => {
+      if (prev && mode === 'phone' && prev.orderId) {
+        updateOrderStatus(restaurantId, prev.orderId, { paymentStatus: 'paid' });
+        refreshMyOrders();
+      }
+      return prev ? { ...prev, paid: true } : prev;
+    });
     goTo('token');
-  }, [stopSelfPayPoll, goTo]);
+  }, [stopSelfPayPoll, goTo, mode, restaurantId, refreshMyOrders]);
 
   const handleSelfPayFallback = useCallback(() => {
     stopSelfPayPoll();
@@ -297,7 +567,8 @@ export default function KioskApp() {
       const order = await placeOrder(buildPayload(gateway || 'cash'));
       if (order?.error) throw new Error(order.error);
       cart.clear();
-      const baseOrder = { tokenNumber: order.tokenNumber, total: order.total };
+      if (mode === 'phone') { recordSelfOrder(restaurantId, order); refreshMyOrders(); }
+      const baseOrder = { orderId: order._id, tokenNumber: order.tokenNumber, total: order.total };
 
       if (!gateway || order.status !== 'payment_pending') {
         // No online gateway configured (or the store doesn't pre-pay dine-in),
@@ -310,6 +581,8 @@ export default function KioskApp() {
       }
 
       let qrValue = `order:${order.orderNumber}`;
+      let qrDataUrl;
+      let redirectUrl;
       try {
         const paymentOrder = await createPaymentOrder(restaurantId, {
           orderId: order._id,
@@ -318,16 +591,37 @@ export default function KioskApp() {
         if (paymentOrder?.gatewayOrderId) {
           qrValue = `${gateway}:${paymentOrder.gatewayOrderId}`;
         }
+        // Redirect/QR gateways (PhonePe v2) return a scannable QR of the checkout URL.
+        if (paymentOrder?.qrDataUrl) qrDataUrl = paymentOrder.qrDataUrl;
+        if (paymentOrder?.redirectUrl) redirectUrl = paymentOrder.redirectUrl;
       } catch (err) {
         debug('KioskApp', 'self-pay gateway order failed', err);
       }
 
+      // Phone (counter-QR) kiosk: redirect the customer to the gateway's hosted
+      // checkout (their own UPI app) instead of showing an on-screen QR — the QR
+      // is the shared-tablet pattern. The unpaid order is already in the wallet;
+      // /payment/callback reconciles it to PAID on return.
+      if (shouldRedirectSelfPay(mode, redirectUrl)) {
+        savePendingPayment({
+          restaurantId,
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          tableToken: counterTableToken,
+        });
+        window.location.href = redirectUrl;
+        return;
+      }
+
       setPlacedOrder(baseOrder);
-      setSelfPay({ active: true, qrValue, paid: false });
+      setSelfPay({ active: true, qrValue, qrDataUrl, paid: false });
       selfPayPollRef.current = setInterval(async () => {
         try {
-          const status = await getOrderStatus(order.orderNumber, restaurantId);
-          if (status?.status && status.status !== 'payment_pending') {
+          // Confirm via the gateway status API (server-side); fall back to order
+          // status if the confirm endpoint is unavailable for this gateway.
+          const res = await confirmPaymentStatus(restaurantId, order._id).catch(() => null);
+          const paid = res?.status === 'paid';
+          if (paid) {
             stopSelfPayPoll();
             setSelfPay((prev) => ({ ...prev, paid: true }));
           }
@@ -421,7 +715,59 @@ export default function KioskApp() {
             onCustomize={(item) => setOpenItem(item)}
             onQuickAdd={(item) => cart.add(item, { qty: 1 })}
             onViewCart={() => goTo('cart')}
+            showSuggestMe={Boolean(config?.moodEnabled)}
+            onSuggestMe={() => { setMoodSuggestions([]); setShowMoodSheet(true); }}
+            showYourUsual={repeatEnabled}
+            onYourUsual={onYourUsual}
+            myOrdersCount={mode === 'phone' ? myOrdersCount : 0}
+            onMyOrders={mode === 'phone' ? (() => { refreshMyOrders(); setShowMyOrders(true); }) : undefined}
+            curatedItems={mode === 'phone' ? curated : []}
+            curatedLabel={curatedLabel}
           />
+          {showMoodSheet && (
+            <MoodSheet
+              presets={config?.moodPresets || []}
+              suggestions={moodSuggestions}
+              loading={moodLoading}
+              onPick={(mood) => fetchMood({ mood })}
+              onCraving={(customMood) => fetchMood({ customMood })}
+              onAddItem={addMoodItem}
+              onClose={() => setShowMoodSheet(false)}
+            />
+          )}
+          {showUsualSheet && (
+            <UsualSheet
+              items={usualEnriched}
+              onAddItem={addUsualItem}
+              onAddAll={addUsualAll}
+              onClose={() => setShowUsualSheet(false)}
+            />
+          )}
+          {usualPrompt && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-6">
+              <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+                <h3 className="text-lg font-semibold text-stone-900">Find your usual</h3>
+                <p className="mt-1 text-sm text-stone-500">Enter your mobile number to pull up your last order.</p>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  value={usualPhone}
+                  onChange={(e) => setUsualPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  placeholder="10-digit mobile"
+                  className="mt-3 w-full rounded-xl border border-stone-200 px-3 py-2.5 text-base"
+                />
+                {usualMsg && <p className="mt-2 text-xs text-amber-600">{usualMsg}</p>}
+                <div className="mt-4 flex gap-2">
+                  <button type="button" onClick={() => { setUsualPrompt(false); setUsualPhone(''); setUsualMsg(''); }} className="flex-1 rounded-xl border border-stone-200 py-2.5 text-sm font-semibold text-stone-600">
+                    Cancel
+                  </button>
+                  <button type="button" onClick={submitUsualPhone} className="flex-1 rounded-xl bg-primary-600 py-2.5 text-sm font-semibold text-white">
+                    Find
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {openItem && (
             <ItemSheet
               item={openItem}
@@ -454,6 +800,13 @@ export default function KioskApp() {
           onOrderNote={setOrderNote}
           tip={tip}
           onTip={setTip}
+          upsellSuggestions={upsell}
+          onAddUpsell={onAddUpsell}
+          loyalty={loyalty}
+          redeemOn={redeemOn}
+          onToggleRedeem={setRedeemOn}
+          onIdentify={() => { setUsualMsg(''); setUsualPrompt(true); }}
+          gstRatePercent={menu.gstRatePercent}
         />
       );
       break;
@@ -480,8 +833,9 @@ export default function KioskApp() {
     case 'payment':
       content = selfPay.active ? (
         <SelfPayQr
+          qrDataUrl={selfPay.qrDataUrl}
           qrValue={selfPay.qrValue}
-          amount={cart.total || placedOrder?.total || 0}
+          amount={payableTotal || placedOrder?.total || 0}
           timeoutSeconds={SELF_PAY_TIMEOUT_SECONDS}
           isPaid={selfPay.paid}
           onPaid={handleSelfPayConfirmed}
@@ -490,7 +844,7 @@ export default function KioskApp() {
       ) : (
         <PaymentScreen
           paymentMode={config?.paymentMode}
-          total={cart.total}
+          total={payableTotal}
           onCounter={handleCounterPay}
           onSelfPay={handleSelfPay}
         />
@@ -502,9 +856,17 @@ export default function KioskApp() {
           token={placedOrder?.tokenNumber}
           paid={Boolean(placedOrder?.paid)}
           amount={placedOrder?.total}
-          autoResetSeconds={config?.autoResetSeconds}
+          autoResetSeconds={autoResetSecondsFor(mode, config?.autoResetSeconds)}
           onReset={resetToAttract}
           onOrderMore={() => goTo('menu')}
+          pointsPreview={config?.loyaltyEnabled ? loyaltyPreview(placedOrder?.total, config?.loyaltyEarnPer100) : 0}
+          whatsappPhone={config?.whatsappAlertsEnabled && customer?.phone ? customer.phone : ''}
+          optInAvailable={Boolean(config?.marketingOptInEnabled && customer?.phone)}
+          optInDone={optInDone}
+          onOptIn={handleOptIn}
+          hasContact={Boolean(customer?.phone)}
+          pointsClaimed={pointsClaimed}
+          onClaimPoints={handleClaimPoints}
         />
       );
       break;
@@ -542,17 +904,24 @@ export default function KioskApp() {
         </div>
       )}
       {content}
-      <div
-        data-testid="kiosk-exit-hotspot"
-        aria-hidden="true"
-        className="fixed left-0 top-0 z-30 h-14 w-14"
-        onPointerDown={startExitLongPress}
-        onPointerUp={cancelExitLongPress}
-        onPointerLeave={cancelExitLongPress}
-        onPointerCancel={cancelExitLongPress}
-      />
-      {exitPinOpen && (
-        <ExitPinOverlay restaurantId={restaurantId} onExit={handleExit} onClose={closeExitPin} />
+      {mode === 'phone' && showMyOrders && (
+        <MyOrders restaurantId={restaurantId} onClose={() => setShowMyOrders(false)} />
+      )}
+      {showExitHotspot(mode) && (
+        <>
+          <div
+            data-testid="kiosk-exit-hotspot"
+            aria-hidden="true"
+            className="fixed left-0 top-0 z-30 h-14 w-14"
+            onPointerDown={startExitLongPress}
+            onPointerUp={cancelExitLongPress}
+            onPointerLeave={cancelExitLongPress}
+            onPointerCancel={cancelExitLongPress}
+          />
+          {exitPinOpen && (
+            <ExitPinOverlay restaurantId={restaurantId} onExit={handleExit} onClose={closeExitPin} />
+          )}
+        </>
       )}
     </div>
   );

@@ -61,7 +61,7 @@ function buildCsv(summary, from, to) {
 
 function SectionCard({ title, children }) {
   return (
-    <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+    <div className="bg-white rounded-xl border border-gray-200 overflow-hidden max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
       <div className="px-4 py-3 border-b border-gray-100">
         <h3 className="text-sm font-semibold text-gray-700">{title}</h3>
       </div>
@@ -214,10 +214,10 @@ export default function ExpenseReportPage() {
       {/* ── Grand total hero card + breakdown sections (only when there is data) ── */}
       {summary && !loading && grandCount > 0 && (
         <>
-          <div className="bg-white rounded-xl border border-gray-200 px-5 py-4 flex items-center justify-between">
+          <div className="bg-white rounded-xl border border-gray-200 px-5 py-4 flex items-center justify-between max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
             <div>
               <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Total Expenses</p>
-              <p className="mt-1 text-3xl font-bold text-gray-900 tabular-nums">{fmt(grandTotal)}</p>
+              <p className="mt-1 text-3xl font-bold text-gray-900 tabular-nums tracking-tight max-md:text-2xl">{fmt(grandTotal)}</p>
               <p className="mt-0.5 text-sm text-gray-400">
                 {grandCount} transaction{grandCount !== 1 ? 's' : ''} · {from} to {to}
               </p>

@@ -5,6 +5,7 @@ import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import Ingredient from '../models/Ingredient.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
+import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { putPublicObject } from '../services/storage.service.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
@@ -111,6 +112,7 @@ export async function createExpense(req, res, next) {
       category: b.category || null,
       subCategory: b.subCategory || '',
       paymentMode,
+      cashSource: paymentMode === 'cash' && b.cashSource === 'reserve' ? 'reserve' : 'drawer',
       paidTo: b.paidTo || '',
       supplierId: b.supplierId || null,
       spentBy: {
@@ -125,6 +127,16 @@ export async function createExpense(req, res, next) {
     };
 
     const created = await Expense.create(doc);
+
+    // Tick the ops checklist's expense task — only for an actual, already-approved
+    // expense: `type` here also covers 'withdrawal' and 'deposit' (neither is "an
+    // expense"), and a still-pending entry (M2 approval gate above) might yet be
+    // REJECTED. There is no un-tick for an autoSource task, so a signal that fires
+    // on the wrong type or before approval would be a permanent false positive.
+    // (fire-and-forget)
+    if (type === 'expense' && approval.status === 'approved') {
+      markAutoSatisfied(restaurantId, 'expense_recorded');
+    }
 
     // Stock purchase → add each ingredient to inventory (traceable to this expense) and
     // refresh its cost. Best-effort: a stock failure must not undo the recorded cash.
@@ -452,6 +464,16 @@ async function decide(req, res, next, status) {
       { new: true, lean: true }
     );
     if (!updated) return res.status(404).json({ error: 'No pending expense found' });
+    // Tick the ops checklist's expense task on the transition INTO approved.
+    // createExpense only fires this signal for an expense already approved at
+    // creation time (an owner entry, or a non-owner entry below threshold);
+    // an above-threshold non-owner entry is created PENDING and skipped there
+    // — this is the other half of that gate, firing once it actually clears
+    // approval instead of never at all. Still type-gated (Minor 7, round 1):
+    // a withdrawal/deposit can also sit pending here and must not tick it.
+    if (status === 'approved' && updated.type === 'expense') {
+      markAutoSatisfied(restaurantId, 'expense_recorded');
+    }
     res.json(updated);
   } catch (err) { next(err); }
 }

@@ -13,6 +13,7 @@
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import { LIVE_STATUSES, billKeyAddFields } from './orderRollup.js';
+import { tenderProjectStages } from './paymentTender.js';
 
 const PIPELINE_STATUSES = ['received', 'preparing', 'ready'];
 
@@ -93,14 +94,17 @@ export async function computeTodaySummary(restaurantId, { start, end }) {
           },
         ],
 
-        // Payment breakdown (live only). paymentMethod null → 'unpaid'.
+        // Payment breakdown (live only). Split-tender orders distribute their revenue
+        // across the methods they were actually paid with (cash/upi/…); non-split fold
+        // manual → cash. paymentMethod null → 'unpaid'.
         byPayment: [
           { $match: { status: { $in: LIVE_STATUSES } } },
+          ...tenderProjectStages(),
           {
             $group: {
-              _id: { $ifNull: ['$paymentMethod', 'unpaid'] },
+              _id: '$__tenders.method',
               orders: { $sum: 1 },
-              revenue: { $sum: { $ifNull: ['$total', 0] } },
+              revenue: { $sum: '$__tenders.amount' },
             },
           },
         ],

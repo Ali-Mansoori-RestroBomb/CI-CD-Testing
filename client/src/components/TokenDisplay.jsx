@@ -27,6 +27,11 @@ function playPickupChime() {
 
 const MAX_TOKENS = 20;
 
+/** Paid state of a counter order for the token board: 'paid' | 'collect'. */
+export function tokenPaidState(order) {
+  return order?.payment?.status === 'paid' ? 'paid' : 'collect';
+}
+
 export default function TokenDisplay({ fullScreen = false }) {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
@@ -46,7 +51,7 @@ export default function TokenDisplay({ fullScreen = false }) {
     }
     setReadyTokens((prev) => {
       if (prev.some((t) => t.token === token)) return prev;
-      return [{ token, isTakeaway, at: Date.now() }, ...prev].slice(0, MAX_TOKENS);
+      return [{ token, isTakeaway, at: Date.now(), selfOrder: order.intake === 'self_qr', paid: tokenPaidState(order) === 'paid' }, ...prev].slice(0, MAX_TOKENS);
     });
     setMakingTokens((prev) => prev.filter((t) => t.token !== token));
   }, []);
@@ -59,7 +64,7 @@ export default function TokenDisplay({ fullScreen = false }) {
     if (order.status === 'preparing') {
       setMakingTokens((prev) => {
         if (prev.some((t) => t.token === token)) return prev;
-        return [{ token, isTakeaway, at: Date.now() }, ...prev].slice(0, MAX_TOKENS);
+        return [{ token, isTakeaway, at: Date.now(), selfOrder: order.intake === 'self_qr', paid: tokenPaidState(order) === 'paid' }, ...prev].slice(0, MAX_TOKENS);
       });
     } else if (order.status === 'served' || order.status === 'delivered') {
       setReadyTokens((prev) => prev.filter((t) => t.token !== token));
@@ -83,7 +88,7 @@ export default function TokenDisplay({ fullScreen = false }) {
         for (const o of data?.orders || []) {
           const token = o.tokenNumber || o.orderNumber;
           if (!token) continue;
-          const entry = { token, isTakeaway: o.isTakeaway === true, at: Date.now() };
+          const entry = { token, isTakeaway: o.isTakeaway === true, at: Date.now(), selfOrder: o.intake === 'self_qr', paid: tokenPaidState(o) === 'paid' };
           if (o.status === 'ready') { ready.push(entry); lastChimedRef.current.add(token); }
           else if (o.status === 'preparing') making.push(entry);
         }
@@ -147,6 +152,11 @@ export default function TokenDisplay({ fullScreen = false }) {
                   #{t.token}
                 </span>
                 <span className="mt-0.5 text-[10px] text-green-600">READY</span>
+                {t.selfOrder && (
+                  <span className={`mt-0.5 rounded-full px-1.5 text-[9px] font-bold ${t.paid ? 'bg-green-200 text-green-800' : 'bg-amber-200 text-amber-800'}`}>
+                    {t.paid ? 'PAID' : 'COLLECT'}
+                  </span>
+                )}
                 {t.isTakeaway && (
                   <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="Takeaway" className="mt-0.5 text-green-600">
                     <path d="M16.5 9.4 7.55 4.24" /><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><path d="M3.27 6.96 12 12.01l8.73-5.05" /><path d="M12 22.08V12" />
@@ -174,6 +184,9 @@ export default function TokenDisplay({ fullScreen = false }) {
                 <span className={`font-semibold text-blue-700 ${fullScreen ? 'text-xl' : 'text-sm'}`}>
                   #{t.token}
                 </span>
+                {t.selfOrder && !t.paid && (
+                  <span className="rounded-full bg-amber-200 px-1 text-[8px] font-bold text-amber-800">COLLECT</span>
+                )}
                 {t.isTakeaway && (
                   <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="Takeaway" className="text-blue-600">
                     <path d="M16.5 9.4 7.55 4.24" /><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><path d="M3.27 6.96 12 12.01l8.73-5.05" /><path d="M12 22.08V12" />

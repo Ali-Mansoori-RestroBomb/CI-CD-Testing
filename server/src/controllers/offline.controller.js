@@ -1,75 +1,78 @@
-import crypto from 'node:crypto';
-import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import Order from '../models/Order.js';
-import NumberLease from '../models/NumberLease.js';
-import DailyCounter from '../models/DailyCounter.js';
 import OfflineOpAudit from '../models/OfflineOpAudit.js';
+import { isTerminalOpError } from '../utils/offlineTerminal.js';
 import { createManualOrder, settleCounterOrder, cancelOrder } from './order.controller.js';
 import { markBillDone, transferSession } from './table.controller.js';
 
-const DEFAULT_LEASE_SIZE = 200;
-const MAX_LEASE_SIZE = 500;
+/**
+ * Labels handed to offline-capable devices, in order. Skips I and O so a label can be
+ * read off a printed slip without being confused with 1 and 0.
+ */
+const DEVICE_LABELS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'.split('');
+
+/** The label after the highest one already taken; wraps to A1, B1… past 24 devices. */
+function nextLabel(taken) {
+  for (const l of DEVICE_LABELS) if (!taken.has(l)) return l;
+  for (let n = 1; n < 100; n += 1) {
+    for (const l of DEVICE_LABELS) {
+      const candidate = `${l}${n}`;
+      if (!taken.has(candidate)) return candidate;
+    }
+  }
+  return 'ZZ';
+}
 
 /**
- * POST /restaurants/:rid/offline/leases
- * Reserve disjoint ranges of order / token / invoice numbers for one device so it
- * can mint GST-safe numbers offline. Order numbers are MAX-based (skip past active
- * leases); token + invoice use atomic $inc counters.
+ * POST /restaurants/:rid/offline/device
+ *
+ * Register a device for offline punching and give it a short label (A, B, C…). The
+ * label prefixes the reference an offline order carries — "A-3" — which is what prints
+ * on the offline KOT and counter bill.
+ *
+ * This REPLACES the old lease dispenser. A lease reserved contiguous blocks of order,
+ * token and invoice numbers by advancing the live counters, so reserving 200 tokens
+ * moved the day's first customer to #201 and permanently inflated the ORD sequence.
+ * A label reserves nothing: it is an identity, it never expires, and re-registering the
+ * same deviceId is idempotent and returns the same letter.
+ *
+ * Numbers are assigned server-side at replay, from the live sequence.
  */
-export async function dispenseLeases(req, res, next) {
+export async function registerOfflineDevice(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
-    const rObjId = new mongoose.Types.ObjectId(restaurantId);
     const deviceId = String(req.body?.deviceId || '').slice(0, 100);
-    const size = Math.min(Math.max(Math.floor(Number(req.body?.size) || DEFAULT_LEASE_SIZE), 1), MAX_LEASE_SIZE);
+    if (!deviceId) return res.status(400).json({ error: 'deviceId is required' });
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.timezone').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('offlineDevices').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
-    const tz = restaurant.settings?.timezone || 'Asia/Kolkata';
 
-    // --- orderNumber range: max(existing order suffix, active lease end) + 1 ---
-    const [orderMaxAgg, leaseMaxAgg] = await Promise.all([
-      Order.aggregate([
-        { $match: { restaurantId: rObjId, orderNumber: { $regex: /^ORD-\d+$/ } } },
-        { $project: { num: { $toLong: { $arrayElemAt: [{ $split: ['$orderNumber', '-'] }, 1] } } } },
-        { $group: { _id: null, max: { $max: '$num' } } },
-      ]),
-      NumberLease.aggregate([
-        { $match: { restaurantId: rObjId, status: 'active', 'orderNumber.end': { $ne: null } } },
-        { $group: { _id: null, max: { $max: '$orderNumber.end' } } },
-      ]),
-    ]);
-    const orderStart = Math.max(orderMaxAgg[0]?.max ?? 0, leaseMaxAgg[0]?.max ?? 0) + 1;
-    const orderNumberRange = { start: orderStart, end: orderStart + size - 1 };
+    const devices = Array.isArray(restaurant.offlineDevices) ? restaurant.offlineDevices : [];
+    const existing = devices.find((d) => d.deviceId === deviceId);
+    if (existing) {
+      await Restaurant.updateOne(
+        { _id: restaurantId, 'offlineDevices.deviceId': deviceId },
+        { $set: { 'offlineDevices.$.lastSeenAt': new Date() } },
+      );
+      return res.json({ deviceId, label: existing.label });
+    }
 
-    // --- tokenNumber range: atomic $inc on today's DailyCounter ---
-    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: tz });
-    const tokenDoc = await DailyCounter.findOneAndUpdate(
-      { restaurantId, date: todayStr },
-      { $inc: { counter: size } },
-      { upsert: true, returnDocument: 'after' },
-    );
-    const tokenNumberRange = { start: tokenDoc.counter - size + 1, end: tokenDoc.counter };
-
-    // --- invoiceNumber range: atomic $inc on Restaurant.lastInvoiceNumber (dine-in GST) ---
-    const invDoc = await Restaurant.findByIdAndUpdate(
-      restaurantId,
-      { $inc: { lastInvoiceNumber: size } },
+    const label = nextLabel(new Set(devices.map((d) => d.label)));
+    // Guard the race between two first-time registrations: the filter only matches while
+    // this device is still absent, so a concurrent duplicate insert cannot happen. If it
+    // lost the race the device now exists, so re-read and return whatever it was given.
+    const updated = await Restaurant.findOneAndUpdate(
+      { _id: restaurantId, 'offlineDevices.deviceId': { $ne: deviceId } },
+      { $push: { offlineDevices: { deviceId, label, registeredAt: new Date(), lastSeenAt: new Date() } } },
       { new: true },
-    ).select('lastInvoiceNumber');
-    const invEnd = invDoc.lastInvoiceNumber;
-    const invoiceNumberRange = { start: invEnd - size + 1, end: invEnd };
+    ).select('offlineDevices').lean();
 
-    const leaseId = `lease_${crypto.randomUUID()}`;
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    await NumberLease.create({
-      restaurantId, leaseId, deviceId,
-      orderNumber: orderNumberRange, tokenNumber: tokenNumberRange, invoiceNumber: invoiceNumberRange,
-      expiresAt,
-    });
+    const mine = (updated?.offlineDevices || devices).find((d) => d.deviceId === deviceId);
+    if (mine) return res.status(201).json({ deviceId, label: mine.label });
 
-    res.status(201).json({ leaseId, deviceId, size, orderNumberRange, tokenNumberRange, invoiceNumberRange, expiresAt });
+    const reread = await Restaurant.findById(restaurantId).select('offlineDevices').lean();
+    const found = (reread?.offlineDevices || []).find((d) => d.deviceId === deviceId);
+    return res.json({ deviceId, label: found?.label || label });
   } catch (err) { next(err); }
 }
 
@@ -106,9 +109,10 @@ async function dispatchOp(parentReq, restaurantId, op) {
       _offline: {
         clientOpId: op.clientOpId,
         deviceId: op.deviceId,
-        leaseId: op.leaseId,
-        orderNumber: op.orderNumber,
-        tokenNumber: op.tokenNumber,
+        // The device's own label for this order ("A-3") — what printed on its KOT.
+        // orderNumber/tokenNumber are deliberately NOT taken from the device any more:
+        // the pre-save hook assigns them here, from the live sequence.
+        ref: op.ref,
         clientTs: op.clientTs,
       },
     };
@@ -137,7 +141,10 @@ async function dispatchOp(parentReq, restaurantId, op) {
   // replayed create_order rounds earlier in the batch). Uses the device's leased invoice #.
   if (op.opType === 'bill_done') {
     if (!op.tableId) throw new Error('bill_done: missing tableId');
-    const body = { ...(op.payload || {}), _offline: { invoiceNumber: op.invoiceNumber } };
+    // No leased invoice number: the GST invoice is built here, server-side, so it takes
+    // the next number from the live series. Nothing was printed offline that carries one —
+    // a dine-in "Settle & print" during an outage queues the op and prints on reconnect.
+    const body = { ...(op.payload || {}) };
     const { code, body: resBody } = await invokeController(markBillDone, parentReq, restaurantId, body, { tableId: String(op.tableId) });
     if (code >= 400) throw new Error(resBody?.error || `bill_done failed (${code})`);
     return { refId: resBody?.session?._id || null, orderNumber: null };
@@ -201,8 +208,16 @@ export async function replayOps(req, res, next) {
           ).catch(() => {});
           results.push({ clientOpId, status: 'duplicate', serverId: existing._id, orderNumber: existing.orderNumber });
         } else {
-          await OfflineOpAudit.create({ restaurantId, clientOpId, opType: op.opType, status: 'failed', error: String(err?.message || err), clientTs: op.clientTs }).catch(() => {});
-          results.push({ clientOpId, status: 'failed', error: String(err?.message || err) });
+          // Tell the client whether retrying is pointless. Without this every
+          // failure is retried for ever, and a queued op keeps overriding the
+          // spot map long after it can possibly apply.
+          const terminal = isTerminalOpError(err);
+          const message = String(err?.message || err);
+          await OfflineOpAudit.create({
+            restaurantId, clientOpId, opType: op.opType, status: 'failed',
+            error: message, terminal, tableId: op.tableId || null, clientTs: op.clientTs,
+          }).catch(() => {});
+          results.push({ clientOpId, status: 'failed', error: message, terminal });
         }
       }
     }

@@ -43,3 +43,35 @@ export function entryUnitOptions(baseUnit) {
   if (fam.base === 'piece') return ['piece'];
   return [subUnitFor(baseUnit), fam.base]; // ['g','kg'] / ['ml','litre']
 }
+// Family for ANY unit — base, alias, OR sub-unit like 'g' (FAMILIES is in scope).
+function _familyForUnit(u) {
+  const s = normalizeUnit(u);
+  return FAMILIES.find((f) => f.base === s || f.aliases.includes(s) || s in f.sub) || null;
+}
+// Factor to multiply a quantity in unit u by to get the family-base amount (g→0.001).
+function _factorToBase(u) {
+  const fam = _familyForUnit(u);
+  if (!fam) return null;
+  const s = normalizeUnit(u);
+  if (fam.base === s || fam.aliases.includes(s)) return 1;
+  if (s in fam.sub) return fam.sub[s];
+  return null;
+}
+// Purchase-entry unit choices for an ingredient's stock unit — both the sub-unit
+// AND the base for a measure family (['g','kg'] / ['ml','litre']) regardless of
+// which the ingredient itself is stored in; a single option otherwise.
+export function purchaseUnitOptions(unit) {
+  const fam = _familyForUnit(unit);
+  if (!fam) return [normalizeUnit(unit) || String(unit || '')];
+  if (fam.base === 'piece') return ['piece'];
+  return [Object.keys(fam.sub)[0], fam.base];
+}
+// Express `quantity` (given in fromUnit) in terms of toUnit — same measure family
+// only; unknown / cross-family pairs fall back to the entered qty (never throws).
+export function convertQuantity(quantity, fromUnit, toUnit) {
+  const q = Number(quantity) || 0;
+  const ff = _factorToBase(fromUnit);
+  const tf = _factorToBase(toUnit);
+  if (ff == null || tf == null || !tf || _familyForUnit(fromUnit) !== _familyForUnit(toUnit)) return q;
+  return Math.round((q * ff / tf) * 1e6) / 1e6; // strip float noise (2/0.001 !== 2000 exactly)
+}

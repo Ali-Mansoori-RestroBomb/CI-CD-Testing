@@ -1,4 +1,6 @@
-import { bufDoubleHeight, bufInverse, queuePrintJob } from './printer.service.js';
+import { bufDoubleHeight, bufInverse, queuePrintJob, receiptCols } from './printer.service.js';
+import MenuItem from '../models/MenuItem.js';
+import { splitKotByPrinter } from '../utils/kotRouting.js';
 import Order from '../models/Order.js';
 
 const ESC = '\x1B';
@@ -48,6 +50,7 @@ function snapshotFromOrderItems(orderItems) {
  * @returns {Buffer}  ESC/POS bytes ready for sendToPrinter()
  */
 export function buildEscPosKOT(order, restaurant, opts = {}) {
+  const cols = receiptCols(restaurant);
   const o = order?.toObject?.() ?? order;
   const items = opts.items?.length ? opts.items : snapshotFromOrderItems(o.items);
   const restaurantName = restaurant?.name || 'Restaurant';
@@ -87,16 +90,18 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
 
   if (o.staffName) parts.push(bufLine(`Server: ${o.staffName}`));
 
-  parts.push(bufLine('--------------------------------'));
+  parts.push(bufLine('-'.repeat(cols)));
 
   // Items
   let totalCount = 0;
   for (const it of items) {
     totalCount += Number(it.quantity || 0);
-    // Reserve space for `{qty}x ` prefix and the station tag so the line fits 32-col paper (58mm).
+    // Reserve space for the `{qty}x ` prefix and the station tag so the line fits
+    // the paper. Item names are double-HEIGHT only (ESC ! 0x10), not double-width,
+    // so the full column count is available.
     const tag = it.stationName ? `  [${it.stationName.toUpperCase()}]` : '';
     const prefix = `${it.quantity}x `;
-    const nameMax = Math.max(8, 32 - prefix.length - tag.length);
+    const nameMax = Math.max(8, cols - prefix.length - tag.length);
     parts.push(bufDoubleHeight(true));
     const line = `${prefix}${String(it.name || '').slice(0, nameMax)}`;
     parts.push(bufLine(line + tag));
@@ -117,7 +122,7 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
     parts.push(bufLine(''));
   }
 
-  parts.push(bufLine('--------------------------------'));
+  parts.push(bufLine('-'.repeat(cols)));
   parts.push(bufLine(`Total items: ${totalCount}`));
   parts.push(bufLine('================================'));
   parts.push(bufLine(''));
@@ -183,24 +188,68 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   // $push with { $add: [{ $size: '$kotPrints' }, 1] }.
   const sequence = opts.sequence ?? (existing.length + 1);
 
-  const buildOpts = { sequence, isReprint, items: opts.items };
-  let buffer;
-  try {
-    buffer = buildEscPosKOT(order, restaurant, buildOpts);
-  } catch (err) {
-    console.error('[kot] build failed:', err.message);
-    return { printed: false, reason: 'build_failed' };
-  }
-
   const restaurantId = restaurant._id || restaurant.id;
   const label = `KOT for ${order.orderNumber || order._id}${isReprint ? ' (reprint)' : ''}`;
 
-  try {
-    await queuePrintJob(restaurantId, buffer, { type: 'kot', printerKey: 'kot', label });
-  } catch (err) {
-    console.error('[kot] print failed:', err.message);
-    return { printed: false, reason: 'print_failed' };
+  // ── Station-wise routing (#30) ────────────────────────────────────────────
+  // Routes on the kitchen stations the owner already defines, so a station that
+  // covers several courses (e.g. Main Course + Rice/Bread) clubs onto one ticket
+  // with no extra mapping. Items carry stationName; courseOrder comes from the
+  // menu, resolved in ONE query so this works on existing orders with no migration.
+  //
+  // Gated on flags.kotStationRouting, OFF by default. Without it we ignore any
+  // printerKey sitting on the stations and fall straight through to the single
+  // kitchen ticket — a store that never asked for routing must print exactly what
+  // it printed before, even if a station was mapped to a printer at some point.
+  const stations = restaurant?.flags?.kotStationRouting ? (settings.kitchen?.stations || []) : [];
+  let routedItems = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
+  const anyRouted = stations.some((st) => st?.printerKey);
+
+  if (anyRouted) {
+    try {
+      const ids = (order.items || []).map((it) => it.menuItemId).filter(Boolean);
+      if (ids.length) {
+        const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id courseOrder').lean();
+        const courseById = new Map(menuItems.map((m) => [String(m._id), m.courseOrder]));
+        // Snapshots line up with order.items by index (both derive from it).
+        routedItems = routedItems.map((snap, i) => ({
+          ...snap,
+          courseOrder: snap.courseOrder ?? courseById.get(String(order.items?.[i]?.menuItemId)),
+        }));
+      }
+    } catch (err) {
+      // A lookup failure must not stop the kitchen getting its ticket — fall
+      // through, which routes everything to the default printer.
+      console.error('[kot] course lookup failed, routing to default:', err.message);
+    }
   }
+
+  const groups = splitKotByPrinter(routedItems, stations);
+  if (!groups.length) return { printed: false, reason: 'no_items' };
+
+  let printedAny = false;
+  for (const group of groups) {
+    let buffer;
+    try {
+      buffer = buildEscPosKOT(order, restaurant, { sequence, isReprint, items: group.items });
+    } catch (err) {
+      console.error('[kot] build failed:', err.message);
+      continue;
+    }
+    try {
+      // One ticket per printer. A failure on the dessert printer must not stop the
+      // main kitchen slip, so each is queued independently.
+      await queuePrintJob(restaurantId, buffer, {
+        type: 'kot',
+        printerKey: group.printerKey,
+        label: group.stationName ? `${label} [${group.stationName}]` : label,
+      });
+      printedAny = true;
+    } catch (err) {
+      console.error(`[kot] print failed for ${group.printerKey}:`, err.message);
+    }
+  }
+  if (!printedAny) return { printed: false, reason: 'print_failed' };
 
   // Stamp audit. For reprints we still append (audit trail), but the snapshot
   // is whatever was sent — either the explicit replay or a fresh items dump.

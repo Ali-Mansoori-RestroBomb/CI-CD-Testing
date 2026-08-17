@@ -46,3 +46,110 @@ describe('settings registry', () => {
     expect(ids).toContain('pwa-approval');
   });
 });
+
+describe('Smart features is per-store opt-in', () => {
+  // Same house rule as the two sections below: OFF everywhere, Sip & Kush first.
+  // The section itself grants nothing — its checkboxes can only switch a feature
+  // off — but a store that has not been piloted must not see it at all.
+  const kitchenSections = (r) =>
+    (getVisibleCategories(r).find((c) => c.id === 'kitchen')?.sections ?? []).map((s) => s.id);
+
+  it('is hidden for a store without the flag', () => {
+    expect(kitchenSections(base)).not.toContain('smart-features');
+  });
+
+  it('is hidden when the flag is explicitly off', () => {
+    expect(kitchenSections({ ...base, flags: { smartFeatures: false } })).not.toContain('smart-features');
+  });
+
+  it('appears for a store that has opted in', () => {
+    expect(kitchenSections({ ...base, flags: { smartFeatures: true } })).toContain('smart-features');
+  });
+
+  it('does not drag in the other flag-gated sections', () => {
+    const ids = kitchenSections({ ...base, flags: { smartFeatures: true } });
+    expect(ids).not.toContain('kot-routing');
+    expect(ids).not.toContain('kitchen-screens');
+  });
+});
+
+describe('KOT printer routing is per-store opt-in', () => {
+  // Most kitchens run one printer and one ticket. Routing is only shown to a store
+  // that has flags.kotStationRouting on; the server ignores it for everyone else.
+  const kitchenSections = (r) =>
+    (getVisibleCategories(r).find((c) => c.id === 'kitchen')?.sections ?? []).map((s) => s.id);
+
+  it('is hidden for a store without the flag', () => {
+    expect(kitchenSections(base)).not.toContain('kot-routing');
+  });
+
+  it('is hidden when the flag is explicitly off', () => {
+    expect(kitchenSections({ ...base, flags: { kotStationRouting: false } })).not.toContain('kot-routing');
+  });
+
+  it('appears for a store that has opted in', () => {
+    expect(kitchenSections({ ...base, flags: { kotStationRouting: true } })).toContain('kot-routing');
+  });
+
+  it('leaves the normal KOT settings visible either way', () => {
+    expect(kitchenSections(base)).toContain('kot');
+    expect(kitchenSections({ ...base, flags: { kotStationRouting: true } })).toContain('kot');
+  });
+});
+
+describe('Kitchen screens (Android TV) is per-store opt-in', () => {
+  // House rule: new features ship flag-gated, off everywhere, Sip & Kush first.
+  // An outlet without flags.tvKds must not see the section at all — not a
+  // disabled one, not an empty one — same shape as the kot-routing opt-in above.
+  const kitchenSections = (r) =>
+    (getVisibleCategories(r).find((c) => c.id === 'kitchen')?.sections ?? []).map((s) => s.id);
+
+  it('is absent for a store without the flag', () => {
+    expect(kitchenSections(base)).not.toContain('kitchen-screens');
+  });
+
+  it('is absent when the flag is explicitly off', () => {
+    expect(kitchenSections({ ...base, flags: { tvKds: false } })).not.toContain('kitchen-screens');
+  });
+
+  it('is present for a store that has opted in', () => {
+    expect(kitchenSections({ ...base, flags: { tvKds: true } })).toContain('kitchen-screens');
+  });
+
+  it('leaves printer-mode and the normal kitchen sections visible either way', () => {
+    expect(kitchenSections(base)).toContain('printer-mode');
+    expect(kitchenSections({ ...base, flags: { tvKds: true } })).toContain('printer-mode');
+  });
+});
+
+describe('UPI payment QR lives under Billing & charges', () => {
+  // It used to sit under Fast POS. That category is gated on the fastPos plan
+  // feature — so a store without Fast POS could not open its own UPI settings,
+  // even though `upiId` is what every printed bill turns into a scannable QR.
+  const noFastPos = { ...base, plan: { tier: 'starter', isActive: true } };
+
+  it('is registered under billing, not fast-pos', () => {
+    const cat = SETTINGS_CATEGORIES.find((c) => c.sections.some((s) => s.id === 'upi-pos'));
+    expect(cat.id).toBe('billing');
+  });
+
+  it('sits beside the payment gateways, where an owner looks for it', () => {
+    const billing = SETTINGS_CATEGORIES.find((c) => c.id === 'billing');
+    const ids = billing.sections.map((s) => s.id);
+    expect(ids.indexOf('upi-pos')).toBe(ids.indexOf('payment-gateway') - 1);
+  });
+
+  it('is reachable by a store that does NOT have Fast POS — the actual bug', () => {
+    const visible = getVisibleCategories(noFastPos);
+    expect(visible.map((c) => c.id)).not.toContain('fast-pos');
+    const billing = visible.find((c) => c.id === 'billing');
+    expect(billing.sections.map((s) => s.id)).toContain('upi-pos');
+  });
+
+  it('is gone from Fast POS for a store that DOES have it — no duplicate', () => {
+    const withFastPos = { ...base, plan: { ...base.plan, featureOverrides: { fastPos: true } } };
+    const fastPos = getVisibleCategories(withFastPos).find((c) => c.id === 'fast-pos');
+    expect(fastPos, 'fast-pos category should be visible with the feature on').toBeTruthy();
+    expect(fastPos.sections.map((s) => s.id)).not.toContain('upi-pos');
+  });
+});

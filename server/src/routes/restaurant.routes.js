@@ -6,7 +6,7 @@ import * as selfOrderQrController from '../controllers/selfOrderQr.controller.js
 import { exportData } from '../controllers/dataExport.controller.js';
 import { auditMiddleware } from '../middleware/audit.middleware.js';
 import sessionsRouter from './sessions.routes.js';
-import { cancelOrder, voidOrderItem, decrementOrderItem } from '../controllers/order.controller.js';
+import { cancelOrder, voidOrderItem, decrementOrderItem, addOrderRound, updateOrderCustomer } from '../controllers/order.controller.js';
 import kioskRoutes from './kiosk.routes.js';
 
 const router = express.Router();
@@ -18,6 +18,17 @@ router.get('/me/self-order-qr', requireOwnerOrManager, selfOrderQrController.get
 router.get('/me/self-order-qr.pdf', requireOwnerOrManager, selfOrderQrController.getSelfOrderQrPdf);
 router.patch('/me', requireOwnerOrManager, requireActivePlan, restaurantController.patchMe);
 router.post('/me/settings/test-print', requireOwner, requireActivePlan, restaurantController.testPrint);
+// Logo + its print-ready 1-bit derivatives. The client downscales and thresholds
+// the image before sending, so the payload is a ~few-KB monochrome PNG plus its
+// packed raster — comfortably inside the 1MB global JSON limit.
+router.put('/me/logo', requireOwner, restaurantController.uploadLogo);
+// Direct QR upload — the field used to demand a hosted URL (#23).
+router.put('/me/upi-qr', requireOwner, restaurantController.uploadUpiQr);
+// Name a paired print device and assign the printers it drives (#30).
+router.patch('/me/print-agent/:agentId', requireOwner, restaurantController.updatePrintAgent);
+// Exchange a password for a short-lived inventory unlock grant (#5).
+// Owner OR manager — whoever is allowed to edit stock must be able to unlock it.
+router.post('/me/inventory/unlock', requireOwnerOrManager, restaurantController.unlockInventory);
 router.patch('/me/settings/assistant', requireOwner, restaurantController.updateAssistantSettings);
 router.post('/me/push-subscription', requireOwner, restaurantController.saveOwnerPushSubscriptionHandler);
 router.post('/me/send-marketing-push', requireOwner, requireActivePlan, requirePlanFeature('push'), restaurantController.sendMarketingPush);
@@ -59,6 +70,11 @@ router.get('/me/print-agent/status', requireRestaurant, restaurantController.get
 router.post('/me/print-agent-token', requireOwnerOrManager, restaurantController.generatePrintAgentToken);
 router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantController.revokePrintAgent);
 
+// ── Kitchen screens (Android TV KDS pairing — Task 5) ──
+router.get('/me/kds-devices', requireOwnerOrManager, restaurantController.getKdsDevices);
+router.patch('/me/kds-devices/:deviceId', requireOwnerOrManager, restaurantController.updateKdsDevice);
+router.delete('/me/kds-devices/:deviceId', requireOwnerOrManager, restaurantController.revokeKdsDevice);
+
 router.use('/sessions', sessionsRouter);
 
 // ── Kiosk mode (self-order counter tablet) ──
@@ -75,5 +91,11 @@ router.post('/:restaurantId/orders/:orderId/cancel', requireTableMapOrBilling, r
 router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireTableMapOrBilling, requireActivePlan, voidOrderItem);
 // "−" on the spot sheet — remove one unit (undo an accidental extra).
 router.post('/:restaurantId/orders/:orderId/items/:itemId/decrement', requireTableMapOrBilling, requireActivePlan, decrementOrderItem);
+
+// ── Flash POS token tabs ──
+// Add a round to an open counter token ("continue order"), and label a token
+// before it is settled. Same gate as the void/decrement pair above.
+router.post('/:restaurantId/orders/:orderId/round', requireTableMapOrBilling, requireActivePlan, addOrderRound);
+router.patch('/:restaurantId/orders/:orderId/customer', requireTableMapOrBilling, requireActivePlan, updateOrderCustomer);
 
 export default router;

@@ -1,10 +1,17 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Fragment, useState, useEffect, useCallback, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Button from '../../components/ui/Button.jsx';
+import StaffAccessEditor from '../../components/owner/StaffAccessEditor.jsx';
+import StaffEditForm from '../../components/owner/StaffEditForm.jsx';
+import StaffTransferForm from '../../components/owner/StaffTransferForm.jsx';
+import { listTransferTargets } from '../../api/staff.js';
+import CustomRoleManager from '../../components/owner/CustomRoleManager.jsx';
+import ModuleAccessPicker from '../../components/owner/ModuleAccessPicker.jsx';
+import { permissionsForRole } from '../../config/roleMatrix.js';
 import Input from '../../components/ui/Input.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -22,11 +29,22 @@ export default function StaffPage() {
   const [error, setError] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [addEmail, setAddEmail] = useState('');
+  const [addPhone, setAddPhone] = useState('');
   const [addPassword, setAddPassword] = useState('');
   const [addName, setAddName] = useState('');
   const [addRole, setAddRole] = useState('manager');
   const [addLoading, setAddLoading] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
+  // Which member's module access is open for editing (#28).
+  const [accessId, setAccessId] = useState(null);
+  // Which member is open for editing (name / role / password).
+  const [editId, setEditId] = useState(null);
+  // Owner-built role presets, offered alongside the built-in roles (#28).
+  const [customRoles, setCustomRoles] = useState([]);
+  // Access for the member being added. Seeded from the chosen role, editable
+  // before they exist — otherwise a new hire is over-privileged until someone
+  // remembers to go back and trim them.
+  const [addAccess, setAddAccess] = useState(() => permissionsForRole('manager'));
   const [togglingId, setTogglingId] = useState(null);
 
   const fetchStaff = useCallback(() => {
@@ -42,6 +60,31 @@ export default function StaffPage() {
     fetchStaff();
   }, [fetchStaff]);
 
+  const fetchCustomRoles = useCallback(() => {
+    if (!restaurantId) return;
+    axios
+      .get(`/restaurants/${restaurantId}/custom-roles`)
+      .then(({ data }) => setCustomRoles(Array.isArray(data) ? data : []))
+      // A restaurant with no presets is the normal case, and a failure here
+      // must not stop the Team page loading.
+      .catch(() => {});
+  }, [restaurantId]);
+  useEffect(() => { fetchCustomRoles(); }, [fetchCustomRoles]);
+
+  // Sibling branches this member could be moved to. A restaurant outside a
+  // chain gets an empty list, and Transfer never appears — there is nowhere to
+  // move anyone to. Owner-only endpoint, so managers are not asked.
+  const [branches, setBranches] = useState([]);
+  const [transferId, setTransferId] = useState(null);
+  useEffect(() => {
+    if (!restaurantId || user?.role !== 'owner') return;
+    listTransferTargets(restaurantId)
+      .then(({ data }) => setBranches(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  }, [restaurantId, user?.role]);
+
+  const sameAccess = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+
   const roleOptions = useMemo(() => {
     const base = [
       { value: 'manager', label: 'Manager' },
@@ -55,6 +98,7 @@ export default function StaffPage() {
   }, [user?.role, canAddSupervisor, canAddCaptain, canAddAccountant]);
 
   useEffect(() => {
+    if (addRole.startsWith('custom:')) return;
     if (roleOptions.length && !roleOptions.some((o) => o.value === addRole)) {
       setAddRole(roleOptions[0].value);
     }
@@ -67,16 +111,29 @@ export default function StaffPage() {
     setAddLoading(true);
     axios
       .post(`/restaurants/${restaurantId}/staff`, {
-        email: addEmail.trim(),
+        email: addEmail.trim() || undefined,
+        phone: addPhone.trim() || undefined,
         password: addPassword,
         name: addName.trim() || undefined,
-        role: addRole,
+        // A preset supplies the base role server-side, so only one is sent.
+        ...(addRole.startsWith('custom:')
+          ? { customRoleId: addRole.slice(7) }
+          : {
+              role: addRole,
+              // Only sent when it differs from the role, so an untouched form
+              // creates an ordinary member with no override at all.
+              ...(sameAccess(addAccess, permissionsForRole(addRole))
+                ? {}
+                : { permissions: addAccess }),
+            }),
       })
       .then(() => {
         setAddEmail('');
+        setAddPhone('');
         setAddPassword('');
         setAddName('');
         setAddRole('manager');
+        setAddAccess(permissionsForRole('manager'));
         setAddOpen(false);
         fetchStaff();
       })
@@ -115,7 +172,22 @@ export default function StaffPage() {
     }
   };
 
-  const roleLabel = (r) => (r === 'manager' ? 'Manager' : r === 'supervisor' ? 'Supervisor' : r === 'cashier' ? 'Cashier' : r === 'captain' ? 'Captain' : 'Kitchen');
+  // A lookup rather than a ternary chain: the old chain had no arm for
+  // accountant or custom, so both fell through and were listed as "Kitchen".
+  const ROLE_LABELS = {
+    manager: 'Manager',
+    supervisor: 'Supervisor',
+    cashier: 'Cashier',
+    captain: 'Captain',
+    kitchen: 'Kitchen',
+    accountant: 'Accountant',
+    custom: 'Custom role',
+  };
+  const roleLabel = (r) => ROLE_LABELS[r] || r || '—';
+
+  // Deactivate / reactivate and the Access panel are all owner-only on the
+  // server. Rendering them for a manager only ever produced a 403.
+  const isOwner = user?.role === 'owner';
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -137,13 +209,22 @@ export default function StaffPage() {
         <form onSubmit={handleAdd} className="mb-6 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <h3 className="mb-3 text-lg font-semibold text-gray-900">New staff member</h3>
           <div className="grid gap-3 sm:grid-cols-2">
+            {/* Either identity is enough. Most floor staff have a phone and no
+                email, and demanding one only made owners invent addresses. */}
+            <Input
+              type="tel"
+              label="Phone"
+              value={addPhone}
+              onChange={(e) => setAddPhone(e.target.value)}
+              inputMode="numeric"
+              placeholder="9876543210"
+            />
             <Input
               type="email"
               label="Email"
               value={addEmail}
               onChange={(e) => setAddEmail(e.target.value)}
-              required
-              placeholder="staff@example.com"
+              placeholder="staff@example.com (optional)"
             />
             <Input
               type="password"
@@ -151,7 +232,9 @@ export default function StaffPage() {
               value={addPassword}
               onChange={(e) => setAddPassword(e.target.value)}
               required
-              placeholder="••••••••"
+              minLength={8}
+              autoComplete="new-password"
+              placeholder="At least 8 characters"
             />
             <Input
               label="Name (optional)"
@@ -163,21 +246,46 @@ export default function StaffPage() {
               <label className="mb-1 block text-sm font-medium text-gray-700">Role</label>
               <select
                 value={addRole}
-                onChange={(e) => setAddRole(e.target.value)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setAddRole(v);
+                  // Reseed from the new role; keeping the old ticks would carry
+                  // access across a role the owner just moved away from.
+                  if (!v.startsWith('custom:')) setAddAccess(permissionsForRole(v));
+                }}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
                 title={roleOptions.find((o) => o.value === addRole)?.title}
               >
-                {roleOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value} title={opt.title}>
-                    {opt.label}
-                  </option>
-                ))}
+                <optgroup label="Built-in roles">
+                  {roleOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value} title={opt.title}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+                {customRoles.length > 0 && (
+                  <optgroup label="Custom roles">
+                    {customRoles.map((r) => (
+                      <option key={r._id} value={`custom:${r._id}`}>{r.name}</option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               {addRole === 'captain' && (
                 <p className="mt-1 text-xs text-gray-500">Manages room service approval queue.</p>
               )}
             </div>
           </div>
+          {!addRole.startsWith('custom:') && (
+            <div className="mt-3">
+              <p className="mb-1 text-sm font-medium text-gray-700">
+                Access {sameAccess(addAccess, permissionsForRole(addRole))
+                  ? `— standard for ${addRole}`
+                  : '— customised for this person'}
+              </p>
+              <ModuleAccessPicker value={addAccess} onChange={setAddAccess} />
+            </div>
+          )}
           <Button type="submit" variant="primary" loading={addLoading} className="mt-3">
             Add
           </Button>
@@ -201,9 +309,13 @@ export default function StaffPage() {
             </thead>
             <tbody className="divide-y divide-gray-200 bg-white">
               {staff.map((s) => (
-                <tr key={s._id}>
+                <Fragment key={s._id}>
+                <tr>
                   <td className="px-4 py-3 text-sm text-gray-900">{s.name || '—'}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600">{s.email}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600">
+                    {s.phone && <span className="block">{s.phone}</span>}
+                    {s.email && <span className="block text-xs text-gray-400">{s.email}</span>}
+                  </td>
                   <td className="px-4 py-3 text-sm text-gray-600">{roleLabel(s.role)}</td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-medium ${
@@ -216,30 +328,123 @@ export default function StaffPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right space-x-2">
-                    <button
-                      onClick={() => handleToggleActive(s)}
-                      disabled={togglingId === s._id}
-                      className={`text-xs ${
-                        s.isActive !== false ? 'text-orange-500' : 'text-blue-500'
-                      } hover:underline disabled:opacity-40`}
-                    >
-                      {togglingId === s._id
-                        ? 'Updating...'
-                        : s.isActive !== false ? 'Deactivate' : 'Reactivate'}
-                    </button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      loading={deleteId === s._id}
-                      onClick={() => handleDelete(s._id)}
-                    >
-                      Remove
-                    </Button>
+                    {isOwner && (
+                      <button
+                        onClick={() => handleToggleActive(s)}
+                        disabled={togglingId === s._id}
+                        className={`text-xs ${
+                          s.isActive !== false ? 'text-orange-500' : 'text-blue-500'
+                        } hover:underline disabled:opacity-40`}
+                      >
+                        {togglingId === s._id
+                          ? 'Updating...'
+                          : s.isActive !== false ? 'Deactivate' : 'Reactivate'}
+                      </button>
+                    )}
+                    {/* A manager may not edit or remove a manager or an
+                        accountant — the server refuses, so the button should
+                        not be there to press. */}
+                    {(isOwner || !['manager', 'accountant'].includes(s.role)) && (
+                      <>
+                        <button
+                          onClick={() => { setEditId(editId === s._id ? null : s._id); setAccessId(null); setTransferId(null); }}
+                          className="text-xs text-blue-600 hover:underline"
+                        >
+                          Edit
+                        </button>
+                        {/* Only where there is somewhere to move them to. */}
+                        {branches.length > 0 && (
+                          <button
+                            onClick={() => { setTransferId(transferId === s._id ? null : s._id); setEditId(null); setAccessId(null); }}
+                            className="text-xs text-blue-600 hover:underline"
+                          >
+                            Transfer
+                          </button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          loading={deleteId === s._id}
+                          onClick={() => handleDelete(s._id)}
+                        >
+                          Remove
+                        </Button>
+                      </>
+                    )}
+                    {isOwner && (
+                      <button
+                        onClick={() => { setAccessId(accessId === s._id ? null : s._id); setEditId(null); }}
+                        className="text-xs text-blue-600 hover:underline"
+                      >
+                        {(s.permissions || []).length > 0 ? `Access (${s.permissions.length})` : 'Access'}
+                      </button>
+                    )}
                   </td>
                 </tr>
+                {/* Directly beneath the member's own row (#28). Rendered after
+                    the whole list instead, it opened at the foot of the table —
+                    off-screen on a long team, which reads as nothing happening. */}
+                {editId === s._id && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-3">
+                      <StaffEditForm
+                        restaurantId={restaurantId}
+                        member={s}
+                        roleOptions={roleOptions}
+                        customRoles={customRoles}
+                        onSaved={() => { setEditId(null); fetchStaff(); }}
+                        onCancel={() => setEditId(null)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                {transferId === s._id && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-3">
+                      <StaffTransferForm
+                        restaurantId={restaurantId}
+                        member={s}
+                        branches={branches}
+                        onDone={(branch) => {
+                          setTransferId(null);
+                          setError('');
+                          fetchStaff();
+                          window.alert(`${s.name || s.email} now works at ${branch.name}.`);
+                        }}
+                        onCancel={() => setTransferId(null)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                {accessId === s._id && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-3">
+                      <StaffAccessEditor
+                        restaurantId={restaurantId}
+                        member={s}
+                        onSaved={() => { setAccessId(null); fetchStaff(); }}
+                        onCancel={() => setAccessId(null)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Owner-built role presets (#28). Owner only — a manager who could edit a
+          preset could widen their own access through it, which is why the write
+          endpoints are owner-gated too. */}
+      {user?.role === 'owner' && (
+        <div className="mt-6">
+          <CustomRoleManager
+            restaurantId={restaurantId}
+            roleOptions={roleOptions}
+            onChanged={() => { fetchCustomRoles(); fetchStaff(); }}
+          />
         </div>
       )}
     </div>

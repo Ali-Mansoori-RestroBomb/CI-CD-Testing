@@ -3,6 +3,19 @@ export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
+      /* Height matters as much as width for the login rail: it needs vertical
+         room specifically, and a phone in landscape is wide and short.
+
+         The two rail screens are written as complete, MUTUALLY EXCLUSIVE
+         queries rather than as `tall:` stacked with `lg:`. Stacked variants
+         land wherever Tailwind's screen ordering puts them, and a custom
+         screen sorts after `lg` — so `tall:block` would have beaten
+         `lg:hidden` and shown both rails at once on a large display. Encoding
+         both constraints in one query removes the ordering question. */
+      screens: {
+        'rail-v': { raw: '(min-width: 1024px) and (min-height: 700px)' },
+        'rail-h': { raw: '(max-width: 1023.98px) and (min-height: 700px)' },
+      },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
         chat: ['"IBM Plex Sans"', 'system-ui', '-apple-system', 'sans-serif'],
@@ -55,10 +68,99 @@ export default {
           '0%': { opacity: '0', transform: 'translateY(6px)' },
           '100%': { opacity: '1', transform: 'translateY(0)' },
         },
+        /* A bottom sheet arriving. Travels far enough to read as coming from
+           off-screen, which is where the login sheet actually sits. */
+        'sheet-rise': {
+          '0%': { opacity: '0', transform: 'translateY(28px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
+        },
+        /* The login monogram tracing itself out, then dissolving into its own
+           fill. Paired with pathLength="1" on the path, so the offset runs
+           0→1 whatever the contour's real length is. */
+        'mark-draw': {
+          '0%': { strokeDashoffset: '1', opacity: '0' },
+          '10%': { opacity: '1' },
+          '72%': { strokeDashoffset: '0', opacity: '1' },
+          '100%': { strokeDashoffset: '0', opacity: '0' },
+        },
+        /* The loader, drawn like a signature: one contour traces from its
+           start point back to it, the second follows, and only then does the
+           solid mark land. Two keyframe sets rather than one shared set with
+           a delay, because the strokes must clear TOGETHER once the logo has
+           formed — staggered delays would clear them staggered too. */
+        'mark-stroke-a': {
+          '0%': { strokeDashoffset: '1', opacity: '0' },
+          '4%': { opacity: '1' },
+          '40%': { strokeDashoffset: '0', opacity: '1' },
+          '74%': { strokeDashoffset: '0', opacity: '1' },
+          '86%': { strokeDashoffset: '0', opacity: '0' },
+          '100%': { strokeDashoffset: '0', opacity: '0' },
+        },
+        'mark-stroke-b': {
+          '0%': { strokeDashoffset: '1', opacity: '0' },
+          '32%': { strokeDashoffset: '1', opacity: '0' },
+          '36%': { opacity: '1' },
+          '70%': { strokeDashoffset: '0', opacity: '1' },
+          '74%': { strokeDashoffset: '0', opacity: '1' },
+          '86%': { strokeDashoffset: '0', opacity: '0' },
+          '100%': { strokeDashoffset: '0', opacity: '0' },
+        },
+        /* The mark solidifying as the last stroke lands. It rests at 0.12
+           rather than 0, so a frame where no animation runs still shows a
+           logo instead of nothing. */
+        'mark-form': {
+          '0%': { opacity: '0.12' },
+          '62%': { opacity: '0.12' },
+          '78%': { opacity: '1' },
+          '90%': { opacity: '1' },
+          '100%': { opacity: '0.12' },
+        },
+        /* The service rail: a trail running the length of the line, then
+           clearing so the next order can start. */
+        'rail-fill': {
+          '0%': { transform: 'scaleY(0)', opacity: '1' },
+          '62%': { transform: 'scaleY(1)', opacity: '1' },
+          '80%': { transform: 'scaleY(1)', opacity: '0' },
+          '100%': { transform: 'scaleY(0)', opacity: '0' },
+        },
+        /* The same trail, laid across instead of down. */
+        'rail-fill-x': {
+          '0%': { transform: 'scaleX(0)', opacity: '1' },
+          '62%': { transform: 'scaleX(1)', opacity: '1' },
+          '80%': { transform: 'scaleX(1)', opacity: '0' },
+          '100%': { transform: 'scaleX(0)', opacity: '0' },
+        },
+        /* A stage lighting as the trail reaches it, settling, then dimming
+           back to exactly its starting value so the loop does not jump. */
+        'station-light': {
+          '0%': { opacity: '0.25' },
+          '4%': { opacity: '1' },
+          '14%': { opacity: '0.62' },
+          '86%': { opacity: '0.62' },
+          '100%': { opacity: '0.25' },
+        },
+        /* A slow breath, so the field is not dead once everything has landed.
+           Transform only, and small enough to register as depth rather than
+           as movement. */
+        'wash-drift': {
+          '0%, 100%': { transform: 'translate3d(0, 0, 0) scale(1)' },
+          '50%': { transform: 'translate3d(0, -1.2%, 0) scale(1.05)' },
+        },
       },
       animation: {
         'bill-pulse': 'bill-pulse 1.5s ease-in-out infinite',
         'ledger-rise': 'ledger-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both',
+        'sheet-rise': 'sheet-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both',
+        'mark-draw': 'mark-draw 2.2s ease-out both',
+        'mark-stroke-a': 'mark-stroke-a 2.6s ease-in-out infinite',
+        'mark-stroke-b': 'mark-stroke-b 2.6s ease-in-out infinite',
+        'mark-form': 'mark-form 2.6s ease-out infinite',
+        'wash-drift': 'wash-drift 16s ease-in-out infinite',
+        'rail-fill': 'rail-fill 9s cubic-bezier(0.4, 0, 0.2, 1) infinite',
+        'rail-fill-x': 'rail-fill-x 9s cubic-bezier(0.4, 0, 0.2, 1) infinite',
+        /* backwards, so a staggered stage holds its dim 0% during its delay
+           instead of showing bright for a moment on first paint. */
+        'station-light': 'station-light 9s ease-out infinite backwards',
       },
     },
   },

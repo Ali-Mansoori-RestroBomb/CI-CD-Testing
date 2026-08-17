@@ -1,5 +1,5 @@
 import MenuItem from '../models/MenuItem.js';
-import { deductRecipeStock, restoreRecipeStock } from './inventory.service.js';
+import { routeOrderDeduction, routeOrderRestore } from './v2/stockRouter.js';
 import { computeSessionBill } from './sessionBill.service.js';
 import { diffFields } from './orderAudit.service.js';
 
@@ -49,8 +49,12 @@ export async function reconcileOrder(order, restaurant, payload) {
       const originalQty = item.quantity;
       item.billAdjustment = { ...(item.billAdjustment || {}), voided: true, reason: 'other', reasonNote: 'reconcile_remove', originalQty: item.quantity, originalPrice: item.price };
       itemChanges.push({ field: 'removed', from: `${item.name}×${originalQty}`, to: null });
-      try { await restoreRecipeStock([{ menuItemId: item.menuItemId, quantity: item.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' }); }
-      catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
+      try {
+        await routeOrderRestore(
+          { _id: order._id, orderType: order.orderType, items: [item] },
+          restaurantId, { referenceType: 'reconcile', partial: true },
+        );
+      } catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
       continue;
     }
     const newQty = Math.max(1, Number(want.quantity) || item.quantity);
@@ -58,10 +62,17 @@ export async function reconcileOrder(order, restaurant, payload) {
       itemChanges.push({ field: 'qty', from: `${item.name} ${item.quantity}`, to: `${item.name} ${newQty}` });
     }
     if (newQty > item.quantity) {
-      await deductRecipeStock([{ menuItemId: item.menuItemId, quantity: newQty - item.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' });
+      await routeOrderDeduction(
+        { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: newQty - item.quantity }] },
+        restaurantId, { referenceType: 'reconcile', partial: true },
+      );
     } else if (newQty < item.quantity) {
-      try { await restoreRecipeStock([{ menuItemId: item.menuItemId, quantity: item.quantity - newQty }], restaurantId, { orderId: order._id, referenceType: 'reconcile' }); }
-      catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
+      try {
+        await routeOrderRestore(
+          { _id: order._id, orderType: order.orderType, items: [{ ...item.toObject(), quantity: item.quantity - newQty }] },
+          restaurantId, { referenceType: 'reconcile', partial: true },
+        );
+      } catch (e) { console.warn('[reconcile] restore failed (non-fatal):', e?.message); }
     }
     item.quantity = newQty;
   }
@@ -69,7 +80,12 @@ export async function reconcileOrder(order, restaurant, payload) {
   // 2. Added lines (no _id).
   for (const line of desired.filter((l) => !l._id)) {
     const resolved = await resolveLine(restaurantId, line);
-    await deductRecipeStock([{ menuItemId: resolved.menuItemId, quantity: resolved.quantity }], restaurantId, { orderId: order._id, referenceType: 'reconcile' });
+    // partial: true — this line joins a bill that already paid for its box and
+    // its bill-scope rules at punch. See routeOrderDeduction.
+    await routeOrderDeduction(
+      { _id: order._id, orderType: order.orderType, items: [resolved] },
+      restaurantId, { referenceType: 'reconcile', partial: true },
+    );
     order.items.push(resolved);
     addedItems.push(order.items[order.items.length - 1]);
   }
@@ -94,7 +110,23 @@ export async function reconcileOrder(order, restaurant, payload) {
       }
     }
   }
-  if (payload.manualDiscount !== undefined) order.manualDiscount = payload.manualDiscount || undefined;
+  if (payload.manualDiscount !== undefined) {
+    // The Edit panel sends { amount, reason } — a pre-computed rupee figure and a
+    // free-text label. Store it in the shape every other writer uses (fixed type +
+    // value) instead of leaning on computeSessionBill's amount-only fallback, and
+    // keep the typed reason as `name` so the bill and drawer can label the line —
+    // the schema has no `reason` field, so it was being silently dropped.
+    const md = payload.manualDiscount;
+    const amt = Number(md?.amount);
+    order.manualDiscount = md && Number.isFinite(amt) && amt > 0
+      ? {
+          name: String(md.reason || md.name || '').trim().slice(0, 40) || undefined,
+          discountType: 'fixed',
+          value: amt,
+          amount: amt,
+        }
+      : undefined;
+  }
   if (Array.isArray(payload.charges)) {
     order.charges = payload.charges
       .filter((c) => c && typeof c.name === 'string' && c.name.trim() && Number(c.amount) > 0)
@@ -107,6 +139,13 @@ export async function reconcileOrder(order, restaurant, payload) {
   const bill = computeSessionBill(sessionProxy, [order.toObject()], gstRate);
   order.subtotal = bill.rawSubtotal;
   order.total = bill.grandTotal;
+  order.roundOff = bill.roundOff;
+  // The Orders list, the drawer's discount row and its tax rows all read
+  // discountAmount — not manualDiscount. Leaving it stale meant a discount applied
+  // here moved the total but showed no discount line, and the drawer reconciled the
+  // gap as a nonsense round-off. Every other writer (settle, punch, bill-done) sets
+  // this; reconcile did not.
+  order.discountAmount = Math.round(((bill.manualDiscountAmount || 0) + (bill.offerDiscountTotal || 0)) * 100) / 100;
   order.markModified('items');
 
   // 5. Paid delta (flag only).

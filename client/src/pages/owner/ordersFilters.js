@@ -22,4 +22,7 @@ export function activePreset(statusFilter, paymentFilter) {
 }
 
 export const PAYMENT_LABEL = { paid: 'Paid', unpaid: 'Unpaid' };
+/** How the bill was tendered. A split bill matches every method it used. */
+export const METHOD_LABEL = { cash: 'Cash', upi: 'UPI', card: 'Card', online: 'Online' };
+export const METHOD_OPTIONS = Object.entries(METHOD_LABEL).map(([value, label]) => ({ value, label }));
 export const SOURCE_LABEL = { direct: 'Direct', swiggy: 'Swiggy', zomato: 'Zomato' };

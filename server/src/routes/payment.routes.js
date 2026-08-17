@@ -18,5 +18,10 @@ router.post(
   '/restaurants/:restaurantId/payments/verify',
   paymentController.verifyPayment
 );
+// Redirect/QR-flow gateways (PhonePe v2) confirm by polling the gateway status API.
+router.post(
+  '/restaurants/:restaurantId/payments/status',
+  paymentController.confirmPaymentStatus
+);
 
 export default router;

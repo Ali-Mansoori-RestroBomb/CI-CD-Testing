@@ -38,6 +38,7 @@ import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import axios from '../../../api/axiosInstance.js';
 import { evaluateOffers } from './offerEligibility.js';
+import { rupees2 } from '../../../utils/money.js';
 import { isValidPhone } from '../../../utils/phone.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { dispatchPrint } from '../../../services/printDispatcher.js';
@@ -219,6 +220,9 @@ export default function SettleSheet({
   // cart/order-only
   lineItems,
   total: propTotal,
+  // Auto-applied combos (cart/order mode) — already subtracted from `total` by the
+  // caller; passed here only to render one transparency line per combo.
+  appliedCombos: appliedCombosProp = [],
   // order-mode only: discount already baked into `total` from when the order was punched
   // (order.discountAmount). The server REPLACES it if a new offer/discount is chosen at
   // settle, so we add it back before subtracting the new one (mirrors session replace-logic).
@@ -229,7 +233,11 @@ export default function SettleSheet({
   // loyalty
   // { enabled, balance, redeemValuePerPoint, minRedeemPoints }
   loyalty,
-  // explicit phone for cart/order mode (session mode reads from bill)
+  // explicit customer for cart/order mode (session mode reads from bill).
+  // The order/cart punch saves the customer onto the ORDER; the settle sheet must
+  // surface it so the cashier sees who the bill is for. Without customerName here,
+  // a name captured at punch (Fast POS) never appears on the settle sheet.
+  customerName: customerNameProp = '',
   customerPhone: customerPhoneProp,
   // offers
   offers = [],
@@ -339,6 +347,22 @@ export default function SettleSheet({
   const preOfferTotal = grandTotal + (applyingNewDiscount ? replacedDiscount : 0);
   const payableTotal = Math.max(0, preOfferTotal - previewOfferDiscount - manualDiscountPreview);
 
+  // Cart/order mode has no server breakdown to read, and any discount applied here
+  // moves the total — so back the tax out of the figure actually being charged.
+  // Under exclusive pricing the total is base × (1 + rate/100), so this always
+  // reconciles with the Total shown below, discount or not.
+  const settleGstRate = Number(restaurant?.settings?.gstRatePercent) || 0;
+  const payableGst = !isSession && settleGstRate > 0 && payableTotal > 0
+    ? (() => {
+        const taxable = Math.round((payableTotal / (1 + settleGstRate / 100)) * 100) / 100;
+        return {
+          taxable,
+          totalTax: Math.round((payableTotal - taxable) * 100) / 100,
+          half: settleGstRate / 2,
+        };
+      })()
+    : null;
+
   // Existing customer for this bill (session mode): the session fields first, else the customer
   // captured in Fast POS on the latest ORDER, which the dine-in punch stores on the order (not
   // the session) and the bill surfaces as `orderCustomerHint`. Without this fallback a customer
@@ -362,6 +386,7 @@ export default function SettleSheet({
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
   const effectivePhone = isSession ? billCustPhone : (orderCust?.phone || customerPhoneProp || '');
+  const effectiveName = isSession ? billCustName : (orderCust?.name || customerNameProp || '');
   const redeemBalance = effectiveLoyalty?.balance ?? 0;
   const showLoyaltyRedeem = !!(effectiveLoyalty?.enabled && effectivePhone && redeemBalance > 0);
   const redeemValuePerPoint = effectiveLoyalty?.redeemValuePerPoint ?? 0;
@@ -533,14 +558,29 @@ export default function SettleSheet({
 
   async function handleSettle(print = true, ebill = false) {
     if (!canSettle || settling) return;
-    // E-bill needs a customer phone — both session and takeaway have the in-sheet
-    // customer form, so expand it and prompt inline (no browser alert).
-    const ebillPhone = effectivePhone.trim();
-    if (ebill && !ebillPhone) {
-      setEbillWantPhone(true);
-      setShowCustForm(true);
-      setError('Add the customer’s phone number to send the e-bill.');
-      return;
+    // An e-bill needs BOTH a name and a number: the number to send it to, the name so the
+    // message and the customer record are not anonymous. Read what is currently TYPED in
+    // the in-sheet form as well as what was already saved, so the cashier does not have to
+    // press "Save customer" and then tap e-bill a second time.
+    const ebillName = (effectiveName || custName || '').trim();
+    const ebillPhone = (effectivePhone || custPhone || '').trim();
+    if (ebill) {
+      if (!ebillName || !ebillPhone) {
+        setEbillWantPhone(true);
+        setShowCustForm(true);
+        setError(
+          !ebillName && !ebillPhone ? 'Add the customer’s name and mobile number to send the e-bill.'
+            : !ebillName ? 'Add the customer’s name to send the e-bill.'
+              : 'Add the customer’s mobile number to send the e-bill.',
+        );
+        return;
+      }
+      if (!isValidPhone(ebillPhone)) {
+        setEbillWantPhone(true);
+        setShowCustForm(true);
+        setError('Enter a valid 10-digit mobile number.');
+        return;
+      }
     }
     setSettling(true);
     setError('');
@@ -569,8 +609,19 @@ export default function SettleSheet({
       // Order mode (takeaway) has no session — send the captured customer with the settle
       // so the server saves it onto the order (and uses it for the receipt + e-bill).
       if (!isSession) {
-        if (orderCust?.name) body = { ...body, customerName: orderCust.name };
-        if (ebillPhone) body = { ...body, customerPhone: ebillPhone };
+        // Preserve the customer name on settle — prefer a freshly-typed one, else the
+        // name already captured at punch (passed in), so the receipt/e-bill keep it.
+        const settleName = ebill ? ebillName : (orderCust?.name || customerNameProp);
+        const settlePhone = ebill ? ebillPhone : effectivePhone.trim();
+        if (settleName) body = { ...body, customerName: settleName };
+        if (settlePhone) body = { ...body, customerPhone: settlePhone };
+      } else if (ebill && (billCustName !== ebillName || billCustPhone !== ebillPhone)) {
+        // Session settles read the customer off the session, so a freshly-typed one has
+        // to land there before bill-done builds the e-bill.
+        await axios.patch(`/restaurants/${restaurantId}/tables/${table.tableId}/session-guest`, {
+          customerName: ebillName,
+          customerPhone: ebillPhone,
+        });
       }
 
       if (isSession) {
@@ -588,7 +639,7 @@ export default function SettleSheet({
         }
         const { data: settleRes } = await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
         if (settleRes?.luckyBill) {
-          window.alert('LUCKY BILL!\n\nThis order is FREE — collect ₹0 from the customer.');
+          window.alert('90TH CUSTOMER!\n\nThis order is FREE — collect ₹0 from the customer.');
         }
         onSettled?.();
       } else {
@@ -697,21 +748,25 @@ export default function SettleSheet({
       onClick={onClose}
     >
       <div
-        className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+        className="bg-white w-full sm:max-w-md rounded-t-2xl max-sm:rounded-t-[28px] sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col"
         style={{ maxHeight: '92dvh' }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settle-sheet-title"
       >
+        {/* Grab handle — mobile only */}
+        <div className="sm:hidden flex justify-center pt-2.5 pb-1">
+          <span className="h-1.5 w-10 rounded-full bg-gray-200" aria-hidden="true" />
+        </div>
         {/* ── Header ─────────────────────────────────────────────────── */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+        <div className="flex items-center justify-between px-4 py-3 max-sm:pt-1 border-b border-gray-100">
           <div>
             <div id="settle-sheet-title" className="text-base font-black text-gray-900">
               Settle — Spot {table.tableNumber}
             </div>
             {(() => {
-              const cName = isSession ? billCustName : orderCust?.name;
+              const cName = isSession ? billCustName : (orderCust?.name || customerNameProp);
               const cPhone = isSession ? billCustPhone : (orderCust?.phone || customerPhoneProp);
               return (cName || cPhone) ? (
                 <div className="text-xs text-gray-500 mt-0.5">
@@ -1000,7 +1055,7 @@ export default function SettleSheet({
           {/* ── Customer details — collapsible add when none captured (session or takeaway) ─── */}
           {(((isSession
               ? (!billCustName && !billCustPhone)
-              : (!orderCust && !customerPhoneProp)) || ebillWantPhone)) && (
+              : (!orderCust && !customerPhoneProp && !customerNameProp)) || ebillWantPhone)) && (
             <div className="px-4 pt-1 pb-1">
               {!showCustForm ? (
                 <button
@@ -1164,6 +1219,13 @@ export default function SettleSheet({
                 )}
               </div>
             )}
+            {/* Auto-applied combos (cart/order mode) — already baked into `total` */}
+            {!isSession && appliedCombosProp.map((c) => (
+              <div key={c.offerId} className="flex justify-between py-0.5">
+                <span className="text-xs text-emerald-700">{c.label}{c.sets > 1 ? ` ×${c.sets}` : ''}</span>
+                <span className="text-xs text-emerald-700 tabular-nums">−{rupee(c.discountAmount)}</span>
+              </div>
+            ))}
             {/* Offer discount preview in cart/order mode */}
             {!isSession && offerSelected && selectedOfferRow && selectedOfferRow.discountPreview > 0 && (
               <div className="flex justify-between py-0.5">
@@ -1178,18 +1240,33 @@ export default function SettleSheet({
             {isSession && (breakdown.charges ?? []).map((c, i) => (
               <div key={i} className="flex justify-between py-0.5">
                 <span className="text-xs text-gray-600">{c.name}</span>
-                <span className="text-xs text-gray-600 tabular-nums">+{rupee(c.amount)}</span>
+                <span className="text-xs text-gray-600 tabular-nums">+{rupees2(c.amount)}</span>
               </div>
             ))}
 
-            {/* GST (session-only) */}
+            {/* GST — session mode reads the server's breakdown; cart/order mode had no
+                tax line at all, so a counter bill never showed what tax it contained. */}
             {isSession && breakdown.totalTax > 0 && (
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-gray-500">
                   GST ({breakdown.cgstPercent}% CGST + {breakdown.sgstPercent}% SGST)
                 </span>
-                <span className="text-xs text-gray-500 tabular-nums">{rupee(breakdown.totalTax)}</span>
+                <span className="text-xs text-gray-500 tabular-nums">{rupees2(breakdown.totalTax)}</span>
               </div>
+            )}
+            {!isSession && payableGst && (
+              <>
+                <div className="flex justify-between py-0.5">
+                  <span className="text-xs text-gray-500">Taxable value</span>
+                  <span className="text-xs text-gray-500 tabular-nums">{rupees2(payableGst.taxable)}</span>
+                </div>
+                <div className="flex justify-between py-0.5">
+                  <span className="text-xs text-gray-500">
+                    GST ({payableGst.half}% CGST + {payableGst.half}% SGST)
+                  </span>
+                  <span className="text-xs text-gray-500 tabular-nums">{rupees2(payableGst.totalTax)}</span>
+                </div>
+              </>
             )}
 
             {/* Round-off (session-only) */}
@@ -1197,14 +1274,14 @@ export default function SettleSheet({
               <div className="flex justify-between py-0.5">
                 <span className="text-xs text-gray-400">Round-off</span>
                 <span className="text-xs text-gray-400 tabular-nums">
-                  {breakdown.roundOff > 0 ? '+' : ''}{breakdown.roundOff}
+                  {breakdown.roundOff > 0 ? '+' : ''}{Number(breakdown.roundOff).toFixed(2)}
                 </span>
               </div>
             )}
 
             {luckyFree && (
               <div className="mt-2 flex items-center justify-between rounded-lg bg-green-50 px-3 py-2">
-                <span className="text-sm font-bold text-green-700">Lucky bill — this order is FREE</span>
+                <span className="text-sm font-bold text-green-700">90th Customer — this order is FREE</span>
                 <span className="text-xs font-semibold text-green-600 tabular-nums">−{rupee(grandTotal)}</span>
               </div>
             )}
@@ -1238,7 +1315,7 @@ export default function SettleSheet({
                   onClick={() => setPayMode(m)}
                   aria-label={METHOD_LABELS[m] || m}
                   aria-pressed={payMode === m}
-                  className={`flex-1 rounded-xl py-2 text-sm font-black transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60
+                  className={`flex-1 rounded-xl max-sm:rounded-2xl py-2 max-sm:py-3 text-sm font-black transition-all border max-sm:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60
                     ${payMode === m
                       ? 'border-blue-600 bg-blue-50 text-blue-700'
                       : 'border-gray-200 bg-white text-gray-900 hover:bg-gray-50'
@@ -1320,13 +1397,13 @@ export default function SettleSheet({
         </div>{/* end scrollable body */}
 
         {/* ── Sticky footer: print (no payment) · Settle + Settle & print · Settle & e-bill ── */}
-        <div className="px-4 pt-2 pb-4 border-t border-gray-100 bg-white flex flex-col gap-2">
+        <div className="px-4 pt-2 pb-4 max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-gray-100 bg-white flex flex-col gap-2">
           {/* Print the bill without collecting payment — for delivery/takeaway handoff. */}
           <button
             onClick={handlePrintBill}
             disabled={printing || !canSettle}
             aria-label="Print bill without settling"
-            className="w-full flex items-center justify-center gap-2 bg-white border border-gray-300 text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-2.5 text-sm font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+            className="w-full flex items-center justify-center gap-2 bg-white border border-gray-300 text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl max-sm:rounded-2xl py-2.5 text-sm font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
             style={{ minHeight: 44 }}
           >
             <PrintIcon className="w-4 h-4" />
@@ -1337,7 +1414,7 @@ export default function SettleSheet({
               onClick={() => handleSettle(false)}
               disabled={settling || !canSettle}
               aria-label="Settle without printing"
-              className="flex-1 flex items-center justify-center bg-white border border-gray-300 text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3.5 text-base font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
+              className="flex-1 flex items-center justify-center bg-white border border-gray-300 text-gray-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl max-sm:rounded-2xl py-3.5 text-base font-bold transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60"
               style={{ minHeight: 52 }}
             >
               {settling ? 'Settling…' : 'Settle'}
@@ -1346,7 +1423,7 @@ export default function SettleSheet({
               onClick={() => handleSettle(true)}
               disabled={settling || !canSettle}
               aria-label={primaryLabel}
-              className="flex-[1.6] flex items-center justify-center gap-2 bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3.5 text-base font-black transition-colors hover:bg-green-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
+              className="flex-[1.6] flex items-center justify-center gap-2 bg-green-600 max-sm:bg-gradient-to-b max-sm:from-green-600 max-sm:to-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl max-sm:rounded-2xl py-3.5 text-base font-black transition-colors hover:bg-green-700 max-sm:shadow-[0_10px_24px_-10px_rgba(22,163,74,0.6)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/60"
               style={{ minHeight: 52 }}
             >
               <PrintIcon className="w-5 h-5" />
@@ -1358,7 +1435,7 @@ export default function SettleSheet({
               onClick={() => handleSettle(false, true)}
               disabled={settling || !canSettle}
               aria-label="Settle and send e-bill on WhatsApp"
-              className="w-full flex items-center justify-center gap-2 bg-white border border-emerald-600 text-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl py-3 text-base font-bold transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
+              className="w-full flex items-center justify-center gap-2 bg-white border border-emerald-600 text-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl max-sm:rounded-2xl py-3 text-base font-bold transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
               style={{ minHeight: 48 }}
             >
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" className="w-5 h-5" aria-hidden="true">

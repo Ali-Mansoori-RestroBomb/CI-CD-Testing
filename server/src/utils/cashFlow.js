@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Expense from '../models/Expense.js';
 import { LIVE_STATUSES } from './orderRollup.js';
+import { tenderProjectStages } from './paymentTender.js';
 
 // Cash-flow snapshot for one restaurant over a [start, end) window:
 //   cashSales        — Order.total for live, cash/manual-paid orders
@@ -12,9 +13,14 @@ import { LIVE_STATUSES } from './orderRollup.js';
 export async function computeCashFlow(restaurantId, { start, end }) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
 
+  // Split-aware: a split bill contributes only its CASH portion to cash-in-hand, not the
+  // whole total. tenderProjectStages folds manual → cash, so matching '__tenders.method' ===
+  // 'cash' captures cash orders + the cash slice of any split, and excludes the UPI/card slice.
   const [salesAgg] = await Order.aggregate([
-    { $match: { restaurantId: rid, createdAt: { $gte: start, $lt: end }, status: { $in: LIVE_STATUSES }, paymentMethod: { $in: ['cash', 'manual'] } } },
-    { $group: { _id: null, total: { $sum: { $ifNull: ['$total', 0] } } } },
+    { $match: { restaurantId: rid, createdAt: { $gte: start, $lt: end }, status: { $in: LIVE_STATUSES } } },
+    ...tenderProjectStages(),
+    { $match: { '__tenders.method': 'cash' } },
+    { $group: { _id: null, total: { $sum: '$__tenders.amount' } } },
   ]);
 
   const expAgg = await Expense.aggregate([

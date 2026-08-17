@@ -629,7 +629,12 @@ export default function TablesPage() {
             </Button>
             {!isCashier && (
               <>
-                <Button variant="secondary" as={Link} to="/onboarding">
+                {/* Spots are added and arranged on the Fast POS spot map, which owns
+                    that flow. This used to link to /onboarding, dropping a live store
+                    into "Set up your cafe — Step 1 of 5". The EMPTY-STATE buttons
+                    still go to onboarding and say "Go to Setup", which is right when
+                    nothing is set up yet. */}
+                <Button variant="secondary" as={Link} to="/qsr-pos">
                   Add {labels.tables?.toLowerCase() || 'tables'}
                 </Button>
                 <Button

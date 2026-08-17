@@ -160,6 +160,63 @@ test('deductPackaging — dine_in order skips delivery order_type rule; only bil
   assert.equal(updates[0].delta, -1);
 });
 
+// ── Dish-scope variant + orderType conditions (Radhe Desserts packaging) ──
+const bowlCakeId = new mongoose.Types.ObjectId();
+const waffleId = new mongoose.Types.ObjectId();
+const smallBowlId = new mongoose.Types.ObjectId();
+const mediumBowlId = new mongoose.Types.ObjectId();
+const wafflePlateId = new mongoose.Types.ObjectId();
+
+async function seedConditionRules() {
+  await PackagingRule.create([
+    { restaurantId, name: 'Bowl cake S', scope: 'dish', match: String(bowlCakeId),
+      variantMatch: 'small', items: [{ ingredientId: smallBowlId, quantity: 1 }], active: true },
+    { restaurantId, name: 'Bowl cake M', scope: 'dish', match: String(bowlCakeId),
+      variantMatch: 'medium', items: [{ ingredientId: mediumBowlId, quantity: 1 }], active: true },
+    { restaurantId, name: 'Waffle dine-in plate', scope: 'dish', match: String(waffleId),
+      orderTypeMatch: 'dine_in', items: [{ ingredientId: wafflePlateId, quantity: 1 }], active: true },
+    { restaurantId, name: 'Waffle delivery bowl', scope: 'dish', match: String(waffleId),
+      orderTypeMatch: 'delivery', items: [{ ingredientId: smallBowlId, quantity: 1 }], active: true },
+  ]);
+}
+
+test('variant condition — Small bowl-cake deducts small bowl only, Medium deducts medium bowl only', async () => {
+  await seedConditionRules();
+  const spy = makeSpy();
+  const order = {
+    _id: new mongoose.Types.ObjectId(), orderType: 'dine_in',
+    items: [
+      { menuItemId: bowlCakeId, variantKey: 'small', quantity: 2 },
+      { menuItemId: bowlCakeId, variantKey: 'medium', quantity: 1 },
+    ],
+  };
+  await deductPackaging(order, restaurantId, {}, spy);
+  const d = {};
+  for (const u of spy.calls[0].updates) d[String(u.ingredientId)] = u.delta;
+  assert.equal(d[String(smallBowlId)], -2, 'small bowl: -2 (2 small bowl-cakes)');
+  assert.equal(d[String(mediumBowlId)], -1, 'medium bowl: -1 (1 medium bowl-cake)');
+  assert.equal(spy.calls[0].updates.length, 2, 'exactly small + medium bowls');
+});
+
+test('orderType condition — waffle deducts waffle plate on dine_in, small bowl on delivery', async () => {
+  await seedConditionRules();
+  const spyDine = makeSpy();
+  await deductPackaging({ _id: new mongoose.Types.ObjectId(), orderType: 'dine_in',
+    items: [{ menuItemId: waffleId, quantity: 2 }] }, restaurantId, {}, spyDine);
+  const dd = {};
+  for (const u of spyDine.calls[0].updates) dd[String(u.ingredientId)] = u.delta;
+  assert.equal(dd[String(wafflePlateId)], -2, 'dine-in: waffle plate -2');
+  assert.equal(dd[String(smallBowlId)], undefined, 'dine-in: no small bowl');
+
+  const spyDel = makeSpy();
+  await deductPackaging({ _id: new mongoose.Types.ObjectId(), orderType: 'delivery',
+    items: [{ menuItemId: waffleId, quantity: 3 }] }, restaurantId, {}, spyDel);
+  const de = {};
+  for (const u of spyDel.calls[0].updates) de[String(u.ingredientId)] = u.delta;
+  assert.equal(de[String(smallBowlId)], -3, 'delivery: small bowl -3');
+  assert.equal(de[String(wafflePlateId)], undefined, 'delivery: no waffle plate');
+});
+
 test('deductPackaging — internal error does NOT propagate (non-fatal)', async () => {
   await seedRules();
   await assert.doesNotReject(

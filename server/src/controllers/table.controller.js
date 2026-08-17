@@ -8,7 +8,7 @@ import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTableQRPdf, generateWaitlistCounterQRPdf } from '../services/qr.service.js';
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
-import { buildEscPosSessionInvoice, queuePrintJob } from '../services/printer.service.js';
+import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { isValidPhone, isValidCustomerName, normalizePhone } from '../utils/phone.js';
@@ -20,10 +20,13 @@ import {
   isManualDiscountReason,
   isItemAdjustmentReason,
   ordersRawSubtotal,
+  orderRawSubtotal,
   distributeSessionTotals,
+  allocateByWeight,
   isItemVoided,
 } from '../services/sessionBill.service.js';
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
+import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
 import { isValidGstin } from '../utils/gstin.js';
 import {
   resolveCustomer as loyaltyResolveCustomer,
@@ -35,8 +38,10 @@ import { resolveAppliedOffer } from '../services/offer.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import Offer from '../models/Offer.js';
 import { resolveByRef } from '../services/notification.service.js';
+import { upsertCustomerContact } from '../services/customerContact.service.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
 import { repriceOrderLinesForZone } from '../services/zoneReprice.service.js';
+import { staffRoom, emitToBoards } from '../sockets/rooms.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -87,7 +92,7 @@ function normalizeBillPaymentSplits(body, grandTotal) {
 async function emitBillOrderUpdated(io, restaurantId, orderDoc) {
   if (!io || !orderDoc) return;
   const payload = await enrichOrderPayloadWithQueuePosition(orderDoc);
-  io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+  emitToBoards(io, restaurantId, 'order:updated', payload);
   const oid = orderDoc._id?.toString?.();
   if (oid) {
     io.of('/customer').to(`order:${oid}`).emit('order:updated', payload);
@@ -146,14 +151,17 @@ export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null,
   if (orderIds?.length) orderFilter._id = { $in: orderIds };
   const orders = await Order.find(orderFilter)
     .sort({ createdAt: 1 })
-    .select('orderNumber items subtotal total createdAt status payment appliedOffer billing charges roundOff')
+    .select('orderNumber items subtotal total createdAt status payment appliedOffer appliedCombos billing charges roundOff')
     .lean();
 
-  const restaurant = await Restaurant.findById(restaurantId)
-    .select(
-      'name legalName address addressLine2 city state stateCode pincode gstin settings.gstRatePercent settings.printerType settings.printerUrl settings.lanPrinterIp settings.lanPrinterPort settings.currency'
-    )
-    .lean();
+  // MUST be PRINT_RESTAURANT_FIELDS: this restaurant is handed to
+  // buildEscPosSessionInvoice, and the builders read these fields defensively, so a
+  // narrower projection prints a wrong bill instead of throwing. The hand-written
+  // list that used to be here omitted settings.billLayout, settings.paperWidth and
+  // paymentConfig — so the settled bill ignored the Receipt designer's business
+  // name and address, printed 32 columns on a store set to 80mm, and left the UPI
+  // QR off entirely. All three were configured correctly; none of it survived here.
+  const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
   if (!restaurant) return null;
 
   const gstRate = restaurant?.settings?.gstRatePercent;
@@ -242,8 +250,15 @@ export async function list(req, res, next) {
     const restaurant = await getRestaurantWithSlug(restaurantId, 'name slug');
     const tables = await Table.find({ restaurantId }).sort({ tableNumber: 1 }).lean();
     const slug = restaurant?.slug;
+    // `hasOpenSession` is the same signal the move-to-table guard uses, so the
+    // free-table picker and the server agree on what "free" means. Additive: one
+    // query over a small collection, and existing consumers can ignore it.
+    const openSessions = await TableSession.find({ restaurantId, endedAt: null })
+      .select('tableId').lean();
+    const occupied = new Set(openSessions.map((s) => String(s.tableId)));
     const tablesWithQrUrl = tables.map((t) => ({
       ...t,
+      hasOpenSession: occupied.has(String(t._id)),
       qrUrl: t.qrToken ? getQrUrlForToken(restaurantId, t.qrToken, slug, t.tableType) : t.qrUrl,
     }));
     res.json(tablesWithQrUrl);
@@ -622,7 +637,7 @@ export async function getTableBill(req, res, next) {
       status: { $ne: 'cancelled' },
     })
       .sort({ createdAt: 1 })
-      .select('orderNumber items subtotal total createdAt status appliedOffer _id charges roundOff')
+      .select('orderNumber items subtotal total createdAt status appliedOffer appliedCombos _id charges roundOff')
       .lean();
 
     const subtotalSum = orders.reduce((sum, o) => sum + (o.subtotal ?? 0), 0);
@@ -919,7 +934,7 @@ export async function markBillDone(req, res, next) {
       orderType: { $in: SESSION_ORDER_TYPES },
       status: { $ne: 'cancelled' },
     })
-      .select('items appliedOffer')
+      .select('items appliedOffer appliedCombos')
       .lean();
 
     // One restaurant read for the whole settle (settings + plan + flags + name) — was 3 separate findByIds.
@@ -1038,7 +1053,7 @@ export async function markBillDone(req, res, next) {
       if (newCount > 0 && newCount % everyN === 0) {
         luckyBillHit = true;
         sessionDoc.manualDiscount = {
-          name: 'Lucky bill — FREE',
+          name: '90th Customer — FREE',
           discountType: 'percentage',
           value: 100,
           reason: 'other',                 // enum-safe; label lives in name/reasonNote
@@ -1059,7 +1074,9 @@ export async function markBillDone(req, res, next) {
     // read order.total / order.discountAmount, not the session. The session-level
     // discount is distributed across rounds proportional to raw subtotal so the parts
     // sum exactly to the session grandTotal (correct for flat/capped discounts).
-    if (sessionDoc.discountAmount > 0 && orders.length) {
+    // Always redistribute, discount or not: the rounds' own totals are taxed per
+    // round and must be replaced by their share of this ONE bill.
+    if (orders.length) {
       const perOrder = distributeSessionTotals(orders, grandTotal, sessionDoc.discountAmount);
       const manualLabel = (billForSession.manualDiscountAmount || 0) > 0
         ? (sessionDoc.manualDiscount?.presetName
@@ -1094,7 +1111,8 @@ export async function markBillDone(req, res, next) {
 
     const now = new Date();
     const closedBy = req.user?.id?.toString() || req.user?._id?.toString() || 'owner';
-    const primaryMethod = splits.length > 1 ? 'manual' : splits[0].method;
+    const isSplitTender = splits.length > 1;
+    const primaryMethod = isSplitTender ? 'manual' : splits[0].method;
 
     sessionDoc.payment = sessionDoc.payment || {};
     sessionDoc.payment.status = 'paid';
@@ -1109,15 +1127,46 @@ export async function markBillDone(req, res, next) {
     // meal otherwise keep no paymentMethod, so order-level reports (Cash Register live
     // drawer, today-summary byPayment) miscount the sale — e.g. a cash bill lands in
     // "online". primaryMethod is 'manual' for split payments (folds into cash downstream).
-    await Order.updateMany(
-      { restaurantId, sessionId: sessionDoc._id, status: { $ne: 'cancelled' } },
-      { $set: {
-        paymentMethod: primaryMethod,
-        'payment.status': 'paid',
-        'payment.method': primaryMethod, // enum now includes upi/card/online (see Order.js)
-        'payment.paidAt': now,
-      } },
-    );
+    if (isSplitTender) {
+      // Split tender: the breakdown lives session-wide but every money report aggregates
+      // per ORDER, so allocate each method's ₹ across this session's orders proportional to
+      // their raw subtotal (largest-remainder → parts sum exactly to each method's total).
+      // Each order carries its share on `payment.split`; split-aware reporting distributes
+      // the order's revenue across those methods instead of folding the whole bill into cash.
+      const weights = orders.map((o) => orderRawSubtotal(o));
+      const perMethodParts = splits.map((s) => allocateByWeight(weights, s.amount));
+      await Order.bulkWrite(
+        orders.map((o, i) => {
+          const orderSplit = splits
+            .map((s, si) => ({ method: s.method, amount: perMethodParts[si][i] }))
+            .filter((r) => r.amount > 0);
+          return {
+            updateOne: {
+              filter: { _id: o._id },
+              update: { $set: {
+                paymentMethod: primaryMethod,
+                'payment.status': 'paid',
+                'payment.method': primaryMethod,
+                'payment.paidAt': now,
+                'payment.split': orderSplit,
+              } },
+            },
+          };
+        }),
+        { ordered: false },
+      );
+    } else {
+      await Order.updateMany(
+        { restaurantId, sessionId: sessionDoc._id, status: { $ne: 'cancelled' } },
+        { $set: {
+          paymentMethod: primaryMethod,
+          'payment.status': 'paid',
+          'payment.method': primaryMethod, // enum now includes upi/card/online (see Order.js)
+          'payment.paidAt': now,
+          'payment.split': splits, // single-tender: one row (mirrors session)
+        } },
+      );
+    }
 
     // Phase 2: when spot-map ordering is on, settling auto-serves any still-open items.
     const rstFlags = restaurantRow; // reuse the settle's restaurant read
@@ -1141,6 +1190,16 @@ export async function markBillDone(req, res, next) {
     sessionDoc.endedAt = now;
     sessionDoc.closedBy = closedBy;
     await sessionDoc.save();
+
+    // Propagate the session's customer name onto the Customer record at settle too — covers
+    // names captured via the PWA (no patchSessionGuest call). Blank-fill, best-effort.
+    if (sessionDoc.customerPhone) {
+      try {
+        await upsertCustomerContact(restaurantId, { phone: sessionDoc.customerPhone, name: sessionDoc.customerName });
+      } catch (e) {
+        console.error('[markBillDone] customer contact upsert failed:', e?.message);
+      }
+    }
 
     // ---------- Offer post-save: bump usageCount + record redemption ----------
     if (billAppliedOffer?.offerId) {
@@ -1229,7 +1288,7 @@ export async function markBillDone(req, res, next) {
     // invoice number), thermal print and WhatsApp e-bill are best-effort — the block was
     // already guarded ("nothing here can break the HTTP response"); deferring it keeps that
     // posture and stops a slow print/PDF from blocking the settle response.
-    res.json({ success: true, session: sessionDoc, grandTotal, luckyBill: luckyBillHit, message: luckyBillHit ? 'Lucky bill — this one is FREE!' : 'Bill marked paid; table is free.' });
+    res.json({ success: true, session: sessionDoc, grandTotal, luckyBill: luckyBillHit, message: luckyBillHit ? '90th Customer — this one is FREE!' : 'Bill marked paid; table is free.' });
 
     const wantPrint = req.body?.print !== false; // "Settle" sends print:false; "Settle & print" omits it
     const wantEbill = !!(req.body?.sendEbill && restaurantRow?.settings?.whatsapp?.ebillEnabled && sessionDoc.customerPhone);
@@ -1239,8 +1298,10 @@ export async function markBillDone(req, res, next) {
       // Build the tax invoice PDF ONCE and reuse it for both the thermal print and the e-bill.
       let invoiceResult = null;
       try {
-        const offlineInv = req._offlineReplay ? req.body?._offline?.invoiceNumber : undefined;
-        invoiceResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), offlineInv ? { invoiceNumber: offlineInv } : {});
+        // No offline invoice number override. This runs server-side even on replay, so it
+        // takes the next number from the live GST series — the device never printed an
+        // invoice during the outage, so there is no issued number to honour.
+        invoiceResult = await buildInvoiceBuffer(restaurantId, String(table._id), null, String(sessionDoc._id), {});
       } catch (invErr) {
         console.error('[markBillDone] invoice build failed (settle already committed):', invErr.message);
       }
@@ -1350,6 +1411,17 @@ export async function patchSessionGuest(req, res, next) {
 
     if (!session) return res.status(404).json({ error: 'No open session for this table' });
 
+    // The name must also land on the Customer record (Customers page) — not only the
+    // session. Blank-fill so a loyalty-created, name-less customer gets named without
+    // clobbering an existing real name. Best-effort: never fail the save on this.
+    if (session.customerPhone) {
+      try {
+        await upsertCustomerContact(restaurantId, { phone: session.customerPhone, name: session.customerName });
+      } catch (e) {
+        console.error('[patchSessionGuest] customer contact upsert failed:', e?.message);
+      }
+    }
+
     const io = req.app.get('io');
     emitSessionBillUpdated(io, restaurantId, table._id);
 
@@ -1403,7 +1475,7 @@ export async function postManualDiscount(req, res, next) {
       orderType: { $in: SESSION_ORDER_TYPES },
       status: { $ne: 'cancelled' },
     })
-      .select('items appliedOffer')
+      .select('items appliedOffer appliedCombos')
       .lean();
 
     let offerDiscountTotal = 0;
@@ -1659,11 +1731,26 @@ export async function patchBillItems(req, res, next) {
 
     const sessionDoc = await TableSession.findById(session._id).lean();
     const replaced = sessionDoc?.manualDiscount?.replacedOffer === true;
-    const { subtotal, total } = recomputeOrderMoneyFields(order, replaced);
-    order.subtotal = subtotal;
-    order.total = total;
+    // Re-bill through the tax-aware engine. This used to call
+    // recomputeOrderMoneyFields, which is pre-GST by definition — so voiding or
+    // editing a single line on a dine-in bill silently stripped the tax back out
+    // of order.total and the bill dropped from ₹315 to ₹300.
+    const restaurantForBill = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+    const adjustedBill = computeSessionBill(
+      replaced ? {} : (order.manualDiscount ? { manualDiscount: order.manualDiscount } : {}),
+      [order.toObject ? order.toObject() : order],
+      restaurantForBill?.settings?.gstRatePercent,
+    );
+    order.subtotal = adjustedBill.rawSubtotal;
+    order.total = adjustedBill.grandTotal;
+    order.roundOff = adjustedBill.roundOff;
 
     await order.save();
+
+    // The edited round is part of one session bill, so re-bill the whole session
+    // and redistribute — taxing each round on its own drifts from what the
+    // customer is actually charged.
+    await resyncSessionOrderTotals(restaurantId, session._id, restaurantForBill?.settings?.gstRatePercent);
 
     const io = req.app.get('io');
     await emitBillOrderUpdated(io, restaurantId, order);
@@ -1676,10 +1763,9 @@ export async function patchBillItems(req, res, next) {
       orderType: { $in: SESSION_ORDER_TYPES },
       status: { $ne: 'cancelled' },
     })
-      .select('orderNumber items subtotal total createdAt status appliedOffer _id')
+      .select('orderNumber items subtotal total createdAt status appliedOffer appliedCombos _id')
       .lean();
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
-    const billBreakdown = computeSessionBill(sessionDoc, ordersAll, restaurant?.settings?.gstRatePercent);
+    const billBreakdown = computeSessionBill(sessionDoc, ordersAll, restaurantForBill?.settings?.gstRatePercent);
 
     res.json({
       success: true,
@@ -1731,7 +1817,8 @@ export async function acknowledgeBillRequest(req, res, next) {
     }
     const io = req.app.get('io');
     if (io) {
-      io.to(`restaurant:${restaurantId}`).emit('bill:acknowledged', {
+      // Staff room — billing traffic, not board traffic.
+      io.to(staffRoom(restaurantId)).emit('bill:acknowledged', {
         sessionId: session._id,
         tableId: session.tableId?._id ?? session.tableId,
         tableNumber: session.tableId?.tableNumber ?? null,
@@ -1794,7 +1881,7 @@ export async function transferSession(req, res, next) {
       const io = req.app?.get?.('io');
       if (io) {
         try {
-          io.to(`restaurant:${restaurantId}`).emit('order:updated', {
+          emitToBoards(io, restaurantId, 'order:updated', {
             sessionId: String(session._id),
             sourceTableId: String(sourceTable._id),
             targetTableId: String(targetTable._id),
@@ -1900,7 +1987,7 @@ export async function transferSession(req, res, next) {
     const io = req.app?.get?.('io');
     if (io) {
       try {
-        io.to(`restaurant:${restaurantId}`).emit('order:updated', {
+        emitToBoards(io, restaurantId, 'order:updated', {
           sessionId: String(session._id),
           sourceTableId: String(sourceTable._id),
           targetTableId: String(targetTable._id),

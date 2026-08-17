@@ -32,6 +32,9 @@ const TONE_OPTIONS = [
   { value: 'chime',      label: 'Chime (ascending)' },
   { value: 'lowdouble',  label: 'Low double' },
   { value: 'descending', label: 'Descending (2 notes down)' },
+  // Loud options for noisy kitchens/counters where the chimes above go unheard.
+  { value: 'urgent',     label: 'Urgent — LOUD (6 sharp beeps)' },
+  { value: 'siren',      label: 'Siren — LOUDEST (wailing)' },
 ];
 
 const DEFAULT_TYPE = {

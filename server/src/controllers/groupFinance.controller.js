@@ -6,6 +6,9 @@ import { computeCashFlow } from '../utils/cashFlow.js';
 import { resolveBranchWindow } from '../utils/branchWindow.js';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
+import { record, resolveActor } from '../services/chainAudit.service.js';
+import ChainTarget from '../models/ChainTarget.js';
+import { daysInRange, resolveTargets, targetsForRow, combinedTargets } from '../services/chainTarget.service.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -14,6 +17,60 @@ async function loadGroup(req) {
 }
 const r2 = (n) => Math.round((n || 0) * 100) / 100;
 const marginPct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 10000) / 100 : 0);
+
+/**
+ * One branch's P&L line, as the chain screen reads it.
+ *
+ * Extracted from buildPnlData so it can be tested without a database, and
+ * because `labour`, `operating` and `grossMarginPct` were being accumulated
+ * into the chain total while never reaching the branch row — leaving three
+ * targetable metrics with no per-branch actual to compare against.
+ *
+ * Additive only: every key the Finance screen already reads keeps its meaning.
+ */
+export function branchPnlRow(row, current) {
+  const c = current;
+  const live = !row.error && !!c;
+  const revenue = c?.netSales || 0;
+  return {
+    restaurantId: row.restaurantId,
+    name: row.name,
+    access: row.access,
+    live,
+    revenue: r2(revenue),
+    cogs: r2(c?.cogs),
+    grossProfit: r2(c?.grossProfit),
+    labour: r2(c?.labour),
+    operating: r2(c?.operating),
+    netProfit: r2(c?.netProfit),
+    grossMarginPct: marginPct(c?.grossProfit, revenue),
+    netMarginPct: marginPct(c?.netProfit, revenue),
+    foodCostPct: marginPct(c?.cogs, revenue),
+  };
+}
+
+/**
+ * Hang the chain's targets off a P&L payload.
+ *
+ * Separated from the query so it can be tested without a database, and pure
+ * apart from writing onto the payload it is handed.
+ *
+ * `from`/`to` are the RESOLVED range — the same values the report was actually
+ * computed over — not `payload.range`, which keeps the caller's nulls so the
+ * screen can tell "today" from an explicit single-day pick.
+ */
+export function attachTargets(payload, targetRows, from, to) {
+  const days = daysInRange(from, to);
+  for (const b of payload.branches) {
+    // A branch that failed to compute gets nothing: a variance against a
+    // missing number is worse than a blank.
+    if (!b.live) continue;
+    b.targets = targetsForRow(b, resolveTargets(targetRows, b.restaurantId), days);
+  }
+  const liveBlocks = payload.branches.filter((b) => b.live).map((b) => b.targets || {});
+  payload.combined.targets = combinedTargets(liveBlocks, payload.combined);
+  return payload;
+}
 
 export async function buildPnlData(group, { from, to } = {}) {
   from = from ? String(from).trim() : null;
@@ -27,16 +84,19 @@ export async function buildPnlData(group, { from, to } = {}) {
   const combined = { revenue: 0, cogs: 0, grossProfit: 0, labour: 0, operating: 0, netProfit: 0 };
   const branches = rows.map((row) => {
     const c = row.value;
-    const live = !row.error && !!c;
     const revenue = c?.netSales || 0;
     if (c) { combined.revenue += revenue; combined.cogs += c.cogs || 0; combined.grossProfit += c.grossProfit || 0; combined.labour += c.labour || 0; combined.operating += c.operating || 0; combined.netProfit += c.netProfit || 0; }
-    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, revenue: r2(revenue), cogs: r2(c?.cogs), grossProfit: r2(c?.grossProfit), netProfit: r2(c?.netProfit), netMarginPct: marginPct(c?.netProfit, revenue), foodCostPct: marginPct(c?.cogs, revenue) };
+    return branchPnlRow(row, c);
   });
   for (const k of Object.keys(combined)) combined[k] = r2(combined[k]);
   combined.grossMarginPct = marginPct(combined.grossProfit, combined.revenue);
   combined.netMarginPct = marginPct(combined.netProfit, combined.revenue);
   combined.foodCostPct = marginPct(combined.cogs, combined.revenue);
-  return { range: { from, to }, combined, branches };
+  // One query for the whole group, resolved in memory. Deliberately NOT a
+  // forEachBranch fan-out: targets all live on one collection keyed by group,
+  // so fanning out would be N queries for data a single find already has.
+  const targetRows = await ChainTarget.find({ groupId: group._id }).lean();
+  return attachTargets({ range: { from, to }, combined, branches }, targetRows, f, t);
 }
 
 export async function getGroupPnl(req, res, next) {
@@ -159,20 +219,48 @@ export async function actGroupApproval(req, res, next) {
       return res.status(400).json({ error: "action must be 'approve' or 'reject'." });
     }
 
-    const expense = await Expense.findOne({
-      _id: expenseId,
-      restaurantId: rid,
-      'approval.status': 'pending',
-      'voided.isVoided': { $ne: true },
-    });
+    const actor = await resolveActor(req);
+    // A CONDITIONAL update, not read-then-save. The old shape read the expense,
+    // checked it was pending, then saved — so two people hitting Approve and
+    // Reject at the same moment both passed the check and both wrote, and the
+    // loser's decision silently overwrote the winner's. The audit row made that
+    // worse, not better: the timeline would carry an approval that no longer
+    // held. `approval.status: 'pending'` in the FILTER means exactly one wins,
+    // and the other is told the truth — it is no longer pending.
+    //
+    // Same first-to-ack pattern the print-job queue already uses.
+    const expense = await Expense.findOneAndUpdate(
+      {
+        _id: expenseId,
+        restaurantId: rid,
+        'approval.status': 'pending',
+        'voided.isVoided': { $ne: true },
+      },
+      {
+        $set: {
+          'approval.status': action === 'approve' ? 'approved' : 'rejected',
+          'approval.by': req.user.id,
+          // Was hardcoded to 'Group owner', which became a lie the moment chain
+          // executives existed: every expense a CFO approved was recorded
+          // against the owner. Existing rows are left as they are — guessing a
+          // name in an audit context is worse than an honest gap.
+          'approval.byName': actor.title ? `${actor.name} (${actor.title})` : actor.name,
+          'approval.at': new Date(),
+          'approval.note': note || '',
+        },
+      },
+      { new: true }
+    );
     if (!expense) return res.status(404).json({ error: 'Pending expense not found.' });
 
-    expense.approval.status = action === 'approve' ? 'approved' : 'rejected';
-    expense.approval.by = req.user.id;
-    expense.approval.byName = 'Group owner';
-    expense.approval.at = new Date();
-    expense.approval.note = note || '';
-    await expense.save();
+    await record(req, {
+      groupId: req.user.groupId,
+      action: action === 'approve' ? 'finance.approved' : 'finance.rejected',
+      target: { type: 'expense', id: expense._id, label: expense.notes || 'Expense' },
+      amount: expense.amount,
+      restaurantId: expense.restaurantId,
+      note: note || '',
+    });
 
     res.json({ ok: true, id: String(expense._id), status: expense.approval.status });
   } catch (err) { next(err); }

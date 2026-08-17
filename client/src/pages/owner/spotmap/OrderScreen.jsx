@@ -31,11 +31,20 @@ import SettleSheet from './SettleSheet.jsx';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
 import BogusPunchSheet from './BogusPunchSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
+import { resolveAutoCombos } from './autoCombos.js';
 import { isValidPhone, isValidCustomerName } from '../../../utils/phone.js';
 import CustomerAutocomplete from './CustomerAutocomplete.jsx';
+import { isChannelItem, channelVariant, channelPrice } from '../../../utils/channelPrice.js';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
+import { orderCategories } from '../../../utils/categoryOrder.js';
+import { gstOnBase } from '../../../utils/orderBill.js';
+import { rupees2 } from '../../../utils/money.js';
+import CategoryArranger from './CategoryArranger.jsx';
+import { useRefetchRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
+import { channelFor, splitByChannel, hiddenHint, itemAllowedIn } from '../../../utils/serviceTypes.js';
+import { useIsNarrow } from '../../../hooks/useIsNarrow.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -160,7 +169,23 @@ export default function OrderScreen({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [isTakeaway, setIsTakeaway] = useState(fastOrderMode === 'takeaway');
+  // Flash POS add-round mode: this cart joins an existing open token. No payment
+  // path and no dine-in/takeaway toggle — the tab already decided both.
+  const isAddRound = Boolean(target.continueOrderId);
+  const addRoundLabel = `Add to token #${target.tokenNumber ?? ''}`.trim();
+
   const [isDelivery, setIsDelivery] = useState(false);
+  /**
+   * Where this order will actually land.
+   *
+   * A spot can be open while the order is set to Takeaway — that punches a
+   * counter token and the order never appears on the spot. Rather than
+   * interrupt a counter with a confirm dialog, the header just stops claiming
+   * the spot, so what you see is what gets punched.
+   */
+  const punchDestination = (isDelivery)
+    ? 'Delivery'
+    : (isTakeaway ? 'Takeaway' : (target.label || (target.tableId ? 'Spot' : 'Counter')));
   const [delivery, setDelivery] = useState({ address: '', landmark: '', pinCode: '', phone: '' });
   const [deliveryFee, setDeliveryFee] = useState('');
   const [deliveryEta, setDeliveryEta] = useState(null);
@@ -180,6 +205,8 @@ export default function OrderScreen({
   const [bogusOpen, setBogusOpen] = useState(false);
   // E9: controls narrow-viewport slide-up cart sheet
   const [showCartSheet, setShowCartSheet] = useState(false);
+  const [pendingTakeawayItem, setPendingTakeawayItem] = useState(null); // takeaway-only dish awaiting the channel switch
+  const [showCustomer, setShowCustomer] = useState(false); // mobile: customer capture collapses behind a person-icon toggle
   // Offers: the selected offer _id (sent in punch payload as offerId)
   const [selectedOfferId, setSelectedOfferId] = useState(null);
   // Item currently shown in the variant/modifier picker sheet (null = closed)
@@ -203,6 +230,9 @@ export default function OrderScreen({
 
   /* ── derived ───────────────────────────────────────────── */
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer !== false;
+  // Photo grid vs dense text grid. Defaults OFF, matching the schema default —
+  // this toggle previously only affected /qsr-pos, never the spot-map POS.
+  const showImages = restaurant?.settings?.fastPos?.showImages === true;
   const deliveryAvailable = (restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen') && hasPlanFeature(restaurant, 'delivery');
 
   /** True when the restaurant plan includes the upsell feature. */
@@ -232,6 +262,23 @@ export default function OrderScreen({
     return mp;
   }, [menu]);
   // Favorites/recents may arrive without priceVariants — resolve to the full menu item.
+  // Declared above the upsell memo on purpose: that memo runs during this same
+  // render and needs the channel, so leaving these further down would hit the
+  // temporal dead zone.
+  const serviceTypesOn = restaurant?.flags?.menuServiceTypes === true;
+  const serviceChannel = channelFor({ isDelivery, isTakeaway });
+
+  /** Can this id be offered right now — in stock AND sellable in this channel? */
+  const suggestable = (id) => {
+    const m = menuById.get(String(id));
+    if (m?.isAvailable === false) return false;
+    // Not in the loaded menu (out of service slot, or a pairing resolved
+    // elsewhere): keep it, exactly as before. Refusing here would invent a
+    // restriction we cannot actually prove, and silently thin the suggestions.
+    if (!m) return true;
+    return !serviceTypesOn || itemAllowedIn(m, serviceChannel);
+  };
+
   const upsellSuggestions = useMemo(() => {
     if (!upsellEnabled) return [];
     const cartIds = new Set(cart.map((c) => String(c.menuItemId)));
@@ -243,25 +290,60 @@ export default function OrderScreen({
       for (const id of mi?.upsellItemIds || []) {
         const sid = String(id);
         if (cartIds.has(sid) || curated.some((c) => String(c.menuItemId) === sid)) continue;
-        if (menuById.get(sid)?.isAvailable === false) continue;
+        // Was only an isAvailable check. A takeaway-only dish was therefore
+        // suggested at a table with an Add button next to it — the one path
+        // that reaches the cart without going through the filtered grid.
+        if (!suggestable(sid)) continue;
         curated.push({ menuItemId: sid, curated: true });
       }
     }
     const auto = rawPairings.filter((s) =>
-      !cartIds.has(String(s.menuItemId)) && !curated.some((c) => String(c.menuItemId) === String(s.menuItemId)));
+      !cartIds.has(String(s.menuItemId))
+      && !curated.some((c) => String(c.menuItemId) === String(s.menuItemId))
+      && suggestable(s.menuItemId));
     return [...curated, ...auto].slice(0, 2);
-  }, [rawPairings, cart, upsellEnabled, menuById]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawPairings, cart, upsellEnabled, menuById, serviceTypesOn, serviceChannel]);
 
   const fullItem = (item) => (item?.priceVariants ? item : (item?._id != null && menuById.get(item._id)) || item);
+
+  /**
+   * Favourites, swapped for their real menu rows.
+   *
+   * /frequent-items returns a six-field projection — no serviceTypes, no
+   * priceVariants, no isAvailable. Filtering those objects therefore did
+   * nothing: a missing serviceTypes reads as "sellable in all three channels",
+   * so a takeaway-only dish stayed on the Faves tab in Dine-in. The prices
+   * shown were the base ones too, ignoring channel pricing.
+   *
+   * Resolving against the menu fixes both at once and cannot rot the next time
+   * a field is added — which is exactly how this broke.
+   */
+  const favoritesFull = useMemo(
+    () => (favorites || []).map((f) => (f?._id != null && menuById.get(f._id)) || f),
+    [favorites, menuById],
+  );
 
   /** Resolve zone price for one row (variant or item) using the new model. */
   const resolveNew = (row, m) =>
     resolveZonePrice(row, { zone: spotZone, mode: m.zonePricingMode, globalZoneCfg });
 
+  /** The channel this order is being punched on — drives dine-in vs takeaway pricing.
+      Delivery is packed like a takeaway, so it takes the takeaway price. */
+  const orderChannel = (isTakeaway || isDelivery) ? 'takeaway' : 'dinein';
+  // Distinct from orderChannel above: that one is two-valued and drives PRICE
+  // (delivery folds into takeaway). This is three-valued and drives whether an
+  // item may be sold at all.
+
   /** Zone-correct base price for an item (no offerPrice overlay). */
   const _zoneBase = (item) => {
     const m = fullItem(item);
     const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+
+    // Channel variants resolve from the order's own Dine-in/Takeaway toggle, like zone
+    // variants resolve from the spot. Never picked by hand.
+    const cp = channelPrice(m, orderChannel);
+    if (cp != null) return cp;
 
     if (m?.zonePricingMode !== undefined) {
       // New model: resolveZonePrice — use first size variant for the card preview
@@ -295,35 +377,98 @@ export default function OrderScreen({
   /** Returns the zone/base price BEFORE the happy-hour override — for strikethrough display. */
   const baseDisplayPrice = (item) => _zoneBase(item);
 
+  // Flipping Dine-in ⇄ Takeaway must carry the cart with it — that is the whole point of
+  // the toggle. Only channel-priced lines move; sizes and add-ons are left alone.
+  useEffect(() => {
+    setCart((c) => {
+      let changed = false;
+      const next = c.map((line) => {
+        const m = menuById.get(String(line.menuItemId));
+        if (!m || !isChannelItem(m)) return line;
+        const v = channelVariant(m, orderChannel);
+        const price = effectivePrice(m);
+        if (!v || (line.price === price && line.variantKey === v.key)) return line;
+        changed = true;
+        return { ...line, price, variantKey: v.key, variantLabel: v.label };
+      });
+      return changed ? next : c;
+    });
+    // effectivePrice is derived from orderChannel; re-running on the channel is what we want.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderChannel, menuById]);
+
+  /** A takeaway-only dish in the cart pins the order to takeaway. */
+  const lockedToTakeaway = cart.some((l) => menuById.get(String(l.menuItemId))?.takeawayOnly);
+
+  /** What switching to takeaway would do to the lines already in the cart. */
+  const repriceOnSwitch = (() => {
+    let count = 0, before = 0, after = 0;
+    for (const line of cart) {
+      const m = menuById.get(String(line.menuItemId));
+      if (!m || !isChannelItem(m)) continue;
+      const next = channelPrice(m, 'takeaway');
+      if (next == null) continue;
+      if (next !== line.price) count += 1;
+      before += line.price * line.quantity;
+      after += next * line.quantity;
+    }
+    return { count, before, after };
+  })();
+
   const zoneVariant = priceZone === 'ac' ? { key: 'ac', label: 'AC' }
     : priceZone === 'non_ac' ? { key: 'non_ac', label: 'Non-AC' }
     : null;
 
-  const categories = useMemo(
-    () => [
-      'favorites',
-      'all',
-      ...Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean))),
-    ],
-    [menu]
-  );
-
-  /** Menu categories only (no 'favorites'/'all') — used by the left rail. */
+  /** Menu categories only (no 'favorites'/'all') — used by the left rail.
+   *  Alphabetical unless the owner has arranged them (settings.categoryOrder). */
+  const savedOrder = restaurant?.settings?.categoryOrder;
   const menuCategories = useMemo(
-    () => Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean))),
-    [menu]
+    () => orderCategories((menu || []).map((m) => m.category), savedOrder),
+    [menu, savedOrder]
   );
 
-  const shown = useMemo(() => {
-    // Out-of-stock items stay visible (rendered disabled), not hidden.
+  const categories = useMemo(
+    () => ['favorites', 'all', ...menuCategories],
+    [menuCategories]
+  );
+
+  // Category arrange mode (#12). Behind an explicit toggle: the rail scrolls
+  // vertically and a drag is vertical too, so always-on dragging would reorder
+  // the menu whenever a cashier scrolled it mid-service.
+  const [arranging, setArranging] = useState(false);
+  const refetchRestaurant = useRefetchRestaurant();
+  const saveCategoryOrder = async (next) => {
+    try {
+      await axios.patch('/restaurants/me', { settings: { categoryOrder: next } });
+      // The rail reads settings.categoryOrder off the shared restaurant, so it
+      // must be refetched or the new arrangement snaps back until a reload.
+      await refetchRestaurant();
+      setArranging(false);
+    } catch (_) {
+      // Leave arrange mode open so the arrangement is not silently lost.
+    }
+  };
+
+  const [shown, hiddenCount] = useMemo(() => {
+    // Out-of-stock items stay visible (rendered disabled), not hidden. Items the
+    // current channel cannot sell are removed — with the flag off, nothing is.
+    const base = serviceTypesOn
+      ? splitByChannel(menu || [], serviceChannel)
+      : { shown: menu || [], hidden: [] };
+    const pool = base.shown;
+    // Favourites are a SEPARATE array — filtering only `menu` would leave a
+    // hidden item reachable through the Favourites tab.
+    const favs = serviceTypesOn
+      ? splitByChannel(favoritesFull, serviceChannel).shown
+      : favoritesFull;
     // Search overrides category
     if (q.trim()) {
-      return (menu || []).filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase()));
+      return [pool.filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase())), base.hidden.length];
     }
-    if (cat === 'favorites') return favorites || [];
-    if (cat === 'all') return menu || [];
-    return (menu || []).filter((m) => m.category === cat);
-  }, [cat, q, menu, favorites]);
+    if (cat === 'favorites') return [favs, base.hidden.length];
+    if (cat === 'all') return [pool, base.hidden.length];
+    return [pool.filter((m) => m.category === cat), base.hidden.length];
+  }, [cat, q, menu, favoritesFull, serviceTypesOn, serviceChannel]);
 
   /* ── keyboard fast-keys (E4) ──────────────────────────── */
   useEffect(() => {
@@ -463,7 +608,7 @@ export default function OrderScreen({
         return n;
       }
       const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
-      const v = priceZone && pv.length ? zoneVariant : null;
+      const v = channelVariant(m, orderChannel) || (priceZone && pv.length ? zoneVariant : null);
       return [...c, {
         menuItemId: m._id,
         name: m.name,
@@ -530,7 +675,17 @@ export default function OrderScreen({
     const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
     const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
     const up = Array.isArray(m?.upsellItemIds) ? m.upsellItemIds : [];
-    return mg.length > 0 || up.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
+    return mg.length > 0 || up.length > 0 || (pv.length > 1 && !isZoneMenuItem(m) && !isChannelItem(m));
+  };
+
+  /** True only when the item has a real size or add-on group (needsPicker minus the
+      upsell-only case). Drives the on-card control: options → qty badge (tap re-opens
+      the picker); no options → inline − n + stepper. */
+  const hasOptions = (item) => {
+    const m = fullItem(item);
+    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
+    const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
+    return mg.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
   };
 
   /** Push a picker line (no merge — each Add from picker is its own line). */
@@ -559,6 +714,15 @@ export default function OrderScreen({
   const handleItemTap = (item) => {
     if (item?.isAvailable === false) return; // out of stock — visible but not orderable
     const m = fullItem(item);
+    // A takeaway-only dish cannot be sold to a table. Confirm the channel switch first,
+    // because it also reprices everything already in the cart.
+    // With serviceTypes on, a takeaway-only dish is not in the grid to tap at
+    // all. With the flag off we keep the original behaviour exactly — confirm
+    // the channel switch, because it reprices everything already in the cart.
+    if (!serviceTypesOn && m?.takeawayOnly && orderChannel !== 'takeaway') {
+      setPendingTakeawayItem(m);
+      return;
+    }
     if (needsPicker(m)) {
       setPickerItem(m);
     } else {
@@ -610,7 +774,35 @@ export default function OrderScreen({
   // Net total shown in the cart footer = gross minus the selected offer's discount.
   // (The gross `total` is still passed to SettleSheet, which re-applies the offer itself.)
   const offerDiscount = selectedOfferRow?.discountPreview || 0;
-  const netTotal = Math.max(0, total - offerDiscount) + (isDelivery ? (Number(deliveryFee) || 0) : 0);
+
+  // Auto-combos: preview mirror of the server (resolveOrderCombos). Every live
+  // combo whose items are in the cart applies automatically and stacks — the
+  // operator no longer "selects" a combo. Excludes any combo sitting in the
+  // manual offer slot (parity with the server's excludeOfferId).
+  const autoCombo = useMemo(() => {
+    const activeComboIds = new Set(
+      evaluatedOffers.filter((r) => r.type === 'combo' && r.active).map((r) => String(r.offerId)));
+    const comboOffers = (offers || []).filter(
+      (o) => o.type === 'combo'
+        && activeComboIds.has(String(o._id))
+        && String(o._id) !== String(selectedOfferId || ''));
+    return resolveAutoCombos(
+      comboOffers,
+      cart.map((c) => ({ menuItemId: c.menuItemId, price: c.price, quantity: c.quantity })));
+  }, [offers, evaluatedOffers, cart, selectedOfferId]);
+  const comboDiscount = autoCombo.totalDiscount || 0;
+
+  const netTotal = Math.max(0, total - offerDiscount - comboDiscount) + (isDelivery ? (Number(deliveryFee) || 0) : 0);
+  // The punch stores a GST-inclusive total, so the cart has to quote one. Mirrors the
+  // server: tax on (items − discounts + charges), nearest-rupee round, delivery on top.
+  const cartGst = gstOnBase({
+    subtotal: itemsTotal,
+    discount: offerDiscount + comboDiscount,
+    chargesTotal,
+    deliveryCharge: isDelivery ? (Number(deliveryFee) || 0) : 0,
+    gstRatePercent: restaurant?.settings?.gstRatePercent,
+  });
+  const payableTotal = cartGst ? cartGst.grandTotal : netTotal;
 
   function addPresetCharge(p) {
     const amount =
@@ -685,6 +877,20 @@ export default function OrderScreen({
       // A Takeaway order is never tied to a spot — even if a spot was tapped, the
       // "Takeaway" toggle routes it to counter/takeaway (else it saves as dine-in
       // and shows under Dine-in in the Orders page).
+      // Flash POS add-round mode: this cart joins an EXISTING open token rather
+      // than creating a new order — same items contract, different endpoint. No
+      // payment fields: money is only ever taken from the tab.
+      if (target.continueOrderId) {
+        const { data } = await axios.post(
+          `/restaurants/${restaurantId}/orders/${target.continueOrderId}/round`,
+          { items: payload.items, ...(skipKot ? { skipKot: true } : {}) }
+        );
+        setCart([]);
+        setCharges([]);
+        onPunched?.(data);
+        return;
+      }
+
       if (isDelivery && !internal) {
         // Delivery: standalone order (never tied to a spot), carries the delivery block.
         payload.orderType = 'delivery';
@@ -741,6 +947,9 @@ export default function OrderScreen({
       setSelectedOfferId(null);
       setShowSettleSheet(false);
       setIsDelivery(false);
+      // Was missing, so one stray toggle silently diverted EVERY later punch on
+      // this screen to counter — including punches onto a spot.
+      setIsTakeaway(fastOrderMode === 'takeaway');
       setDelivery({ address: '', landmark: '', pinCode: '', phone: '' });
       setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
       setShowDeliveryModal(false);
@@ -798,7 +1007,13 @@ export default function OrderScreen({
   handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q };
 
   /* ── render ────────────────────────────────────────────── */
-  const showToggle = fastOrderMode === 'both' || deliveryAvailable;
+  // Add-round mode inherits the token's channel — offering Dine-in/Takeaway/Delivery
+  // there would imply the round could go somewhere else. It can't.
+  const showToggle = !isAddRound && (fastOrderMode === 'both' || deliveryAvailable);
+  // ONE instance of the toggle, not two hidden by CSS: duplicating it puts two
+  // identical buttons in the DOM, which drift and make every accessibility query
+  // ambiguous.
+  const isNarrow = useIsNarrow();
 
   const pillCls = (on) =>
     `flex-1 rounded-[9px] py-2 text-[13px] font-black transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 focus-visible:ring-inset ${
@@ -811,7 +1026,10 @@ export default function OrderScreen({
     <div className="flex bg-slate-100 rounded-xl p-[3px] mb-2.5">
       {(fastOrderMode === 'both' || fastOrderMode === 'dine_in') && (
         <button onClick={() => { setIsDelivery(false); setIsTakeaway(false); }}
-          className={pillCls(!isDelivery && !isTakeaway)} aria-pressed={!isDelivery && !isTakeaway}>
+          disabled={lockedToTakeaway}
+          title={lockedToTakeaway ? 'This order has a takeaway-only item' : undefined}
+          className={`${pillCls(!isDelivery && !isTakeaway)} disabled:opacity-40 disabled:cursor-not-allowed`}
+          aria-pressed={!isDelivery && !isTakeaway}>
           Dine-in
         </button>
       )}
@@ -829,6 +1047,17 @@ export default function OrderScreen({
       )}
     </div>
   );
+
+  /** Confirmed the switch: flip the order to takeaway, then add the dish. The reprice
+      effect picks up the existing lines as soon as the channel changes. */
+  const confirmTakeawaySwitch = () => {
+    const m = pendingTakeawayItem;
+    setPendingTakeawayItem(null);
+    if (!m) return;
+    setIsDelivery(false);
+    setIsTakeaway(true);
+    if (needsPicker(m)) setPickerItem(m); else add(m);
+  };
 
   const closeDeliveryModal = () => { setShowDeliveryModal(false); if (!delivery.address.trim()) setIsDelivery(false); };
   const saveDeliveryModal = () => {
@@ -886,6 +1115,35 @@ export default function OrderScreen({
     </div>
   );
 
+  // Takeaway-only confirmation — states plainly what the switch will cost, because it
+  // silently changes the price of everything already in the cart.
+  const takeawayOnlyModal = pendingTakeawayItem ? (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4" onClick={() => setPendingTakeawayItem(null)}>
+      <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Takeaway only">
+        <h3 className="text-[16px] font-black text-slate-900">{pendingTakeawayItem.name} is takeaway only</h3>
+        <p className="mt-2 text-sm text-slate-600">
+          {repriceOnSwitch.count > 0
+            ? `Switching this order to Takeaway will reprice ${repriceOnSwitch.count} item${repriceOnSwitch.count === 1 ? '' : 's'} — ${rupee(repriceOnSwitch.before)} to ${rupee(repriceOnSwitch.after)}.`
+            : 'This order will switch to Takeaway. Dine-in stays off while the item is in the cart.'}
+        </p>
+        <div className="mt-4 flex gap-2">
+          <button
+            onClick={() => setPendingTakeawayItem(null)}
+            className="flex-1 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={confirmTakeawaySwitch}
+            className="flex-[1.4] rounded-xl bg-slate-900 py-2.5 text-sm font-black text-white hover:bg-slate-800"
+          >
+            Switch to Takeaway
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   // Centered modal for capturing delivery details — keeps the order panel clean.
   const deliveryModal = showDeliveryModal ? (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={closeDeliveryModal}>
@@ -915,11 +1173,11 @@ export default function OrderScreen({
   return (
     <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
       {/* ── Top bar: back + spot label + search + compact customer inputs (md+) ── */}
-      <div className={`flex items-center gap-2 pl-3.5 py-2 bg-white border-b border-slate-200 shrink-0 ${fullscreen ? 'pr-[132px]' : 'pr-3.5'}`}>
+      <div className={`flex items-center gap-2 pl-3.5 py-2 bg-white max-md:bg-[#f6f6f4] border-b border-slate-200 max-md:border-b-transparent shrink-0 ${fullscreen ? 'pr-[132px]' : 'pr-3.5'}`}>
         <button
           onClick={onBack}
           aria-label="Back"
-          className="p-2 bg-slate-100 border border-slate-200 rounded-lg text-slate-800 hover:bg-slate-200 transition-colors"
+          className="p-2.5 bg-slate-100 border border-slate-200 rounded-lg text-slate-800 hover:bg-slate-200 transition-colors max-md:bg-white max-md:border-transparent max-md:rounded-xl max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)]"
         >
           <BackIcon className="w-4 h-4" />
         </button>
@@ -927,12 +1185,12 @@ export default function OrderScreen({
           {target.label || (target.tableId ? `Spot` : 'Counter')}
         </span>
         {/* Search */}
-        <div className="ml-auto flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 min-w-0 flex-1 max-w-xs">
+        <div className="ml-auto flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 max-md:py-2.5 min-w-0 flex-1 max-w-xs max-md:bg-white max-md:border-transparent max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)]">
           <SearchIcon className="w-4 h-4 text-slate-400 shrink-0" />
           <input
             ref={searchRef}
             className="flex-1 bg-transparent outline-none text-sm text-slate-800 placeholder-slate-400 min-w-0"
-            placeholder="Search items… (/)"
+            placeholder="Search items…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             aria-label="Search items"
@@ -951,10 +1209,25 @@ export default function OrderScreen({
             />
           </div>
         )}
+        {/* Mobile: person-icon toggles the customer row (collapsed by default) */}
+        {captureCustomer && (
+          <button
+            type="button"
+            onClick={() => setShowCustomer((v) => !v)}
+            aria-label="Customer details"
+            aria-expanded={showCustomer}
+            className={`md:hidden relative shrink-0 flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${showCustomer ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 shadow-[0_1px_2px_rgba(12,10,9,0.05),0_8px_18px_-12px_rgba(12,10,9,0.3)]'}`}
+          >
+            <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" strokeLinecap="round" /></svg>
+            {!showCustomer && (customerName || customerPhone) && (
+              <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full bg-blue-600 ring-2 ring-white" aria-hidden="true" />
+            )}
+          </button>
+        )}
       </div>
 
-      {/* ── Customer capture row — narrow only (< md) ── */}
-      {captureCustomer && (
+      {/* ── Customer capture row — narrow only (< md), collapsed behind the person icon ── */}
+      {captureCustomer && showCustomer && (
         <div className="md:hidden flex gap-2 px-3.5 py-2 bg-white border-b border-slate-200 shrink-0">
           <CustomerAutocomplete
             variant="row"
@@ -964,6 +1237,18 @@ export default function OrderScreen({
             setCustomerName={setCustomerName}
             setCustomerPhone={setCustomerPhone}
           />
+        </div>
+      )}
+
+      {/* ── Order mode — narrow only ──────────────────────────────────────
+          Above the grid, not in the cart. The mode filters the menu by service
+          type and, where channel pricing is configured, decides the price of
+          every line — so it has to be settable BEFORE anything is punched. Its
+          only copy on a phone used to live in the cart sheet, which cannot be
+          opened until the cart has something in it. */}
+      {showToggle && isNarrow && (
+        <div className="px-3.5 pt-2 bg-white border-b border-slate-200 shrink-0">
+          {modeToggle}
         </div>
       )}
 
@@ -1052,13 +1337,31 @@ export default function OrderScreen({
             </button>
           </div>
 
-          {/* "Categories" divider label */}
-          <div className="px-3 pt-0.5 pb-1.5 text-[10px] font-black text-slate-400 uppercase tracking-wider">
-            Categories
+          {/* "Categories" divider label + arrange toggle */}
+          <div className="flex items-center justify-between px-3 pt-0.5 pb-1.5">
+            <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Categories</span>
+            {menuCategories.length > 1 && !arranging && (
+              <button
+                type="button"
+                onClick={() => setArranging(true)}
+                className="text-[10px] font-black uppercase tracking-wider text-blue-600 hover:text-blue-700 cursor-pointer"
+              >
+                Arrange
+              </button>
+            )}
           </div>
 
+          {arranging && (
+            <CategoryArranger
+              categories={menuCategories}
+              colourFor={(c) => catColour(c, categoryColors)}
+              onCancel={() => setArranging(false)}
+              onSave={saveCategoryOrder}
+            />
+          )}
+
           {/* One row per menu category */}
-          {menuCategories.map((c) => {
+          {!arranging && menuCategories.map((c) => {
             const isActive = cat === c && !q.trim() && view !== 'offers';
             const colour = catColour(c, categoryColors);
             const count = (menu || []).filter((m) => m.category === c).length;
@@ -1110,38 +1413,34 @@ export default function OrderScreen({
         {/* ── Center: category bar (narrow) + item grid + hint bar ── */}
         <div data-testid="item-pane" className="flex-1 flex flex-col min-w-0 min-h-0 border-r border-slate-200">
           {/* Category bar — narrow only (< md); single horizontal-scroll row */}
-          <div className="md:hidden bg-white border-b border-slate-200 shrink-0">
+          <div className="md:hidden bg-[#f6f6f4] shrink-0">
             <div
-              className="overflow-x-auto whitespace-nowrap px-3.5 py-2 flex gap-2"
+              className="overflow-x-auto whitespace-nowrap px-3.5 py-2 flex gap-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               role="list"
               aria-label="Categories"
             >
               {categories.map((c) => {
                 const isActive = cat === c && !q.trim();
-                const colour =
-                  c === 'favorites' || c === 'all'
-                    ? '#0f172a'
-                    : catColour(c, categoryColors);
+                const isFave = c === 'favorites';
+                const isAll = c === 'all';
+                const colour = isFave || isAll ? '#0f172a' : catColour(c, categoryColors);
                 return (
                   <button
                     key={c}
                     role="listitem"
-                    data-testid={c === 'favorites' ? 'chip-faves' : c === 'all' ? 'chip-all' : undefined}
+                    data-testid={isFave ? 'chip-faves' : isAll ? 'chip-all' : undefined}
                     onClick={() => { setCat(c); setQ(''); setView('items'); }}
-                    className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-3 py-1.5 text-[13px] font-black transition-all cursor-pointer active:scale-[0.97] motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${
+                    className={`inline-flex items-center gap-1.5 shrink-0 rounded-2xl px-3.5 min-h-[42px] text-[13px] font-bold transition-all cursor-pointer active:scale-[0.97] motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
                       isActive
-                        ? 'ring-2 ring-offset-1 shadow-sm'
-                        : 'opacity-80 hover:opacity-100'
+                        ? 'bg-[#eff4ff] text-[#1d4ed8] shadow-[inset_0_0_0_1.6px_#bcd3ff]'
+                        : 'bg-white text-slate-700 shadow-[0_1px_2px_rgba(12,10,9,0.05),0_6px_16px_-12px_rgba(12,10,9,0.28)]'
                     }`}
-                    style={{
-                      backgroundColor: colour,
-                      color: '#fff',
-                      ...(isActive ? { boxShadow: `0 0 0 2px #fff, 0 0 0 4px ${colour}` } : {}),
-                    }}
                     aria-pressed={isActive}
                   >
-                    {c === 'favorites' && <StarIcon className="w-3.5 h-3.5" />}
-                    {c === 'favorites' ? 'Faves' : c === 'all' ? 'All' : c}
+                    {isFave
+                      ? <StarIcon className="w-3.5 h-3.5" />
+                      : (!isAll && <span className="h-2 w-2 rounded-full shrink-0" style={{ background: colour }} aria-hidden="true" />)}
+                    {isFave ? 'Faves' : isAll ? 'All' : c}
                   </button>
                 );
               })}
@@ -1267,9 +1566,12 @@ export default function OrderScreen({
                                 if (added < comboItems.length) {
                                   alert(`Heads up: ${comboItems.length - added} item(s) in this offer are no longer on the menu and were skipped — please fix the offer.`);
                                 }
+                                // Combos auto-apply from the cart (see autoCombo) — no
+                                // longer occupy the single manual offer slot.
+                              } else {
+                                // Non-combo (%/fixed/code): select it as the manual offer.
+                                setSelectedOfferId(row.offerId);
                               }
-                              // Select the offer (offer hint appears in the cart)
-                              setSelectedOfferId(row.offerId);
                               // Return to the item grid so the user sees the cart updating
                               setView('items');
                             }}
@@ -1288,11 +1590,18 @@ export default function OrderScreen({
             </div>
           ) : (
             /* ── Normal item grid — 2 cols narrow → 4 md+ ── */
-            <div className="flex-1 min-h-0 overflow-y-auto p-3 grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2.5 content-start items-start auto-rows-max">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 max-md:bg-[#f6f6f4] max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2.5 max-md:gap-3 content-start items-start auto-rows-max">
               {shown.length === 0 && (
                 <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
                   No items
                 </div>
+              )}
+              {/* order-last because this is a grid child — without it the hint
+                  would be laid out as the first cell instead of below. */}
+              {serviceTypesOn && hiddenCount > 0 && (
+                <p className="order-last col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 pt-2 text-xs text-slate-400">
+                  {hiddenHint(hiddenCount, serviceChannel)}
+                </p>
               )}
               {shown.map((m, idx) => {
                 const qty = qtyOf(m._id);
@@ -1307,12 +1616,17 @@ export default function OrderScreen({
                     onClick={() => handleItemTap(m)}
                     disabled={soldOut}
                     aria-disabled={soldOut}
-                    className={`relative text-left bg-white rounded-xl overflow-hidden transition-all motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                    className={`relative text-left bg-white rounded-xl max-md:rounded-2xl overflow-hidden transition-all motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+                      // Photos off: the tile would otherwise collapse to two lines of text,
+                      // which is both cramped to look at and a small tap target on a POS.
+                      // A floor height keeps the grid even when names wrap to one vs two lines.
+                      showImages ? '' : 'min-h-[92px] flex flex-col justify-center '
+                    }${
                       soldOut
                         ? 'cursor-not-allowed opacity-60 border border-slate-200'
                         : `cursor-pointer active:scale-[0.98] ${qty
-                            ? 'border-2 border-blue-600 shadow-md'
-                            : 'border border-slate-200 hover:border-slate-300 hover:shadow-sm'}`
+                            ? 'border-2 border-blue-600 shadow-md max-md:border-0 max-md:shadow-[0_2px_10px_-2px_rgba(37,99,235,0.35)] max-md:ring-1 max-md:ring-blue-500/40'
+                            : 'border border-slate-200 hover:border-slate-300 hover:shadow-sm max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]'}`
                     }`}
                     style={{ borderTopColor: colour, borderTopWidth: 4 }}
                     aria-label={soldOut ? `${m.name} — out of stock` : `${m.name} — ${rupee(effective)}`}
@@ -1322,10 +1636,10 @@ export default function OrderScreen({
                         Out of stock
                       </span>
                     )}
-                    {/* Fast-key keycap (E4 wires the handler; render-only here) */}
+                    {/* Fast-key keycap — keyboard-only, hidden on touch (max-md) */}
                     {idx < 9 && (
                       <span
-                        className="absolute top-1.5 left-1.5 z-10 bg-slate-900 text-white rounded-[5px] text-[11px] font-black leading-none px-1.5 py-[3px]"
+                        className="absolute top-1.5 left-1.5 z-10 max-md:hidden bg-slate-900 text-white rounded-[5px] text-[11px] font-black leading-none px-1.5 py-[3px]"
                         style={{ fontFamily: 'monospace' }}
                         aria-hidden="true"
                       >
@@ -1333,9 +1647,11 @@ export default function OrderScreen({
                       </span>
                     )}
 
-                    {/* Qty badge OR veg dot — top-right */}
+                    {/* Top-right: qty badge for PICKER items (their qty is edited via the
+                        picker, not inline); veg dot when nothing is in the cart yet. Plain
+                        items with qty>0 get the inline − n + stepper in the Info block below. */}
                     {qty > 0 ? (
-                      <span className="absolute top-1.5 right-1.5 z-10 bg-blue-600 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 flex items-center justify-center px-1">
+                      <span className={`absolute top-1.5 right-1.5 z-10 bg-blue-600 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 items-center justify-center px-1 ${hasOptions(m) ? 'flex' : 'hidden md:flex'}`}>
                         {qty}
                       </span>
                     ) : m.isVeg ? (
@@ -1346,41 +1662,55 @@ export default function OrderScreen({
                       />
                     ) : null}
 
-                    {/* Photo / colour tile — proper aspect ratio so dishes aren't cropped to a sliver */}
+                    {/* Photo / colour tile — proper aspect ratio so dishes aren't cropped to a sliver.
+                        Omitted entirely when settings.fastPos.showImages is off: the point of that
+                        toggle is a denser text-only grid, and the letter placeholder takes exactly as
+                        much room as a photo would. */}
+                    {showImages && (
                     <div
+                      data-testid="menu-tile-media"
                       className="aspect-[4/3] w-full flex items-center justify-center overflow-hidden"
                       style={
                         m.imageUrl
                           ? {
+                              // Photo only in backgroundImage (never combine with a gradient — a bad
+                              // gradient value drops the whole property, hiding the image). The tint
+                              // is a SEPARATE backgroundColor so a broken/slow image falls back to a
+                              // coloured card instead of blank white.
                               backgroundImage: `url(${m.imageUrl})`,
                               backgroundSize: 'cover',
                               backgroundPosition: 'center',
+                              backgroundColor: `${colour}22`,
                             }
                           : {
-                              background: `linear-gradient(135deg, ${colour}22, ${colour}44)`,
+                              background: `linear-gradient(135deg, ${colour}33, ${colour}66)`,
                             }
                       }
                     >
                       {!m.imageUrl && (
-                        <svg
-                          width="22"
-                          height="22"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke={colour}
-                          strokeWidth="1.6"
+                        <span
+                          className="text-[28px] font-black leading-none select-none"
+                          style={{ color: colour, opacity: 0.55 }}
                           aria-hidden="true"
                         >
-                          <rect x="3" y="3" width="18" height="18" rx="2" />
-                          <circle cx="9" cy="9" r="2" />
-                          <path d="m21 15-5-5L5 21" />
-                        </svg>
+                          {(m.name || '?').trim().charAt(0).toUpperCase()}
+                        </span>
                       )}
                     </div>
+                    )}
 
                     {/* Info */}
-                    <div className="p-2">
-                      <div className="text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-1">
+                    <div className={showImages ? 'p-2' : 'px-2.5 py-3'}>
+                      {/* With photos hidden the name becomes the topmost content, so it has to
+                          reserve room for the badges that are absolutely positioned over what
+                          WAS the photo: the fast-key keycap (top-left, keyboard-only so md+
+                          only) and the veg dot / qty badge (top-right). Without this the badge
+                          sits on the text and "Americano" reads as "mericano". */}
+                      <div
+                        className={`text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-1${
+                          showImages ? '' : ` pr-5${idx < 9 ? ' md:pl-7' : ''}`
+                        }`}
+                      >
                         {m.name}
                       </div>
                       <div className="text-[12px] text-slate-500 mt-0.5 flex items-center gap-1 flex-wrap">
@@ -1401,6 +1731,37 @@ export default function OrderScreen({
                           <span className="font-black tabular-nums text-slate-800">{rupee(base)}</span>
                         )}
                       </div>
+                      {/* Inline − n + stepper for plain items already in the cart. Controls are
+                          role="button" spans (NOT <button>, which can't nest in the card button)
+                          and stopPropagation so the card's tap-to-add never double-fires. */}
+                      {qty > 0 && !hasOptions(m) && (
+                        <span
+                          className="mt-1.5 md:hidden inline-flex items-center overflow-hidden rounded-lg border-2 border-blue-600"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`Remove one ${m.name}`}
+                            onClick={(e) => { e.stopPropagation(); dec(m._id); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); dec(m._id); } }}
+                            className="flex h-8 w-8 select-none items-center justify-center text-lg font-black text-blue-600"
+                          >
+                            −
+                          </span>
+                          <span className="w-6 select-none text-center text-sm font-black tabular-nums text-slate-900">{qty}</span>
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`Add one ${m.name}`}
+                            onClick={(e) => { e.stopPropagation(); add(m); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); add(m); } }}
+                            className="flex h-8 w-8 select-none items-center justify-center bg-blue-600 text-lg font-black text-white"
+                          >
+                            +
+                          </span>
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
@@ -1408,9 +1769,9 @@ export default function OrderScreen({
             </div>
           )}
 
-          {/* Shortcut hint bar — hidden while viewing deal cards (shortcuts address item grid) */}
+          {/* Shortcut hint bar — keyboard-only, hidden on touch (max-md) + while viewing deal cards */}
           {!(view === 'offers' && !q.trim()) && (
-            <div className="bg-slate-900 text-slate-300 px-3.5 py-1.5 text-[12px] flex gap-4 flex-wrap shrink-0" style={{ fontFamily: 'monospace' }}>
+            <div className="max-md:hidden bg-slate-900 text-slate-300 px-3.5 py-1.5 text-[12px] flex gap-4 flex-wrap shrink-0" style={{ fontFamily: 'monospace' }}>
               <span><b className="text-white">1–9</b> add</span>
               <span><b className="text-white">/</b> search</span>
               <span><b className="text-white">T</b> takeaway</span>
@@ -1426,7 +1787,7 @@ export default function OrderScreen({
           className="hidden md:flex w-[340px] shrink-0 bg-white flex-col min-h-0"
         >
           <div className="px-3.5 py-2.5 border-b border-slate-100 text-[14px] font-black text-slate-900 shrink-0">
-            Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
+            Order · {punchDestination}
           </div>
 
           {/* Cart lines */}
@@ -1503,6 +1864,16 @@ export default function OrderScreen({
               </div>
             ))}
           </div>
+
+          {/* Auto-applied combos — stacked, not clearable (server re-computes) */}
+          {autoCombo.appliedCombos.map((c) => (
+            <div key={c.offerId} className="mx-3.5 mt-2 flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2">
+              <TagIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span className="text-[12px] font-black text-emerald-800 truncate">
+                {c.label}{c.sets > 1 ? ` ×${c.sets}` : ''}{c.discountAmount > 0 ? ` −₹${c.discountAmount}` : ''}
+              </span>
+            </div>
+          ))}
 
           {/* Offer hint — shows selected offer label + savings, clearable */}
           {selectedOfferRow && (
@@ -1677,16 +2048,50 @@ export default function OrderScreen({
           {/* Footer: toggle + total + action buttons */}
           <div className="px-3.5 pb-3 pt-2 border-t border-slate-100 shrink-0 mt-2">
             {/* Dine-in / Takeaway / Delivery toggle (delivery form lives in the scroll area above) */}
-            {showToggle && modeToggle}
+            {showToggle && !isNarrow && modeToggle}
 
-            {/* Total */}
+            {/* Tax split, then total */}
+            {cartGst && (
+              <div className="mb-1.5 space-y-0.5 text-[12px] text-slate-500">
+                <div className="flex justify-between">
+                  <span>Subtotal</span>
+                  <span className="tabular-nums">{rupees2(cartGst.taxableValue)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>CGST @ {cartGst.cgstPercent.toFixed(1)}%</span>
+                  <span className="tabular-nums">{rupees2(cartGst.cgstAmount)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>SGST @ {cartGst.sgstPercent.toFixed(1)}%</span>
+                  <span className="tabular-nums">{rupees2(cartGst.sgstAmount)}</span>
+                </div>
+                {cartGst.roundOff !== 0 && (
+                  <div className="flex justify-between">
+                    <span>Round off</span>
+                    <span className="tabular-nums">{cartGst.roundOff > 0 ? '+' : ''}{cartGst.roundOff.toFixed(2)}</span>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex justify-between items-baseline mb-2.5">
               <span className="text-[13px] text-slate-500 font-medium">Total</span>
-              <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
+              <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(payableTotal)}</span>
             </div>
 
-            {!target.tableId ? (
-              /* ── Counter footer: Skip KOT + Pay & punch (primary) + Punch pay-later (secondary) ── */
+            {isAddRound ? (
+              /* ── Flash POS add-round footer: one action, no payment ── */
+              <button
+                onClick={punch}
+                disabled={placing || cart.length === 0}
+                className="w-full bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                style={{ minHeight: 48 }}
+                aria-label={addRoundLabel}
+              >
+                <CheckIcon className="w-4 h-4" />
+                {placing ? 'Adding…' : addRoundLabel}
+              </button>
+            ) : !target.tableId ? (
+              /* ── Counter footer: Skip KOT + Pay now (primary) + Continue order (secondary) ── */
               <>
                 {/* Skip KOT toggle — ui-ux-pro-max: visible label, checkbox role, ≥44px row */}
                 <label
@@ -1703,7 +2108,7 @@ export default function OrderScreen({
                   <span className="text-[13px] font-semibold text-slate-700">Skip KOT</span>
                 </label>
 
-                {/* Primary: Pay & punch */}
+                {/* Primary: Pay now (settle at punch) */}
                 <button
                   onClick={() => {
                     if (cart.length === 0) return;
@@ -1712,13 +2117,13 @@ export default function OrderScreen({
                   disabled={placing || cart.length === 0}
                   className="w-full mb-2 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                   style={{ minHeight: 48 }}
-                  aria-label="Pay & punch"
+                  aria-label="Pay now"
                 >
                   <CheckIcon className="w-4 h-4" />
-                  {placing ? 'Punching…' : 'Pay & punch'}
+                  {placing ? 'Punching…' : 'Pay now'}
                 </button>
 
-                {/* Secondary row: Hold + Punch pay-later */}
+                {/* Secondary row: Hold + Continue order (open tab, pay later) */}
                 <div className="flex gap-2">
                   <button
                     onClick={hold}
@@ -1733,9 +2138,9 @@ export default function OrderScreen({
                     disabled={placing || cart.length === 0}
                     className="flex-1 bg-white border border-slate-200 disabled:opacity-50 text-slate-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors"
                     style={{ minHeight: 44 }}
-                    aria-label="Punch (pay later)"
+                    aria-label="Continue order"
                   >
-                    Punch (pay later)
+                    Continue order
                   </button>
                 </div>
                 {cart.length > 0 && (
@@ -1789,21 +2194,24 @@ export default function OrderScreen({
       {/* ── E9: Narrow-only sticky cart footer trigger (hidden on md+) ── */}
       <div
         data-testid="cart-footer-trigger"
-        className="md:hidden shrink-0 bg-white border-t border-slate-200 px-3.5 py-2.5 flex items-center gap-3"
+        className="md:hidden shrink-0 bg-[#f6f6f4] px-3.5 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
       >
-        <div className="flex-1 min-w-0">
-          <span className="text-[13px] text-slate-500 font-medium">Total</span>
-          <span className="ml-2 text-[17px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
-          {cart.length > 0 && (
-            <span className="ml-2 text-[12px] text-slate-400">{cart.length} item{cart.length !== 1 ? 's' : ''}</span>
-          )}
-        </div>
         <button
           onClick={() => setShowCartSheet(true)}
-          className="flex-none bg-blue-600 text-white rounded-xl px-4 py-2.5 text-[14px] font-black hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
           aria-label="Open cart"
+          className="w-full flex items-center gap-3 rounded-[18px] bg-gradient-to-b from-blue-600 to-blue-700 text-white pl-4 pr-2 h-[58px] shadow-[0_16px_32px_-12px_rgba(37,99,235,0.55)] active:scale-[0.99] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50"
         >
-          Cart {cart.length > 0 && `(${cart.length})`}
+          {cart.length > 0 && (
+            <span className="flex-none rounded-[10px] bg-white/20 px-2.5 py-1 text-[13px] font-black tabular-nums">{cart.length}</span>
+          )}
+          <span className="flex-1 min-w-0 text-left">
+            <b className="block text-[17px] font-black tabular-nums leading-none">{rupee(payableTotal)}</b>
+            <span className="text-[11px] text-white/60">{target.label ? `${target.label} · ` : ''}{cart.length} item{cart.length !== 1 ? 's' : ''}</span>
+          </span>
+          <span className="flex-none flex items-center gap-1.5 rounded-[13px] bg-white text-blue-700 h-[42px] px-4 text-[14px] font-black">
+            View cart
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.6} aria-hidden="true"><path strokeLinecap="round" d="M9 6l6 6-6 6" /></svg>
+          </span>
         </button>
       </div>
 
@@ -1817,11 +2225,13 @@ export default function OrderScreen({
             aria-hidden="true"
           />
           {/* Sheet */}
-          <div className="relative bg-white rounded-t-2xl flex flex-col max-h-[80dvh] overflow-hidden z-10">
-            {/* Sheet handle + header */}
-            <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+          <div className="relative bg-white rounded-t-[28px] flex flex-col max-h-[85dvh] overflow-hidden z-10">
+            {/* Grab handle */}
+            <div className="pt-2.5 pb-0.5 flex justify-center shrink-0"><span className="h-1.5 w-10 rounded-full bg-gray-200" aria-hidden="true" /></div>
+            {/* Header */}
+            <div className="px-4 pt-1.5 pb-2.5 border-b border-slate-100 flex items-center justify-between shrink-0">
               <span className="text-[14px] font-black text-slate-900">
-                Order · {target.label || (target.tableId ? 'Spot' : 'Counter')}
+                Order · {punchDestination}
               </span>
               <button
                 onClick={() => setShowCartSheet(false)}
@@ -1877,6 +2287,16 @@ export default function OrderScreen({
                 </div>
               ))}
             </div>
+
+            {/* Auto-applied combos — mobile sheet */}
+            {autoCombo.appliedCombos.map((c) => (
+              <div key={c.offerId} className="mx-3.5 mb-0.5 flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2">
+                <TagIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="text-[12px] font-black text-emerald-800 truncate">
+                  {c.label}{c.sets > 1 ? ` ×${c.sets}` : ''}{c.discountAmount > 0 ? ` −₹${c.discountAmount}` : ''}
+                </span>
+              </div>
+            ))}
 
             {/* Offer hint — mobile sheet */}
             {selectedOfferRow && (
@@ -1954,14 +2374,48 @@ export default function OrderScreen({
               </div>
             )}
 
-            {/* Sheet footer: total + Dine-in/Takeaway/Delivery + action buttons */}
-            <div className="px-3.5 pb-5 pt-2 border-t border-slate-100 shrink-0">
-              {showToggle && modeToggle}
+            {/* Sheet footer: total + action buttons. The mode toggle is NOT here —
+                it sits above the item grid so it can be set before punching. */}
+            <div className="px-3.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2 border-t border-slate-100 shrink-0">
+              {cartGst && (
+                <div className="mb-1.5 space-y-0.5 text-[12px] text-slate-500">
+                <div className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span className="tabular-nums">{rupees2(cartGst.taxableValue)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>CGST @ {cartGst.cgstPercent.toFixed(1)}%</span>
+                    <span className="tabular-nums">{rupees2(cartGst.cgstAmount)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>SGST @ {cartGst.sgstPercent.toFixed(1)}%</span>
+                    <span className="tabular-nums">{rupees2(cartGst.sgstAmount)}</span>
+                  </div>
+                  {cartGst.roundOff !== 0 && (
+                    <div className="flex justify-between">
+                      <span>Round off</span>
+                      <span className="tabular-nums">{cartGst.roundOff > 0 ? '+' : ''}{cartGst.roundOff.toFixed(2)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex justify-between items-baseline mb-2.5">
                 <span className="text-[13px] text-slate-500 font-medium">Total</span>
-                <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(netTotal)}</span>
+                <span className="text-[19px] font-black tabular-nums text-slate-900">{rupee(payableTotal)}</span>
               </div>
-              {!target.tableId ? (
+              {isAddRound ? (
+                /* ── Flash POS add-round footer (sheet): one action, no payment ── */
+                <button
+                  onClick={() => { punch(); setShowCartSheet(false); }}
+                  disabled={placing || cart.length === 0}
+                  className="w-full bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                  style={{ minHeight: 48 }}
+                  aria-label={addRoundLabel}
+                >
+                  <CheckIcon className="w-4 h-4" />
+                  {placing ? 'Adding…' : addRoundLabel}
+                </button>
+              ) : !target.tableId ? (
                 /* ── Counter footer (sheet) ── */
                 <>
                   <label
@@ -1986,10 +2440,10 @@ export default function OrderScreen({
                     disabled={placing || cart.length === 0}
                     className="w-full mb-2 bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl py-3 text-[15px] font-black flex items-center justify-center gap-2 hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                     style={{ minHeight: 48 }}
-                    aria-label="Pay & punch"
+                    aria-label="Pay now"
                   >
                     <CheckIcon className="w-4 h-4" />
-                    {placing ? 'Punching…' : 'Pay & punch'}
+                    {placing ? 'Punching…' : 'Pay now'}
                   </button>
                   <div className="flex gap-2">
                     <button
@@ -2005,9 +2459,9 @@ export default function OrderScreen({
                       disabled={placing || cart.length === 0}
                       className="flex-1 bg-white border border-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 rounded-xl py-2.5 text-[13px] font-black hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
                       style={{ minHeight: 44 }}
-                      aria-label="Punch (pay later)"
+                      aria-label="Continue order"
                     >
-                      Punch (pay later)
+                      Continue order
                     </button>
                   </div>
                   {cart.length > 0 && (
@@ -2066,11 +2520,19 @@ export default function OrderScreen({
           restaurantId={restaurantId}
           table={{ tableId: null, tableNumber: target.label || 'Counter' }}
           lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
-          total={total}
+          total={gstOnBase({
+            subtotal: itemsTotal,
+            discount: comboDiscount,
+            chargesTotal,
+            gstRatePercent: restaurant?.settings?.gstRatePercent,
+          })?.grandTotal ?? Math.max(0, total - comboDiscount)}
+          appliedCombos={autoCombo.appliedCombos}
           discounts={discounts}
           upiId={upiId}
           offers={offers}
           offerId={selectedOfferId}
+          customerName={customerName || undefined}
+          customerPhone={customerPhone || undefined}
           primaryLabel="Pay & punch"
           onConfirm={payAndPunch}
           onClose={() => setShowSettleSheet(false)}
@@ -2083,6 +2545,7 @@ export default function OrderScreen({
           item={pickerItem}
           effectivePrice={effectivePrice(pickerItem)}
           zoneVariant={isZoneMenuItem(pickerItem) ? zoneVariant : null}
+          channel={orderChannel}
           spotZone={spotZone}
           globalZoneCfg={globalZoneCfg}
           upsellItems={(pickerItem.upsellItemIds || [])
@@ -2105,6 +2568,7 @@ export default function OrderScreen({
 
       {/* ── Delivery details modal ── */}
       {deliveryModal}
+      {takeawayOnlyModal}
     </div>
   );
 }

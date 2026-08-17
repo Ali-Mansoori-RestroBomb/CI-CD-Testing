@@ -1,24 +1,11 @@
 import { useState } from 'react';
 
-const DEFAULT_BILL_LAYOUT = {
-  showLogo: true,
-  showGSTIN: true,
-  showCustomerInfo: true,
-  showCharges: true,
-  showRoundOff: true,
-  customFooter: '',
-};
-
 function newCharge() {
   return { name: '', type: 'flat', value: 0, autoApplyTo: 'none' };
 }
 
 export default function ChargesSettings({ settings = {}, onSave }) {
   const [charges, setCharges] = useState(() => settings.charges ?? []);
-  const [billLayout, setBillLayout] = useState(() => ({
-    ...DEFAULT_BILL_LAYOUT,
-    ...(settings.billLayout ?? {}),
-  }));
   // GST rate (%). Empty/0 = GST off → bills print directly with no CGST/SGST lines.
   const [gstRatePercent, setGstRatePercent] = useState(() =>
     settings.gstRatePercent != null && settings.gstRatePercent !== '' ? String(settings.gstRatePercent) : ''
@@ -39,14 +26,10 @@ export default function ChargesSettings({ settings = {}, onSave }) {
     setCharges((prev) => [...prev, newCharge()]);
   };
 
-  const toggleLayout = (field) => {
-    setBillLayout((prev) => ({ ...prev, [field]: !prev[field] }));
-  };
-
   const handleSave = async () => {
     setSaving(true);
     try {
-      await onSave({ charges, billLayout, gstRatePercent: gstRatePercent.trim() === '' ? 0 : Number(gstRatePercent) });
+      await onSave({ charges, gstRatePercent: gstRatePercent.trim() === '' ? 0 : Number(gstRatePercent) });
     } finally {
       setSaving(false);
     }
@@ -191,45 +174,9 @@ export default function ChargesSettings({ settings = {}, onSave }) {
         </p>
       </fieldset>
 
-      {/* Bill layout */}
-      <fieldset className="rounded-lg border border-gray-200 p-4">
-        <legend className="px-1 text-sm font-semibold text-gray-700">Bill layout</legend>
-        <div className="space-y-3">
-          {[
-            { field: 'showLogo', label: 'Show logo' },
-            { field: 'showGSTIN', label: 'Show GSTIN' },
-            { field: 'showCustomerInfo', label: 'Show customer info' },
-            { field: 'showCharges', label: 'Show charges' },
-            { field: 'showRoundOff', label: 'Show round-off' },
-          ].map(({ field, label }) => (
-            <label key={field} className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                aria-label={label}
-                checked={!!billLayout[field]}
-                onChange={() => toggleLayout(field)}
-                className="h-4 w-4"
-              />
-              <span className="text-sm text-gray-700">{label}</span>
-            </label>
-          ))}
-          <div className="pt-1">
-            <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="charges-custom-footer">
-              Custom footer text
-            </label>
-            <input
-              id="charges-custom-footer"
-              type="text"
-              value={billLayout.customFooter ?? ''}
-              placeholder="e.g. Thank you for dining with us!"
-              onChange={(e) =>
-                setBillLayout((prev) => ({ ...prev, customFooter: e.target.value }))
-              }
-              className="w-full rounded border border-gray-200 px-3 py-1.5 text-sm"
-            />
-          </div>
-        </div>
-      </fieldset>
+      {/* Bill layout (logo, sections, footer) deliberately lives ONLY in
+          Billing & charges -> Receipt designer. Two screens editing
+          settings.billLayout drifted apart and silently disabled the UPI QR. */}
 
       <button
         type="button"

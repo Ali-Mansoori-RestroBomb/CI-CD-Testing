@@ -247,11 +247,13 @@ describe('pairing.controller — getAgentVersion', () => {
     };
   }
 
-  test('returns windows + android version info', async () => {
+  test('returns windows + android + kds version info', async () => {
     process.env.PRINT_AGENT_WINDOWS_VERSION = '2.0.1';
     process.env.PRINT_AGENT_WINDOWS_URL = 'https://cdn.example.com/exe';
     process.env.PRINT_AGENT_ANDROID_VERSION = '1.0.0';
     process.env.PRINT_AGENT_ANDROID_URL = 'https://cdn.example.com/apk';
+    process.env.PRINT_AGENT_KDS_VERSION = '1.2.0';
+    process.env.PRINT_AGENT_KDS_URL = 'https://cdn.example.com/kds-apk';
 
     const res = mockRes();
     await getAgentVersion({}, res, () => {});
@@ -261,5 +263,24 @@ describe('pairing.controller — getAgentVersion', () => {
     assert.equal(res._json.windows.url, 'https://cdn.example.com/exe');
     assert.equal(res._json.android.latest, '1.0.0');
     assert.equal(res._json.android.url, 'https://cdn.example.com/apk');
+    assert.equal(res._json.kds.latest, '1.2.0');
+    assert.equal(res._json.kds.url, 'https://cdn.example.com/kds-apk');
+  });
+
+  /**
+   * The TV ships before anyone sets the env vars. `UpdateChecker` treats a blank
+   * url as "no update info", so the default must be a shape it can parse and
+   * reject — not a missing key, which would read the same as an old server and
+   * hide a real update channel behind an ambiguous null.
+   */
+  test('kds defaults to 0.0.0/null when the env vars are unset', async () => {
+    delete process.env.PRINT_AGENT_KDS_VERSION;
+    delete process.env.PRINT_AGENT_KDS_URL;
+
+    const res = mockRes();
+    await getAgentVersion({}, res, () => {});
+
+    assert.equal(res._json.kds.latest, '0.0.0');
+    assert.equal(res._json.kds.url, null);
   });
 });

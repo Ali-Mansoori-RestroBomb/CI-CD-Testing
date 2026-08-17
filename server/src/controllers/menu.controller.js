@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { orderCategories } from '../utils/categoryOrder.js';
 import MenuItem from '../models/MenuItem.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
@@ -10,6 +11,8 @@ import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { getCurrentSlotIds, isItemAvailableInSlot } from '../utils/serviceSlots.js';
 import { getOrComputeReport } from '../services/menuIntelligenceReport.service.js';
 import MenuIntelligenceReport from '../models/MenuIntelligenceReport.js';
+import { isInventoryV2 } from '../services/v2/stockRouter.js';
+import { normalizeServiceTypes, deriveTakeawayOnly } from '../utils/serviceTypes.js';
 
 async function enqueueStockSync(restaurant, item) {
   if (!restaurant?.integrations?.dyno?.enabled) return;
@@ -100,7 +103,15 @@ export async function listCategories(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const categories = await MenuItem.distinct('category', { restaurantId });
-    res.json(categories.filter(Boolean).sort());
+    // Honour the owner's arrangement (settings.categoryOrder), falling back to
+    // alphabetical. Serves both /menu/categories (Menu manager) and
+    // /menu/order-categories (Take order), so arranging once in the POS carries
+    // across every restaurant-facing surface.
+    //
+    // Both routes are staff-authenticated; the customer PWA has its own ordering
+    // and is deliberately unaffected.
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.categoryOrder').lean();
+    res.json(orderCategories(categories, restaurant?.settings?.categoryOrder));
   } catch (err) {
     next(err);
   }
@@ -252,6 +263,25 @@ function normalizeModifierGroups(arr) {
         if (pid && mongoose.Types.ObjectId.isValid(String(pid))) {
           opt.preparationId = pid;
         }
+        // Sizes this option is offered in (#11). Empty = every size, so it is
+        // stored only when the owner actually narrowed it.
+        const vk = (Array.isArray(o?.variantKeys) ? o.variantKeys : [])
+          .map((k) => String(k ?? '').trim())
+          .filter(Boolean);
+        if (vk.length) opt.variantKeys = [...new Set(vk)];
+        // Size-specific stock draw. A row without a real ingredient is dropped
+        // rather than stored half-filled — it would deduct nothing while
+        // looking configured on screen.
+        const vl = (Array.isArray(o?.variantLinks) ? o.variantLinks : [])
+          .filter((l) => l && String(l.variantKey ?? '').trim()
+            && mongoose.Types.ObjectId.isValid(String(l.ingredientId)))
+          .map((l) => ({
+            variantKey: String(l.variantKey).trim(),
+            ingredientId: l.ingredientId,
+            quantity: Number(l.quantity) || 0,
+            unit: String(l.unit ?? '').trim() || 'piece',
+          }));
+        if (vl.length) opt.variantLinks = vl;
         return opt;
       });
     out.push({
@@ -290,6 +320,9 @@ export async function createItem(req, res, next) {
     }
     const priceVariants = normalizePriceVariants(rawVariants);
     const modifierGroups = normalizeModifierGroups(req.body.modifierGroups);
+    const stCreate = normalizeServiceTypes(req.body.serviceTypes);
+    if (!stCreate.ok) return res.status(400).json({ error: stCreate.error });
+    const serviceTypes = stCreate.action === 'set' ? stCreate.value : undefined;
     const item = await MenuItem.create({
       restaurantId,
       category: String(category).trim(),
@@ -318,6 +351,9 @@ export async function createItem(req, res, next) {
       isManualBestseller: req.body.isManualBestseller === true,
       isTodaysSpecial: req.body.isTodaysSpecial === true,
       isChefSpecial: req.body.isChefSpecial === true,
+      // Derived, never taken from the request — serviceTypes is the truth.
+      serviceTypes,
+      takeawayOnly: deriveTakeawayOnly(serviceTypes),
       isLimitedTime: req.body.isLimitedTime === true,
       limitedUntil: req.body.limitedUntil ? new Date(req.body.limitedUntil) : undefined,
       availableInSlots: Array.isArray(req.body.availableInSlots) && req.body.availableInSlots.length > 0 ? req.body.availableInSlots : undefined,
@@ -362,6 +398,8 @@ export async function updateItem(req, res, next) {
       'unavailableReason',
       'isTodaysSpecial',
       'isChefSpecial',
+      // takeawayOnly is NOT here — it is derived from serviceTypes below.
+      // Accepting it from the request would let the two disagree.
       'isManualBestseller',
       'isLimitedTime',
       'limitedUntil',
@@ -406,9 +444,25 @@ export async function updateItem(req, res, next) {
     if (filtered.zonePrices !== undefined) {
       filtered.zonePrices = normalizeZonePrices(filtered.zonePrices) ?? [];
     }
+    // serviceTypes is not in `allowed` because it needs three outcomes, not two:
+    // leave alone, clear, or set. The allow-list loop only knows about "present".
+    const stUpdate = normalizeServiceTypes(updates.serviceTypes);
+    if (!stUpdate.ok) return res.status(400).json({ error: stUpdate.error });
+
+    const unset = {};
+    if (stUpdate.action === 'set') {
+      filtered.serviceTypes = stUpdate.value;
+      filtered.takeawayOnly = deriveTakeawayOnly(stUpdate.value);
+    } else if (stUpdate.action === 'clear') {
+      // $unset, not $set: undefined — Mongoose drops an undefined value from
+      // $set, so the old restriction would silently survive.
+      unset.serviceTypes = 1;
+      filtered.takeawayOnly = false;
+    }
+
     const item = await MenuItem.findOneAndUpdate(
       { _id: itemId, restaurantId },
-      { $set: filtered },
+      Object.keys(unset).length ? { $set: filtered, $unset: unset } : { $set: filtered },
       { new: true, runValidators: true }
     );
     if (!item) {
@@ -439,9 +493,27 @@ export async function updateItem(req, res, next) {
   }
 }
 
+/**
+ * "Reset all stock" — the manual twin of the midnight cron's resetDailyStock.
+ *
+ * Same force-set, same two-owners bug, and per outlet a WIDER blast radius: the
+ * cron skips dishes with no dailyStock, this does not, so it reaches every
+ * tracked dish including ones an owner took off the menu by hand. So it carries
+ * the same v2 exclusion. Today the endpoint has no caller anywhere in the
+ * monorepo, which is the only thing protecting a cut-over outlet from it — and
+ * Slice 5 is the slice that reworks the menu screens and could wire a button to
+ * it, so the guard lands before the protection goes.
+ *
+ * Answers with a readable no-op rather than a silent success: a caller firing
+ * this at a v2 outlet gets modifiedCount 0 and a reason it can show, instead of
+ * a 200 that looks like the reset ran.
+ */
 export async function resetAllStock(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await isInventoryV2(restaurantId)) {
+      return res.json({ modifiedCount: 0, skipped: true, reason: 'inventory_v2' });
+    }
     const result = await MenuItem.updateMany(
       { restaurantId, stockTrackingEnabled: true },
       [{ $set: { stockRemaining: '$dailyStock', isAvailable: true, unavailableReason: null } }]

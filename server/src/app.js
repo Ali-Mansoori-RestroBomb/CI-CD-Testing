@@ -32,6 +32,9 @@ import mergedTableRoutes from './routes/mergedTable.routes.js';
 import roomServiceRoutes from './routes/roomService.routes.js';
 import superadminRoutes from './routes/superadmin.routes.js';
 import publicRoutes from './routes/public.routes.js';
+import marketingPublicRoutes from './routes/marketingPublic.routes.js';
+import marketingRoutes from './routes/marketing.routes.js';
+import googleOauthRoutes from './routes/googleOauth.routes.js';
 import upsellRoutes from './routes/upsell.routes.js';
 import paymentRoutes from './routes/payment.routes.js';
 import shiftRoutes from './routes/shift.routes.js';
@@ -42,7 +45,10 @@ import gstReportRoutes from './routes/gstReport.routes.js';
 import pnlReportRoutes from './routes/pnlReport.routes.js';
 import salesReportRoutes from './routes/salesReport.routes.js';
 import masterRegisterRoutes from './routes/masterRegister.routes.js';
+import giveawayReportRoutes from './routes/giveawayReport.routes.js';
+import offerReportRoutes from './routes/offerReport.routes.js';
 import expensesRoutes from './routes/expenses.routes.js';
+import opsRoutes from './routes/ops.routes.js';
 import brainRoutes from './routes/brain.routes.js';
 import brainInternalRoutes from './routes/brain.internal.routes.js';
 import comboTemplateRoutes from './routes/comboTemplate.routes.js';
@@ -53,7 +59,11 @@ import aggregatorRoutes from './routes/aggregator.routes.js';
 import aggregatorWebhookRoutes from './routes/aggregator.webhook.routes.js';
 import superadminAggregatorRoutes from './routes/superadmin.aggregator.routes.js';
 import superadminWhatsappRoutes from './routes/superadmin.whatsapp.routes.js';
-import { restaurantPairingRouter, publicPairingRouter } from './routes/pairing.routes.js';
+import {
+  restaurantPairingRouter, publicPairingRouter,
+  restaurantKdsRouter, publicKdsRouter,
+} from './routes/pairing.routes.js';
+import { kdsBootstrapRouter } from './routes/kdsBootstrap.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import connectRoutes from './routes/connect.routes.js';
 import connectFunnelRoutes from './routes/connectFunnel.routes.js';
@@ -305,16 +315,26 @@ app.use('/api/v1/restaurants', gstReportRoutes);
 app.use('/api/v1/restaurants', pnlReportRoutes);
 app.use('/api/v1/restaurants', salesReportRoutes);
 app.use('/api/v1/restaurants', masterRegisterRoutes);
+app.use('/api/v1/restaurants', giveawayReportRoutes);
+app.use('/api/v1/restaurants', offerReportRoutes);
 app.use('/api/v1/restaurants', expensesRoutes);
+app.use('/api/v1/restaurants', opsRoutes);
 app.use('/api/v1/restaurants', brainRoutes);
 app.use('/api/v1/restaurants/:rid/brain', brainExtensionRoutes);
 app.use('/api/v1/restaurants', comboTemplateRoutes);
 app.use('/api/v1/restaurants', qsrAiRoutes);
 app.use('/api/v1/restaurants', customerRoutes);
+app.use('/api/v1/restaurants', marketingRoutes);
+app.use('/api/v1/marketing', googleOauthRoutes);
 app.use('/api/v1/restaurants/:rid/aggregator', aggregatorRoutes);
 app.use('/api/v1/restaurants/:restaurantId/notifications', notificationRoutes);
 app.use('/api/v1/restaurants/me/print-agent', restaurantPairingRouter);
 app.use('/api/v1/print-agent', publicPairingRouter);
+app.use('/api/v1/restaurants/me/kds', restaurantKdsRouter);
+app.use('/api/v1/kds', publicKdsRouter);
+// The board's own restaurant read. A screen is NOT allowed /restaurants/me —
+// see controllers/kdsBootstrap.controller.js for what it gets instead, and why.
+app.use('/api/v1/kds', kdsBootstrapRouter);
 app.use('/api/v1/connect', connectRoutes);
 app.use('/api/v1/restaurants', connectPairingRoutes);
 app.use('/api/v1/connect-agent', connectPairClaimRouter);
@@ -333,6 +353,7 @@ const publicLimiter = rateLimit({
 app.use('/api/v1/public', publicLimiter, paymentRoutes);
 app.use('/api/v1/public', publicLimiter, upsellRoutes);
 app.use('/api/v1/public', publicLimiter, publicRoutes);
+app.use('/api/v1/public', publicLimiter, marketingPublicRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });

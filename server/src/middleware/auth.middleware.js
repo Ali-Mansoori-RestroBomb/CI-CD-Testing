@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { verifyToken } from '../services/auth.service.js';
 import Session from '../models/Session.js';
+import { enforceModulePermissions, CUSTOM_ROLE } from './modulePermissions.middleware.js';
 import { clearAuthCookie, AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
 
 export async function authenticate(req, res, next) {
@@ -40,12 +41,30 @@ export async function authenticate(req, res, next) {
     req.user = {
       id: decoded.id,
       email: decoded.email,
+      // Platform admins only. This object is an explicit ALLOW-LIST, so a claim
+      // absent here vanishes before any reader sees it — which is exactly how
+      // groupPerms went missing and silently disabled the chain gate. Audit
+      // trails read this to name the human instead of their email address.
+      displayName: decoded.displayName || null,
       role: decoded.role,
       restaurantId: decoded.restaurantId || null,
       permissions: decoded.permissions || [],
+      // Staff module ticks (#28). Deliberately a SEPARATE field from
+      // `permissions`, which is the superadmin vocabulary — conflating two
+      // permission namespaces is how subtle auth bugs get made.
+      modulePerms: decoded.modulePerms || [],
       actingAs: decoded.actingAs || null,
       groupId: decoded.groupId || null,
       access: decoded.access || null,
+      // Chain-executive claims. This object is an explicit ALLOW-LIST of
+      // claims, so a claim that is signed into the token but not named here
+      // silently vanishes before any gate reads it. Omitting these two made
+      // enforceGroupPermissions see undefined ticks (fail-closed: every
+      // executive 403'd off their own console), made isChainMember blind to
+      // branch tokens, and made resumeGroup mint a group_owner token for a
+      // returning member — the exact escalation this feature exists to close.
+      groupPerms: decoded.groupPerms || [],
+      groupMemberId: decoded.groupMemberId || null,
     };
     next();
   } catch (err) {
@@ -67,10 +86,18 @@ export const requireOwner = [authenticate, authorize('owner')];
 export const requireSuperadmin = [authenticate, authorize('superadmin', 'root')];
 export const requireGroupOwner = [authenticate, authorize('group_owner')];
 
-/** Group context: either the pure group_owner session OR an owner token acting as the group inside a branch. */
+/**
+ * Group context: a chain identity (owner OR executive member) with its own
+ * session, OR an owner token acting as the group inside a branch.
+ *
+ * This only asks "are you in this chain at all" — every member passes it. What
+ * they may then reach is enforceGroupPermissions' job, which is why that
+ * middleware fails CLOSED where the per-outlet one fails open.
+ */
 export function requireGroupContext(req, res, next) {
   const u = req.user;
-  if (u?.groupId && (u.role === 'group_owner' || u.actingAs === 'group')) return next();
+  const isChainIdentity = u?.role === 'group_owner' || u?.role === 'group_member';
+  if (u?.groupId && (isChainIdentity || u.actingAs === 'group')) return next();
   return res.status(403).json({ error: 'Forbidden' });
 }
 
@@ -79,42 +106,110 @@ export function requireRestaurantRole(...roles) {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
     if (!req.user.restaurantId) return res.status(403).json({ error: 'Forbidden' });
+
+    // A from-scratch custom role (#28) has no built-in role beneath it, so there
+    // is nothing here to match. The decision is deferred to
+    // enforceModulePermissions, which for this role runs as a strict ALLOW-LIST:
+    // only what the owner ticked, and unmapped paths are refused.
+    //
+    // The one thing it can never inherit is an owner-only route. Passing those
+    // through would let a ticked module hand out owner powers — the exact
+    // widening this whole design exists to prevent.
+    if (req.user.role === CUSTOM_ROLE) {
+      const ownerOnly = roles.length === 1 && roles[0] === 'owner';
+      if (ownerOnly) return res.status(403).json({ error: 'Forbidden' });
+      return next();
+    }
+
     if (!roles.includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
     next();
   };
 }
 
-export const requireOwnerOrManager = [authenticate, requireRestaurantRole('owner', 'manager')];
+export const requireOwnerOrManager = [authenticate, requireRestaurantRole('owner', 'manager'), enforceModulePermissions];
 /** Owner only, scoped to their restaurant (enforces restaurantId at the middleware layer). */
-export const requireRestaurantOwner = [authenticate, requireRestaurantRole('owner')];
-export const requireOwnerOrAccountant = [authenticate, requireRestaurantRole('owner', 'accountant')];
-export const requireOrdersTableMap = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor')];
-export const requireKitchen = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen')];
+export const requireRestaurantOwner = [authenticate, requireRestaurantRole('owner'), enforceModulePermissions];
+export const requireOwnerOrAccountant = [authenticate, requireRestaurantRole('owner', 'accountant'), enforceModulePermissions];
+export const requireOrdersTableMap = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'captain'), enforceModulePermissions];
+export const requireKitchen = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen'), enforceModulePermissions];
 /** Web push for staff (incl. captain/cashier for guest call alerts). */
 export const requireStaffPushSubscribe = [
   authenticate,
   requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'captain', 'cashier'),
 ];
 /** Room service approval queue. Captain cannot touch dine-in kitchen orders. */
-export const requireCaptain = [authenticate, requireRestaurantRole('owner', 'manager', 'captain')];
+export const requireCaptain = [authenticate, requireRestaurantRole('owner', 'manager', 'captain'), enforceModulePermissions];
 /** Billing-only: tables list, bill, invoice, close-session, bill-requests. Cashier can use these. */
-export const requireBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier')];
+export const requireBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier'), enforceModulePermissions];
 /** Table map data (active-by-table). Cashier can see table status / asked for bill. */
-export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier')];
+export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier', 'captain'), enforceModulePermissions];
 /** Financial reports the accountant reviews (GST, shift summaries). P&L uses requireOwnerOrAccountant. Shift *close* stays owner/manager (operational). */
-export const requireReports = [authenticate, requireRestaurantRole('owner', 'manager', 'accountant')];
-/** Expense ledger read + record. Cashier records petty cash; accountant reviews/records. Approve / void / settings stay owner(-or-manager). */
-export const requireExpenseAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'accountant')];
+export const requireReports = [authenticate, requireRestaurantRole('owner', 'manager', 'accountant'), enforceModulePermissions];
+/** Expense ledger read + record. Cashier and supervisor record petty cash; accountant reviews/records. Approve / void / settings stay owner(-or-manager). */
+export const requireExpenseAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'supervisor', 'accountant'), enforceModulePermissions];
+
+/**
+ * Punching an order at a counter, and printing it.
+ *
+ * Cashier is included: at a counter the same person takes the order and settles
+ * it, so Fast POS without them made no sense. Deliberately a NARROW guard
+ * rather than widening requireOrdersTableMap, which also fronts waitlist,
+ * riders and offers across seven route files — none of which a cashier needs.
+ */
+export const requirePosPunch = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier', 'captain'), enforceModulePermissions];
+
+/** Reading the open drawer and the day's report. */
+export const requireCashDrawerView = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'supervisor'), enforceModulePermissions];
+
+/**
+ * Opening, closing and correcting a shift.
+ *
+ * Supervisor runs a shift on the floor, so view-only would be half a page.
+ * Cashier stays out on purpose — they record against the drawer, they do not
+ * decide when it opens or what it closes at.
+ */
+export const requireCashDrawerOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor'), enforceModulePermissions];
+
+/** Stock, recipes and purchasing. Cashier included — they do the counts. */
+export const requireInventoryAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier'), enforceModulePermissions];
 /** Order list + status transitions: shared by the KDS (kitchen/supervisor) and the QSR counter (cashier collects → advances the order). */
-export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier')];
+export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'), enforceModulePermissions];
+
+/**
+ * Daily operations checklist: viewing today's run and ticking a task.
+ *
+ * Wider than every other export above on purpose — building a process
+ * (`requireOwnerOrManager`, in ops.routes.js's `buildGate`) is owner/manager
+ * work, but DOING the checklist is not: the cashier counts the register, the
+ * kitchen preps stock, a captain runs the floor. This lists every non-custom
+ * `Staff.role` (see `STAFF_ROLES` in models/OpsProcess.js, which a task's
+ * `assignee.role` can already be set to) plus `owner` — anyone a task could
+ * be assigned to must be able to reach the endpoint that completes it, or
+ * assignment is decoration. A from-scratch custom role still goes through
+ * `enforceModulePermissions`'s strict allow-list, same as every other gate
+ * here — narrowing access is that layer's job, not this one's.
+ */
+export const requireOpsAccess = [
+  authenticate,
+  requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'),
+  enforceModulePermissions,
+];
 
 /** Any authenticated user with restaurantId (for GET /me). */
 export function requireRestaurantAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+  // This guard has no role check by design — but a kds_device principal (see
+  // deviceAuth.middleware.js) satisfies `req.user` + `restaurantId` same as any
+  // staff role, and this is the shared export behind requireRestaurant, which
+  // fronts routes (settings, menu, reports, register) far outside the device's
+  // intended eight-route surface. Explicit deny rather than relying on the device
+  // never reaching this guard — that stops being true the moment a future route
+  // mounts allowKdsDevice ahead of one of these.
+  if (req.user.role === 'kds_device') return res.status(403).json({ error: 'Forbidden' });
   if (!req.user.restaurantId) return res.status(403).json({ error: 'Forbidden' });
   next();
 }
-export const requireRestaurant = [authenticate, requireRestaurantAuth];
+export const requireRestaurant = [authenticate, requireRestaurantAuth, enforceModulePermissions];
 
 /** Call in controllers: ensure req.user can access this restaurant with one of the roles. Returns restaurantId or throws 403. */
 export function assertRestaurantAccess(req, allowedRoles) {

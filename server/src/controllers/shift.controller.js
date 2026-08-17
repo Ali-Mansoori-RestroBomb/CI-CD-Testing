@@ -8,7 +8,11 @@ import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { buildCloseReportFields, businessDayStartFor } from '../services/drawerClose.service.js';
+import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
+import { orderTenderBuckets, isSplitTender } from '../utils/paymentTender.js';
+import { sumGstCollected } from '../services/gstCollected.service.js';
 import { resolveWindow } from './todayReport.controller.js';
+import { buildGiveawayBreakdown } from '../services/giveawayReport.service.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -23,13 +27,20 @@ function assertRestaurantMatch(req) {
 export async function closeShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { actualCash, notes } = req.body;
+    const { actualCash, notes, retainedFloat } = req.body;
 
     // Prefer the currently-open drawer; fall back to the legacy ad-hoc window.
     const openDrawer = await ShiftReport.findOne({ restaurantId, status: 'open' });
-    const shiftStart = (openDrawer?.windowFrom || openDrawer?.openedAt)
-      ? new Date(openDrawer.windowFrom || openDrawer.openedAt)
-      : (req.body.openedAt ? new Date(req.body.openedAt) : new Date(new Date().setHours(0, 0, 0, 0)));
+    // A REAL instant this drawer was actually opened at — as opposed to the
+    // synthesised local-midnight marker used below when neither exists. Only
+    // a genuine instant is safe to run through a business-day lens: the
+    // marker is not a moment that ever happened, so reading it as one (as an
+    // earlier version of this fix did) silently rolls the ops-checklist date
+    // to the wrong day depending on the outlet's businessDayStart offset.
+    const genuineOpenAt = openDrawer?.windowFrom || openDrawer?.openedAt || req.body.openedAt || null;
+    const shiftStart = genuineOpenAt
+      ? new Date(genuineOpenAt)
+      : new Date(new Date().setHours(0, 0, 0, 0));
     const shiftEnd = new Date();
     const openingFloatResolved = openDrawer
       ? (openDrawer.openingFloat || 0)
@@ -41,13 +52,26 @@ export async function closeShift(req, res, next) {
       actualCash: actualCash != null ? Number(actualCash) : null,
       notes,
       denominations: req.body.denominations,
+      // The ops checklist's "day" for this close: the genuine open instant
+      // when there is one, else the close instant itself (now) — NEVER the
+      // synthesised ad-hoc midnight marker above, which isn't a real moment
+      // a business day can be read relative to.
+      opsDateInstant: genuineOpenAt ? shiftStart : shiftEnd,
     });
+    // opsBusinessDate is for the ops-checklist signal only (see
+    // buildCloseReportFields) — split it out before anything gets spread onto
+    // the document that is actually saved.
+    const { opsBusinessDate, ...computedForReport } = computed;
     const reportFields = {
-      ...computed,
+      ...computedForReport,
       closedBy: req.user.id,
       closedByName: req.user.name || req.user.email,
       openedBy: openDrawer?.openedBy || req.user.id,
       openedByName: openDrawer?.openedByName || req.user.name || req.user.email,
+      // Owner's chosen next-day float (extended report only); null when not provided.
+      ...(retainedFloat != null && Number.isFinite(Number(retainedFloat))
+        ? { retainedFloat: Math.max(0, Math.round(Number(retainedFloat) * 100) / 100) }
+        : {}),
     };
 
     let report;
@@ -57,6 +81,15 @@ export async function closeShift(req, res, next) {
     } else {
       report = await ShiftReport.create(reportFields);
     }
+
+    // Tick the ops checklist's day-close task (fire-and-forget). Deliberately
+    // NO Restaurant read here: opsBusinessDate came from the doc
+    // buildCloseReportFields already fetched ABOVE, before the save — a
+    // failure there is covered by this handler's existing try/catch and can
+    // never surface as a 500 for a drawer that is already saved and closed.
+    // A counter-money endpoint must not grow a second, avoidable DB
+    // round-trip on its response path for the sake of a checklist tick.
+    markAutoSatisfied(restaurantId, 'day_closed', { date: opsBusinessDate });
 
     res.status(201).json(report);
   } catch (err) {
@@ -183,20 +216,23 @@ export async function openShift(req, res, next) {
 
 /**
  * Break down sales by payment method for the drawer view: per method (cash / upi / card /
- * online) return order count, amount, discount given, and the top items sold on that method.
+ * online) return order count, amount, discount given, and EVERY item sold on that method.
+ *
+ * This used to return only the top 8 by quantity, with nothing on screen saying so. On a
+ * real shift that hid 15 of 23 cash items and 10 of 18 UPI ones — an owner reconciling a
+ * drawer saw a list that looked complete and simply did not contain what they had sold.
+ * The client decides how many to show; the server no longer decides what is worth seeing.
  * `cash` folds in `manual`; null/other payment methods bucket into `online` (mirrors the
  * existing cash/digital sums so the counts line up with the amounts already shown).
  * Orders must be fetched with `items` + `discountAmount` selected.
  */
-export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
+/** Payload guard only — far above any real menu, so nothing is cut in practice. */
+export const ITEM_ROLLUP_CAP = 300;
+
+export function buildPaymentBreakdown(orders, { topN = ITEM_ROLLUP_CAP } = {}) {
   // A missing payment method = not yet settled (order still cooking / open table) → 'unpaid',
-  // NOT 'online'. Only an explicit 'online' method counts as an online sale.
-  const bucket = (m) =>
-    (m === 'cash' || m === 'manual') ? 'cash'
-      : m === 'upi' ? 'upi'
-        : m === 'card' ? 'card'
-          : m === 'online' ? 'online'
-            : 'unpaid';
+  // NOT 'online'. Only an explicit 'online' method counts as an online sale. Split-tender
+  // orders distribute their ₹ across methods via orderTenderBuckets (below).
   const bm = {
     cash: { count: 0, amount: 0, discount: 0, _items: new Map() },
     upi: { count: 0, amount: 0, discount: 0, _items: new Map() },
@@ -206,9 +242,17 @@ export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
   };
   for (const o of orders) {
     if (o.status === 'cancelled') continue;
-    const b = bm[bucket(o.paymentMethod)];
+    // Split-aware amounts: a split bill's ₹ lands in each method it was paid with.
+    // Count / discount / top-items are attributed to the DOMINANT method (largest slice) —
+    // splitting item lines across tenders isn't meaningful, but the money must reconcile.
+    const tenders = orderTenderBuckets(o); // folds manual → cash; unknown → unpaid
+    for (const t of tenders) {
+      const dest = bm[t.method] || bm.unpaid;
+      dest.amount += t.amount || 0;
+    }
+    const dominant = tenders.reduce((a, b2) => (b2.amount > a.amount ? b2 : a), tenders[0]);
+    const b = bm[dominant?.method] || bm.unpaid;
     b.count += 1;
-    b.amount += o.total || 0;
     b.discount += o.discountAmount || 0;
     for (const it of o.items || []) {
       if (it.billAdjustment?.voided) continue; // post-settle voided line — not sold
@@ -225,7 +269,7 @@ export function buildPaymentBreakdown(orders, { topN = 8 } = {}) {
   for (const [k, b] of Object.entries(bm)) {
     const items = [...b._items.values()]
       .sort((a, z) => z.qty - a.qty)
-      .slice(0, topN)
+      .slice(0, topN) // a sanity bound on payload size, not an editorial cut
       .map((i) => ({ name: i.name, qty: i.qty, revenue: round2(i.revenue) }));
     out[k] = { count: b.count, amount: round2(b.amount), discount: round2(b.discount), items };
   }
@@ -248,11 +292,11 @@ export async function getCurrentShift(req, res, next) {
     // All four window reads are independent — fetch in parallel, then tally in memory.
     const [orders, expenses, discSessions, creditPOsRaw] = await Promise.all([
       Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
-        .select('total paymentMethod status orderNumber createdAt tableNumber items discountAmount').lean(),
+        .select('total paymentMethod payment.split payment.status orderType status orderNumber createdAt tableNumber items discountAmount sessionId charges appliedOffer appliedCombos manualDiscount').lean(),
       Expense.find({
         restaurantId: rid, 'approval.status': 'approved',
         'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
-      }).select('type amount paymentMode paidTo category subCategory poId occurredAt notes inventoryItems')
+      }).select('type amount paymentMode cashSource paidTo category subCategory poId occurredAt notes inventoryItems')
         .populate('category', 'name').lean(),
       TableSession.find({
         restaurantId: rid, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
@@ -263,25 +307,33 @@ export async function getCurrentShift(req, res, next) {
         receivedAt: { $gte: from, $lte: to },
       }).select('totalAmount supplierId receivedAt').populate('supplierId', 'name').lean(),
     ]);
+    const gstRatePercent = (await Restaurant.findById(rid).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
     let cashSales = 0, upi = 0, card = 0, online = 0, unpaid = 0, revenue = 0, count = 0;
     const saleEntries = [];
     for (const o of orders) {
       if (o.status === 'cancelled') continue;
       const amt = o.total || 0;
       revenue += amt; count += 1;
-      const isCashSale = o.paymentMethod === 'cash' || o.paymentMethod === 'manual';
       // No payment method yet = order still cooking / table open → UNPAID, not online.
-      const isUnpaid = !o.paymentMethod;
-      if (isCashSale) cashSales += amt;
-      else if (o.paymentMethod === 'upi') upi += amt;
-      else if (o.paymentMethod === 'card') card += amt;
-      else if (o.paymentMethod === 'online') online += amt;
-      else unpaid += amt;
+      const isUnpaid = !o.paymentMethod && !isSplitTender(o);
+      // Split-aware: distribute the bill's ₹ across the methods it was actually paid with,
+      // so the drawer expects only the CASH portion of a split (not the whole bill).
+      const tenders = orderTenderBuckets(o); // folds manual → cash
+      for (const t of tenders) {
+        if (t.method === 'cash') cashSales += t.amount;
+        else if (t.method === 'upi') upi += t.amount;
+        else if (t.method === 'card') card += t.amount;
+        else if (t.method === 'online') online += t.amount;
+        else unpaid += t.amount;
+      }
+      const hasCash = tenders.some((t) => t.method === 'cash');
+      const split = isSplitTender(o);
       saleEntries.push({
-        id: String(o._id), kind: 'sale', channel: isCashSale ? 'cash' : 'online',
+        id: String(o._id), kind: 'sale', channel: hasCash ? 'cash' : 'online',
         title: o.tableNumber != null ? `Table ${o.tableNumber}` : (o.orderNumber || 'Sale'),
         label: o.orderNumber || 'Sale',
-        method: o.paymentMethod || 'unpaid',
+        method: split ? 'split' : (o.paymentMethod || 'unpaid'),
+        split: split ? tenders.map((t) => ({ method: t.method, amount: t.amount })) : undefined,
         unpaid: isUnpaid,
         amount: amt, at: o.createdAt,
       });
@@ -302,7 +354,9 @@ export async function getCurrentShift(req, res, next) {
       const amt = e.amount || 0;
       const isCash = e.paymentMode === 'cash';
       if (isCash) {
-        if (e.type === 'expense') expenseTotal += amt;
+        // Reserve-paid expenses came from the accumulated reserve, not today's till — they
+        // don't reduce the drawer's expected cash (but still appear in the feed below).
+        if (e.type === 'expense') { if (e.cashSource !== 'reserve') expenseTotal += amt; }
         else if (e.type === 'withdrawal') withdrawalTotal += amt;
         else if (e.type === 'deposit') depositTotal += amt;
       } else if (e.paymentMode !== 'credit') {
@@ -373,7 +427,12 @@ export async function getCurrentShift(req, res, next) {
       cash: { sales: cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, expected },
       // `unpaid` = orders not yet settled (still cooking / open table) — money not collected,
       // so it's excluded from the online total and the "in all" collected total below.
-      digital: { upi, card, online, unpaid, total: Math.round((upi + card + online) * 100) / 100 },
+      digital: {
+        upi, card, online, unpaid,
+        total: Math.round((upi + card + online) * 100) / 100,
+        // Net that should land in the bank = digital collected − digital paid out (UPI/card/bank).
+        netToBank: Math.round((upi + card + online - digitalExpenseTotal - digitalWithdrawalTotal) * 100) / 100,
+      },
       // Money paid OUT digitally (UPI/card/bank) in this shift window — recorded
       // for visibility; does not change cash `expected` or the collected totals.
       digitalOut: {
@@ -382,6 +441,22 @@ export async function getCurrentShift(req, res, next) {
         total: Math.round((digitalExpenseTotal + digitalWithdrawalTotal) * 100) / 100,
       },
       inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
+      gstCollected: await sumGstCollected(orders, gstRatePercent),
+      // Flash POS: counter tokens still carrying an unpaid tab in this window.
+      // Surfaced on the close sheet so a forgotten tab is seen BEFORE the drawer
+      // is counted. Informational — it never blocks the close.
+      openTokenTabs: (() => {
+        const tabs = orders.filter(
+          (o) => o.orderType === 'counter'
+            && o.status !== 'cancelled'
+            && o.status !== 'rejected'
+            && o.payment?.status !== 'paid',
+        );
+        return {
+          count: tabs.length,
+          total: Math.round(tabs.reduce((sum, o) => sum + (Number(o.total) || 0), 0)),
+        };
+      })(),
       entries: allEntries, creditPOs,
       pettyCash,
       orders: { count, revenue },
@@ -416,11 +491,12 @@ export async function getDailyReport(req, res, next) {
 
     const from = shift.windowFrom || shift.openedAt || shift.createdAt;
     const to = shift.status === 'closed' ? (shift.closedAt || new Date()) : new Date();
-    const restaurant = await Restaurant.findById(rid).select('name').lean();
+    const restaurant = await Restaurant.findById(rid).select('name flags').lean();
+    const extendedReport = restaurant?.flags?.dailyReportBankOut === true;
 
     // ---- Sales (exclude cancelled) ----
     const orders = await Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' }, 'internal.isInternal': { $ne: true } })
-      .select('total paymentMethod source items discountAmount').lean();
+      .select('total paymentMethod payment.split source items discountAmount').lean();
     // Dining-only (exclude Swiggy/Zomato) per-method breakdown with top items sold.
     const byMethod = buildPaymentBreakdown(orders.filter((o) => o.source !== 'swiggy' && o.source !== 'zomato'));
     const dining = { total: 0, cash: 0, upi: 0, card: 0, online: 0, unpaid: 0 };
@@ -430,11 +506,13 @@ export async function getDailyReport(req, res, next) {
       if (o.source === 'swiggy') { online.swiggy += amt; continue; }
       if (o.source === 'zomato') { online.zomato += amt; continue; }
       dining.total += amt;
-      // No payment method = not yet settled (still cooking / open table) → 'unpaid', not 'online'.
-      const m = (o.paymentMethod === 'cash' || o.paymentMethod === 'manual') ? 'cash'
-        : o.paymentMethod === 'upi' ? 'upi' : o.paymentMethod === 'card' ? 'card'
-          : o.paymentMethod === 'online' ? 'online' : 'unpaid';
-      dining[m] += amt;
+      // Split-aware: a split bill's ₹ lands in each method it was paid with (folds manual →
+      // cash); no payment method yet = still cooking / open table → 'unpaid'. cashSales below
+      // reads dining.cash, so this must only credit the cash slice of a split — not the whole bill.
+      for (const t of orderTenderBuckets(o)) {
+        if (dining[t.method] != null) dining[t.method] += t.amount;
+        else dining.unpaid += t.amount;
+      }
     }
 
     // ---- Expenses / personal use / deposits (approved, in window; ALL payment modes) ----
@@ -444,21 +522,27 @@ export async function getDailyReport(req, res, next) {
     const expDocs = await Expense.find({
       restaurantId: rid, 'approval.status': 'approved',
       'voided.isVoided': { $ne: true }, occurredAt: { $gte: from, $lte: to },
-    }).select('type amount paymentMode paidTo subCategory notes category inventoryItems poId').populate('category', 'name').lean();
+    }).select('type amount paymentMode cashSource paidTo subCategory notes category inventoryItems poId').populate('category', 'name').lean();
 
     const groups = {}; // categoryName -> items[]
     const personalUse = [];
     let expenseTotal = 0, personalTotal = 0, depositTotal = 0;             // all modes (display)
     let cashExpenseTotal = 0, cashPersonalTotal = 0, cashDepositTotal = 0; // cash only (drawer math)
+    let digitalExpenseTotal = 0, digitalPersonalTotal = 0;                 // UPI/card/bank (bank recon)
     for (const e of expDocs) {
       const amt = e.amount || 0;
       const isCash = e.paymentMode === 'cash';
+      // Digital = paid out of a bank/UPI account (not physical cash, not owed-on-credit).
+      const isDigital = !isCash && e.paymentMode !== 'credit';
       if (e.type === 'withdrawal') {
         personalUse.push({ name: e.subCategory || e.notes || e.paidTo || 'Personal use', amount: amt, mode: e.paymentMode });
-        personalTotal += amt; if (isCash) cashPersonalTotal += amt; continue;
+        personalTotal += amt; if (isCash) cashPersonalTotal += amt; else if (isDigital) digitalPersonalTotal += amt; continue;
       }
       if (e.type === 'deposit') { depositTotal += amt; if (isCash) cashDepositTotal += amt; continue; }
-      expenseTotal += amt; if (isCash) cashExpenseTotal += amt;
+      expenseTotal += amt;
+      // Reserve-paid cash expenses stay in the display total/groups but skip the drawer accumulator.
+      if (isCash) { if (e.cashSource !== 'reserve') cashExpenseTotal += amt; }
+      else if (isDigital) digitalExpenseTotal += amt;
       const cat = e.category?.name || 'Other';
       const item = Array.isArray(e.inventoryItems) && e.inventoryItems[0] ? e.inventoryItems[0] : null;
       (groups[cat] = groups[cat] || []).push({
@@ -487,33 +571,47 @@ export async function getDailyReport(req, res, next) {
     const cashInHand = Math.round((openingFloat + cashSales + cashDepositTotal - cashExpenseTotal - cashPersonalTotal) * 100) / 100;
     const counted = shift.status === 'closed' ? (shift.paymentSummary?.cash?.actual ?? null) : null;
 
-    // Internal / given-away (bogus punches) in the window — by reason and by staff.
-    const internalOrders = await Order.find({
-      restaurantId: rid, createdAt: { $gte: from, $lte: to }, status: { $ne: 'cancelled' }, 'internal.isInternal': true,
-    }).select('internal').lean();
-    const reasonMap = new Map();
-    const staffMap = new Map();
-    let intCount = 0, intCost = 0, intMenu = 0;
-    for (const o of internalOrders) {
-      const i = o.internal || {};
-      const cost = Number(i.costValue) || 0, menu = Number(i.menuValue) || 0;
-      intCount += 1; intCost += cost; intMenu += menu;
-      const rk = i.reason || 'other';
-      const r = reasonMap.get(rk) || { reason: rk, count: 0, cost: 0, menu: 0 };
-      r.count += 1; r.cost += cost; r.menu += menu; reasonMap.set(rk, r);
-      const sk = i.staffId ? String(i.staffId) : 'unknown';
-      const s = staffMap.get(sk) || { staffId: sk, staffName: i.staffName || 'Unknown', count: 0, cost: 0, menu: 0 };
-      s.count += 1; s.cost += cost; s.menu += menu; staffMap.set(sk, s);
-    }
-    const round2 = (n) => Math.round(n * 100) / 100;
-    const internal = {
-      total: { count: intCount, cost: round2(intCost), menu: round2(intMenu) },
-      byReason: [...reasonMap.values()].map((r) => ({ ...r, cost: round2(r.cost), menu: round2(r.menu) })).sort((a, b) => b.menu - a.menu),
-      byStaff: [...staffMap.values()].map((s) => ({ ...s, cost: round2(s.cost), menu: round2(s.menu) })).sort((a, b) => b.menu - a.menu),
+    // Internal / given-away (bogus punches) in the window — by dish, staff, reason.
+    const internal = await buildGiveawayBreakdown(rid, from, to);
+
+    const cashBlock = {
+      // CASH block reflects the physical-drawer math → cash-only movements.
+      openingFloat, cashSales, discounts, deposits: cashDepositTotal, expenses: cashExpenseTotal, personalUse: cashPersonalTotal,
+      cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,
     };
+
+    // Extended (9 Teas-style) report: keep a chosen float for tomorrow and bank the rest.
+    // `retainedFloat` is owner-entered at close (null until then). Cash to bank is drawn from
+    // the counted cash when available, else the expected cash-in-hand.
+    if (extendedReport) {
+      const retainedFloat = shift.retainedFloat != null ? Number(shift.retainedFloat) : null;
+      cashBlock.retainedFloat = retainedFloat;
+      if (retainedFloat != null) {
+        const base = counted != null ? counted : cashInHand;
+        cashBlock.cashToBank = Math.round((base - retainedFloat) * 100) / 100;
+      } else {
+        cashBlock.cashToBank = null;
+      }
+    }
+
+    // DIGITAL (UPI/Card) reconciliation — the mirror of the cash drawer, but its "drawer" is
+    // the bank/UPI account. Digital money in (UPI + card + online, all settle to a bank) minus
+    // digital money out (UPI/card/bank expenses + withdrawals) = what should net into the bank.
+    // Purely a report line: it never touches the cash-in-hand math above.
+    const digital = (() => {
+      const upiSales = Math.round(dining.upi * 100) / 100;
+      const cardSales = Math.round(dining.card * 100) / 100;
+      const onlineSales = Math.round(dining.online * 100) / 100;
+      const salesIn = Math.round((dining.upi + dining.card + dining.online) * 100) / 100;
+      const expenses = Math.round(digitalExpenseTotal * 100) / 100;
+      const withdrawals = Math.round(digitalPersonalTotal * 100) / 100;
+      const netToBank = Math.round((salesIn - digitalExpenseTotal - digitalPersonalTotal) * 100) / 100;
+      return { upiSales, cardSales, onlineSales, salesIn, expenses, withdrawals, netToBank };
+    })();
 
     res.json({
       hasData: true,
+      extendedReport,
       restaurantName: restaurant?.name || '',
       date: to,
       status: shift.status,
@@ -521,16 +619,15 @@ export async function getDailyReport(req, res, next) {
       dining,
       byMethod,
       online,
+      // Combined Dining + Aggregator sale — the "GRAND TOTAL SALE" line on the day sheet.
+      grandTotalSale: Math.round((dining.total + online.swiggy + online.zomato) * 100) / 100,
       expenses: { groups: expenses, total: expenseTotal },
       personalUse: { items: personalUse, total: personalTotal },
       deposits: depositTotal,
       discounts,
       internal,
-      cash: {
-        // CASH block reflects the physical-drawer math → cash-only movements.
-        openingFloat, cashSales, discounts, deposits: cashDepositTotal, expenses: cashExpenseTotal, personalUse: cashPersonalTotal,
-        cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,
-      },
+      cash: cashBlock,
+      digital,
     });
   } catch (err) { next(err); }
 }

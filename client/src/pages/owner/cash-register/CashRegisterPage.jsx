@@ -100,6 +100,12 @@ export default function CashRegisterPage() {
       .finally(() => setSavingFloat(false));
   };
 
+  // Whole days the drawer has been open — a drawer left running across days is why
+  // the register's total can dwarf a one-day sales report.
+  const daysOpen = current?.open && current?.openedAt
+    ? Math.floor((Date.now() - new Date(current.openedAt).getTime()) / 86400000)
+    : 0;
+
   return (
     <div>
       <PageHeader
@@ -133,7 +139,20 @@ export default function CashRegisterPage() {
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <p className="text-sm text-gray-500">Drawer open since {new Date(current.openedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {current.openedByName}</p>
+            {/* Date, not just a clock time. A drawer left open for days showed only
+                "open since 10:42 pm", which reads as tonight — so the register's
+                running total (every day since it opened) looked like it disagreed
+                with a one-day sales report. The span is the whole explanation. */}
+            <p className="text-sm text-gray-500">
+              Drawer open since {new Date(current.openedAt).toLocaleString('en-IN', {
+                day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+              })} · {current.openedByName}
+              {daysOpen >= 1 && (
+                <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                  open {daysOpen} {daysOpen === 1 ? 'day' : 'days'} — totals cover the whole span
+                </span>
+              )}
+            </p>
             {canOperate && <Button variant="secondary" onClick={() => setClosing(true)}>Count &amp; close</Button>}
           </div>
 
@@ -168,7 +187,7 @@ export default function CashRegisterPage() {
           <div className="grid gap-4 lg:grid-cols-3">
             <DrawerSummary current={current} />
             <OnlineDrawer digital={current.digital} digitalOut={current.digitalOut} byMethod={current.byMethod} />
-            <QuickAdd rid={rid} onAdded={refresh} pettyBalance={current?.pettyCash?.balance ?? null} />
+            <QuickAdd rid={rid} onAdded={refresh} pettyBalance={current?.pettyCash?.balance ?? null} drawerExpected={current?.open ? (current.cash?.expected ?? null) : null} />
           </div>
 
           {/* Cash + Online = in-all total */}
@@ -180,12 +199,26 @@ export default function CashRegisterPage() {
             <span className="tabular-nums text-2xl font-black text-white">{money(current.inAllTotal)}</span>
           </div>
 
+          {/* GST collected — part of the take above, not on top of it. Shown so the
+              drawer can be read against what is owed rather than kept. Hidden when
+              the outlet runs without GST. */}
+          {current.gstCollected > 0 && (
+            <div className="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-5 py-3">
+              <div>
+                <p className="text-sm font-semibold text-amber-900">GST collected</p>
+                <p className="text-xs text-amber-700">Included in the total above — set aside for filing, not profit.</p>
+              </div>
+              <span className="tabular-nums text-xl font-black text-amber-900">{money(current.gstCollected)}</span>
+            </div>
+          )}
+
           <EntriesList entries={current.entries} creditPOs={current.creditPOs} onChanged={refresh} rid={rid} canOperate={canOperate} />
         </div>
       )}
 
       {closing && current?.open && (
-        <CloseDrawerSheet rid={rid} current={current} onClose={() => setClosing(false)} onClosed={() => { setClosing(false); refresh(); }} />
+        <CloseDrawerSheet rid={rid} current={current} bankOut={!!restaurant?.flags?.dailyReportBankOut}
+          onClose={() => setClosing(false)} onClosed={() => { setClosing(false); refresh(); }} />
       )}
     </div>
   );

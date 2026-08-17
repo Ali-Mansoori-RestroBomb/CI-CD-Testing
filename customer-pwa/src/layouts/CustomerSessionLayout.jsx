@@ -73,7 +73,14 @@ import UpsellCard from '../components/menu/UpsellCard.jsx';
 import ComboBuilder from '../components/ComboBuilder.jsx';
 import TokenScreen from '../components/TokenScreen.jsx';
 import { isKioskSession } from './KioskSessionLayout.jsx';
+import { recordSelfOrder } from './counterWallet.js';
+import MyOrders from '../components/menu/MyOrders.jsx';
+import { getOrders } from '../selfOrderWallet.js';
+import { resolveSelfOrderPay } from './selfOrderPay.js';
+import { resolvePwaPayAction, savePendingPayment } from './pwaPay.js';
 import { getLabels } from '../utils/labels.js';
+import usePullToRefresh from '../hooks/usePullToRefresh.js';
+import PullIndicator from '../components/PullIndicator.jsx';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false, counterOnly = false }) {
   const { restaurantId, tableToken } = useParams();
@@ -113,6 +120,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [placing, setPlacing] = useState(false);
   const [orderResult, setOrderResult] = useState(null);
   const [orderStatus, setOrderStatus] = useState(null);
+  // Self-order device wallet ("My orders" pill on the counter route).
+  const [showMyOrders, setShowMyOrders] = useState(false);
+  const [myOrdersCount, setMyOrdersCount] = useState(0);
   const [waveProgress, setWaveProgress] = useState(null);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [complaintView, setComplaintView] = useState(false);
@@ -271,9 +281,35 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     };
   }, [restaurantId, deliveryPinCode, deliveryCoords, orderType, deliveryOnly]);
 
+  // The one place the order's live status is fetched. Extracted from the 12s poll
+  // below rather than written twice: the pull gesture must go through exactly the path
+  // the poll already uses, or "is my order ready yet?" gets two answers that can drift.
+  //
+  // Until this existed, orderStatus moved only on a socket event or the poll's own
+  // tick — so on the live tracking screen, the spec's headline example, a pull
+  // refetched the bill and the menu and left the one number the diner is watching
+  // untouched for up to 12 seconds.
+  const refreshOrderStatus = useCallback(() => {
+    const orderNumber = orderResult?.orderNumber;
+    const rid = orderResult?.restaurantId;
+    const tok = orderResult?.tableToken;
+    if (!orderNumber || !rid) return Promise.resolve();
+    return getOrderStatus(orderNumber, rid)
+      .then((data) => {
+        setOrderStatus(data.status);
+        if (data.status === 'cancelled') {
+          clearCurrentOrder(rid, tok);
+          setOrderResult(null);
+        } else if (data.estimatedTime != null) {
+          setOrderResult((prev) => (prev ? { ...prev, estimatedTime: data.estimatedTime } : prev));
+        }
+      })
+      .catch(() => {});
+  }, [orderResult?.orderNumber, orderResult?.restaurantId, orderResult?.tableToken]);
+
   const refreshCustomerBill = useCallback(() => {
-    if (!tableInfo?.restaurantId || !effectiveTableToken) return;
-    getSessionStatus(tableInfo.restaurantId, effectiveTableToken, { includeCustomerBill: true })
+    if (!tableInfo?.restaurantId || !effectiveTableToken) return Promise.resolve();
+    return getSessionStatus(tableInfo.restaurantId, effectiveTableToken, { includeCustomerBill: true })
       .then((data) => {
         setBillRequestedAtFromServer(data?.billRequestedAt ?? null);
         if (data?.sessionPaymentStatus) setSessionPaymentStatus(data.sessionPaymentStatus);
@@ -281,6 +317,36 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       })
       .catch(() => {});
   }, [tableInfo?.restaurantId, effectiveTableToken]);
+
+  // Same fetch + merge as the subscribeMenuAvailability socket handler below — extracted
+  // so both the socket push and the pull-to-refresh gesture share one code path instead
+  // of two copies of "getPublicMenu then merge items into menu" drifting apart.
+  const refreshMenuAvailability = useCallback(() => {
+    const rid = tableInfo?.restaurantId;
+    if (!rid) return Promise.resolve();
+    return getPublicMenu(rid)
+      .then((data) => {
+        if (data?.items) setMenu((prev) => (prev ? { ...prev, items: data.items } : data));
+      })
+      .catch(() => {});
+  }, [tableInfo?.restaurantId]);
+
+  // All three already catch their own network errors internally (each screen renders
+  // its own error state; the gesture must not invent a second one) — allSettled here is
+  // belt-and-braces so that even if one of them is ever refactored to reject, the others
+  // still finish before the indicator settles, instead of Promise.all short-circuiting
+  // on the first rejection.
+  //
+  // refreshOrderStatus is in the list because the live order-tracking screen shows
+  // nothing else: its bill is not on screen and its menu is not on screen. Each of the
+  // three is a no-op when its own screen isn't up, so this stays one callback rather
+  // than a per-branch set.
+  const pull = usePullToRefresh(
+    useCallback(
+      () => Promise.allSettled([refreshCustomerBill(), refreshMenuAvailability(), refreshOrderStatus()]),
+      [refreshCustomerBill, refreshMenuAvailability, refreshOrderStatus]
+    )
+  );
 
   // When on Orders/Bill view, fetch session status + authoritative bill (discounts / voids)
   useEffect(() => {
@@ -813,6 +879,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     setOrderStatus(activeOrder.status || 'received');
   }, [isCounterRoute, tableInfo?.restaurantId, effectiveTableToken, orderResult]);
 
+  // Seed the "My orders" pill count from the device wallet on the counter route.
+  useEffect(() => {
+    if (!isCounterRoute || !tableInfo?.restaurantId) return;
+    setMyOrdersCount(getOrders(tableInfo.restaurantId).length);
+  }, [isCounterRoute, tableInfo?.restaurantId]);
+
   useEffect(() => {
     if (!isCounterRoute || !tableInfo?.restaurantId || !menu || !effectiveTableToken) return;
     if (orderResult) return;
@@ -859,25 +931,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
 
   useEffect(() => {
     if (!orderResult?.orderNumber || !orderResult?.restaurantId) return;
-    const poll = () => {
-      getOrderStatus(orderResult.orderNumber, orderResult.restaurantId)
-        .then((data) => {
-          setOrderStatus(data.status);
-          if (data.status === 'cancelled') {
-            clearCurrentOrder(orderResult.restaurantId, orderResult.tableToken);
-            setOrderResult(null);
-          } else if (data.estimatedTime != null) {
-            setOrderResult((prev) => (prev ? { ...prev, estimatedTime: data.estimatedTime } : prev));
-          }
-        })
-        .catch(() => {});
-    };
-    poll();
-    pollRef.current = setInterval(poll, 12000);
+    refreshOrderStatus();
+    pollRef.current = setInterval(refreshOrderStatus, 12000);
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
     };
-  }, [orderResult?.orderNumber, orderResult?.restaurantId, orderResult?.tableToken]);
+  }, [refreshOrderStatus, orderResult?.orderNumber, orderResult?.restaurantId]);
 
   // ── Order-ready notification: vibrate + chime + browser notification + banner ──
   useEffect(() => {
@@ -993,15 +1052,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   useEffect(() => {
     const rid = tableInfo?.restaurantId;
     if (!rid) return;
-    const cleanup = subscribeMenuAvailability(rid, () => {
-      getPublicMenu(rid)
-        .then((data) => {
-          if (data?.items) setMenu((prev) => (prev ? { ...prev, items: data.items } : data));
-        })
-        .catch(() => {});
-    });
+    const cleanup = subscribeMenuAvailability(rid, () => { refreshMenuAvailability(); });
     return cleanup;
-  }, [tableInfo?.restaurantId]);
+  }, [tableInfo?.restaurantId, refreshMenuAvailability]);
 
   useEffect(() => {
     if (
@@ -1084,6 +1137,17 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const placeWithoutOffer = options?.placeWithoutOffer === true;
 
     if (!tableInfo || cart.length === 0) return;
+
+    // Self-order QR payment mode gates how a counter order pays. 'counter' (the
+    // default) always pays at the counter (cash); 'online' forces pre-pay; 'both'
+    // honors the method the customer picked in the cart. This reuses the existing
+    // gateway path below (which triggers when paymentMethod !== 'cash').
+    if (isCounterRoute && tableInfo.isCounter) {
+      const soMode = menu?.settings?.selfOrderPaymentMode;
+      const payFlow = resolveSelfOrderPay(soMode, paymentMethod === 'cash' ? 'counter' : 'online');
+      paymentMethod = payFlow === 'online' ? (paymentMethod !== 'cash' ? paymentMethod : 'online') : 'cash';
+    }
+
     if (orderType === 'delivery') {
       if (!deliveryAddress.trim()) {
         setError('Please enter delivery address');
@@ -1149,6 +1213,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     if (effectiveOrderType === 'counter') {
       payload.tableToken = tableToken;
       payload.isTakeaway = isTakeaway;
+      payload.intake = 'self_qr'; // customer's own phone via the printed self-order QR
     } else if (orderType === 'dine_in') {
       payload.tableToken = effectiveTableToken === 'delivery' ? undefined : tableToken;
     } else {
@@ -1175,6 +1240,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       lastOrderedCartNamesRef.current = cart.map((c) => c.name).filter(Boolean);
       const orderWithToken = { ...data, tableToken: data.tableToken ?? effectiveTableToken };
       setOrderResult(orderWithToken);
+      if (effectiveOrderType === 'counter') {
+        recordSelfOrder(tableInfo.restaurantId, orderWithToken); // self-order device wallet
+        setMyOrdersCount(getOrders(tableInfo.restaurantId).length);
+      }
       saveCurrentOrder(tableInfo.restaurantId, effectiveTableToken, orderWithToken, tableInfo);
       const session = addOrderToSession(
         tableInfo.restaurantId,
@@ -1226,6 +1295,14 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
               orderId: data._id,
               amount: amountPaise,
             });
+
+            // Redirect-flow gateways (PhonePe v2) navigate the phone to the hosted
+            // checkout; confirmation is reconciled at /payment/callback on return.
+            if (resolvePwaPayAction(pc?.gateway) === 'redirect' && paymentOrder.redirectUrl) {
+              savePendingPayment({ restaurantId: tableInfo.restaurantId, orderId: data._id, orderNumber: data.orderNumber, tableToken: effectiveTableToken });
+              window.location.href = paymentOrder.redirectUrl;
+              return;
+            }
 
             await new Promise((resolve, reject) => {
               openPaymentCheckout({
@@ -1283,6 +1360,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         sessionId,
         amount: amountPaise,
       });
+
+      // NOTE: session-bill (dine-in) online pay via a redirect gateway (PhonePe v2)
+      // is out of scope for this feature — the /payment/callback reconcile is
+      // order-based, not session-based. Left on the existing checkout path.
 
       await new Promise((resolve, reject) => {
         openPaymentCheckout({
@@ -2359,11 +2440,17 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const isOnOrdersRoute = location.pathname.endsWith('/orders');
   const showQsrPickupTokenUi =
     tableInfo?.isCounter === true && menu?.segment === 'qsr';
+  // Live order tracking. Both branches below return BEFORE the tabbed layout, which
+  // used to hold the only <PullIndicator> — so the gesture fired here with nothing
+  // drawn, on the one screen the spec names ("a diner wants to know whether their
+  // order is ready"). refreshOrderStatus above is what makes the pull mean something
+  // here; the indicator is what tells the diner it happened.
   if (orderResult && !isOnOrdersRoute) {
     const served = orderStatus === 'served' || orderStatus === 'delivered';
     if (showQsrPickupTokenUi) {
       return (
         <div className="min-h-screen bg-white">
+          <PullIndicator state={pull.state} distance={pull.distance} />
           <TokenScreen
             order={orderResult}
             status={orderStatus || orderResult.status || 'received'}
@@ -2423,6 +2510,11 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             </button>
           </div>
         )}
+      {/* After the two banners on purpose: both are `fixed inset-x-0 top-0 z-50` and
+          so is the indicator, so at equal z-index the later sibling paints on top —
+          otherwise the arrow slides under a ready banner exactly when a diner is most
+          likely to be pulling. */}
+      <PullIndicator state={pull.state} distance={pull.distance} />
       <OrderConfirmation
         orderResult={orderResult}
         orderStatus={orderStatus}
@@ -2560,6 +2652,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           </button>
         </div>
       )}
+      {/* After the two banners on purpose: both are `fixed inset-x-0 top-0 z-50` and so
+          is the indicator, so at equal z-index the later sibling paints on top. Rendered
+          first, the arrow slid underneath them. */}
+      <PullIndicator state={pull.state} distance={pull.distance} />
       <ReviewModal dish={reviewModalDish} onClose={() => setReviewModalDish(null)} />
       <ItemDetailSheet
         item={selectedItemDetail}
@@ -2608,6 +2704,25 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         )}
         <Outlet />
       </div>
+      {isCounterRoute && myOrdersCount > 0 && !showMyOrders && (
+        <button
+          type="button"
+          onClick={() => { setMyOrdersCount(getOrders(tableInfo.restaurantId).length); setShowMyOrders(true); }}
+          className="fixed right-4 top-4 z-40 flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-stone-800 shadow-lg ring-1 ring-stone-200"
+          aria-label={`My orders (${myOrdersCount})`}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+            <path d="M3 6h18" />
+            <path d="M16 10a4 4 0 0 1-8 0" />
+          </svg>
+          My orders
+          <span className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary-600 px-1.5 text-xs font-bold text-white">{myOrdersCount}</span>
+        </button>
+      )}
+      {showMyOrders && (
+        <MyOrders restaurantId={tableInfo?.restaurantId} onClose={() => setShowMyOrders(false)} />
+      )}
       {tableInfo?.restaurantId && menu && (
         <>
           <NotificationPrePermissionModal

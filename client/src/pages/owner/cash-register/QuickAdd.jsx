@@ -4,14 +4,17 @@ import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
 import axios from '../../../api/axiosInstance.js';
 import { createExpense, listExpenseCategories } from '../../../api/expenses.js';
+import { resolveCashSource } from './reserveDecision.js';
 import VendorPicker from '../expenses/VendorPicker.jsx';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
+import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
+import { purchaseUnitOptions, convertQuantity } from '../../../utils/unitConvert.js';
 
 // 'credit' (udhaar) intentionally lives only on the Expenses page — the drawer
 // quick-add is for money that actually moved right now.
 const PAY_MODES = ['cash', 'upi', 'card', 'bank'];
 
-export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
+export default function QuickAdd({ rid, onAdded, pettyBalance = null, drawerExpected = null }) {
   const restaurant = useRestaurant();
   const quickAddCfg = restaurant?.settings?.cashRegister?.quickAdd;
   const showPetty = quickAddCfg?.pettyCash !== false;
@@ -32,6 +35,7 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
   const [ingCat, setIngCat] = useState('');
   const [ingredientId, setIngredientId] = useState('');
   const [qty, setQty] = useState('');
+  const [ingUnit, setIngUnit] = useState(''); // entry unit for the purchased qty ('' = ingredient's own unit)
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -59,6 +63,10 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
   const ingCategories = [...new Set(ingredients.map((i) => i.category || 'Other'))].sort();
   const filteredIngredients = ingCat ? ingredients.filter((i) => (i.category || 'Other') === ingCat) : ingredients;
   const selectedIng = ingredients.find((i) => String(i._id) === String(ingredientId));
+  // Entry-unit options for the purchase (e.g. ['g','kg']); effective unit defaults
+  // to the ingredient's own stock unit until the user picks another.
+  const unitOpts = selectedIng ? purchaseUnitOptions(selectedIng.unit) : [];
+  const effectiveUnit = ingUnit || selectedIng?.unit || unitOpts[0] || '';
 
   const resolveStockExpenseCat = () => {
     const ic = (ingCat || selectedIng?.category || '').toLowerCase();
@@ -71,13 +79,25 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
 
   const reset = () => {
     setAmount(''); setPaymentMode('cash'); setCategoryId(''); setIsPetty(false); setPettyAction('spend'); setWhatFor(''); setPaidTo(''); setSupplierId(null); setNote('');
-    setIngCat(''); setIngredientId(''); setQty(''); setError('');
+    setIngCat(''); setIngredientId(''); setQty(''); setIngUnit(''); setError('');
   };
   const close = () => { setMode(null); reset(); };
 
   const submit = async () => {
     const amt = Number(amount);
     if (!Number.isFinite(amt) || amt <= 0) { setError('Enter an amount'); return; }
+    // Cash EXPENSE saves (stock / expense / salary — not a petty top-up, not a withdrawal) larger
+    // than today's drawer ask to be paid from the overall reserve.
+    const isTopup = mode === 'expense' && isPetty && pettyAction === 'topup';
+    const isExpenseSave = mode === 'stock' || mode === 'salary' || (mode === 'expense' && !isTopup);
+    let cashSource = 'drawer';
+    if (isExpenseSave) {
+      cashSource = resolveCashSource({
+        paymentMode, amount: amt, drawerExpected,
+        confirm: () => window.confirm(`Today's drawer has ₹${drawerExpected}. Take ₹${amt} from overall cash in hand instead?`),
+      });
+      if (cashSource === null) return; // owner declined
+    }
     try {
       if (mode === 'stock') {
         if (!ingredientId) { setError('Pick an ingredient'); return; }
@@ -87,9 +107,9 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
         if (!expCat) { setError('No expense category set up'); return; }
         setSaving(true);
         await createExpense(rid, {
-          type: 'expense', paymentMode, category: expCat,
+          type: 'expense', paymentMode, category: expCat, cashSource,
           paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
-          inventoryItems: [{ ingredientId, quantity: q, amount: amt }],
+          inventoryItems: [{ ingredientId, quantity: convertQuantity(q, effectiveUnit, selectedIng?.unit), amount: amt }],
         });
       } else if (mode === 'expense' && isPetty && pettyAction === 'topup') {
         if (!pettyCat) { setError('No petty-cash category set up'); return; }
@@ -103,7 +123,7 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
         if (!catForSave) { setError(mode === 'salary' ? 'No salary category set up' : 'Pick a category'); return; }
         setSaving(true);
         await createExpense(rid, {
-          type: 'expense', amount: amt, paymentMode, category: catForSave,
+          type: 'expense', amount: amt, paymentMode, category: catForSave, cashSource,
           subCategory: whatFor.trim(), paidTo: paidTo.trim(), ...(supplierId ? { supplierId } : {}),
         });
       } else { // withdrawal
@@ -220,10 +240,10 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
                 )}
                 {!isPetty && (
                   <label className="mt-3 block text-sm font-medium text-gray-700">Category
-                    <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
+                    <SearchableSelect aria-label="Category" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
                       <option value="">Select…</option>
                       {generalCats.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
-                    </select>
+                    </SearchableSelect>
                   </label>
                 )}
                 <div className="mt-3">
@@ -261,22 +281,32 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null }) {
                   </div>
                 )}
                 <label className="mt-3 block text-sm font-medium text-gray-700">Ingredient
-                  <select value={ingredientId} onChange={(e) => setIngredientId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
+                  <SearchableSelect aria-label="Ingredient" value={ingredientId} onChange={(e) => { setIngredientId(e.target.value); setIngUnit(''); }} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm">
                     <option value="">{ingredients.length ? 'Select…' : 'Loading…'}</option>
                     {filteredIngredients.map((i) => <option key={i._id} value={String(i._id)}>{i.name}</option>)}
-                  </select>
+                  </SearchableSelect>
                 </label>
                 <label className="mt-3 block text-sm font-medium text-gray-700">How much bought
                   <div className="mt-1 flex items-center gap-2">
                     <Input type="number" min={0} step="0.001" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="Qty" />
-                    <span className="w-12 shrink-0 text-sm text-gray-500">{selectedIng?.unit || ''}</span>
+                    <select
+                      aria-label="Unit"
+                      value={effectiveUnit}
+                      onChange={(e) => setIngUnit(e.target.value)}
+                      disabled={!selectedIng || unitOpts.length <= 1}
+                      className="w-24 shrink-0 rounded-lg border border-gray-200 px-2 py-2 text-sm text-gray-700 disabled:bg-gray-50 disabled:text-gray-400"
+                    >
+                      {(unitOpts.length ? unitOpts : [selectedIng?.unit || '']).map((u) => (
+                        <option key={u} value={u}>{u}</option>
+                      ))}
+                    </select>
                   </div>
                 </label>
                 <div className="mt-3">
                   <VendorPicker restaurantId={rid} label="Bought from" value={paidTo} supplierId={supplierId}
                     onChange={({ name, supplierId: sid }) => { setPaidTo(name); setSupplierId(sid || null); }} />
                 </div>
-                <p className="mt-2 text-xs text-gray-400">Logs a {paymentMode === 'upi' ? 'UPI' : paymentMode} expense and adds {qty && selectedIng ? `${qty} ${selectedIng.unit} of ${selectedIng.name}` : 'the item'} to inventory.</p>
+                <p className="mt-2 text-xs text-gray-400">Logs a {paymentMode === 'upi' ? 'UPI' : paymentMode} expense and adds {qty && selectedIng ? `${qty} ${effectiveUnit} of ${selectedIng.name}` : 'the item'} to inventory.</p>
               </>
             )}
 

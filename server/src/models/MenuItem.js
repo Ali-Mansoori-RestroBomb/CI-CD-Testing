@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { SERVICE_TYPES } from '../utils/serviceTypes.js';
 
 const { Schema } = mongoose;
 
@@ -40,6 +41,30 @@ const ModifierOptionSchema = new Schema(
         quantity: { type: Number },
         unit: { type: String },
       },
+      default: undefined,
+    },
+    /**
+     * Sizes this option is offered in (#11). Empty/absent = every size, so
+     * nothing already configured changes. Keys match `priceVariants[].key`.
+     */
+    variantKeys: { type: [String], default: undefined },
+    /**
+     * Size-specific stock draw: a Large cup empties a Large-Mango packet, not a
+     * Small-Mango one. Takes precedence over `ingredientLink` — see
+     * resolveOptionStockLink in utils/variantModifiers.js for the exact rule.
+     */
+    variantLinks: {
+      type: [
+        new Schema(
+          {
+            variantKey: { type: String, required: true },
+            ingredientId: { type: Schema.Types.ObjectId, ref: 'Ingredient' },
+            quantity: { type: Number },
+            unit: { type: String },
+          },
+          { _id: false }
+        ),
+      ],
       default: undefined,
     },
   },
@@ -112,10 +137,22 @@ const MenuItemSchema = new Schema(
     manualToggledBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     manualToggledAt: { type: Date, default: null },
     isTodaysSpecial: { type: Boolean, default: false },
+    /**
+     * Dish that can only be sold packed (e.g. a sizzler printed on the takeaway card
+     * alone). Selecting one in the POS switches the order to Takeaway and pins it there,
+     * because a dine-in bill for it would price and route the whole order wrongly.
+     */
+    takeawayOnly: { type: Boolean, default: false },
     isChefSpecial: { type: Boolean, default: false },
     isLimitedTime: { type: Boolean, default: false },
     limitedUntil: { type: Date, default: undefined },
     availableInSlots: { type: [String], default: undefined },
+    /**
+     * Which channels this item may be sold in. ABSENT MEANS ALL THREE —
+     * `default: undefined` so existing rows are untouched and read as
+     * unrestricted. `takeawayOnly` above is derived from this on save.
+     */
+    serviceTypes: { type: [String], enum: SERVICE_TYPES, default: undefined },
     sortOrder: { type: Number, default: 0 },
     avgRating: { type: Number, default: 0 },
     reviewCount: { type: Number, default: 0 },

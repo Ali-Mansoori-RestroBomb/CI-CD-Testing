@@ -14,6 +14,12 @@ describe('Sidebar icon coverage', () => {
   const fullRestaurant = {
     _id: 'test-restro-id',
     segment: 'restro',
+    // task-7 review, Minor 6: without this, the new flag filter in
+    // buildSidebarGroups removes /ops before this test ever gets to check it
+    // has an icon — the guard silently stopped covering the one link it was
+    // just extended for. Every other flag-gated link this suite is meant to
+    // cover should get the same treatment as new ones are added.
+    flags: { ops: true },
     plan: {
       tier: 'Growth',
       isActive: true,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
-import { fetchMasterRegister } from '../../api/reports.js';
+import { fetchMasterRegister, fetchCashPosition } from '../../api/reports.js';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import DailyReport from './cash-register/DailyReport.jsx';
@@ -37,6 +37,12 @@ export default function MasterRegisterPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [openShiftId, setOpenShiftId] = useState(null);
+  // Running cash pools (all-time + today) — independent of the selected month.
+  const [pos, setPos] = useState(null);
+  useEffect(() => {
+    if (!rid || gated) return;
+    fetchCashPosition(rid).then(setPos).catch(() => setPos(null));
+  }, [rid, gated]);
 
   const load = useCallback(() => {
     if (!rid || gated) return;
@@ -81,7 +87,7 @@ export default function MasterRegisterPage() {
     <div>
       <PageHeader title="Master Register" subtitle="Monthly cash audit — every day, every rupee" />
 
-      <div className="mb-4 flex items-center gap-3">
+      <div className="mb-4 flex items-center gap-3 max-md:flex-wrap">
         <button type="button" aria-label="Previous month" onClick={() => setMonth((m) => stepMonth(m, -1))}
           className="rounded-lg border border-gray-200 p-2 hover:bg-gray-50">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 18l-6-6 6-6" /></svg>
@@ -99,6 +105,14 @@ export default function MasterRegisterPage() {
 
       {error && <Alert variant="error">{error}</Alert>}
       {loading && <p className="py-8 text-center text-sm text-gray-400">Loading…</p>}
+
+      {pos && (
+        <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <StatCard label="Cash in hand" value={money(pos.cashInHand.total)} sub={`Today ${money(pos.cashInHand.today)}`} />
+          <StatCard label="Cash in bank" value={money(pos.cashInBank.total)} sub={`Today ${money(pos.cashInBank.today)}`} />
+          <StatCard label="Float (fixed)" value={money(pos.float)} sub={`In the till · held cash = float + hand`} />
+        </div>
+      )}
 
       {!loading && data && (
         <>
@@ -120,8 +134,8 @@ export default function MasterRegisterPage() {
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
-            <table className="w-full text-sm">
+          <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white max-md:rounded-2xl">
+            <table className="w-full min-w-[1000px] text-sm">
               <thead>
                 <tr className="border-b bg-gray-50 text-left text-xs uppercase text-gray-500">
                   <th className="px-3 py-2">Date</th><th className="px-3 py-2">Status</th>
@@ -174,15 +188,23 @@ export default function MasterRegisterPage() {
           </p>
 
           {data.leaks && (
-            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
               <LeakPanel title="Discounts by staff" empty="No discounts this month"
+                total={money(data.leaks.discountsByStaff.reduce((s, d) => s + d.amount, 0))}
                 rows={data.leaks.discountsByStaff.map((d) => ({ key: d.name, left: d.name, mid: `${d.bills} bills`, right: money(d.amount) }))} />
               <LeakPanel title="Internal punches" empty="No internal punches"
+                total={money(data.leaks.internalByStaff.reduce((s, r) => s + r.menu, 0))}
                 rows={[
+                  ...(data.leaks.internalByStaff.length ? [{ key: 'sec-staff', section: 'By staff' }] : []),
                   ...data.leaks.internalByStaff.map((r) => ({ key: `s-${r.staffName}`, left: r.staffName, mid: `${r.count}×`, right: money(r.menu) })),
+                  ...(data.leaks.internalByReason.length ? [{ key: 'sec-reason', section: 'By reason' }] : []),
                   ...data.leaks.internalByReason.map((r) => ({ key: `r-${r.reason}`, left: r.reason.replace(/_/g, ' '), mid: `${r.count}×`, right: money(r.menu), muted: true })),
                 ]} />
-              <LeakPanel title={`Credit purchases (owed ${money(data.leaks.creditPOs.total)})`} empty="No unpaid credit purchases"
+              <LeakPanel title="Given away — by dish" empty="No dishes given away"
+                total={money((data.leaks.internalByDish || []).reduce((s, d) => s + d.menu, 0))}
+                rows={(data.leaks.internalByDish || []).map((d) => ({ key: d.name, left: d.name, mid: `×${d.qty}`, right: money(d.menu) }))} />
+              <LeakPanel title="Credit purchases" empty="No unpaid credit purchases"
+                total={money(data.leaks.creditPOs.total)} totalLabel="owed"
                 rows={data.leaks.creditPOs.items.map((p) => ({ key: p.poId, left: p.supplierName, mid: new Date(p.receivedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), right: money(p.amount) }))} />
             </div>
           )}
@@ -194,18 +216,31 @@ export default function MasterRegisterPage() {
   );
 }
 
-function LeakPanel({ title, rows, empty }) {
+function LeakPanel({ title, rows, empty, total, totalLabel }) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3">
-      <p className="mb-2 text-xs font-semibold uppercase text-gray-500">{title}</p>
-      {rows.length === 0 && <p className="text-sm text-gray-400">{empty}</p>}
+    <div className="rounded-xl border border-gray-200 bg-white p-3 max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
+      <div className="mb-2 flex items-baseline justify-between gap-2 border-b border-gray-100 pb-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{title}</p>
+        {total != null && rows.length > 0 && (
+          <p className="shrink-0 text-xs font-bold tabular-nums text-gray-700">
+            {totalLabel && <span className="mr-1 font-normal text-gray-400">{totalLabel}</span>}{total}
+          </p>
+        )}
+      </div>
+      {rows.length === 0 && <p className="py-1 text-sm text-gray-400">{empty}</p>}
       <ul className="space-y-1">
         {rows.map((r) => (
-          <li key={r.key} className={`flex items-center justify-between text-sm ${r.muted ? 'text-gray-400' : ''}`}>
-            <span className="truncate">{r.left}</span>
-            <span className="ml-2 shrink-0 text-xs text-gray-400">{r.mid}</span>
-            <span className="ml-3 shrink-0 font-semibold tabular-nums">{r.right}</span>
-          </li>
+          r.section ? (
+            <li key={r.key} className="pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400">{r.section}</li>
+          ) : (
+            <li key={r.key} className={`flex items-baseline justify-between gap-2 text-sm ${r.muted ? 'text-gray-400' : 'text-gray-800'}`}>
+              <span className="flex min-w-0 items-baseline gap-1.5">
+                <span className="truncate">{r.left}</span>
+                {r.mid && <span className="shrink-0 text-[11px] text-gray-400">{r.mid}</span>}
+              </span>
+              <span className="shrink-0 font-semibold tabular-nums">{r.right}</span>
+            </li>
+          )
         ))}
       </ul>
     </div>
@@ -214,9 +249,9 @@ function LeakPanel({ title, rows, empty }) {
 
 function StatCard({ label, value, sub, chips = [] }) {
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3">
+    <div className="rounded-xl border border-gray-200 bg-white p-3 max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
       <p className="text-xs font-medium uppercase text-gray-500">{label}</p>
-      <p className="mt-1 text-lg font-bold tabular-nums">{value}</p>
+      <p className="mt-1 text-lg font-bold tabular-nums tracking-tight">{value}</p>
       {sub && <p className="mt-0.5 text-[11px] text-gray-400">{sub}</p>}
       {chips.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-1">

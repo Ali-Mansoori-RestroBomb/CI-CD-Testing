@@ -74,6 +74,7 @@ export default function PrinterModeSelector({ restaurant, onSettingsSaved }) {
           <PairedDevicesList
             key={listRefreshKey}
             onPairClick={() => setPairOpen(true)}
+            stations={restaurant?.settings?.kitchen?.stations}
           />
           <div className="mt-4 pt-3 border-t border-gray-200">
             <p className="text-xs text-gray-600 mb-2">Don't have the app yet?</p>

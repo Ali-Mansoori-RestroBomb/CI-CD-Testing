@@ -66,7 +66,7 @@ export default function QuickIdentity() {
     <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4 py-12">
       <div className="w-full max-w-md">
         <div className="mb-8 text-center">
-          <div className="flex justify-center"><BrandLogo size={48} showWordmark /></div>
+          <div className="flex justify-center"><BrandLogo size={72} showWordmark /></div>
           <p className="mt-3 text-gray-500">Let&apos;s get you started</p>
         </div>
 

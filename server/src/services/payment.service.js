@@ -8,10 +8,15 @@ import Razorpay from 'razorpay';
 import { Cashfree } from 'cashfree-pg';
 import Restaurant from '../models/Restaurant.js';
 import { encryptSecret, decryptSecret } from '../utils/encryption.js';
+import { getPhonePeToken } from './phonepeToken.js';
 
 // Re-export encryption helpers so existing importers (e.g. restaurant.controller.js)
 // keep working. The canonical implementation lives in ../utils/encryption.js.
 export { encryptSecret, decryptSecret };
+
+// Test seam: HTTP for gateways that use raw fetch (PhonePe v2). Tests call __setFetch.
+let _fetch = (...a) => fetch(...a);
+export function __setFetch(fn) { _fetch = fn; }
 
 // ---------------------------------------------------------------------------
 // Gateway registry (strategy pattern)
@@ -99,69 +104,58 @@ registerGateway('cashfree', {
 });
 
 // ---------------------------------------------------------------------------
-// PhonePe implementation (REST API, no SDK)
+// PhonePe implementation — Standard Checkout v2 (OAuth O-Bearer, redirect flow)
 // ---------------------------------------------------------------------------
-registerGateway('phonepe', {
+const PHONEPE_BASE = () => (process.env.NODE_ENV === 'production'
+  ? 'https://api.phonepe.com/apis/pg'
+  : 'https://api-preprod.phonepe.com/apis/pg-sandbox');
+
+// Config may arrive stored (clientSecretEncrypted) or plain (tests). Normalize.
+function phonepeCreds(config) {
+  return config.clientSecretEncrypted
+    ? { clientId: config.clientId, clientSecret: decryptSecret(config.clientSecretEncrypted), clientVersion: config.clientVersion }
+    : config;
+}
+
+const phonepeHandler = {
   async createOrder(config, { amount, currency, receipt }) {
-    const merchantId = config.merchantId;
-    const saltKey = decryptSecret(config.saltKeyEncrypted);
-    const saltIndex = config.saltIndex || 1;
-
-    const payload = {
-      merchantId,
-      merchantTransactionId: receipt,
-      merchantUserId: `MUID_${receipt}`,
-      amount, // paise
-      redirectUrl: `${process.env.PWA_URL || process.env.CLIENT_URL}/payment/callback`,
-      redirectMode: 'REDIRECT',
-      paymentInstrument: { type: 'PAY_PAGE' },
-    };
-    const base64Payload = Buffer.from(JSON.stringify(payload)).toString('base64');
-    const checksum = crypto
-      .createHash('sha256')
-      .update(base64Payload + '/pg/v1/pay' + saltKey)
-      .digest('hex') + '###' + saltIndex;
-
-    const baseUrl = process.env.NODE_ENV === 'production'
-      ? 'https://api.phonepe.com/apis/hermes'
-      : 'https://api-preprod.phonepe.com/apis/pg-sandbox';
-
-    const res = await fetch(`${baseUrl}/pg/v1/pay`, {
+    const creds = phonepeCreds(config);
+    const token = await getPhonePeToken(creds, { restaurantId: receipt, fetchImpl: _fetch });
+    const redirectUrl = `${process.env.PWA_URL || process.env.CLIENT_URL}/payment/callback?order=${encodeURIComponent(receipt)}`;
+    const res = await _fetch(`${PHONEPE_BASE()}/checkout/v2/pay`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-VERIFY': checksum,
-      },
-      body: JSON.stringify({ request: base64Payload }),
+      headers: { 'Content-Type': 'application/json', Authorization: `O-Bearer ${token}` },
+      body: JSON.stringify({
+        merchantOrderId: receipt,
+        amount,
+        paymentFlow: { type: 'PG_CHECKOUT', merchantUrls: { redirectUrl } },
+      }),
     });
     const data = await res.json();
-    if (!data.success) {
-      throw new Error(data.message || 'PhonePe order creation failed');
+    if (!res.ok || !data?.redirectUrl) {
+      throw new Error(data?.message || 'PhonePe create payment failed');
     }
-    return {
-      gatewayOrderId: receipt,
-      amount,
-      currency,
-      gatewayPublicKey: merchantId,
-      redirectUrl: data.data?.instrumentResponse?.redirectInfo?.url,
-    };
+    return { gatewayOrderId: receipt, amount, currency, gatewayPublicKey: creds.clientId, redirectUrl: data.redirectUrl };
   },
 
-  verifyPayment(config, { gatewayOrderId }) {
-    // PhonePe uses callback verification — status check API
-    const saltKey = decryptSecret(config.saltKeyEncrypted);
-    const saltIndex = config.saltIndex || 1;
-    const merchantId = config.merchantId;
-    const path = `/pg/v1/status/${merchantId}/${gatewayOrderId}`;
-    const checksum = crypto
-      .createHash('sha256')
-      .update(path + saltKey)
-      .digest('hex') + '###' + saltIndex;
-
-    // Return the checksum for the controller to use in status check
-    return { checksum, path, merchantId };
+  async getStatus(config, { gatewayOrderId }) {
+    const creds = phonepeCreds(config);
+    const token = await getPhonePeToken(creds, { restaurantId: gatewayOrderId, fetchImpl: _fetch });
+    const res = await _fetch(`${PHONEPE_BASE()}/checkout/v2/order/${encodeURIComponent(gatewayOrderId)}/status`, {
+      headers: { Authorization: `O-Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.message || 'PhonePe status check failed');
+    return { state: data.state, raw: data };
   },
-});
+
+  async verifyPayment(config, { gatewayOrderId }) {
+    const { state } = await this.getStatus(config, { gatewayOrderId });
+    return state === 'COMPLETED';
+  },
+};
+registerGateway('phonepe', phonepeHandler);
+export const __phonepe = phonepeHandler; // test-only
 
 // ---------------------------------------------------------------------------
 // Paytm implementation (REST API)
@@ -280,6 +274,19 @@ export async function verifyPaymentSignature(restaurantId, params) {
 }
 
 /**
+ * Query the live order state from a redirect-flow gateway (e.g. PhonePe v2).
+ * Returns { state: 'COMPLETED'|'FAILED'|'PENDING', raw }. Throws if the active
+ * gateway has no status-check capability.
+ */
+export async function getGatewayOrderStatus(restaurantId, { gatewayOrderId }) {
+  const gwConfig = await getGatewayConfig(restaurantId);
+  if (!gwConfig) throw new Error('Online payments not configured');
+  const handler = gateways[gwConfig.gateway];
+  if (!handler?.getStatus) throw new Error(`Gateway ${gwConfig.gateway} has no status check`);
+  return handler.getStatus(gwConfig.config, { gatewayOrderId });
+}
+
+/**
  * Get the public-facing payment config for the customer PWA.
  * Never includes secrets — only public keys and feature flags.
  */
@@ -298,7 +305,7 @@ export function getPublicPaymentConfig(restaurant) {
   let gatewayPublicKey = null;
   if (gateway === 'razorpay') gatewayPublicKey = pc.razorpay?.keyId || null;
   else if (gateway === 'cashfree') gatewayPublicKey = pc.cashfree?.appId || null;
-  else if (gateway === 'phonepe') gatewayPublicKey = pc.phonepe?.merchantId || null;
+  else if (gateway === 'phonepe') gatewayPublicKey = pc.phonepe?.clientId || null;
   else if (gateway === 'paytm') gatewayPublicKey = pc.paytm?.mid || null;
 
   return {

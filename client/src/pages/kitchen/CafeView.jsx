@@ -10,7 +10,10 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconKitchen } from '../../components/icons/index.jsx';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
-import { kdsCounterDisplay, elapsed } from './kitchenUtils.js';
+import BatchCard from './components/BatchCard.jsx';
+import MadeItemsSection from './components/MadeItemsSection.jsx';
+import OrderAge from './components/OrderAge.jsx';
+import { kdsCounterDisplay } from './kitchenUtils.js';
 import { markItemsServed } from '../../api/orders.js';
 
 export function ServeItemButton({ restaurantId, orderId, itemIndex, served, onServed }) {
@@ -37,7 +40,7 @@ export default function CafeView({
   orders, cafeMakeNext, loading, error, labels, counterMode,
   stations = [], activeStation = 'All', setActiveStation,
   markCafeItemsDone, updateStatus, kitchenReject, bulkStart,
-  spotServe = false, restaurantId, fetchOrders,
+  spotServe = false, restaurantId, fetchOrders, chefCount, boardV2 = false,
 }) {
   const [orderTypeFilter, setOrderTypeFilter] = useState('all');
   const [cafeViewMode, setCafeViewMode] = useState('make_next');
@@ -89,28 +92,43 @@ export default function CafeView({
   // Guard: exclude served/terminal orders from the Ready lane
   const readyOrders = orders.filter((o) => o.status === 'ready');
 
-  // Station filtering (client-side by courseOrder)
-  const activeStationCourses = activeStation === 'All'
-    ? null
-    : stations.find((s) => s.name === activeStation)?.courseOrders || null;
-
-  const stationFilteredBatches = activeStationCourses
-    ? filteredBatches.filter((b) => b.entries?.some((e) => {
-        const order = orderMap.get(e.orderId) ?? orderMap.get(String(e.orderId));
-        const item = order?.items?.[e.itemIndex];
-        return item && activeStationCourses.includes(item.courseOrder);
-      }))
-    : filteredBatches;
-
-  const stationFilteredSingles = activeStationCourses
-    ? filteredSingles.filter((s) => s.items?.some((item) => {
-        const order = s.order;
-        const orderItem = order?.items?.find((oi) => oi.menuItemId === item.menuItemId);
-        return orderItem && activeStationCourses.includes(orderItem.courseOrder);
-      }))
-    : filteredSingles;
+  // Station filtering happens on the SERVER now — `?station=` is sent for any board,
+  // not just the rail, and the make-next payload is built from the already-filtered
+  // orders. This used to re-filter here by courseOrder, which was a second mechanism
+  // that could disagree with the first: it ignored an explicit `item.stationName`,
+  // which the server resolver honours ahead of the course.
+  const stationFilteredBatches = filteredBatches;
+  const stationFilteredSingles = filteredSingles;
 
   const makeNowCount = stationFilteredBatches.length + stationFilteredSingles.length;
+
+  // ── Queue Board capacity split ────────────────────────────────────────────
+  // The Queue column used to render `queued` alone, which the server defines as
+  // singleOrderEntries.slice(8) — orders past the EIGHTH single. A cafe rarely has
+  // nine open singles, so the column read "Queue (0) / Empty" while the board was
+  // full. It was showing make-next overflow, not orders waiting.
+  //
+  // Split on kitchen capacity instead, the same idea RailView already uses
+  // (fireOrders = activeOrders.slice(0, chefCount)): as many cards as there are
+  // hands, the rest queue. Batches stay in Making Now whatever the count — pooled
+  // items are the thing you make first — but they still consume capacity, and at
+  // least one single always gets through so a counter mid-rush is never shown a
+  // board of batches and no tickets.
+  //
+  // Applies to Queue Board ONLY. Make Next is a "what do I make" list, not a
+  // pipeline view, and still shows every single.
+  // Behind flags.kitchenBoardV2. Off, the columns are exactly what they were — a
+  // store that was never piloted must not find its board rearranged on a deploy,
+  // even though the old split left Queue permanently empty.
+  const QUEUE_BOARD_FALLBACK_HANDS = 4;   // matches RailView's own chefCount fallback
+  const hands = Number(chefCount) > 0 ? Number(chefCount) : QUEUE_BOARD_FALLBACK_HANDS;
+  const singlesCapacity = Math.max(1, hands - stationFilteredBatches.length);
+  const nowSingles = boardV2 ? stationFilteredSingles.slice(0, singlesCapacity) : stationFilteredSingles;
+  const overflowSingles = boardV2 ? stationFilteredSingles.slice(singlesCapacity) : [];
+  // `singles` and `queued` are both singleOrderEntries server-side, so they share a
+  // shape and the column renders them without a branch.
+  const boardQueue = [...overflowSingles, ...filteredQueued];
+  const boardMakeNowCount = stationFilteredBatches.length + nowSingles.length;
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -188,16 +206,16 @@ export default function CafeView({
           {/* Column 1: Queue */}
           <div className="flex flex-col rounded-xl border border-gray-200 bg-gray-50">
             <div className="border-b border-gray-200 px-4 py-3">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-gray-600">Queue ({filteredQueued.length})</h3>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-gray-600">Queue ({boardQueue.length})</h3>
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto p-3">
-              {filteredQueued.map((q, i) => (
+              {boardQueue.map((q, i) => (
                 <div key={q.orderId || i} className="rounded-lg border border-gray-200 bg-white px-4 py-3">
                   <div className="flex items-center justify-between">
                     <KdsOrderHeadline order={q.order} primaryClassName="font-mono text-lg font-bold text-gray-800" />
                     {q.order?.isTakeaway && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TA</span>}
                   </div>
-                  <p className="mt-1 text-xs text-gray-500">{elapsed(q.order?.createdAt)} ago</p>
+                  <OrderAge createdAt={q.order?.createdAt} />
                   {q.items && (
                     <ul className="mt-2 space-y-0.5 text-sm text-gray-600">
                       {q.items.slice(0, 3).map((item, j) => <li key={j}>×{item.quantity} {item.name}</li>)}
@@ -211,40 +229,33 @@ export default function CafeView({
                   )}
                 </div>
               ))}
-              {filteredQueued.length === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
+              {boardQueue.length === 0 && <p className="py-8 text-center text-sm text-gray-400">Empty</p>}
             </div>
           </div>
 
           {/* Column 2: Making Now */}
           <div className="flex flex-col rounded-xl border border-blue-200 bg-blue-50/30">
             <div className="border-b border-blue-200 px-4 py-3">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-blue-700">Making Now ({makeNowCount})</h3>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-blue-700">Making Now ({boardMakeNowCount})</h3>
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto p-3">
               {stationFilteredBatches.map((batch, i) => (
-                <div key={`b-${i}`} className="rounded-lg border-l-4 border-l-purple-500 border border-purple-200 bg-white px-4 py-3">
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="font-bold text-gray-900">BATCH {batch.name}</span>
-                    <span className="text-xl font-bold text-purple-600">×{batch.totalQty}</span>
-                  </div>
-                  {batch.variantLabel && <p className="text-sm font-bold text-primary-700">{batch.variantLabel}</p>}
-                  <div className="mt-2 space-y-0.5 text-sm text-gray-600">
-                    {batch.entries?.map((e, j) => (
-                      <div key={j} className="flex justify-between">
-                        <span className="font-mono text-sm">{kdsCafeEntryOrderLabel(e, orderMap)}</span>
-                        <span>×{e.quantity}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <Button size="sm" className="mt-3 w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
-                </div>
+                <BatchCard
+                  key={batch.key || `b-${i}`}
+                  compact
+                  batch={batch}
+                  orderMap={orderMap}
+                  onDone={markCafeItemsDone}
+                  entryLabel={(e) => kdsCafeEntryOrderLabel(e, orderMap)}
+                />
               ))}
-              {stationFilteredSingles.map((single, i) => (
+              {nowSingles.map((single, i) => (
                 <div key={`s-${i}`} className="rounded-lg border-l-4 border-l-primary-500 border border-primary-200 bg-white px-4 py-3">
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <KdsOrderHeadline order={single.order} primaryClassName="font-mono text-lg font-bold text-gray-900" />
                     {single.order?.isTakeaway && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">TA</span>}
                   </div>
+                  <OrderAge createdAt={single.order?.createdAt} className="mb-2 mt-0" />
                   <ul className="space-y-1 text-sm text-gray-800">
                     {single.items?.map((item, j) => (
                       <li key={j} className="flex items-center justify-between gap-2">
@@ -258,6 +269,7 @@ export default function CafeView({
                       </li>
                     ))}
                   </ul>
+                  <MadeItemsSection items={single.madeItems} />
                   {single.order?.customerNote && (
                     <div className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
                       <span className="mt-0.5 shrink-0 text-amber-500" aria-hidden>📝</span>
@@ -294,6 +306,8 @@ export default function CafeView({
                     {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `${labels.table} ${order.tableNumber}`}
                     {order.isTakeaway && ' · Takeaway'}
                   </p>
+                  {/* Food is already made here — a long wait means nobody collected it. */}
+                  <OrderAge createdAt={order.createdAt} warnAfterMin={15} />
                   {spotServe ? (
                     <>
                       {order.items.map((it, i) => (
@@ -324,24 +338,13 @@ export default function CafeView({
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-gray-500">MAKE NOW</h3>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {stationFilteredBatches.map((batch, i) => (
-                  <Card key={`b-${i}`} className="border-l-4 border-l-purple-500">
-                    <div className="mb-2 flex items-center justify-between">
-                      <div>
-                        <span className="text-lg font-bold text-gray-900">BATCH {batch.name}</span>
-                        {batch.variantLabel && <span className="ml-2 font-bold text-primary-700"> {batch.variantLabel}</span>}
-                      </div>
-                      <span className="text-2xl font-bold text-purple-600">×{batch.totalQty}</span>
-                    </div>
-                    <div className="mb-3 space-y-1">
-                      {batch.entries?.map((e, j) => (
-                        <div key={j} className="flex justify-between text-sm text-gray-600">
-                          <span className="font-mono text-sm">{kdsCafeEntryOrderLabel(e, orderMap)}</span>
-                          <span>×{e.quantity}</span>
-                        </div>
-                      ))}
-                    </div>
-                    <Button size="lg" className="w-full min-h-[48px] bg-green-600 hover:bg-green-700 text-white font-bold" onClick={() => markCafeItemsDone(batch.entries)}>DONE ALL</Button>
-                  </Card>
+                  <BatchCard
+                    key={batch.key || `b-${i}`}
+                    batch={batch}
+                    orderMap={orderMap}
+                    onDone={markCafeItemsDone}
+                    entryLabel={(e) => kdsCafeEntryOrderLabel(e, orderMap)}
+                  />
                 ))}
                 {stationFilteredSingles.map((single, i) => (
                   <Card key={`s-${i}`} className="border-l-4 border-l-primary-500">
@@ -365,6 +368,7 @@ export default function CafeView({
                         </li>
                       ))}
                     </ul>
+                    <MadeItemsSection items={single.madeItems} />
                     {single.order?.customerNote && (
                       <div className="mb-3 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
                         <span className="mt-0.5 shrink-0 text-amber-500" aria-hidden>📝</span>
@@ -395,7 +399,7 @@ export default function CafeView({
                       <KdsOrderHeadline order={q.order} primaryClassName="font-mono text-sm font-semibold text-gray-700" />
                       {q.order?.isTakeaway && <span className="text-xs text-amber-600">TA</span>}
                     </div>
-                    <p className="mt-1 text-xs text-gray-500">{elapsed(q.order?.createdAt)} ago</p>
+                    <OrderAge createdAt={q.order?.createdAt} />
                   </div>
                 ))}
               </div>
@@ -416,6 +420,7 @@ export default function CafeView({
                       {order.orderType === 'counter' ? 'Counter' : order.orderType === 'delivery' ? 'Delivery' : `${labels.table} ${order.tableNumber}`}
                       {order.isTakeaway && ' · TA'}
                     </p>
+                    <OrderAge createdAt={order.createdAt} warnAfterMin={15} />
                     {spotServe ? (
                       <>
                         {order.items.map((it, i) => (

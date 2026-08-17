@@ -91,3 +91,41 @@ describe('FullScreenPos bottom tab bar', () => {
     expect(screen.queryByTestId('spot-map')).not.toBeInTheDocument();
   });
 });
+
+describe('FullScreenPos — Flash POS always gets the pickup board', () => {
+  it('offers the Pickup board in Flash mode even without the flag', async () => {
+    restaurantRef.current = {
+      _id: 'r1', name: 'Flash Cafe', plan: { isActive: true },
+      flags: { pickupBoard: false },
+      settings: { fastOrderMode: 'takeaway' },
+    };
+    renderPos();
+    await waitFor(() => expect(screen.getByTestId('spot-map')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Pickup board' })).toBeInTheDocument();
+  });
+
+  it('still hides it for a table-mode store without the flag', async () => {
+    restaurantRef.current = {
+      _id: 'r1', name: 'Table Cafe', plan: { isActive: true },
+      flags: { pickupBoard: false },
+      settings: { fastOrderMode: 'dine_in' },
+    };
+    renderPos();
+    await waitFor(() => expect(screen.getByTestId('spot-map')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Pickup board' })).toBeNull();
+  });
+
+  it('hides the pickup board tab for a printed-tickets outlet, even in Flash mode', async () => {
+    // Flash mode force-enables the tab and the flag is on too — the setting has to
+    // beat both, or an outlet with no board still gets offered one.
+    restaurantRef.current = {
+      _id: 'r1', name: 'Ticket Cafe', plan: { isActive: true },
+      flags: { pickupBoard: true },
+      settings: { fastOrderMode: 'takeaway', kitchen: { mode: 'kot_only' } },
+    };
+    renderPos();
+    await waitFor(() => expect(screen.getByTestId('spot-map')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Fast POS' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pickup board' })).toBeNull();
+  });
+});

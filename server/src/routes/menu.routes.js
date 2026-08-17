@@ -1,6 +1,6 @@
 import express from 'express';
 import Restaurant from '../models/Restaurant.js';
-import { requireOwnerOrManager, requireOrdersTableMap } from '../middleware/auth.middleware.js';
+import { requireOwnerOrManager, requireOrdersTableMap, requirePosPunch } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as menuController from '../controllers/menu.controller.js';
@@ -35,8 +35,8 @@ router.get('/:restaurantId/menu/upsell-intelligence', requireOwnerOrManager, req
 router.get('/:restaurantId/menu/intelligence', requireOwnerOrManager, requireActivePlan, requirePlanFeature('analytics'), menuController.getMenuIntelligence);
 router.post('/:restaurantId/menu/intelligence/pairing', requireOwnerOrManager, requireActivePlan, requirePlanFeature('analytics'), menuController.applyMenuPairing);
 router.get('/:restaurantId/menu/items', requireOwnerOrManager, requireActivePlan, menuController.listItems);
-router.get('/:restaurantId/menu/order-items', requireOrdersTableMap, requireActivePlan, menuController.listItems);
-router.get('/:restaurantId/menu/order-categories', requireOrdersTableMap, requireActivePlan, menuController.listCategories);
+router.get('/:restaurantId/menu/order-items', requirePosPunch, requireActivePlan, menuController.listItems);
+router.get('/:restaurantId/menu/order-categories', requirePosPunch, requireActivePlan, menuController.listCategories);
 router.get('/:restaurantId/menu/csv-template', requireOwnerOrManager, requireActivePlan, menuController.getCsvTemplate);
 router.post('/:restaurantId/menu/items', requireOwnerOrManager, requireActivePlan, menuController.createItem);
 router.post('/:restaurantId/menu/import-csv', requireOwnerOrManager, requireActivePlan, requirePlanFeature('csvImport'), menuController.importCsv);

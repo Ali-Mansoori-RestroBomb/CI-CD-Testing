@@ -6,13 +6,19 @@
  * Money rules (match todayReport / GST):
  *   - revenue/net counts LIVE (non-cancelled) orders; cancelled is broken out separately
  *   - internal/bogus punches and placeholder/dummy orders are excluded
- *   - itemSales = Σ subtotal, discounts = Σ(manualDiscount.amount + offer.discountAmount),
+ *   - itemSales = Σ subtotal, discounts = Σ discountAmount (the canonical
+ *     money-forgone field — see utils/discountBreakdown.js),
  *     charges = Σ charges[].amount, netSales = Σ total
  */
 import mongoose from 'mongoose';
+import Table from '../models/Table.js';
+import { splitByZone } from '../utils/zoneSplit.js';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
 import MenuItem from '../models/MenuItem.js';
+import { tenderProjectStages } from '../utils/paymentTender.js';
+import Restaurant from '../models/Restaurant.js';
+import { sumGstCollected, GST_ORDER_FIELDS } from './gstCollected.service.js';
 
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
 
@@ -26,11 +32,27 @@ const baseMatch = (rid, start, end) => ({
 const liveMatch = (rid, start, end) => ({ ...baseMatch(rid, start, end), status: { $in: LIVE_STATUSES } });
 
 const CHARGES_SUM = { $reduce: { input: { $ifNull: ['$charges', []] }, initialValue: 0, in: { $add: ['$$value', { $ifNull: ['$$this.amount', 0] }] } } };
-const DISCOUNT_SUM = { $add: [{ $ifNull: ['$manualDiscount.amount', 0] }, { $ifNull: ['$offer.discountAmount', 0] }] };
+/**
+ * Money forgone, read from the one field that reconciles to it.
+ *
+ * This used to add `manualDiscount.amount` and `offer.discountAmount` — the second
+ * of which Order does not have (the field is `appliedOffer`), so every offer and
+ * combo discount was missing from the figure, while a stale manualDiscount could
+ * count more than was actually given.
+ *
+ * `discountAmount` is the canonical source used by the Master Register's Discounts
+ * panel and computeDiscountBreakdown: settle writes it, and for dine-in the
+ * session-level discount is already distributed across the session's orders, so it
+ * tallies without double-counting rounds.
+ */
+const DISCOUNT_SUM = { $ifNull: ['$discountAmount', 0] };
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
 
 /** Sales Summary / Day-End (Z). */
 export async function salesSummary(rid, start, end, timezone) {
+  // An outlet with no GST rate charges no tax, so none of what it took is tax.
+  const gstRatePercent = (await Restaurant.findById(rid).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
   const [agg] = await Order.aggregate([
     { $match: baseMatch(rid, start, end) },
     {
@@ -53,7 +75,8 @@ export async function salesSummary(rid, start, end, timezone) {
         ],
         byPayment: [
           { $match: { status: { $in: LIVE_STATUSES } } },
-          { $group: { _id: { $ifNull: ['$paymentMethod', 'unpaid'] }, orders: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
+          ...tenderProjectStages(),
+          { $group: { _id: '$__tenders.method', orders: { $sum: 1 }, revenue: { $sum: '$__tenders.amount' } } },
         ],
         byChannel: [
           { $match: { status: { $in: LIVE_STATUSES } } },
@@ -66,6 +89,14 @@ export async function salesSummary(rid, start, end, timezone) {
   const c = agg?.cancelled?.[0] || {};
   const covers = (await TableSession.find({ restaurantId: rid, startedAt: { $gte: start, $lt: end } }).select('partySize').lean())
     .reduce((s, x) => s + (Number.isFinite(x.partySize) ? x.partySize : 0), 0);
+  // Billed, not inferred: dine-in rounds share one session bill, so the tax has to
+  // be computed over the whole bill. Same grouping /reports/gst uses.
+  const gstCollected = Number(gstRatePercent) > 0
+    ? await sumGstCollected(
+        await Order.find(liveMatch(rid, start, end)).select(GST_ORDER_FIELDS).lean(),
+        gstRatePercent,
+      )
+    : 0;
   const payments = { cash: 0, upi: 0, card: 0, online: 0, unpaid: 0 };
   for (const r of agg?.byPayment || []) { const k = r._id === 'manual' ? 'cash' : (r._id || 'unpaid'); payments[k] = (payments[k] || 0) + round2(r.revenue); }
   const channels = {};
@@ -78,6 +109,7 @@ export async function salesSummary(rid, start, end, timezone) {
     discounts: round2(t.discounts),
     charges: round2(t.charges),
     roundOff: round2(t.roundOff),
+    gstCollected,
     netSales,
     aov: orders ? round2(netSales / orders) : 0,
     covers,
@@ -85,7 +117,7 @@ export async function salesSummary(rid, start, end, timezone) {
     cancelledAmount: round2(c.amount),
     byPayment: payments,
     byChannel: channels,
-    note: 'Net = total collected. Taxes are broken out in the GST report.',
+    note: 'Net = total collected, GST included. The GST report breaks it down per bill.',
   };
 }
 
@@ -234,7 +266,8 @@ export async function salesByCategory(rid, start, end) {
 export async function salesPayments(rid, start, end) {
   const rows = await Order.aggregate([
     { $match: liveMatch(rid, start, end) },
-    { $group: { _id: { $ifNull: ['$paymentMethod', 'unpaid'] }, orders: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
+    ...tenderProjectStages(),
+    { $group: { _id: '$__tenders.method', orders: { $sum: 1 }, revenue: { $sum: '$__tenders.amount' } } },
     { $sort: { revenue: -1 } },
   ]);
   const out = {};
@@ -266,7 +299,53 @@ export async function salesChannels(rid, start, end) {
   };
 }
 
-export const REPORT_TYPES = ['summary', 'trend', 'hourly', 'items', 'category', 'payments', 'channels'];
+/**
+ * Sales split by seating zone — AC vs Non-AC (#1, Bestie Toastie).
+ *
+ * Zone comes from Table.isAc via Order.tableId. Orders with no table (counter,
+ * takeaway, delivery, aggregator) are reported as `unzoned` rather than folded
+ * into Non-AC, which would inflate it and defeat the comparison the owner wants.
+ *
+ * Tables are few, so classify against a fetched id set instead of a $lookup per
+ * order. `covers` uses TableSession.partySize, which is NOT currently captured
+ * anywhere — it will read 0 until guest counts are recorded at the POS.
+ */
+export async function salesZones(rid, start, end) {
+  const tables = await Table.find({ restaurantId: rid }).select('_id isAc').lean();
+  const acIds = new Set(tables.filter((t) => t.isAc).map((t) => String(t._id)));
+  const allIds = new Set(tables.map((t) => String(t._id)));
+
+  const orders = await Order.find(liveMatch(rid, start, end))
+    .select('tableId total sessionId checkNumber').lean();
+
+  const sessionIds = [...new Set(orders.map((o) => o.sessionId).filter(Boolean).map(String))];
+  const sessions = sessionIds.length
+    ? await TableSession.find({ _id: { $in: sessionIds } }).select('_id partySize').lean()
+    : [];
+  const covers = new Map(sessions.map((x) => [String(x._id), x.partySize]));
+
+  const split = splitByZone(
+    orders.map((o) => ({ ...o, _billKey: o.checkNumber || o.sessionId || o._id })),
+    acIds, allIds, covers
+  );
+
+  const LABEL = { ac: 'AC', non_ac: 'Non-AC', unzoned: 'No table (counter / delivery)' };
+  const totalRevenue = Object.values(split).reduce((n, v) => n + v.revenue, 0);
+
+  return {
+    byZone: Object.entries(split).map(([zone, v]) => ({
+      zone,
+      label: LABEL[zone] || zone,
+      ...v,
+      avgBill: v.orders ? round2(v.revenue / v.orders) : 0,
+      sharePct: totalRevenue ? round2((v.revenue / totalRevenue) * 100) : 0,
+    })),
+    hasAcZone: acIds.size > 0,
+    coversTracked: [...covers.values()].some((n) => Number(n) > 0),
+  };
+}
+
+export const REPORT_TYPES = ['summary', 'trend', 'hourly', 'items', 'category', 'payments', 'channels', 'zones'];
 
 export async function runSalesReport(type, rid, start, end, timezone, opts = {}) {
   const oid = rid instanceof mongoose.Types.ObjectId ? rid : new mongoose.Types.ObjectId(rid);
@@ -278,6 +357,7 @@ export async function runSalesReport(type, rid, start, end, timezone, opts = {})
     case 'category': return salesByCategory(oid, start, end);
     case 'payments': return salesPayments(oid, start, end);
     case 'channels': return salesChannels(oid, start, end);
+    case 'zones': return salesZones(oid, start, end);
     default: { const e = new Error(`Unknown report type: ${type}`); e.status = 400; throw e; }
   }
 }

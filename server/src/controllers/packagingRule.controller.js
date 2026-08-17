@@ -26,7 +26,7 @@ export async function listPackagingRules(req, res, next) {
 export async function createPackagingRule(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { name, scope, match, items } = req.body;
+    const { name, scope, match, items, variantMatch, orderTypeMatch } = req.body;
 
     if (!scope || !VALID_SCOPES.includes(scope)) {
       return res.status(400).json({ error: `scope must be one of: ${VALID_SCOPES.join(', ')}` });
@@ -46,6 +46,9 @@ export async function createPackagingRule(req, res, next) {
       name,
       scope,
       match: match ?? null,
+      // Optional dish-scope conditions (ignored for other scopes).
+      variantMatch: scope === 'dish' ? (variantMatch ?? null) : null,
+      orderTypeMatch: scope === 'dish' ? (orderTypeMatch ?? null) : null,
       items,
     });
 
@@ -63,7 +66,7 @@ export async function updatePackagingRule(req, res, next) {
     const rule = await PackagingRule.findOne({ _id: ruleId, restaurantId });
     if (!rule) return res.status(404).json({ error: 'Packaging rule not found' });
 
-    const { name, scope, match, items, active } = req.body;
+    const { name, scope, match, items, active, variantMatch, orderTypeMatch } = req.body;
 
     if (name !== undefined) rule.name = name;
     if (scope !== undefined) {
@@ -78,6 +81,10 @@ export async function updatePackagingRule(req, res, next) {
       return res.status(400).json({ error: `match is required for scope "${effectiveScope}"` });
     }
     if (match !== undefined) rule.match = match;
+    if (variantMatch !== undefined) rule.variantMatch = variantMatch ?? null;
+    if (orderTypeMatch !== undefined) rule.orderTypeMatch = orderTypeMatch ?? null;
+    // Dish-scope conditions never apply to bill/order_type scopes — clear them.
+    if (effectiveScope !== 'dish') { rule.variantMatch = null; rule.orderTypeMatch = null; }
     if (items !== undefined) {
       if (!Array.isArray(items) || items.length === 0) {
         return res.status(400).json({ error: 'items must be a non-empty array' });

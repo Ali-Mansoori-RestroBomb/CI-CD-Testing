@@ -8,7 +8,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 const at = (day, h = 6) => new Date(`2026-07-${String(day).padStart(2, '0')}T${String(h).padStart(2, '0')}:00:00.000Z`);
 
 describe('masterRegister.service — core ledger', () => {
-  let mongod, Restaurant, ShiftReport, Order, Expense, ExpenseCategory, TableSession, PurchaseOrder, Supplier, svc, rid, restaurant;
+  let mongod, Restaurant, ShiftReport, Order, Expense, ExpenseCategory, TableSession, PurchaseOrder, Supplier, Staff, svc, rid, restaurant;
   before(async () => {
     mongod = await MongoMemoryServer.create();
     await mongoose.connect(mongod.getUri());
@@ -20,6 +20,7 @@ describe('masterRegister.service — core ledger', () => {
     TableSession = (await import('../models/TableSession.js')).default;
     PurchaseOrder = (await import('../models/PurchaseOrder.js')).default;
     Supplier = (await import('../models/Supplier.js')).default;
+    Staff = (await import('../models/Staff.js')).default;
     svc = await import('./masterRegister.service.js');
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
@@ -137,9 +138,14 @@ describe('masterRegister.service — core ledger', () => {
     // Discounted cash bill settled by Suresh on day 6.
     // TableSession requires tableId, and its payment subdoc requires method+amount.
     await TableSession.create({ restaurantId: rid, tableId: new mongoose.Types.ObjectId(), status: 'closed', closedBy: 'Suresh', discountAmount: 120, payment: { status: 'paid', method: 'cash', amount: 1000, paidAt: at(6, 12) } });
+    // closedBy stored as a Staff._id must resolve to the staff name, not a bare ObjectId.
+    const priya = await Staff.create({ restaurantId: rid, name: 'Priya', email: 'priya@x.c', role: 'cashier', passwordHash: 'h' });
+    await TableSession.create({ restaurantId: rid, tableId: new mongoose.Types.ObjectId(), status: 'closed', closedBy: String(priya._id), discountAmount: 200, payment: { status: 'paid', method: 'cash', amount: 1500, paidAt: at(6, 12) } });
+    // closedBy = the restaurant id (the owner account) must resolve to 'Owner'.
+    await TableSession.create({ restaurantId: rid, tableId: new mongoose.Types.ObjectId(), status: 'closed', closedBy: String(rid), discountAmount: 80, payment: { status: 'paid', method: 'cash', amount: 600, paidAt: at(6, 12) } });
 
     // Internal punch + cancelled order on day 6
-    await Order.create({ restaurantId: rid, orderNumber: 'ORD-0100', orderType: 'counter', status: 'served', paymentMethod: null, subtotal: 0, total: 0, internal: { isInternal: true, reason: 'staff_meal', staffName: 'Amit', menuValue: 150, costValue: 60 }, createdAt: at(6, 13), items: [{ name: 'Tea', quantity: 1, price: 0 }] });
+    await Order.create({ restaurantId: rid, orderNumber: 'ORD-0100', orderType: 'counter', status: 'served', paymentMethod: null, subtotal: 0, total: 0, internal: { isInternal: true, reason: 'staff_meal', staffName: 'Amit', menuValue: 150, costValue: 60 }, createdAt: at(6, 13), items: [{ name: 'Samosa', quantity: 2, price: 50 }, { name: 'Tea', quantity: 1, price: 50 }] });
     await Order.create({ restaurantId: rid, orderNumber: 'ORD-0101', orderType: 'counter', status: 'cancelled', paymentMethod: null, subtotal: 500, total: 500, createdAt: at(6, 14), items: [{ name: 'Tea', quantity: 1, price: 500 }] });
 
     // Credit PO received in the month
@@ -153,7 +159,7 @@ describe('masterRegister.service — core ledger', () => {
     assert.equal(d6.personalUse, 300);
     assert.equal(d6.depositsIn, 500);
     assert.equal(d6.bankOut, 2000);
-    assert.equal(d6.discounts, 120);
+    assert.equal(d6.discounts, 400); // 120 (Suresh) + 200 (Priya) + 80 (Owner)
     assert.equal(d6.internalMenu, 150);
     assert.equal(d6.internalCount, 1);
     assert.equal(d6.cancelledAmount, 500);
@@ -165,7 +171,7 @@ describe('masterRegister.service — core ledger', () => {
     assert.equal(out.statement.out.personalUse, 300);
     assert.equal(out.statement.out.bankOut, 2000);
     assert.equal(out.statement.in.depositsIn, 500);
-    assert.equal(out.statement.giveaways.discounts, 120);
+    assert.equal(out.statement.giveaways.discounts, 400);
     assert.equal(out.statement.giveaways.internalMenu, 150);
     assert.equal(out.statement.giveaways.cancelledAmount, 500);
     assert.equal(out.statement.cashAudit.expected, 5000);
@@ -175,10 +181,21 @@ describe('masterRegister.service — core ledger', () => {
     assert.equal(out.statement.cashAudit.daysNeverOpened, 0);
 
     // Leak panels
-    assert.deepEqual(out.leaks.discountsByStaff, [{ name: 'Suresh', amount: 120, bills: 1 }]);
+    // Sorted by amount desc; ids resolved to names, restaurant-id → 'Owner'
+    assert.deepEqual(out.leaks.discountsByStaff, [
+      { name: 'Priya', amount: 200, bills: 1 },
+      { name: 'Suresh', amount: 120, bills: 1 },
+      { name: 'Owner', amount: 80, bills: 1 },
+    ]);
     assert.equal(out.leaks.internalByStaff[0].staffName, 'Amit');
     assert.equal(out.leaks.internalByStaff[0].menu, 150);
     assert.equal(out.leaks.internalByReason[0].reason, 'staff_meal');
+    // Given-away dishes: Samosa ×2 @50 = 100 (leads), Tea ×1 @50 = 50
+    assert.equal(out.leaks.internalByDish[0].name, 'Samosa');
+    assert.equal(out.leaks.internalByDish[0].qty, 2);
+    assert.equal(out.leaks.internalByDish[0].menu, 100);
+    assert.equal(out.leaks.internalByDish[1].name, 'Tea');
+    assert.equal(out.leaks.internalByDish[1].menu, 50);
     assert.equal(out.leaks.creditPOs.total, 3200);
     assert.equal(out.leaks.creditPOs.items[0].supplierName, 'VeggieCo');
   });

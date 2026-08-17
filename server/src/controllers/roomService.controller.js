@@ -2,12 +2,13 @@ import Table from '../models/Table.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import { generateTableToken, getQrUrlForToken } from '../services/qr.service.js';
-import { printOrderReceipt } from '../services/printer.service.js';
+import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
 import { restoreOrderStock } from './orderApproval.controller.js';
+import { emitToBoards } from '../sockets/rooms.js';
 
 async function getRestaurantWithSlug(restaurantId, select = 'name slug') {
   const restaurant = await Restaurant.findById(restaurantId).select(select).lean();
@@ -128,11 +129,11 @@ export async function approveOrder(req, res, next) {
     if (!order) {
       return res.status(404).json({ error: 'Order not found or already processed' });
     }
-    const restaurant = await Restaurant.findById(restaurantId).select('name settings').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
     const io = req.app.get('io');
     if (io) {
       const payload = order.toObject();
-      io.to(`restaurant:${restaurantId}`).emit('order:new', payload);
+      emitToBoards(io, restaurantId, 'order:new', payload);
       io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
     }
     sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));

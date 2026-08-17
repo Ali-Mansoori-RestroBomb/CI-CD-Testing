@@ -41,24 +41,24 @@ describe('LuckyBillCounter', () => {
   it('shows the position within the cycle (count 47 of every-3 → 2/3)', async () => {
     luckyRef.current = { enabled: true, everyN: 3, count: 47, nextIsFree: true };
     render(<LuckyBillCounter />);
-    await waitFor(() => expect(screen.getByText(/lucky bill 2\/3/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/90th customer 2\/3/i)).toBeInTheDocument());
     expect(screen.getByText(/next free/i)).toBeInTheDocument();
   });
 
   it('mid-cycle: no FREE highlight', async () => {
     luckyRef.current = { enabled: true, everyN: 90, count: 47, nextIsFree: false };
     render(<LuckyBillCounter />);
-    await waitFor(() => expect(screen.getByText(/lucky bill 47\/90/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/90th customer 47\/90/i)).toBeInTheDocument());
     expect(screen.queryByText(/next free/i)).not.toBeInTheDocument();
   });
 
   it('refreshes when an order event lands (a settle bumps the counter)', async () => {
     luckyRef.current = { enabled: true, everyN: 3, count: 1, nextIsFree: false };
     render(<LuckyBillCounter />);
-    await waitFor(() => expect(screen.getByText(/lucky bill 1\/3/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/90th customer 1\/3/i)).toBeInTheDocument());
 
     luckyRef.current = { enabled: true, everyN: 3, count: 2, nextIsFree: true };
     act(() => { socket.emit('order:updated', { _id: 'o1' }); });
-    await waitFor(() => expect(screen.getByText(/lucky bill 2\/3/i)).toBeInTheDocument(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByText(/90th customer 2\/3/i)).toBeInTheDocument(), { timeout: 3000 });
   });
 });

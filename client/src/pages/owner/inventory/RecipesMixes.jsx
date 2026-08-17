@@ -30,6 +30,7 @@ import Card from '../../../components/ui/Card.jsx';
 import Badge from '../../../components/ui/Badge.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
 import Skeleton from '../../../components/ui/Skeleton.jsx';
+import SearchableSelect from '../../../components/ui/SearchableSelect.jsx';
 
 /* ─── Constants ──────────────────────────────────────────────────────────── */
 
@@ -273,7 +274,8 @@ function IngRow({ row, idx, ingredients, onUpdate, onRemove, ingSelectClass, pri
     <div className="mb-2">
       <div className="flex flex-wrap items-center gap-2">
         {/* Ingredient select */}
-        <select
+        <SearchableSelect
+          aria-label="Select ingredient"
           value={row.ingredientId}
           onChange={(e) => onUpdate(idx, 'ingredientId', e.target.value)}
           className={ingSelectClass}
@@ -291,7 +293,7 @@ function IngRow({ row, idx, ingredients, onUpdate, onRemove, ingSelectClass, pri
               </option>
             );
           })}
-        </select>
+        </SearchableSelect>
 
         {/* Qty input */}
         <Input
@@ -572,14 +574,13 @@ function RecipesSection({ restaurantId }) {
             >
               Menu Item *
             </label>
-            <select
+            <SearchableSelect
               id="rm-recipe-menu-item"
               aria-label="Menu Item"
               value={form.menuItemId}
               onChange={(e) => setForm((p) => ({ ...p, menuItemId: e.target.value }))}
               disabled={!!editingId}
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm transition focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:cursor-not-allowed disabled:bg-gray-100"
-              required={!editingId}
             >
               <option value="">Select menu item...</option>
               {menuItems.map((m) => (
@@ -587,7 +588,7 @@ function RecipesSection({ restaurantId }) {
                   {m.name} ({m.category})
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
 
           {/* Yield */}
