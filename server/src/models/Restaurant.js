@@ -751,6 +751,18 @@ const RestaurantSchema = new Schema(
       /** Shows the Smart Features settings screen. Off everywhere until piloted. */
       smartFeatures: { type: Boolean, default: false },
       /**
+       * Surfaces running offers on the customer PWA's menu page, and narrows the
+       * cart's "Available offers" list to the only two types it can honour
+       * (percentage | fixed).
+       *
+       * OFF means today's behaviour exactly: the cart lists every live offer with
+       * an Apply button — including combos, which are applied automatically at
+       * checkout and whose manual application REJECTS the order when the cart is
+       * incomplete, and price_overrides, which are already in the dish price and
+       * so apply ₹0. Both traps stay until a store is opted in.
+       */
+      offersOnMenu: { type: Boolean, default: false },
+      /**
        * The kitchen-board changes that are visible without anyone opting in: the
        * Queue Board splitting on chef capacity, station tabs on the plain board,
        * and the Kitchen Stations editor outside rail mode. Each is small and

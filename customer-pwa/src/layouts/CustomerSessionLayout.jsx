@@ -2286,6 +2286,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     handlePayBillOnline,
     paymentConfig: menu?.paymentConfig,
     activeOffers: menu?.activeOffers ?? [],
+    // Display cards for the menu-page offers strip. Absent unless the store is
+    // opted into flags.offersOnMenu, in which case OffersStrip renders nothing.
+    menuOffers: menu?.menuOffers ?? [],
     upsellConfig: menu?.upsell ?? null,
     setLastCheckoutSuggestions,
     offerCode,

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { RECOMMENDED_CATEGORY, ALL_CATEGORY, getCafeCategoryPriority } from '../../constants/menu.js';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
+import { offerCartLines } from '../../utils/offerToCart.js';
 
 const CATEGORY_PRIORITY = {
   starter: 1, starters: 1, appetizer: 1, appetizers: 1, snacks: 1,
@@ -47,8 +49,10 @@ import GroupOrderBanner from '../../components/menu/GroupOrderBanner.jsx';
 import MenuItemCard from '../../components/menu/MenuItemCard.jsx';
 import CategoryIconGrid from '../../components/menu/CategoryIconGrid.jsx';
 import CuratedSection from '../../components/menu/CuratedSection.jsx';
+import OffersStrip from '../../components/menu/OffersStrip.jsx';
 
 export default function MenuTab() {
+  const navigate = useNavigate();
   const ctx = useCustomerSession();
   const {
     deliveryOnly,
@@ -109,6 +113,10 @@ export default function MenuTab() {
     isCounter = false,
     comboTemplates = [],
     setComboBuilderTemplate = () => {},
+    menuOffers = [],
+    setOfferCode,
+    setOfferId,
+    sessionBasePath = '',
   } = ctx;
 
   const isOpen = menu?.isOpen !== false; // treat undefined as open (legacy payloads)
@@ -340,6 +348,44 @@ export default function MenuTab() {
     handleVariantSelect(itemId, variant);
   };
 
+  /**
+   * Take an offer. A combo drops its whole set in the cart at once — the set is
+   * what unlocks the price, and resolveAutoCombos discounts it server-side at
+   * checkout without anything being "applied". We stay on the menu afterwards:
+   * the cart strip appears with the new count, same as adding from a dish card.
+   */
+  const handleAddOffer = useCallback(
+    (offer) => {
+      offerCartLines(offer, allItems).forEach(({ item, qty }) =>
+        addToCart(item, qty, undefined, undefined, undefined, 'offer_strip')
+      );
+    },
+    [allItems, addToCart]
+  );
+
+  /**
+   * A promo code is the one card that isn't an add — apply it and show the cart.
+   *
+   * Unless the cart is empty, which is the common case here: the strip is the first
+   * thing on the page, so a code often gets tapped before any food. CartPage
+   * short-circuits an empty cart to "Nothing here yet", and landing there reads as
+   * the tap having failed. The code is set either way and shows as applied the
+   * moment a dish goes in, so an empty cart just stays on the menu.
+   */
+  const handleApplyCode = useCallback(
+    (offer) => {
+      if (offer?.code) {
+        setOfferCode?.(offer.code);
+        setOfferId?.(null);
+      } else if (offer?.id) {
+        setOfferId?.(offer.id);
+        setOfferCode?.('');
+      }
+      if (cart.length > 0) navigate(sessionBasePath ? `${sessionBasePath}/cart` : 'cart');
+    },
+    [cart.length, navigate, sessionBasePath, setOfferCode, setOfferId]
+  );
+
   const sentinelRef = useRef(null);
   const [isScrolled, setIsScrolled] = useState(false);
   const [expandedCategories, setExpandedCategories] = useState({});
@@ -508,6 +554,17 @@ export default function MenuTab() {
 
       <div className={smartBarExpanded ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
         <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
+
+        {/* First thing under the header on purpose: a scan lands here, and the
+            deals are the reason a combo is discoverable at all. Renders nothing
+            unless the store is opted into flags.offersOnMenu. */}
+        <OffersStrip
+          offers={menuOffers}
+          menuItems={allItems}
+          getEffectivePrice={getEffectivePrice}
+          onAddOffer={handleAddOffer}
+          onApplyCode={handleApplyCode}
+        />
 
         {menu?.queueInfo && (menu.queueInfo.estimatedWaitMinutes > 0 || menu.queueInfo.isBusy) && (
           <div className="mx-auto max-w-2xl px-4 py-2 sm:px-6">
