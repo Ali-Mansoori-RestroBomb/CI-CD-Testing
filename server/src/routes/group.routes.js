@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticate, requireGroupContext } from '../middleware/auth.middleware.js';
 import { enforceGroupPermissions, requireChainOwner } from '../middleware/groupPermissions.middleware.js';
-import { listGroupTasks, createGroupTask } from '../controllers/groupOperations.controller.js';
+import { listGroupTasks, createGroupTask, getGroupCompliance } from '../controllers/groupOperations.controller.js';
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupOfferItems, previewGroupOfferMatch, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
 import * as groupTarget from '../controllers/groupTarget.controller.js';
@@ -58,6 +58,7 @@ router.get('/group/reports/export/:report', ...chainGate, exportGroupReport);
  */
 router.get('/group/operations/tasks', ...chainGate, listGroupTasks);
 router.post('/group/operations/tasks', ...chainGate, createGroupTask);
+router.get('/group/operations/compliance', ...chainGate, getGroupCompliance);
 router.get('/group/offers', ...chainGate, getGroupOffers);
 router.post('/group/offers', ...chainGate, createGroupOffers);
 router.patch('/group/offers/toggle', ...chainGate, toggleGroupOffers);

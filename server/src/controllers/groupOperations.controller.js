@@ -7,6 +7,8 @@ import { materialiseTasks } from '../services/opsTask.service.js';
 import { historyEvent } from './opsTask.controller.js';
 import { createNotification } from '../services/notification.service.js';
 import { isValidYmd, todayYmd } from '../services/opsRecurrence.service.js';
+import { loadComplianceItems, buildComplianceReport } from '../services/opsCompliance.service.js';
+import { reportRange } from './opsReport.controller.js';
 
 /**
  * The acting member's group.
@@ -137,5 +139,72 @@ export async function createGroupTask(req, res, next) {
     });
 
     res.status(201).json({ task: doc.toObject() });
+  } catch (err) { next(err); }
+}
+
+/**
+ * One row per branch, ranked, plus a chain average.
+ *
+ * A branch that failed to load and a branch that has not turned Operations on
+ * are BOTH excluded from the average and BOTH kept in the list — with
+ * `totals: null` so no reader can mistake either for 0%. Folding them in as
+ * zero is the chain-level twin of the never_fired mistake: it would make every
+ * branch that has simply not adopted the feature look catastrophic, and the
+ * ranking would mean nothing on the COO's very first screen.
+ */
+export function summariseCompliance(rows) {
+  const branches = rows.map((r) => {
+    const scoreable = !r.error && !r.value?.notEnabled;
+    return {
+      restaurantId: r.restaurantId,
+      name: r.name,
+      city: r.city ?? null,
+      error: r.error || null,
+      notEnabled: Boolean(r.value?.notEnabled),
+      totals: scoreable ? (r.value?.report?.totals || null) : null,
+      report: scoreable ? (r.value?.report || null) : null,
+    };
+  });
+
+  // `rate: null` means nothing was due in the range — real, but not a score.
+  const rated = branches.filter((b) => typeof b.totals?.rate === 'number');
+  const chainRate = rated.length
+    ? Math.round(rated.reduce((n, b) => n + b.totals.rate, 0) / rated.length)
+    : null;
+
+  return {
+    branches: branches.sort((a, b) => {
+      const ar = typeof a.totals?.rate === 'number';
+      const br = typeof b.totals?.rate === 'number';
+      // Unscoreable branches sort LAST so they never read as the worst
+      // performer, which is what a naive "nulls first" sort would say.
+      if (ar !== br) return ar ? -1 : 1;
+      if (!ar) return 0;
+      return a.totals.rate - b.totals.rate;
+    }),
+    chainRate,
+    scoredCount: branches.filter((b) => b.totals !== null).length,
+  };
+}
+
+/** GET /group/operations/compliance?from&to */
+export async function getGroupCompliance(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+
+    const rows = await forEachBranch(group, async (restaurant) => {
+      if (!restaurant.flags?.ops) return { notEnabled: true };
+      // Each branch is scored on ITS OWN business day, so an outlet in a
+      // different timezone is not judged against another's calendar.
+      const today = todayYmd(restaurant.settings?.timezone || 'Asia/Kolkata');
+      const { from, to, problem } = reportRange(req.query, today);
+      if (problem) throw new Error(problem);
+      const items = await loadComplianceItems(restaurant._id, from, to, today);
+      return { report: buildComplianceReport({ items, from, to }) };
+    });
+
+    const { from, to } = reportRange(req.query, todayYmd());
+    res.json({ from, to, ...summariseCompliance(rows) });
   } catch (err) { next(err); }
 }
