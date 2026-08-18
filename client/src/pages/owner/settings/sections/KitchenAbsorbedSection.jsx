@@ -10,7 +10,7 @@
  * Props: { restaurant, refetch, notify }
  *   notify(type, msg) — 'success' | 'error'
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import axios from '../../../../api/axiosInstance.js';
 import Card from '../../../../components/ui/Card.jsx';
 import Button from '../../../../components/ui/Button.jsx';
@@ -62,7 +62,30 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
   const [saving, setSaving] = useState(false);
 
   const [editIdx, setEditIdx] = useState(null);
-  const [editForm, setEditForm] = useState({ name: '', courseOrders: [], chefCount: 2 });
+  const [editForm, setEditForm] = useState({ name: '', courseOrders: [], categories: [], menuItemIds: [], chefCount: 2 });
+  // The menu, so a station can claim categories and dishes by name rather than by
+  // course number. Courses cannot tell a latte from a sandwich on a cafe menu —
+  // nearly everything there is course 5.
+  const [menuItems, setMenuItems] = useState([]);
+  const [dishQuery, setDishQuery] = useState('');
+
+  useEffect(() => {
+    const id = restaurant?._id;
+    if (!id) return;
+    axios.get(`/restaurants/${id}/menu/items`)
+      .then(({ data }) => setMenuItems(Array.isArray(data) ? data : []))
+      .catch(() => setMenuItems([]));
+  }, [restaurant?._id]);
+
+  // First-seen order, which the endpoint already sorts by category.
+  const categoryOptions = useMemo(
+    () => [...new Set(menuItems.map((m) => m.category).filter(Boolean))],
+    [menuItems],
+  );
+  const visibleDishes = useMemo(() => {
+    const q = dishQuery.trim().toLowerCase();
+    return q ? menuItems.filter((m) => String(m.name || '').toLowerCase().includes(q)) : menuItems;
+  }, [menuItems, dishQuery]);
 
   useEffect(() => {
     if (!restaurant) return;
@@ -106,20 +129,35 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
 
   const addStation = () => {
     setEditIdx(-1);
-    setEditForm({ name: '', courseOrders: [], chefCount: 2 });
+    setDishQuery('');
+    setEditForm({ name: '', courseOrders: [], categories: [], menuItemIds: [], chefCount: 2 });
   };
 
   const startEditStation = (idx) => {
     const s = stations[idx];
     setEditIdx(idx);
-    setEditForm({ name: s.name, courseOrders: [...s.courseOrders], chefCount: s.chefCount });
+    setDishQuery('');
+    setEditForm({
+      name: s.name,
+      courseOrders: [...(s.courseOrders || [])],
+      categories: [...(s.categories || [])],
+      menuItemIds: (s.menuItemIds || []).map(String),
+      chefCount: s.chefCount,
+    });
   };
 
   const saveStation = () => {
     if (!editForm.name.trim()) return;
+    // Spread the station being edited. This form knows about five fields, but a
+    // station also carries printerKey — set on the KOT routing screen, with no
+    // other UI here to put it back — and rebuilding the entry from scratch
+    // silently dropped it the moment anyone renamed a station.
     const entry = {
+      ...(editIdx === -1 ? {} : stations[editIdx]),
       name: editForm.name.trim(),
       courseOrders: editForm.courseOrders,
+      categories: editForm.categories,
+      menuItemIds: editForm.menuItemIds,
       chefCount: Math.max(1, Number(editForm.chefCount) || 2),
     };
     if (editIdx === -1) {
@@ -142,6 +180,17 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
         : [...prev.courseOrders, val].sort((a, b) => a - b),
     }));
   };
+
+  /** Categories and dishes are plain membership — no ordering to preserve. */
+  const toggleIn = (key, val) => {
+    setEditForm((prev) => {
+      const list = prev[key] || [];
+      return { ...prev, [key]: list.includes(val) ? list.filter((v) => v !== val) : [...list, val] };
+    });
+  };
+
+  const CHIP = 'rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500';
+  const chipClass = (on) => `${CHIP} ${on ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-gray-300 bg-white text-gray-700'}`;
 
   return (
     <div className="space-y-4">
@@ -300,6 +349,16 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
                           .map((c) => COURSE_OPTIONS.find((o) => o.value === c)?.label || c)
                           .join(', ')}
                       </span>
+                      {(s.categories || []).length > 0 && (
+                        <span className="ml-3 text-sm text-gray-500">
+                          {s.categories.join(', ')}
+                        </span>
+                      )}
+                      {(s.menuItemIds || []).length > 0 && (
+                        <span className="ml-3 text-sm text-gray-500">
+                          {s.menuItemIds.length} dish{s.menuItemIds.length !== 1 ? 'es' : ''}
+                        </span>
+                      )}
                       <span className="ml-3 text-sm text-gray-500">
                         {s.chefCount} chef{s.chefCount !== 1 ? 's' : ''}
                       </span>
@@ -356,6 +415,54 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
                     ))}
                   </div>
                 </div>
+                {categoryOptions.length > 0 && (
+                  <div className="mb-3">
+                    <label className="mb-1 block text-sm font-medium text-gray-700">
+                      Categories handled
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {categoryOptions.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => toggleIn('categories', c)}
+                          className={chipClass(editForm.categories.includes(c))}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {menuItems.length > 0 && (
+                  <div className="mb-3">
+                    <label className="mb-1 block text-sm font-medium text-gray-700">
+                      Individual dishes
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Search dishes"
+                      value={dishQuery}
+                      onChange={(e) => setDishQuery(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none"
+                    />
+                    <div className="mt-2 flex max-h-48 flex-wrap gap-2 overflow-y-auto">
+                      {visibleDishes.map((m) => (
+                        <button
+                          key={m._id}
+                          type="button"
+                          onClick={() => toggleIn('menuItemIds', String(m._id))}
+                          className={chipClass(editForm.menuItemIds.includes(String(m._id)))}
+                        >
+                          {m.name}
+                        </button>
+                      ))}
+                      {visibleDishes.length === 0 && (
+                        <p className="text-sm text-gray-500">No dish matches that.</p>
+                      )}
+                    </div>
+                  </div>
+                )}
                 <div className="mb-3">
                   <Input
                     type="number"
