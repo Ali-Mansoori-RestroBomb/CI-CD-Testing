@@ -240,6 +240,37 @@ export async function sendPushToStaffByRole(restaurantId, roles, { title, body, 
 }
 
 /**
+ * Web push to ONE person's dashboard subscriptions.
+ *
+ * The sibling of sendPushToStaffByRole. OwnerPushSubscription already carries
+ * `userId` alongside `role`, so this needs no new model and no new client —
+ * only a different filter. Same 404/410 dead-endpoint cleanup, because a
+ * stale subscription that is never pruned is retried on every future send.
+ */
+export async function sendPushToStaffUser(restaurantId, userId, { title, body, url = '', tag = 'staff-alert' }) {
+  if (!isPushConfigured() || !userId) return;
+  const rid = restaurantId?.toString?.() || restaurantId;
+  const subs = await OwnerPushSubscriptionModel.find({ restaurantId: rid, userId }).lean();
+  if (subs.length === 0) return;
+  const payload = JSON.stringify({ title, body, url, tag: `${tag}-${rid}` });
+  for (const doc of subs) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: doc.subscription.endpoint, keys: doc.subscription.keys },
+        payload,
+        URGENT_PUSH_OPTIONS
+      );
+    } catch (err) {
+      if (err.statusCode === 410 || err.statusCode === 404) {
+        await OwnerPushSubscriptionModel.deleteOne({ _id: doc._id }).catch(() => {});
+      } else {
+        console.error('[push] Staff user send failed', rid, err.message);
+      }
+    }
+  }
+}
+
+/**
  * Send push to restaurant owner/staff when a new order arrives.
  * Called after order:new socket emit. Does not apply quiet hours (owners want real-time alerts).
  */
