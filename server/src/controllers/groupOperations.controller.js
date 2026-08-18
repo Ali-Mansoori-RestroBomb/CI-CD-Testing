@@ -6,7 +6,7 @@ import { forEachBranch } from '../services/groupFanout.js';
 import { materialiseTasks } from '../services/opsTask.service.js';
 import { historyEvent } from './opsTask.controller.js';
 import { createNotification } from '../services/notification.service.js';
-import { isValidYmd } from '../services/opsRecurrence.service.js';
+import { isValidYmd, todayYmd } from '../services/opsRecurrence.service.js';
 
 /**
  * The acting member's group.
@@ -67,7 +67,7 @@ export async function listGroupTasks(req, res, next) {
   try {
     const date = String(req.query.date || '').trim();
     if (date && !isValidYmd(date)) return res.status(400).json({ error: 'Bad date.' });
-    const ymd = date || new Date().toISOString().slice(0, 10);
+    const ymd = date || todayYmd();
 
     const group = await loadGroup(req);
     if (!group) return res.status(404).json({ error: 'Group not found' });

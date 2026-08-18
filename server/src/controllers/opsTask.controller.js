@@ -2,7 +2,7 @@ import OpsTask from '../models/OpsTask.js';
 import { materialiseTasks } from '../services/opsTask.service.js';
 import { staffActor } from '../services/opsActor.service.js';
 import { createNotification, resolveByRef } from '../services/notification.service.js';
-import { isValidYmd } from '../services/opsRecurrence.service.js';
+import { isValidYmd, todayYmd } from '../services/opsRecurrence.service.js';
 
 /** One append-only timeline entry. Pure, so the shape is testable. */
 export function historyEvent(actor, action, detail = '') {
@@ -65,7 +65,7 @@ export async function listTasks(req, res, next) {
     const restaurantId = String(req.params.restaurantId);
     const date = String(req.query.date || '').trim();
     if (date && !isValidYmd(date)) return res.status(400).json({ error: 'Bad date.' });
-    const ymd = date || new Date().toISOString().slice(0, 10);
+    const ymd = date || todayYmd();
 
     // Lazy materialisation, same contract as Today: whoever opens the screen
     // first creates the day's instances, and the unique index keeps a race to
