@@ -84,12 +84,20 @@ describe('permissionsForRole', () => {
   });
 
   test('grants individual FEATURES when a role reaches only part of an area', () => {
-    // A kitchen member only works the board. Handing them the whole Orders area
-    // would over-grant; showing None would under-report.
+    // A kitchen member works the board and does their checklist. Handing them
+    // the whole Orders area would over-grant; showing None would under-report.
+    //
+    // `ops` joined this list when deriveRoleMatrix learned to read the
+    // FUNCTION form of a guard alias (`function buildGate() { return [...] }`,
+    // which ops.routes.js uses). Until then every /ops/* route was
+    // unclassified, so Operations was absent from the matrix entirely and the
+    // Access panel would have narrowed anyone saved through it. It is a whole
+    // module rather than a named feature because the ops module has exactly
+    // one segment, named after itself — see modules.js.
     const perms = permissionsForRole('kitchen');
     assert.ok(perms.length > 0, 'kitchen reaches something');
-    assert.ok(perms.every((k) => k.startsWith('orders')), 'and only orders');
-    assert.ok(!perms.includes('orders'), 'as named features, not the whole area');
+    assert.deepEqual(perms.filter((k) => !k.startsWith('orders')), ['ops'], 'orders and ops, nothing else');
+    assert.ok(!perms.includes('orders'), 'orders as named features, not the whole area');
   });
 
   test('captain covers order taking and orders, but not money', () => {

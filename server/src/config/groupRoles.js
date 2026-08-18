@@ -66,7 +66,12 @@ export const GROUP_ROLE_PRESETS = {
     // `aggregator` is its own module, so it has to be granted deliberately.
     // A COO needs pause/resume when the kitchen is underwater; nobody else
     // scoped to orders should inherit Swiggy/Zomato connect.
-    branchPermissions: ['orders', 'inventory', 'team', 'reports', 'aggregator'],
+    // `ops` is what lets a COO assign work inside a branch and review what
+    // comes back. Without it this allow-list 403s every /ops/* route, so the
+    // whole assigned-tasks feature is unreachable for the one role it was
+    // built for. Presets are SEEDS copied at member creation, not links —
+    // adding it here does not move a COO who already exists.
+    branchPermissions: ['orders', 'inventory', 'team', 'reports', 'aggregator', 'ops'],
   },
 
   rnd: {
