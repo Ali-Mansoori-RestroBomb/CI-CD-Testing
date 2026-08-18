@@ -426,6 +426,9 @@ export async function submitRegister(req, res, next) {
     const doc = await DailyStock.findOne({ restaurantId, date });
     if (!doc) return res.status(404).json({ error: 'No register open for that date' });
     if (doc.status === 'submitted') return bad(res, 'This register is already closed');
+    if (doc.status === 'missed') {
+      return bad(res, `Nobody counted ${req.params.date}, and it has been closed unmarked. Count today's register instead.`);
+    }
 
     const body = await buildRegisterBody(restaurantId, doc, req.params.date);
 
@@ -452,7 +455,14 @@ export async function submitRegister(req, res, next) {
       { new: true },
     );
     if (!claimed) {
-      return res.status(409).json({ error: 'This register was already submitted' });
+      // Lost the race to another submit, or to the missed-register sweep running
+      // at exactly the grace hour. Re-read rather than guess which.
+      const now = await DailyStock.findById(doc._id).select('status').lean();
+      return res.status(409).json({
+        error: now?.status === 'missed'
+          ? 'This register was closed unmarked while you were submitting it'
+          : 'This register was already submitted',
+      });
     }
 
     const changes = body.rows.map((r) => ({ ingredientId: r.ingredientId, set: r.counted }));
@@ -606,6 +616,9 @@ export async function reopenRegister(req, res, next) {
     const existing = await DailyStock.findOne({ restaurantId, date })
       .select('status submissions').lean();
     if (!existing) return res.status(404).json({ error: 'No register for that date' });
+    if (existing.status === 'missed') {
+      return bad(res, 'Nobody counted this day, so there is nothing to reopen. Its stock was never adjusted.');
+    }
     if (existing.status !== 'submitted') return bad(res, 'This register is not closed');
 
     const target = [...existing.submissions].reverse().find((s) => !s.reversedAt);

@@ -28,7 +28,9 @@ export default function RegisterSubmitBar({ summary, rows = [], status, busy, on
 
   // One blocker at a time, in the order the operator hits them: you cannot
   // explain a variance on a row you have not counted yet.
-  const hint = status === 'submitted'
+  const hint = status === 'missed'
+    ? 'Closed unmarked — nobody counted this day'
+    : status === 'submitted'
     ? 'Closed for today'
     : toCount > 0
       ? `${toCount} still to count`
@@ -42,13 +44,15 @@ export default function RegisterSubmitBar({ summary, rows = [], status, busy, on
         <span
           data-testid="submit-hint"
           className={`text-xs font-medium ${
-            status !== 'submitted' && (toCount > 0 || toExplain > 0) ? 'text-slate-600' : 'text-emerald-700'
+            status === 'missed' || (status !== 'submitted' && (toCount > 0 || toExplain > 0))
+              ? 'text-slate-600'
+              : 'text-emerald-700'
           }`}
         >
           {hint}
         </span>
 
-        {status === 'submitted' ? (
+        {status === 'missed' ? null : status === 'submitted' ? (
           isOwner && (
             <button
               type="button"

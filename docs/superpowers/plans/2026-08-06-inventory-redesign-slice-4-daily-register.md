@@ -3445,3 +3445,42 @@ Testing goes nowhere near another store, including a test-DB clone of one.
 8. Reopen as a manager — refused.
 9. Submit again, reopen again, and confirm stock lands back on the same figure rather than drifting.
 10. On an outlet with `inventoryV2` but not `dailyRegisterV2`, confirm `/daily-stock` still shows the legacy page.
+
+---
+
+## Added after Sip & Kush testing — missed registers
+
+A draft nobody submitted used to sit in `draft` forever. Two consequences, one
+cosmetic and one not.
+
+The cosmetic one: a skipped day had no closing record at all, so "nobody counted
+the 14th" and "the 14th never existed" were indistinguishable in the data. A run
+of missed days is the management signal this register exists to produce.
+
+The real one: `submitRegister` is deliberately **not** guarded to the current
+business day — a count starting at 23:50 must still submit at 00:05, and the
+create-path guard says so explicitly. With nothing else bounding it, a draft left
+open on the 14th could be submitted on the 17th, applying a variance computed
+against a three-day-old `opening` snapshot onto current stock. That is the shape
+of the legacy reopen bug this rebuild exists to kill.
+
+**What was built.** `DailyStock.status` gains `missed` (+ `missedAt`), written
+only by `services/v2/closeMissedRegisters.js`. An hourly cron marks any draft
+whose business day has passed, with a **06:00 local grace hour** so a late shift
+still counting yesterday at 01:00 is not closed out from under it. Hourly rather
+than nightly because the grace hour is local to each outlet and a fixed UTC run
+would hit some zones early and others late; the sweep claims on
+`status: 'draft'`, so extra runs cost a query and change nothing.
+
+**It writes no stock, and that is the point.** An auto-submit would apply
+variance adjustments nobody verified, and on a half-counted register it would
+compute them from counts that were never finished. Whatever was typed stays on
+the document as a partial record.
+
+The submit hole closes as a *consequence*: submit already claims on
+`status: 'draft'`, so a missed register stops being submittable without a second
+date rule on the submit path.
+
+**Opening balances were never at risk** — `opening` is snapshotted from live
+stock at creation (`opening: round3(i.stock)`), and stock is always `Σ ledger`.
+A skipped day costs the reconciliation, never the opening.

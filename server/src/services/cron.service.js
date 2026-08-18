@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import Complaint from '../models/Complaint.js';
 import DailyStock from '../models/DailyStock.js';
+import { closeMissedRegisters } from './v2/closeMissedRegisters.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
@@ -934,6 +935,27 @@ export function startMrrSnapshotCron() {
     }
   });
   console.log('[cron] MRR snapshot cron started (1st of month, 1 AM IST)');
+}
+
+/**
+ * Close v2 registers nobody counted. Hourly, not nightly: the grace hour is
+ * local to each outlet, so a single fixed UTC run would hit some zones before
+ * their window opened and others long after. The sweep itself is idempotent —
+ * it claims on `status: 'draft'` — so running it twelve times more often than
+ * strictly needed costs a query and changes nothing.
+ */
+export function startMissedRegisterCron() {
+  cron.schedule('15 * * * *', async () => {
+    try {
+      const { closed, checked } = await closeMissedRegisters({ now: new Date() });
+      if (closed > 0) {
+        console.log(`[cron] Missed registers: closed ${closed} of ${checked} open draft(s)`);
+      }
+    } catch (err) {
+      console.error('[cron] Missed register sweep error:', err);
+    }
+  });
+  console.log('[cron] Missed register sweep started (hourly at :15)');
 }
 
 export function startDailyStockReminderCron() {

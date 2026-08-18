@@ -56,7 +56,15 @@ const DailyStockSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
     date: { type: Date, required: true },
-    status: { type: String, enum: ['draft', 'submitted'], default: 'draft' },
+    /**
+     * `missed` is written only by services/v2/closeMissedRegisters.js, for a
+     * draft nobody submitted before its grace window ran out. It carries NO
+     * stock consequence — it records that the day went uncounted, and takes the
+     * register out of `draft` so it can no longer be submitted days later
+     * against a stale `opening` snapshot.
+     */
+    status: { type: String, enum: ['draft', 'submitted', 'missed'], default: 'draft' },
+    missedAt: { type: Date, default: null },
     entries: { type: [EntrySchema], default: [] },
     submissions: { type: [SubmissionSchema], default: [] },
 

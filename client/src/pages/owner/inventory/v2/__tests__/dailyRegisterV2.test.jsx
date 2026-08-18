@@ -102,6 +102,20 @@ describe('DailyRegisterV2', () => {
     expect(link).toHaveAttribute('href', '/inventory/stock');
   });
 
+  it('a missed day is read-only, labelled, and offers no action', async () => {
+    // closeMissedRegisters marks a draft nobody submitted. It writes no stock,
+    // so the screen must not imply otherwise — and must not offer Close or
+    // Reopen on a day that was never counted.
+    mockGet.mockResolvedValue({ data: { ...PAYLOAD, status: 'missed' } });
+    renderScreen();
+    await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
+    expect(screen.getByTestId('register-status')).toHaveTextContent('Not counted');
+    expect(screen.getByTestId('missed-note')).toHaveTextContent(/stock was not adjusted/i);
+    screen.getAllByLabelText(/counted/i).forEach((el) => expect(el).toBeDisabled());
+    expect(screen.queryByRole('button', { name: /close the day/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reopen/i })).not.toBeInTheDocument();
+  });
+
   it('hides what each ingredient should be until it has been counted', async () => {
     renderScreen();
     await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());

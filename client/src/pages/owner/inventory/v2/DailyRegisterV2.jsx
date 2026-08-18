@@ -152,6 +152,11 @@ export default function DailyRegisterV2() {
                   Closed
                 </span>
               )}
+              {data.status === 'missed' && (
+                <span data-testid="register-status" className="rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
+                  Not counted
+                </span>
+              )}
             </div>
             <div
               className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"
@@ -171,6 +176,12 @@ export default function DailyRegisterV2() {
                 "See all stock" links to the All-stock screen so an operator who
                 does not trust the short count has somewhere to check — a count
                 nobody trusts is a count that stops happening. */}
+            {data.status === 'missed' && (
+              <p data-testid="missed-note" className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                Nobody counted this day, so it was closed unmarked. Stock was not adjusted
+                and nothing was lost — the opening balance carries on from the ledger.
+              </p>
+            )}
             <p data-testid="showing-count" className="mt-2 text-xs text-slate-500">
               Showing {data.summary.due} of {data.summary.total} ingredients — the rest are not due today.
               {' '}
@@ -223,7 +234,7 @@ export default function DailyRegisterV2() {
                 key={row.ingredientId}
                 row={row}
                 onSave={saveEntry}
-                readOnly={data?.status === 'submitted'}
+                readOnly={data?.status !== 'draft'}
               />
             ))}
           </ul>
