@@ -180,7 +180,7 @@ different dish.
 
 | | Spec |
 |---|---|
-| Assigned tasks — one-off **and recurring**, notify, photo, review, flag, per-task history; then the report; then a silent recorded award | `2026-08-18-ops-assigned-tasks` |
+| Assigned tasks **stage 1 — BUILT** on `chain-product`: one-off and recurring, assign, notify, photo, review, flag, per-task history, chain screen. Stages 2 (report) and 3 (silent award) designed, not built | `2026-08-18-ops-assigned-tasks` |
 
 That spec **supersedes the ordering below**: what were items 1, 2 and 4 collapse into its
 three stages, because an award cannot rank people on work that lives in three shapes. The
@@ -225,7 +225,13 @@ Then the non-operations chain work: catalog control, roll-ups, multi-owner, purc
   the feature.
 - **A flag records who and when, but nothing distinguishes "approved" from "nobody looked."**
   Accepted deliberately; worth revisiting once a COO has used it.
-- **A COO cannot currently reach a branch's Ops at all** — their preset is
-  `branchRole: 'custom'` with `branchPermissions: ['orders','inventory','team','reports','aggregator']`,
-  and a custom role is a strict allow-list. Adding `ops` there is one line, and is required
-  before they can assign anything inside an outlet.
+- ~~A COO cannot currently reach a branch's Ops at all~~ — **FIXED** in `bb9ac61a`. `ops` is
+  now in the COO preset's `branchPermissions`. Note the rollout consequence: presets are
+  **seeds copied at member creation, not links**, so any COO created before that commit needs
+  the tick added by hand. 9 Teas' group has zero members, so nothing is stranded.
+- Two further pre-existing bugs surfaced while fixing it, both also fixed in `bb9ac61a`:
+  `deriveRoleMatrix` could not read `ops.routes.js`'s `function buildGate()` form of a guard
+  alias, so **Operations was absent from the role matrix entirely** and the Access panel
+  would have narrowed anyone saved through it; and `ops:tick` ("Complete tasks") matched only
+  checklist entries, so a narrowed staff member could tick the list but not hand in their own
+  assigned job.
