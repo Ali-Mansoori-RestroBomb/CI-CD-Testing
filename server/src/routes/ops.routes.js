@@ -11,6 +11,7 @@ import * as processCtrl from '../controllers/opsProcess.controller.js';
 import * as run from '../controllers/opsRun.controller.js';
 import * as taskTpl from '../controllers/opsTaskTemplate.controller.js';
 import * as task from '../controllers/opsTask.controller.js';
+import * as report from '../controllers/opsReport.controller.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -138,6 +139,12 @@ router.get('/:restaurantId/ops/tasks', ...buildAccessGate('restaurantId'), task.
 router.post('/:restaurantId/ops/tasks', ...buildGate('restaurantId'), task.createTask);
 router.post('/:restaurantId/ops/tasks/:taskId/submit', ...buildAccessGate('restaurantId', 'taskId'), task.submitTask);
 router.post('/:restaurantId/ops/tasks/:taskId/review', ...buildGate('restaurantId', 'taskId'), task.reviewTask);
+
+/**
+ * The Report tab. Owner/manager only — a cashier has no business reading the
+ * whole outlet's completion rates, and the per-person view names colleagues.
+ */
+router.get('/:restaurantId/ops/report', ...buildGate('restaurantId'), report.getReport);
 
 router.get('/:restaurantId/ops/today', ...buildAccessGate('restaurantId'), run.getToday);
 router.post(
