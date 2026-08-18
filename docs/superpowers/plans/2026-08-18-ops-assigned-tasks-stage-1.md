@@ -16,7 +16,7 @@
 - **Icons are inline `<svg>` only.** Never emoji. The client has no icon library.
 - **Client palette is `gray-*` / `primary-*` / `surface-*`.** Not `orange-*`.
 - **Every person's name is snapshotted** at write time (`createdBy.name`, `submittedBy.name`, `reviewedBy.name`, `history[].actor.name`). A staff member who leaves must not erase who did the work.
-- **Server tests use `node:test`** (`import test from 'node:test'; import assert from 'node:assert/strict';`). Run with `npm run test:node`. Client tests use Vitest, run with `npm test` in `client/`.
+- **Server tests use `node:test`** (`import test from 'node:test'; import assert from 'node:assert/strict';`). Run with `npm run test:node`. Client tests use Vitest. **There is no `test` script in `client/package.json`** — run them with `npx vitest run` from `client/`. (Piping that through `tail` masks the exit code, which is how a missing script looks like a pass.)
 - **Always use the async `validate()`, never `validateSync`** — `validateSync` skips `pre('validate')` hooks, so a test written against it asserts nothing about them. That mistake has already shipped on this branch once.
 - **Fixture discipline.** Twenty-one tests across the two earlier operations slices asserted nothing, because a fixture had two different quantities that coincidentally produced the same number. Make the task count, person count, status count and branch count **four different numbers**, and never let a recurrence make every day in a fixture a due day.
 - **Every new guard is bite-tested:** break it, watch the test go red, restore it. A guard that has never been seen to fail is not known to work.
@@ -2382,7 +2382,7 @@ Expected: PASS, including the 5 pre-existing ops component suites.
 - [ ] **Step 10: Run the whole client suite**
 
 ```bash
-cd /Users/dashdub/Documents/SaaS/Chain-Product/client && npm test
+cd /Users/dashdub/Documents/SaaS/Chain-Product/client && npx vitest run
 ```
 
 Expected: PASS. `OpsPage.test.jsx` exists and will exercise the new tab's presence — if it fails on tab count, update its expectation deliberately, not reflexively.
@@ -2534,5 +2534,5 @@ git commit -m "feat(chain): the Operations screen — assign into a branch, see 
 - A COO flags a submission with a reason, the person is told, and the task is actionable again.
 - Every task carries a history that says who did what and when, written in the same breath as the status.
 - A branch that throws, and a branch not using ops, both appear honestly on the chain screen instead of looking compliant.
-- `npm test` passes in `server/` and in `client/`.
+- `npm test` passes in `server/`, and `npx vitest run` passes in `client/`.
 - `flags.ops` still gates everything, and nothing is on for any outlet but Sip & Kush.
