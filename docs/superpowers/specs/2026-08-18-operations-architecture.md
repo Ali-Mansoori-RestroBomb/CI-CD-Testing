@@ -176,11 +176,14 @@ different dish.
 | Compliance report + COO cross-branch view, with the `never_fired` third state | `2026-08-18-ops-compliance-and-coo-view` |
 | Templates: segment set + save-as-template (`OpsTemplate`) | `2026-08-15-…` |
 
+### Designed, not built (continued)
+
+| | Spec |
+|---|---|
+| One-off assigned tasks (`OpsTask`) — create, assign, notify, photo, flag | `2026-08-18-ops-assigned-tasks` |
+
 ### Agreed, not yet specced
 
-- **One-off assigned tasks** (`OpsTask`) — a COO or an outlet manager creates a task,
-  assigns it, staff are notified, staff attach a photo, and it can be **flagged** afterwards
-  to reopen it
 - **Chain template push-down** — one operating standard applied to selected branches
 
 ### Not started, no design
@@ -194,9 +197,13 @@ board.
 ## Part 5 — The order to build in, and why
 
 1. **One-off assigned tasks.** Delivers the loop end to end — create, assign, notify, photo,
-   flag. **It also has to build the push send path**, which does not exist: the subscription
-   model, the endpoints, the client helper and the service worker are all built and *nothing
-   reads them to send*. Every later notification reuses that connector.
+   flag. It also adds **person-targeted** notification, which is the one piece the existing
+   push path lacks. (An earlier draft of this doc said the send path did not exist at all.
+   It does — `createNotification` → `sendPushToStaffByRole` is live behind eight notification
+   types, and staff already subscribe from the dashboard. What is missing is sending to *a
+   person* rather than *a role*, plus a nullable `userId` on `Notification` so one person's
+   job does not ping twelve. See `2026-08-18-ops-assigned-tasks-design.md`.) Every later
+   notification reuses both.
 2. **Compliance + the COO view.** One aggregation, two groupings — the per-outlet Report tab
    and the chain ranking come from the same code, so building them apart means building them
    twice.
