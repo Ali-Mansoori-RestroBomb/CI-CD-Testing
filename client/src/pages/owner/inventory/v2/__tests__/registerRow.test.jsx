@@ -49,10 +49,20 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('RegisterRow', () => {
-  it('shows what it should be and accepts a count', () => {
+  it('is a BLIND count — the expected figure is hidden until one is saved', () => {
+    // Showing "should be 4.5 kg" beside an empty box hands over the answer, and
+    // the count starts measuring the screen instead of the shelf.
     render(<RegisterRow row={base} onSave={vi.fn()} />);
-    expect(screen.getByText(/should be 4.5 kg/i)).toBeInTheDocument();
+    expect(screen.queryByText(/should be/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/not counted yet/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/counted/i)).toBeInTheDocument();
+  });
+
+  it('reveals what it should have been once a count is saved', () => {
+    // Keyed off the SAVED value, not the input — the comparison lands after the
+    // count is committed, not while it is being typed.
+    render(<RegisterRow row={{ ...base, counted: 4.5, variance: 0, variancePercent: 0, band: 'green' }} onSave={vi.fn()} />);
+    expect(screen.getByText(/should be 4.5 kg/i)).toBeInTheDocument();
   });
 
   it('a green row shows no reason control at all', () => {

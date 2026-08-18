@@ -102,7 +102,21 @@ describe('DailyRegisterV2', () => {
     expect(link).toHaveAttribute('href', '/inventory/stock');
   });
 
-  it('shows what each ingredient should be', async () => {
+  it('hides what each ingredient should be until it has been counted', async () => {
+    renderScreen();
+    await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
+    expect(screen.queryByTestId('expected-i5')).not.toBeInTheDocument();
+  });
+
+  it('shows what an ingredient should be once it carries a count', async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        ...PAYLOAD,
+        rows: PAYLOAD.rows.map((r) => (r.ingredientId === 'i5'
+          ? { ...r, counted: 4.5, variance: 0, variancePercent: 0, band: 'green' }
+          : r)),
+      },
+    });
     renderScreen();
     await waitFor(() => expect(screen.getByTestId('expected-i5')).toHaveTextContent('4.5'));
   });

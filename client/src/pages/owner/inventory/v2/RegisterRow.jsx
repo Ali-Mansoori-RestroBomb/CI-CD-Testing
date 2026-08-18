@@ -36,11 +36,19 @@ const SAVE_DEBOUNCE_MS = 600;
  * One ingredient on the register.
  *
  * The row is a two-state card, and that state is the screen's whole structure:
- * BEFORE a count it is a question (name, what it should be, an empty box);
- * AFTER a count it is an answer (the same figures, plus how far off it landed
- * and — only when that matters — a reason to give). Nothing appears or
- * disappears that the operator did not cause, which is what makes a list of
- * fifteen of these scannable while walking a walk-in.
+ * BEFORE a count it is a question (name and an empty box); AFTER a count it is
+ * an answer (what it should have been, how far off it landed, and — only when
+ * that matters — a reason to give). Nothing appears or disappears that the
+ * operator did not cause, which is what makes a list of fifteen of these
+ * scannable while walking a walk-in.
+ *
+ * The expected figure is HIDDEN until a count is saved. This is a blind count,
+ * the standard control for stocktaking: an operator shown "should be 4.5 kg"
+ * beside an empty box is being handed the answer, and the count stops measuring
+ * the shelf and starts measuring the screen — which quietly destroys the only
+ * number this register exists to produce. Reveal keys off the SAVED
+ * `row.counted`, not the local input, so the comparison arrives after the count
+ * is committed rather than while it is still being typed.
  *
  * The reason control appears ONLY on amber and red — spec §4.1. Legacy demanded
  * a reason past a 0.01 absolute tolerance, which on a kg item meant explaining
@@ -118,12 +126,16 @@ export default function RegisterRow({ row, onSave, readOnly = false }) {
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-slate-900">{row.name}</p>
-            <p
-              data-testid={`expected-${row.ingredientId}`}
-              className="mt-0.5 text-xs text-slate-500"
-            >
-              should be {fmt(row.expected)} {row.unit}
-            </p>
+            {isCounted ? (
+              <p
+                data-testid={`expected-${row.ingredientId}`}
+                className="mt-0.5 text-xs text-slate-500"
+              >
+                should be {fmt(row.expected)} {row.unit}
+              </p>
+            ) : (
+              <p className="mt-0.5 text-xs text-slate-400">Not counted yet</p>
+            )}
           </div>
 
           {isCounted && row.band && (
