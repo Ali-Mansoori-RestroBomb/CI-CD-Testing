@@ -26,6 +26,8 @@ export default function sitemap() {
     { path: '/features/ai-engine', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/features/inventory', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/features/analytics', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/for/cafes', priority: 0.8, changeFrequency: 'monthly' },
+    { path: '/for/restaurants', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/vs/petpooja', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/vs/dotpe', priority: 0.8, changeFrequency: 'monthly' },
     { path: '/vs/posist', priority: 0.8, changeFrequency: 'monthly' },
@@ -34,7 +36,9 @@ export default function sitemap() {
     { path: '/terms', priority: 0.3, changeFrequency: 'yearly' },
   ];
 
-  const blogEntries = Object.values(BLOG_POSTS).map((post) => {
+  // Drafts have no route — [slug]/page.js does not generate them — so listing
+  // one here is submitting a 404 to Google.
+  const blogEntries = Object.values(BLOG_POSTS).filter((p) => !p.draft).map((post) => {
     const path = `/blog/${post.slug}`;
     return {
       url: `${SITE}${path}`,

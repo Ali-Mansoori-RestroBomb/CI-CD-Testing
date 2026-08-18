@@ -2252,10 +2252,11 @@ export async function submitComplaint(req, res, next) {
 
 export async function submitLead(req, res, next) {
   try {
-    const { name, restaurantName, city, phone, email, tableCount, source } = req.body;
+    const { name, restaurantName, city, phone, email, tableCount, segment, source, sourcePage, currentSoftware } = req.body;
     if (!name && !restaurantName && !email) {
       return res.status(400).json({ error: 'At least one of name, restaurantName, or email required' });
     }
+    const SEGMENTS = ['cafe', 'qsr', 'cloud_kitchen', 'restro', 'restro_hotel', 'bar_restro', 'bar_restro_hotel', 'other'];
     const lead = await Lead.create({
       name: name ? String(name).trim().slice(0, 100) : undefined,
       restaurantName: restaurantName ? String(restaurantName).trim().slice(0, 100) : undefined,
@@ -2263,7 +2264,10 @@ export async function submitLead(req, res, next) {
       phone: phone ? String(phone).trim().slice(0, 20) : undefined,
       email: email ? String(email).trim().slice(0, 100) : undefined,
       tableCount: tableCount != null ? Number(tableCount) : undefined,
+      segment: SEGMENTS.includes(segment) ? segment : undefined,
       source: source ? String(source).trim().slice(0, 50) : undefined,
+      sourcePage: sourcePage ? String(sourcePage).trim().slice(0, 60) : undefined,
+      currentSoftware: currentSoftware ? String(currentSoftware).trim().slice(0, 40) : undefined,
       status: 'new',
     });
     res.status(201).json(lead);

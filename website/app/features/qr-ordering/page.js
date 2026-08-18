@@ -1,28 +1,24 @@
-import { FEATURE_PAGES } from '@/data/featurePages';
-import FeatureDeepDivePage from '@/components/FeatureDeepDivePage';
+import { PLATFORM } from '../../../data/platformPages';
+import PlatformPage from '../../../components/site/PlatformPage';
 
-const feature = FEATURE_PAGES['qr-ordering'];
+const page = PLATFORM['qr-ordering'];
 const url = 'https://restrobomb.com/features/qr-ordering';
 
 export const metadata = {
-  title: feature.metaTitle,
-  description: feature.metaDescription,
+  title: page.metaTitle,
+  description: page.metaDescription,
   alternates: { canonical: url },
   openGraph: {
-    title: feature.metaTitle,
-    description: feature.metaDescription,
+    title: page.metaTitle,
+    description: page.metaDescription,
     url,
     type: 'website',
     siteName: 'RestroBomb',
     locale: 'en_IN',
   },
-  twitter: {
-    card: 'summary_large_image',
-    title: feature.metaTitle,
-    description: feature.metaDescription,
-  },
+  twitter: { card: 'summary_large_image', title: page.metaTitle, description: page.metaDescription },
 };
 
 export default function QrOrderingPage() {
-  return <FeatureDeepDivePage feature={feature} slug="qr-ordering" />;
+  return <PlatformPage page={page} />;
 }

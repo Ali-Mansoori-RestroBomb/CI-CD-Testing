@@ -39,6 +39,7 @@ const CANONICAL_SECTION_IDS = [
   'receipt-designer',
   'keyboard-shortcuts',
   'kot',
+  'smart-features',
   'kot-routing',
   'paper-width',
   'inventory-lock',

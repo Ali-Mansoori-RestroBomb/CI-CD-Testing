@@ -54,6 +54,20 @@ describe('moduleForPath', () => {
   test('ignores a query string', () => {
     assert.equal(moduleForPath(`/${RID}/inventory?date=2026-08-06`), 'inventory');
   });
+
+  // task-4 review, finding B: the `ops` module originally listed 'processes'
+  // and 'today' as segments, but moduleForPath keys off the FIRST path
+  // segment only ('ops', for every /ops/* route) — so the lookup missed and
+  // this returned null. The tick-box for Operations enforced nothing. Pinned
+  // here for both a builder path and the action path Task 5/6 will add.
+  test('resolves every /ops/* path to the ops module', () => {
+    assert.equal(moduleForPath(`/${RID}/ops/processes`), 'ops');
+    assert.equal(moduleForPath(`/${RID}/ops/today`), 'ops');
+    // The 'tick' action's own match path — /ops/runs/:runId/entries/:entryId —
+    // has to resolve to the module too, or the action grain is unreachable
+    // regardless of what the action's `match` regex says.
+    assert.equal(moduleForPath(`/${RID}/ops/runs/r1/entries/e1`, 'POST'), 'ops');
+  });
 });
 
 describe('canAccessPath', () => {
@@ -188,6 +202,21 @@ describe('view-only and specific write powers', () => {
         }
       }
     }
+  });
+
+  // task-4 review, finding B, end-to-end: a well-formed `match` regex is not
+  // enough on its own if moduleForPath never resolves the path to the module
+  // in the first place — canAccessPath calls moduleForPath first, and the
+  // whole permission decision short-circuits to "ungoverned" if that returns
+  // null. This is the check the previous 'ops' segment mismatch would have
+  // failed, had it existed at the time.
+  test("the 'ops:tick' action genuinely governs completing a task", () => {
+    const perms = ['ops:view', 'ops:tick'];
+    assert.equal(canAccessPath(perms, `/${RID}/ops/runs/r1/entries/e1`, 'POST'), true);
+    // View-only, without the action tick, does not reach into it.
+    assert.equal(canAccessPath(['ops:view'], `/${RID}/ops/runs/r1/entries/e1`, 'POST'), false);
+    // The tick does not leak into unrelated writes in the same module.
+    assert.equal(canAccessPath(perms, `/${RID}/ops/processes`, 'POST'), false);
   });
 
   test('sanitize accepts view and action keys', () => {

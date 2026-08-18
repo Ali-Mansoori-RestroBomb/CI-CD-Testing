@@ -1,17 +1,17 @@
-import { Instrument_Sans, DM_Sans, Anton } from "next/font/google";
+import { Instrument_Sans, Tiro_Devanagari_Hindi, Anton } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
-import { SegmentProvider } from "../context/SegmentContext";
 
 const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
-  variable: "--font-heading",
+  variable: "--font-sans-src",
   display: "swap",
 });
 
-const dmSans = DM_Sans({
-  subsets: ["latin"],
-  variable: "--font-body",
+const tiroDeva = Tiro_Devanagari_Hindi({
+  subsets: ["devanagari", "latin"],
+  weight: "400",
+  variable: "--font-deva-src",
   display: "swap",
 });
 
@@ -28,7 +28,7 @@ export const metadata = {
     default: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI Brain",
     template: "%s | RestroBomb",
   },
-  description: "India's smartest restaurant management platform. QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. Cafe plans from ₹999/month. No app download needed.",
+  description: "India's smartest restaurant management platform. QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. From ₹6,500 a year, quoted per outlet. No app download needed.",
   keywords: [
     "restaurant billing software India",
     "QR code ordering system for restaurants",
@@ -45,8 +45,8 @@ export const metadata = {
   ],
   openGraph: {
     title: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI",
-    description: "QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. Cafe plans from ₹999/month. No app download.",
-    images: [{ url: "/logo-wordmark.svg", width: 1200, height: 630, alt: "RestroBomb — Restaurant Management Software" }],
+    description: "QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. From ₹6,500 a year, quoted per outlet. No app download.",
+    images: [{ url: "/og.png", width: 1200, height: 630, alt: "RestroBomb — the restaurant OS with a brain" }],
     type: "website",
     siteName: "RestroBomb",
     locale: "en_IN",
@@ -54,7 +54,8 @@ export const metadata = {
   twitter: {
     card: "summary_large_image",
     title: "RestroBomb — Restaurant Management Software India | QR Ordering, KDS & AI",
-    description: "QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. Cafe plans from ₹999/month.",
+    description: "QR scan-to-order, real-time kitchen display, AI-powered daily pulse & analytics. From ₹6,500 a year, quoted per outlet.",
+    images: ["/og.png"],
   },
   alternates: {
     canonical: "/",
@@ -64,9 +65,9 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={`scroll-smooth ${instrumentSans.variable} ${dmSans.variable} ${anton.variable}`}>
-      <body className="font-sans antialiased">
-        <SegmentProvider>{children}</SegmentProvider>
+    <html lang="en" className={`scroll-smooth ${instrumentSans.variable} ${tiroDeva.variable} ${anton.variable}`}>
+      <body className="bg-void text-hi font-sans antialiased">
+        {children}
         <Script
           defer
           data-domain="restrobomb.com"

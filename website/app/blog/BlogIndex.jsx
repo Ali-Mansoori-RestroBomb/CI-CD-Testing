@@ -1,86 +1,86 @@
 'use client';
 
-import { useState } from 'react';
-import InnerPageLayout from '@/components/InnerPageLayout';
-import BlogCard from '@/components/BlogCard';
-import ScrollReveal from '@/components/ui/ScrollReveal';
-import { motion } from 'framer-motion';
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import Reveal from '../../components/site/Reveal';
 
-const CATEGORIES = ['All', 'Operations', 'Technology', 'Growth', 'Industry'];
-
+/**
+ * The blog index.
+ *
+ * Filtered by category rather than paginated: there are a dozen posts, and a
+ * pager on twelve items is furniture. The category buttons come from the posts
+ * themselves, so adding one to a new category needs no change here.
+ *
+ * Posts are ordered newest first by `date`, which is an ISO string — comparing
+ * them as strings is correct for that format and avoids constructing a Date per
+ * comparison during render.
+ */
 export default function BlogIndex({ posts }) {
-  const [activeCategory, setActiveCategory] = useState('All');
+  const [category, setCategory] = useState('All');
 
-  const filtered =
-    activeCategory === 'All'
-      ? posts
-      : posts.filter((p) => p.category === activeCategory);
+  const categories = useMemo(
+    () => ['All', ...[...new Set(posts.map((p) => p.category))].sort()],
+    [posts],
+  );
+
+  const shown = useMemo(() => {
+    const list = category === 'All' ? posts : posts.filter((p) => p.category === category);
+    return [...list].sort((a, b) => (a.date < b.date ? 1 : -1));
+  }, [posts, category]);
 
   return (
-    <InnerPageLayout breadcrumbs={[{ label: 'Blog' }]}>
-      {/* Hero */}
-      <section className="bg-[var(--color-surface)] py-20 sm:py-28">
-        <div className="mx-auto max-w-4xl px-5 sm:px-6 text-center">
-          <ScrollReveal>
-            <p className="mb-3 text-sm font-semibold uppercase tracking-widest text-primary-500">
-              Blog
-            </p>
-            <h1 className="mb-4 text-3xl sm:text-5xl md:text-6xl font-semibold text-gray-900">
-              Restaurant Technology Tips & Guides
-            </h1>
-            <p className="text-lg text-gray-500 max-w-2xl mx-auto">
-              Actionable insights for Indian cafe and restaurant owners — QR ordering, KDS, AI, inventory, and growth strategies.
-            </p>
-          </ScrollReveal>
-        </div>
-      </section>
+    <div>
+      <div role="group" aria-label="Filter by topic" className="flex flex-wrap gap-2">
+        {categories.map((c) => (
+          <button
+            key={c}
+            type="button"
+            aria-pressed={c === category}
+            onClick={() => setCategory(c)}
+            className={`rounded-full border px-3.5 py-1.5 text-[12.5px] transition-colors ${
+              c === category ? 'border-transparent bg-hi font-semibold text-void' : 'border-glassline text-mid hover:text-hi'
+            }`}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
 
-      {/* Category filter */}
-      <section className="bg-[var(--color-surface)] border-b border-gray-200">
-        <div className="mx-auto max-w-6xl px-5 sm:px-6">
-          <div className="flex gap-2 overflow-x-auto pb-4 pt-2 scrollbar-hide">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setActiveCategory(cat)}
-                className={`shrink-0 rounded-full px-4 py-2 text-sm font-medium transition-all ${
-                  activeCategory === cat
-                    ? 'bg-primary-600 text-white'
-                    : 'bg-gray-100 text-gray-600 hover:text-gray-900 hover:bg-gray-200'
-                }`}
+      {/* min-w-0 on the grid and the cards — a grid item's default min-width is
+          auto, and one long title pushes the document wider than the phone. */}
+      <ul className="mt-9 grid min-w-0 gap-4 md:grid-cols-2">
+        {shown.map((p, i) => (
+          <Reveal key={p.slug} delay={Math.min(i, 5) * 50}>
+            <li className="min-w-0">
+              <Link
+                href={`/blog/${p.slug}`}
+                className="rb-bento-card block h-full rounded-2xl border border-glassline p-6 transition-colors hover:border-ember/40"
               >
-                {cat}
-              </button>
-            ))}
-          </div>
-        </div>
-      </section>
+                <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] uppercase tracking-[.09em] text-low">
+                  <span className="text-mesh-ember">{p.category}</span>
+                  <span aria-hidden="true">·</span>
+                  <time dateTime={p.date}>
+                    {new Date(`${p.date}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}
+                  </time>
+                  {p.readTime && (<><span aria-hidden="true">·</span><span>{p.readTime}</span></>)}
+                </p>
+                <h2 className="mt-3 text-[17px] font-semibold leading-[1.25] tracking-[-.015em] text-hi">{p.title}</h2>
+                <p className="mt-2.5 text-[13.5px] leading-relaxed text-mid">{p.description}</p>
+                <span className="mt-4 inline-flex items-center gap-1.5 text-[13px] text-mesh-ember">
+                  Read
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5" />
+                  </svg>
+                </span>
+              </Link>
+            </li>
+          </Reveal>
+        ))}
+      </ul>
 
-      {/* Blog grid */}
-      <section className="bg-white py-16 sm:py-24">
-        <div className="mx-auto max-w-6xl px-5 sm:px-6">
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((post, i) => (
-              <ScrollReveal key={post.slug} delay={i * 0.05}>
-                <BlogCard
-                  slug={post.slug}
-                  title={post.title}
-                  description={post.metaDescription}
-                  date={post.date}
-                  category={post.category}
-                  readTime={post.readTime}
-                />
-              </ScrollReveal>
-            ))}
-          </div>
-
-          {filtered.length === 0 && (
-            <p className="text-center text-gray-500 py-12">
-              No posts in this category yet.
-            </p>
-          )}
-        </div>
-      </section>
-    </InnerPageLayout>
+      {shown.length === 0 && (
+        <p className="mt-9 text-[14px] text-mid">Nothing under that topic yet.</p>
+      )}
+    </div>
   );
 }

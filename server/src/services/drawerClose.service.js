@@ -29,15 +29,58 @@ export function businessDayStartFor(now, offsetMin) {
   return dayStart;
 }
 
-/** Compute the full close-report fields for [shiftStart, shiftEnd]. Caller adds closedBy/openedBy. */
-export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEnd, openingFloat, actualCash, notes, denominations = [] }) {
+/**
+ * The IST business date `instant` falls in, given `offsetMin` (minutes after
+ * IST midnight the business day starts — same unit `businessDayOffsetMinutes`
+ * returns).
+ *
+ * Deliberately NOT `businessDayStartFor`: that one reads `now` through the
+ * host PROCESS's own local clock (`setHours`), so on a server not running in
+ * IST it silently disagrees with `businessDayOffsetMinutes`, `todayIST()`
+ * (opsAutoSatisfy.service.js) and every other "which day is this" answer in
+ * the product — which all reason in IST explicitly, not in "whatever TZ this
+ * box happens to be". This one does the same via `Intl`'s `timeZone` option,
+ * which fixes the zone independent of the host's own timezone.
+ */
+export function businessDateIST(instant, offsetMin = 0) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(instant);
+  const get = (t) => Number(parts.find((p) => p.type === t).value);
+  const minutesOfDay = get('hour') * 60 + get('minute') + get('second') / 60;
+  // A UTC-midnight marker for the IST calendar date, so day arithmetic below
+  // is whole days with no host-TZ or DST involvement (IST has none anyway —
+  // see opsRecurrence.service.js's parseYmd for the same reasoning).
+  const day = new Date(Date.UTC(get('year'), get('month') - 1, get('day')));
+  // Before the business day has actually started (e.g. 04:00 IST against a
+  // 05:00 start) belongs to the PREVIOUS business day — same rule
+  // businessDayStartFor encodes, applied here to an explicit IST instant.
+  if (minutesOfDay < (offsetMin || 0)) day.setUTCDate(day.getUTCDate() - 1);
+  return day.toISOString().slice(0, 10);
+}
+
+/**
+ * Compute the full close-report fields for [shiftStart, shiftEnd]. Caller adds closedBy/openedBy.
+ *
+ * `opsDateInstant`, when given, is a REAL instant (never a synthesised
+ * marker) the caller wants the ops-checklist "day" derived from — see
+ * `businessDateIST` above. Computed here, not by the caller, so closing a
+ * shift never needs a second Restaurant read purely to feed a checklist
+ * signal: this function already loads the restaurant doc for
+ * `gstRatePercent`, so `businessDayStart` rides along on that same query.
+ */
+export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEnd, openingFloat, actualCash, notes, denominations = [], opsDateInstant } = {}) {
   const orders = await Order.find({
     restaurantId,
     createdAt: { $gte: shiftStart, $lte: shiftEnd },
     'internal.isInternal': { $ne: true },
   }).lean();
 
-  const gstRatePercent = (await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
+  const restaurantDoc = await Restaurant.findById(restaurantId).select('settings.gstRatePercent settings.businessDayStart').lean();
+  const gstRatePercent = restaurantDoc?.settings?.gstRatePercent;
 
   let cashExpected = 0;
   let cardTotal = 0;
@@ -148,6 +191,12 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     cancelledAmount,
     openTokenTabs,
     notes: notes || '',
+    // Ops-checklist signal only — NOT a ShiftReport field (callers must strip
+    // it before spreading this object onto a document to save; see
+    // shift.controller.js's closeShift). Falls back to `null`, which
+    // markAutoSatisfied's own isValidYmd treats the same as "no date given"
+    // and resolves to today.
+    opsBusinessDate: opsDateInstant ? businessDateIST(opsDateInstant, businessDayOffsetMinutes(restaurantDoc)) : null,
   };
 }
 

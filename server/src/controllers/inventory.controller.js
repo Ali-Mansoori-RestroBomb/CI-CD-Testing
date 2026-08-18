@@ -10,6 +10,7 @@ import StockLog from '../models/StockLog.js';
 import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
+import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { getIO } from '../sockets/io.js';
 import { stockLinkMatch } from '../utils/stockLinkMatch.js';
 import { computeRecipeCost } from '../utils/recipeCost.js';
@@ -832,6 +833,9 @@ export async function createWasteLog(req, res, next) {
         note: reason || undefined,
       },
     );
+
+    // Tick the ops checklist's waste task, if this outlet has one (fire-and-forget).
+    markAutoSatisfied(restaurantId, 'waste_logged');
 
     res.status(201).json(log);
   } catch (err) {

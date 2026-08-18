@@ -118,6 +118,79 @@ export function startSetupServer(onComplete) {
     }
   });
 
+  /**
+   * Every printer this restaurant has, for the assign screen.
+   *
+   * The keys are derived from kitchen-station NAMES in the dashboard, which this
+   * machine cannot see — so we ask the server, authenticated with the agentToken
+   * pairing already gave us. Before this the wizard could only offer the two keys
+   * hardcoded in its HTML, which made a multi-station kitchen unconfigurable.
+   *
+   * Never fails the request. An agent that has not paired yet, a server that is
+   * down, a token that was revoked — all still get the two built-in printers so
+   * the operator can finish a basic setup and fix the pairing afterwards.
+   *
+   * `assigned` (from the cloud) and `configured` (local) are deliberately separate:
+   * the first says the dashboard routes this key here, the second says this machine
+   * knows which printer that is. Either can be true without the other and the fix
+   * differs, so the screen has to be able to tell them apart.
+   */
+  app.get('/api/setup/roles', async (req, res) => {
+    const config = readConfigWithPrinters();
+    const local = config.printers || {};
+    const BUILT_IN = [
+      { key: 'bill', label: 'Counter / bill', hint: 'Customer receipts and invoices', assigned: false },
+      { key: 'kot', label: 'Main kitchen KOT', hint: 'Anything not routed to a station', assigned: false },
+    ];
+
+    /** Attach what this machine knows to whatever list we ended up with. */
+    const decorate = (printers, extra) => {
+      const out = printers.map((p) => ({
+        ...p,
+        configured: !!local[p.key],
+        local: local[p.key] || null,
+      }));
+      // A local key with no matching role — usually a station that was renamed,
+      // orphaning its printer. It still holds a working printer, so it stays
+      // visible rather than silently disappearing from the screen.
+      for (const key of Object.keys(local)) {
+        if (!out.some((p) => p.key === key)) {
+          out.push({
+            key, label: key, hint: 'Not a printer this restaurant has any more',
+            assigned: false, configured: true, local: local[key], orphaned: true,
+          });
+        }
+      }
+      return { printers: out, ...extra };
+    };
+
+    const url = String(config.serverUrl || '').replace(/\/$/, '');
+    if (!config.agentToken || !url) {
+      return res.json(decorate(BUILT_IN, { offline: true, reason: 'not_paired' }));
+    }
+
+    try {
+      const upstream = await fetch(`${url}/api/v1/print-agent/assignments`, {
+        headers: { authorization: `Bearer ${config.agentToken}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!upstream.ok) {
+        return res.json(decorate(BUILT_IN, { offline: true, reason: `http_${upstream.status}` }));
+      }
+      const body = await upstream.json();
+      if (!Array.isArray(body?.printers) || !body.printers.length) {
+        return res.json(decorate(BUILT_IN, { offline: true, reason: 'empty_response' }));
+      }
+      return res.json(decorate(body.printers, {
+        restaurantName: body.restaurantName || null,
+        deviceLabel: body.deviceLabel || null,
+      }));
+    } catch (err) {
+      console.warn('[setup] could not fetch printer roles:', err.message);
+      return res.json(decorate(BUILT_IN, { offline: true, reason: 'unreachable' }));
+    }
+  });
+
   app.get('/api/setup/config', (req, res) => {
     const config = readConfigWithPrinters();
     res.json({

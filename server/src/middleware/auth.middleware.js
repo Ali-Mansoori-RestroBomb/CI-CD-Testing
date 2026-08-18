@@ -41,6 +41,11 @@ export async function authenticate(req, res, next) {
     req.user = {
       id: decoded.id,
       email: decoded.email,
+      // Platform admins only. This object is an explicit ALLOW-LIST, so a claim
+      // absent here vanishes before any reader sees it — which is exactly how
+      // groupPerms went missing and silently disabled the chain gate. Audit
+      // trails read this to name the human instead of their email address.
+      displayName: decoded.displayName || null,
       role: decoded.role,
       restaurantId: decoded.restaurantId || null,
       permissions: decoded.permissions || [],
@@ -51,6 +56,15 @@ export async function authenticate(req, res, next) {
       actingAs: decoded.actingAs || null,
       groupId: decoded.groupId || null,
       access: decoded.access || null,
+      // Chain-executive claims. This object is an explicit ALLOW-LIST of
+      // claims, so a claim that is signed into the token but not named here
+      // silently vanishes before any gate reads it. Omitting these two made
+      // enforceGroupPermissions see undefined ticks (fail-closed: every
+      // executive 403'd off their own console), made isChainMember blind to
+      // branch tokens, and made resumeGroup mint a group_owner token for a
+      // returning member — the exact escalation this feature exists to close.
+      groupPerms: decoded.groupPerms || [],
+      groupMemberId: decoded.groupMemberId || null,
     };
     next();
   } catch (err) {
@@ -72,10 +86,18 @@ export const requireOwner = [authenticate, authorize('owner')];
 export const requireSuperadmin = [authenticate, authorize('superadmin', 'root')];
 export const requireGroupOwner = [authenticate, authorize('group_owner')];
 
-/** Group context: either the pure group_owner session OR an owner token acting as the group inside a branch. */
+/**
+ * Group context: a chain identity (owner OR executive member) with its own
+ * session, OR an owner token acting as the group inside a branch.
+ *
+ * This only asks "are you in this chain at all" — every member passes it. What
+ * they may then reach is enforceGroupPermissions' job, which is why that
+ * middleware fails CLOSED where the per-outlet one fails open.
+ */
 export function requireGroupContext(req, res, next) {
   const u = req.user;
-  if (u?.groupId && (u.role === 'group_owner' || u.actingAs === 'group')) return next();
+  const isChainIdentity = u?.role === 'group_owner' || u?.role === 'group_member';
+  if (u?.groupId && (isChainIdentity || u.actingAs === 'group')) return next();
   return res.status(403).json({ error: 'Forbidden' });
 }
 
@@ -152,6 +174,26 @@ export const requireCashDrawerOps = [authenticate, requireRestaurantRole('owner'
 export const requireInventoryAccess = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier'), enforceModulePermissions];
 /** Order list + status transitions: shared by the KDS (kitchen/supervisor) and the QSR counter (cashier collects → advances the order). */
 export const requireOrdersOps = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'), enforceModulePermissions];
+
+/**
+ * Daily operations checklist: viewing today's run and ticking a task.
+ *
+ * Wider than every other export above on purpose — building a process
+ * (`requireOwnerOrManager`, in ops.routes.js's `buildGate`) is owner/manager
+ * work, but DOING the checklist is not: the cashier counts the register, the
+ * kitchen preps stock, a captain runs the floor. This lists every non-custom
+ * `Staff.role` (see `STAFF_ROLES` in models/OpsProcess.js, which a task's
+ * `assignee.role` can already be set to) plus `owner` — anyone a task could
+ * be assigned to must be able to reach the endpoint that completes it, or
+ * assignment is decoration. A from-scratch custom role still goes through
+ * `enforceModulePermissions`'s strict allow-list, same as every other gate
+ * here — narrowing access is that layer's job, not this one's.
+ */
+export const requireOpsAccess = [
+  authenticate,
+  requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'),
+  enforceModulePermissions,
+];
 
 /** Any authenticated user with restaurantId (for GET /me). */
 export function requireRestaurantAuth(req, res, next) {

@@ -16,13 +16,14 @@
 import { useState, useEffect } from 'react';
 import PairedScreensList from '../../../../components/owner/PairedScreensList.jsx';
 import PairKitchenScreenModal from '../../../../components/owner/PairKitchenScreenModal.jsx';
-import { listKdsDevices, revokeKdsDevice } from '../../../../api/printAgent.js';
+import { listKdsDevices, revokeKdsDevice, updateKdsDeviceScreen } from '../../../../api/printAgent.js';
 
 export default function KdsScreensSection({ restaurant, notify }) {
   const [devices, setDevices] = useState(null); // null = still loading
   const [loadError, setLoadError] = useState(null);
   const [pairOpen, setPairOpen] = useState(false);
   const [revokingId, setRevokingId] = useState(null);
+  const [savingId, setSavingId] = useState(null);
 
   const load = async () => {
     try {
@@ -48,6 +49,24 @@ export default function KdsScreensSection({ restaurant, notify }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one poll loop for the section's lifetime
   }, []);
+
+  /**
+   * Point a paired screen at a different board. The screen re-reads its own
+   * bootstrap once a minute, so it switches over on its own — nobody has to walk
+   * to the wall and reload it.
+   */
+  async function handleScreenChange(deviceId, screen) {
+    setSavingId(deviceId);
+    try {
+      await updateKdsDeviceScreen(deviceId, screen);
+      await load();
+      notify?.('success', screen === 'pickup' ? 'Now showing the customer pickup board' : 'Now showing the kitchen board');
+    } catch (e) {
+      notify?.('error', e?.response?.data?.error || 'Could not change what this screen shows');
+    } finally {
+      setSavingId(null);
+    }
+  }
 
   async function handleRevoke(deviceId) {
     if (!confirm('Remove this kitchen screen? It will stop receiving orders immediately.')) return;
@@ -76,7 +95,9 @@ export default function KdsScreensSection({ restaurant, notify }) {
         </button>
       </div>
       <p className="text-xs text-gray-500">
-        A paired TV shows the live kitchen board and stays signed in — there is no expiry, only Remove.
+        A paired TV stays signed in — there is no expiry, only Remove. Each screen shows
+        either the live kitchen board, or the customer pickup board of ready orders for a
+        self-serve counter.
       </p>
 
       {loadError && (
@@ -89,6 +110,8 @@ export default function KdsScreensSection({ restaurant, notify }) {
           devices={devices ?? []}
           onRevoke={(deviceId) => { if (revokingId !== deviceId) handleRevoke(deviceId); }}
           revokingId={revokingId}
+          onScreenChange={handleScreenChange}
+          savingId={savingId}
         />
       )}
 

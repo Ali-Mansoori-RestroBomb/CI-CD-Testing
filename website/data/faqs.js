@@ -1,95 +1,157 @@
+/**
+ * The FAQ.
+ *
+ * Rewritten. What the previous version got wrong is worth keeping on the
+ * record, because two of the four are the same mistakes the /vs pages and the
+ * ROI calculator were rebuilt to remove:
+ *
+ *   - Claims about other companies stated as fact: that Petpooja charges
+ *     "₹10,000+ per year" and POSist "starts at ₹25,000/year", that "Petpooja
+ *     users frequently report system crashes during peak hours and slow
+ *     customer support", and that we have AI "that Petpooja doesn't offer".
+ *     None of it sourced, all of it actionable. See data/competitors.js.
+ *   - Claims about our own product that are not true. "Most restaurants go
+ *     live in under 2 minutes" — nobody has ever loaded a menu in two minutes.
+ *     "Rail mode (station-based routing — grill, cold, bar)" — RailView.jsx is
+ *     a fire/queued/ready rail with a station FILTER; routing tickets to
+ *     stations is a separate, flag-gated thing.
+ *   - A free trial offered in writing. Nothing in the product implements one,
+ *     and a promise on the FAQ page is a promise.
+ *
+ * Every answer here is either about us and checkable, or it is a question we
+ * decline to answer on somebody else's behalf.
+ */
+
 export const FAQ_CATEGORIES = [
   {
-    id: 'general',
-    title: 'General',
+    id: 'starting',
+    title: 'Getting started',
     questions: [
       {
-        q: 'What is QR code ordering for restaurants?',
-        a: 'QR code ordering lets your customers scan a code on their table, view the digital menu on their phone, and place orders directly — no app download needed. The order goes straight to your kitchen display in real-time, eliminating miscommunication and reducing wait times. RestroBomb provides this as a Progressive Web App (PWA) that works on any smartphone browser.',
+        q: 'How long does it actually take to go live?',
+        a: 'A cafe with a short menu is usually taking real orders the same afternoon. A larger kitchen with a long menu, variants and printers to pair takes a day. The longest part is reading your menu back to you line by line, and that is worth doing slowly — a wrong price on day one costs more than the hour it saves.',
       },
       {
-        q: 'Do my customers need to download an app?',
-        a: "No. RestroBomb uses a Progressive Web App (PWA) that opens directly in the customer's browser when they scan the QR code. There is no app store download required. Customers can optionally add it to their home screen for a native app-like experience, but it's not necessary to order.",
+        q: 'What do we have to buy?',
+        a: 'Nothing. It runs on the phone, tablet or laptop already behind your counter, and the kitchen screen is a browser tab on whatever you mount in the kitchen. If you want printed tickets you need a thermal printer, and if you already have one it very likely works over Bluetooth or your network.',
       },
       {
-        q: 'How long does it take to set up RestroBomb?',
-        a: "Most restaurants go live in under 2 minutes. You sign up, add your menu items, print QR codes for your tables, and you're ready. There's no hardware to install — RestroBomb runs on any device with a browser. Our onboarding wizard guides you through every step.",
+        q: 'Do our customers need to install an app?',
+        a: 'No. Scanning the table code opens your menu in whatever browser their phone already has — a two-year-old Android as readily as a new iPhone. They can add it to their home screen if they want to, but nothing about ordering requires it.',
       },
       {
-        q: 'Can I use RestroBomb without a POS terminal?',
-        a: "Yes. RestroBomb is a complete cloud-based system that runs on any phone, tablet, or laptop. You don't need any dedicated POS hardware. Your kitchen display, order management, and billing all work through the browser.",
+        q: 'What if a guest has no smartphone, or would rather not use one?',
+        a: 'Your staff take the order the way they always did. The floor map on the dashboard is a full POS, and both routes land in the same place. QR ordering sits alongside your staff, not instead of them.',
+      },
+      {
+        q: 'Can we move our menu across from what we use now?',
+        a: 'Yes. Export it as a CSV and we import it, then check it with you line by line — prices, variants, add-ons and taxes. If it only exists on paper or in a WhatsApp photo, send that instead; we have started from worse.',
       },
     ],
   },
+
   {
     id: 'pricing',
-    title: 'Pricing & Plans',
+    title: 'Pricing',
     questions: [
       {
-        q: 'How much does restaurant management software cost in India?',
-        a: "Restaurant management software in India typically ranges from \u20B9699 to \u20B925,000+ per month. RestroBomb starts at \u20B9999/month for cafes and \u20B91,799/month for restaurants, with no per-order commissions, no hidden fees, and no annual lock-in. Most competitors like Petpooja charge \u20B910,000+ per year, while POSist starts at \u20B925,000/year.",
+        q: 'What does it cost?',
+        a: 'It starts at ₹6,500 a year and is quoted per outlet against what you actually run. Fifteen minutes on your own menu and your own channels and you leave with one figure for the year — including when the honest answer is that you need less than you thought.',
       },
       {
-        q: 'Does RestroBomb work for cafes?',
-        a: 'Yes. RestroBomb has a dedicated Cafe Mode with features built specifically for QSRs and cafes: counter ordering, batch-by-item KDS ("3 Cappuccinos needed"), combo deals, size nudge for upselling variants, and shift reports. Cafe plans start at \u20B9999/month.',
+        q: 'Is it per outlet or per device?',
+        a: 'Per outlet. Put it on the counter, the kitchen screen, a kiosk at the till and every manager’s phone without the number moving. Staff logins are unlimited too.',
       },
       {
-        q: 'Is there a free trial?',
-        a: 'Yes. Every plan comes with a free trial period so you can test all features with your actual menu before committing. No credit card required to start.',
+        q: 'Why is the full price not on the site?',
+        a: 'Because a tea counter doing three hundred small bills and a forty-cover restaurant running courses are different products wearing the same name, and a price table would sell one of them something they will not use. The floor is published; the rest takes a look at your outlet.',
+      },
+      {
+        q: 'Are there setup fees or per-order commissions?',
+        a: 'No setup fee, and no commission on orders that come through your own link or your own tables. The figure you are quoted is the whole cost of the software — if something would be extra, you hear it on the call rather than on the invoice.',
+      },
+      {
+        q: 'Is there a lock-in, and what happens to our data if we leave?',
+        a: 'No lock-in. If you leave you export it all — menu, orders, customers, stock — and take it with you. Leaving is a decision you make once rather than a contract you wait out.',
       },
     ],
   },
+
   {
-    id: 'comparison',
-    title: 'Switching & Comparison',
+    id: 'operating',
+    title: 'Running it',
     questions: [
       {
-        q: 'How is RestroBomb different from Petpooja?',
-        a: "RestroBomb is built for modern, QR-first ordering with AI features that Petpooja doesn't offer — mood-based menu suggestions, AI upselling, and weekly business digests. RestroBomb is cloud-native (no hardware needed), starts at \u20B9999/month with flat pricing (no per-order fees), and sets up in minutes, not weeks. Petpooja users frequently report system crashes during peak hours and slow customer support.",
+        q: 'What happens when the internet drops mid-service?',
+        a: 'The kitchen board keeps showing what it already has and syncs when the connection returns, and orders your staff punch in are queued rather than lost. A guest with no signal cannot place a new order from their own phone — that is the moment your staff punch it in for them. If your area is genuinely unreliable, a mobile hotspot on the counter is worth the two hundred rupees a month.',
       },
       {
-        q: 'Can I switch from Petpooja or DotPe to RestroBomb?',
-        a: 'Yes. RestroBomb supports CSV import for your menu items, so you can migrate your entire menu in minutes. We also provide step-by-step migration guides for Petpooja, POSist, DotPe, and even Excel/Google Sheets. Your customer data and order history start fresh on day one.',
+        q: 'Can different staff see different things?',
+        a: 'Yes. Roles decide which screens a person opens — owner, manager, supervisor, kitchen, cashier, captain and accountant. The kitchen sees the pass, the cashier sees billing, and the numbers stay with whoever you want to have them.',
+      },
+      {
+        q: 'Do we still get printed kitchen tickets?',
+        a: 'If you want them. Plenty of kitchens run both. Tickets print through a print agent on a Windows PC or an Android device, over Bluetooth or your network, with prices stripped and special instructions in inverse. Screens fail; paper is a reasonable belt.',
+      },
+      {
+        q: 'How do online payments work?',
+        a: 'Through a payment gateway you connect to your own account, so the money goes to your bank rather than through us. Customers can pay by UPI, card or net banking from their phone, and cash and card at the counter work exactly as before. Online payment is not on the entry tier; whether your quote includes it is one of the things the call settles.',
+      },
+      {
+        q: 'Does it handle Swiggy and Zomato orders?',
+        a: 'They can land in the same order list and the same kitchen board as everything else, so your staff work one queue instead of three tablets. That runs through a connector on the counter PC and is switched on per outlet, so it is worth a conversation about your specific setup rather than a yes on a FAQ page.',
       },
     ],
   },
-  {
-    id: 'technical',
-    title: 'Technical',
-    questions: [
-      {
-        q: 'What happens if the internet goes down?',
-        a: "RestroBomb's kitchen display continues to show existing orders even during brief connectivity issues. Once the connection is restored, all data syncs automatically. For areas with unreliable internet, we recommend a backup mobile hotspot. The system is designed to be resilient — orders are queued and synced.",
-      },
-      {
-        q: 'Does RestroBomb support online payments?',
-        a: 'Yes. RestroBomb integrates with Razorpay for online payments. Customers can pay via UPI, credit/debit cards, or net banking directly from their phone. You can also accept cash payments — the system supports both. Online payments are available on Growth plans and above.',
-      },
-      {
-        q: 'Can multiple staff members use RestroBomb simultaneously?',
-        a: 'Yes. RestroBomb supports role-based access with 6+ staff roles: owner, manager, supervisor, kitchen, cashier, and captain. Each role sees only what they need. The kitchen staff sees orders on the KDS, cashiers handle billing, and owners see analytics — all in real-time.',
-      },
-    ],
-  },
+
   {
     id: 'features',
-    title: 'Features',
+    title: 'What it does',
     questions: [
       {
-        q: 'What AI features does RestroBomb offer?',
-        a: 'RestroBomb uses AI (powered by Claude) for: mood-based menu suggestions (6 moods like celebratory, comfort food, healthy), smart upselling at checkout (AI suggests combos and add-ons), natural language menu chat (customers ask "what\'s good for someone who doesn\'t eat spicy?"), and weekly AI business digests with revenue insights, top dishes, and recommendations. AI features are available on Growth plans.',
+        q: 'What are the three kitchen board layouts?',
+        a: 'Make-next groups the same dish across every ticket that needs it, so four Pancakes is one job. The queue board shows tickets in arrival order with how long each has been on the pass. The rail shows what is firing, what is queued behind it and what is ready, with a filter so one station sees only its own. Which one suits you depends on whether you are making forty coffees an hour or running courses.',
       },
       {
-        q: 'How does the Kitchen Display System (KDS) work?',
-        a: 'When a customer places an order via QR code, it appears instantly on your Kitchen Display System — a screen in the kitchen running RestroBomb. The KDS supports 3 modes: Wave mode (course-based cooking — starters first, then mains), Rail mode (station-based routing — grill, cold, bar), and Cafe mode (batch by item — "3 Cappuccinos needed"). Kitchen staff mark items done with one tap.',
+        q: 'What does the brain actually do?',
+        a: 'It turns up during service rather than in a report. It tells you paneer will not last till dinner at 12:10 with the reorder button attached to the sentence, answers questions about your own restaurant in plain language, suggests a dead-hour offer, and works out how much stock you should be holding. Anything it wants to change, it asks you first — and the riskier the change, the harder it has to ask.',
       },
       {
-        q: 'Does RestroBomb support delivery orders?',
-        a: 'Yes. RestroBomb includes a delivery system with its own rider app (Fleet PWA). Customers order through the PWA, you assign a rider, and they track delivery status in real-time. Zero commission — you use your own delivery staff. Delivery is available on Growth plans and above.',
+        q: 'How does inventory know what we used?',
+        a: 'A recipe links a dish to its ingredients, and every order that goes to the kitchen deducts them. When an ingredient runs out, the dishes that needed it go unavailable on the guest’s menu, the dashboard and the kitchen board in the same moment. You count once a day to check the books against the shelf, not to build them.',
+      },
+      {
+        q: 'Can we run our own delivery?',
+        a: 'Yes — your link, your riders, your rider app, and no commission on the way through. The order lands in your delivery lane, you assign it from your phone, and the customer follows it without an aggregator in the middle. Delivery is not on the entry tier, so say on the call if you run your own riders and we will price for it.',
+      },
+      {
+        q: 'Is there a self-order kiosk?',
+        a: 'Yes. The same menu on a tablet at the counter, with an upsell, a tip and a token number, and it resets itself between guests. It is included rather than sold separately.',
+      },
+    ],
+  },
+
+  {
+    id: 'switching',
+    title: 'Switching',
+    questions: [
+      {
+        q: 'We are on something else. How do we compare it?',
+        a: 'Our comparison pages list what we do and, beside each line, the question to put to your current vendor. We do not fill in a column for them: characterising somebody else’s product from the outside is unfair when we get it wrong and actionable when we get it wrong badly. Ask us the same questions.',
+      },
+      {
+        q: 'Can we run both systems for a while?',
+        a: 'Yes, and plenty of people do for a service or two. Take orders on both, compare the day’s totals at close, and switch fully when the numbers agree. Nothing on our side needs you to have cancelled anything first.',
+      },
+      {
+        q: 'Does our order history come across?',
+        a: 'Your menu, your items and your customer list do, and that is what you operate on from day one. Order-by-order history usually stays where it is — export it before you close the old account and keep it as the archive it is.',
       },
     ],
   },
 ];
 
-// Flat list for homepage (top 8)
-export const HOME_FAQS = FAQ_CATEGORIES.flatMap(c => c.questions).slice(0, 8);
+/** The homepage shows the first two from each category rather than the first
+    eight overall, which used to mean the whole strip came from "Getting
+    started" and nobody saw a word about price. */
+export const HOME_FAQS = FAQ_CATEGORIES.flatMap((c) => c.questions.slice(0, 2)).slice(0, 8);

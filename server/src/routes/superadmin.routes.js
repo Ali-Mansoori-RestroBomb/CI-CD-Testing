@@ -47,6 +47,15 @@ router.post('/groups/:id/branches', ...requirePermission('restaurants'), groupAd
 router.patch('/groups/:id/branches/:rid', ...requirePermission('restaurants'), groupAdmin.updateBranchAccess);
 router.delete('/groups/:id/branches/:rid', ...requirePermission('restaurants'), groupAdmin.detachBranch);
 router.post('/groups/:id/reset-password', ...requirePermission('restaurants'), groupAdmin.resetGroupPassword);
+// Chain executives (CEO/CFO/CMO/COO/R&D). Superadmin provisions them; the
+// group owner's own self-serve Team screen is a later slice.
+router.get('/groups/:id/members', ...requirePermission('restaurants'), groupAdmin.listMembers);
+router.post('/groups/:id/members', ...requirePermission('restaurants'), groupAdmin.createMember);
+router.patch('/groups/:id/members/:mid', ...requirePermission('restaurants'), groupAdmin.updateMember);
+router.delete('/groups/:id/members/:mid', ...requirePermission('restaurants'), groupAdmin.deactivateMember);
+router.post('/groups/:id/members/:mid/reactivate', ...requirePermission('restaurants'), groupAdmin.reactivateMember);
+router.post('/groups/:id/members/:mid/reset-password', ...requirePermission('restaurants'), groupAdmin.resetMemberPassword);
+router.get('/group-role-presets/:key', ...requirePermission('restaurants'), groupAdmin.getRolePreset);
 router.post('/restaurants', ...requirePermission('restaurants'), superadminController.createRestaurant);
 router.post('/marketing-kits', ...requirePermission('restaurants'), marketingKitAdmin.createMarketingKit);
 router.get('/marketing-kits/hot-leads', ...requirePermission('restaurants'), marketingKitAdmin.getHotLeads);

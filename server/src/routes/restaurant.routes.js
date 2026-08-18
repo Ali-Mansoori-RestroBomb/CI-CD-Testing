@@ -72,6 +72,7 @@ router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantContr
 
 // ── Kitchen screens (Android TV KDS pairing — Task 5) ──
 router.get('/me/kds-devices', requireOwnerOrManager, restaurantController.getKdsDevices);
+router.patch('/me/kds-devices/:deviceId', requireOwnerOrManager, restaurantController.updateKdsDevice);
 router.delete('/me/kds-devices/:deviceId', requireOwnerOrManager, restaurantController.revokeKdsDevice);
 
 router.use('/sessions', sessionsRouter);

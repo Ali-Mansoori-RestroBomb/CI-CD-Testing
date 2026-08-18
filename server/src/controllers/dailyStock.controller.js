@@ -7,6 +7,7 @@ import StockLog from '../models/StockLog.js';
 import { brain } from '../services/brainClient.js';
 import { updateIngredientStock, recomputeAvailability } from '../services/stockMutator.service.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
+import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 
 /**
  * The daily register writes the LEGACY ingredient collection. On a v2 outlet
@@ -356,6 +357,12 @@ export async function submitDailyStock(req, res, next) {
 
     // Trigger Brain inventory alert scan (fire-and-forget)
     brain.scanInventory({ restaurant_id: restaurantId }).catch(() => {});
+    // Tick the ops checklist's stock-check task for the REGISTER'S OWN date, not
+    // today — a late submit of yesterday's register (a common recovery path) must
+    // tick yesterday's run, not silently satisfy today's instead. Same slicing
+    // toDateOnly (above) applies to the same param; isValidYmd falls back to
+    // today if this ever turns out malformed. (fire-and-forget)
+    markAutoSatisfied(restaurantId, 'stock_submitted', { date: String(req.params.date || '').slice(0, 10) });
   } catch (err) {
     next(err);
   }

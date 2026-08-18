@@ -17,6 +17,13 @@ export const getGroupPaymentsReport = (from, to) =>
 export const enterBranchApi = (rid) => axiosInstance.post(`/group/branches/${rid}/enter`).then((r) => r.data); // → { token, restaurantId, access, branchName }
 export const resumeGroupApi = () => axiosInstance.post('/group/resume').then((r) => r.data); // → { user }
 
+export const getGroupTeamMeta = () => axiosInstance.get('/group/members/meta').then((r) => r.data);
+// params: { memberId?, limit? } — memberId narrows to one executive's rows.
+export const getChainHistory = (params = {}) =>
+  axiosInstance.get('/group/history', { params }).then((r) => r.data);
+export const changeOwnPassword = (currentPassword, newPassword) =>
+  axiosInstance.post('/group/me/password', { currentPassword, newPassword }).then((r) => r.data);
+
 // report ∈ {sales,offers,leaderboard,discounts,payments}
 export const groupReportExportUrl = (report, { from, to, format = 'csv', type, metric } = {}) => {
   const params = new URLSearchParams();
@@ -38,9 +45,28 @@ export const getGroupApprovals = () => axiosInstance.get('/group/finance/approva
 export const actGroupApproval = (rid, expenseId, action, note) =>
   axiosInstance.post(`/group/finance/approvals/${rid}/${expenseId}`, { action, note }).then((r) => r.data);
 
+export const getGroupTargets = () => axiosInstance.get('/group/finance/targets').then((r) => r.data);
+export const putGroupTarget = (body) => axiosInstance.put('/group/finance/targets', body).then((r) => r.data);
+export const decideGroupTarget = (id, action, note) =>
+  axiosInstance.post(`/group/finance/targets/${id}/decision`, { action, note }).then((r) => r.data);
+export const deleteGroupTarget = (id) => axiosInstance.delete(`/group/finance/targets/${id}`).then((r) => r.data);
+
 export const getGroupOffers = () => axiosInstance.get('/group/offers').then((r) => r.data);
 export const createGroupOffer = (body) => axiosInstance.post('/group/offers', body).then((r) => r.data);
 export const toggleGroupOffers = (body) => axiosInstance.patch('/group/offers/toggle', body).then((r) => r.data);
+export const getGroupOfferItems = (rid) =>
+  axiosInstance.get('/group/offers/items', { params: { rid } }).then((r) => r.data);
+export const previewGroupOfferMatch = (names, restaurantIds) =>
+  axiosInstance.post('/group/offers/resolve-preview', { names, restaurantIds }).then((r) => r.data);
+
+export const getChainReviews = (params = {}) =>
+  axiosInstance.get('/group/marketing/reviews', { params }).then((r) => r.data);
+export const getChainLeads = (params = {}) =>
+  axiosInstance.get('/group/marketing/leads', { params }).then((r) => r.data);
+export const getChainMarketingStats = () =>
+  axiosInstance.get('/group/marketing/stats').then((r) => r.data);
+export const getBranchMarketingStatus = () =>
+  axiosInstance.get('/group/marketing/status').then((r) => r.data);
 
 // Superadmin
 export const listGroups = () => axiosInstance.get('/superadmin/groups').then((r) => r.data);

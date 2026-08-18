@@ -50,6 +50,62 @@ describe('businessDayStartFor', () => {
   });
 });
 
+/**
+ * Review round 2, NEW-C: businessDayStartFor reads `now` through the host
+ * PROCESS's own local clock (`setHours`) — correct only when the server
+ * happens to run in IST, which nothing in the deploy actually pins (no
+ * `server/.env.example` entry, no Dockerfile, no PM2 config, no
+ * `process.env.TZ`). businessDateIST exists so the ops-checklist date can be
+ * computed from a real instant WITHOUT that assumption: it reasons
+ * explicitly in Asia/Kolkata via `Intl`'s `timeZone` option, the same
+ * mechanism `todayIST()` (opsAutoSatisfy.service.js) already relies on for
+ * host-independence.
+ *
+ * Every instant below is written as a fixed UTC ISO string (never `new
+ * Date()`/`at()`, which read the host clock) specifically so these tests are
+ * independent of both the host's timezone AND the moment they happen to run.
+ */
+describe('businessDateIST', () => {
+  it('an instant AFTER the business-day boundary belongs to that calendar day', () => {
+    // 2026-08-11 18:00 IST, businessDayStart 05:00 (300min) — well after the
+    // boundary.
+    assert.equal(svc.businessDateIST(new Date('2026-08-11T12:30:00.000Z'), 300), '2026-08-11');
+  });
+
+  it('an instant BEFORE the business-day boundary belongs to the PREVIOUS calendar day', () => {
+    // 2026-08-11 04:00 IST, businessDayStart 05:00 (300min) — one hour short
+    // of the boundary, so this is still 08-10's business day.
+    assert.equal(svc.businessDateIST(new Date('2026-08-10T22:30:00.000Z'), 300), '2026-08-10');
+  });
+
+  it("matches the reviewer's own example: a 16:00 IST close against a 05:00 boundary is the SAME calendar day", () => {
+    assert.equal(svc.businessDateIST(new Date('2026-08-12T10:30:00.000Z'), 300), '2026-08-12');
+  });
+
+  it('defaults the offset to midnight (0) when the outlet has no businessDayStart set', () => {
+    // 00:05 IST on the 13th — one minute is enough to prove it isn't rolling
+    // back to the 12th when offsetMin is omitted.
+    assert.equal(svc.businessDateIST(new Date('2026-08-12T18:35:00.000Z')), '2026-08-13');
+  });
+
+  it('is independent of the host process timezone: spawned fresh under TZ=UTC, still answers in IST', async () => {
+    // The strongest form of this proof: not "I reasoned it must be
+    // TZ-independent" but a genuinely separate Node process, its own default
+    // timezone forced to UTC, importing the real module fresh and computing
+    // the same case as the first test above. If businessDateIST ever
+    // regressed to server-local arithmetic (the exact NEW-C defect), this
+    // resolves to '2026-08-10' instead — a full day early — on a UTC host.
+    const { execFileSync } = await import('node:child_process');
+    const moduleHref = new URL('./drawerClose.service.js', import.meta.url).href;
+    const script = `import('${moduleHref}').then((m) => { process.stdout.write(m.businessDateIST(new Date('2026-08-11T04:30:00.000Z'), 300)); });`;
+    const out = execFileSync(process.execPath, ['-e', script], {
+      env: { ...process.env, TZ: 'UTC' },
+      encoding: 'utf8',
+    });
+    assert.equal(out, '2026-08-11');
+  });
+});
+
 describe('autoCloseOverdueDrawers', () => {
   it('closes yesterday\'s forgotten drawer AT the boundary with the right totals', async () => {
     const r = await seedRestaurant('06:00');

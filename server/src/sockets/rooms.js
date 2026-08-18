@@ -27,6 +27,20 @@ export const restaurantRoom = (rid) => `restaurant:${rid}`;
 export const staffRoom = (rid) => `staff:${rid}`;
 /** @param {string|import('mongoose').Types.ObjectId} rid */
 export const agentRoom = (rid) => `agents:${rid}`;
+/**
+ * One room per printer key — the room a job for that printer is emitted to.
+ *
+ * `agentRoom` reaches every agent in the outlet, which was wrong for print jobs:
+ * an agent that does not own the key fails instantly (a sync config read) while
+ * the agent that does own it is still opening a socket to the printer, and the
+ * ack handler marks a job failed on the FIRST ack from ANY agent. The wrong
+ * machine won every time. Addressing the owner directly removes the race rather
+ * than papering over it in the ack.
+ *
+ * @param {string|import('mongoose').Types.ObjectId} rid
+ * @param {string} key printerKey — 'bill' | 'kot' | 'kot-<station>'
+ */
+export const agentKeyRoom = (rid, key) => `agents:${rid}:${key}`;
 /** @param {string|import('mongoose').Types.ObjectId} rid */
 export const kdsRoom = (rid) => `kds:${rid}`;
 

@@ -31,3 +31,6 @@ data/scraped/
 
 # SDD scratch (briefs/reports/diffs)
 sdd/
+
+# Subagent-driven-development scratch (ledger, briefs, review packages)
+.superpowers/

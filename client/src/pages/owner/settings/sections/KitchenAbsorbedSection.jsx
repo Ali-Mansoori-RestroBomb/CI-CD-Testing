@@ -56,6 +56,7 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
   );
   const [kitchenMode, setKitchenMode] = useState('kds');
   const [railEnabled, setRailEnabled] = useState(false);
+  const boardV2 = restaurant?.flags?.kitchenBoardV2 === true;
   const [autoFireBuffer, setAutoFireBuffer] = useState(3);
   const [stations, setStations] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -236,32 +237,45 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
         </div>
       </Card>
 
-      {/* Auto-fire delay + Stations — only when rail is on */}
+      {/* Auto-fire delay is genuinely rail-only: it is the wait before firing the
+          next WAVE, and waves exist only on the rail. Stations are NOT — they drive
+          KOT printer routing and the station picker on every board — so the editor
+          below sits outside this gate. It used to be inside, which meant an owner
+          who had not turned the rail on could not define a station at all, with
+          nothing on screen to say that the rail toggle was what was hiding it. */}
       {railEnabled && (
-        <>
-          <Card title="Auto-fire delay" className="mb-0">
-            <p className="mb-3 text-sm text-gray-500">
-              After kitchen taps &quot;Done&quot; on a wave, how many minutes to wait before firing
-              the next course. This gives runners time to walk food to the table.
-            </p>
-            <div className="flex items-center gap-3">
-              <Input
-                type="number"
-                min="1"
-                max="15"
-                value={autoFireBuffer}
-                onChange={(e) => setAutoFireBuffer(e.target.value)}
-                className="w-24"
-              />
-              <span className="text-sm text-gray-600">minutes</span>
-            </div>
-          </Card>
+        <Card title="Auto-fire delay" className="mb-0">
+          <p className="mb-3 text-sm text-gray-500">
+            After kitchen taps &quot;Done&quot; on a wave, how many minutes to wait before firing
+            the next course. This gives runners time to walk food to the table.
+          </p>
+          <div className="flex items-center gap-3">
+            <Input
+              type="number"
+              min="1"
+              max="15"
+              value={autoFireBuffer}
+              onChange={(e) => setAutoFireBuffer(e.target.value)}
+              className="w-24"
+            />
+            <span className="text-sm text-gray-600">minutes</span>
+          </div>
+        </Card>
+      )}
 
-          <Card title="Kitchen Stations" className="mb-0">
-            <p className="mb-4 text-sm text-gray-500">
-              Define your kitchen stations. Each station handles specific courses and has a set
-              number of active slots (chefs).
-            </p>
+      {/* Outside the rail gate only where flags.kitchenBoardV2 is on. The editor
+          being rail-only was a bug — stations drive printer routing and every
+          board — but un-hiding it makes a card appear in every outlet's settings
+          on deploy, which is a change nobody asked for. Rail stores keep seeing it
+          exactly as before either way. */}
+      {(railEnabled || boardV2) && (
+      <Card title="Kitchen Stations" className="mb-0">
+        <p className="mb-4 text-sm text-gray-500">
+          Define your kitchen stations. Each station handles specific courses and has a set
+          number of active slots (chefs). Stations decide which printer a dish&apos;s KOT
+          goes to, and let a screen show one station&apos;s work — on any kitchen board,
+          not just the rail.
+        </p>
 
             <div className="mb-4 flex flex-wrap gap-2">
               <span className="self-center text-xs font-medium text-gray-500">Presets:</span>
@@ -361,13 +375,12 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
                   </Button>
                 </div>
               </div>
-            ) : (
-              <Button size="sm" variant="secondary" onClick={addStation}>
-                + Add Station
-              </Button>
-            )}
-          </Card>
-        </>
+        ) : (
+          <Button size="sm" variant="secondary" onClick={addStation}>
+            + Add Station
+          </Button>
+        )}
+      </Card>
       )}
 
       <div className="flex justify-end pt-2">
