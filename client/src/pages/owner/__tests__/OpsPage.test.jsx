@@ -17,6 +17,7 @@ vi.mock('../../../api/ops.js', () => ({
   // ADDED (assigned tasks): OpsPage now loads and renders the Tasks tab from
   // this same module. vi.mock's factory REPLACES the module, so an export
   // missing here is `undefined` at the call site, not a passthrough.
+  getOpsReport: vi.fn(),
   listOpsTasks: vi.fn(),
   createOpsTask: vi.fn(),
   submitOpsTask: vi.fn(),
@@ -76,7 +77,7 @@ vi.mock('../../../store/authStore.js', () => ({
   useAuthStore: (sel) => sel({ user: getMockUser() }),
 }));
 
-import { getOpsToday, tickOpsEntry, listOpsProcesses, listOpsTasks } from '../../../api/ops.js';
+import { getOpsToday, tickOpsEntry, listOpsProcesses, listOpsTasks, getOpsReport } from '../../../api/ops.js';
 import { listStaffNames } from '../../../api/staff.js';
 import OpsPage from '../OpsPage.jsx';
 
@@ -386,6 +387,37 @@ describe('Build tab (task-8 review round 2, Important 5)', () => {
     expect(screen.queryByRole('button', { name: 'Build' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Today' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tasks' })).toBeInTheDocument();
+  });
+
+  it('hides the Report tab from a cashier', async () => {
+    // The per-person view names colleagues and their miss rates. That is
+    // owner/manager reading, not floor reading — and the route agrees:
+    // /ops/report goes through buildGate, not buildAccessGate.
+    setMockUser({ restaurantId: 'rest1', role: 'cashier' });
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    render(<OpsPage />);
+    await screen.findByText(/no operations/i);
+    expect(screen.queryByRole('button', { name: 'Report' })).toBeNull();
+    expect(getOpsReport).not.toHaveBeenCalled();
+  });
+
+  it('shows an owner the Report tab, and loads it only when opened', async () => {
+    // Loading it on mount would put a 90-day aggregation behind every visit to
+    // the Today screen.
+    setMockUser({ restaurantId: 'rest1', role: 'owner' });
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    getOpsReport.mockResolvedValue({
+      from: '2026-07-20', to: '2026-08-18',
+      totals: { owed: 12, done: 9, rate: 75, neverFired: 2, autoDone: 0, onTime: 0, onTimeOf: 0, flagged: 0, resubmissions: 0, bySource: { checklist: 12, task: 0 } },
+      people: [], unclaimed: [], tasks: [], trend: [], photos: [],
+    });
+    render(<OpsPage />);
+    await screen.findByText(/no operations/i);
+    expect(getOpsReport).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Report' }));
+    expect(await screen.findByText('75%')).toBeInTheDocument();
+    expect(screen.getByTestId('never-fired')).toHaveTextContent('2');
   });
 
   it('offers a cashier no way to create or review a task', async () => {

@@ -20,6 +20,7 @@ vi.mock('../../../api/ops.js', () => ({
   // ADDED (assigned tasks): OpsPage now loads and renders the Tasks tab from
   // this same module. vi.mock's factory REPLACES the module, so an export
   // missing here is `undefined` at the call site, not a passthrough.
+  getOpsReport: vi.fn(),
   listOpsTasks: vi.fn(),
   createOpsTask: vi.fn(),
   submitOpsTask: vi.fn(),

@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { getOpsToday, tickOpsEntry, uploadOpsPhoto, listOpsTasks, createOpsTask, submitOpsTask, reviewOpsTask } from '../../api/ops.js';
+import { getOpsToday, tickOpsEntry, uploadOpsPhoto, listOpsTasks, createOpsTask, submitOpsTask, reviewOpsTask, getOpsReport } from '../../api/ops.js';
 import { listStaffNames } from '../../api/staff.js';
 import { useAuthStore } from '../../store/authStore.js';
 import Card from '../../components/ui/Card.jsx';
@@ -13,6 +13,7 @@ import { IconClipboardList } from '../../components/icons/index.jsx';
 import OpsBuilder from '../../components/ops/OpsBuilder.jsx';
 import TaskList from '../../components/ops/TaskList.jsx';
 import TaskComposer from '../../components/ops/TaskComposer.jsx';
+import ComplianceReport from '../../components/ops/ComplianceReport.jsx';
 import { groupIntoSections } from '../../utils/opsSections.js';
 
 const todayYmd = () => new Date().toLocaleDateString('en-CA'); // browser-local 'YYYY-MM-DD'
@@ -226,6 +227,13 @@ export default function OpsPage() {
   const [taskError, setTaskError] = useState('');
   const [busyTaskId, setBusyTaskId] = useState(null);
 
+  // The Report tab. Its own date range, independent of Today's single date —
+  // a report is read over weeks, a checklist over one day.
+  const [report, setReport] = useState(null);
+  const [reportFrom, setReportFrom] = useState('');
+  const [reportTo, setReportTo] = useState('');
+  const [reportError, setReportError] = useState('');
+
   const load = useCallback(() => {
     // Same guard as the sibling this page's restaurantId sourcing was copied
     // from (ComplaintsPage.jsx:48) — task-7 review, Minor 10. Without it, a
@@ -296,6 +304,27 @@ export default function OpsPage() {
       setBusyTaskId(null);
     }
   };
+
+  const loadReport = useCallback(() => {
+    if (!restaurantId || !canAssign) return;
+    setReportError('');
+    getOpsReport(restaurantId, reportFrom, reportTo)
+      .then((data) => {
+        setReport(data);
+        // The server owns the default window; adopt whatever it used so the
+        // inputs show the range the numbers are actually over.
+        if (!reportFrom && data?.from) setReportFrom(data.from);
+        if (!reportTo && data?.to) setReportTo(data.to);
+      })
+      .catch((err) => {
+        setReport(null);
+        setReportError(err?.response?.data?.error || 'Could not load the report.');
+      });
+  }, [restaurantId, canAssign, reportFrom, reportTo]);
+
+  useEffect(() => {
+    if (activeTab === 'report') loadReport();
+  }, [activeTab, loadReport]);
 
   const handleReviewTask = (taskId, body) => {
     setBusyTaskId(taskId);
@@ -379,12 +408,13 @@ export default function OpsPage() {
     // system signal + the RecurrenceEditor) needs real horizontal room, where
     // Today's section list reads better narrow and centered like a phone
     // screen (max-w-2xl, unchanged from task-7).
-    <div className={`mx-auto ${activeTab === 'build' ? 'max-w-4xl' : 'max-w-2xl'}`}>
+    <div className={`mx-auto ${activeTab === 'build' || activeTab === 'report' ? 'max-w-4xl' : 'max-w-2xl'}`}>
       <PageHeader
         title="Operations"
         description={
           activeTab === 'build' ? 'Set up the daily checklist staff will tick off.'
             : activeTab === 'tasks' ? 'Jobs assigned to a person or a role, with proof coming back.'
+            : activeTab === 'report' ? 'Who is keeping up, which tasks fail, and the proof behind it.'
             : "Today's checklist for the outlet."
         }
       />
@@ -411,6 +441,17 @@ export default function OpsPage() {
         >
           Tasks
         </button>
+        {canAssign && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('report')}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              activeTab === 'report' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            Report
+          </button>
+        )}
         {canBuild && (
           <button
             type="button"
@@ -426,6 +467,25 @@ export default function OpsPage() {
 
       {activeTab === 'build' ? (
         <OpsBuilder restaurantId={restaurantId} />
+      ) : activeTab === 'report' ? (
+        <>
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            <label htmlFor="ops-report-from" className="shrink-0 text-sm font-medium text-gray-700">From</label>
+            <input
+              id="ops-report-from" type="date" value={reportFrom}
+              onChange={(e) => setReportFrom(e.target.value)}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+            />
+            <label htmlFor="ops-report-to" className="shrink-0 text-sm font-medium text-gray-700">To</label>
+            <input
+              id="ops-report-to" type="date" value={reportTo}
+              onChange={(e) => setReportTo(e.target.value)}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+            />
+          </div>
+          {reportError && <Alert variant="error" className="mb-6">{reportError}</Alert>}
+          <ComplianceReport report={report} />
+        </>
       ) : activeTab === 'tasks' ? (
         <>
           <div className="mb-5 flex items-center gap-2">

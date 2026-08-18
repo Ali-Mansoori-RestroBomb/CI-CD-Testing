@@ -50,3 +50,9 @@ export const saveOpsTaskTemplate = (rid, body, tplId) =>
   ).then((r) => r.data);
 export const deleteOpsTaskTemplate = (rid, tplId) =>
   axiosInstance.delete(`/restaurants/${rid}/ops/task-templates/${tplId}`).then((r) => r.data);
+
+/** Compliance over a date range. Defaults to the last 30 days server-side. */
+export const getOpsReport = (rid, from, to) =>
+  axiosInstance.get(`/restaurants/${rid}/ops/report`, {
+    params: { ...(from ? { from } : {}), ...(to ? { to } : {}) },
+  }).then((r) => r.data);
