@@ -1,0 +1,266 @@
+import { useState, useEffect, useCallback } from 'react';
+import { listGroupTasks, createGroupTask, getGroupMe } from '../../api/group.js';
+
+/**
+ * Operations across the chain.
+ *
+ * Read-only over what the outlets produced, plus one write: assigning a job
+ * INTO a branch. The task lives in the outlet — nothing operations-shaped is
+ * stored at group level, so deleting the group leaves every outlet intact.
+ *
+ * No `dark:` variants anywhere on this page: the client Tailwind config has no
+ * `darkMode` key, so a bare `dark:` fires off the OS theme into a light shell.
+ */
+
+const todayYmd = () => new Date().toLocaleDateString('en-CA'); // browser-local
+
+const STATUS_LABEL = {
+  open: 'To do',
+  submitted: 'Done, to review',
+  accepted: 'Accepted',
+  flagged: 'Sent back',
+};
+
+const ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
+
+function ClipboardIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="5" y="4" width="10" height="13" rx="1.5" />
+      <path d="M8 4V3h4v1" />
+      <path d="M8 9h4M8 12h4" />
+    </svg>
+  );
+}
+
+function WarnIcon() {
+  return (
+    <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 3.5L18 16.5H2L10 3.5z" />
+      <path d="M10 8.5v3.5" />
+      <circle cx="10" cy="14.2" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function countByStatus(tasks) {
+  return tasks.reduce((acc, t) => {
+    acc[t.status] = (acc[t.status] || 0) + 1;
+    return acc;
+  }, {});
+}
+
+function BranchCard({ branch }) {
+  // A failed branch and an opted-out branch are DIFFERENT things, and neither
+  // is "zero tasks". Showing either as an ordinary empty branch would make a
+  // problem outlet look like a compliant one.
+  if (branch.error) {
+    return (
+      <div className="rounded-xl border border-warning-200 bg-warning-50 p-4">
+        <p className="font-medium text-gray-900">{branch.name}</p>
+        <p className="mt-1 flex items-center gap-1.5 text-sm text-warning-800">
+          <WarnIcon /> Could not be read — {branch.error}
+        </p>
+      </div>
+    );
+  }
+
+  if (branch.notEnabled) {
+    return (
+      <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+        <p className="font-medium text-gray-900">{branch.name}</p>
+        <p className="mt-1 text-sm text-gray-500">Not using Operations yet.</p>
+      </div>
+    );
+  }
+
+  const counts = countByStatus(branch.tasks);
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div className="flex items-center justify-between gap-3">
+        <p className="font-medium text-gray-900">{branch.name}</p>
+        <span className="text-xs text-gray-500">{branch.tasks.length} task{branch.tasks.length === 1 ? '' : 's'}</span>
+      </div>
+
+      {branch.tasks.length ? (
+        <>
+          <p className="mt-1 flex flex-wrap gap-x-3 text-xs text-gray-500">
+            {Object.entries(counts).map(([status, n]) => (
+              <span key={status}>{STATUS_LABEL[status] || status}: {n}</span>
+            ))}
+          </p>
+          <ul className="mt-3 space-y-1.5">
+            {branch.tasks.map((t) => (
+              <li key={t._id} className="flex items-center justify-between gap-3 text-sm">
+                <span className="flex min-w-0 items-center gap-1.5 text-gray-800">
+                  <ClipboardIcon />
+                  <span className="truncate">{t.title}</span>
+                </span>
+                <span className="shrink-0 text-xs text-gray-500">{STATUS_LABEL[t.status] || t.status}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="mt-1 text-sm text-gray-500">Nothing due.</p>
+      )}
+    </div>
+  );
+}
+
+function Composer({ branches, onCreate, busy }) {
+  const [open, setOpen] = useState(false);
+  const [restaurantId, setRestaurantId] = useState('');
+  const [title, setTitle] = useState('');
+  const [details, setDetails] = useState('');
+  const [role, setRole] = useState('manager');
+  const [dueYmd, setDueYmd] = useState(todayYmd);
+  const [proof, setProof] = useState('photo');
+  const [error, setError] = useState('');
+
+  const submit = () => {
+    if (!restaurantId) return setError('Choose which branch this is for.');
+    if (!title.trim()) return setError('Give this task a title.');
+    setError('');
+    onCreate({ restaurantId, title: title.trim(), details: details.trim(), assignee: { kind: 'role', role }, dueYmd, proof });
+    setTitle(''); setDetails(''); setOpen(false);
+  };
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white">
+        New task
+      </button>
+    );
+  }
+
+  return (
+    <div className="mb-4 space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div>
+        <label htmlFor="gt-branch" className="block text-sm font-medium text-gray-700">Which branch?</label>
+        <select id="gt-branch" value={restaurantId} onChange={(e) => setRestaurantId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+          <option value="">Choose a branch</option>
+          {branches.map((b) => <option key={b.restaurantId} value={b.restaurantId}>{b.name}</option>)}
+        </select>
+        <p className="mt-1 text-xs text-gray-500">The task is created inside that outlet, and its staff are told.</p>
+      </div>
+
+      <div>
+        <label htmlFor="gt-title" className="block text-sm font-medium text-gray-700">What needs doing?</label>
+        <input id="gt-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+      </div>
+
+      <div>
+        <label htmlFor="gt-details" className="block text-sm font-medium text-gray-700">Any detail (optional)</label>
+        <textarea id="gt-details" rows={2} value={details} onChange={(e) => setDetails(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+      </div>
+
+      <div className="flex gap-3">
+        <div className="flex-1">
+          <label htmlFor="gt-role" className="block text-sm font-medium text-gray-700">Who?</label>
+          <select id="gt-role" value={role} onChange={(e) => setRole(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+            {ROLES.map((r) => <option key={r} value={r}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>)}
+          </select>
+          {/* A person only exists inside one outlet, so naming an individual
+              from here would mean loading that branch's staff first. Roles
+              travel; people do not. */}
+          <p className="mt-1 text-xs text-gray-500">A role, not a person — the outlet decides who picks it up.</p>
+        </div>
+        <div className="flex-1">
+          <label htmlFor="gt-due" className="block text-sm font-medium text-gray-700">Due</label>
+          <input id="gt-due" type="date" value={dueYmd} onChange={(e) => setDueYmd(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+        </div>
+      </div>
+
+      <div>
+        <label htmlFor="gt-proof" className="block text-sm font-medium text-gray-700">Proof</label>
+        <select id="gt-proof" value={proof} onChange={(e) => setProof(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+          <option value="photo">A photo</option>
+          <option value="note">A written note</option>
+          <option value="none">Just a tick</option>
+        </select>
+        <p className="mt-1 text-xs text-gray-500">A photo is what makes this checkable from head office.</p>
+      </div>
+
+      {error ? <p role="alert" className="text-sm text-danger-600">{error}</p> : null}
+
+      <div className="flex gap-2">
+        <button type="button" disabled={busy} onClick={submit} className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+          Assign it
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="rounded-lg bg-gray-100 px-4 py-2 text-sm font-semibold text-gray-700">
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default function GroupOperations() {
+  const [date, setDate] = useState(todayYmd);
+  const [data, setData] = useState(null);
+  const [writable, setWritable] = useState([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    setError('');
+    listGroupTasks(date)
+      .then(setData)
+      .catch((err) => {
+        setData(null);
+        setError(err?.response?.data?.error || 'Could not load operations.');
+      });
+  }, [date]);
+
+  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    getGroupMe()
+      .then((me) => setWritable((me?.branches || []).filter((b) => b.access !== 'view')))
+      .catch(() => setWritable([]));
+  }, []);
+
+  const handleCreate = (body) => {
+    setBusy(true);
+    createGroupTask(body)
+      .then(load)
+      .catch((err) => setError(err?.response?.data?.error || 'Could not create that task.'))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="mx-auto max-w-5xl">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-gray-900">Operations</h1>
+          <p className="text-sm text-gray-500">Work assigned into your branches, and what came back.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor="gt-date" className="text-sm font-medium text-gray-700">Date</label>
+          <input
+            id="gt-date" type="date" value={date} onChange={(e) => setDate(e.target.value)}
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+          />
+        </div>
+      </div>
+
+      {error ? <p role="alert" className="mb-4 rounded-lg bg-danger-50 px-4 py-3 text-sm text-danger-700">{error}</p> : null}
+
+      <div className="mb-4">
+        <Composer branches={writable} onCreate={handleCreate} busy={busy} />
+      </div>
+
+      {data ? (
+        <>
+          <p className="mb-3 text-sm text-gray-500">
+            {data.totalTasks} task{data.totalTasks === 1 ? '' : 's'} across {data.branches.length} branch{data.branches.length === 1 ? '' : 'es'}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {data.branches.map((b) => <BranchCard key={b.restaurantId} branch={b} />)}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}

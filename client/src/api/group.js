@@ -78,3 +78,12 @@ export const updateBranchAccess = (id, rid, access) =>
 export const detachBranch = (id, rid) => axiosInstance.delete(`/superadmin/groups/${id}/branches/${rid}`).then((r) => r.data);
 export const resetGroupPassword = (id, password) =>
   axiosInstance.post(`/superadmin/groups/${id}/reset-password`, { password }).then((r) => r.data);
+
+// ── Operations ─────────────────────────────────────────────────────────────
+// Assign a job into a branch and see what came back across all of them. The
+// task itself lives in the OUTLET — nothing operations-shaped is stored at
+// group level.
+export const listGroupTasks = (date) =>
+  axiosInstance.get('/group/operations/tasks', { params: date ? { date } : {} }).then((r) => r.data);
+export const createGroupTask = (body) =>
+  axiosInstance.post('/group/operations/tasks', body).then((r) => r.data);
