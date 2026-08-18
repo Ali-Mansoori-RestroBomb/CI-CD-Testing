@@ -85,7 +85,7 @@ export default function AllStockV2() {
   }, [rows, query]);
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-3 pb-24 pt-4">
+    <div className="mx-auto w-full max-w-2xl px-3 pb-24 pt-4 lg:max-w-6xl lg:px-6">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold text-slate-900">All stock</h1>
         <button
@@ -134,7 +134,7 @@ export default function AllStockV2() {
         <p className="mt-6 text-sm text-slate-500">Nothing here yet.</p>
       )}
 
-      <ul className="mt-3 space-y-2">
+      <ul className="mt-3 grid grid-cols-1 gap-2 lg:grid-cols-2 2xl:grid-cols-3">
         {shown.map((row) => (
           <li key={row._id}>
             <button

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import SheetShell from './SheetShell.jsx';
+import UnitPicker from './UnitPicker.jsx';
 import { createIngredient, updateIngredient, deleteIngredient } from '../../../../api/stockV2.js';
 
 const LOCATIONS = ['unassigned', 'walk-in', 'dry-store', 'bar', 'counter', 'prep-line'];
@@ -103,8 +104,8 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
       <div className="mt-3 grid grid-cols-2 gap-2">
         <div>
           <label className="block text-xs font-medium text-slate-600" htmlFor="ing-unit">Unit</label>
-          <input id="ing-unit" value={form.unit} onChange={set('unit')}
-                 className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400" />
+          <UnitPicker id="ing-unit" value={form.unit}
+                      onChange={(unit) => setForm((f) => ({ ...f, unit }))} />
         </div>
         <div>
           <label className="block text-xs font-medium text-slate-600" htmlFor="ing-par">Par</label>

@@ -70,8 +70,11 @@ describe('closing the register', () => {
   it('will not submit while something is still to count, and says so', async () => {
     renderScreen();
     await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: /submit/i })).toBeDisabled();
-    expect(screen.getByTestId('submit-hint')).toHaveTextContent('0 of 1');
+    expect(screen.getByRole('button', { name: /close the day/i })).toBeDisabled();
+    // The bar names the BLOCKER, not the progress — progress has its own bar at
+    // the top of the screen, and saying "0 of 1" in both places told the
+    // operator how far along they were twice and what to do about it never.
+    expect(screen.getByTestId('submit-hint')).toHaveTextContent('1 still to count');
   });
 
   it('submits once everything is counted, and reloads the now-submitted register', async () => {
@@ -89,7 +92,7 @@ describe('closing the register', () => {
       .mockResolvedValueOnce({ data: { ...counted, status: 'submitted' } });
 
     renderScreen();
-    await waitFor(() => expect(screen.getByRole('button', { name: /submit/i })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: /close the day/i })).toBeEnabled());
 
     // The screen derives its working date from the browser's own clock
     // (`todayKey()` in DailyRegisterV2.jsx), not from `payload.date` — so the
@@ -99,34 +102,54 @@ describe('closing the register', () => {
     // suite runs instead of only the one day a hardcoded literal would name.
     const initialGetUrl = mockGet.mock.calls[0][0];
 
-    fireEvent.click(screen.getByRole('button', { name: /submit/i }));
+    fireEvent.click(screen.getByRole('button', { name: /close the day/i }));
     await waitFor(() => expect(mockPost).toHaveBeenCalled());
     expect(mockPost.mock.calls[0][0]).toBe(`${initialGetUrl}/submit`);
 
     // Proves the reload actually happened and its result reached the screen.
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByRole('button', { name: /reopen/i })).toBeInTheDocument());
-    expect(screen.queryByRole('button', { name: /submit/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /close the day/i })).not.toBeInTheDocument();
+  });
+
+  it('refuses to close while an AMBER row is unexplained — the server gate, mirrored', async () => {
+    // requiresReason() in server/src/services/v2/variance.js is amber OR red, and
+    // submitRegister refuses on it. The bar used to enable Close on
+    // count-completeness alone and count only `summary.red`, so an unexplained
+    // amber row produced a live button and a 400 after the walk was over.
+    mockGet.mockResolvedValue({
+      data: payload({
+        rows: [row({ counted: 4.3, variance: 0.2, variancePercent: 4.4, band: 'amber' })],
+        summary: { due: 1, total: 187, counted: 1, amber: 1, red: 0 },
+      }),
+    });
+    renderScreen();
+    await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /close the day/i })).toBeDisabled();
+    expect(screen.getByTestId('submit-hint')).toHaveTextContent('1 row needs a reason');
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it('surfaces a server refusal and leaves the register genuinely open', async () => {
     mockGet.mockResolvedValue({
       data: payload({
-        rows: [row({ counted: 4, variance: 0.5, variancePercent: 6.7, band: 'red' })],
+        rows: [row({
+          counted: 4, variance: 0.5, variancePercent: 6.7, band: 'red', varianceReason: 'wastage',
+        })],
         summary: { due: 1, total: 187, counted: 1, amber: 0, red: 1 },
       }),
     });
-    mockPost.mockRejectedValueOnce({ response: { data: { error: 'A reason is needed for: Paneer' } } });
+    mockPost.mockRejectedValueOnce({ response: { data: { error: 'Someone else reopened this register' } } });
 
     renderScreen();
-    await waitFor(() => expect(screen.getByRole('button', { name: /submit/i })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: /submit/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /close the day/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /close the day/i }));
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('A reason is needed for: Paneer'));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Someone else reopened this register'));
     // The register itself must still be open — Submit still offered, not
     // silently swapped for Reopen by a handler that updates local state
     // regardless of what the server actually did.
-    expect(screen.getByRole('button', { name: /submit/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /close the day/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /reopen/i })).not.toBeInTheDocument();
   });
 
@@ -140,7 +163,7 @@ describe('closing the register', () => {
     });
     renderScreen();
     await waitFor(() => expect(screen.getByRole('button', { name: /reopen/i })).toBeInTheDocument());
-    expect(screen.queryByRole('button', { name: /submit/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /close the day/i })).not.toBeInTheDocument();
   });
 
   it('a manager is not offered Reopen', async () => {

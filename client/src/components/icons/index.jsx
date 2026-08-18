@@ -176,6 +176,18 @@ export function IconRoom() {
   );
 }
 
+// Daily register — a calendar with a tick. Deliberately NOT the clipboard:
+// Inventory already owns that shape, and two clipboards in one sidebar section
+// is how a nav stops being scannable.
+export function IconDailyRegister() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 14l2 2 4-4" />
+    </svg>
+  );
+}
+
 export function IconClipboardList() {
   return (
     <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
