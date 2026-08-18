@@ -60,7 +60,11 @@ export const metadata = {
   alternates: {
     canonical: "/",
   },
-  verification: {},
+  // Next renders this as <meta name="google-site-verification" ...> in <head>,
+  // which is what Search Console's HTML-tag method looks for.
+  verification: {
+    google: "oVBM8WHcroHJYVxPFa1Uq1ooiHLtbGhHdoCjdHQ_KPE",
+  },
 };
 
 export default function RootLayout({ children }) {
@@ -74,6 +78,19 @@ export default function RootLayout({ children }) {
           src="https://plausible.io/js/script.js"
           strategy="afterInteractive"
         />
+        {/* Google Analytics 4. `afterInteractive` is next/script's equivalent of
+            the snippet's `async` — Next owns the loading, so the attribute is
+            not repeated here. Runs alongside Plausible, not instead of it. */}
+        <Script
+          src="https://www.googletagmanager.com/gtag/js?id=G-V5CKS4VCMM"
+          strategy="afterInteractive"
+        />
+        <Script id="ga4" strategy="afterInteractive">
+          {`window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', 'G-V5CKS4VCMM');`}
+        </Script>
       </body>
     </html>
   );
