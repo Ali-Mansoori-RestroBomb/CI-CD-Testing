@@ -17,6 +17,16 @@ vi.mock('../../../api/ops.js', () => ({
   createOpsProcess: vi.fn(),
   updateOpsProcess: vi.fn(),
   deleteOpsProcess: vi.fn(),
+  // ADDED (assigned tasks): OpsPage now loads and renders the Tasks tab from
+  // this same module. vi.mock's factory REPLACES the module, so an export
+  // missing here is `undefined` at the call site, not a passthrough.
+  listOpsTasks: vi.fn(),
+  createOpsTask: vi.fn(),
+  submitOpsTask: vi.fn(),
+  reviewOpsTask: vi.fn(),
+  listOpsTaskTemplates: vi.fn(),
+  saveOpsTaskTemplate: vi.fn(),
+  deleteOpsTaskTemplate: vi.fn(),
 }));
 vi.mock('../../../api/staff.js', () => ({
   listStaffNames: vi.fn(),
@@ -25,7 +35,7 @@ vi.mock('../../../store/authStore.js', () => ({
   useAuthStore: (sel) => sel({ user: { restaurantId: 'rest1', role: 'owner' } }),
 }));
 
-import { getOpsToday, listOpsProcesses } from '../../../api/ops.js';
+import { getOpsToday, listOpsProcesses, listOpsTasks } from '../../../api/ops.js';
 import { listStaffNames } from '../../../api/staff.js';
 import OpsPage from '../../../pages/owner/OpsPage.jsx';
 import StaffPreview from '../StaffPreview.jsx';
@@ -207,6 +217,7 @@ describe('StaffPreview and OpsPage agree on section order and membership (no dri
   beforeEach(() => {
     vi.clearAllMocks();
     listOpsProcesses.mockResolvedValue({ processes: [] });
+    listOpsTasks.mockResolvedValue({ tasks: [] });   // the Tasks tab loads on every mount
     listStaffNames.mockResolvedValue({ data: [] });
   });
 

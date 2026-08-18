@@ -27,3 +27,26 @@ export const updateOpsProcess = (rid, pid, body) =>
   axiosInstance.patch(`/restaurants/${rid}/ops/processes/${pid}`, body).then((r) => r.data);
 export const deleteOpsProcess = (rid, pid) =>
   axiosInstance.delete(`/restaurants/${rid}/ops/processes/${pid}`).then((r) => r.data);
+
+// ── Assigned tasks ─────────────────────────────────────────────────────────
+// A job, as opposed to a checklist tick: assigned to a person or a role,
+// submitted with proof, reviewed, and flagged back if it is wrong.
+
+export const listOpsTasks = (rid, date) =>
+  axiosInstance.get(`/restaurants/${rid}/ops/tasks`, { params: date ? { date } : {} }).then((r) => r.data);
+export const createOpsTask = (rid, body) =>
+  axiosInstance.post(`/restaurants/${rid}/ops/tasks`, body).then((r) => r.data);
+export const submitOpsTask = (rid, taskId, body) =>
+  axiosInstance.post(`/restaurants/${rid}/ops/tasks/${taskId}/submit`, body).then((r) => r.data);
+export const reviewOpsTask = (rid, taskId, body) =>
+  axiosInstance.post(`/restaurants/${rid}/ops/tasks/${taskId}/review`, body).then((r) => r.data);
+
+export const listOpsTaskTemplates = (rid) =>
+  axiosInstance.get(`/restaurants/${rid}/ops/task-templates`).then((r) => r.data);
+export const saveOpsTaskTemplate = (rid, body, tplId) =>
+  (tplId
+    ? axiosInstance.patch(`/restaurants/${rid}/ops/task-templates/${tplId}`, body)
+    : axiosInstance.post(`/restaurants/${rid}/ops/task-templates`, body)
+  ).then((r) => r.data);
+export const deleteOpsTaskTemplate = (rid, tplId) =>
+  axiosInstance.delete(`/restaurants/${rid}/ops/task-templates/${tplId}`).then((r) => r.data);

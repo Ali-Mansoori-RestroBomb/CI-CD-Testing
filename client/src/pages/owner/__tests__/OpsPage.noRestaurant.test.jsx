@@ -16,6 +16,20 @@ vi.mock('../../../api/ops.js', () => ({
   getOpsToday: vi.fn(),
   tickOpsEntry: vi.fn(),
   uploadOpsPhoto: vi.fn(),
+  // vi.mock's factory REPLACES the module, so an export missing here is
+  // `undefined` at the call site rather than a passthrough. OpsPage imports
+  // these for the Tasks tab.
+  listOpsTasks: vi.fn(),
+  createOpsTask: vi.fn(),
+  submitOpsTask: vi.fn(),
+  reviewOpsTask: vi.fn(),
+  listOpsProcesses: vi.fn(),
+  createOpsProcess: vi.fn(),
+  updateOpsProcess: vi.fn(),
+  deleteOpsProcess: vi.fn(),
+}));
+vi.mock('../../../api/staff.js', () => ({
+  listStaffNames: vi.fn(),
 }));
 vi.mock('../../../store/authStore.js', () => ({
   useAuthStore: (sel) => sel({ user: null }),

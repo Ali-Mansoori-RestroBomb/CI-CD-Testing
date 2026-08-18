@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { getOpsToday, tickOpsEntry, uploadOpsPhoto } from '../../api/ops.js';
+import { getOpsToday, tickOpsEntry, uploadOpsPhoto, listOpsTasks, createOpsTask, submitOpsTask, reviewOpsTask } from '../../api/ops.js';
+import { listStaffNames } from '../../api/staff.js';
 import { useAuthStore } from '../../store/authStore.js';
 import Card from '../../components/ui/Card.jsx';
 import Button from '../../components/ui/Button.jsx';
@@ -10,6 +11,8 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconClipboardList } from '../../components/icons/index.jsx';
 import OpsBuilder from '../../components/ops/OpsBuilder.jsx';
+import TaskList from '../../components/ops/TaskList.jsx';
+import TaskComposer from '../../components/ops/TaskComposer.jsx';
 import { groupIntoSections } from '../../utils/opsSections.js';
 
 const todayYmd = () => new Date().toLocaleDateString('en-CA'); // browser-local 'YYYY-MM-DD'
@@ -202,6 +205,10 @@ export default function OpsPage() {
   // cashier or kitchen account can use it (task-8 brief, "things the brief
   // does not tell you", point 4): the tab simply isn't offered.
   const canBuild = user?.role === 'owner' || user?.role === 'manager';
+  // Assigning and reviewing are owner/manager work; DOING an assigned job is
+  // not, so the Tasks tab itself is offered to everyone — see the route gates
+  // in ops.routes.js, which split the same way.
+  const canAssign = canBuild;
   const [activeTab, setActiveTab] = useState('today');
 
   const [date, setDate] = useState(todayYmd);
@@ -210,6 +217,14 @@ export default function OpsPage() {
   const [pageError, setPageError] = useState('');
   const [rowErrors, setRowErrors] = useState({});
   const [submitting, setSubmitting] = useState({});
+
+  // Assigned tasks. Loaded separately from the checklist, because a job and a
+  // tick are different work with different lifecycles — see the ops
+  // assigned-tasks spec for why they were deliberately not merged.
+  const [tasks, setTasks] = useState([]);
+  const [staff, setStaff] = useState([]);
+  const [taskError, setTaskError] = useState('');
+  const [busyTaskId, setBusyTaskId] = useState(null);
 
   const load = useCallback(() => {
     // Same guard as the sibling this page's restaurantId sourcing was copied
@@ -233,6 +248,63 @@ export default function OpsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const loadTasks = useCallback(() => {
+    if (!restaurantId) return;
+    setTaskError('');
+    listOpsTasks(restaurantId, date)
+      .then((data) => setTasks(data?.tasks || []))
+      .catch((err) => {
+        setTasks([]);
+        setTaskError(err?.response?.data?.error || 'Could not load tasks.');
+      });
+  }, [restaurantId, date]);
+
+  useEffect(() => {
+    loadTasks();
+  }, [loadTasks]);
+
+  // Only an owner or manager assigns work, so only they need the people list.
+  useEffect(() => {
+    if (!restaurantId || !canAssign) return;
+    listStaffNames(restaurantId)
+      .then((data) => setStaff(data?.staff || data || []))
+      .catch(() => setStaff([]));   // the composer still works with roles alone
+  }, [restaurantId, canAssign]);
+
+  const handleCreateTask = (body) => {
+    setBusyTaskId('new');
+    createOpsTask(restaurantId, body)
+      .then(loadTasks)
+      .catch((err) => setTaskError(err?.response?.data?.error || 'Could not create that task.'))
+      .finally(() => setBusyTaskId(null));
+  };
+
+  const handleSubmitTask = async (taskId, { note, photoFile }) => {
+    setBusyTaskId(taskId);
+    setTaskError('');
+    try {
+      // The photo goes through the SAME endpoint the checklist uses — no
+      // second upload path, and no second place for the multipart header to
+      // be got wrong.
+      const photoUrls = photoFile ? [(await uploadOpsPhoto(restaurantId, photoFile)).url] : [];
+      await submitOpsTask(restaurantId, taskId, { note, photoUrls });
+      loadTasks();
+    } catch (err) {
+      setTaskError(err?.response?.data?.error || 'Could not hand that in.');
+    } finally {
+      setBusyTaskId(null);
+    }
+  };
+
+  const handleReviewTask = (taskId, body) => {
+    setBusyTaskId(taskId);
+    setTaskError('');
+    reviewOpsTask(restaurantId, taskId, body)
+      .then(loadTasks)
+      .catch((err) => setTaskError(err?.response?.data?.error || 'Could not save that review.'))
+      .finally(() => setBusyTaskId(null));
+  };
 
   // Flatten every run's entries into one list, tagged with which run (and
   // process) they belong to — a task row needs its parent run's id to tick,
@@ -310,20 +382,36 @@ export default function OpsPage() {
     <div className={`mx-auto ${activeTab === 'build' ? 'max-w-4xl' : 'max-w-2xl'}`}>
       <PageHeader
         title="Operations"
-        description={activeTab === 'build' ? 'Set up the daily checklist staff will tick off.' : "Today's checklist for the outlet."}
+        description={
+          activeTab === 'build' ? 'Set up the daily checklist staff will tick off.'
+            : activeTab === 'tasks' ? 'Jobs assigned to a person or a role, with proof coming back.'
+            : "Today's checklist for the outlet."
+        }
       />
 
-      {canBuild && (
-        <div className="mb-5 flex gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('today')}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
-              activeTab === 'today' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-            }`}
-          >
-            Today
-          </button>
+      {/* The tab bar is offered to EVERYONE now, not just owner/manager: a
+          cashier has their own assigned jobs to hand in, so hiding the bar
+          from them would hide their own work. Build stays owner/manager. */}
+      <div className="mb-5 flex gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab('today')}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            activeTab === 'today' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          Today
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('tasks')}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            activeTab === 'tasks' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          Tasks
+        </button>
+        {canBuild && (
           <button
             type="button"
             onClick={() => setActiveTab('build')}
@@ -333,11 +421,33 @@ export default function OpsPage() {
           >
             Build
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {activeTab === 'build' ? (
         <OpsBuilder restaurantId={restaurantId} />
+      ) : activeTab === 'tasks' ? (
+        <>
+          <div className="mb-5 flex items-center gap-2">
+            <label htmlFor="ops-tasks-date" className="shrink-0 text-sm font-medium text-gray-700">Date</label>
+            <input
+              id="ops-tasks-date"
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+            />
+          </div>
+          {taskError && <Alert variant="error" className="mb-6">{taskError}</Alert>}
+          {canAssign && <TaskComposer staff={staff} onCreate={handleCreateTask} busy={busyTaskId === 'new'} />}
+          <TaskList
+            tasks={tasks}
+            canReview={canAssign}
+            onSubmit={handleSubmitTask}
+            onReview={handleReviewTask}
+            busyId={busyTaskId}
+          />
+        </>
       ) : (
         <>
           <div className="mb-5 flex items-center gap-2">
