@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { listGroupTasks, createGroupTask, getGroupMe } from '../../api/group.js';
+import { listGroupTasks, createGroupTask, getGroupCompliance, getGroupMe } from '../../api/group.js';
+import ComplianceReport from '../../components/ops/ComplianceReport.jsx';
 
 /**
  * Operations across the chain.
@@ -196,12 +197,111 @@ function Composer({ branches, onCreate, busy }) {
   );
 }
 
+/**
+ * One branch's line in the ranking.
+ *
+ * A branch that failed to load and a branch that has not turned Operations on
+ * are rendered as their own thing — never as 0%. Showing either as a score
+ * would put a branch doing nothing wrong at the bottom of the COO's list.
+ */
+function ComplianceRow({ branch, onOpen }) {
+  if (branch.error || branch.notEnabled) {
+    return (
+      <li
+        data-testid={`branch-unscored-${branch.restaurantId}`}
+        className="flex items-center justify-between gap-3 border-t border-gray-100 py-3 text-sm"
+      >
+        <span className="font-medium text-gray-800">{branch.name}</span>
+        <span className="text-xs text-gray-500">
+          {branch.error ? `Could not be read — ${branch.error}` : 'Not using Operations yet'}
+        </span>
+      </li>
+    );
+  }
+
+  const rate = branch.totals?.rate;
+  return (
+    <li data-testid="branch-rate" className="border-t border-gray-100 py-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => onOpen(branch)}
+          className="min-w-0 truncate text-sm font-medium text-primary-700 underline"
+        >
+          Open {branch.name}
+        </button>
+        <span className="shrink-0 text-sm text-gray-700">
+          {typeof rate === 'number' ? `${rate}%` : 'No work was due'}
+          {/* The denominator, always — an 8-item branch and a 200-item branch
+              are not comparable on rate alone. */}
+          <span className="ml-2 text-xs text-gray-400">
+            {branch.totals?.done ?? 0} of {branch.totals?.owed ?? 0}
+          </span>
+        </span>
+      </div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-100">
+        <div className="h-full rounded-full bg-primary-500" style={{ width: `${typeof rate === 'number' ? rate : 0}%` }} />
+      </div>
+      {branch.totals?.neverFired ? (
+        <p className="mt-1 text-xs text-warning-800">{branch.totals.neverFired} never fired, not counted</p>
+      ) : null}
+    </li>
+  );
+}
+
+function Compliance({ data, error, onOpen, open, onBack }) {
+  if (error) return <p role="alert" className="rounded-lg bg-danger-50 px-4 py-3 text-sm text-danger-700">{error}</p>;
+  if (!data) return null;
+
+  if (open) {
+    return (
+      <div>
+        <button type="button" onClick={onBack} className="mb-3 text-sm text-primary-700 underline">
+          Back to all branches
+        </button>
+        <h2 className="mb-3 text-lg font-semibold text-gray-900">{open.name}</h2>
+        {/* The SAME component the outlet's own Report tab renders. One
+            aggregation, one presentation — they cannot drift apart. */}
+        <ComplianceReport report={open.report} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-4">
+      <div data-testid="chain-rate" className="flex items-baseline justify-between gap-3">
+        <h2 className="text-sm font-semibold text-gray-900">Branches by completion</h2>
+        <span className="text-sm text-gray-700">
+          {typeof data.chainRate === 'number' ? `${data.chainRate}%` : '—'}
+          <span className="ml-2 text-xs text-gray-400">
+            across {data.scoredCount} of {data.branches.length}
+          </span>
+        </span>
+      </div>
+      <p className="mt-0.5 text-xs text-gray-500">
+        Branches that could not be read, or are not using Operations, are excluded from the average.
+      </p>
+      <ul className="mt-2">
+        {data.branches.map((b) => <ComplianceRow key={b.restaurantId} branch={b} onOpen={onOpen} />)}
+      </ul>
+    </div>
+  );
+}
+
 export default function GroupOperations() {
   const [date, setDate] = useState(todayYmd);
   const [data, setData] = useState(null);
   const [writable, setWritable] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState('tasks');
+  const [compliance, setCompliance] = useState(null);
+  // Compliance has its OWN range. The date picker above it belongs to Tasks,
+  // which is a single day; reusing it collapsed a 30-day report into one day.
+  const [cFrom, setCFrom] = useState('');
+  const [cTo, setCTo] = useState('');
+  const [complianceError, setComplianceError] = useState('');
+  const [openBranch, setOpenBranch] = useState(null);
 
   const load = useCallback(() => {
     setError('');
@@ -214,6 +314,25 @@ export default function GroupOperations() {
   }, [date]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Loaded only when the tab is opened: this is a 30-day aggregation across
+  // every branch, and it has no business running on the Tasks screen.
+  useEffect(() => {
+    if (tab !== 'compliance') return;
+    setComplianceError('');
+    getGroupCompliance(cFrom, cTo)
+      .then((d) => {
+        setCompliance(d);
+        // The server owns the default window; adopt it so the inputs show the
+        // range the numbers are actually over.
+        if (!cFrom && d?.from) setCFrom(d.from);
+        if (!cTo && d?.to) setCTo(d.to);
+      })
+      .catch((err) => {
+        setCompliance(null);
+        setComplianceError(err?.response?.data?.error || 'Could not load compliance.');
+      });
+  }, [tab, cFrom, cTo]);
 
   useEffect(() => {
     getGroupMe()
@@ -236,7 +355,7 @@ export default function GroupOperations() {
           <h1 className="text-xl font-semibold text-gray-900">Operations</h1>
           <p className="text-sm text-gray-500">Work assigned into your branches, and what came back.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className={`flex items-center gap-2 ${tab === 'compliance' ? 'hidden' : ''}`}>
           <label htmlFor="gt-date" className="text-sm font-medium text-gray-700">Date</label>
           <input
             id="gt-date" type="date" value={date} onChange={(e) => setDate(e.target.value)}
@@ -245,6 +364,51 @@ export default function GroupOperations() {
         </div>
       </div>
 
+      <div className="mb-5 flex gap-2">
+        <button
+          type="button"
+          onClick={() => setTab('tasks')}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            tab === 'tasks' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          Tasks
+        </button>
+        <button
+          type="button"
+          onClick={() => { setTab('compliance'); setOpenBranch(null); }}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            tab === 'compliance' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          Compliance
+        </button>
+      </div>
+
+      {tab === 'compliance' ? (
+        <>
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <label htmlFor="gc-from" className="text-sm font-medium text-gray-700">From</label>
+          <input
+            id="gc-from" type="date" value={cFrom} onChange={(e) => setCFrom(e.target.value)}
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+          />
+          <label htmlFor="gc-to" className="text-sm font-medium text-gray-700">To</label>
+          <input
+            id="gc-to" type="date" value={cTo} onChange={(e) => setCTo(e.target.value)}
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+          />
+        </div>
+        <Compliance
+          data={compliance}
+          error={complianceError}
+          open={openBranch}
+          onOpen={setOpenBranch}
+          onBack={() => setOpenBranch(null)}
+        />
+        </>
+      ) : (
+      <>
       {error ? <p role="alert" className="mb-4 rounded-lg bg-danger-50 px-4 py-3 text-sm text-danger-700">{error}</p> : null}
 
       <div className="mb-4">
@@ -261,6 +425,8 @@ export default function GroupOperations() {
           </div>
         </>
       ) : null}
+      </>
+      )}
     </div>
   );
 }

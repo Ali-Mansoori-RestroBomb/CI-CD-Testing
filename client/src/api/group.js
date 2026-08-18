@@ -87,3 +87,7 @@ export const listGroupTasks = (date) =>
   axiosInstance.get('/group/operations/tasks', { params: date ? { date } : {} }).then((r) => r.data);
 export const createGroupTask = (body) =>
   axiosInstance.post('/group/operations/tasks', body).then((r) => r.data);
+export const getGroupCompliance = (from, to) =>
+  axiosInstance.get('/group/operations/compliance', {
+    params: { ...(from ? { from } : {}), ...(to ? { to } : {}) },
+  }).then((r) => r.data);
