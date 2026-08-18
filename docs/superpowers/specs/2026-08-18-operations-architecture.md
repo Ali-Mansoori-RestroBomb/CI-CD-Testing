@@ -180,11 +180,12 @@ different dish.
 
 | | Spec |
 |---|---|
-| One-off assigned tasks (`OpsTask`) — create, assign, notify, photo, flag | `2026-08-18-ops-assigned-tasks` |
+| Assigned tasks — one-off **and recurring**, notify, photo, review, flag, per-task history; then the report; then a silent recorded award | `2026-08-18-ops-assigned-tasks` |
 
-### Agreed, not yet specced
-
-- **Chain template push-down** — one operating standard applied to selected branches
+That spec **supersedes the ordering below**: what were items 1, 2 and 4 collapse into its
+three stages, because an award cannot rank people on work that lives in three shapes. The
+daily checklist deliberately stays a checklist — see its "the daily checklist stays what it
+is" section.
 
 ### Not started, no design
 
