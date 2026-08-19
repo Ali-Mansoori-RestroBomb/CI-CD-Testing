@@ -32,9 +32,28 @@ beforeEach(() => {
   mockSave.mockResolvedValue(payload([]));
 });
 
-const open = () => render(
-  <RecipeEditorSheet target={TARGET} restaurantId="r1" ingredients={INGREDIENTS} onClose={vi.fn()} onSaved={vi.fn()} />,
-);
+// Returns the onClose/onSaved mocks so a test can assert on them, not just
+// pass them through — needed to prove a failed save leaves the sheet open.
+const open = () => {
+  const onClose = vi.fn();
+  const onSaved = vi.fn();
+  render(
+    <RecipeEditorSheet target={TARGET} restaurantId="r1" ingredients={INGREDIENTS} onClose={onClose} onSaved={onSaved} />,
+  );
+  return { onClose, onSaved };
+};
+
+// Renders with a caller-supplied target (bill / order_type scopes have no
+// `variantOptions` and use their own id/match), for the scope-routing tests.
+const openAs = (target, lines) => {
+  mockGet.mockResolvedValue(payload(lines));
+  const onClose = vi.fn();
+  const onSaved = vi.fn();
+  render(
+    <RecipeEditorSheet target={target} restaurantId="r1" ingredients={INGREDIENTS} onClose={onClose} onSaved={onSaved} />,
+  );
+  return { onClose, onSaved };
+};
 
 describe('RecipeEditorSheet', () => {
   it('loads the dish rule and shows its lines under Ingredients', async () => {
@@ -85,10 +104,13 @@ describe('RecipeEditorSheet', () => {
     mockSave.mockRejectedValueOnce({
       response: { data: { error: 'A variant condition cannot be used on a bill rule — it is collected once per order.' } },
     });
-    open();
+    const { onClose } = open();
     await waitFor(() => expect(screen.getByDisplayValue('0.2')).toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/collected once per order/i));
+    // A refused save must leave the sheet open — the owner needs to see the
+    // message and fix the rule, not have it vanish out from under them.
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('adds a line', async () => {
@@ -96,5 +118,33 @@ describe('RecipeEditorSheet', () => {
     await waitFor(() => expect(screen.getByDisplayValue('0.2')).toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: /add ingredient/i }));
     expect(screen.getAllByLabelText(/^ingredient$/i).length).toBe(2);
+  });
+
+  it('a bill-scope target files its lines under Packaging, never Ingredients', async () => {
+    // `bill` rules describe what rides on every order, not a dish's own
+    // ingredients — even an unconditioned line belongs on Packaging.
+    openAs(
+      { kind: 'bill', id: '', name: 'Every order' },
+      [{ ingredientId: 'i2', name: 'Delivery box', qty: 1, unit: 'piece', variants: null, when: { orderType: null, variantKey: null } }],
+    );
+    // Starts on Ingredients — nothing renders there for a bill rule.
+    await waitFor(() => expect(screen.getByText(/consumes nothing yet/i)).toBeInTheDocument());
+    expect(screen.queryByDisplayValue('1')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: /packaging/i }));
+    expect(screen.getByDisplayValue('1')).toBeInTheDocument();
+  });
+
+  it('an order_type-scope target files its lines under Packaging, never Ingredients', async () => {
+    // An order_type line can never carry a `when` at all (its `match` already
+    // names the order type) — isConditioned alone would make Packaging
+    // permanently empty for this scope.
+    openAs(
+      { kind: 'order_type', id: 'delivery', name: 'Delivery' },
+      [{ ingredientId: 'i2', name: 'Delivery box', qty: 1, unit: 'piece', variants: null, when: { orderType: null, variantKey: null } }],
+    );
+    await waitFor(() => expect(screen.getByText(/consumes nothing yet/i)).toBeInTheDocument());
+    expect(screen.queryByDisplayValue('1')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: /packaging/i }));
+    expect(screen.getByDisplayValue('1')).toBeInTheDocument();
   });
 });

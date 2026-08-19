@@ -13,15 +13,32 @@ const TABS = [
 
 const isConditioned = (l) => !!(l.when?.orderType || l.when?.variantKey);
 
+// `bill` rules describe what rides on every order and `order_type` rules
+// describe what rides on one order type — neither is a dish's own recipe, so
+// every line in either belongs to Packaging, whether or not it carries a
+// `when`. This is not symmetric with the `item`/`category`/`option` case:
+// verified against the refusal rules in server/src/models/v2/Recipe.js:105-126,
+// a `bill` line MAY still carry `when.orderType` (e.g. "only on delivery"),
+// while an `order_type` line can carry no condition at all (its `match`
+// already names the order type; a variantKey could never fire either, since
+// both scopes are collected once per order with no variant in context). Using
+// `isConditioned` to route these scopes would leave an unconditioned `bill`
+// line stranded on Ingredients, and would make the Packaging tab permanently
+// empty for every `order_type` rule, since none of its lines can ever satisfy it.
+const PACKAGING_ONLY_SCOPES = new Set(['bill', 'order_type']);
+
 /**
  * One editor for everything a dish consumes.
  *
  * The three tabs are a VIEW over a single rule document, not three documents.
  * `recipes_v2` carries a unique (restaurantId, scope, match) index — a dish has
  * exactly one `item` rule — so the Ingredients tab and the Packaging tab are two
- * lenses on the same `lines` array, filtered by whether a line carries a
- * condition. That is why `save` always sends the WHOLE array: sending only the
- * visible tab's lines would delete the other tab's work on every save.
+ * lenses on the same `lines` array. For an `item`/`category`/`option` rule the
+ * lens is "does this line carry a `when`" (see `isConditioned`); for a `bill` or
+ * `order_type` rule every line is packaging by definition (see
+ * `PACKAGING_ONLY_SCOPES` above). Either way `save` always sends the WHOLE
+ * array: sending only the visible tab's lines would delete the other tab's
+ * work on every save.
  */
 export default function RecipeEditorSheet({ target, restaurantId, ingredients, onClose, onSaved }) {
   const scope = SCOPE_FOR[target.kind];
@@ -41,9 +58,12 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
     return () => { alive = false; };
   }, [restaurantId, scope, target.id]);
 
-  const shown = useMemo(() => (
-    tab === 'packaging' ? lines.filter(isConditioned) : lines.filter((l) => !isConditioned(l))
-  ), [lines, tab]);
+  const shown = useMemo(() => {
+    if (PACKAGING_ONLY_SCOPES.has(scope)) {
+      return tab === 'packaging' ? lines : [];
+    }
+    return tab === 'packaging' ? lines.filter(isConditioned) : lines.filter((l) => !isConditioned(l));
+  }, [lines, tab, scope]);
 
   const replace = useCallback((line, next) => {
     setLines((all) => all.map((l) => (l === line ? next : l)));
