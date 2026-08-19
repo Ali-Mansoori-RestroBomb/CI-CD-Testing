@@ -54,9 +54,20 @@ describe('coverageFor', () => {
     // These fire on modifiers and once per order. A dish whose only "rule" is a
     // carry bag still consumes nothing when it sells, which is the whole point
     // of this screen.
+    //
+    // Two of the five rules below collide with this dish's own identity ON
+    // PURPOSE: the `bill` rule's match equals the dish's CATEGORY, and one
+    // `option` rule's match equals the dish's own ID. If the scope filter were
+    // ever missing or wrong — the Mongo `$in`, or the identity-set `.filter()`
+    // in recipeCoverage.js — either of these would land in `byCategory`/`byItem`
+    // and flip this dish to covered. A fixture whose values can never coincide
+    // with the dish's own id/category can't tell "scope correctly excluded"
+    // apart from "scope filter is entirely absent" — this one can, and does.
     const d = await dish('Sandwich');
     await Recipe.create({ restaurantId: RID, scope: 'option', match: 'Extra cheese', lines: [] });
+    await Recipe.create({ restaurantId: RID, scope: 'option', match: String(d._id), lines: [] });
     await Recipe.create({ restaurantId: RID, scope: 'bill', match: '', lines: [] });
+    await Recipe.create({ restaurantId: RID, scope: 'bill', match: CAT, lines: [] });
     await Recipe.create({ restaurantId: RID, scope: 'order_type', match: 'delivery', lines: [] });
     const res = await coverage.coverageFor(RID);
     assert.equal(res.covered, 0);
