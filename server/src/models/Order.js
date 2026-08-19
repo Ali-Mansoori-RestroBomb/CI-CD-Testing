@@ -321,6 +321,18 @@ const OrderSchema = new Schema(
             modifiers: [String],
             specialInstructions: { type: String },
             stationName: { type: String },
+            /**
+             * Station routing (#30) resolves by named dish -> category -> course.
+             * Without these, a reprint (which replays THIS snapshot, not
+             * order.items) can only ever match by stationName/courseOrder —
+             * named-dish and category claims would silently fall back to the
+             * default printer on every reprint. Frozen at print time, same as
+             * every other field here: a reprint must not drift onto whatever
+             * the dish's category/course happen to be today.
+             */
+            menuItemId: { type: Schema.Types.ObjectId },
+            category: { type: String },
+            courseOrder: { type: Number },
           }],
           default: undefined,
         },

@@ -51,12 +51,21 @@ const textOf = (j) => Buffer.from(j.payloadBase64 ?? j.payload ?? '', 'base64')
   .toString('binary').replace(/\x1b[!aE][\s\S]/g, '').replace(/\x1d[BvV][\s\S]/g, '');
 
 describe('a station that claims a whole category', () => {
-  test('a line carrying that category prints on the station printer, not the default', async () => {
+  test('routing follows the LINE\'s own category, not a same-day recategorised MenuItem', async () => {
+    // Discriminating on purpose: the MenuItem is (now) filed under 'Starters',
+    // but this order line was punched back when the dish was 'Desserts' and its
+    // snapshot carries that. If the category passthrough in
+    // snapshotFromOrderItems were ever deleted, the line would have no category
+    // of its own, the backfill would kick in, and it would pull the CURRENT
+    // MenuItem category ('Starters') — routing to the wrong station. A test
+    // that only asserts against a matching MenuItem category can't tell a real
+    // passthrough from a lucky backfill; this one can.
     const DESSERTS_STATION = { name: 'Desserts', categories: ['Desserts'], printerKey: 'kot-dessert' };
-    await seedRestaurant([DESSERTS_STATION]);
+    const STARTERS_STATION = { name: 'Starters', categories: ['Starters'], printerKey: 'kot-starter' };
+    await seedRestaurant([DESSERTS_STATION, STARTERS_STATION]);
 
     const dessert = await MenuItem.create({
-      restaurantId: rid, name: 'Gulab Jamun', price: 90, category: 'Desserts', courseOrder: 4,
+      restaurantId: rid, name: 'Gulab Jamun', price: 90, category: 'Starters', courseOrder: 4,
     });
     const order = await Order.create({
       restaurantId: rid, orderNumber: 'ORD-1', orderType: 'counter', status: 'received', total: 90,
@@ -69,7 +78,7 @@ describe('a station that claims a whole category', () => {
     assert.equal(res.printed, true);
 
     const all = await jobs();
-    assert.deepEqual(all.map((j) => j.printerKey).sort(), ['kot-dessert'], 'the category claim must route the line to its station printer');
+    assert.deepEqual(all.map((j) => j.printerKey).sort(), ['kot-dessert'], 'the LINE\'s own category must win, not the MenuItem\'s current one');
     assert.match(textOf(all[0]), /Gulab Jamun/);
   });
 });
@@ -128,5 +137,68 @@ describe('legacy orders that predate the category field', () => {
     const all = await jobs();
     assert.deepEqual(all.map((j) => j.printerKey).sort(), ['kot-tandoor'], 'the legacy backfill path must still resolve courseOrder from MenuItem');
     assert.match(textOf(all[0]), /Paneer Tikka/);
+  });
+});
+
+describe('reprinting a KOT from its persisted snapshot', () => {
+  test('a named-dish line still reaches its station printer, not the default, on reprint', async () => {
+    // The Critical case: printOrderKOT persists Order.kotPrints[].itemSnapshot,
+    // and a reprint replays THAT (opts.items), never order.items again. If the
+    // itemSnapshot subschema doesn't carry menuItemId/category/courseOrder,
+    // Mongoose strict casting silently strips them on save, so the persisted
+    // snapshot forgets which dish each line was — a named-dish or category
+    // claim would resolve correctly on the FIRST print, then silently fall
+    // back to the default 'kot' printer on every reprint after.
+    const BAR_STATION = { name: 'Bar', menuItemIds: [], printerKey: 'kot-bar' };
+    await seedRestaurant([]);
+    const drink = await MenuItem.create({
+      restaurantId: rid, name: 'Mango Smoothie', price: 150, category: 'Beverages', courseOrder: 2,
+    });
+    await Restaurant.findByIdAndUpdate(rid, {
+      'settings.kitchen.stations': [{ ...BAR_STATION, menuItemIds: [drink._id] }],
+    });
+    restaurant = await Restaurant.findById(rid).lean();
+
+    const order = await Order.create({
+      restaurantId: rid, orderNumber: 'ORD-4', orderType: 'counter', status: 'received', total: 150,
+      items: [
+        { menuItemId: drink._id, name: 'Mango Smoothie', quantity: 1, price: 150, category: 'Beverages', courseOrder: 2 },
+      ],
+    });
+
+    // First print — auto-punch, snapshotted fresh from order.items.
+    const first = await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+    assert.equal(first.printed, true);
+    const firstJobs = await jobs();
+    assert.deepEqual(firstJobs.map((j) => j.printerKey).sort(), ['kot-bar'], 'sanity check: the first print routes correctly');
+
+    // Read back exactly what got persisted — this is what a reprint replays.
+    const fresh = await Order.findById(order._id).lean();
+    assert.equal(fresh.kotPrints.length, 1);
+    const persistedSnapshot = fresh.kotPrints[0].itemSnapshot;
+    assert.equal(
+      String(persistedSnapshot[0].menuItemId || ''),
+      String(drink._id),
+      'menuItemId must survive the round trip through Order.kotPrints[].itemSnapshot'
+    );
+
+    // Clear the print queue so the reprint's jobs are unambiguous.
+    await PrintJob.deleteMany({});
+
+    const reprint = await printOrderKOT(order, restaurant, {
+      triggeredBy: 'manual-reprint',
+      isReprint: true,
+      sequence: 1,
+      items: persistedSnapshot,
+    });
+    assert.equal(reprint.printed, true);
+
+    const reprintJobs = await jobs();
+    assert.deepEqual(
+      reprintJobs.map((j) => j.printerKey).sort(),
+      ['kot-bar'],
+      'a reprint replayed from the persisted snapshot must still route to the station printer, not fall back to the default'
+    );
+    assert.match(textOf(reprintJobs[0]), /Mango Smoothie/);
   });
 });

@@ -224,13 +224,18 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
 
   if (needsBackfill) {
     try {
-      const ids = (order.items || []).map((it) => it.menuItemId).filter(Boolean);
+      // Matched by the snapshot's OWN menuItemId, not by position against
+      // order.items — a Flash POS round ticket snapshots only the round's
+      // ADDED items (a subset of order.items), so index i on routedItems does
+      // not line up with index i on order.items. Every snapshot line already
+      // carries its own menuItemId (snapshotFromOrderItems), so there is a
+      // direct key to join on.
+      const ids = routedItems.map((snap) => snap.menuItemId).filter(Boolean);
       if (ids.length) {
         const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id courseOrder category').lean();
         const byId = new Map(menuItems.map((m) => [String(m._id), m]));
-        // Snapshots line up with order.items by index (both derive from it).
-        routedItems = routedItems.map((snap, i) => {
-          const menuItem = byId.get(String(order.items?.[i]?.menuItemId));
+        routedItems = routedItems.map((snap) => {
+          const menuItem = snap.menuItemId ? byId.get(String(snap.menuItemId)) : null;
           if (!menuItem) return snap;
           return {
             ...snap,
