@@ -4,9 +4,10 @@ import userEvent from '@testing-library/user-event';
 
 const mockList = vi.fn();
 const mockStock = vi.fn();
+const mockGetRecipe = vi.fn();
 vi.mock('../../../../../api/recipesV2.js', () => ({
   listRecipes: (...a) => mockList(...a),
-  getRecipe: vi.fn().mockResolvedValue({ data: { exists: false, lines: [] } }),
+  getRecipe: (...a) => mockGetRecipe(...a),
   saveRecipe: vi.fn(),
   deleteRecipe: vi.fn(),
 }));
@@ -20,6 +21,7 @@ import RecipesV2 from '../RecipesV2.jsx';
 beforeEach(() => {
   vi.clearAllMocks();
   mockStock.mockResolvedValue({ data: [{ _id: 'i1', name: 'Milk', unit: 'litre' }] });
+  mockGetRecipe.mockResolvedValue({ data: { exists: false, lines: [] } });
   mockList.mockResolvedValue({ data: {
     coverage: { covered: 12, uncovered: [
       { menuItemId: 'd9', name: 'Water Bottle', categoryName: 'Drinks' },
@@ -32,7 +34,10 @@ beforeEach(() => {
 describe('RecipesV2', () => {
   it('leads with what consumes nothing', async () => {
     render(<RecipesV2 />);
-    await waitFor(() => expect(screen.getByTestId('uncovered-count')).toHaveTextContent('2'));
+    // Exact match, not substring: the fixture's `covered: 12` would satisfy a
+    // substring check against '2' (toHaveTextContent('2')) even though the
+    // badge is supposed to show the UNCOVERED count, not the covered one.
+    await waitFor(() => expect(screen.getByTestId('uncovered-count')).toHaveTextContent(/^2$/));
     expect(screen.getByText('Water Bottle')).toBeInTheDocument();
     expect(screen.getByText('Chips')).toBeInTheDocument();
   });
@@ -52,6 +57,12 @@ describe('RecipesV2', () => {
     await waitFor(() => expect(screen.getByText('Water Bottle')).toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: /water bottle/i }));
     await waitFor(() => expect(screen.getByRole('tab', { name: /ingredients/i })).toBeInTheDocument());
+    // The tab bar renders the same three tabs no matter which target opened
+    // it, so it alone cannot prove the editor opened for THIS dish. Assert on
+    // the actual server call the sheet makes on mount: it must ask for the
+    // clicked dish's own recipe (scope 'item', match its menuItemId), not
+    // some other dish's.
+    expect(mockGetRecipe).toHaveBeenCalledWith('r1', 'item', 'd9');
   });
 
   it('lists the rules that do exist, with how many lines each carries', async () => {

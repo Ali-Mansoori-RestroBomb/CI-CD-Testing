@@ -65,8 +65,7 @@ export default function RecipesV2() {
                 {uncovered.length === 1 ? ' dish consumes nothing' : ' dishes consume nothing'}
               </p>
               <p className="mt-1 text-xs text-amber-800">
-                These sell without moving any stock. Give each one a recipe, or put its whole
-                category on one.
+                These sell without moving any stock. Tap one to give it a recipe.
               </p>
               <ul className="mt-3 flex flex-wrap gap-2">
                 {uncovered.map((u) => (
