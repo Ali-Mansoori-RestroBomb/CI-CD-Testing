@@ -1,0 +1,83 @@
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongod, MenuItem, Recipe, coverage;
+const RID = new mongoose.Types.ObjectId();
+const CAT = 'Drinks';   // MenuItem.category is a String, not a ref
+
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'recipeCoverageTest' });
+  MenuItem = (await import('../../models/MenuItem.js')).default;
+  Recipe = (await import('../../models/v2/Recipe.js')).default;
+  coverage = await import('./recipeCoverage.js');
+});
+after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+beforeEach(async () => { await MenuItem.deleteMany({}); await Recipe.deleteMany({}); });
+
+const dish = (name, extra = {}) => MenuItem.create({
+  restaurantId: RID, name, price: 100, category: CAT, ...extra,
+});
+
+describe('coverageFor', () => {
+  it('reports a dish with no rule at all as uncovered', async () => {
+    const d = await dish('Water Bottle');
+    const res = await coverage.coverageFor(RID);
+    assert.equal(res.covered, 0);
+    assert.deepEqual(res.uncovered.map((u) => String(u.menuItemId)), [String(d._id)]);
+    assert.equal(res.uncovered[0].name, 'Water Bottle');
+    assert.equal(res.uncovered[0].category, 'Drinks');
+  });
+
+  it('counts an item rule as coverage', async () => {
+    const d = await dish('Latte');
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: String(d._id), lines: [] });
+    const res = await coverage.coverageFor(RID);
+    assert.equal(res.covered, 1);
+    assert.deepEqual(res.uncovered, []);
+  });
+
+  it('counts a CATEGORY rule as coverage for every dish in it', async () => {
+    await dish('Espresso');
+    await dish('Cortado');
+    await Recipe.create({ restaurantId: RID, scope: 'category', match: CAT, lines: [] });
+    const res = await coverage.coverageFor(RID);
+    assert.equal(res.covered, 2);
+    assert.deepEqual(res.uncovered, []);
+  });
+
+  it('does NOT count option, bill or order_type rules as dish coverage', async () => {
+    // These fire on modifiers and once per order. A dish whose only "rule" is a
+    // carry bag still consumes nothing when it sells, which is the whole point
+    // of this screen.
+    const d = await dish('Sandwich');
+    await Recipe.create({ restaurantId: RID, scope: 'option', match: 'Extra cheese', lines: [] });
+    await Recipe.create({ restaurantId: RID, scope: 'bill', match: '', lines: [] });
+    await Recipe.create({ restaurantId: RID, scope: 'order_type', match: 'delivery', lines: [] });
+    const res = await coverage.coverageFor(RID);
+    assert.equal(res.covered, 0);
+    assert.deepEqual(res.uncovered.map((u) => u.name), ['Sandwich']);
+  });
+
+  it('ignores another outlet entirely', async () => {
+    const OTHER = new mongoose.Types.ObjectId();
+    await MenuItem.create({ restaurantId: OTHER, name: 'Not ours', price: 10, category: CAT });
+    await dish('Ours');
+    const res = await coverage.coverageFor(RID);
+    assert.deepEqual(res.uncovered.map((u) => u.name), ['Ours']);
+  });
+
+  // No "skips inactive dishes" test: MenuItem has no isActive/archived field
+  // (checked server/src/models/MenuItem.js — no such path exists, and
+  // Mongoose strict mode silently drops unknown fields on create/save rather
+  // than persisting them). menu.controller.js's deleteItem hard-deletes via
+  // findOneAndDelete, so a dish that can't sell is never a row in this
+  // collection in the first place — coverageFor's plain `{ restaurantId }`
+  // query already can't see it. Confirmed empirically: creating a MenuItem
+  // with `isActive: false` and reading it back (both via the Mongoose model
+  // and via a raw collection.findOne) shows the field is simply absent.
+});
