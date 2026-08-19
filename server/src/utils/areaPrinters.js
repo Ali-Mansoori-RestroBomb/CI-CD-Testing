@@ -1,0 +1,54 @@
+/**
+ * Which printers an order's SERVICE AREA claims.
+ *
+ * Station routing (kotRouting.js) answers "what is in this order". This answers
+ * "where did it come from" — the hall or counter that took it. The two compose:
+ * a dish still prints at the station that cooks it, wherever it was ordered, and
+ * only the leftovers plus the bill follow the area.
+ *
+ * Every gap degrades to the global keys rather than dropping a slip: the flag
+ * off, no area on the order, an area matching nothing configured, or an area
+ * configured with no printer. A kitchen that is mid-setup must still print.
+ */
+
+export const DEFAULT_BILL_PRINTER = 'bill';
+export const DEFAULT_KOT_PRINTER = 'kot';
+
+/** Blank and whitespace-only keys are not routing targets — they would address nothing. */
+function usableKey(key) {
+  const k = typeof key === 'string' ? key.trim() : '';
+  return k || null;
+}
+
+/**
+ * @param {object} order       needs `serviceArea`
+ * @param {object} restaurant  needs `flags.areaPrinterRouting` and `settings.serviceAreas`
+ * @returns {{ billKey: string, kotFallbackKey: string, areaName: string|null }}
+ */
+export function areaPrintersFor(order, restaurant) {
+  const fallback = {
+    billKey: DEFAULT_BILL_PRINTER,
+    kotFallbackKey: DEFAULT_KOT_PRINTER,
+    areaName: null,
+  };
+
+  if (restaurant?.flags?.areaPrinterRouting !== true) return fallback;
+
+  const name = order?.serviceArea;
+  if (!name) return fallback;
+
+  const areas = restaurant?.settings?.serviceAreas;
+  if (!Array.isArray(areas)) return fallback;
+
+  // Exact match: floorOrWing is free text and the settings UI seeds the area list
+  // from it, so the two agree by construction. Case-folding here would silently
+  // merge two areas an owner deliberately named differently.
+  const area = areas.find((a) => a?.name === name);
+  if (!area) return fallback;
+
+  return {
+    billKey: usableKey(area.billPrinterKey) || DEFAULT_BILL_PRINTER,
+    kotFallbackKey: usableKey(area.kotFallbackKey) || DEFAULT_KOT_PRINTER,
+    areaName: area.name,
+  };
+}
