@@ -378,6 +378,26 @@ export async function patchMe(req, res, next) {
         }
         k.autoFireBufferMinutes = Math.max(1, Math.min(15, Number(k.autoFireBufferMinutes) || 3));
       }
+      if (Array.isArray(updates.settings.serviceAreas)) {
+        const areaNames = new Set();
+        updates.settings.serviceAreas = updates.settings.serviceAreas.filter((a) => {
+          if (!a || typeof a.name !== 'string') return false;
+          const n = a.name.trim();
+          if (!n || areaNames.has(n)) return false;
+          areaNames.add(n);
+          a.name = n;
+          // A blank key stored as '' looks like a routing target and addresses
+          // nothing, so it is dropped exactly as stations[].printerKey is.
+          for (const k of ['billPrinterKey', 'kotFallbackKey']) {
+            const v = typeof a[k] === 'string' ? a[k].trim().slice(0, 40) : '';
+            if (v) a[k] = v; else delete a[k];
+          }
+          return true;
+        });
+        if (updates.settings.serviceAreas.length === 0) updates.settings.serviceAreas = undefined;
+      } else if (updates.settings.serviceAreas !== undefined) {
+        updates.settings.serviceAreas = undefined;
+      }
       if (updates.segment === 'cafe') {
         updates.settings.kitchen = updates.settings.kitchen || {};
         updates.settings.kitchen.cafeMode = true;
