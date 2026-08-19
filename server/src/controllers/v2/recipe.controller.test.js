@@ -194,6 +194,87 @@ describe('saveRecipe', () => {
     assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
   });
 
+  it('REFUSES an order-type condition on an order_type rule — redundant', async () => {
+    // The rule's own `match` already names the order type; `when.orderType` on
+    // top of that is either a no-op or a contradiction, and the hook refuses
+    // both rather than pick a winner silently.
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Box', unit: 'piece', stock: 0 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'order_type', match: 'delivery' }, {
+      lines: [{ ingredientId: String(ing._id), qty: 1, unit: 'piece',
+                when: { orderType: 'delivery', variantKey: null } }],
+    }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+    assert.match(r.body.error, /redundant/i);
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+  });
+
+  it('REFUSES saving a production rule at all — mixes are edited elsewhere', async () => {
+    // listRecipes already excludes scope: 'production' from what it lists, on
+    // the stated grounds that no tab in this editor can save one back. That
+    // exclusion is only true if the write path also refuses it — otherwise a
+    // caller could still create, resize, or (via an empty line list) delete a
+    // mix's bill of materials through an endpoint no screen is meant to reach.
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Tea Leaves', unit: 'kg', stock: 0 });
+    const mix = await Ingredient.create({ restaurantId: RID, name: 'House Chai Base', unit: 'litre', stock: 0 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'production', match: String(mix._id) }, {
+      lines: [{ ingredientId: String(ing._id), qty: 0.05, unit: 'kg' }],
+    }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+  });
+
+  it('REFUSES wiping an existing production rule via an empty line list', async () => {
+    // The empty-line-list branch below normally means "delete" — that must not
+    // become a back door to erase a mix's recipe that the production-scope
+    // guard above otherwise blocks from ever being written through here.
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Tea Leaves', unit: 'kg', stock: 0 });
+    const mix = await Ingredient.create({ restaurantId: RID, name: 'House Chai Base', unit: 'litre', stock: 0 });
+    await Recipe.create({
+      restaurantId: RID, scope: 'production', match: String(mix._id),
+      lines: [{ ingredientId: ing._id, qty: 0.05, unit: 'kg' }],
+    });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'production', match: String(mix._id) }, { lines: [] }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID, scope: 'production' }), 1);
+  });
+
+  it('refuses yield on any scope reachable through this endpoint', async () => {
+    // orderScopes.js divides every deduction by `yield`. It is only meaningful
+    // on a production rule, which this endpoint refuses outright above — so a
+    // caller-supplied yield here has no legitimate target and must not be
+    // silently accepted (and silently ignored, which is its own version of
+    // this task's failure class: a value the owner set that does nothing).
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
+      lines: [{ ingredientId: String(ing._id), qty: 0.2, unit: 'litre' }],
+      yield: 5,
+    }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+  });
+
+  it('refuses a non-positive variant quantity', async () => {
+    // Unvalidated, this is stored with a 200 and then silently skipped at
+    // deduction time (orderScopes.js: `if (per <= 0) continue`) — a rule the
+    // owner believes is active that in fact does nothing for that size.
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
+      lines: [{
+        ingredientId: String(ing._id), qty: 0.2, unit: 'litre',
+        variants: [{ key: 'small', label: 'Small', qty: 0 }],
+      }],
+    }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+  });
+
   it('refuses a line whose ingredient belongs to another outlet', async () => {
     const OTHER = new mongoose.Types.ObjectId();
     const theirs = await Ingredient.create({ restaurantId: OTHER, name: 'Theirs', unit: 'kg', stock: 0 });
@@ -231,6 +312,25 @@ describe('saveRecipe', () => {
     assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
     assert.equal(r.body.exists, false);
   });
+
+  it('an empty line list does not delete another outlet\'s rule with the same scope+match', async () => {
+    // `scope: 'bill', match: ''` is an identical key on every outlet — the
+    // empty-line-list branch's Recipe.deleteOne MUST be scoped by restaurantId,
+    // or the first owner to clear their "every bill" rule wipes everyone else's.
+    const OTHER = new mongoose.Types.ObjectId();
+    await Recipe.create({
+      restaurantId: OTHER, scope: 'bill', match: '',
+      lines: [{ ingredientId: new mongoose.Types.ObjectId(), qty: 1, unit: 'piece' }],
+    });
+    await Recipe.create({
+      restaurantId: RID, scope: 'bill', match: '',
+      lines: [{ ingredientId: new mongoose.Types.ObjectId(), qty: 1, unit: 'piece' }],
+    });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'bill', match: '-' }, { lines: [] }), r, (e) => { throw e; });
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+    assert.equal(await Recipe.countDocuments({ restaurantId: OTHER }), 1);
+  });
 });
 
 describe('deleteRecipe', () => {
@@ -247,5 +347,24 @@ describe('deleteRecipe', () => {
     const list = res();
     await ctrl.listRecipes(req(), list, (e) => { throw e; });
     assert.equal(list.body.coverage.uncovered.length, 1);
+  });
+
+  it('does not delete another outlet\'s rule that shares the same scope+match key', async () => {
+    // Same key-collision hazard as above, for the DELETE endpoint's own
+    // Recipe.deleteOne. Without restaurantId in the filter this passes today's
+    // suite at 16/16 green while quietly deleting a stranger's rule.
+    const OTHER = new mongoose.Types.ObjectId();
+    await Recipe.create({
+      restaurantId: OTHER, scope: 'bill', match: '',
+      lines: [{ ingredientId: new mongoose.Types.ObjectId(), qty: 1, unit: 'piece' }],
+    });
+    await Recipe.create({
+      restaurantId: RID, scope: 'bill', match: '',
+      lines: [{ ingredientId: new mongoose.Types.ObjectId(), qty: 1, unit: 'piece' }],
+    });
+    const r = res();
+    await ctrl.deleteRecipe(req({ scope: 'bill', match: '-' }), r, (e) => { throw e; });
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+    assert.equal(await Recipe.countDocuments({ restaurantId: OTHER }), 1);
   });
 });

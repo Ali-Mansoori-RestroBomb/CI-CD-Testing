@@ -128,8 +128,31 @@ export async function saveRecipe(req, res, next) {
     const scope = req.params.scope;
     const match = req.params.match === '-' ? '' : req.params.match;
 
+    // Mixes (production rules) are edited elsewhere, not through this endpoint.
+    // listRecipes already excludes scope: 'production' from what it shows (see
+    // its comment above) precisely because none of this editor's tabs can save
+    // one back — but excluding it from the LIST alone left the WRITE wide open:
+    // this endpoint could still create a production rule from scratch, or wipe
+    // an existing one via the empty-line-list branch below. Refusing the scope
+    // here, before any of that runs, closes the door the list-side exclusion
+    // only appeared to close.
+    if (scope === 'production') {
+      return bad(res, 'Mixes are edited elsewhere, not through the recipe editor');
+    }
+
     const incoming = Array.isArray(req.body?.lines) ? req.body.lines : null;
     if (!incoming) return bad(res, 'lines must be an array');
+
+    // `yield` is a batch divisor that only means anything on a production rule —
+    // orderScopes.js divides every deduction by it (see `add()`'s `/ yieldVal`).
+    // Production is refused above, so no scope reachable through this endpoint
+    // has a legitimate use for it. Silently ignoring a caller-supplied `yield`
+    // would still let a stray value in a request body quietly change how much
+    // every future sale of this line deducts — the same failure class this
+    // whole task exists to close off, just aimed at a different field.
+    if (req.body.yield !== undefined) {
+      return bad(res, 'yield cannot be set through this endpoint');
+    }
 
     // An empty rule counts as coverage while consuming nothing — the precise lie
     // this screen exists to remove. Saving nothing means deleting.
@@ -142,6 +165,17 @@ export async function saveRecipe(req, res, next) {
       if (!mongoose.isValidObjectId(l?.ingredientId)) return bad(res, 'Each line needs an ingredient');
       const qty = Number(l.qty);
       if (!Number.isFinite(qty) || qty <= 0) return bad(res, 'Each line needs a quantity above zero');
+      if (Array.isArray(l.variants)) {
+        for (const v of l.variants) {
+          const vQty = Number(v?.qty);
+          // Unvalidated, a non-positive variant qty is stored with a 200 and then
+          // silently skipped at deduction time (orderScopes.js's `if (per <= 0)
+          // continue`) — a rule the owner believes is active that does nothing.
+          // Exactly this task's failure class, just one level deeper than the
+          // top-level `qty` check above.
+          if (!Number.isFinite(vQty) || vQty <= 0) return bad(res, 'Each variant needs a quantity above zero');
+        }
+      }
     }
 
     const ids = incoming.map((l) => l.ingredientId);
@@ -167,13 +201,33 @@ export async function saveRecipe(req, res, next) {
     let doc = await Recipe.findOne({ restaurantId, scope, match });
     if (!doc) doc = new Recipe({ restaurantId, scope, match });
     doc.lines = lines;
-    if (req.body.yield !== undefined) doc.yield = Number(req.body.yield) || 1;
+    // No `doc.yield` write here: `yield` is refused above for every scope this
+    // endpoint can reach, so there is nothing left to assign.
 
     try {
       await doc.save();
     } catch (err) {
-      // ValidationError here is the schema hook doing its job — surface its
-      // sentence, which already explains WHY the condition can never fire.
+      // Two requests racing to save the SAME (restaurantId, scope, match) key:
+      // either both saw "no existing doc" and both tried to insert, so the
+      // unique index refuses the second one (E11000) — or one raced a save of
+      // an already-loaded doc against another save that landed first, so
+      // mongoose's own optimistic-concurrency check refuses the stale one
+      // (VersionError). Either way someone else's write already won; that is a
+      // conflict for the caller to resolve by reopening, not a crash.
+      if (err?.code === 11000 || err?.name === 'VersionError') {
+        return res.status(409).json({ error: 'Someone else changed this recipe — reopen it' });
+      }
+      // pre('validate') in models/v2/Recipe.js refuses an impossible condition
+      // by calling `next(new Error(...))` — a plain Error, NOT a Mongoose
+      // ValidationError (verified: Recipe.js:110-122; a hook error propagates
+      // out of .save() exactly as constructed, unwrapped). So the branch below,
+      // which only matches `err.name === 'ValidationError'` or `err.errors`,
+      // never catches it — the regex branch further down does, matched against
+      // the vocabulary its three refusal messages share ("never fire",
+      // "redundant", "silently ignored"). This branch instead exists for
+      // genuine schema-validation failures the hook has nothing to do with —
+      // e.g. an out-of-enum `when.orderType` value, which Mongoose itself
+      // rejects as a real ValidationError before the hook ever runs.
       if (err?.name === 'ValidationError' || err?.errors) {
         const first = Object.values(err.errors || {})[0];
         return bad(res, first?.message || err.message);
