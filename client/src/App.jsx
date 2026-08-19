@@ -87,6 +87,7 @@ const LogWaste = lazy(() => import('./pages/owner/inventory/LogWaste.jsx'));
 const PackagingRules = lazy(() => import('./pages/owner/inventory/PackagingRules.jsx'));
 const AllStockV2 = lazy(() => import('./pages/owner/inventory/v2/AllStockV2.jsx'));
 const DailyRegisterV2 = lazy(() => import('./pages/owner/inventory/v2/DailyRegisterV2.jsx'));
+const RecipesV2 = lazy(() => import('./pages/owner/inventory/v2/RecipesV2.jsx'));
 const PrepToday = lazy(() => import('./pages/owner/PrepToday.jsx'));
 const ShiftReportsPage = lazy(() => import('./pages/owner/ShiftReportsPage.jsx'));
 const ExpensesPage = lazy(() => import('./pages/owner/expenses/ExpensesPage.jsx'));
@@ -261,10 +262,16 @@ function App() {
           <Route path="inventory/restock"    element={<InventoryV2Gate v2={<div className="inv-fade"><Restock /></div>}       legacy={<div className="inv-fade"><Restock /></div>} />} />
           <Route path="inventory/waste"      element={<InventoryV2Gate v2={<div className="inv-fade"><LogWaste /></div>}      legacy={<div className="inv-fade"><LogWaste /></div>} />} />
           <Route path="inventory/order"      element={<InventoryV2Gate v2={<div className="inv-fade"><OrderSupplies /></div>} legacy={<div className="inv-fade"><OrderSupplies /></div>} />} />
-          <Route path="inventory/recipes"    element={<InventoryV2Gate v2={<div className="inv-fade"><RecipesMixes /></div>}  legacy={<div className="inv-fade"><RecipesMixes /></div>} />} />
-          <Route path="inventory/stock-links" element={<InventoryV2Gate v2={<div className="inv-fade"><StockLinkPage /></div>} legacy={<div className="inv-fade"><StockLinkPage /></div>} />} />
+          <Route path="inventory/recipes"    element={<InventoryV2Gate v2={<div className="inv-fade"><RecipesV2 /></div>}     legacy={<div className="inv-fade"><RecipesMixes /></div>} />} />
+          {/* Retired in slice 5. A link item is not a separate concept in v2 — it is an
+              `item` rule with one line — so it is edited in the recipe editor like
+              everything else. Flag-off outlets keep the legacy screen; a bookmarked URL on
+              a v2 outlet lands on the editor rather than 404ing. */}
+          <Route path="inventory/stock-links" element={<InventoryV2Gate v2={<Navigate to="/inventory/recipes" replace />} legacy={<div className="inv-fade"><StockLinkPage /></div>} />} />
           <Route path="inventory/reports"    element={<InventoryV2Gate v2={<div className="inv-fade"><InventoryReports /></div>} legacy={<div className="inv-fade"><InventoryReports /></div>} />} />
-          <Route path="inventory/packaging"  element={<InventoryV2Gate v2={<div className="inv-fade"><PackagingRules /></div>} legacy={<div className="inv-fade"><PackagingRules /></div>} />} />
+          {/* Packaging is a TAB of the v2 editor, not its own screen — spec §8 slice 5
+              folds three screens into one. A flag-off outlet keeps the legacy page. */}
+          <Route path="inventory/packaging"  element={<InventoryV2Gate v2={<Navigate to="/inventory/recipes" replace />} legacy={<div className="inv-fade"><PackagingRules /></div>} />} />
           <Route
             path="daily-stock"
             element={(
