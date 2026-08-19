@@ -36,6 +36,14 @@ function snapshotFromOrderItems(orderItems) {
     // pre-built snapshots that already carry `specialInstructions` (reprint replays).
     specialInstructions: it.instructions || it.specialInstructions,
     stationName: it.stationName,
+    // Station routing (#30) resolves by named dish -> category -> stationName ->
+    // courseOrder (see kotRouting.js stationForItem). All three of these already
+    // live on the order line for every order punched since category was
+    // snapshotted onto OrderItem — carry them straight through so the printed
+    // ticket resolves exactly like the KDS does, with no re-query needed.
+    menuItemId: it.menuItemId,
+    category: it.category,
+    courseOrder: it.courseOrder,
   }));
 }
 
@@ -194,8 +202,10 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   // ── Station-wise routing (#30) ────────────────────────────────────────────
   // Routes on the kitchen stations the owner already defines, so a station that
   // covers several courses (e.g. Main Course + Rice/Bread) clubs onto one ticket
-  // with no extra mapping. Items carry stationName; courseOrder comes from the
-  // menu, resolved in ONE query so this works on existing orders with no migration.
+  // with no extra mapping. A station may also claim whole categories or name
+  // individual dishes; the snapshot now carries menuItemId/category/courseOrder
+  // straight from the order line (snapshotFromOrderItems), so every order punched
+  // since `category` was added to OrderItem resolves with no lookup at all.
   //
   // Gated on flags.kotStationRouting, OFF by default. Without it we ignore any
   // printerKey sitting on the stations and fall straight through to the single
@@ -205,17 +215,29 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   let routedItems = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
   const anyRouted = stations.some((st) => st?.printerKey);
 
-  if (anyRouted) {
+  // Fallback ONLY for orders whose lines predate the `category` field — fills
+  // whatever the snapshot is missing from the menu, never overwrites a value
+  // the line already carries (a resnapshotted item is trusted as-is, even if
+  // the dish has since been recategorised — reprints must not drift).
+  const needsBackfill = anyRouted
+    && routedItems.some((snap) => snap.category == null || snap.courseOrder == null);
+
+  if (needsBackfill) {
     try {
       const ids = (order.items || []).map((it) => it.menuItemId).filter(Boolean);
       if (ids.length) {
-        const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id courseOrder').lean();
-        const courseById = new Map(menuItems.map((m) => [String(m._id), m.courseOrder]));
+        const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id courseOrder category').lean();
+        const byId = new Map(menuItems.map((m) => [String(m._id), m]));
         // Snapshots line up with order.items by index (both derive from it).
-        routedItems = routedItems.map((snap, i) => ({
-          ...snap,
-          courseOrder: snap.courseOrder ?? courseById.get(String(order.items?.[i]?.menuItemId)),
-        }));
+        routedItems = routedItems.map((snap, i) => {
+          const menuItem = byId.get(String(order.items?.[i]?.menuItemId));
+          if (!menuItem) return snap;
+          return {
+            ...snap,
+            category: snap.category ?? menuItem.category,
+            courseOrder: snap.courseOrder ?? menuItem.courseOrder,
+          };
+        });
       }
     } catch (err) {
       // A lookup failure must not stop the kitchen getting its ticket — fall
