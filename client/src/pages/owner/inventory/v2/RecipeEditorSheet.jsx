@@ -47,12 +47,22 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // `target.variantOptions` is only ever a caller-supplied guess (RecipesV2.jsx
+  // has no priceVariants data at the point it builds `target` and passes `[]`)
+  // — getRecipe's response carries the real list read from the MenuItem
+  // document, and once it lands it must replace the guess, not merge with it.
+  const [variantOptions, setVariantOptions] = useState(target.variantOptions || []);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     getRecipe(restaurantId, scope, target.id)
-      .then((r) => { if (alive) { setLines(r.data.lines || []); setError(''); } })
+      .then((r) => {
+        if (!alive) return;
+        setLines(r.data.lines || []);
+        setVariantOptions(r.data.variantOptions || []);
+        setError('');
+      })
       .catch((e) => { if (alive) setError(e?.response?.data?.error || 'Could not open this recipe'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
@@ -143,7 +153,7 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
                 key={`${line.ingredientId}-${i}`}
                 line={line}
                 ingredients={ingredients}
-                variantOptions={target.variantOptions || []}
+                variantOptions={variantOptions}
                 onChange={(next) => replace(line, next)}
                 onRemove={() => setLines((all) => all.filter((l) => l !== line))}
                 allowVariants={tab !== 'packaging'}

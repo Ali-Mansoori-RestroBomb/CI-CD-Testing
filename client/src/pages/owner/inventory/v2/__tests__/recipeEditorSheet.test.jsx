@@ -134,6 +134,34 @@ describe('RecipeEditorSheet', () => {
     expect(screen.getByDisplayValue('1')).toBeInTheDocument();
   });
 
+  it('prefers the server\'s variantOptions over the target\'s initial guess', async () => {
+    // RecipesV2.jsx builds `target` before it has any priceVariants data and
+    // passes `variantOptions: []` (or a stale guess) — getRecipe's response is
+    // the only place the real sizes come from. If the sheet kept using the
+    // target's guess instead of what just loaded, "Differs by size" would
+    // either never appear or offer the wrong keys, and Task 8 would not have
+    // fixed anything.
+    mockGet.mockResolvedValue({
+      data: {
+        exists: true, scope: 'item', match: 'd1', yield: 1,
+        variantOptions: [{ key: 'sm', label: 'Small' }, { key: 'lg', label: 'Large' }],
+        lines: [
+          { ingredientId: 'i1', name: 'Milk', qty: 0.2, unit: 'litre', variants: null, when: { orderType: null, variantKey: null } },
+        ],
+      },
+    });
+    render(
+      <RecipeEditorSheet
+        target={{ kind: 'dish', id: 'd1', name: 'Latte', variantOptions: [{ key: 'stale', label: 'Stale guess' }] }}
+        restaurantId="r1" ingredients={INGREDIENTS} onClose={vi.fn()} onSaved={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByDisplayValue('0.2')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /differs by size/i }));
+    expect(screen.getByTestId('variant-qty-sm')).toBeInTheDocument();
+    expect(screen.queryByTestId('variant-qty-stale')).not.toBeInTheDocument();
+  });
+
   it('an order_type-scope target files its lines under Packaging, never Ingredients', async () => {
     // An order_type line can never carry a `when` at all (its `match` already
     // names the order type) — isConditioned alone would make Packaging

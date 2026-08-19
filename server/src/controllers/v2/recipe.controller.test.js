@@ -122,6 +122,41 @@ describe('getRecipe', () => {
     await ctrl.getRecipe(req({ scope: 'item', match: String(dish._id) }), r, (e) => { throw e; });
     assert.deepEqual(r.body.lines[0].when, { orderType: null, variantKey: null });
   });
+
+  it('offers the dish\'s real sizes, keyed the way the engine matches them', async () => {
+    const dish = await MenuItem.create({
+      restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120,
+      priceVariants: [
+        { key: 'sm', label: 'Small', price: 100 },
+        { key: 'lg', label: 'Large', price: 150 },
+      ],
+    });
+    const r = res();
+    await ctrl.getRecipe(req({ scope: 'item', match: String(dish._id) }), r, (e) => { throw e; });
+    assert.deepEqual(r.body.variantOptions, [
+      { key: 'sm', label: 'Small' },
+      { key: 'lg', label: 'Large' },
+    ]);
+    // The key must be priceVariants[].key verbatim — orderScopes.js compares
+    // when.variantKey against exactly this, so a slugged label never fires.
+    assert.notEqual(r.body.variantOptions[0].key, 'Small');
+  });
+
+  it('offers no sizes for a scope that has none', async () => {
+    const r = res();
+    await ctrl.getRecipe(req({ scope: 'bill', match: '-' }), r, (e) => { throw e; });
+    assert.deepEqual(r.body.variantOptions, []);
+  });
+
+  it('offers no sizes for a dish that has no priceVariants at all', async () => {
+    // `dish.priceVariants` is `default: undefined` on MenuItem (single-price
+    // dishes never set it) — this proves the `dish?.priceVariants || []` guard
+    // handles the field being entirely absent, not just empty.
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Filter Coffee', price: 40 });
+    const r = res();
+    await ctrl.getRecipe(req({ scope: 'item', match: String(dish._id) }), r, (e) => { throw e; });
+    assert.deepEqual(r.body.variantOptions, []);
+  });
 });
 
 describe('saveRecipe', () => {

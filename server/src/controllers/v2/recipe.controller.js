@@ -92,11 +92,25 @@ export async function getRecipe(req, res, next) {
       : [];
     const ingById = new Map(ings.map((i) => [String(i._id), i]));
 
+    // The sizes this dish actually sells. `when.variantKey` is compared against
+    // these at deduction time (services/v2/orderScopes.js:16 builds `variantKey:
+    // v.key` on the order side, :53 compares it verbatim), so the editor must
+    // offer exactly what the engine will match — a hand-typed or slugged key is
+    // a rule that never fires.
+    let variantOptions = [];
+    if (scope === 'item' && mongoose.isValidObjectId(match)) {
+      const dish = await MenuItem.findOne({ restaurantId, _id: match }).select('priceVariants').lean();
+      variantOptions = (dish?.priceVariants || [])
+        .filter((v) => v?.key)
+        .map((v) => ({ key: v.key, label: v.label || v.key }));
+    }
+
     res.json({
       exists: !!rule,
       scope,
       match: match === '-' ? '' : match,
       yield: rule?.yield ?? 1,
+      variantOptions,
       lines: lines.map((l) => ({
         ingredientId: String(l.ingredientId),
         name: ingById.get(String(l.ingredientId))?.name || 'Deleted ingredient',
