@@ -19,6 +19,7 @@ import ChargesSettings from '../../../components/owner/ChargesSettings.jsx';
 import KotSettings from '../../../components/owner/KotSettings.jsx';
 import KotStationRouting from '../../../components/owner/KotStationRouting.jsx';
 import ServiceAreasCard from '../../../components/owner/ServiceAreasCard.jsx';
+import PosDevicesCard from '../../../components/owner/PosDevicesCard.jsx';
 import SmartFeaturesSettings from '../../../components/owner/SmartFeaturesSettings.jsx';
 import LoyaltySettings from '../../../components/owner/LoyaltySettings.jsx';
 import NotificationSettings from '../../../components/owner/NotificationSettings.jsx';
@@ -491,6 +492,17 @@ export const SETTINGS_CATEGORIES = [
           <ServiceAreasCard
             restaurant={restaurant}
             onSaved={() => { refetch(); notify('success', 'Service areas saved'); }}
+          />
+        ),
+      },
+      {
+        id: 'pos-devices',
+        label: 'Tills',
+        gate: (r) => r?.flags?.areaPrinterRouting === true,
+        render: ({ restaurant, refetch, notify }) => (
+          <PosDevicesCard
+            restaurant={restaurant}
+            onSaved={() => { refetch(); notify('success', 'Till updated'); }}
           />
         ),
       },
