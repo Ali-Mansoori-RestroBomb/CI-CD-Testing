@@ -773,9 +773,10 @@ const RestaurantSchema = new Schema(
       offersOnMenu: { type: Boolean, default: false },
       /**
        * Swiggy/Zomato row geometry on the customer menu: text left, a 96px image
-       * right, and ADD riding on the image instead of costing its own row. Cuts a
-       * dish from ~212px to ~120px, so a 375x667 phone shows 4-5 dishes instead of
-       * 2. Dishes with size variants stop showing inline chips and hand the choice
+       * right, and ADD riding on the image instead of costing its own row. Measured
+       * on a 59-dish menu, a row goes from 260px (240px card + 20px gap) to 129px
+       * with its own divider — 2.02x the dishes per screen, so a 375x667 phone
+       * shows four instead of two. Dishes with size variants stop showing inline chips and hand the choice
        * to ItemDetailSheet, which is a real change to how those dishes are added —
        * hence the opt-in. AC/non-AC zone pricing is unaffected either way.
        */
