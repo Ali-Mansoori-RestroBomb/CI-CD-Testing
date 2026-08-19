@@ -763,6 +763,24 @@ const RestaurantSchema = new Schema(
        */
       offersOnMenu: { type: Boolean, default: false },
       /**
+       * Swiggy/Zomato row geometry on the customer menu: text left, a 96px image
+       * right, and ADD riding on the image instead of costing its own row. Cuts a
+       * dish from ~212px to ~120px, so a 375x667 phone shows 4-5 dishes instead of
+       * 2. Dishes with size variants stop showing inline chips and hand the choice
+       * to ItemDetailSheet, which is a real change to how those dishes are added —
+       * hence the opt-in. AC/non-AC zone pricing is unaffected either way.
+       */
+      compactMenuRows: { type: Boolean, default: false },
+      /**
+       * Moves category navigation from the sticky top chip rail into the bottom bar,
+       * beside Call waiter / Need assistance — a "Menu" button opening a sheet that
+       * lists every category with its dish count. The chip rail sits at the furthest
+       * point from the thumb on a tall phone and hides a dozen categories behind a
+       * horizontal scroll. Independent of compactMenuRows so either can be rolled
+       * back without the other.
+       */
+      categoryJumpBar: { type: Boolean, default: false },
+      /**
        * The kitchen-board changes that are visible without anyone opting in: the
        * Queue Board splitting on chef capacity, station tabs on the plain board,
        * and the Kitchen Stations editor outside rail mode. Each is small and

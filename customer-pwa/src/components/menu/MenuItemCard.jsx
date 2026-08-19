@@ -53,6 +53,7 @@ export default function MenuItemCard({
   onVariantSelect,
   onSeeReviews,
   onViewDetail,
+  compact = false,
 }) {
   const itemId = item._id?.toString?.() ?? item._id;
   const [showInstructions, setShowInstructions] = useState(!!(instructions && instructions.trim()));
@@ -65,6 +66,12 @@ export default function MenuItemCard({
     hasVariants &&
     (!item.variantType || SIZE_VARIANT_TYPES.includes(item.variantType)) &&
     !tablePriceZone; // zone (AC/non-AC) uses dropdown; size variants use inline
+  // A compact row has no space for the size chips or the upgrade nudge, so a dish with
+  // sizes shows plain ADD and hands the choice to ItemDetailSheet. Zone pricing is
+  // untouched: showInlineSizes is already false whenever tablePriceZone is set, so a
+  // zone-priced dish keeps adding straight to the cart at its zone price.
+  const sizesInSheet = compact && showInlineSizes;
+  const renderInlineSizes = showInlineSizes && !compact;
   useEffect(() => {
     if (instructions && instructions.trim()) setShowInstructions(true);
   }, [instructions]);
@@ -131,6 +138,10 @@ export default function MenuItemCard({
 
   const handleAddClick = () => {
     if (!canAdd) return;
+    if (sizesInSheet) {
+      onViewDetail(item);
+      return;
+    }
     setAddPop(true);
     setTimeout(() => setAddPop(false), 400);
     if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(10);
@@ -183,16 +194,64 @@ export default function MenuItemCard({
 
   return (
     <div
-      className={`rounded-xl border border-gray-100 p-4 shadow-sm transition-shadow duration-200 sm:p-5 ${!canAdd ? 'bg-gray-50 opacity-90' : 'bg-white hover:shadow-md'} ${addPop ? 'cart-add-pop' : ''}`}
+      className={
+        compact
+          ? `border-b border-gray-100 px-4 py-3 ${!canAdd ? 'bg-gray-50 opacity-90' : 'bg-white'} ${addPop ? 'cart-add-pop' : ''}`
+          : `rounded-xl border border-gray-100 p-4 shadow-sm transition-shadow duration-200 sm:p-5 ${!canAdd ? 'bg-gray-50 opacity-90' : 'bg-white hover:shadow-md'} ${addPop ? 'cart-add-pop' : ''}`
+      }
     >
-      <div className="flex gap-4">
-        {/* Image left — fixed 128px */}
-        <div className="relative h-32 w-32 shrink-0 overflow-hidden rounded-xl sm:h-32 sm:w-32">
+      {/* Compact puts the image on the right (row-reverse keeps the DOM order) so the dish
+          name starts at the same x as the section heading, the way Swiggy and Zomato read. */}
+      <div className={compact ? 'flex flex-row-reverse gap-3' : 'flex gap-4'}>
+        <div
+          data-testid="item-media"
+          className={
+            compact
+              ? 'relative h-24 w-24 shrink-0 overflow-hidden rounded-xl max-[359px]:h-20 max-[359px]:w-20'
+              : 'relative h-32 w-32 shrink-0 overflow-hidden rounded-xl sm:h-32 sm:w-32'
+          }
+        >
           {item.imageUrl ? (
             <img src={item.imageUrl} alt="" className="h-full w-full object-cover" />
           ) : (
             <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-orange-50 to-amber-50">
               <ForkKnifeIcon />
+            </div>
+          )}
+          {/* The whole point of compact: the ADD control rides on the image instead of
+              costing its own ~48px row below the content. */}
+          {compact && canAdd && (
+            <div className="absolute inset-x-1 bottom-1">
+              {cartQty > 0 ? (
+                <div className="flex items-center justify-between rounded-lg border border-primary-600 bg-white px-1 shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() => onAddToCart(item, -1, effectiveVariant?.price, effectiveVariant?.key, effectiveVariant?.label)}
+                    className={`flex h-7 w-6 items-center justify-center text-base font-semibold text-primary-700 ${btnAnim}`}
+                    aria-label="Decrease"
+                  >
+                    −
+                  </button>
+                  <span className="text-sm font-bold text-primary-700">{cartQty}</span>
+                  <button
+                    type="button"
+                    onClick={() => onAddToCart(item, 1, effectiveVariant?.price, effectiveVariant?.key, effectiveVariant?.label)}
+                    className={`flex h-7 w-6 items-center justify-center text-base font-semibold text-primary-700 ${btnAnim}`}
+                    aria-label="Increase"
+                  >
+                    +
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleAddClick}
+                  className={`flex w-full items-center justify-center rounded-lg border border-primary-600 bg-white py-1 text-sm font-bold text-primary-700 shadow-sm ${btnAnim} active:scale-95`}
+                  aria-label="Add to cart"
+                >
+                  ADD
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -231,9 +290,13 @@ export default function MenuItemCard({
               </span>
             )}
           </div>
-          {item.description && <p className="mt-1 line-clamp-2 text-sm text-gray-500">{item.description}</p>}
+          {item.description && (
+            <p className={`mt-1 text-sm text-gray-500 ${compact ? 'line-clamp-1 sm:line-clamp-2' : 'line-clamp-2'}`}>
+              {item.description}
+            </p>
+          )}
 
-          {showInlineSizes ? (
+          {renderInlineSizes ? (
             <>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 {item.priceVariants.map((v) => {
@@ -289,7 +352,8 @@ export default function MenuItemCard({
                       </>
                     ) : (
                       <span className="font-semibold text-gray-900">
-                        ₹{effectivePrice}
+                        ₹{sizesInSheet ? Math.min(...item.priceVariants.map((v) => v.price)) : effectivePrice}
+                        {sizesInSheet && <span className="text-xs font-normal text-gray-500"> onwards</span>}
                         {item.priceVariants?.length > 0 && tablePriceZone === 'ac' && <span className="text-xs text-gray-500"> (AC)</span>}
                         {item.priceVariants?.length > 0 && tablePriceZone === 'non_ac' && <span className="text-xs text-gray-500"> (Non-AC)</span>}
                         {item.isCombo && Number(item.comboSavings) > 0 && (
@@ -325,7 +389,9 @@ export default function MenuItemCard({
             </>
           )}
 
-          {/* ADD button or stepper — full width below content */}
+          {/* ADD button or stepper — full width below content. Compact renders this on
+              the image instead; see the media block above. */}
+          {!compact && (
           <div className="mt-3">
             {cartQty > 0 && canAdd ? (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50 px-2 py-1.5">
@@ -363,7 +429,11 @@ export default function MenuItemCard({
               )
             )}
           </div>
+          )}
 
+          {/* Reviews / View / note footer — another ~40px row a compact card cannot
+              afford. Tapping the row opens the sheet, which carries all three. */}
+          {!compact && (
           <div className="mt-2 flex items-center gap-2">
             {dishSummary?.reviewCount > 0 && (
               <button type="button" onClick={() => onSeeReviews(item, dishSummary)} className="text-xs font-medium text-primary-600 hover:underline">
@@ -382,10 +452,11 @@ export default function MenuItemCard({
               <PencilIcon />
             </button>
           </div>
+          )}
         </div>
       </div>
 
-      {showInstructions && (
+      {!compact && showInstructions && (
         <div className="mt-3">
           <input
             type="text"
