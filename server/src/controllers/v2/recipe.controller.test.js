@@ -123,3 +123,129 @@ describe('getRecipe', () => {
     assert.deepEqual(r.body.lines[0].when, { orderType: null, variantKey: null });
   });
 });
+
+describe('saveRecipe', () => {
+  it('creates a rule, and reads back what it wrote', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
+    const r = res();
+    await ctrl.saveRecipe(
+      req({ scope: 'item', match: String(dish._id) },
+          { lines: [{ ingredientId: String(ing._id), qty: 0.2, unit: 'litre' }] }),
+      r, (e) => { throw e; });
+    assert.equal(r.code, 200);
+    assert.equal(r.body.lines.length, 1);
+    assert.equal(r.body.lines[0].name, 'Milk');
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 1);
+  });
+
+  it('UPDATES the existing rule rather than inserting a second one', async () => {
+    // The unique (restaurantId, scope, match) index is what makes the legacy
+    // recipe-vs-stockLink precedence problem unrepresentable. A second document
+    // for the same match must be impossible, not merely discouraged.
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
+    const body = (qty) => ({ lines: [{ ingredientId: String(ing._id), qty, unit: 'litre' }] });
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, body(0.2)), res(), (e) => { throw e; });
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, body(0.3)), res(), (e) => { throw e; });
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 1);
+    const saved = await Recipe.findOne({ restaurantId: RID }).lean();
+    assert.equal(saved.lines[0].qty, 0.3);
+  });
+
+  it('saves a per-variant line', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
+      lines: [{
+        ingredientId: String(ing._id), qty: 0.2, unit: 'litre',
+        variants: [{ key: 'small', label: 'Small', qty: 0.15 },
+                   { key: 'large', label: 'Large', qty: 0.3 }],
+      }],
+    }), r, (e) => { throw e; });
+    assert.equal(r.body.lines[0].variants.length, 2);
+    assert.equal(r.body.lines[0].variants[1].qty, 0.3);
+  });
+
+  it('saves an order-type condition on an item rule', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Box', unit: 'piece', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Burger', price: 200 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
+      lines: [{ ingredientId: String(ing._id), qty: 1, unit: 'piece',
+                when: { orderType: 'delivery', variantKey: null } }],
+    }), r, (e) => { throw e; });
+    assert.equal(r.body.lines[0].when.orderType, 'delivery');
+  });
+
+  it('REFUSES a variant condition on a bill rule — the schema hook must run', async () => {
+    // pre('validate') does not fire on updateOne/findOneAndUpdate. If this test
+    // passes with a 200, the write path is bypassing the hook and the editor can
+    // save rules that silently never fire.
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Bag', unit: 'piece', stock: 0 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'bill', match: '-' }, {
+      lines: [{ ingredientId: String(ing._id), qty: 1, unit: 'piece',
+                when: { orderType: null, variantKey: 'large' } }],
+    }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+    assert.match(r.body.error, /never fire/i);
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+  });
+
+  it('refuses a line whose ingredient belongs to another outlet', async () => {
+    const OTHER = new mongoose.Types.ObjectId();
+    const theirs = await Ingredient.create({ restaurantId: OTHER, name: 'Theirs', unit: 'kg', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Ours', price: 10 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
+      lines: [{ ingredientId: String(theirs._id), qty: 1, unit: 'kg' }],
+    }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+  });
+
+  it('refuses a non-positive quantity', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
+      lines: [{ ingredientId: String(ing._id), qty: 0, unit: 'litre' }],
+    }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+  });
+
+  it('an empty line list DELETES the rule rather than storing an empty one', async () => {
+    // A rule with no lines is indistinguishable from no rule at deduction time,
+    // but it counts as coverage — so leaving it behind would report a dish as
+    // covered while it consumes nothing. That is the exact lie this slice exists
+    // to remove.
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
+      lines: [{ ingredientId: String(ing._id), qty: 0.2, unit: 'litre' }],
+    }), res(), (e) => { throw e; });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, { lines: [] }), r, (e) => { throw e; });
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+    assert.equal(r.body.exists, false);
+  });
+});
+
+describe('deleteRecipe', () => {
+  it('removes the rule and reports the dish as uncovered again', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
+    await Recipe.create({
+      restaurantId: RID, scope: 'item', match: String(dish._id),
+      lines: [{ ingredientId: ing._id, qty: 0.2, unit: 'litre' }],
+    });
+    const r = res();
+    await ctrl.deleteRecipe(req({ scope: 'item', match: String(dish._id) }), r, (e) => { throw e; });
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+    const list = res();
+    await ctrl.listRecipes(req(), list, (e) => { throw e; });
+    assert.equal(list.body.coverage.uncovered.length, 1);
+  });
+});

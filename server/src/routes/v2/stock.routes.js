@@ -42,6 +42,8 @@ router.delete('/ingredients/:ingredientId', ...guards, ingredients.deleteIngredi
 
 router.get('/recipes', ...guards, recipes.listRecipes);
 router.get('/recipes/:scope/:match', ...guards, recipes.getRecipe);
+router.put('/recipes/:scope/:match', ...guards, recipes.saveRecipe);
+router.delete('/recipes/:scope/:match', ...guards, recipes.deleteRecipe);
 
 // The register ships DARK (spec §5.3) — a second flag on top of everything
 // the rest of the v2 inventory router already requires.

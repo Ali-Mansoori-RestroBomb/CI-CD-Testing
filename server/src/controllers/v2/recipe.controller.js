@@ -108,3 +108,94 @@ export async function getRecipe(req, res, next) {
     });
   } catch (err) { next(err); }
 }
+
+const bad = (res, error) => res.status(400).json({ error });
+
+/**
+ * The write path for every scope.
+ *
+ * `.save()` on a real document, never updateOne/findOneAndUpdate: the
+ * pre('validate') hook in models/v2/Recipe.js is what refuses a condition that
+ * could never fire (a variantKey on a bill rule) or one that would be ignored
+ * rather than honoured (any `when` on production). Update operators skip that
+ * hook entirely — which is why migrate-inventory-v2.js has to carry duplicate
+ * guards — and a rule the owner believes is active but which silently does
+ * nothing is the worst outcome this editor can produce.
+ */
+export async function saveRecipe(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const scope = req.params.scope;
+    const match = req.params.match === '-' ? '' : req.params.match;
+
+    const incoming = Array.isArray(req.body?.lines) ? req.body.lines : null;
+    if (!incoming) return bad(res, 'lines must be an array');
+
+    // An empty rule counts as coverage while consuming nothing — the precise lie
+    // this screen exists to remove. Saving nothing means deleting.
+    if (incoming.length === 0) {
+      await Recipe.deleteOne({ restaurantId, scope, match });
+      return res.json({ exists: false, scope, match, yield: 1, lines: [] });
+    }
+
+    for (const l of incoming) {
+      if (!mongoose.isValidObjectId(l?.ingredientId)) return bad(res, 'Each line needs an ingredient');
+      const qty = Number(l.qty);
+      if (!Number.isFinite(qty) || qty <= 0) return bad(res, 'Each line needs a quantity above zero');
+    }
+
+    const ids = incoming.map((l) => l.ingredientId);
+    const owned = await IngredientV2.find({ restaurantId, _id: { $in: ids } }).select('_id unit').lean();
+    if (owned.length !== new Set(ids.map(String)).size) {
+      return bad(res, 'One of those ingredients does not belong to this outlet');
+    }
+    const unitById = new Map(owned.map((i) => [String(i._id), i.unit]));
+
+    const lines = incoming.map((l) => ({
+      ingredientId: new mongoose.Types.ObjectId(l.ingredientId),
+      qty: Number(l.qty),
+      unit: l.unit || unitById.get(String(l.ingredientId)),
+      ...(Array.isArray(l.variants) && l.variants.length
+        ? { variants: l.variants.map((v) => ({ key: v.key, label: v.label, qty: Number(v.qty) })) }
+        : {}),
+      when: {
+        orderType: l.when?.orderType || null,
+        variantKey: l.when?.variantKey || null,
+      },
+    }));
+
+    let doc = await Recipe.findOne({ restaurantId, scope, match });
+    if (!doc) doc = new Recipe({ restaurantId, scope, match });
+    doc.lines = lines;
+    if (req.body.yield !== undefined) doc.yield = Number(req.body.yield) || 1;
+
+    try {
+      await doc.save();
+    } catch (err) {
+      // ValidationError here is the schema hook doing its job — surface its
+      // sentence, which already explains WHY the condition can never fire.
+      if (err?.name === 'ValidationError' || err?.errors) {
+        const first = Object.values(err.errors || {})[0];
+        return bad(res, first?.message || err.message);
+      }
+      if (err?.message && /never fire|redundant|silently ignored/i.test(err.message)) {
+        return bad(res, err.message);
+      }
+      throw err;
+    }
+
+    // Re-read through getRecipe so the response shape is identical to a plain
+    // load — one shape for the editor to render, whether it just saved or just opened.
+    return getRecipe(req, res, next);
+  } catch (err) { next(err); }
+}
+
+export async function deleteRecipe(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const scope = req.params.scope;
+    const match = req.params.match === '-' ? '' : req.params.match;
+    await Recipe.deleteOne({ restaurantId, scope, match });
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+}
