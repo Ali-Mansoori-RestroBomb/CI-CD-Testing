@@ -332,9 +332,11 @@ describe('saveRecipe', () => {
     assert.equal(await Recipe.countDocuments({ restaurantId: OTHER }), 1);
   });
 
-  it('round-trips an option label containing a space and a slash', async () => {
-    // Express decodes req.params, so "Extra%20cheese%2Flarge" arrives decoded —
-    // but only if the client encoded it. This asserts the server side of that pair.
+  it('stores an option label containing a slash verbatim, never splits or mangles it', async () => {
+    // The server receives `match` pre-decoded from Express req.params, so a
+    // slash character is already plain text. This test proves the server stores
+    // it as-is, not mangled. (The client encodes it in the URL; the client test
+    // recipesV2.test.js proves that encoding catches the slash.)
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Cheese', unit: 'kg', stock: 0 });
     const r = res();
     await ctrl.saveRecipe(req({ scope: 'option', match: 'Extra cheese/large' }, {
