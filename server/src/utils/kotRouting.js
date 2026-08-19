@@ -95,7 +95,14 @@ export function splitKotByPrinter(items, stations, fallbackKey = DEFAULT_KOT_PRI
     const station = stationForItem(it, stationList);
     const key = station?.printerKey || fallback;
     if (!groups.has(key)) {
-      groups.set(key, { stationName: key === fallback ? null : station?.name || null, items: [] });
+      // Label the group only when this key is the station's OWN printerKey —
+      // not just "not the fallback". An area's fallback key may legitimately
+      // equal a station's printerKey (the area picker offers every station key
+      // as an option), and that group must still carry the station's name.
+      groups.set(key, {
+        stationName: (station?.printerKey && key === station.printerKey) ? station.name : null,
+        items: [],
+      });
     }
     groups.get(key).items.push(it);
   }

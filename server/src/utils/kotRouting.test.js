@@ -233,4 +233,17 @@ describe('splitKotByPrinter — the fallback printer is per-area', () => {
     assert.equal(out[0].printerKey, 'area-ac-hall-1');
     assert.equal(out[0].items.length, 3);
   });
+
+  test('an area fallback key that collides with a station\'s own printer key keeps that station\'s label', () => {
+    // The area picker offers printerRoles() — every station key included — as
+    // fallback options, so "AC Hall 1's leftovers print on the kitchen printer"
+    // is ordinary configuration: the fallback key equals Kitchen's own printerKey.
+    const out = splitKotByPrinter(LINES, STATIONS_KATH, 'kot-kitchen');
+    const kitchenGroup = out.find((g) => g.printerKey === 'kot-kitchen');
+    // Sev Tameta lands here because Kitchen claims it; Bisleri lands here only
+    // because it's unclaimed and this is the fallback — both share the group...
+    assert.deepEqual(kitchenGroup.items.map((i) => i.name), ['Sev Tameta', 'Bisleri']);
+    // ...but the ticket header must still say Kitchen, not print blank.
+    assert.equal(kitchenGroup.stationName, 'Kitchen');
+  });
 });
