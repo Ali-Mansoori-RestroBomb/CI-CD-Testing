@@ -214,13 +214,16 @@ Slices 1–3 are built; Slice 4 is planned. The insertion:
 | 4 | Daily register | planned |
 | **4.5** | **Rule conditions — model, engine, migration** | **new, Part A server half** |
 | 5 | Recipes & mixes — one editor, with conditions and per-variant | **absorbs Part A's UI half** |
-| 6 | Reports | unchanged |
-| **7** | **Purchasing & vendors** | **new, Part B** |
+| **6** | **Purchasing & vendors** | **new, Part B** |
+| 7 | Reports | was 6 |
 | 8 | Retire | was 7 |
 
 **Why Part A splits across 4.5 and 5.** The model and engine change is small, independently testable, and unblocks Radhe immediately — it should not wait for an editor. But shipping a field no screen can set is not "smooth and easy", so the editor half belongs with the recipes screen it lives in. Slice 4.5 is deliberately a half-slice: no UI, no user-visible change.
 
-**Why Part B is 7, not 6.** Reports read what purchasing writes. Building reports first means building them twice.
+**Why Part B is 6, not 7.** Reports read what purchasing writes, so building reports
+first means building them twice. An earlier draft of this table numbered Purchasing 7 and
+left Reports at 6, which contradicted this very sentence; the owner confirmed purchasing
+goes first (2026-08-18) and the table above is now the one that holds.
 
 ---
 
@@ -265,13 +268,14 @@ sentVia: { type: String, enum: ['whatsapp', 'email', 'manual', null], default: n
 
 I wrote these rather than stall. Each is a product decision, and each is cheap to change now and expensive later.
 
-1. **Vendors get no login and no portal.** They receive a WhatsApp message and reply like a person. A portal is a much larger build and a much worse adoption bet — an Indian supplier will read a WhatsApp message and will not create an account.
+1. **Vendors get no login and no portal.** ✅ **CONFIRMED by the owner, 2026-08-18.** They receive a WhatsApp message and reply like a person. A portal is a much larger build and a much worse adoption bet — an Indian supplier will read a WhatsApp message and will not create an account.
 2. **Nothing is ever auto-sent.** The system prepares a draft; a human taps send. Auto-sending an order that commits money to a third party is the kind of thing that goes wrong once and permanently destroys trust in the feature.
 3. **No standing or scheduled orders** in this pass. If an owner orders the same thing every Tuesday, that is a repeat-last-order button, not a scheduler.
 4. **Conditions are order type and variant only.** Not time of day, not day of week, not season. Those are real cases and none of them has been asked for; adding them later is additive.
 5. **Receiving does not require an invoice photo.** Optional at most, and out of scope here.
 
-If any of these is wrong, the one that most changes the shape of Part B is #1.
+#1 is confirmed. #2-#5 remain assumptions — none has been put to the owner, and each is
+still cheap to change before Slice 6 is planned.
 
 ---
 
