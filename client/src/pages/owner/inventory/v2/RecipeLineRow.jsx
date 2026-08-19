@@ -1,0 +1,178 @@
+import UnitPicker from './UnitPicker.jsx';
+
+/**
+ * One line of a rule: this dish consumes this much of this ingredient.
+ *
+ * Spec §3, first two commitments. A line asks for an ingredient and a quantity
+ * and nothing else. "Differs by size" adds the variant column; "Only sometimes"
+ * adds the condition row. An owner who needs neither never sees either, and
+ * size × channel is never rendered as a grid — the matrix is what turns a recipe
+ * screen into a spreadsheet, and a spreadsheet is how inventory becomes a problem.
+ *
+ * `when._open` is view state, not data: it keeps a freshly-added condition row
+ * on screen after the control is clicked but before either field is chosen. It
+ * must never be persisted or sent to the server — the sheet that owns saving
+ * this recipe is responsible for stripping it from the payload first.
+ */
+export default function RecipeLineRow({
+  line, ingredients, variantOptions = [], onChange, onRemove,
+  allowVariants = true, allowConditions = true,
+}) {
+  const hasVariants = Array.isArray(line.variants) && line.variants.length > 0;
+  const hasCondition = !!(line.when?.orderType || line.when?.variantKey || line.when?._open);
+  const set = (patch) => onChange({ ...line, ...patch });
+
+  return (
+    <li className="rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-[9rem] flex-1">
+          <label className="block text-xs font-medium text-slate-600" htmlFor={`ing-${line.ingredientId}`}>
+            Ingredient
+          </label>
+          <select
+            id={`ing-${line.ingredientId}`}
+            value={line.ingredientId}
+            onChange={(e) => {
+              const next = ingredients.find((i) => i._id === e.target.value);
+              set({ ingredientId: e.target.value, name: next?.name, unit: next?.unit || line.unit });
+            }}
+            className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-2 text-sm"
+          >
+            {ingredients.map((i) => <option key={i._id} value={i._id}>{i.name}</option>)}
+          </select>
+        </div>
+
+        {!hasVariants && (
+          <div className="w-24">
+            <label className="block text-xs font-medium text-slate-600" htmlFor={`qty-${line.ingredientId}`}>
+              Quantity
+            </label>
+            <input
+              id={`qty-${line.ingredientId}`}
+              type="number" inputMode="decimal" step="any" min="0"
+              value={line.qty ?? ''}
+              onChange={(e) => set({ qty: e.target.value === '' ? '' : Number(e.target.value) })}
+              className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-2 text-base tabular-nums"
+            />
+          </div>
+        )}
+
+        <div className="w-32">
+          <label className="block text-xs font-medium text-slate-600" htmlFor={`unit-${line.ingredientId}`}>Unit</label>
+          <UnitPicker id={`unit-${line.ingredientId}`} value={line.unit} onChange={(unit) => set({ unit })} />
+        </div>
+
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${line.name || 'line'}`}
+          className="min-h-[44px] rounded-lg border border-slate-200 px-3 text-sm text-slate-600"
+        >
+          Remove
+        </button>
+      </div>
+
+      {hasVariants && (
+        <div className="mt-3">
+          <p className="text-xs font-medium text-slate-600">Quantity by size</p>
+          <div className="mt-1 flex flex-wrap gap-2">
+            {line.variants.map((v, idx) => (
+              <label key={v.key} className="text-xs text-slate-600">
+                {v.label}
+                <input
+                  data-testid={`variant-qty-${v.key}`}
+                  type="number" inputMode="decimal" step="any" min="0"
+                  value={v.qty ?? ''}
+                  onChange={(e) => {
+                    const variants = line.variants.map((x, i) => (
+                      i === idx ? { ...x, qty: e.target.value === '' ? '' : Number(e.target.value) } : x));
+                    set({ variants });
+                  }}
+                  className="mt-1 block min-h-[44px] w-24 rounded-lg border border-slate-200 px-2 text-base tabular-nums"
+                />
+              </label>
+            ))}
+            <button
+              type="button"
+              onClick={() => set({ variants: null })}
+              className="self-end text-xs text-slate-500 underline"
+            >
+              Same for every size
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hasCondition && (
+        <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg bg-slate-50 p-2">
+          <div>
+            <label className="block text-xs font-medium text-slate-600" htmlFor={`ot-${line.ingredientId}`}>
+              Only on
+            </label>
+            <select
+              id={`ot-${line.ingredientId}`}
+              data-testid="condition-order-type"
+              value={line.when?.orderType || ''}
+              onChange={(e) => set({ when: { ...line.when, orderType: e.target.value || null } })}
+              className="mt-1 min-h-[44px] rounded-lg border border-slate-200 px-2 text-sm"
+            >
+              <option value="">Any order</option>
+              <option value="dine_in">Dine-in</option>
+              <option value="delivery">Delivery</option>
+              <option value="counter">Takeaway</option>
+            </select>
+          </div>
+
+          {variantOptions.length > 0 && (
+            <div>
+              <label className="block text-xs font-medium text-slate-600" htmlFor={`vk-${line.ingredientId}`}>
+                Only for size
+              </label>
+              <select
+                id={`vk-${line.ingredientId}`}
+                data-testid="condition-variant"
+                value={line.when?.variantKey || ''}
+                onChange={(e) => set({ when: { ...line.when, variantKey: e.target.value || null } })}
+                className="mt-1 min-h-[44px] rounded-lg border border-slate-200 px-2 text-sm"
+              >
+                <option value="">Any size</option>
+                {variantOptions.map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}
+              </select>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => set({ when: { orderType: null, variantKey: null } })}
+            className="self-end text-xs text-slate-500 underline"
+          >
+            Always
+          </button>
+        </div>
+      )}
+
+      <div className="mt-2 flex gap-3">
+        {allowVariants && !hasVariants && variantOptions.length > 0 && (
+          <button
+            type="button"
+            onClick={() => set({
+              variants: variantOptions.map((v) => ({ key: v.key, label: v.label, qty: line.qty })),
+            })}
+            className="text-xs font-medium text-slate-600 underline"
+          >
+            Differs by size
+          </button>
+        )}
+        {allowConditions && !hasCondition && (
+          <button
+            type="button"
+            onClick={() => set({ when: { orderType: null, variantKey: null, _open: true } })}
+            className="text-xs font-medium text-slate-600 underline"
+          >
+            Only sometimes
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
