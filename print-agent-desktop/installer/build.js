@@ -2,12 +2,14 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { npmRunner } from './npmRunner.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 
 console.log('Step 1: Building exe with pkg...');
-execFileSync('npm', ['run', 'build:exe'], { cwd: root, stdio: 'inherit' });
+const npm = npmRunner();
+execFileSync(npm.file, ['run', 'build:exe'], { cwd: root, stdio: 'inherit', shell: npm.shell });
 
 console.log('Step 2: Building installer with Inno Setup...');
 const issPath = path.join(__dirname, 'installer.iss');
@@ -34,5 +36,8 @@ if (!iscc) {
 }
 
 console.log(`Building installer for v${version}...`);
+// No shell here, deliberately: iscc and issPath are absolute paths that routinely
+// contain spaces ("C:\\Program Files (x86)", a checkout under Downloads), and a
+// shell would split them into separate arguments. execFile passes them intact.
 execFileSync(iscc, [`/DMyAppVersion=${version}`, issPath], { stdio: 'inherit' });
 console.log('Done! Installer at dist/RestroBombPrintAgent-Setup.exe');
