@@ -755,7 +755,8 @@ export async function saveRecipe(req, res, next) {
       throw err;
     }
 
-    req.params.match = req.params.match; // unchanged; getRecipe re-reads and resolves names
+    // Re-read through getRecipe so the response shape is identical to a plain
+    // load — one shape for the editor to render, whether it just saved or just opened.
     return getRecipe(req, res, next);
   } catch (err) { next(err); }
 }
