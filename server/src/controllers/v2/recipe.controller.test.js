@@ -367,4 +367,22 @@ describe('deleteRecipe', () => {
     assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
     assert.equal(await Recipe.countDocuments({ restaurantId: OTHER }), 1);
   });
+
+  it('REFUSES deleting a production rule — mixes are edited elsewhere', async () => {
+    // saveRecipe already refuses to write or wipe a production rule. Without the
+    // same guard here, this endpoint alone could still delete one outright — and
+    // because listRecipes excludes production from what it shows, the mix's bill
+    // of materials would vanish with nothing left anywhere for the owner to
+    // notice or undo; the mix would just silently stop consuming on every batch.
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Tea Leaves', unit: 'kg', stock: 0 });
+    const mix = await Ingredient.create({ restaurantId: RID, name: 'House Chai Base', unit: 'litre', stock: 0 });
+    await Recipe.create({
+      restaurantId: RID, scope: 'production', match: String(mix._id),
+      lines: [{ ingredientId: ing._id, qty: 0.05, unit: 'kg' }],
+    });
+    const r = res();
+    await ctrl.deleteRecipe(req({ scope: 'production', match: String(mix._id) }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID, scope: 'production' }), 1);
+  });
 });

@@ -249,6 +249,16 @@ export async function deleteRecipe(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const scope = req.params.scope;
     const match = req.params.match === '-' ? '' : req.params.match;
+
+    // Same guard, same message, as saveRecipe's — the two endpoints must read as
+    // one rule, not two. Without this, a production rule was deletable here even
+    // though listRecipes excludes production from what it shows: the mix's bill
+    // of materials would vanish with no rule left anywhere for the owner to
+    // notice or undo, and the mix would silently stop consuming on every batch.
+    if (scope === 'production') {
+      return bad(res, 'Mixes are edited elsewhere, not through the recipe editor');
+    }
+
     await Recipe.deleteOne({ restaurantId, scope, match });
     res.json({ ok: true });
   } catch (err) { next(err); }
