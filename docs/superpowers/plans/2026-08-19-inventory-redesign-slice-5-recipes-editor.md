@@ -310,7 +310,7 @@ describe('listRecipes', () => {
   });
 
   it('returns coverage alongside the rules, with a readable match name', async () => {
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Latte', price: 120 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
     await Recipe.create({
       restaurantId: RID, scope: 'item', match: String(dish._id),
       lines: [{ ingredientId: new mongoose.Types.ObjectId(), qty: 0.2, unit: 'litre' }],
@@ -338,7 +338,7 @@ describe('listRecipes', () => {
 describe('getRecipe', () => {
   it('resolves each line to its ingredient name and unit', async () => {
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Latte', price: 120 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
     await Recipe.create({
       restaurantId: RID, scope: 'item', match: String(dish._id),
       lines: [{ ingredientId: ing._id, qty: 0.2, unit: 'litre' }],
@@ -351,7 +351,7 @@ describe('getRecipe', () => {
   });
 
   it('returns an empty shell for a dish that has no rule yet', async () => {
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'New', price: 10 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'New', price: 10 });
     const r = res();
     await ctrl.getRecipe(req({ scope: 'item', match: String(dish._id) }), r, (e) => { throw e; });
     // Not a 404: the editor opens on a dish, and "no rule yet" is a normal state
@@ -365,7 +365,7 @@ describe('getRecipe', () => {
     // .lean() does not populate schema defaults, and only insertOne reproduces
     // the pre-4.5 shape — create() would fill `when` in.
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Tea', unit: 'kg', stock: 0 });
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Chai', price: 30 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Chai', price: 30 });
     await mongoose.connection.collection('recipes_v2').insertOne({
       restaurantId: RID, scope: 'item', match: String(dish._id),
       lines: [{ ingredientId: ing._id, qty: 0.01, unit: 'kg' }],
@@ -546,7 +546,7 @@ operations, and a rule that silently never fires is worse than a rejected one.
 describe('saveRecipe', () => {
   it('creates a rule, and reads back what it wrote', async () => {
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Latte', price: 120 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
     const r = res();
     await ctrl.saveRecipe(
       req({ scope: 'item', match: String(dish._id) },
@@ -563,7 +563,7 @@ describe('saveRecipe', () => {
     // recipe-vs-stockLink precedence problem unrepresentable. A second document
     // for the same match must be impossible, not merely discouraged.
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Latte', price: 120 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
     const body = (qty) => ({ lines: [{ ingredientId: String(ing._id), qty, unit: 'litre' }] });
     await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, body(0.2)), res(), (e) => { throw e; });
     await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, body(0.3)), res(), (e) => { throw e; });
@@ -574,7 +574,7 @@ describe('saveRecipe', () => {
 
   it('saves a per-variant line', async () => {
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Latte', price: 120 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
     const r = res();
     await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
       lines: [{
@@ -589,7 +589,7 @@ describe('saveRecipe', () => {
 
   it('saves an order-type condition on an item rule', async () => {
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Box', unit: 'piece', stock: 0 });
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Burger', price: 200 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Burger', price: 200 });
     const r = res();
     await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
       lines: [{ ingredientId: String(ing._id), qty: 1, unit: 'piece',
@@ -616,7 +616,7 @@ describe('saveRecipe', () => {
   it('refuses a line whose ingredient belongs to another outlet', async () => {
     const OTHER = new mongoose.Types.ObjectId();
     const theirs = await Ingredient.create({ restaurantId: OTHER, name: 'Theirs', unit: 'kg', stock: 0 });
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Ours', price: 10 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Ours', price: 10 });
     const r = res();
     await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
       lines: [{ ingredientId: String(theirs._id), qty: 1, unit: 'kg' }],
@@ -627,7 +627,7 @@ describe('saveRecipe', () => {
 
   it('refuses a non-positive quantity', async () => {
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Latte', price: 120 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
     const r = res();
     await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
       lines: [{ ingredientId: String(ing._id), qty: 0, unit: 'litre' }],
@@ -641,7 +641,7 @@ describe('saveRecipe', () => {
     // covered while it consumes nothing. That is the exact lie this slice exists
     // to remove.
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Latte', price: 120 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
     await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, {
       lines: [{ ingredientId: String(ing._id), qty: 0.2, unit: 'litre' }],
     }), res(), (e) => { throw e; });
@@ -655,7 +655,7 @@ describe('saveRecipe', () => {
 describe('deleteRecipe', () => {
   it('removes the rule and reports the dish as uncovered again', async () => {
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
-    const dish = await MenuItem.create({ restaurantId: RID, name: 'Latte', price: 120 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120 });
     await Recipe.create({
       restaurantId: RID, scope: 'item', match: String(dish._id),
       lines: [{ ingredientId: ing._id, qty: 0.2, unit: 'litre' }],
@@ -1761,7 +1761,7 @@ Run both to confirm nothing has moved:
 ```js
 it('offers the dish\'s real sizes, keyed the way the engine matches them', async () => {
   const dish = await MenuItem.create({
-    restaurantId: RID, name: 'Latte', price: 120,
+    restaurantId: RID, category: 'Beverages', name: 'Latte', price: 120,
     priceVariants: [
       { key: 'sm', label: 'Small', price: 100 },
       { key: 'lg', label: 'Large', price: 150 },
