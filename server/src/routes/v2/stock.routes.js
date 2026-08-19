@@ -7,6 +7,7 @@ import * as stock from '../../controllers/v2/stock.controller.js';
 import * as actions from '../../controllers/v2/stockActions.controller.js';
 import * as ingredients from '../../controllers/v2/ingredient.controller.js';
 import * as register from '../../controllers/v2/register.controller.js';
+import * as recipes from '../../controllers/v2/recipe.controller.js';
 
 /**
  * The v2 inventory router.
@@ -38,6 +39,9 @@ router.post('/stock/:ingredientId/produce', ...guards, actions.produceStock);
 router.post('/ingredients', ...guards, ingredients.createIngredientHandler);
 router.patch('/ingredients/:ingredientId', ...guards, ingredients.updateIngredient);
 router.delete('/ingredients/:ingredientId', ...guards, ingredients.deleteIngredient);
+
+router.get('/recipes', ...guards, recipes.listRecipes);
+router.get('/recipes/:scope/:match', ...guards, recipes.getRecipe);
 
 // The register ships DARK (spec §5.3) — a second flag on top of everything
 // the rest of the v2 inventory router already requires.
