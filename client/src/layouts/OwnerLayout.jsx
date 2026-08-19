@@ -51,6 +51,14 @@ const NAV_GROUPS = [
     { to: '/prep-today', label: "Today's prep", feature: 'inventory', roles: ['owner', 'manager'] },
     { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
+    // Fast POS for every other segment. Without this the `fastPos` feature is
+    // inert outside cafe/qsr: the entry above only swaps to /qsr-pos when
+    // isCafe, and the feature-gated link in the QSR section below is behind
+    // `segment: 'qsr'` — so a restro could be granted Fast POS and still have
+    // no way to reach it. Hidden for cafe/qsr precisely because those two
+    // already surface it by those other two routes; without the hides they
+    // would show it twice.
+    { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', hideForCafe: true, hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor', 'captain'] },
     { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier', 'supervisor'] },
     // Same role list as the server's requireOpsAccess (server/src/middleware/auth.middleware.js) —
