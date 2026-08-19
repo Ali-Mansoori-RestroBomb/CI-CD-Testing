@@ -73,6 +73,10 @@ export function stationForItem(item, stations) {
 /**
  * Group KOT items by the printer their station uses.
  *
+ * Items whose station has no printer — or that match no station at all — go to
+ * the fallback ticket. That matters: a dish must never silently fail to reach
+ * the kitchen because nobody assigned its course, category or name yet.
+ *
  * @param {object[]} items      KOT item snapshots carrying stationName / category / courseOrder
  * @param {object[]} stations   settings.kitchen.stations, each optionally with printerKey
  * @param {string} [fallbackKey] where unclaimed lines go. Defaults to the main kitchen
@@ -95,12 +99,14 @@ export function splitKotByPrinter(items, stations, fallbackKey = DEFAULT_KOT_PRI
     const station = stationForItem(it, stationList);
     const key = station?.printerKey || fallback;
     if (!groups.has(key)) {
-      // Label the group only when this key is the station's OWN printerKey —
-      // not just "not the fallback". An area's fallback key may legitimately
-      // equal a station's printerKey (the area picker offers every station key
-      // as an option), and that group must still carry the station's name.
+      // Label the group by looking up whichever station OWNS this printerKey —
+      // never by whichever item happened to create the group first. Deriving
+      // the label from the current item made it order-dependent: reordering
+      // the input lines could hand the group's first slot to an item whose own
+      // station has no printerKey (routed here only as the fallback), leaving
+      // the header blank even though a station DOES own this key.
       groups.set(key, {
-        stationName: (station?.printerKey && key === station.printerKey) ? station.name : null,
+        stationName: stationList.find((s) => s.printerKey === key)?.name || null,
         items: [],
       });
     }

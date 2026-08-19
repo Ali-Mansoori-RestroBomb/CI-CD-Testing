@@ -202,3 +202,83 @@ describe('reprinting a KOT from its persisted snapshot', () => {
     assert.match(textOf(reprintJobs[0]), /Mango Smoothie/);
   });
 });
+
+describe('reprinting a KOT whose persisted snapshot predates menuItemId on the subschema', () => {
+  test('a snapshot line with no menuItemId still routes by position against order.items', async () => {
+    // itemSnapshot documents persisted BEFORE menuItemId/category/courseOrder
+    // were added to the subschema carry none of the three. The id-based join
+    // (ids = routedItems.map(snap => snap.menuItemId).filter(Boolean)) is empty
+    // for every line, so nothing gets backfilled and every line falls through
+    // to the fallback printer — a reprint of anything predating this deploy
+    // loses station routing entirely, even though `order.items` (the live
+    // order, never touched by the old schema) still has every menuItemId.
+    const TANDOOR_STATION = { name: 'Tandoor', courseOrders: [1], printerKey: 'kot-tandoor' };
+    await seedRestaurant([TANDOOR_STATION]);
+
+    const starter = await MenuItem.create({
+      restaurantId: rid, name: 'Paneer Tikka', price: 200, category: 'Starters', courseOrder: 1,
+    });
+    const order = await Order.create({
+      restaurantId: rid, orderNumber: 'ORD-5', orderType: 'counter', status: 'received', total: 200,
+      items: [
+        { menuItemId: starter._id, name: 'Paneer Tikka', quantity: 1, price: 200, category: 'Starters', courseOrder: 1 },
+      ],
+    });
+
+    // A hand-built pre-migration snapshot: only what the OLD schema kept.
+    const oldSnapshot = [{ name: 'Paneer Tikka', quantity: 1 }];
+
+    const reprint = await printOrderKOT(order, restaurant, {
+      triggeredBy: 'manual-reprint', isReprint: true, sequence: 1, items: oldSnapshot,
+    });
+    assert.equal(reprint.printed, true);
+
+    const all = await jobs();
+    assert.deepEqual(
+      all.map((j) => j.printerKey).sort(),
+      ['kot-tandoor'],
+      'a reprint with no menuItemId on the snapshot must still resolve the station via order.items by position, not fall back to the default'
+    );
+    assert.match(textOf(all[0]), /Paneer Tikka/);
+  });
+
+  test('when the counts differ (a Flash POS round snapshot) positional fallback must NOT kick in', async () => {
+    // routedItems is a SUBSET of order.items on a round reprint (only the
+    // round's added lines were snapshotted). Falling back positionally here
+    // would join the wrong line to the wrong menuItemId — worse than no join
+    // at all — so the fix must gate on routedItems.length === order.items.length.
+    const TANDOOR_STATION = { name: 'Tandoor', courseOrders: [1], printerKey: 'kot-tandoor' };
+    const DESSERT_STATION = { name: 'Desserts', courseOrders: [4], printerKey: 'kot-dessert' };
+    await seedRestaurant([TANDOOR_STATION, DESSERT_STATION]);
+
+    const starter = await MenuItem.create({
+      restaurantId: rid, name: 'Paneer Tikka', price: 200, category: 'Starters', courseOrder: 1,
+    });
+    const dessert = await MenuItem.create({
+      restaurantId: rid, name: 'Gulab Jamun', price: 90, category: 'Desserts', courseOrder: 4,
+    });
+    const order = await Order.create({
+      restaurantId: rid, orderNumber: 'ORD-6', orderType: 'counter', status: 'received', total: 290,
+      items: [
+        { menuItemId: starter._id, name: 'Paneer Tikka', quantity: 1, price: 200, category: 'Starters', courseOrder: 1 },
+        { menuItemId: dessert._id, name: 'Gulab Jamun', quantity: 1, price: 90, category: 'Desserts', courseOrder: 4 },
+      ],
+    });
+
+    // Only the SECOND line (Gulab Jamun) was in this round's snapshot, with no
+    // menuItemId — index 0 here does NOT correspond to order.items[0].
+    const roundSnapshot = [{ name: 'Gulab Jamun', quantity: 1 }];
+
+    const reprint = await printOrderKOT(order, restaurant, {
+      triggeredBy: 'manual-reprint', isReprint: true, sequence: 1, items: roundSnapshot,
+    });
+    assert.equal(reprint.printed, true);
+
+    const all = await jobs();
+    assert.notDeepEqual(
+      all.map((j) => j.printerKey).sort(),
+      ['kot-tandoor'],
+      'positional fallback must not fire when the snapshot is a subset of order.items — that would route Gulab Jamun to Tandoor'
+    );
+  });
+});

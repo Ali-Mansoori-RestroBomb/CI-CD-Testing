@@ -11,8 +11,12 @@
  * configured with no printer. A kitchen that is mid-setup must still print.
  */
 
+// kotRouting.js is the module that actually addresses the main kitchen ticket;
+// this one only composes on top of it (see the module doc above), so it borrows
+// the constant rather than keeping a second 'kot' literal in sync by hand.
+import { DEFAULT_KOT_PRINTER } from './kotRouting.js';
+
 export const DEFAULT_BILL_PRINTER = 'bill';
-export const DEFAULT_KOT_PRINTER = 'kot';
 
 /** Blank and whitespace-only keys are not routing targets — they would address nothing. */
 function usableKey(key) {

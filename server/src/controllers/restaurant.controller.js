@@ -382,7 +382,9 @@ export async function patchMe(req, res, next) {
         const areaNames = new Set();
         updates.settings.serviceAreas = updates.settings.serviceAreas.filter((a) => {
           if (!a || typeof a.name !== 'string') return false;
-          const n = a.name.trim();
+          // Capped to match the POS-device endpoint, which slices areaName to 100
+          // chars — an uncapped name here could never be assigned to a till.
+          const n = a.name.trim().slice(0, 100);
           if (!n || areaNames.has(n)) return false;
           areaNames.add(n);
           a.name = n;

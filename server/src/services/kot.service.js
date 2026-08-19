@@ -231,12 +231,25 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
       // not line up with index i on order.items. Every snapshot line already
       // carries its own menuItemId (snapshotFromOrderItems), so there is a
       // direct key to join on.
-      const ids = routedItems.map((snap) => snap.menuItemId).filter(Boolean);
+      //
+      // A snapshot persisted BEFORE menuItemId existed on the itemSnapshot
+      // subschema carries none of it, so the id-based join above is a no-op
+      // for every line on a reprint — the whole ticket would silently fall
+      // back to the default printer. When the snapshot is the WHOLE order
+      // (lengths match — never true for a round's subset, so this can't
+      // misfire the way a blind positional join would), a line missing
+      // menuItemId falls back to the live order line at the same position.
+      const orderItems = Array.isArray(order.items) ? order.items : [];
+      const positionalOk = routedItems.length === orderItems.length;
+      const effectiveId = (snap, i) => snap.menuItemId ?? (positionalOk ? orderItems[i]?.menuItemId : undefined);
+
+      const ids = routedItems.map((snap, i) => effectiveId(snap, i)).filter(Boolean);
       if (ids.length) {
         const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id courseOrder category').lean();
         const byId = new Map(menuItems.map((m) => [String(m._id), m]));
-        routedItems = routedItems.map((snap) => {
-          const menuItem = snap.menuItemId ? byId.get(String(snap.menuItemId)) : null;
+        routedItems = routedItems.map((snap, i) => {
+          const id = effectiveId(snap, i);
+          const menuItem = id ? byId.get(String(id)) : null;
           if (!menuItem) return snap;
           return {
             ...snap,

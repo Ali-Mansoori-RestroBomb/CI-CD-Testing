@@ -499,7 +499,7 @@ export async function createOrder(req, res, next) {
       ? String(customerNoteBody).trim().slice(0, 200) || undefined
       : undefined;
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location flags').lean();
     const settings = restaurant?.settings || {};
     if (!isRestaurantOpen(restaurant)) {
       return res.status(403).json({ error: 'Restaurant is currently closed' });
