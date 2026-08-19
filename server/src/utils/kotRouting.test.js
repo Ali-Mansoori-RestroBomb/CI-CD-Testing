@@ -120,3 +120,71 @@ describe('splitKotByPrinter', () => {
     assert.deepEqual(splitKotByPrinter(undefined, STATIONS), []);
   });
 });
+
+/**
+ * Station membership by CATEGORY and by INDIVIDUAL DISH, additive with courses.
+ *
+ * A course is a blunt instrument on a real menu — most cafe items are course 5,
+ * so a course-only station cannot tell a latte from a sandwich. These let an
+ * owner say "the Coffee station makes the Hot Coffee and Cold Coffee categories,
+ * plus this one milkshake" without touching the course numbers the rail uses.
+ */
+const MIXED = [
+  { name: 'Coffee', courseOrders: [], categories: ['Hot Coffee', 'Cold Coffee'], menuItemIds: ['aaa111'] },
+  { name: 'Food', courseOrders: [1, 2], categories: ['Sandwiches'], menuItemIds: [] },
+  { name: 'Beverages', courseOrders: [5], categories: [], menuItemIds: [] },
+];
+
+describe('stationForItem — category and dish membership', () => {
+  test('matches a dish the station names, whatever its course', () => {
+    const it = { menuItemId: 'aaa111', category: 'Sandwiches', courseOrder: 1 };
+    assert.equal(stationForItem(it, MIXED).name, 'Coffee');
+  });
+
+  test('matches on the item category', () => {
+    const it = { menuItemId: 'zzz999', category: 'Cold Coffee', courseOrder: 5 };
+    assert.equal(stationForItem(it, MIXED).name, 'Coffee');
+  });
+
+  test('a named dish beats a category', () => {
+    // 'aaa111' is named by Coffee; its category belongs to Food. Most specific wins.
+    const it = { menuItemId: 'aaa111', category: 'Sandwiches', courseOrder: 2 };
+    assert.equal(stationForItem(it, MIXED).name, 'Coffee');
+  });
+
+  test('a category beats a course', () => {
+    // Course 5 is Beverages', but the category is claimed by Coffee.
+    const it = { menuItemId: 'zzz999', category: 'Hot Coffee', courseOrder: 5 };
+    assert.equal(stationForItem(it, MIXED).name, 'Coffee');
+  });
+
+  test('falls through to the course when neither list claims the item', () => {
+    const it = { menuItemId: 'zzz999', category: 'Chips', courseOrder: 5 };
+    assert.equal(stationForItem(it, MIXED).name, 'Beverages');
+  });
+
+  test('compares dish ids as strings, so a Mongo ObjectId matches its hex', () => {
+    // stations[].menuItemIds arrives from a lean() as ObjectId, the order line's
+    // menuItemId likewise — but either side may already be a string. Comparing
+    // them raw would silently never match, which is the whole bug class here.
+    const station = [{ name: 'Bar', courseOrders: [], categories: [], menuItemIds: [{ toString: () => '507f1f77bcf86cd799439011' }] }];
+    const it = { menuItemId: '507f1f77bcf86cd799439011', courseOrder: 1 };
+    assert.equal(stationForItem(it, station).name, 'Bar');
+  });
+
+  test('a station with neither list routes by course exactly as it always did', () => {
+    const legacy = [{ name: 'Tandoor', courseOrders: [1], chefCount: 2 }];
+    assert.equal(stationForItem({ courseOrder: 1 }, legacy).name, 'Tandoor');
+    assert.equal(stationForItem({ courseOrder: 2 }, legacy), null);
+  });
+
+  test('an item with no category is not claimed by a category station', () => {
+    const it = { menuItemId: 'zzz999', courseOrder: 5 };
+    assert.equal(stationForItem(it, MIXED).name, 'Beverages');
+  });
+
+  test('junk lists cannot break resolution', () => {
+    const junk = [{ name: 'Odd', courseOrders: [1], categories: 'nope', menuItemIds: null }];
+    assert.equal(stationForItem({ courseOrder: 1, category: 'nope' }, junk).name, 'Odd');
+  });
+});

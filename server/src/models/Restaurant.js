@@ -207,6 +207,15 @@ const RestaurantSchema = new Schema(
              * no station covers.
              */
             printerKey: { type: String, default: undefined },
+            /**
+             * Whole menu categories this station cooks, by name. Courses are too
+             * blunt on a real menu — nearly every cafe dish is course 5 — so this
+             * is the layer that can tell a latte from a sandwich. Additive with
+             * courseOrders: a station handles the union of what it claims.
+             */
+            categories: { type: [String], default: undefined },
+            /** Individual dishes this station cooks, whatever their course or category. */
+            menuItemIds: { type: [Schema.Types.ObjectId], default: undefined },
           }],
           default: undefined,
         },

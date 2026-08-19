@@ -457,6 +457,7 @@ export async function createOrder(req, res, next) {
         variantLabel: line.variantLabel != null ? String(line.variantLabel).slice(0, 100) : undefined,
         selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
         courseOrder: (Number(line.courseOrder) >= 1 && Number(line.courseOrder) <= 5) ? Number(line.courseOrder) : (menuItem.courseOrder ?? 3),
+        category: menuItem.category,
         source: itemSource,
       };
       if (line.isCombo || menuItem.isCombo) orderItem.isCombo = true;

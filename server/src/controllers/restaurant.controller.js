@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
@@ -353,6 +354,20 @@ export async function patchMe(req, res, next) {
             s.chefCount = Math.max(1, Math.min(20, Number(s.chefCount) || 2));
             s.courseOrders = (Array.isArray(s.courseOrders) ? s.courseOrders : [])
               .map(Number).filter((v) => v >= 1 && v <= 5);
+            // Categories and dishes the station also claims. A blank category would
+            // match every line whose category is missing, and an unparseable id
+            // throws on save and loses the owner's whole station edit — so both are
+            // filtered rather than trusted.
+            s.categories = [...new Set(
+              (Array.isArray(s.categories) ? s.categories : [])
+                .map((c) => (typeof c === 'string' ? c.trim().slice(0, 100) : ''))
+                .filter(Boolean),
+            )].slice(0, 100);
+            s.menuItemIds = [...new Set(
+              (Array.isArray(s.menuItemIds) ? s.menuItemIds : [])
+                .map((m) => String(m ?? ''))
+                .filter((m) => mongoose.isValidObjectId(m)),
+            )].slice(0, 500);
             // KOT printer for this station (#30). Blank means "main kitchen ticket",
             // so it is dropped rather than stored as an empty string.
             const pk = typeof s.printerKey === 'string' ? s.printerKey.trim().slice(0, 40) : '';

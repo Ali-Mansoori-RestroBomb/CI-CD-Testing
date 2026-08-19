@@ -45,6 +45,14 @@ const OrderItemSchema = new Schema({
   selectedModifiers: { type: [SelectedModifierSchema], default: undefined },
   courseOrder: { type: Number },
   /**
+   * The menu category this line was ordered from, snapshotted at punch time.
+   * A kitchen station may claim whole categories, and the router only ever sees
+   * the line — without this it could not tell a latte from a sandwich, since
+   * both are course 5 on most cafe menus. Snapshotted, not looked up, so
+   * recategorising a dish tomorrow cannot re-route tickets already cooking.
+   */
+  category: { type: String },
+  /**
    * Which round this line arrived in. 1 (or absent) = the punch that opened the
    * order; 2,3… = Flash POS "continue order" rounds appended to the same token.
    * Drives the round grouping in the token tab sheet and the per-round KOT.

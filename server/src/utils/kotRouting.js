@@ -11,9 +11,14 @@
  * so both print on one ticket without any extra mapping. Inventing a parallel
  * category→printer table would have been a second concept for the same idea.
  *
- * An item resolves to a station the same way the KDS does (see waveProgress.js):
- * an explicit `stationName` on the item wins, otherwise the station whose
- * courseOrders include the item's course.
+ * Courses alone are too blunt for a real menu — most cafe dishes are course 5,
+ * so a course-only station cannot tell a latte from a sandwich. A station may
+ * therefore also claim whole `categories` and individual `menuItemIds`. The
+ * three are ADDITIVE: a station handles the union of what it ticks, and the most
+ * specific claim wins — a named dish, then a category, then a course.
+ *
+ * An item resolves to a station the same way the KDS does (see waveProgress.js);
+ * an explicit `stationName` on the item sits between category and course.
  *
  * `printerKey` matches the keys an agent registers in
  * Restaurant.printAgents[].printerKeys, so this reuses the existing multi-device
@@ -24,13 +29,36 @@ export const DEFAULT_KOT_PRINTER = 'kot';
 
 /**
  * Which station an item belongs to.
- * @param {object} item      needs stationName and/or courseOrder
+ * @param {object} item      needs menuItemId / category / stationName / courseOrder
  * @param {object[]} stations settings.kitchen.stations
  * @returns {object|null} the matching station
  */
 export function stationForItem(item, stations) {
   const list = Array.isArray(stations) ? stations : [];
   if (!list.length) return null;
+
+  // A station that names this exact dish is the most specific claim there is,
+  // so it wins over everything else. Compared as strings: the ids arrive from a
+  // lean() as ObjectId on one side and often as a string on the other, and a raw
+  // === between those never matches — silently, which is the failure mode this
+  // whole module exists to avoid.
+  const menuItemId = item?.menuItemId != null ? String(item.menuItemId) : '';
+  if (menuItemId) {
+    const byDish = list.find((s) => Array.isArray(s.menuItemIds)
+      && s.menuItemIds.some((m) => m != null && String(m) === menuItemId));
+    if (byDish) return byDish;
+  }
+
+  // Then the item's category. A course is a blunt instrument on a real menu —
+  // most cafe dishes are course 5, so a course cannot tell a latte from a
+  // sandwich — and this is the layer that can. Matched on the exact stored name;
+  // renaming a category in the menu drifts it, the same way renaming a station
+  // drifts its printerKey.
+  const category = item?.category ? String(item.category) : '';
+  if (category) {
+    const byCategory = list.find((s) => Array.isArray(s.categories) && s.categories.includes(category));
+    if (byCategory) return byCategory;
+  }
 
   // An explicit per-item station wins — same precedence the KDS uses.
   if (item?.stationName) {
