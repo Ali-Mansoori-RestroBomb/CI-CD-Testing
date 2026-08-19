@@ -21,10 +21,16 @@ describe('a punch identifies the device that rang it', () => {
     expect(body.deviceId).toBe('device-abc');
   });
 
-  it('does not put it in the _offline envelope', () => {
+  it('does not put it in the _offline envelope', async () => {
     // `_offline` means "this was replayed". Overloading it would make it mean two
-    // things, and the replay path already reads it.
-    const [, body] = post.mock.calls[0] || [null, {}];
+    // things, and the replay path already reads it. This test makes its own call
+    // (rather than reusing the previous test's mock state, which `beforeEach`
+    // clears) so it actually exercises the assertion: if `deviceId` were nested
+    // inside an `_offline` object instead of top-level, `body.deviceId` below
+    // would be undefined and this test would fail.
+    await addSpotItem('r1', 't1', { menuItemId: 'm1', price: 10 });
+    const [, body] = post.mock.calls[0];
+    expect(body.deviceId).toBe('device-abc');
     expect(body._offline).toBeUndefined();
   });
 });
