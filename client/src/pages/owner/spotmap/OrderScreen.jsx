@@ -20,6 +20,7 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
+import { getDeviceId } from '../../../services/offlineDevice.js';
 import {
   PlusIcon,
   MinusIcon,
@@ -883,7 +884,14 @@ export default function OrderScreen({
       if (target.continueOrderId) {
         const { data } = await axios.post(
           `/restaurants/${restaurantId}/orders/${target.continueOrderId}/round`,
-          { items: payload.items, ...(skipKot ? { skipKot: true } : {}) }
+          {
+            items: payload.items,
+            ...(skipKot ? { skipKot: true } : {}),
+            // Which till rang this round. The order already carries the service
+            // area it was opened with; this travels for parity with every other
+            // punch even though the round endpoint does not read it today.
+            deviceId: getDeviceId(),
+          }
         );
         setCart([]);
         setCharges([]);
@@ -935,6 +943,10 @@ export default function OrderScreen({
       // Bogus punch — internal (₹0, non-sale) order. Server forces total: 0 and
       // ignores payment fields when internal.isInternal is true.
       if (internal) payload.internal = internal;
+      // Which till rang this. Counter orders share one table, so the device is the
+      // only thing that can tell the Main counter from the Toy shop when the bill
+      // needs to print at the right one.
+      payload.deviceId = getDeviceId();
 
       const { data } = await axios.post(
         `/restaurants/${restaurantId}/orders/manual`,
