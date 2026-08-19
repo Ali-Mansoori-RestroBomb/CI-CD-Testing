@@ -95,7 +95,7 @@ export default function RecipeLineRow({
             <button
               type="button"
               onClick={() => set({ variants: null })}
-              className="self-end text-xs text-slate-500 underline"
+              className="inline-flex min-h-[44px] items-center self-end text-xs text-slate-500 underline"
             >
               Same for every size
             </button>
@@ -144,7 +144,7 @@ export default function RecipeLineRow({
           <button
             type="button"
             onClick={() => set({ when: { orderType: null, variantKey: null } })}
-            className="self-end text-xs text-slate-500 underline"
+            className="inline-flex min-h-[44px] items-center self-end text-xs text-slate-500 underline"
           >
             Always
           </button>
@@ -158,7 +158,7 @@ export default function RecipeLineRow({
             onClick={() => set({
               variants: variantOptions.map((v) => ({ key: v.key, label: v.label, qty: line.qty })),
             })}
-            className="text-xs font-medium text-slate-600 underline"
+            className="inline-flex min-h-[44px] items-center text-xs font-medium text-slate-600 underline"
           >
             Differs by size
           </button>
@@ -167,7 +167,7 @@ export default function RecipeLineRow({
           <button
             type="button"
             onClick={() => set({ when: { orderType: null, variantKey: null, _open: true } })}
-            className="text-xs font-medium text-slate-600 underline"
+            className="inline-flex min-h-[44px] items-center text-xs font-medium text-slate-600 underline"
           >
             Only sometimes
           </button>
