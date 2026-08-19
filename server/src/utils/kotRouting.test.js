@@ -188,3 +188,49 @@ describe('stationForItem — category and dish membership', () => {
     assert.equal(stationForItem({ courseOrder: 1, category: 'nope' }, junk).name, 'Odd');
   });
 });
+
+describe('splitKotByPrinter — the fallback printer is per-area', () => {
+  // Lines no station claimed print at the ordering area's own printer, so the
+  // AC Hall counter gets its own leftovers instead of the main kitchen's roll.
+  const STATIONS_KATH = [
+    { name: 'Kitchen', courseOrders: [2, 3], printerKey: 'kot-kitchen' },
+    { name: 'Farsan', courseOrders: [], categories: ['Farsan'], printerKey: 'kot-farsan' },
+  ];
+  const LINES = [
+    { name: 'Sev Tameta', courseOrder: 2 },
+    { name: 'Fafda', category: 'Farsan', courseOrder: 5 },
+    { name: 'Bisleri', courseOrder: 5 },
+  ];
+
+  test('unclaimed lines go to the given fallback key', () => {
+    const out = splitKotByPrinter(LINES, STATIONS_KATH, 'area-ac-hall-1');
+    const byKey = Object.fromEntries(out.map((g) => [g.printerKey, g.items.map((i) => i.name)]));
+    assert.deepEqual(byKey['area-ac-hall-1'], ['Bisleri']);
+  });
+
+  test('station lines are unaffected by the fallback key', () => {
+    const out = splitKotByPrinter(LINES, STATIONS_KATH, 'area-ac-hall-1');
+    const byKey = Object.fromEntries(out.map((g) => [g.printerKey, g.items.map((i) => i.name)]));
+    assert.deepEqual(byKey['kot-kitchen'], ['Sev Tameta']);
+    assert.deepEqual(byKey['kot-farsan'], ['Fafda']);
+  });
+
+  test('omitting the fallback key keeps today\'s `kot` exactly', () => {
+    const out = splitKotByPrinter(LINES, STATIONS_KATH);
+    assert.ok(out.some((g) => g.printerKey === DEFAULT_KOT_PRINTER));
+  });
+
+  test('a blank fallback key falls back to `kot` rather than addressing nothing', () => {
+    const out = splitKotByPrinter(LINES, STATIONS_KATH, '  ');
+    assert.ok(out.some((g) => g.printerKey === DEFAULT_KOT_PRINTER));
+  });
+
+  test('with no station routed at all, the single ticket uses the fallback key', () => {
+    // An outlet with areas but no station printers still splits by area.
+    const plain = STATIONS_KATH.map(({ printerKey, ...s }) => s);   // eslint-disable-line no-unused-vars
+    const out = splitKotByPrinter(LINES, plain, 'area-ac-hall-1');
+    assert.equal(out.length, 1);
+    assert.equal(out[0].printerKey, 'area-ac-hall-1');
+    assert.equal(out[0].items.length, 3);
+  });
+});
