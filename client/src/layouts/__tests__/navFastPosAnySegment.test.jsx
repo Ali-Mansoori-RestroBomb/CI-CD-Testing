@@ -29,14 +29,38 @@ describe('OwnerLayout — Fast POS outside cafe/qsr', () => {
     expect(links.some((l) => l.to === '/qsr-pos')).toBe(false);
   });
 
-  it('keeps Take order on restro, so table-service ordering is not lost', () => {
+  it('REPLACES Take order rather than sitting beside it', () => {
     const links = liveLinks(restro({ fastPos: true }));
-    expect(links.some((l) => l.to === '/take-order')).toBe(true);
+    expect(links.some((l) => l.to === '/take-order')).toBe(false);
   });
 
-  it('keeps Table map on restro — the reason segment was not switched to cafe', () => {
+  it('leaves Take order alone on a restro without the feature', () => {
+    const links = liveLinks(restro({ fastPos: false }));
+    const takeOrder = links.find((l) => l.to === '/take-order');
+    expect(takeOrder).toBeDefined();
+    expect(takeOrder.label).toBe('Take order');
+  });
+
+  it('keeps Table map by default — hiding it is a per-store serviceModel choice', () => {
     const links = liveLinks(restro({ fastPos: true }));
     expect(links.some((l) => l.to === '/table-map')).toBe(true);
+  });
+
+  it('hides Table map when the outlet runs counter_token', () => {
+    const r = restro({ fastPos: true });
+    r.settings = { serviceModel: { mode: 'counter_token' } };
+    const links = liveLinks(r);
+    expect(links.some((l) => l.to === '/table-map')).toBe(false);
+    expect(links.some((l) => l.to === '/qsr-pos')).toBe(true);
+    expect(links.some((l) => l.to === '/take-order')).toBe(false);
+  });
+
+  it('does not strip New order from a cloud kitchen that lacks the feature', () => {
+    const ck = { _id: 'ck', segment: 'cloud_kitchen', plan: { tier: 'custom', isActive: true, featureOverrides: {} } };
+    const links = liveLinks(ck);
+    const entry = links.find((l) => l.to === '/take-order');
+    expect(entry).toBeDefined();
+    expect(entry.label).toBe('New order');
   });
 
   it('does not double up on cafe, which already reaches Fast POS via cafeTo', () => {

@@ -51,14 +51,6 @@ const NAV_GROUPS = [
     { to: '/prep-today', label: "Today's prep", feature: 'inventory', roles: ['owner', 'manager'] },
     { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
-    // Fast POS for every other segment. Without this the `fastPos` feature is
-    // inert outside cafe/qsr: the entry above only swaps to /qsr-pos when
-    // isCafe, and the feature-gated link in the QSR section below is behind
-    // `segment: 'qsr'` — so a restro could be granted Fast POS and still have
-    // no way to reach it. Hidden for cafe/qsr precisely because those two
-    // already surface it by those other two routes; without the hides they
-    // would show it twice.
-    { to: '/qsr-pos', label: 'Fast POS', feature: 'fastPos', hideForCafe: true, hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor', 'captain'] },
     { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier', 'supervisor'] },
     // Same role list as the server's requireOpsAccess (server/src/middleware/auth.middleware.js) —
@@ -184,6 +176,7 @@ export function buildSidebarGroups(restaurant, role, permissions) {
   const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
   const isQsr = restaurant?.segment === 'qsr';
   const serviceMode = restaurant?.settings?.serviceModel?.mode;
+  const hasFastPos = !!restaurant && hasPlanFeature(restaurant, 'fastPos');
 
   return NAV_GROUPS.map((group) => {
     if (group.segment === 'qsr' && !isQsr) return null;
@@ -207,8 +200,18 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       .filter((l) => l.to !== '/kitchen' || kitchenDisplayEnabled(restaurant))
       .map((l) => ({
         ...l,
-        to: isCafe && l.cafeTo ? l.cafeTo : l.to,
-        label: isQsr && l.qsrLabel ? l.qsrLabel : isCloudKitchen && l.cloudLabel ? l.cloudLabel : isCafe && l.cafeLabel ? l.cafeLabel : l.label,
+        // Fast POS stands in for Take order on ANY segment that has the
+        // feature, not just cafe. Otherwise `fastPos` is inert outside
+        // cafe/qsr: this swap was cafe-only and the feature-gated link in the
+        // QSR section is behind `segment: 'qsr'`, so a restro could be granted
+        // Fast POS with no way to reach it. It REPLACES rather than joins Take
+        // order — an outlet running the new POS should not be offered the old
+        // screen beside it.
+        to: (isCafe || hasFastPos) && l.cafeTo ? l.cafeTo : l.to,
+        label: isQsr && l.qsrLabel ? l.qsrLabel
+          : isCloudKitchen && l.cloudLabel && !hasFastPos ? l.cloudLabel
+          : (isCafe || hasFastPos) && l.cafeLabel ? l.cafeLabel
+          : l.label,
       }));
 
     if (filteredLinks.length === 0) return null;
@@ -406,9 +409,14 @@ export default function OwnerLayout() {
   // rendered straight over the top of the queue that is the entire point of the
   // role. The two guards were each asking a different question. Now they share
   // one answer.
-  const pinnedLanding = role === 'supervisor'
-    ? ((restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr') ? '/qsr-pos' : '/take-order')
-    : PINNED_LANDING[role];
+  // A supervisor lands on whichever POS the sidebar actually offers. Reading it
+  // back off the nav rather than recomputing the segment rule is the same
+  // lesson as the comment above: the old `cafe||qsr ? /qsr-pos : /take-order`
+  // went stale the moment Fast POS became reachable on other segments, and
+  // pinned supervisors to a screen their own sidebar no longer had.
+  const navPaths = sidebarGroups.flatMap((g) => g.links.map((l) => l.to));
+  const posLanding = navPaths.find((to) => to === '/qsr-pos' || to === '/take-order');
+  const pinnedLanding = role === 'supervisor' ? (posLanding ?? '/take-order') : PINNED_LANDING[role];
   const reachablePaths = new Set([
     ...sidebarGroups.flatMap((g) => g.links.map((l) => l.to)),
     ...(EXTRA_ALLOWED_PATHS[role] || []),
@@ -421,9 +429,8 @@ export default function OwnerLayout() {
       ...(EXTRA_ALLOWED_PATHS[role] || []),
     ]);
     if (!allowed.has(location.pathname)) {
-      const cafeOrQsr = restaurant.segment === 'cafe' || restaurant.segment === 'qsr';
-      // Supervisor's landing is segment-dependent (cafe/qsr → Fast POS).
-      const pinned = role === 'supervisor' ? (cafeOrQsr ? '/qsr-pos' : '/take-order') : PINNED_LANDING[role];
+      // Same derivation as pinnedLanding above — off the nav, not the segment.
+      const pinned = role === 'supervisor' ? (posLanding ?? '/take-order') : PINNED_LANDING[role];
       // Sidebar first; then this role's own page even when the nav hides it —
       // a captain at a cafe outlet has room service hidden by segment, but that
       // queue is still the entire point of the role, so it beats a dead end.
