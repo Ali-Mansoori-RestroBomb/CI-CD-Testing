@@ -331,6 +331,19 @@ describe('saveRecipe', () => {
     assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
     assert.equal(await Recipe.countDocuments({ restaurantId: OTHER }), 1);
   });
+
+  it('round-trips an option label containing a space and a slash', async () => {
+    // Express decodes req.params, so "Extra%20cheese%2Flarge" arrives decoded —
+    // but only if the client encoded it. This asserts the server side of that pair.
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Cheese', unit: 'kg', stock: 0 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'option', match: 'Extra cheese/large' }, {
+      lines: [{ ingredientId: String(ing._id), qty: 0.02, unit: 'kg' }],
+    }), r, (e) => { throw e; });
+    assert.equal(r.code, 200);
+    const saved = await Recipe.findOne({ restaurantId: RID, scope: 'option' }).lean();
+    assert.equal(saved.match, 'Extra cheese/large');
+  });
 });
 
 describe('deleteRecipe', () => {
