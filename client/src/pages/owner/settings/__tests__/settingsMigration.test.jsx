@@ -41,6 +41,7 @@ const CANONICAL_SECTION_IDS = [
   'kot',
   'smart-features',
   'kot-routing',
+  'service-areas',
   'paper-width',
   'inventory-lock',
   'printer-mode',
