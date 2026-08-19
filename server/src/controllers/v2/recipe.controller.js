@@ -53,7 +53,16 @@ export async function listRecipes(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const [coverage, rules] = await Promise.all([
       coverageFor(restaurantId),
-      Recipe.find({ restaurantId }).select('scope match lines yield').lean(),
+      // `production` is excluded on purpose, not merely unhandled by matchNames:
+      // nothing in v2 writes a production rule outside the one-off migration
+      // script — ingredient.controller.js's deleteIngredient (~line 167) and
+      // stockActions.controller.js's resolveProduction (~line 252) only ever
+      // read scope: 'production'. And this editor's three tabs (Ingredients,
+      // Served with, Packaging) all save a `when` condition, which
+      // RecipeSchema's pre('validate') hook refuses outright on a production
+      // rule. So listing one would offer a door into an editor whose save the
+      // schema is guaranteed to reject — worse than not showing the door.
+      Recipe.find({ restaurantId, scope: { $ne: 'production' } }).select('scope match lines yield').lean(),
     ]);
     const nameOf = await matchNames(restaurantId, rules);
     res.json({

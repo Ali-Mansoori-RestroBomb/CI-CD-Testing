@@ -65,6 +65,21 @@ describe('listRecipes', () => {
     assert.equal(names.bill, 'Every bill');
     assert.equal(names.order_type, 'Delivery');
   });
+
+  it('excludes production rules — this editor has no tab that can save one back', async () => {
+    // A production rule's match is an IngredientV2._id (the mix being made), not
+    // a MenuItem — matchNames() has no branch for it, so if this ever leaked
+    // through it would render a raw ObjectId where a name belongs.
+    const mix = await Ingredient.create({ restaurantId: RID, name: 'House Chai Base', unit: 'litre', stock: 0 });
+    const input = await Ingredient.create({ restaurantId: RID, name: 'Tea Leaves', unit: 'kg', stock: 0 });
+    await Recipe.create({
+      restaurantId: RID, scope: 'production', match: String(mix._id),
+      lines: [{ ingredientId: input._id, qty: 0.05, unit: 'kg' }],
+    });
+    const r = res();
+    await ctrl.listRecipes(req(), r, (e) => { throw e; });
+    assert.equal(r.body.rules.some((x) => x.scope === 'production'), false);
+  });
 });
 
 describe('getRecipe', () => {
