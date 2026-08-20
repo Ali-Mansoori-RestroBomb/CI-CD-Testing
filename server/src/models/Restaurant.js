@@ -220,6 +220,24 @@ const RestaurantSchema = new Schema(
           default: undefined,
         },
       },
+      /**
+       * Service areas — the halls and counters an order can come from. An area
+       * selects the BILL printer and the fallback KOT printer, so it sits at
+       * settings level rather than under `kitchen`: it drives the counter as
+       * much as the kitchen. Station routing is unaffected.
+       */
+      serviceAreas: {
+        type: [{
+          _id: false,
+          /** Matches Table.floorOrWing for dine-in, offlineDevices[].areaName for counters. */
+          name: { type: String, required: true },
+          /** Unset = the global `bill` printer. */
+          billPrinterKey: { type: String, default: undefined },
+          /** Unset = the global `kot` printer. Lines no station claimed land here. */
+          kotFallbackKey: { type: String, default: undefined },
+        }],
+        default: undefined,
+      },
       kot: {
         enabled: { type: Boolean, default: true },
         printForTakeaway: { type: Boolean, default: true },
@@ -621,6 +639,12 @@ const RestaurantSchema = new Schema(
         label: { type: String, required: true, maxlength: 4 },
         registeredAt: { type: Date, default: Date.now },
         lastSeenAt: { type: Date },
+        /**
+         * Which service area this POS device sells from. Counter orders carry no
+         * table, so the device is the only thing that can say whether a sale was
+         * rung at the Main counter or the Toy shop.
+         */
+        areaName: { type: String },
       }],
       default: [],
     },
@@ -757,6 +781,12 @@ const RestaurantSchema = new Schema(
        * a stray printerKey can never quietly split a live kitchen's slips in two.
        */
       kotStationRouting: { type: Boolean, default: false },
+      /**
+       * Bills and the fallback KOT follow the area an order came from, instead of
+       * the single global `bill` / `kot` pair. OFF everywhere: an outlet that has
+       * not defined areas must print exactly what it prints today.
+       */
+      areaPrinterRouting: { type: Boolean, default: false },
       /** Shows the Smart Features settings screen. Off everywhere until piloted. */
       smartFeatures: { type: Boolean, default: false },
       /**

@@ -3,6 +3,7 @@ import PrintJob from '../models/PrintJob.js';
 import { isItemVoided, computeSessionBill } from './sessionBill.service.js';
 import { billPaymentState } from '../utils/billPaymentState.js';
 import { agentRoom, agentKeyRoom } from '../sockets/rooms.js';
+import { areaPrintersFor } from '../utils/areaPrinters.js';
 
 let _io = null;
 /** Injected from server.js — used to push print jobs to WebSocket print agents (PRINT_MODE=relay). */
@@ -455,9 +456,12 @@ export async function printTokenSlip(order, restaurant, opts = {}) {
   }
 
   try {
+    // The bill follows the hall or counter the order came from. Falls back to the
+    // single global `bill` printer whenever the outlet has no areas configured.
+    const { billKey } = areaPrintersFor(order, restaurant);
     await queuePrintJob(restaurant._id || restaurant.id, buffer, {
       type: 'bill',
-      printerKey: 'bill',
+      printerKey: billKey,
       label: `Token slip #${order.tokenNumber ?? order.orderNumber ?? order._id}`,
     });
     return { printed: true };
@@ -778,7 +782,10 @@ export async function printOrderReceipt(order, restaurantOrName) {
     const buf = buildEscPosOrderReceipt(order, restaurant);
     const restaurantId = restaurant._id || restaurant.id;
     const label = `Bill #${order?.orderNumber || order?._id}`;
-    await queuePrintJob(restaurantId, buf, { type: 'receipt', printerKey: 'bill', label });
+    // The bill follows the hall or counter the order came from. Falls back to the
+    // single global `bill` printer whenever the outlet has no areas configured.
+    const { billKey } = areaPrintersFor(order, restaurant);
+    await queuePrintJob(restaurantId, buf, { type: 'receipt', printerKey: billKey, label });
     console.log(`[printer] Queued bill print for ${label}`);
   } catch (err) {
     console.error('[printer] queue receipt failed:', err.message);

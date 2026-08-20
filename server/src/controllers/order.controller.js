@@ -218,6 +218,22 @@ async function deductItemStock(orderItems, restaurantId, io) {
   }
 }
 
+/**
+ * Which service area an order was taken in.
+ *
+ * Dine-in reads the table. Counter and delivery have no meaningful table — every
+ * counter order is assigned the outlet's single counter-type table — so the POS
+ * device that rang it is the only thing that can distinguish the Main counter
+ * from the Toy shop. Unknown device or unset field returns undefined: an unset
+ * area routes to the global printers, which is correct, whereas a guess is not.
+ */
+function resolveServiceArea({ table, deviceId, restaurant, isCounterOrDelivery }) {
+  if (!isCounterOrDelivery) return table?.floorOrWing || undefined;
+  if (!deviceId) return undefined;
+  const devices = Array.isArray(restaurant?.offlineDevices) ? restaurant.offlineDevices : [];
+  return devices.find((d) => d.deviceId === deviceId)?.areaName || undefined;
+}
+
 /** Customer socket: include queuePosition for counter orders when Mongo supports $dateToString timezone. */
 async function emitOrderUpdatedWithQueuePosition(io, restaurantId, orderDoc) {
   if (!io) return;
@@ -483,7 +499,7 @@ export async function createOrder(req, res, next) {
       ? String(customerNoteBody).trim().slice(0, 200) || undefined
       : undefined;
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location flags').lean();
     const settings = restaurant?.settings || {};
     if (!isRestaurantOpen(restaurant)) {
       return res.status(403).json({ error: 'Restaurant is currently closed' });
@@ -708,6 +724,9 @@ export async function createOrder(req, res, next) {
       ...(appliedCombos && appliedCombos.length > 0 && { appliedCombos }),
       status: initialStatus,
       tableType: isCounter ? 'counter' : isRoomOrder ? 'room' : 'dine_in',
+      // Customer-PWA punch: no POS till, so the area comes from the table only —
+      // never a device lookup here. See resolveServiceArea's doc comment.
+      serviceArea: table?.floorOrWing || undefined,
       estimatedTime,
       preparingAt: useRail ? new Date() : undefined,
       moodSelected: moodSelected ? String(moodSelected).trim().slice(0, 100) : undefined,
@@ -888,6 +907,7 @@ export async function createManualOrder(req, res, next) {
       customerPhone,
       delivery: deliveryBody,
       deliveryCharge: deliveryChargeBody,
+      deviceId: deviceIdBody,
     } = req.body;
 
     // Validate customer contact when provided (format must be a real mobile / name).
@@ -996,7 +1016,10 @@ export async function createManualOrder(req, res, next) {
       // PRINT_RESTAURANT_FIELDS covers everything the ESC/POS bill needs (incl.
       // owner.phone + paymentConfig.upiId, which this projection used to omit —
       // so the printed bill silently lost its UPI QR and phone number).
-      Restaurant.findById(restaurantId).select(`${PRINT_RESTAURANT_FIELDS} flags plan location segment`).lean(),
+      // offlineDevices added here for resolveServiceArea's counter/delivery device
+      // lookup — deliberately widening this existing projection instead of issuing
+      // a second Restaurant.findById just for it.
+      Restaurant.findById(restaurantId).select(`${PRINT_RESTAURANT_FIELDS} flags plan location segment offlineDevices`).lean(),
       menuItemIds.length
         ? MenuItem.find({
             _id: { $in: menuItemIds },
@@ -1173,6 +1196,12 @@ export async function createManualOrder(req, res, next) {
       tableNumber: table.tableNumber,
       sessionId: session?._id || undefined,
       tableType: (isCounter || isDelivery) ? 'counter' : table.tableType || 'dine_in',
+      serviceArea: resolveServiceArea({
+        table,
+        deviceId: deviceIdBody ? String(deviceIdBody).slice(0, 100) : '',
+        restaurant,
+        isCounterOrDelivery: isCounter || isDelivery,
+      }),
       isTakeaway: isCounter ? Boolean(isTakeawayBody) : false,
       customerName: customerName ? String(customerName).trim().slice(0, 100) : undefined,
       customerPhone: customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined,

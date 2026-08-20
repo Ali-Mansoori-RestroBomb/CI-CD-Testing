@@ -74,38 +74,49 @@ export function stationForItem(item, stations) {
  * Group KOT items by the printer their station uses.
  *
  * Items whose station has no printer — or that match no station at all — go to
- * the default ticket. That matters: a dish must never silently fail to reach the
- * kitchen because nobody assigned its course yet.
+ * the fallback ticket. That matters: a dish must never silently fail to reach
+ * the kitchen because nobody assigned its course, category or name yet.
  *
- * @param {object[]} items    KOT item snapshots carrying stationName / courseOrder
- * @param {object[]} stations settings.kitchen.stations, each optionally with printerKey
- * @returns {{ printerKey: string, stationName: string|null, items: object[] }[]}
+ * @param {object[]} items      KOT item snapshots carrying stationName / category / courseOrder
+ * @param {object[]} stations   settings.kitchen.stations, each optionally with printerKey
+ * @param {string} [fallbackKey] where unclaimed lines go. Defaults to the main kitchen
+ *   ticket; a service area passes its own printer so a hall counter receives its own
+ *   leftovers instead of the kitchen's (see utils/areaPrinters.js).
  */
-export function splitKotByPrinter(items, stations) {
+export function splitKotByPrinter(items, stations, fallbackKey = DEFAULT_KOT_PRINTER) {
   const list = Array.isArray(items) ? items : [];
   const stationList = Array.isArray(stations) ? stations : [];
+  // A blank key would address a printer nobody owns — treat it as unset.
+  const fallback = (typeof fallbackKey === 'string' && fallbackKey.trim()) || DEFAULT_KOT_PRINTER;
 
-  // No station has its own printer → one ticket, exactly as before. Every store
-  // that has not opted in must be completely unaffected.
   const routed = stationList.filter((s) => s?.printerKey);
   if (!routed.length) {
-    return list.length ? [{ printerKey: DEFAULT_KOT_PRINTER, stationName: null, items: list }] : [];
+    return list.length ? [{ printerKey: fallback, stationName: null, items: list }] : [];
   }
 
-  const groups = new Map();   // printerKey -> { stationName, items }
+  const groups = new Map();
   for (const it of list) {
     const station = stationForItem(it, stationList);
-    const key = station?.printerKey || DEFAULT_KOT_PRINTER;
+    const key = station?.printerKey || fallback;
     if (!groups.has(key)) {
-      groups.set(key, { stationName: key === DEFAULT_KOT_PRINTER ? null : station?.name || null, items: [] });
+      // Label the group by looking up whichever station OWNS this printerKey —
+      // never by whichever item happened to create the group first. Deriving
+      // the label from the current item made it order-dependent: reordering
+      // the input lines could hand the group's first slot to an item whose own
+      // station has no printerKey (routed here only as the fallback), leaving
+      // the header blank even though a station DOES own this key.
+      groups.set(key, {
+        stationName: stationList.find((s) => s.printerKey === key)?.name || null,
+        items: [],
+      });
     }
     groups.get(key).items.push(it);
   }
 
-  // Default ticket first — it is usually the one holding the order together.
+  // Fallback ticket first — it is usually the one holding the order together.
   const keys = [...groups.keys()].sort((a, b) => {
-    if (a === DEFAULT_KOT_PRINTER) return -1;
-    if (b === DEFAULT_KOT_PRINTER) return 1;
+    if (a === fallback) return -1;
+    if (b === fallback) return 1;
     return a.localeCompare(b);
   });
   return keys.map((printerKey) => ({ printerKey, ...groups.get(printerKey) }));

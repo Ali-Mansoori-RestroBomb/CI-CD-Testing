@@ -1,6 +1,7 @@
 import { bufDoubleHeight, bufInverse, queuePrintJob, receiptCols } from './printer.service.js';
 import MenuItem from '../models/MenuItem.js';
 import { splitKotByPrinter } from '../utils/kotRouting.js';
+import { areaPrintersFor } from '../utils/areaPrinters.js';
 import Order from '../models/Order.js';
 
 const ESC = '\x1B';
@@ -36,6 +37,14 @@ function snapshotFromOrderItems(orderItems) {
     // pre-built snapshots that already carry `specialInstructions` (reprint replays).
     specialInstructions: it.instructions || it.specialInstructions,
     stationName: it.stationName,
+    // Station routing (#30) resolves by named dish -> category -> stationName ->
+    // courseOrder (see kotRouting.js stationForItem). All three of these already
+    // live on the order line for every order punched since category was
+    // snapshotted onto OrderItem — carry them straight through so the printed
+    // ticket resolves exactly like the KDS does, with no re-query needed.
+    menuItemId: it.menuItemId,
+    category: it.category,
+    courseOrder: it.courseOrder,
   }));
 }
 
@@ -194,8 +203,10 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   // ── Station-wise routing (#30) ────────────────────────────────────────────
   // Routes on the kitchen stations the owner already defines, so a station that
   // covers several courses (e.g. Main Course + Rice/Bread) clubs onto one ticket
-  // with no extra mapping. Items carry stationName; courseOrder comes from the
-  // menu, resolved in ONE query so this works on existing orders with no migration.
+  // with no extra mapping. A station may also claim whole categories or name
+  // individual dishes; the snapshot now carries menuItemId/category/courseOrder
+  // straight from the order line (snapshotFromOrderItems), so every order punched
+  // since `category` was added to OrderItem resolves with no lookup at all.
   //
   // Gated on flags.kotStationRouting, OFF by default. Without it we ignore any
   // printerKey sitting on the stations and fall straight through to the single
@@ -205,17 +216,47 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   let routedItems = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
   const anyRouted = stations.some((st) => st?.printerKey);
 
-  if (anyRouted) {
+  // Fallback ONLY for orders whose lines predate the `category` field — fills
+  // whatever the snapshot is missing from the menu, never overwrites a value
+  // the line already carries (a resnapshotted item is trusted as-is, even if
+  // the dish has since been recategorised — reprints must not drift).
+  const needsBackfill = anyRouted
+    && routedItems.some((snap) => snap.category == null || snap.courseOrder == null);
+
+  if (needsBackfill) {
     try {
-      const ids = (order.items || []).map((it) => it.menuItemId).filter(Boolean);
+      // Matched by the snapshot's OWN menuItemId, not by position against
+      // order.items — a Flash POS round ticket snapshots only the round's
+      // ADDED items (a subset of order.items), so index i on routedItems does
+      // not line up with index i on order.items. Every snapshot line already
+      // carries its own menuItemId (snapshotFromOrderItems), so there is a
+      // direct key to join on.
+      //
+      // A snapshot persisted BEFORE menuItemId existed on the itemSnapshot
+      // subschema carries none of it, so the id-based join above is a no-op
+      // for every line on a reprint — the whole ticket would silently fall
+      // back to the default printer. When the snapshot is the WHOLE order
+      // (lengths match — never true for a round's subset, so this can't
+      // misfire the way a blind positional join would), a line missing
+      // menuItemId falls back to the live order line at the same position.
+      const orderItems = Array.isArray(order.items) ? order.items : [];
+      const positionalOk = routedItems.length === orderItems.length;
+      const effectiveId = (snap, i) => snap.menuItemId ?? (positionalOk ? orderItems[i]?.menuItemId : undefined);
+
+      const ids = routedItems.map((snap, i) => effectiveId(snap, i)).filter(Boolean);
       if (ids.length) {
-        const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id courseOrder').lean();
-        const courseById = new Map(menuItems.map((m) => [String(m._id), m.courseOrder]));
-        // Snapshots line up with order.items by index (both derive from it).
-        routedItems = routedItems.map((snap, i) => ({
-          ...snap,
-          courseOrder: snap.courseOrder ?? courseById.get(String(order.items?.[i]?.menuItemId)),
-        }));
+        const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id courseOrder category').lean();
+        const byId = new Map(menuItems.map((m) => [String(m._id), m]));
+        routedItems = routedItems.map((snap, i) => {
+          const id = effectiveId(snap, i);
+          const menuItem = id ? byId.get(String(id)) : null;
+          if (!menuItem) return snap;
+          return {
+            ...snap,
+            category: snap.category ?? menuItem.category,
+            courseOrder: snap.courseOrder ?? menuItem.courseOrder,
+          };
+        });
       }
     } catch (err) {
       // A lookup failure must not stop the kitchen getting its ticket — fall
@@ -224,7 +265,10 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
     }
   }
 
-  const groups = splitKotByPrinter(routedItems, stations);
+  // Lines no station claimed follow the ordering area, so a hall counter receives
+  // its own leftovers rather than everything landing on the main kitchen roll.
+  const { kotFallbackKey } = areaPrintersFor(order, restaurant);
+  const groups = splitKotByPrinter(routedItems, stations, kotFallbackKey);
   if (!groups.length) return { printed: false, reason: 'no_items' };
 
   let printedAny = false;

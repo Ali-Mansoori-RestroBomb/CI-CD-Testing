@@ -9,6 +9,7 @@ import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTabl
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
 import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
+import { areaPrintersFor } from '../utils/areaPrinters.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { isValidPhone, isValidCustomerName, normalizePhone } from '../utils/phone.js';
@@ -1318,9 +1319,13 @@ export async function markBillDone(req, res, next) {
               paymentInfo: invoiceResult.paymentInfo,
               billSummary: invoiceResult.billSummary,
             });
+            // The bill follows the table's service area (a hall/counter), same as
+            // the auto-print on punch — otherwise an AC Hall table's customer bill
+            // (often THE bill, on "Settle & print") prints at the main counter.
+            const { billKey } = areaPrintersFor({ serviceArea: table.floorOrWing }, invoiceResult.restaurant);
             await queuePrintJob(restaurantId, escBuf, {
               type: 'invoice',
-              printerKey: 'bill',
+              printerKey: billKey,
               label: `Invoice #${invoiceResult.invoiceNumber} (settle)`,
             });
           }

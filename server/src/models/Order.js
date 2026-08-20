@@ -218,6 +218,15 @@ const OrderSchema = new Schema(
       default: 'received',
     },
     tableType: { type: String, enum: ['dine_in', 'room', 'counter'], default: 'dine_in' },
+    /**
+     * The hall or counter this order was taken in, snapshotted at punch. It picks
+     * the bill printer and the fallback KOT printer (utils/areaPrinters.js).
+     *
+     * A snapshot, not a lookup: renaming an area must not re-route bills already
+     * printed, and printing must not need a Table read. Declared here or strict
+     * mode drops it silently — the way externalItemId was lost once already.
+     */
+    serviceArea: { type: String },
     captainNote: { type: String },
     captainActedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
     captainActedAt: { type: Date },
@@ -312,6 +321,18 @@ const OrderSchema = new Schema(
             modifiers: [String],
             specialInstructions: { type: String },
             stationName: { type: String },
+            /**
+             * Station routing (#30) resolves by named dish -> category -> course.
+             * Without these, a reprint (which replays THIS snapshot, not
+             * order.items) can only ever match by stationName/courseOrder —
+             * named-dish and category claims would silently fall back to the
+             * default printer on every reprint. Frozen at print time, same as
+             * every other field here: a reprint must not drift onto whatever
+             * the dish's category/course happen to be today.
+             */
+            menuItemId: { type: Schema.Types.ObjectId },
+            category: { type: String },
+            courseOrder: { type: Number },
           }],
           default: undefined,
         },
