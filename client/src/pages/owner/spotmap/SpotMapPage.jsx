@@ -795,6 +795,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             now={now}
             limitMin={tableLimitMin}
             bufferMin={prepBufferMin}
+            areaSections={!!restaurant?.flags?.spotMapAreaSections}
           />
         )}
       </div>

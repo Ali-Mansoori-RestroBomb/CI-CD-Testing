@@ -765,6 +765,11 @@ const RestaurantSchema = new Schema(
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
+      /** Spot map groups tiles by `Table.floorOrWing` (named halls) instead of the
+       *  AC/Non-AC pair. Per-store opt-in: four outlets already name their areas for
+       *  printer routing, and switching them all over at once would rearrange a live
+       *  floor plan nobody asked to have rearranged. */
+      spotMapAreaSections: { type: Boolean, default: false },
       inventoryHome: { type: Boolean, default: false },
       /** Shows the POS ⇄ Pickup-board switch on the full-screen POS (/pos). Per-store opt-in. */
       pickupBoard: { type: Boolean, default: false },

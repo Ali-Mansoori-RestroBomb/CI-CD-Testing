@@ -1,7 +1,7 @@
 // client/src/pages/owner/spotmap/__tests__/SpotGrid.test.jsx
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeAll } from 'vitest';
-import SpotGrid from '../SpotGrid.jsx';
+import SpotGrid, { zoneSections } from '../SpotGrid.jsx';
 
 // scrollIntoView is not implemented in jsdom — mock it so highlight tests work.
 beforeAll(() => {
@@ -106,6 +106,98 @@ describe('SpotGrid', () => {
       expect(screen.getByText('2')).toBeInTheDocument();
       expect(screen.getByText('3')).toBeInTheDocument();
       expect(screen.getByText('4')).toBeInTheDocument();
+    });
+  });
+
+  // Jalaram Kathiyawadi runs three halls plus a takeaway row, so "AC / Non-AC"
+  // collapses two distinct halls into one 40-tile block. Behind
+  // flags.spotMapAreaSections the grid groups by Table.floorOrWing instead.
+  describe('area sections (flags.spotMapAreaSections)', () => {
+    const jalaram = [
+      { tableId: 'n1', tableNumber: 1, status: 'free', isAc: false, floorOrWing: 'Non-AC' },
+      { tableId: 'a1', tableNumber: 21, status: 'free', isAc: true, floorOrWing: 'AC-1' },
+      { tableId: 'a2', tableNumber: 41, status: 'free', isAc: true, floorOrWing: 'AC-2' },
+      { tableId: 'tk', tableNumber: 61, status: 'free', isAc: false, floorOrWing: 'Takeaway' },
+    ];
+
+    it('orders sections by their lowest spot number, matching the floor numbering', () => {
+      const s = zoneSections(jalaram, { areaSections: true });
+      expect(s.map((x) => x.label)).toEqual(['Non-AC', 'AC-1', 'AC-2', 'Takeaway']);
+    });
+
+    it('keeps AC-1 and AC-2 as separate headings rather than one merged AC block', () => {
+      render(<SpotGrid tables={jalaram} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} areaSections />);
+      expect(screen.getByRole('heading', { name: /^AC-1$/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^AC-2$/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Takeaway$/ })).toBeInTheDocument();
+      // ...and no bare "AC" heading swallowing them both.
+      expect(screen.queryByRole('heading', { name: /^AC$/ })).toBeNull();
+    });
+
+    it('an AC hall keeps its AC styling, whatever it is called', () => {
+      const s = zoneSections(jalaram, { areaSections: true });
+      expect(s.find((x) => x.label === 'AC-1').isAc).toBe(true);
+      expect(s.find((x) => x.label === 'Takeaway').isAc).toBe(false);
+    });
+
+    it('every tile still renders — none is dropped by the regrouping', () => {
+      render(<SpotGrid tables={jalaram} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} areaSections />);
+      // getAllByText, not getByText: every tile is rendered twice — once in the
+      // `hidden md:grid` desktop grid and once as the mobile tile — so a single
+      // spot legitimately matches more than one node.
+      for (const n of ['1', '21', '41', '61']) expect(screen.getAllByText(n).length).toBeGreaterThan(0);
+    });
+
+    it('a spot with no area falls back to its AC/Non-AC bucket instead of vanishing', () => {
+      const s = zoneSections(
+        [...jalaram, { tableId: 'x', tableNumber: 99, status: 'free', isAc: true }],
+        { areaSections: true },
+      );
+      expect(s.flatMap((x) => x.tiles)).toHaveLength(5);
+      expect(s.find((x) => x.label === 'AC').tiles.map((t) => t.tableNumber)).toEqual([99]);
+    });
+
+    it('an unnamed non-AC spot merges into a hall actually named "Non-AC"', () => {
+      const s = zoneSections(
+        [...jalaram, { tableId: 'x', tableNumber: 2, status: 'free', isAc: false }],
+        { areaSections: true },
+      );
+      expect(s.map((x) => x.label)).toEqual(['Non-AC', 'AC-1', 'AC-2', 'Takeaway']);
+      expect(s[0].tiles.map((t) => t.tableNumber)).toEqual([1, 2]);
+    });
+
+    it('one named area alone renders flat, with no divider', () => {
+      const single = [
+        { tableId: 'r1', tableNumber: 1, status: 'free', isAc: false, floorOrWing: 'Non-AC' },
+        { tableId: 'r2', tableNumber: 2, status: 'free', isAc: false, floorOrWing: 'Non-AC' },
+      ];
+      render(<SpotGrid tables={single} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} areaSections />);
+      expect(screen.queryByRole('heading', { name: /non-ac/i })).toBeNull();
+    });
+
+    // The flag is the whole point: four outlets already name their areas for
+    // printer routing and must keep the floor plan they have today.
+    it('IGNORES named areas when the flag is off — AC first, exactly as before', () => {
+      const s = zoneSections(jalaram, { areaSections: false });
+      expect(s.map((x) => x.label)).toEqual(['AC', 'Non-AC']);
+      expect(s[0].tiles.map((t) => t.tableNumber)).toEqual([21, 41]);
+      expect(s[1].tiles.map((t) => t.tableNumber)).toEqual([1, 61]);
+    });
+
+    it('defaults to off when the prop is not passed at all', () => {
+      render(<SpotGrid tables={jalaram} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} />);
+      expect(screen.getByRole('heading', { name: /^AC$/ })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /^AC-1$/ })).toBeNull();
+    });
+
+    // Sip & Kush numbers a Non-AC counter 0, so number-ordering the legacy path
+    // would have knocked its AC hall off the top of the page.
+    it('does not reorder a legacy AC/Non-AC map that numbers a Non-AC spot lowest', () => {
+      const sipKush = [
+        { tableId: 'z', tableNumber: 0, status: 'free', isAc: false },
+        { tableId: 'a', tableNumber: 3, status: 'free', isAc: true },
+      ];
+      expect(zoneSections(sipKush, { areaSections: false }).map((x) => x.label)).toEqual(['AC', 'Non-AC']);
     });
   });
 

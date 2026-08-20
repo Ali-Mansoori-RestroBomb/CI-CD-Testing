@@ -70,6 +70,59 @@ function ZoneDivider({ label, isAc }) {
 }
 
 /**
+ * Split the tiles into labelled sections.
+ *
+ * Two spot maps in one function, because an outlet with three named halls and one
+ * with a plain AC/Non-AC split want different headings:
+ *
+ *   areaSections OFF (every outlet today) — the original behaviour, byte for byte.
+ *     Two buckets keyed off the `isAc` boolean, AC always first. Dividers appear
+ *     only when BOTH are non-empty, so a single-zone floor stays flat.
+ *
+ *   areaSections ON — one section per `Table.floorOrWing`, ordered by the lowest
+ *     spot number in each, so the headings run in the same order as the numbering
+ *     on the floor (Non-AC 1-20, AC-1 21-40, AC-2 41-60, Takeaway 61-70). A spot
+ *     with NO area falls back to its AC/Non-AC bucket rather than vanishing, and
+ *     merges with a hall literally named "AC"/"Non-AC" instead of sitting in a
+ *     near-duplicate section beside it.
+ *
+ * Ordering is deliberately NOT shared between the two. Sorting the OFF path by
+ * spot number would silently reorder every live spot map — Sip & Kush numbers a
+ * Non-AC counter 0, so its AC hall would stop leading the page.
+ *
+ * `isAc` still drives each divider's snowflake/sun treatment in both paths: it is
+ * the pricing zone, whatever the hall is called.
+ */
+export function zoneSections(tables, { areaSections = false } = {}) {
+  const groups = new Map(); // label -> { label, isAc, tiles, lowest }
+
+  for (const t of tables) {
+    const named = areaSections && typeof t.floorOrWing === 'string' ? t.floorOrWing.trim() : '';
+    const label = named || (t.isAc === true ? 'AC' : 'Non-AC');
+    const num = Number(t.tableNumber);
+    const g = groups.get(label);
+    if (g) {
+      g.tiles.push(t);
+      if (Number.isFinite(num) && num < g.lowest) g.lowest = num;
+      // A hall is AC if any spot in it is — mixed halls are a data error, not a crash.
+      g.isAc = g.isAc || t.isAc === true;
+    } else {
+      groups.set(label, {
+        label,
+        isAc: t.isAc === true,
+        tiles: [t],
+        lowest: Number.isFinite(num) ? num : Number.MAX_SAFE_INTEGER,
+      });
+    }
+  }
+
+  const out = [...groups.values()];
+  if (areaSections) out.sort((a, b) => a.lowest - b.lowest);
+  else out.sort((a, b) => Number(b.isAc) - Number(a.isAc)); // AC first, as before
+  return out;
+}
+
+/**
  * Renders a grid of spot tiles.
  * When highlightTableNumber matches a tile's tableNumber the tile receives a
  * blue ring + a brief pulse (motion-safe only) and is scrolled into view.
@@ -223,10 +276,11 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
  *   highlightTableNumber string|number|null — when set, the matching tile gets a
  *                        blue ring + pulse and is scrolled into view
  */
-export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false, canAddSpot = true }) {
-  const acTables = tables.filter((t) => t.isAc === true);
-  const nonAcTables = tables.filter((t) => t.isAc !== true);
-  const showSections = acTables.length > 0 && nonAcTables.length > 0;
+export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false, canAddSpot = true, areaSections = false }) {
+  const sections = zoneSections(tables, { areaSections });
+  // One section is no section — a floor with a single hall reads better flat, and
+  // this is what keeps the AC/Non-AC path's "only when BOTH are non-empty" rule.
+  const showSections = sections.length > 1;
 
   return (
     <div>
@@ -238,14 +292,12 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
           When only one zone is present, render flat (no dividers). */}
       <div className="mb-3">
         {showSections ? (
-          <>
-            <ZoneDivider label="AC" isAc={true} />
-            <div className="mb-3">
-              <SpotTileGrid tiles={acTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} />
+          sections.map((s, i) => (
+            <div key={s.label} className={i < sections.length - 1 ? 'mb-3' : undefined}>
+              <ZoneDivider label={s.label} isAc={s.isAc} />
+              <SpotTileGrid tiles={s.tiles} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} />
             </div>
-            <ZoneDivider label="Non-AC" isAc={false} />
-            <SpotTileGrid tiles={nonAcTables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} />
-          </>
+          ))
         ) : (
           <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} />
         )}

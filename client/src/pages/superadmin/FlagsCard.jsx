@@ -1,6 +1,7 @@
 // client/src/pages/superadmin/FlagsCard.jsx
 const FLAGS = [
   { key: 'spotMapOrdering', label: 'Spot map ordering (cafe/QSR)' },
+  { key: 'spotMapAreaSections', label: 'Spot map: section per named area' },
   { key: 'unifiedInventoryPage', label: 'Unified inventory page' },
   { key: 'inventoryHome', label: 'Inventory home (Direction D task tiles)' },
 ];
