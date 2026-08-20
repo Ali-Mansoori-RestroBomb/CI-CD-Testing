@@ -18,8 +18,10 @@ export default function ServiceAreasCard({ restaurant, onSaved }) {
   const [draft, setDraft] = useState({});
   const [saving, setSaving] = useState(false);
 
+  const [added, setAdded] = useState([]);
+  const [newArea, setNewArea] = useState('');
+
   const stations = restaurant?.settings?.kitchen?.stations || [];
-  const roles = useMemo(() => printerRoles(stations), [stations]);
 
   useEffect(() => {
     const rid = restaurant?._id;
@@ -37,11 +39,29 @@ export default function ServiceAreasCard({ restaurant, onSaved }) {
     }])));
   }, [restaurant]);
 
+  // Tables supply the halls. Counters cannot come from a table at all — every
+  // counter order is assigned the outlet's single counter-type table — so those
+  // are named by hand. Saved settings are unioned in so an area whose tables were
+  // deleted keeps its configuration instead of vanishing on the next save.
   const areaNames = useMemo(() => {
     const fromTables = tables.map((t) => t.floorOrWing).filter(Boolean);
     const fromSettings = (restaurant?.settings?.serviceAreas || []).map((a) => a.name);
-    return [...new Set([...fromTables, ...fromSettings])];
-  }, [tables, restaurant]);
+    return [...new Set([...fromTables, ...fromSettings, ...added])];
+  }, [tables, restaurant, added]);
+
+  // Areas are offered as printer targets too: a hall needs a printer of its own,
+  // and it cannot borrow a station's key because it cooks nothing.
+  const roles = useMemo(
+    () => printerRoles(stations, areaNames.map((name) => ({ name }))),
+    [stations, areaNames],
+  );
+
+  const addArea = () => {
+    const name = newArea.trim();
+    if (!name || areaNames.includes(name)) return;
+    setAdded((prev) => [...prev, name]);
+    setNewArea('');
+  };
 
   const setKey = (area, field, value) => {
     setDraft((prev) => ({ ...prev, [area]: { ...(prev[area] || {}), [field]: value } }));
@@ -72,16 +92,34 @@ export default function ServiceAreasCard({ restaurant, onSaved }) {
         print there too.
       </p>
 
+      <div className="mb-4 flex flex-wrap items-end gap-2">
+        <div className="grow">
+          <label htmlFor="new-service-area" className="mb-1 block text-sm font-medium text-gray-700">
+            Add a service area
+          </label>
+          <input
+            id="new-service-area"
+            type="text"
+            placeholder="e.g. Main counter"
+            value={newArea}
+            onChange={(e) => setNewArea(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addArea(); } }}
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+        </div>
+        <Button variant="secondary" onClick={addArea}>Add area</Button>
+      </div>
+
       {areaNames.length === 0 ? (
         <p className="text-sm text-gray-500">
-          Set a floor or wing on your tables to define service areas.
+          Set a floor or wing on your tables, or add a counter above, to define service areas.
         </p>
       ) : (
         <>
           <div className="space-y-4">
             {areaNames.map((name) => (
               <div key={name} className="rounded-lg border border-gray-200 p-3">
-                <p className="mb-2 font-medium text-gray-900">{name}</p>
+                <h4 className="mb-2 font-medium text-gray-900">{name}</h4>
                 <div className="grid gap-3 sm:grid-cols-2">
                   {[
                     { field: 'billPrinterKey', label: `Bill printer for ${name}` },
@@ -101,9 +139,21 @@ export default function ServiceAreasCard({ restaurant, onSaved }) {
                         onChange={(e) => setKey(name, field, e.target.value)}
                       >
                         <option value="">Use the default</option>
-                        {roles.map((r) => (
-                          <option key={r.key} value={r.key}>{r.label}</option>
-                        ))}
+                        {[
+                          { hint: 'Kitchen station', group: 'Stations' },
+                          { hint: 'Service area', group: 'Service areas' },
+                          { hint: null, group: 'Counter' },
+                        ].map(({ hint, group }) => {
+                          const inGroup = roles.filter((r) => (hint ? r.hint === hint : r.hint !== 'Kitchen station' && r.hint !== 'Service area'));
+                          if (!inGroup.length) return null;
+                          return (
+                            <optgroup key={group} label={group}>
+                              {inGroup.map((r) => (
+                                <option key={r.key} value={r.key}>{r.label}</option>
+                              ))}
+                            </optgroup>
+                          );
+                        })}
                       </select>
                     </div>
                   ))}

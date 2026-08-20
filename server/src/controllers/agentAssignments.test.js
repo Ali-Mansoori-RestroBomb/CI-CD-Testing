@@ -136,3 +136,38 @@ describe('a device paired on the deprecated single token', () => {
     assert.deepEqual(body.printers.filter((p) => p.assigned), []);
   });
 });
+
+/**
+ * The agent is the only place a physical printer is bound to a key. If service
+ * areas are missing from this payload, an owner can route a hall's bill to
+ * `area-ac-hall-1` that no device will ever claim — it reroutes to the main
+ * kitchen printer, silently, which is the failure this whole feature avoids.
+ */
+describe('assignments include service-area printers', () => {
+  const withAreas = (areas) => Restaurant.updateOne(
+    { _id: restaurant._id },
+    { $set: { 'settings.serviceAreas': areas } },
+  );
+
+  test('offers a printer for each configured service area', async () => {
+    await withAreas([{ name: 'AC Hall 1' }, { name: 'Main counter' }]);
+    const { body } = await callWith(bearer(AGENT_TOK));
+    const keys = body.printers.map((p) => p.key);
+    assert.ok(keys.includes('area-ac-hall-1'), `expected area-ac-hall-1 in ${keys.join(', ')}`);
+    assert.ok(keys.includes('area-main-counter'), `expected area-main-counter in ${keys.join(', ')}`);
+  });
+
+  test('labels an area printer by its area name', async () => {
+    await withAreas([{ name: 'AC Hall 1' }]);
+    const { body } = await callWith(bearer(AGENT_TOK));
+    const row = body.printers.find((p) => p.key === 'area-ac-hall-1');
+    assert.equal(row.label, 'AC Hall 1');
+    assert.equal(row.hint, 'Service area');
+  });
+
+  test('an outlet with no areas gets exactly the roles it got before', async () => {
+    const { body } = await callWith(bearer(AGENT_TOK));
+    const keys = body.printers.map((p) => p.key);
+    assert.ok(!keys.some((k) => k.startsWith('area-')), `unexpected area key in ${keys.join(', ')}`);
+  });
+});
