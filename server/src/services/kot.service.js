@@ -1,6 +1,6 @@
 import { bufDoubleHeight, bufInverse, queuePrintJob, receiptCols } from './printer.service.js';
 import MenuItem from '../models/MenuItem.js';
-import { splitKotByPrinter } from '../utils/kotRouting.js';
+import { splitKotByPrinter, applyKotCopies } from '../utils/kotRouting.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
 import Order from '../models/Order.js';
 
@@ -267,8 +267,14 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
 
   // Lines no station claimed follow the ordering area, so a hall counter receives
   // its own leftovers rather than everything landing on the main kitchen roll.
-  const { kotFallbackKey } = areaPrintersFor(order, restaurant);
-  const groups = splitKotByPrinter(routedItems, stations, kotFallbackKey);
+  const { kotFallbackKey, kotCopyKeys } = areaPrintersFor(order, restaurant);
+  // The hall counter and the main kitchen each take the whole ticket; the station
+  // slips still print alongside, so a farshan line shows up on both.
+  const groups = applyKotCopies(
+    splitKotByPrinter(routedItems, stations, kotFallbackKey),
+    routedItems,
+    { copyKeys: kotCopyKeys, fallbackKey: kotFallbackKey },
+  );
   if (!groups.length) return { printed: false, reason: 'no_items' };
 
   let printedAny = false;

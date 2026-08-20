@@ -121,3 +121,41 @@ export function splitKotByPrinter(items, stations, fallbackKey = DEFAULT_KOT_PRI
   });
   return keys.map((printerKey) => ({ printerKey, ...groups.get(printerKey) }));
 }
+
+/**
+ * Give some printers a FULL copy of the order, on top of the station split.
+ *
+ * A hall counter and the main kitchen each want the whole ticket, not the slice
+ * left over once the stations took theirs. So a farshan line prints twice — once
+ * inside the kitchen's full list, once on the farshan station's own slip. That
+ * duplication is the point, which is why this is a separate step: splitKotByPrinter
+ * guarantees every line lands in exactly one group, and that guarantee is worth
+ * keeping intact rather than riddling with exceptions.
+ *
+ * The fallback ticket is dropped when copies exist. The copies already carry every
+ * line, so the leftover slip would be a duplicate of a duplicate.
+ *
+ * A copy key that collides with a station's key wins: one printer gets one ticket,
+ * and the copy is the fuller list of the two.
+ *
+ * @param {object[]} groups   output of splitKotByPrinter
+ * @param {object[]} allItems every line on the order
+ * @param {{ copyKeys?: string[], fallbackKey?: string }} opts
+ * @returns {{ printerKey: string, stationName: string|null, items: object[] }[]}
+ */
+export function applyKotCopies(groups, allItems, opts = {}) {
+  const keys = [...new Set(
+    (Array.isArray(opts.copyKeys) ? opts.copyKeys : [])
+      .map((k) => (typeof k === 'string' ? k.trim() : ''))
+      .filter(Boolean),
+  )];
+  if (!keys.length) return groups;
+
+  const items = Array.isArray(allItems) ? allItems : [];
+  if (!items.length) return groups;
+
+  const fallback = (typeof opts.fallbackKey === 'string' && opts.fallbackKey.trim()) || DEFAULT_KOT_PRINTER;
+  const kept = groups.filter((g) => g.printerKey !== fallback && !keys.includes(g.printerKey));
+  const copies = keys.map((printerKey) => ({ printerKey, stationName: null, items }));
+  return [...copies, ...kept];
+}

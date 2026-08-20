@@ -85,3 +85,50 @@ describe('areaPrintersFor', () => {
     assert.equal(areaPrintersFor({ serviceArea: 'Bar' }, blank).kotFallbackKey, 'kot');
   });
 });
+
+/**
+ * Copy printers — the halls and the main kitchen each take a full copy of every
+ * order from an area, on top of whatever the stations print.
+ */
+describe('areaPrintersFor — copy printers', () => {
+  const R = {
+    flags: { areaPrinterRouting: true },
+    settings: {
+      serviceAreas: [
+        { name: 'Non-AC', billPrinterKey: 'area-non-ac', kotCopyKeys: ['area-non-ac', 'kot-kitchen'] },
+        { name: 'Sweet shop', billPrinterKey: 'area-sweet-shop', kotCopyKeys: ['area-sweet-shop'] },
+        { name: 'Bar', billPrinterKey: 'area-bar' },
+      ],
+    },
+  };
+
+  test('returns the area\'s copy printers', () => {
+    assert.deepEqual(areaPrintersFor({ serviceArea: 'Non-AC' }, R).kotCopyKeys, ['area-non-ac', 'kot-kitchen']);
+  });
+
+  test('a standalone area copies only to itself', () => {
+    assert.deepEqual(areaPrintersFor({ serviceArea: 'Sweet shop' }, R).kotCopyKeys, ['area-sweet-shop']);
+  });
+
+  test('an area with no copy printers gets an empty list, not undefined', () => {
+    assert.deepEqual(areaPrintersFor({ serviceArea: 'Bar' }, R).kotCopyKeys, []);
+  });
+
+  test('the flag off yields no copies', () => {
+    const off = { ...R, flags: { areaPrinterRouting: false } };
+    assert.deepEqual(areaPrintersFor({ serviceArea: 'Non-AC' }, off).kotCopyKeys, []);
+  });
+
+  test('an unknown area yields no copies', () => {
+    assert.deepEqual(areaPrintersFor({ serviceArea: 'Terrace' }, R).kotCopyKeys, []);
+    assert.deepEqual(areaPrintersFor({}, R).kotCopyKeys, []);
+  });
+
+  test('blank and junk copy keys are dropped', () => {
+    const junk = {
+      flags: { areaPrinterRouting: true },
+      settings: { serviceAreas: [{ name: 'X', kotCopyKeys: ['  ', '', 'ok', 7, null] }] },
+    };
+    assert.deepEqual(areaPrintersFor({ serviceArea: 'X' }, junk).kotCopyKeys, ['ok']);
+  });
+});

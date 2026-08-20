@@ -394,6 +394,14 @@ export async function patchMe(req, res, next) {
             const v = typeof a[k] === 'string' ? a[k].trim().slice(0, 40) : '';
             if (v) a[k] = v; else delete a[k];
           }
+          // Full-copy printers for this area. Same key rules, deduped — two
+          // identical keys would queue the same ticket twice on one printer.
+          const copies = [...new Set(
+            (Array.isArray(a.kotCopyKeys) ? a.kotCopyKeys : [])
+              .map((k) => (typeof k === 'string' ? k.trim().slice(0, 40) : ''))
+              .filter(Boolean),
+          )].slice(0, 8);
+          if (copies.length) a.kotCopyKeys = copies; else delete a.kotCopyKeys;
           return true;
         });
         if (updates.settings.serviceAreas.length === 0) updates.settings.serviceAreas = undefined;

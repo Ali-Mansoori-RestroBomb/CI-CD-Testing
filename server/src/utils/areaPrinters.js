@@ -33,6 +33,7 @@ export function areaPrintersFor(order, restaurant) {
   const fallback = {
     billKey: DEFAULT_BILL_PRINTER,
     kotFallbackKey: DEFAULT_KOT_PRINTER,
+    kotCopyKeys: [],
     areaName: null,
   };
 
@@ -53,6 +54,12 @@ export function areaPrintersFor(order, restaurant) {
   return {
     billKey: usableKey(area.billPrinterKey) || DEFAULT_BILL_PRINTER,
     kotFallbackKey: usableKey(area.kotFallbackKey) || DEFAULT_KOT_PRINTER,
+    // Printers that take a FULL copy of every order from this area — the hall's
+    // own counter and the main kitchen. Separate from the fallback, which is only
+    // the leftovers; a copy is the whole ticket.
+    kotCopyKeys: [...new Set(
+      (Array.isArray(area.kotCopyKeys) ? area.kotCopyKeys : []).map(usableKey).filter(Boolean),
+    )],
     areaName: area.name,
   };
 }

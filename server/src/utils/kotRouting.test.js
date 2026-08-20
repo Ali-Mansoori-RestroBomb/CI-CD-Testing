@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { splitKotByPrinter, stationForItem, DEFAULT_KOT_PRINTER } from './kotRouting.js';
+import { splitKotByPrinter, applyKotCopies, stationForItem, DEFAULT_KOT_PRINTER } from './kotRouting.js';
 
 /** Mirrors the "Indian Fine Dining" preset the Kitchen Stations UI ships. */
 const STATIONS = [
@@ -245,5 +245,68 @@ describe('splitKotByPrinter — the fallback printer is per-area', () => {
     assert.deepEqual(kitchenGroup.items.map((i) => i.name), ['Sev Tameta', 'Bisleri']);
     // ...but the ticket header must still say Kitchen, not print blank.
     assert.equal(kitchenGroup.stationName, 'Kitchen');
+  });
+});
+
+/**
+ * KOT copies — the same lines on more than one printer, deliberately.
+ *
+ * A hall counter and the main kitchen each want the WHOLE order, not the slice
+ * left over after the stations took theirs. The farshan station still gets its own
+ * subset, so a farshan line prints twice: once inside the kitchen's full list and
+ * once on the farshan printer. That duplication is the requirement, not a bug —
+ * which is why it needs its own function rather than a flag on the splitter.
+ */
+describe('applyKotCopies', () => {
+  const LINES = [
+    { name: 'Sev Tameta', category: 'Punjabi Veg' },
+    { name: 'Fafda', category: 'Nasta' },
+  ];
+  const SPLIT = [
+    { printerKey: 'kot', stationName: null, items: [LINES[0]] },
+    { printerKey: 'kot-farshan', stationName: 'Farshan', items: [LINES[1]] },
+  ];
+
+  test('gives each copy printer the whole order', () => {
+    const out = applyKotCopies(SPLIT, LINES, { copyKeys: ['area-non-ac', 'kot-kitchen'], fallbackKey: 'kot' });
+    const byKey = Object.fromEntries(out.map((g) => [g.printerKey, g.items.map((i) => i.name)]));
+    assert.deepEqual(byKey['area-non-ac'], ['Sev Tameta', 'Fafda']);
+    assert.deepEqual(byKey['kot-kitchen'], ['Sev Tameta', 'Fafda']);
+  });
+
+  test('leaves the station ticket a subset — farshan still prints alone', () => {
+    const out = applyKotCopies(SPLIT, LINES, { copyKeys: ['area-non-ac'], fallbackKey: 'kot' });
+    const farshan = out.find((g) => g.printerKey === 'kot-farshan');
+    assert.deepEqual(farshan.items.map((i) => i.name), ['Fafda']);
+    assert.equal(farshan.stationName, 'Farshan');
+  });
+
+  test('suppresses the fallback ticket — the copies already carry every line', () => {
+    const out = applyKotCopies(SPLIT, LINES, { copyKeys: ['area-non-ac'], fallbackKey: 'kot' });
+    assert.ok(!out.some((g) => g.printerKey === 'kot'), 'fallback ticket should be gone');
+  });
+
+  test('with no copy keys nothing changes at all', () => {
+    assert.deepEqual(applyKotCopies(SPLIT, LINES, { copyKeys: [], fallbackKey: 'kot' }), SPLIT);
+    assert.deepEqual(applyKotCopies(SPLIT, LINES, {}), SPLIT);
+    assert.deepEqual(applyKotCopies(SPLIT, LINES, { copyKeys: 'nope', fallbackKey: 'kot' }), SPLIT);
+  });
+
+  test('a copy key equal to a station key does not duplicate that station ticket', () => {
+    // The kitchen is a copy target AND could be a station; one ticket, the full list.
+    const out = applyKotCopies(SPLIT, LINES, { copyKeys: ['kot-farshan'], fallbackKey: 'kot' });
+    const rows = out.filter((g) => g.printerKey === 'kot-farshan');
+    assert.equal(rows.length, 1, 'must not emit two groups for one printer');
+    assert.deepEqual(rows[0].items.map((i) => i.name), ['Sev Tameta', 'Fafda'], 'the copy wins — it is the fuller list');
+  });
+
+  test('blank and duplicate copy keys are ignored', () => {
+    const out = applyKotCopies(SPLIT, LINES, { copyKeys: ['area-non-ac', 'area-non-ac', '', '  '], fallbackKey: 'kot' });
+    assert.equal(out.filter((g) => g.printerKey === 'area-non-ac').length, 1);
+    assert.ok(!out.some((g) => !g.printerKey.trim()));
+  });
+
+  test('an empty order produces no copies', () => {
+    assert.deepEqual(applyKotCopies([], [], { copyKeys: ['area-non-ac'], fallbackKey: 'kot' }), []);
   });
 });

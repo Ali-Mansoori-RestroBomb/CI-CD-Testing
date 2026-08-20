@@ -235,6 +235,15 @@ const RestaurantSchema = new Schema(
           billPrinterKey: { type: String, default: undefined },
           /** Unset = the global `kot` printer. Lines no station claimed land here. */
           kotFallbackKey: { type: String, default: undefined },
+          /**
+           * Printers that take a FULL copy of every order from this area — the
+           * hall's own counter and the main kitchen both want the whole ticket,
+           * not the slice left after the stations took theirs. Station slips still
+           * print alongside, so a farshan line appears twice on purpose. When this
+           * is set the fallback ticket is suppressed: the copies already carry
+           * every line, so the leftover slip would duplicate a duplicate.
+           */
+          kotCopyKeys: { type: [String], default: undefined },
         }],
         default: undefined,
       },
