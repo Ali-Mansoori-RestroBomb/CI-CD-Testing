@@ -49,7 +49,12 @@ const NAV_GROUPS = [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
     { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', cloudLabel: 'KDS', qsrLabel: 'Token Board', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
     { to: '/prep-today', label: "Today's prep", feature: 'inventory', roles: ['owner', 'manager'] },
-    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
+    // `hideForSpotMapOrdering`: with that flag on, SpotMapRouteGate makes Fast POS
+    // BE the spot map, so this legacy screen is the same floor shown twice under
+    // two names. Cafe/QSR never hit this rule (their segment already hides the
+    // link) — it exists for a restro-segment outlet switched onto spot-map
+    // ordering, which was left with both "Spot map" and "Fast POS" in the nav.
+    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, hideForSpotMapOrdering: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor', 'captain'] },
     { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier', 'supervisor'] },
@@ -176,6 +181,7 @@ export function buildSidebarGroups(restaurant, role, permissions) {
   const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
   const isQsr = restaurant?.segment === 'qsr';
   const serviceMode = restaurant?.settings?.serviceModel?.mode;
+  const spotMapOrdering = !!restaurant?.flags?.spotMapOrdering;
   const hasFastPos = !!restaurant && hasPlanFeature(restaurant, 'fastPos');
 
   return NAV_GROUPS.map((group) => {
@@ -195,6 +201,7 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .filter((l) => !(isQsr && l.hideForQsr))
       .filter((l) => !(serviceMode === 'counter_token' && l.hideForCounterToken))
+      .filter((l) => !(spotMapOrdering && l.hideForSpotMapOrdering))
       // An outlet on printed tickets has no board to link to. The mobile tab bar is
       // built from this same filtered list, so the supervisor's /kitchen tab goes too.
       .filter((l) => l.to !== '/kitchen' || kitchenDisplayEnabled(restaurant))
