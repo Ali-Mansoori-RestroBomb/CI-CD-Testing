@@ -120,6 +120,66 @@ describe('SpotGrid', () => {
       { tableId: 'tk', tableNumber: 61, status: 'free', isAc: false, floorOrWing: 'Takeaway' },
     ];
 
+    // The real Jalaram floor, exactly as it now sits in production: 70 spots
+    // across four halls. This is the case the smaller fixtures above stand in
+    // for — built at full size because the bug being fixed only showed up once
+    // AC-1 and AC-2 were both populated and merged into one 40-tile block.
+    const productionFloor = [
+      ...Array.from({ length: 20 }, (_, i) => ({ tableId: `n${i}`, tableNumber: i + 1, status: 'free', isAc: false, floorOrWing: 'Non-AC' })),
+      ...Array.from({ length: 20 }, (_, i) => ({ tableId: `a${i}`, tableNumber: i + 21, status: 'free', isAc: true, floorOrWing: 'AC-1' })),
+      ...Array.from({ length: 20 }, (_, i) => ({ tableId: `b${i}`, tableNumber: i + 41, status: 'free', isAc: true, floorOrWing: 'AC-2' })),
+      ...Array.from({ length: 10 }, (_, i) => ({ tableId: `t${i}`, tableNumber: i + 61, status: 'free', isAc: false, floorOrWing: 'Takeaway', label: `T${i + 1}` })),
+    ];
+
+    it('splits the real 70-spot floor into four halls of 20/20/20/10', () => {
+      const s = zoneSections(productionFloor, { areaSections: true });
+      expect(s.map((x) => [x.label, x.tiles.length])).toEqual([
+        ['Non-AC', 20], ['AC-1', 20], ['AC-2', 20], ['Takeaway', 10],
+      ]);
+    });
+
+    it('the floor opens at spot 1, not at the AC hall', () => {
+      const s = zoneSections(productionFloor, { areaSections: true });
+      expect(s[0].label).toBe('Non-AC');
+      expect(s[0].tiles[0].tableNumber).toBe(1);
+    });
+
+    it('each hall holds exactly its own numbers — no spot lands in the wrong one', () => {
+      const s = zoneSections(productionFloor, { areaSections: true });
+      const range = (label) => {
+        const nums = s.find((x) => x.label === label).tiles.map((t) => t.tableNumber);
+        return [Math.min(...nums), Math.max(...nums)];
+      };
+      expect(range('Non-AC')).toEqual([1, 20]);
+      expect(range('AC-1')).toEqual([21, 40]);
+      expect(range('AC-2')).toEqual([41, 60]);
+      expect(range('Takeaway')).toEqual([61, 70]);
+    });
+
+    it('renders four headings in floor order, with no merged "AC" block', () => {
+      render(<SpotGrid tables={productionFloor} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} areaSections />);
+      const headings = screen.getAllByRole('heading').map((h) => h.textContent.trim());
+      expect(headings).toEqual(['Non-AC', 'AC-1', 'AC-2', 'Takeaway']);
+      // The bug in the screenshot: spots 21-60 under a single "AC" heading.
+      expect(screen.queryByRole('heading', { name: /^AC$/ })).toBeNull();
+    });
+
+    it('spot 41 sits under AC-2, not under AC-1', () => {
+      render(<SpotGrid tables={productionFloor} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} areaSections />);
+      const ac2 = screen.getByRole('heading', { name: /^AC-2$/ });
+      const takeaway = screen.getByRole('heading', { name: /^Takeaway$/ });
+      const tile41 = screen.getAllByText('41')[0];
+      // 41 falls after the AC-2 heading and before the Takeaway one.
+      expect(ac2.compareDocumentPosition(tile41) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(takeaway.compareDocumentPosition(tile41) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    });
+
+    it('all 70 spots survive the regrouping', () => {
+      const s = zoneSections(productionFloor, { areaSections: true });
+      expect(s.flatMap((x) => x.tiles)).toHaveLength(70);
+      expect(new Set(s.flatMap((x) => x.tiles.map((t) => t.tableNumber))).size).toBe(70);
+    });
+
     it('orders sections by their lowest spot number, matching the floor numbering', () => {
       const s = zoneSections(jalaram, { areaSections: true });
       expect(s.map((x) => x.label)).toEqual(['Non-AC', 'AC-1', 'AC-2', 'Takeaway']);
