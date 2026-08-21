@@ -10,11 +10,17 @@ import Recipe from '../../models/v2/Recipe.js';
  * twin of AggregatorAlert(type: 'unmapped_item').
  *
  * No active/listed filter here on purpose. `MenuItem` has no `isActive` or
- * `archived` field (checked: server/src/models/MenuItem.js has no such path),
- * and menu.controller.js's `deleteItem` hard-deletes via `findOneAndDelete`
- * rather than soft-deleting — so a dish that can no longer sell is simply not
- * a document in this collection. "An unlisted dish can't leak into uncovered"
- * already holds by construction; there is nothing left to filter.
+ * `archived` field (checked: server/src/models/MenuItem.js has no such path)
+ * — the only "can't sell right now" state is `isAvailable: false` (an 86'd
+ * dish, e.g. via the mutator's `recomputeAvailability`), and that is a plain
+ * field on a document that still exists, not a soft-delete. This query does
+ * not filter on it, on purpose: a dish that's 86'd today still sells tomorrow
+ * and still needs a recipe, so it stays counted whichever way `isAvailable`
+ * reads. The only thing that actually removes a dish from consideration is
+ * menu.controller.js's `deleteItem`, which hard-deletes via
+ * `findOneAndDelete` — a truly deleted dish has no document left for this
+ * query to see, so "a deleted dish can't leak into uncovered" holds by
+ * construction and there is nothing left to filter for that case.
  *
  * `option`, `bill` and `order_type` scopes deliberately do NOT count. Options fire
  * on modifiers, and bill/order_type are collected once per ORDER with no dish in

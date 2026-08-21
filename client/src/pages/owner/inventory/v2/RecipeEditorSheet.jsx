@@ -5,9 +5,15 @@ import { getRecipe, saveRecipe } from '../../../../api/recipesV2.js';
 
 const SCOPE_FOR = { dish: 'item', category: 'category', option: 'option', bill: 'bill', order_type: 'order_type' };
 
+// No "Served with" tab: `option`-scope rules (what a modifier itself consumes)
+// live in a SEPARATE document per option label (scope: 'option', match: the
+// option's own name), and this editor loads exactly one document keyed on
+// `target`. A tab here can't show them without its own load path, and until
+// one exists, showing this document's own lines under a second label would
+// silently tell the owner their modifier consumption is configured when it
+// is not — worse than the tab just being absent.
 const TABS = [
   ['ingredients', 'Ingredients'],
-  ['served', 'Served with'],
   ['packaging', 'Packaging'],
 ];
 
@@ -30,7 +36,7 @@ const PACKAGING_ONLY_SCOPES = new Set(['bill', 'order_type']);
 /**
  * One editor for everything a dish consumes.
  *
- * The three tabs are a VIEW over a single rule document, not three documents.
+ * The two tabs are a VIEW over a single rule document, not two documents.
  * `recipes_v2` carries a unique (restaurantId, scope, match) index — a dish has
  * exactly one `item` rule — so the Ingredients tab and the Packaging tab are two
  * lenses on the same `lines` array. For an `item`/`category`/`option` rule the
@@ -105,13 +111,23 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
     }
   }
 
+  // Seeding a guessed `orderType` only makes sense where the schema will
+  // actually keep it. An `order_type` rule's own `match` already names the
+  // channel, so `when.orderType` on one is redundant, and Recipe.js's
+  // pre('validate') hook (server/src/models/v2/Recipe.js:119-122) rejects it
+  // — a hardcoded 'delivery' guess here made the first save of any new line
+  // on an order_type rule 400. Derived from `scope`, not from which tab is
+  // active, so it stays correct if another scope ever gains the same
+  // restriction.
+  const canSeedOrderTypeCondition = scope !== 'order_type';
+
   const addLine = () => setLines((all) => [...all, {
     ingredientId: ingredients[0]?._id,
     name: ingredients[0]?.name,
     qty: '',
     unit: ingredients[0]?.unit || 'kg',
     variants: null,
-    when: tab === 'packaging'
+    when: tab === 'packaging' && canSeedOrderTypeCondition
       ? { orderType: 'delivery', variantKey: null }
       : { orderType: null, variantKey: null },
   }]);

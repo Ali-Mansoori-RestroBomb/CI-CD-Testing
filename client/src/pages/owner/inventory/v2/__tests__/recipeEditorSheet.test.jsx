@@ -175,4 +175,23 @@ describe('RecipeEditorSheet', () => {
     await userEvent.click(screen.getByRole('tab', { name: /packaging/i }));
     expect(screen.getByDisplayValue('1')).toBeInTheDocument();
   });
+
+  it('a new line on an order_type-scope target carries no orderType condition, so it can be saved', async () => {
+    // Before the fix, `addLine` hardcoded `when.orderType: 'delivery'` for
+    // every line added from the Packaging tab, regardless of scope. Recipe.js's
+    // pre('validate') hook (server/src/models/v2/Recipe.js:119-122) refuses
+    // `when.orderType` on an order_type rule as redundant — the rule's own
+    // `match` already names the channel — so the first save of any new line on
+    // an order_type rule returned 400.
+    openAs({ kind: 'order_type', id: 'delivery', name: 'Delivery' }, []);
+    await waitFor(() => expect(screen.getByText(/consumes nothing yet/i)).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('tab', { name: /packaging/i }));
+    await userEvent.click(screen.getByRole('button', { name: /add ingredient/i }));
+    await userEvent.type(screen.getByLabelText(/^quantity$/i), '1');
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    const body = mockSave.mock.calls.at(-1)[3];
+    expect(body.lines).toHaveLength(1);
+    expect(body.lines[0].when.orderType).toBeNull();
+  });
 });

@@ -4,6 +4,18 @@ import { listRecipes } from '../../../../api/recipesV2.js';
 import { listStock } from '../../../../api/stockV2.js';
 import RecipeEditorSheet from './RecipeEditorSheet.jsx';
 
+// Codes must match `Order.orderType` verbatim — the value becomes the rule's
+// `match`, and services/v2/orderScopes.js matches it against `order.orderType`
+// with no translation. Labels verified against `ORDER_TYPE_LABEL` in
+// server/src/controllers/v2/recipe.controller.js:22 (dine_in/delivery/counter
+// -> Dine-in/Delivery/Takeaway) so a rule created here reads back with the
+// same name the rules list already shows for one migrated from legacy.
+const ORDER_TYPES = [
+  ['dine_in', 'Dine-in'],
+  ['delivery', 'Delivery'],
+  ['counter', 'Takeaway'],
+];
+
 /**
  * Recipes & mixes — the landing view.
  *
@@ -118,6 +130,42 @@ export default function RecipesV2() {
               </li>
             ))}
           </ul>
+
+          {/*
+            Packaging that isn't a dish's own recipe has no coverage card and no
+            row in `rules` until one exists — without this, a `bill`/`order_type`
+            rule can only ever be EDITED here, never CREATED, since App.jsx now
+            routes /inventory/packaging to this screen for v2 outlets and the
+            legacy PackagingRules.jsx writes a collection v2 never reads. Kept
+            below the fold and unstyled-quiet on purpose: this screen leads with
+            coverage, and a carry-bag rule is not the first thing an owner opens
+            it to do.
+          */}
+          <section className="mt-6 border-t border-slate-100 pt-4">
+            <p className="text-xs font-medium text-slate-400">Not a dish&rsquo;s own recipe</p>
+            <p className="mt-1 text-xs text-slate-500">
+              A carry bag on delivery, a fee on every bill — rules that ride on the order, not one item.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setEditing({ kind: 'bill', id: '-', name: 'Every bill', variantOptions: [] })}
+                className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600"
+              >
+                Every bill
+              </button>
+              {ORDER_TYPES.map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setEditing({ kind: 'order_type', id: value, name: label, variantOptions: [] })}
+                  className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </section>
         </>
       )}
 

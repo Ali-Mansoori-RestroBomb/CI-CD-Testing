@@ -57,12 +57,20 @@ describe('coverageFor', () => {
     //
     // Two of the five rules below collide with this dish's own identity ON
     // PURPOSE: the `bill` rule's match equals the dish's CATEGORY, and one
-    // `option` rule's match equals the dish's own ID. If the scope filter were
-    // ever missing or wrong — the Mongo `$in`, or the identity-set `.filter()`
-    // in recipeCoverage.js — either of these would land in `byCategory`/`byItem`
-    // and flip this dish to covered. A fixture whose values can never coincide
-    // with the dish's own id/category can't tell "scope correctly excluded"
-    // apart from "scope filter is entirely absent" — this one can, and does.
+    // `option` rule's match equals the dish's own ID. The implementation
+    // filters scope in two places — the Mongo `scope: { $in: ['item',
+    // 'category'] }` and the JS `.filter((r) => r.scope === 'item' | ...)` —
+    // and for this fixture they are redundant, not independent: none of the
+    // five rules below are scope item/category, so the Mongo query already
+    // returns zero rows and the JS filter runs over an already-empty set,
+    // where its own correctness can't be observed. Dropping either safeguard
+    // ALONE still leaves this test green; only dropping BOTH together — so a
+    // wrong-scope rule survives all the way into `byCategory`/`byItem` — flips
+    // Sandwich to covered and fails it. This test proves the combined
+    // behaviour holds, not which one of the two layers is doing the work; a
+    // fixture that could tell them apart would need one layer to matter while
+    // the other is provably absent, which two filters over the identical
+    // scope set, applied in series, cannot produce.
     const d = await dish('Sandwich');
     await Recipe.create({ restaurantId: RID, scope: 'option', match: 'Extra cheese', lines: [] });
     await Recipe.create({ restaurantId: RID, scope: 'option', match: String(d._id), lines: [] });
@@ -85,10 +93,13 @@ describe('coverageFor', () => {
   // No "skips inactive dishes" test: MenuItem has no isActive/archived field
   // (checked server/src/models/MenuItem.js — no such path exists, and
   // Mongoose strict mode silently drops unknown fields on create/save rather
-  // than persisting them). menu.controller.js's deleteItem hard-deletes via
-  // findOneAndDelete, so a dish that can't sell is never a row in this
-  // collection in the first place — coverageFor's plain `{ restaurantId }`
-  // query already can't see it. Confirmed empirically: creating a MenuItem
-  // with `isActive: false` and reading it back (both via the Mongoose model
-  // and via a raw collection.findOne) shows the field is simply absent.
+  // than persisting them — confirmed empirically: creating a MenuItem with
+  // `isActive: false` and reading it back, both via the Mongoose model and
+  // via a raw collection.findOne, shows the field is simply absent). A dish
+  // that's merely 86'd (`isAvailable: false`) IS still a normal row here and
+  // is deliberately still counted (see the comment above coverageFor), so
+  // there is nothing to cover on that axis either. The one thing that does
+  // remove a row is menu.controller.js's deleteItem, which hard-deletes via
+  // findOneAndDelete — a deleted dish is simply gone, which coverageFor's
+  // plain `{ restaurantId }` query already can't see.
 });
