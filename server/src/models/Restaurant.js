@@ -774,6 +774,11 @@ const RestaurantSchema = new Schema(
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
+      /** Live takeaway cards render BELOW the spot tiles instead of above them.
+       *  Per-store: a table-led outlet wants the floor first and takeaway as a
+       *  footnote, while a takeaway-led one wants the opposite, and there is no
+       *  right answer to hardcode. */
+      spotMapTakeawayBelow: { type: Boolean, default: false },
       /** Spot map groups tiles by `Table.floorOrWing` (named halls) instead of the
        *  AC/Non-AC pair. Per-store opt-in: four outlets already name their areas for
        *  printer routing, and switching them all over at once would rearrange a live

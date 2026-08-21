@@ -2,6 +2,7 @@
 const FLAGS = [
   { key: 'spotMapOrdering', label: 'Spot map ordering (cafe/QSR)' },
   { key: 'spotMapAreaSections', label: 'Spot map: section per named area' },
+  { key: 'spotMapTakeawayBelow', label: 'Spot map: takeaway cards below the tables' },
   { key: 'unifiedInventoryPage', label: 'Unified inventory page' },
   { key: 'inventoryHome', label: 'Inventory home (Direction D task tiles)' },
 ];

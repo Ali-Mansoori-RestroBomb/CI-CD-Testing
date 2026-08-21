@@ -378,6 +378,10 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   // paid-waiting lane from the same poll. Table mode's tray is a settle queue,
   // so it filters back down to unpaid here.
   const unpaidTakeawayOrders = splitFlashLanes(takeawayOrders).openTabs;
+  /** Where the takeaway tray sits relative to the floor. A table-led outlet reads
+   *  the floor first and wants takeaway as a footnote under it; a takeaway-led one
+   *  wants it up top. Per-store, because neither answer is right for both. */
+  const takeawayBelow = !!restaurant?.flags?.spotMapTakeawayBelow;
   const takeawayTilesGrid = (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
       {unpaidTakeawayOrders.map((o) => {
@@ -438,6 +442,14 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   // ── Delivery orders ──────────────────────────────────────────────────────
   // Mirrors the takeaway tray (blue palette). Tapping opens the same order-mode
   // SettleSheet; rider assignment stays on the Orders page.
+  /** The takeaway tray, margin following whichever side of the floor it lands on. */
+  const takeawayTray = unpaidTakeawayOrders.length > 0 ? (
+    <div className={takeawayBelow ? 'mt-3' : 'mb-3'}>
+      <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {unpaidTakeawayOrders.length}</p>
+      {takeawayTilesGrid}
+    </div>
+  ) : null;
+
   const deliveryTilesGrid = (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
       {deliveryOrders.map((o) => {
@@ -735,12 +747,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
 
       <div ref={spotScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain bg-transparent md:bg-slate-50 rounded-none md:rounded-xl px-1.5 pt-2 pb-24 md:p-3 md:pb-3 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden">
         <PullIndicator state={pull.state} distance={pull.distance} />
-        {unpaidTakeawayOrders.length > 0 && (
-          <div className="mb-3">
-            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {unpaidTakeawayOrders.length}</p>
-            {takeawayTilesGrid}
-          </div>
-        )}
+        {!takeawayBelow && takeawayTray}
         {deliveryOrders.length > 0 && (
           <div className="mb-3">
             <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-blue-600">Delivery · {deliveryOrders.length}</p>
@@ -798,6 +805,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             areaSections={!!restaurant?.flags?.spotMapAreaSections}
           />
         )}
+        {takeawayBelow && takeawayTray}
       </div>
 
       {/* RunningOrderSheet */}
