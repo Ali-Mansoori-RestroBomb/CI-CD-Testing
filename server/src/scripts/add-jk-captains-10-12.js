@@ -7,7 +7,7 @@
  *
  *   name      Captain N
  *   email     jk.captainN@restrobomb.com
- *   password  captainN@2026
+ *   password  supplied at run time — NOT stored here (see below)
  *   role      captain · isActive · createdBy the restaurant
  *
  * No phone, no `permissions`, no `customRoleId` — exactly like Captains 1-9,
@@ -20,13 +20,23 @@
  * Refuses to run if Captains 1-9 are not all present, because that would mean
  * this is not the store this script was written against.
  *
- * SECURITY, stated plainly: `captainN@2026` is a guessable password and this file
- * puts it in source. That is deliberate only in the sense that it matches the nine
- * captains already live — the convention itself is weak, and it is already public
- * in seed-jk-new-menu.js on origin/main, so every JK captain password is derivable
- * by anyone with repo access. Rotating all twelve is the only thing that actually
- * fixes it; changing this file does not. Passwords are no longer echoed by default
- * (see --show-passwords) so a piped run or a shared screenshot does not leak them.
+ * SECURITY. No password lives in this file. The template comes from the environment,
+ * with `{n}` standing in for the captain number:
+ *
+ *   JK_CAPTAIN_PW_TEMPLATE='<template with {n}>' node src/scripts/... --apply
+ *
+ * It is only required when there is actually an account to create, so a re-run that
+ * finds all twelve present needs no secret at all.
+ *
+ * Two things this does NOT fix, stated plainly so nobody reads more into it:
+ *   - The nine captains seeded earlier used a weak, guessable convention that is
+ *     already committed in seed-jk-new-menu.js on origin/main. Every JK captain
+ *     password is therefore derivable by anyone with repo access, whatever this
+ *     file does. Only ROTATING the live passwords fixes that.
+ *   - Rotation locks out any captain currently signed in on a handset, so it is an
+ *     operator decision, not something a script should take unilaterally.
+ *
+ * Plaintext is never echoed unless --show-passwords is passed.
  *
  *   node src/scripts/add-jk-captains-10-12.js                    # DRY RUN
  *   node src/scripts/add-jk-captains-10-12.js --apply            # write to production
@@ -45,13 +55,20 @@ const SHOW_PW = process.argv.includes('--show-passwords');
 const RID = '6a01ac8535155700d6263123';
 const EXPECTED_NAME = /jalaram/i;
 
-/** Same shape seed-jk-new-menu.js used for Captains 1-9. */
+/**
+ * Password template, `{n}` = the captain number. Deliberately NOT defaulted: a
+ * default is just a hardcoded credential wearing a hat, and this script's whole
+ * remaining risk was having one in source.
+ */
+const PW_TEMPLATE = process.env.JK_CAPTAIN_PW_TEMPLATE || '';
+
+/** Same name/email shape seed-jk-new-menu.js used for Captains 1-9. */
 const NEW = [10, 11, 12].map((n) => ({
   role: 'captain',
   n,
   name: `Captain ${n}`,
   email: `jk.captain${n}@restrobomb.com`,
-  password: `captain${n}@2026`,
+  password: PW_TEMPLATE ? PW_TEMPLATE.replaceAll('{n}', String(n)) : '',
 }));
 
 async function main() {
@@ -78,6 +95,20 @@ async function main() {
     throw new Error(
       `Captains 1-9 are not all present — missing: ${missing.join(', ')}\n`
       + '  Re-check before running — refusing rather than guessing.',
+    );
+  }
+
+  // Ask for the secret only if something actually needs creating — a verification
+  // re-run that finds all twelve present should need no credential at all.
+  const toCreate = [];
+  for (const s of NEW) {
+    const existing = await Staff.findOne({ email: s.email }).lean();
+    if (!existing) toCreate.push(s.email);
+  }
+  if (toCreate.length && !PW_TEMPLATE) {
+    throw new Error(
+      `${toCreate.length} captain(s) still to create, but JK_CAPTAIN_PW_TEMPLATE is unset.\n`
+      + "  Re-run as: JK_CAPTAIN_PW_TEMPLATE='<template with {n}>' node src/scripts/add-jk-captains-10-12.js --apply",
     );
   }
 
