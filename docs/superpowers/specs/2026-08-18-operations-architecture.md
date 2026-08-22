@@ -132,7 +132,9 @@ Finance (P&L, GST, cash, expense approvals, targets) · Marketing (reviews, lead
 status) · Chain-wide offers · Enter a branch. Team management, audit history and target
 *decisions* are owner-only and ungrantable by construction.
 
-**Operations is absent from the chain entirely.** No routes, no screens, no module.
+**Operations is now a chain module** (`operations`, segments `tasks` / `compliance` /
+`awards`) — assign a job into a branch, rank branches by completion, record a recognition.
+Built on `chain-product`, not yet merged.
 
 ---
 
@@ -180,7 +182,7 @@ different dish.
 
 | | Spec |
 |---|---|
-| Assigned tasks **stage 1 — BUILT** on `chain-product`: one-off and recurring, assign, notify, photo, review, flag, per-task history, chain screen. Stages 2 (report) and 3 (silent award) designed, not built | `2026-08-18-ops-assigned-tasks` |
+| Assigned tasks — **ALL THREE STAGES BUILT** on `chain-product`. Stage 1: one-off and recurring, assign, notify, photo, review, flag, per-task history, chain screen. Stage 2: compliance over both sources, outlet Report tab, chain ranking. Stage 3: the silent recorded award. Unmerged; `flags.ops` on for Sip & Kush only | `2026-08-18-ops-assigned-tasks` |
 
 That spec **supersedes the ordering below**: what were items 1, 2 and 4 collapse into its
 three stages, because an award cannot rank people on work that lives in three shapes. The
