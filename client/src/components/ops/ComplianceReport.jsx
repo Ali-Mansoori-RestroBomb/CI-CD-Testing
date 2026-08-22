@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 /**
  * The compliance report — four views over one aggregation.
  *
@@ -27,7 +29,73 @@ function Stat({ label, value, sub, testId, tone = 'gray' }) {
   );
 }
 
-function RateRow({ name, done, owed, rate, note }) {
+/** Icon: a rosette, marking somebody who already holds an award. */
+function IconAward() {
+  return (
+    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+      <circle cx="12" cy="9" r="5" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 13.5L7.5 21l4.5-2.5L16.5 21 15 13.5" />
+    </svg>
+  );
+}
+
+/**
+ * The award control for one person.
+ *
+ * Rendered only when the caller passed `onAward` — the outlet Report tab and
+ * the chain drill-in share this component, and a caller who cannot award must
+ * see no trace of awarding.
+ *
+ * Deliberately says nothing about the employee being told, because they are
+ * not. Copy implying otherwise would make the record a lie the first time
+ * somebody read it back.
+ */
+function AwardControl({ person, award, onAward }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+
+  if (award) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-success-50 px-2 py-0.5 text-xs font-medium text-success-700">
+        <IconAward /> Awarded
+      </span>
+    );
+  }
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="text-xs font-medium text-primary-600 underline">
+        Award
+      </button>
+    );
+  }
+
+  return (
+    <span className="flex items-center gap-2">
+      <label htmlFor={`award-why-${person.staffId}`} className="sr-only">Why</label>
+      <input
+        id={`award-why-${person.staffId}`}
+        type="text"
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        placeholder="Why? (optional)"
+        className="w-40 rounded-lg border border-gray-300 px-2 py-1 text-xs"
+      />
+      <button
+        type="button"
+        onClick={() => { onAward({ staffId: person.staffId, reason: reason.trim() }); setOpen(false); }}
+        className="rounded-lg bg-primary-600 px-2 py-1 text-xs font-semibold text-white"
+      >
+        Save award
+      </button>
+      <button type="button" onClick={() => setOpen(false)} className="text-xs text-gray-500 underline">
+        Cancel
+      </button>
+    </span>
+  );
+}
+
+function RateRow({ name, done, owed, rate, note, trailing }) {
   const bar = typeof rate === 'number' ? rate : 0;
   return (
     <li className="py-2">
@@ -42,7 +110,12 @@ function RateRow({ name, done, owed, rate, note }) {
       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-100">
         <div className="h-full rounded-full bg-primary-500" style={{ width: `${bar}%` }} />
       </div>
-      {note ? <p className="mt-1 truncate text-xs text-gray-500">{note}</p> : null}
+      {(note || trailing) ? (
+        <div className="mt-1 flex items-center justify-between gap-3">
+          <p className="min-w-0 truncate text-xs text-gray-500">{note}</p>
+          {trailing}
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -57,7 +130,7 @@ function Section({ title, hint, testId, children }) {
   );
 }
 
-export default function ComplianceReport({ report }) {
+export default function ComplianceReport({ report, awards = null, onAward = null }) {
   if (!report) return null;
   const t = report.totals || {};
   const nothingDue = t.rate === null || t.rate === undefined;
@@ -115,6 +188,13 @@ export default function ComplianceReport({ report }) {
                   owed={p.owed}
                   rate={p.rate}
                   note={p.missed?.length ? `Missed: ${p.missed.slice(0, 3).join(', ')}` : ''}
+                  trailing={onAward ? (
+                    <AwardControl
+                      person={p}
+                      award={(awards || []).find((a) => String(a.staffId) === String(p.staffId))}
+                      onAward={onAward}
+                    />
+                  ) : null}
                 />
               ))}
             </ul>

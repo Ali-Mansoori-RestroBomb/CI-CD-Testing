@@ -18,6 +18,8 @@ vi.mock('../../../api/ops.js', () => ({
   // this same module. vi.mock's factory REPLACES the module, so an export
   // missing here is `undefined` at the call site, not a passthrough.
   getOpsReport: vi.fn(),
+  listOpsAwards: vi.fn(),
+  createOpsAward: vi.fn(),
   listOpsTasks: vi.fn(),
   createOpsTask: vi.fn(),
   submitOpsTask: vi.fn(),
@@ -77,7 +79,7 @@ vi.mock('../../../store/authStore.js', () => ({
   useAuthStore: (sel) => sel({ user: getMockUser() }),
 }));
 
-import { getOpsToday, tickOpsEntry, listOpsProcesses, listOpsTasks, getOpsReport } from '../../../api/ops.js';
+import { getOpsToday, tickOpsEntry, listOpsProcesses, listOpsTasks, getOpsReport, listOpsAwards } from '../../../api/ops.js';
 import { listStaffNames } from '../../../api/staff.js';
 import OpsPage from '../OpsPage.jsx';
 
@@ -108,6 +110,7 @@ beforeEach(() => {
   tickOpsEntry.mockResolvedValue({ ok: true });
   listOpsProcesses.mockResolvedValue({ processes: [] });
   listOpsTasks.mockResolvedValue({ tasks: [] });   // the Tasks tab loads on every mount
+  listOpsAwards.mockResolvedValue({ awards: [] });  // rides alongside the report
   // Same axios-response shape client/src/api/staff.js's real listStaffNames
   // returns (`{ data: [...] }`, not the array directly) — matching
   // OpsBuilder.test.jsx's own mock rather than inventing a second shape.

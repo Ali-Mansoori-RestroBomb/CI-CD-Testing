@@ -91,3 +91,9 @@ export const getGroupCompliance = (from, to) =>
   axiosInstance.get('/group/operations/compliance', {
     params: { ...(from ? { from } : {}), ...(to ? { to } : {}) },
   }).then((r) => r.data);
+export const listGroupAwards = (from, to) =>
+  axiosInstance.get('/group/operations/awards', {
+    params: { ...(from ? { from } : {}), ...(to ? { to } : {}) },
+  }).then((r) => r.data);
+export const createGroupAward = (body) =>
+  axiosInstance.post('/group/operations/awards', body).then((r) => r.data);

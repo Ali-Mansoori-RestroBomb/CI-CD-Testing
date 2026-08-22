@@ -1,14 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 
 vi.mock('../../../api/group.js', () => ({
   listGroupTasks: vi.fn(),
   createGroupTask: vi.fn(),
   getGroupCompliance: vi.fn(),
+  listGroupAwards: vi.fn(),
+  createGroupAward: vi.fn(),
   getGroupMe: vi.fn(),
 }));
 
-import { listGroupTasks, getGroupCompliance, getGroupMe } from '../../../api/group.js';
+import { listGroupTasks, getGroupCompliance, listGroupAwards, getGroupMe } from '../../../api/group.js';
 import GroupOperations from '../GroupOperations.jsx';
 
 // Four branches, four tasks, two healthy branches, one failure — deliberately
@@ -54,6 +56,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   listGroupTasks.mockResolvedValue(payload);
   getGroupCompliance.mockResolvedValue(compliancePayload);
+  listGroupAwards.mockResolvedValue({ branches: [], total: 0 });
   getGroupMe.mockResolvedValue({ branches: payload.branches.map((b) => ({ restaurantId: b.restaurantId, name: b.name })) });
 });
 
@@ -150,5 +153,54 @@ describe('GroupOperations — Compliance', () => {
     // not a second, drifting implementation.
     expect(await screen.findByTestId('never-fired')).toHaveTextContent('3');
     expect(screen.getByTestId('people')).toBeInTheDocument();
+  });
+});
+
+describe('GroupOperations — awards', () => {
+  const openBranch = async () => {
+    const { default: userEvent } = await import('@testing-library/user-event');
+    render(<GroupOperations />);
+    await userEvent.click(await screen.findByRole('button', { name: /compliance/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /open Bhayandar/i }));
+    return userEvent;
+  };
+
+  it('marks only the awards belonging to the branch being viewed', async () => {
+    // Two branches, two awards, one of them Bhayandar's — a filter that
+    // ignored restaurantId would mark somebody in the wrong outlet.
+    listGroupAwards.mockResolvedValue({
+      total: 2,
+      branches: [
+        { restaurantId: 'a', name: 'Bhayandar', error: null, awards: [{ _id: 'w1', restaurantId: 'a', staffId: 'p1', staffName: 'Ramesh' }] },
+        // DELIBERATELY the same staffId as Priya in Bhayandar. Real ObjectIds
+        // never collide across outlets, so this fixture is unrealistic on
+        // purpose: it is the ONLY thing the restaurantId filter guards
+        // against, and defence-in-depth that no test can fail is
+        // indistinguishable from no defence at all.
+        { restaurantId: 'd', name: 'Borivali', error: null, awards: [{ _id: 'w2', restaurantId: 'd', staffId: 'p2', staffName: 'A different Priya' }] },
+      ],
+    });
+    getGroupCompliance.mockResolvedValue({
+      ...compliancePayload,
+      branches: compliancePayload.branches.map((b) => (b.restaurantId !== 'a' ? b : {
+        ...b,
+        report: {
+          ...b.report,
+          people: [
+            { staffId: 'p1', name: 'Ramesh', owed: 10, done: 9, rate: 90, missed: [] },
+            { staffId: 'p2', name: 'Priya', owed: 4, done: 2, rate: 50, missed: [] },
+          ],
+        },
+      })),
+    });
+
+    await openBranch();
+    const people = await screen.findByTestId('people');
+    // Ramesh holds Bhayandar's award; Priya does not, so exactly one Award
+    // button remains. Borivali's award must not mark anybody here.
+    // Ramesh holds Bhayandar's award. Priya must NOT be marked by Borivali's,
+    // so exactly one 'Awarded' badge and exactly one Award button remain.
+    expect(within(people).getAllByText(/awarded/i)).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^award$/i })).toHaveLength(1);
   });
 });

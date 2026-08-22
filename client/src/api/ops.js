@@ -56,3 +56,11 @@ export const getOpsReport = (rid, from, to) =>
   axiosInstance.get(`/restaurants/${rid}/ops/report`, {
     params: { ...(from ? { from } : {}), ...(to ? { to } : {}) },
   }).then((r) => r.data);
+
+/** Recorded recognition. Silent — the employee is not notified. */
+export const listOpsAwards = (rid, from, to) =>
+  axiosInstance.get(`/restaurants/${rid}/ops/awards`, {
+    params: { ...(from ? { from } : {}), ...(to ? { to } : {}) },
+  }).then((r) => r.data);
+export const createOpsAward = (rid, body) =>
+  axiosInstance.post(`/restaurants/${rid}/ops/awards`, body).then((r) => r.data);

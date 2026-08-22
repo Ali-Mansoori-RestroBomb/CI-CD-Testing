@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { getOpsToday, tickOpsEntry, uploadOpsPhoto, listOpsTasks, createOpsTask, submitOpsTask, reviewOpsTask, getOpsReport } from '../../api/ops.js';
+import { getOpsToday, tickOpsEntry, uploadOpsPhoto, listOpsTasks, createOpsTask, submitOpsTask, reviewOpsTask, getOpsReport, listOpsAwards, createOpsAward } from '../../api/ops.js';
 import { listStaffNames } from '../../api/staff.js';
 import { useAuthStore } from '../../store/authStore.js';
 import Card from '../../components/ui/Card.jsx';
@@ -233,6 +233,7 @@ export default function OpsPage() {
   const [reportFrom, setReportFrom] = useState('');
   const [reportTo, setReportTo] = useState('');
   const [reportError, setReportError] = useState('');
+  const [awards, setAwards] = useState([]);
 
   const load = useCallback(() => {
     // Same guard as the sibling this page's restaurantId sourcing was copied
@@ -320,7 +321,18 @@ export default function OpsPage() {
         setReport(null);
         setReportError(err?.response?.data?.error || 'Could not load the report.');
       });
+    // Awards ride alongside rather than inside the report: the compliance
+    // aggregation is a pure function over work items, and an award is not one.
+    listOpsAwards(restaurantId, reportFrom, reportTo)
+      .then((d) => setAwards(d?.awards || []))
+      .catch(() => setAwards([]));
   }, [restaurantId, canAssign, reportFrom, reportTo]);
+
+  const handleAward = ({ staffId, reason }) => {
+    createOpsAward(restaurantId, { staffId, reason, periodFrom: reportFrom, periodTo: reportTo })
+      .then(loadReport)
+      .catch((err) => setReportError(err?.response?.data?.error || 'Could not record that award.'));
+  };
 
   useEffect(() => {
     if (activeTab === 'report') loadReport();
@@ -484,7 +496,7 @@ export default function OpsPage() {
             />
           </div>
           {reportError && <Alert variant="error" className="mb-6">{reportError}</Alert>}
-          <ComplianceReport report={report} />
+          <ComplianceReport report={report} awards={awards} onAward={handleAward} />
         </>
       ) : activeTab === 'tasks' ? (
         <>

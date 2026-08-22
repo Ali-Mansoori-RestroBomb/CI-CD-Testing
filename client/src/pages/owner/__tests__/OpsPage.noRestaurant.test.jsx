@@ -20,6 +20,8 @@ vi.mock('../../../api/ops.js', () => ({
   // `undefined` at the call site rather than a passthrough. OpsPage imports
   // these for the Tasks tab.
   getOpsReport: vi.fn(),
+  listOpsAwards: vi.fn(),
+  createOpsAward: vi.fn(),
   listOpsTasks: vi.fn(),
   createOpsTask: vi.fn(),
   submitOpsTask: vi.fn(),

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { listGroupTasks, createGroupTask, getGroupCompliance, getGroupMe } from '../../api/group.js';
+import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, createGroupAward, getGroupMe } from '../../api/group.js';
 import ComplianceReport from '../../components/ops/ComplianceReport.jsx';
 
 /**
@@ -249,7 +249,7 @@ function ComplianceRow({ branch, onOpen }) {
   );
 }
 
-function Compliance({ data, error, onOpen, open, onBack }) {
+function Compliance({ data, error, onOpen, open, onBack, awards, onAward }) {
   if (error) return <p role="alert" className="rounded-lg bg-danger-50 px-4 py-3 text-sm text-danger-700">{error}</p>;
   if (!data) return null;
 
@@ -262,7 +262,11 @@ function Compliance({ data, error, onOpen, open, onBack }) {
         <h2 className="mb-3 text-lg font-semibold text-gray-900">{open.name}</h2>
         {/* The SAME component the outlet's own Report tab renders. One
             aggregation, one presentation — they cannot drift apart. */}
-        <ComplianceReport report={open.report} />
+        <ComplianceReport
+          report={open.report}
+          awards={awards.filter((a) => String(a.restaurantId) === String(open.restaurantId))}
+          onAward={(body) => onAward({ ...body, restaurantId: open.restaurantId })}
+        />
       </div>
     );
   }
@@ -302,6 +306,7 @@ export default function GroupOperations() {
   const [cTo, setCTo] = useState('');
   const [complianceError, setComplianceError] = useState('');
   const [openBranch, setOpenBranch] = useState(null);
+  const [awards, setAwards] = useState([]);
 
   const load = useCallback(() => {
     setError('');
@@ -332,7 +337,17 @@ export default function GroupOperations() {
         setCompliance(null);
         setComplianceError(err?.response?.data?.error || 'Could not load compliance.');
       });
+    listGroupAwards(cFrom, cTo)
+      .then((d) => setAwards((d?.branches || []).flatMap((b) => b.awards || [])))
+      .catch(() => setAwards([]));
   }, [tab, cFrom, cTo]);
+
+  const handleAward = ({ restaurantId, staffId, reason }) => {
+    createGroupAward({ restaurantId, staffId, reason, periodFrom: cFrom, periodTo: cTo })
+      .then(() => listGroupAwards(cFrom, cTo))
+      .then((d) => setAwards((d?.branches || []).flatMap((b) => b.awards || [])))
+      .catch((err) => setComplianceError(err?.response?.data?.error || 'Could not record that award.'));
+  };
 
   useEffect(() => {
     getGroupMe()
@@ -405,6 +420,8 @@ export default function GroupOperations() {
           open={openBranch}
           onOpen={setOpenBranch}
           onBack={() => setOpenBranch(null)}
+          awards={awards}
+          onAward={handleAward}
         />
         </>
       ) : (

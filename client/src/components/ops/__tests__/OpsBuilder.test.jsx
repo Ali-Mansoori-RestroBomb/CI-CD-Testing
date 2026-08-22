@@ -11,6 +11,8 @@ vi.mock('../../../api/ops.js', () => ({
   // this same module. vi.mock's factory REPLACES the module, so an export
   // missing here is `undefined` at the call site, not a passthrough.
   getOpsReport: vi.fn(),
+  listOpsAwards: vi.fn(),
+  createOpsAward: vi.fn(),
   listOpsTasks: vi.fn(),
   createOpsTask: vi.fn(),
   submitOpsTask: vi.fn(),

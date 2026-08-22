@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import ComplianceReport from '../ComplianceReport.jsx';
 
 const report = (over = {}) => ({
@@ -98,5 +99,62 @@ describe('ComplianceReport', () => {
       people: [], unclaimed: [], tasks: [], trend: [], photos: [],
     }} />);
     expect(screen.getByText(/no work was due/i)).toBeInTheDocument();
+  });
+});
+
+describe('ComplianceReport — awards', () => {
+  it('renders exactly as before when no onAward is given', () => {
+    // The component is SHARED between the outlet tab and the chain drill-in.
+    // A caller that cannot award must see no trace of awarding.
+    render(<ComplianceReport report={report()} />);
+    expect(screen.queryByRole('button', { name: /award/i })).not.toBeInTheDocument();
+  });
+
+  it('offers an Award control per person once onAward is given', () => {
+    render(<ComplianceReport report={report()} onAward={vi.fn()} awards={[]} />);
+    // Two people in the fixture, two buttons — and the headline is not one of
+    // them, which a looser matcher would have counted.
+    expect(screen.getAllByRole('button', { name: /^award$/i })).toHaveLength(2);
+  });
+
+  it('marks somebody who already holds an award, and offers no second one', () => {
+    render(<ComplianceReport
+      report={report()}
+      onAward={vi.fn()}
+      awards={[{ _id: 'aw1', staffId: 'p1', staffName: 'Ramesh', reason: 'Best month' }]}
+    />);
+    const people = screen.getByTestId('people');
+    expect(within(people).getByText(/awarded/i)).toBeInTheDocument();
+    // Ramesh is done; only Priya can still be awarded.
+    expect(screen.getAllByRole('button', { name: /^award$/i })).toHaveLength(1);
+  });
+
+  it('sends the person and the reason, and nothing about notifying them', async () => {
+    const onAward = vi.fn();
+    render(<ComplianceReport report={report()} onAward={onAward} awards={[]} />);
+    await userEvent.click(screen.getAllByRole('button', { name: /^award$/i })[0]);
+    await userEvent.type(screen.getByLabelText(/why/i), 'Best on-time record');
+    await userEvent.click(screen.getByRole('button', { name: /save award/i }));
+
+    expect(onAward).toHaveBeenCalledOnce();
+    expect(onAward.mock.calls[0][0]).toEqual({ staffId: 'p1', reason: 'Best on-time record' });
+  });
+
+  it('never claims the employee was told', () => {
+    // Silence is the decision. Copy implying otherwise would make the record
+    // a lie the first time somebody read it.
+    const { container } = render(<ComplianceReport
+      report={report()} onAward={vi.fn()}
+      awards={[{ _id: 'aw1', staffId: 'p1', staffName: 'Ramesh' }]}
+    />);
+    expect(container.textContent).not.toMatch(/notified|informed|told them|they were sent/i);
+  });
+
+  it('an award for somebody not in this range does not mark anyone', () => {
+    render(<ComplianceReport
+      report={report()} onAward={vi.fn()}
+      awards={[{ _id: 'aw9', staffId: 'nobody-here', staffName: 'Ghost' }]}
+    />);
+    expect(screen.getAllByRole('button', { name: /^award$/i })).toHaveLength(2);
   });
 });
