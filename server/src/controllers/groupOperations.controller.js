@@ -9,6 +9,8 @@ import { createNotification } from '../services/notification.service.js';
 import { isValidYmd, todayYmd } from '../services/opsRecurrence.service.js';
 import { loadComplianceItems, buildComplianceReport } from '../services/opsCompliance.service.js';
 import { reportRange } from './opsReport.controller.js';
+import OpsAward from '../models/OpsAward.js';
+import Staff from '../models/Staff.js';
 
 /**
  * The acting member's group.
@@ -206,5 +208,88 @@ export async function getGroupCompliance(req, res, next) {
 
     const { from, to } = reportRange(req.query, todayYmd());
     res.json({ from, to, ...summariseCompliance(rows) });
+  } catch (err) { next(err); }
+}
+
+/** What is wrong with a chain award request, or null. */
+export function groupAwardProblem(body = {}) {
+  if (!body.restaurantId) return 'Choose which branch this is for.';
+  if (!body.staffId) return 'Choose who this is for.';
+  const from = String(body.periodFrom || '').trim();
+  const to = String(body.periodTo || '').trim();
+  if (!isValidYmd(from) || !isValidYmd(to)) return 'Give the period as two dates.';
+  if (from > to) return 'The period must start before it ends.';
+  if (String(body.reason || '').length > 500) return 'Keep the reason shorter than 500 characters.';
+  return null;
+}
+
+/**
+ * POST /group/operations/awards
+ *
+ * SILENT, like its outlet twin — no notification, no push. The award goes on
+ * the person's record inside their own outlet; `groupId` records who gave it,
+ * so deleting the chain leaves the recognition intact.
+ */
+export async function createGroupAward(req, res, next) {
+  try {
+    const problem = groupAwardProblem(req.body);
+    if (problem) return res.status(400).json({ error: problem });
+
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+
+    const restaurantId = String(req.body.restaurantId);
+    // Same check createGroupTask makes, for the same reason: the branch id is
+    // attacker-controlled, so it is matched against the group's OWN list.
+    const link = (group.branches || []).find((b) => String(b.restaurantId) === restaurantId);
+    if (!link) return res.status(404).json({ error: 'That branch is not part of this chain.' });
+    if (link.access === 'view') return res.status(403).json({ error: 'You have read-only access to that branch.' });
+
+    const { staffId, periodFrom, periodTo } = req.body;
+    const existing = await OpsAward.findOne({ restaurantId, staffId, periodFrom, periodTo }).lean();
+    if (existing) return res.status(200).json({ award: existing, alreadyAwarded: true });
+
+    const staff = await Staff.findOne({ _id: staffId, restaurantId }).select('name').lean();
+    if (!staff) return res.status(404).json({ error: 'That person is not on that branch’s team.' });
+
+    const doc = await OpsAward.create({
+      restaurantId,
+      staffId,
+      staffName: staff.name || '',
+      periodFrom,
+      periodTo,
+      reason: String(req.body.reason || '').trim(),
+      awardedBy: await groupActor(req),
+      groupId: group._id,
+    });
+    res.status(201).json({ award: doc.toObject() });
+  } catch (err) { next(err); }
+}
+
+/** GET /group/operations/awards?from&to — every branch's awards in one list. */
+export async function listGroupAwards(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+
+    const from = String(req.query.from || '').trim();
+    const to = String(req.query.to || '').trim();
+    const rows = await forEachBranch(group, async (restaurant) => {
+      const q = { restaurantId: restaurant._id };
+      // Overlap, not containment — see the outlet controller.
+      if (isValidYmd(from) && isValidYmd(to)) {
+        q.periodFrom = { $lte: to };
+        q.periodTo = { $gte: from };
+      }
+      return { awards: await OpsAward.find(q).sort({ awardedAt: -1 }).lean() };
+    });
+
+    const branches = rows.map((r) => ({
+      restaurantId: r.restaurantId,
+      name: r.name,
+      error: r.error || null,
+      awards: r.value?.awards || [],
+    }));
+    res.json({ branches, total: branches.reduce((n, b) => n + b.awards.length, 0) });
   } catch (err) { next(err); }
 }

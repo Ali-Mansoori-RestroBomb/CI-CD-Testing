@@ -65,6 +65,7 @@ export const GROUP_MODULES = [
     segments: [
       { key: 'tasks', label: 'Tasks' },
       { key: 'compliance', label: 'Compliance' },
+      { key: 'awards', label: 'Awards' },
     ],
     actions: [],
   },
