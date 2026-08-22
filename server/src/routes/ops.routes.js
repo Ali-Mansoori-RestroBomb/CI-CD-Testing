@@ -12,6 +12,7 @@ import * as run from '../controllers/opsRun.controller.js';
 import * as taskTpl from '../controllers/opsTaskTemplate.controller.js';
 import * as task from '../controllers/opsTask.controller.js';
 import * as report from '../controllers/opsReport.controller.js';
+import * as award from '../controllers/opsAward.controller.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -145,6 +146,14 @@ router.post('/:restaurantId/ops/tasks/:taskId/review', ...buildGate('restaurantI
  * whole outlet's completion rates, and the per-person view names colleagues.
  */
 router.get('/:restaurantId/ops/report', ...buildGate('restaurantId'), report.getReport);
+
+/**
+ * Recorded recognition. Owner/manager only — giving and taking back an award
+ * is their call, and the list names colleagues.
+ */
+router.get('/:restaurantId/ops/awards', ...buildGate('restaurantId'), award.listAwards);
+router.post('/:restaurantId/ops/awards', ...buildGate('restaurantId'), award.createAward);
+router.delete('/:restaurantId/ops/awards/:awardId', ...buildGate('restaurantId', 'awardId'), award.deleteAward);
 
 router.get('/:restaurantId/ops/today', ...buildAccessGate('restaurantId'), run.getToday);
 router.post(
