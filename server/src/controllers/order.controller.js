@@ -290,6 +290,25 @@ export async function createOrder(req, res, next) {
           error: 'Build-your-combo lines must not include menuItemId; use comboSelections only.',
         });
       }
+      /**
+       * SECURITY. This endpoint is mounted UNAUTHENTICATED (app.js: POST
+       * /api/v1/orders) — a diner scanning a table QR has no login. Every other
+       * line is priced from the menu server-side precisely so a crafted request
+       * cannot name its own price.
+       *
+       * A line carrying a name and price but NO menuItemId used to skip that and
+       * be taken at face value, so anyone holding a table token — which is every
+       * customer — could add "Paneer Butter Masala" at 0 and have the kitchen
+       * print it. Nothing legitimate sends one here: staff punch through
+       * /orders/manual, aggregator lines arrive via the webhook service, and a
+       * build-your-combo line is the one menuItemId-less shape, allowed above.
+       *
+       * Rejected outright rather than silently dropped, so a real client bug
+       * surfaces instead of a diner's order quietly losing a dish.
+       */
+      if (!line.menuItemId && !isBuildYourComboRequestLine(line)) {
+        return res.status(400).json({ error: 'Each item must reference a menu item.' });
+      }
     }
 
     const isDelivery = orderTypeBody === 'delivery';
@@ -382,22 +401,8 @@ export async function createOrder(req, res, next) {
 
     for (const line of items) {
       if (isBuildYourComboRequestLine(line)) continue;
-      const isServiceItem = !line.menuItemId && line.name && String(line.name).trim();
-      if (isServiceItem) {
-        const name = String(line.name).trim().slice(0, 120);
-        const qty = Math.max(1, Math.min(99, Number(line.quantity) || 1));
-        const price = line.price != null && !Number.isNaN(Number(line.price)) ? Number(line.price) : 0;
-        orderItems.push({
-          menuItemId: null,
-          name,
-          price,
-          quantity: qty,
-          instructions: (line.instructions && String(line.instructions).trim().slice(0, 200)) || 'Please serve',
-        });
-        subtotal += price * qty;
-        prepTimes.push({ prepTime: 0 });
-        continue;
-      }
+      // No client-priced line can reach here — see the menuItemId guard in
+      // validation above. Open items belong on the AUTHENTICATED staff endpoint.
       const menuItem = menuMap.get(line.menuItemId?.toString());
       if (!menuItem || !line.quantity || line.quantity < 1) continue;
       if (currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {
