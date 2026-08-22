@@ -4,7 +4,7 @@
  *    1-20   Non-AC     isAc=false
  *   21-40   AC-1       isAc=true
  *   41-60   AC-2       isAc=true
- *   61-70   Takeaway   isAc=false, labelled T1-T10
+ *   61-70   Takeaway   isAc=false, labelled P1-P10
  *
  * The hall name goes in `Table.floorOrWing`, which is what the service-area
  * printer routing reads (ServiceAreasCard derives its list from the tables
@@ -12,9 +12,17 @@
  *
  * `isAc` is a SEPARATE axis and stays a boolean: it is the pricing zone, not the
  * hall. AC-1 and AC-2 are two halls sharing one zone, which is why both get
- * isAc=true. Nothing is priced differently today — this outlet has no
- * settings.zonePricing and not one of its 319 menu items carries a priceVariant —
- * so setting isAc changes no bill until somebody configures an AC markup.
+ * isAc=true.
+ *
+ * That flag DOES move money. All 319 items carry `zonePrices[{zone:'ac'}]` with
+ * `zonePricingMode: 'explicit'` (seeded by seed-jk-new-menu.js) — `price` is the
+ * non-AC base and 312 of them are dearer in AC, about +10%. So marking 21-60 AC
+ * puts forty tables onto AC rates the moment this runs.
+ *
+ * Zone pricing lives in TWO unrelated fields and checking one proves nothing:
+ * `priceVariants[]` is size/portion (Jalaram has none) and `zonePrices[]` is the
+ * AC overlay (Jalaram has it everywhere). An earlier version of this comment read
+ * the first and wrongly concluded no bill would change.
  *
  * Three things this script also does, each of which the floor plan needs:
  *   plan.tableLimitOverride -> 70   The `custom` tier caps tables at 15 (they have
@@ -47,7 +55,10 @@ const PLAN = [
   { area: 'Non-AC', isAc: false, from: 1, to: 20, label: (n) => `Table ${n}` },
   { area: 'AC-1', isAc: true, from: 21, to: 40, label: (n) => `Table ${n}` },
   { area: 'AC-2', isAc: true, from: 41, to: 60, label: (n) => `Table ${n}` },
-  { area: 'Takeaway', isAc: false, from: 61, to: 70, label: (n) => `T${n - 60}` },
+  // P, not T — the owner's name for them. Renamed on prod by
+  // rename-jk-takeaway-labels.js; kept in step here so a rebuild from this
+  // script does not quietly resurrect the old T labels.
+  { area: 'Takeaway', isAc: false, from: 61, to: 70, label: (n) => `P${n - 60}` },
 ];
 
 const TOTAL = PLAN[PLAN.length - 1].to;
@@ -142,7 +153,7 @@ async function main() {
   console.log(`  ${created} spot(s) created · ${tagged} existing spot(s) given a hall · ${untouched} unchanged`);
   console.log(`  total after: ${existing.filter((t) => t.tableType !== 'counter').length + created} spots`);
   console.log('  Existing QR codes untouched — no table needs a reprint.');
-  console.log('  No pricing changed: no zonePricing, no priceVariants on this menu.');
+  console.log('  AC spots (21-60) bill the zonePrices[ac] rate — ~10% over the non-AC base.');
   if (!APPLY) console.log('\n--- DRY RUN. Re-run with --apply.');
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   await mongoose.disconnect();
