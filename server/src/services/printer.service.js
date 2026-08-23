@@ -29,7 +29,11 @@ export function setPrinterIo(io) {
  * 1-bit derivatives actually sent to the printer.
  */
 export const PRINT_RESTAURANT_FIELDS = [
-  'name', 'legalName', 'gstin',
+  // `fssai` prints under the GSTIN. Omitting it here is how the UPI QR once
+  // silently vanished from every bill: the builder reads the field, the
+  // projection does not fetch it, and nothing errors — the line just stops
+  // appearing. printerProjection.test.js exists to catch exactly that.
+  'name', 'legalName', 'gstin', 'fssai',
   'address', 'addressLine2', 'city', 'state', 'stateCode', 'pincode',
   'owner.phone',
   'paymentConfig.upiId', 'paymentConfig.upiQrImageUrl',
@@ -279,7 +283,13 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   const cols = receiptCols(restaurant);
   const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
   const supplierName = layout.businessName || restaurant?.legalName || restaurant?.name || 'Restaurant';
-  const money = (n) => `${sym}${Number(n || 0).toFixed(2)}`;
+  /** 'classic' is the layout Jalaram's owner asked us to match. See the model. */
+  const classic = layout.template === 'classic';
+  // Classic prints bare amounts — the column header already says Amount, and the
+  // reference slip carries the currency once, on the grand total.
+  const money = classic
+    ? (n) => Number(n || 0).toFixed(2)
+    : (n) => `${sym}${Number(n || 0).toFixed(2)}`;
   const parts = [];
 
   // ── Header (centered) ──
@@ -289,29 +299,52 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
     || [restaurant?.address, restaurant?.addressLine2, [restaurant?.city, restaurant?.state, restaurant?.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
   if (address) for (const l of wrapText(address, cols)) parts.push(bufLine(l));
   if (restaurant?.owner?.phone) parts.push(bufLine(`Mob No: ${restaurant.owner.phone}`));
-  if (layout.showGSTIN !== false && restaurant?.gstin) parts.push(bufLine(`GST No. ${restaurant.gstin}`));
+  if (layout.showGSTIN !== false && restaurant?.gstin) {
+    parts.push(bufLine(classic ? `GST NO : ${restaurant.gstin}` : `GST No. ${restaurant.gstin}`));
+  }
+  // Legally required on an Indian food bill, and there was nowhere to put it
+  // until now. Printed only when the outlet has actually supplied one.
+  if (restaurant?.fssai) parts.push(bufLine(`FSSAI NO : ${restaurant.fssai}`));
 
   // ── Meta (left) ──
   // Labelled BILL NO / TABLE NO / DATE block, matching the reference receipt the
   // clients asked us to reproduce. Bare values were ambiguous on a printed slip.
   parts.push(bufAlign(0), sepLine(cols));
-  if (layout.showCustomerInfo !== false && o.customerName) parts.push(bufLine(`Name: ${o.customerName}`), sepLine(cols));
   const when = new Date(o.createdAt || Date.now());
-  parts.push(rowLine(
-    when.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' }),
-    orderTypeLabel(o),
-    cols,
-  ));
   const checkNo = o.checkNumber || o.orderNumber || o._id;
-  // Token rides on the BILL NO line — on a counter slip the two are read together.
-  parts.push(bufBold(true), bufLine(
-    o.tokenNumber != null ? `BILL NO: ${checkNo} / Token: ${o.tokenNumber}` : `BILL NO: ${checkNo}`
-  ), bufBold(false));
-  if (o.tableNumber != null) parts.push(bufLine(`TABLE NO: ${o.tableNumber}`));
-  parts.push(bufLine(`DATE: ${when.toLocaleString('en-IN', {
-    timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  }).replace(/\//g, '-').replace(', ', ' ')}`));
+  const dateOnly = when.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' });
+
+  if (classic) {
+    /**
+     * Two columns: what the shop needs on the left, what the guest quotes back on
+     * the right. `Name:` prints whether or not there is one — the reference slip
+     * leaves a ruled line for the cashier to write on.
+     */
+    if (layout.showCustomerInfo !== false) {
+      parts.push(bufLine(`Name: ${o.customerName || ''}`.trimEnd()), sepLine(cols));
+    }
+    // "Dine In", not "DINE IN" — the reference slip is title case here, and this
+    // line sits beside sentence-case labels rather than in the shouty header row.
+    const titled = orderTypeLabel(o).toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+    const seatLabel = o.tableNumber != null ? `${titled}: ${o.tableNumber}` : titled;
+    parts.push(rowLine(`Date: ${dateOnly}`, seatLabel, cols));
+    parts.push(bufLine(when.toLocaleTimeString('en-IN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false })));
+    // Cashier is the point of the left column — a slip nobody signs is a slip
+    // nobody owns. Prints the label even when unknown so the columns stay aligned.
+    parts.push(rowLine(`Cashier: ${o.billedByName || ''}`.trimEnd(), `Bill No.: ${o.tokenNumber ?? checkNo}`, cols));
+  } else {
+    if (layout.showCustomerInfo !== false && o.customerName) parts.push(bufLine(`Name: ${o.customerName}`), sepLine(cols));
+    parts.push(rowLine(dateOnly, orderTypeLabel(o), cols));
+    // Token rides on the BILL NO line — on a counter slip the two are read together.
+    parts.push(bufBold(true), bufLine(
+      o.tokenNumber != null ? `BILL NO: ${checkNo} / Token: ${o.tokenNumber}` : `BILL NO: ${checkNo}`
+    ), bufBold(false));
+    if (o.tableNumber != null) parts.push(bufLine(`TABLE NO: ${o.tableNumber}`));
+    parts.push(bufLine(`DATE: ${when.toLocaleString('en-IN', {
+      timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }).replace(/\//g, '-').replace(', ', ' ')}`));
+  }
   if (o.orderType === 'delivery' && o.delivery?.address) for (const l of wrapText(`Delivery: ${o.delivery.address}`, cols)) parts.push(bufLine(l));
 
   // ── Items ──
@@ -365,14 +398,32 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   if (billDiscount > 0) parts.push(rowLine(slipBill.manualDiscountLabel || 'Discount', `-${money(billDiscount)}`, cols));
   if (layout.showCharges !== false && Array.isArray(o.charges)) for (const ch of o.charges) parts.push(rowLine(ch.name, money(ch.amount), cols));
   if (slipBill.totalTax > 0) {
-    parts.push(rowLine(`CGST ${slipBill.cgstPercent.toFixed(1)}%`, money(slipBill.cgstAmount), cols));
-    parts.push(rowLine(`SGST ${slipBill.sgstPercent.toFixed(1)}%`, money(slipBill.sgstAmount), cols));
+    // "CGST@2.5 2.5%" on classic: the reference slip names the tax head AND the
+    // rate, because a guest querying a bill quotes the head back at you.
+    const taxLabel = (head, pct) => (classic ? `${head}@${pct.toFixed(1).replace(/\.0$/, '')} ${pct.toFixed(1)}%` : `${head} ${pct.toFixed(1)}%`);
+    parts.push(rowLine(taxLabel('CGST', slipBill.cgstPercent), money(slipBill.cgstAmount), cols));
+    parts.push(rowLine(taxLabel('SGST', slipBill.sgstPercent), money(slipBill.sgstAmount), cols));
   }
-  if (slipBill.roundOff !== 0) parts.push(rowLine('Round off', money(slipBill.roundOff), cols));
+  // Signed on classic: "+0.24" says which way it went. Unsigned reads as a charge.
+  if (slipBill.roundOff !== 0) {
+    const ro = classic
+      ? `${slipBill.roundOff > 0 ? '+' : '-'}${Math.abs(slipBill.roundOff).toFixed(2)}`
+      : money(slipBill.roundOff);
+    parts.push(rowLine('Round off', ro, cols));
+  }
   if (Number(o.deliveryCharge) > 0) parts.push(rowLine('Delivery', money(o.deliveryCharge), cols));
 
   const slipGrandTotal = slipBill.grandTotal + (Number(o.deliveryCharge) || 0);
-  parts.push(sepLine(cols), bufBold(true), bufDoubleHeight(true), rowLine('GRAND TOTAL', money(slipGrandTotal), cols), bufDoubleHeight(false), bufBold(false));
+  parts.push(
+    sepLine(cols), bufBold(true), bufDoubleHeight(true),
+    classic
+      // The reference prints "Rs 1087.00" with a space. A real rupee sign is not
+      // available: bufLine replaces every non-ASCII byte with '?', which is why
+      // currencyLabel returns "Rs." in the first place.
+      ? rowLine('Grand Total', `${sym} ${Number(slipGrandTotal || 0).toFixed(2)}`, cols)
+      : rowLine('GRAND TOTAL', money(slipGrandTotal), cols),
+    bufDoubleHeight(false), bufBold(false),
+  );
 
   // ── Payment ──
   // Always state PAID or UNPAID. This used to print only when settled, so an
@@ -386,7 +437,9 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   parts.push(bufAlign(0));
 
   // ── Footer ──
-  parts.push(sepLine(cols), bufAlign(1), bufLine(layout.customFooter || 'Thank You Visit Us Again!!!'));
+  parts.push(sepLine(cols), bufAlign(1), bufLine(
+    layout.customFooter || (classic ? 'Thank You! Visit Again!' : 'Thank You Visit Us Again!!!'),
+  ));
   const upiId = restaurant?.paymentConfig?.upiId;
   if (layout.showUpiQr !== false && upiId) {
     // Scan-to-pay must ask for the amount printed above it, not the stored total.
