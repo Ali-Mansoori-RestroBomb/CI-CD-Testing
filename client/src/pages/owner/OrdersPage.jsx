@@ -375,6 +375,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
     const params = {
       limit: PAGE_SIZE,
       skip: page * PAGE_SIZE,
+      // Page by BILL, not by order row. Without this the server pages raw rounds,
+      // and mergeDineInBySession below can only join the ones that happen to share
+      // a page — so a busy table shows as several "split" rows and `total` counts
+      // rounds instead of bills. The response may exceed PAGE_SIZE rows; they
+      // collapse to PAGE_SIZE bills once merged.
+      groupBySession: 1,
       ...(statusFilter ? { status: statusFilter } : {}),
       ...(paymentFilter ? { paymentStatus: paymentFilter } : {}),
       ...(methodFilter ? { paymentMethod: methodFilter } : {}),

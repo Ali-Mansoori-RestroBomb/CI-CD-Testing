@@ -2074,15 +2074,100 @@ export async function listOrders(req, res, next) {
     const sortOrderRaw = String(req.query.sortOrder || '').toLowerCase();
     const sortDir = sortOrderRaw === 'asc' || sortOrderRaw === '1' ? 1 : -1;
 
-    const [orders_raw, total] = await Promise.all([
-      Order.find(filter)
-        .sort({ createdAt: sortDir })
-        .skip(parsedSkip)
-        .limit(parsedLimit)
-        .lean(),
-      Order.countDocuments(filter),
-    ]);
-    let orders = orders_raw;
+    /**
+     * Page by BILL, not by order row.
+     *
+     * A dine-in table's rounds are separate Order docs sharing one sessionId, and
+     * the Orders page merges them into a single row. That merge is client-side,
+     * so with `skip`/`limit` applied to raw rows it could only ever join the
+     * rounds that happened to land on the same page of 25 — and on a busy day
+     * most rounds have their siblings on another page. Jalaram ran 201 orders
+     * across 86 sessions, up to 9 rounds on one table, and the list showed 199
+     * lone rounds: every bill looked split, and the order numbers looked
+     * scrambled because a merged row sorts by its FIRST round while an orphaned
+     * one sorts by its own time.
+     *
+     * So the page is chosen over GROUPS here, then every round belonging to those
+     * groups is returned. The response can therefore exceed `limit` rows — that
+     * is the point; they collapse to `limit` bills on screen — while `total`
+     * counts bills, making "Showing 1-25 of N" true.
+     *
+     * Opt-in, and never for the kitchen: the KDS needs one ticket per round.
+     */
+    const wantsGrouping = ['1', 'true', 'yes'].includes(String(req.query.groupBySession || '').toLowerCase())
+      && view !== 'kitchen';
+
+    let orders;
+    let total;
+    if (wantsGrouping) {
+      // Mirrors the client's `groupable` test in mergeDineInBySession: a counter,
+      // delivery or internal punch is its own bill and groups only with itself.
+      const groupKey = {
+        $cond: [
+          {
+            $and: [
+              { $ne: [{ $ifNull: ['$sessionId', null] }, null] },
+              { $ne: ['$internal.isInternal', true] },
+              {
+                $or: [
+                  { $eq: ['$orderType', 'dine_in'] },
+                  { $in: [{ $ifNull: ['$tableType', ''] }, ['dine_in', 'room']] },
+                ],
+              },
+            ],
+          },
+          '$sessionId',
+          '$_id',
+        ],
+      };
+      /**
+       * $match does NOT cast like find() does. `filter.restaurantId` is the raw
+       * string off the route, which find() quietly turns into an ObjectId via the
+       * schema — an aggregation would compare string to ObjectId and match
+       * nothing, returning an empty page on a busy restaurant. Cast it here.
+       */
+      const aggMatch = {
+        ...filter,
+        restaurantId: mongoose.Types.ObjectId.isValid(restaurantId)
+          ? new mongoose.Types.ObjectId(restaurantId)
+          : filter.restaurantId,
+      };
+      const [agg] = await Order.aggregate([
+        { $match: aggMatch },
+        { $addFields: { _groupKey: groupKey } },
+        // $min, not $first — $group has no input order to rely on, and the bill
+        // must sort by when the table opened, matching the merged row's createdAt.
+        { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
+        // _id breaks ties so a page boundary cannot drop or repeat a bill when two
+        // sessions opened in the same millisecond.
+        { $sort: { firstAt: sortDir, _id: 1 } },
+        {
+          $facet: {
+            page: [{ $skip: parsedSkip }, { $limit: parsedLimit }],
+            count: [{ $count: 'n' }],
+          },
+        },
+      ]);
+      const keys = (agg?.page || []).map((g) => g._id).filter(Boolean);
+      total = agg?.count?.[0]?.n || 0;
+      orders = keys.length
+        // filter is re-applied, not dropped: a status/payment filter must narrow
+        // the ROUNDS too, exactly as it did before grouping existed. Wrapped in
+        // $and because `filter` may already own $or (search) and $and (tender).
+        ? await Order.find({ $and: [filter, { $or: [{ sessionId: { $in: keys } }, { _id: { $in: keys } }] }] })
+          .sort({ createdAt: sortDir })
+          .lean()
+        : [];
+    } else {
+      [orders, total] = await Promise.all([
+        Order.find(filter)
+          .sort({ createdAt: sortDir })
+          .skip(parsedSkip)
+          .limit(parsedLimit)
+          .lean(),
+        Order.countDocuments(filter),
+      ]);
+    }
 
     if (station && station !== 'All' && view === 'kitchen') {
       // Stations are not a rail-mode idea. This used to read waveProgress alone,
