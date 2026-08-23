@@ -22,6 +22,10 @@ function channelLabel(order) {
   if (order.source === 'swiggy') return 'SWIGGY';
   if (order.source === 'zomato') return 'ZOMATO';
   if (order.tableType === 'room') return 'ROOM SERVICE';
+  // Takeaway is a counter order the customer carries out. Sits below the aggregator and
+  // room checks — those tell the kitchen more — and above orderType, which only ever
+  // says COUNTER here. Mirrors orderTypeLabel() in printer.service.js, which the bill uses.
+  if (order.isTakeaway) return 'TAKEAWAY';
   if (order.orderType === 'delivery') return 'DELIVERY';
   if (order.orderType === 'counter') return 'COUNTER';
   return 'DINE-IN';
@@ -70,7 +74,7 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   // Header — centred
   parts.push(bufAlign(1));
   parts.push(bufBold(true));
-  parts.push(bufLine('** KOT **'));
+  parts.push(bufLine(o.isTakeaway ? '** TAKEAWAY KOT **' : '** KOT **'));
   if (opts.isReprint) {
     parts.push(bufLine(`REPRINT #${opts.sequence}`));
   }
