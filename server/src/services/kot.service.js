@@ -63,6 +63,8 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   const o = order?.toObject?.() ?? order;
   const items = opts.items?.length ? opts.items : snapshotFromOrderItems(o.items);
   const restaurantName = restaurant?.name || 'Restaurant';
+  /** "2x Roti" by default; "2." for an outlet whose house style asks for it. */
+  const qtySep = restaurant?.settings?.kot?.qtyStyle === 'dot' ? '.' : 'x';
 
   const parts = [];
   parts.push(bufInit());
@@ -109,7 +111,9 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
     // the paper. Item names are double-HEIGHT only (ESC ! 0x10), not double-width,
     // so the full column count is available.
     const tag = it.stationName ? `  [${it.stationName.toUpperCase()}]` : '';
-    const prefix = `${it.quantity}x `;
+    // Still the quantity, whichever punctuation the outlet uses — see
+    // settings.kot.qtyStyle. A dot ticket repeats "1." down the page.
+    const prefix = `${it.quantity}${qtySep} `;
     const nameMax = Math.max(8, cols - prefix.length - tag.length);
     parts.push(bufDoubleHeight(true));
     const line = `${prefix}${String(it.name || '').slice(0, nameMax)}`;

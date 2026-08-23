@@ -253,6 +253,17 @@ const RestaurantSchema = new Schema(
       kot: {
         enabled: { type: Boolean, default: true },
         printForTakeaway: { type: Boolean, default: true },
+        /**
+         * How the quantity prefix on a ticket line is punctuated.
+         *
+         *   x   — "2x Fulka Roti Ghee"   (default, every other outlet)
+         *   dot — "2. Fulka Roti Ghee"   (Jalaram Kathiyawadi's house style)
+         *
+         * It is still the QUANTITY either way, not a line number, so on a dot
+         * ticket the numbers repeat down the page — "1." appears against every
+         * single-portion line. The owner asked for it in that knowledge.
+         */
+        qtyStyle: { type: String, enum: ['x', 'dot'], default: 'x' },
       },
       inventory: {
         // When true, a dish auto-flips to "unavailable" the moment any ingredient in its
