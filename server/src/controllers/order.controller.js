@@ -1508,9 +1508,16 @@ export async function createManualOrder(req, res, next) {
     // For counter orders, printForTakeaway must be true (default) and skipKot
     // must be false.
     // -----------------------------------------------------------------------
+    // skipKot is a PER-ORDER choice and applies to every channel. It used to sit
+    // inside the counter arm, so a table punch silently ignored it: with
+    // `!isCounter` short-circuiting the whole clause true, the flag was never
+    // read. A captain ringing in something the kitchen is already making —
+    // a repeat roti, an item carried over from a verbal order — had no way to
+    // stop a duplicate ticket.
     const printKot =
       restaurant.settings?.kot?.enabled !== false &&
-      (!isCounter || (restaurant.settings?.kot?.printForTakeaway !== false && !skipKot));
+      !skipKot &&
+      (!isCounter || restaurant.settings?.kot?.printForTakeaway !== false);
 
     if (printKot) {
       await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });

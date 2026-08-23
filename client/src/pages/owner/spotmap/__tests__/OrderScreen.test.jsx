@@ -240,10 +240,17 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     expect(screen.getByRole('checkbox', { name: /skip kot/i })).toBeTruthy();
   });
 
-  it('dine-in target does NOT show Pay now or Skip KOT toggle', () => {
+  it('dine-in target does NOT show Pay now — settling a table happens at the bill', () => {
     renderOS(); // uses the spot target with tableId
     expect(screen.queryByRole('button', { name: /pay now/i })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: /skip kot/i })).toBeNull();
+  });
+
+  // Skip KOT used to be counter-only, in the UI and in the server rule, so a
+  // captain re-ringing something the kitchen was already making had no way to
+  // stop a duplicate ticket. It is a per-order choice on every channel now.
+  it('dine-in target DOES show the Skip KOT toggle', () => {
+    renderOS();
+    expect(screen.getAllByRole('checkbox', { name: /skip kot/i }).length).toBeGreaterThan(0);
   });
 
   it('"Pay now" opens SettleSheet in cart mode', async () => {

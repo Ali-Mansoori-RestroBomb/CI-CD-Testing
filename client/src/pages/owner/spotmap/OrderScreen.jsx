@@ -2167,8 +2167,25 @@ export default function OrderScreen({
                 )}
               </>
             ) : (
-              /* ── Dine-in footer: Hold + Punch (unchanged) ── */
+              /* ── Dine-in footer: Skip KOT + Hold + Punch ── */
               <>
+                {/* Skip KOT — a per-order choice on a table punch too, not just at
+                    the counter. Same control and wording as the counter footer
+                    below: one screen must not offer the same switch under two
+                    different names. */}
+                <label
+                  className="flex items-center gap-2 mb-2.5 cursor-pointer select-none"
+                  style={{ minHeight: 36 }}
+                >
+                  <input
+                    type="checkbox"
+                    className="w-4 h-4 accent-amber-500 cursor-pointer"
+                    checked={skipKot}
+                    onChange={(e) => setSkipKot(e.target.checked)}
+                    aria-label="Skip KOT"
+                  />
+                  <span className="text-[13px] font-semibold text-slate-700">Skip KOT</span>
+                </label>
                 <div className="flex gap-2">
                   <button
                     onClick={hold}
@@ -2278,6 +2295,40 @@ export default function OrderScreen({
                       </div>
                     )}
                     <div className="text-[12px] tabular-nums text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
+                    {/* Per-item note. The sheet's cart line is a near-copy of the
+                        desktop one and this block was simply never carried over,
+                        so on a phone or tablet there was no way to tell the
+                        kitchen "no onion" at all. */}
+                    {editingNoteLine === lineKey(c) ? (
+                      <input
+                        autoFocus
+                        type="text"
+                        value={c.instructions || ''}
+                        onChange={(e) => setLineNote(c, e.target.value)}
+                        onBlur={() => setEditingNoteLine(null)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); setEditingNoteLine(null); } }}
+                        placeholder="Note e.g. no onion, less spicy"
+                        maxLength={140}
+                        className="mt-1 w-full text-[12px] px-2 py-1 rounded-md border border-slate-200 bg-white focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      />
+                    ) : c.instructions ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditingNoteLine(lineKey(c))}
+                        className="mt-0.5 max-w-full truncate text-left text-[11px] italic text-amber-700 hover:text-amber-800"
+                        title="Edit note"
+                      >
+                        Note: {c.instructions}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setEditingNoteLine(lineKey(c))}
+                        className="mt-0.5 text-[11px] font-semibold text-blue-600 hover:text-blue-700"
+                      >
+                        + Note
+                      </button>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -2490,6 +2541,19 @@ export default function OrderScreen({
               ) : (
                 /* ── Dine-in footer (sheet) ── */
                 <>
+                  <label
+                    className="flex items-center gap-2 mb-2.5 cursor-pointer select-none"
+                    style={{ minHeight: 36 }}
+                  >
+                    <input
+                      type="checkbox"
+                      className="w-4 h-4 accent-amber-500 cursor-pointer"
+                      checked={skipKot}
+                      onChange={(e) => setSkipKot(e.target.checked)}
+                      aria-label="Skip KOT"
+                    />
+                    <span className="text-[13px] font-semibold text-slate-700">Skip KOT</span>
+                  </label>
                   <div className="flex gap-2">
                     <button
                       onClick={() => { hold(); setShowCartSheet(false); }}
