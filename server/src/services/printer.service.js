@@ -491,6 +491,10 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
  */
 export function buildEscPosTokenSlip(order, restaurant, opts = {}) {
   const o = order?.toObject?.() ?? order;
+  // Was never declared here, so every call threw "cols is not defined" the moment
+  // it reached the first sepLine — the slip has never printed. Same expression the
+  // other three builders in this file use.
+  const cols = receiptCols(restaurant);
   const lines = opts.items?.length
     ? opts.items
     : (o.items || []).filter((i) => i?.billAdjustment?.voided !== true);
