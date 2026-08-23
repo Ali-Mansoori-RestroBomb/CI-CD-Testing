@@ -163,6 +163,28 @@ function rowLine(left, right, cols = RECEIPT_WIDTH) {
   return bufLine(l + ' '.repeat(cols - l.length - r.length) + r);
 }
 /**
+ * Same two-column row, but only the RIGHT half is bold.
+ *
+ * The reference slip bolds "Dine In: 30" while leaving "Date: 16/08/26" plain —
+ * the table number is what staff scan for. bufBold is a mode toggle rather than
+ * a wrapper, so the line is emitted in three writes instead of one; wrapping the
+ * whole rowLine would have bolded the date too.
+ */
+function rowLineBoldRight(left, right, cols = RECEIPT_WIDTH) {
+  const l = String(left ?? '');
+  const r = String(right ?? '');
+  if (l.length + r.length + 1 > cols) {
+    return Buffer.concat([bufBold(true), bufLine(`${l} ${r}`.trim()), bufBold(false)]);
+  }
+  return Buffer.concat([
+    Buffer.from(l + ' '.repeat(cols - l.length - r.length), 'utf8'),
+    bufBold(true),
+    Buffer.from(r, 'utf8'),
+    bufBold(false),
+    Buffer.from('\n', 'utf8'),
+  ]);
+}
+/**
  * ── The item table ───────────────────────────────────────────────────────────
  *
  * On 80mm there is room for the four columns a customer expects to read across —
@@ -327,7 +349,7 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
     // line sits beside sentence-case labels rather than in the shouty header row.
     const titled = orderTypeLabel(o).toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
     const seatLabel = o.tableNumber != null ? `${titled}: ${o.tableNumber}` : titled;
-    parts.push(rowLine(`Date: ${dateOnly}`, seatLabel, cols));
+    parts.push(rowLineBoldRight(`Date: ${dateOnly}`, seatLabel, cols));
     parts.push(bufLine(when.toLocaleTimeString('en-IN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false })));
     // Cashier is the point of the left column — a slip nobody signs is a slip
     // nobody owns. Prints the label even when unknown so the columns stay aligned.

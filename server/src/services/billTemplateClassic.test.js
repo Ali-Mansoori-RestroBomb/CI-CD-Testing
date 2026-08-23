@@ -35,7 +35,15 @@ const ORDER = {
   ],
 };
 
-const slip = (tpl, order = ORDER) => escPosOrderBody(order, withTemplate(tpl), {}).toString('latin1');
+/** Raw bytes, escapes and all. */
+const raw = (tpl, order = ORDER) => escPosOrderBody(order, withTemplate(tpl), {}).toString('latin1');
+/**
+ * The slip as a human reads it. ESC/POS mode toggles (bold, double-height,
+ * alignment) sit BETWEEN characters, so a layout assertion has to see through
+ * them — otherwise bolding one column silently breaks an unrelated test.
+ */
+const strip = (t) => t.replace(/\x1b[@!aE][\x00-\x08]?/g, '').replace(/\x1d[Vv][\x00-\xff]/g, '');
+const slip = (tpl, order = ORDER) => strip(raw(tpl, order));
 
 describe('bill template — classic', () => {
   test('prints the FSSAI licence under the GSTIN', () => {
@@ -91,6 +99,14 @@ describe('bill template — classic', () => {
 
   test('footer matches the reference wording', () => {
     assert.match(slip('classic'), /Thank You! Visit Again!/);
+  });
+
+  test('the seat label is BOLD, and the date beside it is not', () => {
+    const t = raw('classic');
+    // ESC E 1 turns bold on. It must open immediately before "Dine In", so the
+    // date on the same row stays plain — that is how the reference reads.
+    assert.match(t, /\x1bE\x01Dine In: 43|\x1bE\x01Dine In: 30/);
+    assert.doesNotMatch(t, /\x1bE\x01Date:/);
   });
 });
 
