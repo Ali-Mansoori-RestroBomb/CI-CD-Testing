@@ -261,7 +261,18 @@ function currencyLabel(restaurant) {
  * Single-order bill body in the shared CHADHA'S layout (header → footer + QR),
  * without bufInit/bufCut. Computes CGST/SGST from the order subtotal + gst rate.
  */
-export function escPosOrderBody(order, restaurant) {
+/**
+ * @param {object} order      the order whose header the slip carries
+ * @param {object} restaurant
+ * @param {{ sessionOrders?: object[], session?: object }} [opts]
+ *   sessionOrders — every round on the table. A dine-in bill covers the SESSION,
+ *   not one round: a table that ordered three times has three Order docs, and
+ *   billing from one of them under-charges by the rest. Pass the array rather
+ *   than a merged pseudo-order, because offer and combo capping in
+ *   computeSessionBill is applied PER order.
+ *   Omit both for a counter or delivery slip, which really is one order.
+ */
+export function escPosOrderBody(order, restaurant, opts = {}) {
   const o = order?.toObject?.() ?? order;
   const sym = currencyLabel(restaurant);
   const layout = restaurant?.settings?.billLayout || {};
@@ -309,7 +320,17 @@ export function escPosOrderBody(order, restaurant) {
   parts.push(bufBold(false), sepLine(cols));
   let itemsTotal = 0;
   let totalQty = 0;
-  for (const item of o.items || []) {
+  const rounds = Array.isArray(opts.sessionOrders) && opts.sessionOrders.length
+    ? opts.sessionOrders
+    : null;
+  // Cancelled rounds are dropped from the ORDERS list, not just the item list —
+  // computeSessionBill sums raw subtotals off whatever it is handed, so filtering
+  // only the items would print the right lines under the wrong total.
+  // The single-order path keeps [o] untouched: reprinting one cancelled order is
+  // a deliberate act, and blanking it would be its own surprise.
+  const billedOrders = rounds ? rounds.filter((r) => r?.status !== 'cancelled') : [o];
+  const billedItems = billedOrders.flatMap((r) => r.items || []);
+  for (const item of billedItems) {
     if (isItemVoided(item)) continue;
     const qty = Number(item.quantity) || 0;
     const rate = Number(item.price) || 0;
@@ -326,7 +347,7 @@ export function escPosOrderBody(order, restaurant) {
   // ── Totals ──
   parts.push(sepLine(cols));
   // Recap line — lets staff reconcile the slip at a glance without re-counting.
-  parts.push(bufLine(`ITEMS: ${(o.items || []).filter((it) => !isItemVoided(it)).length}  QTY: ${totalQty}  AMT: ${itemsTotal.toFixed(2)}`));
+  parts.push(bufLine(`ITEMS: ${billedItems.filter((it) => !isItemVoided(it)).length}  QTY: ${totalQty}  AMT: ${itemsTotal.toFixed(2)}`));
   parts.push(sepLine(cols));
   // Every money line below comes from ONE pass of the shared bill engine, the same
   // one settle uses. It used to compute CGST/SGST here off the raw subtotal —
@@ -334,8 +355,8 @@ export function escPosOrderBody(order, restaurant) {
   // so a slip with any discount (or any order not yet re-billed) showed tax lines
   // that did not add up to the total printed beneath them.
   const slipBill = computeSessionBill(
-    o.manualDiscount ? { manualDiscount: o.manualDiscount } : {},
-    [o],
+    opts.session || (o.manualDiscount ? { manualDiscount: o.manualDiscount } : {}),
+    billedOrders,
     restaurant?.settings?.gstRatePercent,
   );
   const subtotal = slipBill.rawSubtotal;
@@ -502,9 +523,12 @@ export function buildEscPosOrderReceipt(order, restaurant) {
   return Buffer.concat([bufInit(), escPosOrderBody(order, restaurant), bufCut()]);
 }
 
-/** Bill receipt — same shared CHADHA'S layout (single order). */
-export function buildEscPosBillReceipt(order, restaurant) {
-  return Buffer.concat([bufInit(), escPosOrderBody(order, restaurant), bufCut()]);
+/**
+ * Bill receipt — same shared CHADHA'S layout. Pass opts.sessionOrders for a
+ * dine-in table so the slip bills every round, not just the one it was fired from.
+ */
+export function buildEscPosBillReceipt(order, restaurant, opts = {}) {
+  return Buffer.concat([bufInit(), escPosOrderBody(order, restaurant, opts), bufCut()]);
 }
 
 /**

@@ -987,6 +987,23 @@ export async function createManualOrder(req, res, next) {
       }
     }
 
+    /**
+     * Open items are narrower than the punch itself. requirePosPunch admits
+     * supervisor, cashier and captain, but a field where you type your own price
+     * is how a POS gets robbed — ring 500 of food as "Misc 50" and pocket the
+     * rest. Owner and manager by default; an outlet that wants to widen it says
+     * so in settings.fastPos.openItemRoles.
+     */
+    if (items.some((l) => l?.isOpenItem && !l?.menuItemId)) {
+      const rOpen = await Restaurant.findById(restaurantId).select('settings.fastPos.openItemRoles').lean();
+      const allowed = rOpen?.settings?.fastPos?.openItemRoles?.length
+        ? rOpen.settings.fastPos.openItemRoles
+        : ['owner', 'manager'];
+      if (!allowed.includes(req.user?.role)) {
+        return res.status(403).json({ error: 'Your role cannot add open items.' });
+      }
+    }
+
     // Bogus/internal punches are standalone — route them through the counter path so they never
     // create/join a TableSession or mark a dine-in table occupied, even when started from a table.
     const isDelivery = orderTypeBody === 'delivery';
@@ -1049,6 +1066,7 @@ export async function createManualOrder(req, res, next) {
         menuItems,
         zone: manualOrderZone,
         allowUnavailable: isInternalPunch,
+        actorId: req.user?.id,
       }));
     } catch (e) {
       if (e.status) return res.status(e.status).json({ error: e.message });
@@ -3088,9 +3106,10 @@ export async function printOrderEscpos(req, res, next) {
       return res.json({ ok: true, sequence: result.sequence });
     }
 
+    const rounds = type === 'bill' ? await sessionRoundsFor(order, restaurantId) : null;
     const buf =
       type === 'bill'
-        ? buildEscPosBillReceipt(order, restaurant)
+        ? buildEscPosBillReceipt(order, restaurant, rounds ? { sessionOrders: rounds } : {})
         : buildEscPosOrderReceipt(order, restaurant);
     await queuePrintJob(restaurantId, buf, {
       type: 'receipt',
@@ -3101,6 +3120,23 @@ export async function printOrderEscpos(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+/**
+ * Every round on this order's table, oldest first — or null when the order is
+ * not part of a table session.
+ *
+ * A dine-in bill covers the SESSION. Table 43 ordered three times on 23 Aug:
+ * 310 + 78 + 20. Reprinting from the first round billed 310 and handed the
+ * customer a slip 118 short of the 428 they actually paid, because settle uses
+ * the session invoice while the reprint path used the single order.
+ */
+async function sessionRoundsFor(order, restaurantId) {
+  if (!order?.sessionId) return null;
+  const rounds = await Order.find({ restaurantId, sessionId: order.sessionId })
+    .sort({ createdAt: 1 })
+    .lean();
+  return rounds.length > 1 ? rounds : null;
 }
 
 /** Raw ESC/POS bytes for Web Bluetooth printing from dashboard. Query: type=order|bill|kot (default order). */
@@ -3116,7 +3152,8 @@ export async function getOrderReceiptEscpos(req, res, next) {
 
     let buf;
     if (type === 'bill') {
-      buf = buildEscPosBillReceipt(order, restaurant);
+      const rounds = await sessionRoundsFor(order, restaurantId);
+      buf = buildEscPosBillReceipt(order, restaurant, rounds ? { sessionOrders: rounds } : {});
     } else if (type === 'kot') {
       const kotPrints = order.kotPrints || [];
       const last = kotPrints[kotPrints.length - 1];
