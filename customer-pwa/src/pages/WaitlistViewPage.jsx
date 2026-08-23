@@ -344,7 +344,7 @@ export default function WaitlistViewPage() {
                             </span>
                           </div>
                           <span className="text-sm font-medium text-gray-700">
-                            ~{entry.estimatedWaitMinutes} min
+                            {entry.waitRange?.label ?? `~${entry.estimatedWaitMinutes} min`}
                           </span>
                         </div>
                       </li>
@@ -395,7 +395,10 @@ export default function WaitlistViewPage() {
                   You&apos;re #{myStatus.position ?? '—'} in line.
                 </p>
                 <p className="mt-1 text-sm text-gray-500">
-                  Est. wait ~{myStatus.estimatedWaitMinutes ?? 0} min
+                  {/* A band, not a single figure: the engine returns an average, and
+                      quoting it to the minute reads as a promise we did not make. The
+                      raw number is still in the payload for a build that predates it. */}
+                  Approximate turnaround {myStatus.waitRange?.label ?? `~${myStatus.estimatedWaitMinutes ?? 0} min`}
                 </p>
                 <p className="mt-3 text-xs text-gray-400">
                   We&apos;ll notify you when your table is ready. Stay on this page.

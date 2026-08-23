@@ -17,6 +17,7 @@ import PushEvent from '../models/PushEvent.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import { getLearnedAvgDiningMinutes, upsertOpenSession } from './order.controller.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
+import { waitRange } from '../utils/waitRange.js';
 import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
 import {
   saveSubscription as savePushSubscriptionToDb,
@@ -1639,6 +1640,8 @@ export async function getWaitlistView(req, res, next) {
       guestName: e.guestName || '',
       partySize: e.partySize ?? 1,
       estimatedWaitMinutes: e.estimatedWaitMinutes ?? 0,
+      // Guest-facing band. Staff read the exact figure on the dashboard instead.
+      waitRange: waitRange(e.estimatedWaitMinutes ?? 0),
     }));
 
     res.json({
@@ -1711,6 +1714,7 @@ export async function joinWaitlist(req, res, next) {
       viewToken: entry.viewToken,
       position: myEstimate ? myEstimate.position : withEstimates.length,
       estimatedWaitMinutes: quotedWaitMinutes,
+      waitRange: waitRange(quotedWaitMinutes),
     });
   } catch (err) {
     next(err);
@@ -1778,6 +1782,7 @@ export async function getMyWaitlistEntry(req, res, next) {
         status: 'waiting',
         position: myEstimate ? myEstimate.position : 0,
         estimatedWaitMinutes: myEstimate ? myEstimate.estimatedWaitMinutes ?? 0 : 0,
+        waitRange: waitRange(myEstimate ? myEstimate.estimatedWaitMinutes ?? 0 : 0),
         totalWaitingCount: waitlistEntries.length,
       });
     }

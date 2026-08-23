@@ -57,6 +57,11 @@ const NAV_GROUPS = [
     { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, hideForSpotMapOrdering: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor', 'captain'] },
+    // The queue used to live inside Table map, which is hidden for cafe — so a cafe
+    // on Growth+ held the `waitlist` feature with no way to reach it. Deliberately
+    // NOT segment-gated: an outlet on any segment can be given the standalone page
+    // by flipping the flag, without another code change.
+    { to: '/waitlist', label: 'Waitlist', feature: 'waitlist', flag: 'cafeWaitlist', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
     { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier', 'supervisor'] },
     // Same role list as the server's requireOpsAccess (server/src/middleware/auth.middleware.js) —
     // building a checklist is owner/manager work, but DOING it is not. Flag-gated

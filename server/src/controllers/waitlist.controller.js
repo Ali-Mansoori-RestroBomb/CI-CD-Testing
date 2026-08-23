@@ -1,8 +1,16 @@
 import crypto from 'crypto';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Table from '../models/Table.js';
+import TableSession from '../models/TableSession.js';
+import Restaurant from '../models/Restaurant.js';
 import { sendWhatsApp } from '../services/whatsapp.service.js';
+import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
 import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
+
+// Mirrors public.controller.js — the fallbacks used when an outlet has never set
+// its own dining duration.
+const DEFAULT_AVG_DINING_MINUTES = 45;
+const DEFAULT_TURNOVER_BUFFER_MINUTES = 5;
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -17,10 +25,34 @@ function assertRestaurantMatch(req) {
 export async function list(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const entries = await WaitlistEntry.find({ restaurantId, status: 'waiting' })
-      .sort({ createdAt: 1 })
-      .lean();
-    res.json(entries);
+    const [entries, openSessions, tables, restaurant, smartAvgDining] = await Promise.all([
+      WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt').lean(),
+      Table.find({ restaurantId, isActive: true }).select('_id tableNumber label capacity tableType floorOrWing').lean(),
+      Restaurant.findById(restaurantId)
+        .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes')
+        .lean(),
+      getSmartAvgDining(restaurantId),
+    ]);
+
+    const settings = restaurant?.settings || {};
+    const avgDiningMin = Number(settings.avgDiningDurationMinutes) || DEFAULT_AVG_DINING_MINUTES;
+    const turnoverBufferMin = Number(settings.turnoverBufferMinutes) || DEFAULT_TURNOVER_BUFFER_MINUTES;
+
+    // Position and estimate used to exist only inside the heavy `/tables` payload,
+    // which is how Table map got its queue. A cafe has no floor plan to fetch, so
+    // the standalone Waitlist page reads them from here instead. Staff get the exact
+    // minute count — the honest band (utils/waitRange.js) is guest-facing only.
+    const withEstimates = computeWaitEstimatesSmart(
+      openSessions,
+      entries,
+      tables || [],
+      avgDiningMin,
+      turnoverBufferMin,
+      smartAvgDining
+    );
+
+    res.json(withEstimates);
   } catch (err) {
     next(err);
   }
@@ -33,12 +65,15 @@ function generateViewToken() {
 export async function create(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { guestName, partySize, priority, priorityNote } = req.body || {};
+    const { guestName, partySize, priority, priorityNote, phone } = req.body || {};
     const viewToken = generateViewToken();
     const entry = await WaitlistEntry.create({
       restaurantId,
       guestName: guestName ? String(guestName).trim().slice(0, 200) : undefined,
       partySize: partySize != null ? Math.max(1, Math.min(99, Number(partySize) || 1)) : undefined,
+      // Without this the "your spot is ready" WhatsApp never fires for a party the
+      // host added at the counter — only for PWA self-joins, which wrote it already.
+      phone: phone ? String(phone).trim().slice(0, 30) : undefined,
       priority: priority != null ? Math.max(0, Math.min(3, Number(priority) || 0)) : undefined,
       priorityNote: priorityNote ? String(priorityNote).trim().slice(0, 200) : undefined,
       status: 'waiting',

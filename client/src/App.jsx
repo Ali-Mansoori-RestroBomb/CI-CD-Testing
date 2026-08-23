@@ -58,6 +58,7 @@ const RestaurantsPage = lazy(() => import('./pages/superadmin/RestaurantsPage.js
 const AnalyticsPage = lazy(() => import('./pages/owner/AnalyticsPage.jsx'));
 const MenuDoctor = lazy(() => import('./pages/owner/MenuDoctor.jsx'));
 const TableMapPage = lazy(() => import('./pages/owner/TableMapPage.jsx'));
+const WaitlistPage = lazy(() => import('./pages/owner/WaitlistPage.jsx'));
 const TablesPage = lazy(() => import('./pages/owner/TablesPage.jsx'));
 const TakeOrderPage = lazy(() => import('./pages/owner/TakeOrderPage.jsx'));
 const StaffPage = lazy(() => import('./pages/owner/StaffPage.jsx'));
@@ -212,6 +213,7 @@ function App() {
           <Route path="tables" element={<TablesPage />} />
           <Route path="rooms" element={<RoomsPage />} />
           <Route path="table-map" element={<TableMapPage />} />
+          <Route path="waitlist" element={<WaitlistPage />} />
           <Route path="take-order" element={<TakeOrderPage />} />
           <Route path="riders" element={<RidersPage />} />
           <Route path="reviews" element={<ReviewsPage />} />

@@ -774,6 +774,10 @@ const RestaurantSchema = new Schema(
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
+      /** Standalone /waitlist page. The queue UI has only ever lived inside Table
+       *  map, which is hidden for cafe — so a cafe on Growth+ had the waitlist
+       *  feature and no door to it. Off everywhere until switched on per outlet. */
+      cafeWaitlist: { type: Boolean, default: false },
       /** Live takeaway cards render BELOW the spot tiles instead of above them.
        *  Per-store: a table-led outlet wants the floor first and takeaway as a
        *  footnote, while a takeaway-led one wants the opposite, and there is no
