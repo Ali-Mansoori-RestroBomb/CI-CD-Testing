@@ -1,5 +1,5 @@
 /**
- * Jalaram Kathiyawadi — branch address city: Silvasa → Chikli.
+ * Jalaram Kathiyawadi — branch address city: Silvasa → Chikhli.
  *
  * `city` is the ONLY address field this outlet has set — address, addressLine2,
  * state, stateCode and pincode are all empty, and there is no GSTIN. So this is
@@ -23,9 +23,7 @@ import Restaurant from '../models/Restaurant.js';
 const APPLY = process.argv.includes('--apply');
 const RID = '6a01ac8535155700d6263123';
 const EXPECTED_NAME = /jalaram/i;
-// Spelled the owner's way, not the gazetteer's. This prints on the customer's
-// bill, so it matches how the branch writes its own name.
-const NEW_CITY = 'Chikli';
+const NEW_CITY = 'Chikhli';
 
 async function main() {
   await mongoose.connect(process.env.MONGODB_URI);
