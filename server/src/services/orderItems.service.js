@@ -39,6 +39,8 @@ export async function buildOrderItems({
   menuItems,
   zone = null,
   allowUnavailable = false,
+  /** Staff id, stamped onto any open line so the trail survives with the item. */
+  actorId = null,
 }) {
   const lines = Array.isArray(items) ? items : [];
   const menuItemIds = lines.filter((i) => !isBuildYourComboRequestLine(i)).map((i) => i.menuItemId).filter(Boolean);
@@ -80,8 +82,45 @@ export async function buildOrderItems({
 
   const globalZoneCfg = restaurant?.settings?.zonePricing;
 
+  const openItemsAllowed = restaurant?.flags?.openItems === true;
+
   for (const line of lines) {
     if (isBuildYourComboRequestLine(line)) continue;
+
+    /**
+     * Open item — a typed name and a typed price, no menu item behind it.
+     *
+     * Trusting a client price is safe HERE and nowhere else: every caller of
+     * buildOrderItems is an authenticated staff punch, the flag is granted per
+     * store, and the line is stamped isOpenItem so it can be audited and
+     * reconciled. The unauthenticated diner endpoint rejects this shape outright
+     * — see the menuItemId guard in createOrder.
+     */
+    if (!line.menuItemId && line.isOpenItem) {
+      if (!openItemsAllowed) throw err(403, 'Open items are not enabled for this outlet.');
+      const name = String(line.name || '').trim().slice(0, 120);
+      if (!name) throw err(400, 'An open item needs a name.');
+      const price = Number(line.price);
+      // > 0, not >= 0: a zero-priced open line is either a slip or a giveaway
+      // somebody is hiding. Comps belong in the discount flow, which is audited.
+      if (!Number.isFinite(price) || price <= 0) throw err(400, 'An open item needs a price above zero.');
+      const qty = Math.max(1, Math.min(99, Number(line.quantity) || 1));
+      orderItems.push({
+        menuItemId: null,
+        isOpenItem: true,
+        name,
+        price,
+        quantity: qty,
+        ...(actorId ? { openItemBy: String(actorId) } : {}),
+        ...(line.instructions ? { instructions: String(line.instructions).trim().slice(0, 140) } : {}),
+      });
+      subtotal += price * qty;
+      // No recipe, so nothing to prep-time and nothing to deduct from stock.
+      // Inventory stays untouched until the item is reconciled into a real dish.
+      prepTimes.push({ prepTime: 0 });
+      continue;
+    }
+
     const menuItem = menuMap.get(line.menuItemId?.toString());
     if (!menuItem || !line.quantity || line.quantity < 1) continue;
     if (!allowUnavailable && currentSlotIds.length > 0 && !currentSlotIds.some((sid) => isItemAvailableInSlot(menuItem, sid))) {

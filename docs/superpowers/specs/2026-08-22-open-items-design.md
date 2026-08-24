@@ -1,6 +1,6 @@
 # Open items on Fast POS
 
-**Status:** design, not built
+**Status:** Phase 1 BUILT. Reconciliation (Phase 2) still only sketched.
 **Outlet:** Jalaram Kathiyawadi first, flag-gated
 **Date:** 2026-08-22
 
@@ -118,8 +118,28 @@ recipe, future sales deduct normally.
 
 ## Open questions
 
-1. Should an open item print to the kitchen at all? A packaged wafer needs no
-   cooking. Suggest a "no KOT" tick in the modal, defaulting to no ticket.
-2. GST: open items currently inherit the restaurant rate. For a packaged good sold
-   at MRP that may be wrong. Needs the owner's answer before Jalaram goes live,
-   since their menu is GST-exclusive at 5%.
+1. ~~Should an open item print to the kitchen?~~ **Answered by other work.** Skip
+   KOT became a per-order checkbox on every punch, table orders included, so the
+   cashier decides per ticket. No separate control in the modal.
+2. GST: open items inherit the restaurant rate. For a packaged good sold at MRP
+   that may be wrong. Still needs the owner's answer — it does not block, since
+   the rate simply follows the outlet's until told otherwise.
+
+## What Phase 1 actually shipped
+
+- `flags.openItems`, off everywhere but Jalaram. Superadmin-togglable.
+- `Order.items[].isOpenItem` + `openItemBy` — the flag distinguishes a typed line
+  from an unmapped aggregator line, which is also `menuItemId: null`; the actor
+  is stamped because a typed price is only as safe as its trail.
+- The branch lives in `buildOrderItems`, so a Flash POS "continue order" round
+  gets open items for free. It is NOT reachable from `createOrder`, the
+  unauthenticated diner endpoint, which has its own loop and rejects the shape.
+- Role gate in `createManualOrder`: owner/manager by default, widened per outlet
+  via `settings.fastPos.openItemRoles`.
+- Price must exceed zero. A free line is a comp, and comps belong in the discount
+  flow where they are already audited.
+- Two entry points: typing `open` (whole query only — 13 menu items platform-wide
+  contain the word), and an offer on any search that returns nothing, with the
+  typed text pre-filled.
+
+21 tests: 12 server, 9 client.
