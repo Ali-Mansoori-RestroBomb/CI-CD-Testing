@@ -628,7 +628,18 @@ export function buildEscPosSessionInvoice({
   const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
   const supplierName = layout.businessName || restaurant?.legalName || restaurant?.name || 'Restaurant';
   const first = orders?.[0] || {};
-  const money = (n) => `${sym}${Number(n || 0).toFixed(2)}`;
+  /**
+   * This is the bill a diner is actually handed — settling a table calls this,
+   * not escPosOrderBody. It carried its OWN copy of the layout logic and never
+   * got the 'classic' pass that function did, so a settled bill kept printing
+   * the old layout even after the owner's reference was matched everywhere
+   * else. Mirrors escPosOrderBody's branches; see billTemplateClassic.test.js
+   * for the reference this must keep matching.
+   */
+  const classic = layout.template === 'classic';
+  const money = classic
+    ? (n) => Number(n || 0).toFixed(2)
+    : (n) => `${sym}${Number(n || 0).toFixed(2)}`;
 
   const parts = [bufInit()];
 
@@ -639,30 +650,52 @@ export function buildEscPosSessionInvoice({
     || [restaurant?.address, restaurant?.addressLine2, [restaurant?.city, restaurant?.state, restaurant?.pincode].filter(Boolean).join(' ')].filter(Boolean).join(', ');
   if (address) for (const l of wrapText(address, cols)) parts.push(bufLine(l));
   if (restaurant?.owner?.phone) parts.push(bufLine(`Mob No: ${restaurant.owner.phone}`));
-  if (layout.showGSTIN !== false && restaurant?.gstin) parts.push(bufLine(`GST No. ${restaurant.gstin}`));
+  if (layout.showGSTIN !== false && restaurant?.gstin) {
+    parts.push(bufLine(classic ? `GST NO : ${restaurant.gstin}` : `GST No. ${restaurant.gstin}`));
+  }
+  // Legally required on an Indian food bill; printed only when the outlet has
+  // actually supplied one. Same rule on both templates — see escPosOrderBody.
+  if (restaurant?.fssai) parts.push(bufLine(`FSSAI NO : ${restaurant.fssai}`));
 
   // ── Bill meta (left) ──
   parts.push(bufAlign(0), sepLine(cols));
-  if (layout.showCustomerInfo !== false && first.customerName) {
-    parts.push(bufLine(`Name: ${first.customerName}`), sepLine(cols));
-  }
-  // Labelled BILL NO / TABLE NO / DATE, the same block the single-order receipt
-  // prints. This builder never got that pass, so the bill a customer is handed at
-  // settle read differently from the slip printed at punch.
   const now = new Date();
   const checkNo = first.checkNumber || first.orderNumber || invoiceNumber;
-  parts.push(bufBold(true), bufLine(
-    first.tokenNumber != null ? `BILL NO: ${checkNo} / Token: ${first.tokenNumber}` : `BILL NO: ${checkNo}`
-  ), bufBold(false));
-  if (table?.tableNumber != null) parts.push(bufLine(`TABLE NO: ${table.tableNumber}`));
-  parts.push(rowLine(
-    `DATE: ${now.toLocaleString('en-IN', {
-      timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-    }).replace(/\//g, '-').replace(', ', ' ')}`,
-    orderTypeLabel(first),
-    cols,
-  ));
+  const dateOnly = now.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' });
+
+  if (classic) {
+    // Same two-column layout as escPosOrderBody's classic branch — see that
+    // function's comment for why each piece is shaped this way.
+    if (layout.showCustomerInfo !== false) {
+      parts.push(bufLine(`Name: ${first.customerName || ''}`.trimEnd()), sepLine(cols));
+    }
+    const titled = orderTypeLabel(first).toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+    const seatLabel = table?.tableNumber != null ? `${titled}: ${table.tableNumber}` : titled;
+    parts.push(rowLineBoldRight(`Date: ${dateOnly}`, seatLabel, cols));
+    parts.push(bufLine(now.toLocaleTimeString('en-IN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false })));
+    // Cashier has nowhere to read from yet — Order does not persist who
+    // punched or settled it — so this prints blank until that exists. The
+    // label still prints, so the column stays aligned rather than vanishing.
+    parts.push(rowLine(`Cashier: ${first.billedByName || ''}`.trimEnd(), `Bill No.: ${first.tokenNumber ?? checkNo}`, cols));
+  } else {
+    if (layout.showCustomerInfo !== false && first.customerName) {
+      parts.push(bufLine(`Name: ${first.customerName}`), sepLine(cols));
+    }
+    // Labelled BILL NO / TABLE NO / DATE, the same block the single-order receipt
+    // prints.
+    parts.push(bufBold(true), bufLine(
+      first.tokenNumber != null ? `BILL NO: ${checkNo} / Token: ${first.tokenNumber}` : `BILL NO: ${checkNo}`
+    ), bufBold(false));
+    if (table?.tableNumber != null) parts.push(bufLine(`TABLE NO: ${table.tableNumber}`));
+    parts.push(rowLine(
+      `DATE: ${now.toLocaleString('en-IN', {
+        timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+      }).replace(/\//g, '-').replace(', ', ' ')}`,
+      orderTypeLabel(first),
+      cols,
+    ));
+  }
 
   // ── Items ──
   parts.push(sepLine(cols), bufBold(true));
@@ -714,16 +747,30 @@ export function buildEscPosSessionInvoice({
     || (gstBreakdown?.cgstPercent ?? 0) > 0
     || (gstBreakdown?.sgstPercent ?? 0) > 0;
   if (hasGst) {
-    parts.push(rowLine(`CGST ${(gstBreakdown.cgstPercent ?? 0).toFixed(1)}%`, money(gstBreakdown.cgstAmount ?? 0), cols));
-    parts.push(rowLine(`SGST ${(gstBreakdown.sgstPercent ?? 0).toFixed(1)}%`, money(gstBreakdown.sgstAmount ?? 0), cols));
+    // "CGST@2.5 2.5%" on classic — see escPosOrderBody's taxLabel comment.
+    const taxLabel = (head, pct) => (classic ? `${head}@${pct.toFixed(1).replace(/\.0$/, '')} ${pct.toFixed(1)}%` : `${head} ${pct.toFixed(1)}%`);
+    parts.push(rowLine(taxLabel('CGST', gstBreakdown.cgstPercent ?? 0), money(gstBreakdown.cgstAmount ?? 0), cols));
+    parts.push(rowLine(taxLabel('SGST', gstBreakdown.sgstPercent ?? 0), money(gstBreakdown.sgstAmount ?? 0), cols));
   }
 
   if (layout.showRoundOff !== false && billSummary?.roundOff) {
-    parts.push(rowLine('Round off', money(billSummary.roundOff), cols));
+    // Signed on classic — "+0.24" reads as a direction, not another charge.
+    const ro = classic
+      ? `${billSummary.roundOff > 0 ? '+' : '-'}${Math.abs(billSummary.roundOff).toFixed(2)}`
+      : money(billSummary.roundOff);
+    parts.push(rowLine('Round off', ro, cols));
   }
 
   const grandTotal = gstBreakdown?.grandTotal ?? 0;
-  parts.push(sepLine(cols), bufBold(true), bufDoubleHeight(true), rowLine('GRAND TOTAL', money(grandTotal), cols), bufDoubleHeight(false), bufBold(false));
+  parts.push(
+    sepLine(cols), bufBold(true), bufDoubleHeight(true),
+    classic
+      // "Rs. 1087.00" with a space — a real rupee glyph cannot survive bufLine,
+      // which replaces every non-ASCII byte with '?'. Same call in escPosOrderBody.
+      ? rowLine('Grand Total', `${sym} ${Number(grandTotal || 0).toFixed(2)}`, cols)
+      : rowLine('GRAND TOTAL', money(grandTotal), cols),
+    bufDoubleHeight(false), bufBold(false),
+  );
 
   if (paymentInfo) {
     const methodLabel = {
@@ -742,7 +789,7 @@ export function buildEscPosSessionInvoice({
 
   // ── Footer ──
   parts.push(sepLine(cols), bufAlign(1));
-  parts.push(bufLine(layout.customFooter || 'Thank You Visit Us Again!!!'));
+  parts.push(bufLine(layout.customFooter || (classic ? 'Thank You! Visit Again!' : 'Thank You Visit Us Again!!!')));
 
   // UPI QR (billLayout-gated) — scannable QR, centered.
   const upiId = restaurant?.paymentConfig?.upiId;
