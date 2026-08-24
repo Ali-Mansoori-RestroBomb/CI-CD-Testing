@@ -804,6 +804,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             bufferMin={prepBufferMin}
             areaSections={!!restaurant?.flags?.spotMapAreaSections}
             shortLabels={!!restaurant?.flags?.spotMapShortLabels}
+            largeTiles={!!restaurant?.flags?.spotMapLargeTiles}
           />
         )}
         {takeawayBelow && takeawayTray}

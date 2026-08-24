@@ -307,6 +307,58 @@ describe('SpotGrid', () => {
     });
   });
 
+  // The tablets at Jalaram render the mobile 4-column grid (their CSS width
+  // falls under Tailwind's `md` breakpoint) with tiles too cramped to read at
+  // a glance. flags.spotMapLargeTiles drops the column count so each tile gets
+  // more room, on both the mobile grid and the md+/landscape one.
+  describe('large tiles (flags.spotMapLargeTiles)', () => {
+    const four = [
+      { tableId: 't1', tableNumber: 1, status: 'free' },
+      { tableId: 't2', tableNumber: 2, status: 'free' },
+      { tableId: 't3', tableNumber: 3, status: 'free' },
+      { tableId: 't4', tableNumber: 4, status: 'free' },
+    ];
+
+    it('mobile grid: 3 columns instead of 4 when the flag is on', () => {
+      const { container } = render(<SpotGrid tables={four} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} largeTiles />);
+      const mobileGrid = container.querySelector('.grid.gap-2.md\\:hidden');
+      expect(mobileGrid.className).toContain('grid-cols-3');
+      expect(mobileGrid.className).not.toContain('grid-cols-4');
+    });
+
+    it('mobile grid: unchanged at 4 columns when the flag is off', () => {
+      const { container } = render(<SpotGrid tables={four} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} />);
+      const mobileGrid = container.querySelector('.grid.gap-2.md\\:hidden');
+      expect(mobileGrid.className).toContain('grid-cols-4');
+    });
+
+    it('desktop/landscape grid: 5 columns instead of 6 when the flag is on', () => {
+      const { container } = render(<SpotGrid tables={four} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} largeTiles />);
+      const desktopGrid = container.querySelector('.hidden.md\\:grid');
+      expect(desktopGrid.className).toContain('grid-cols-5');
+      expect(desktopGrid.className).not.toContain('grid-cols-6');
+    });
+
+    it('desktop/landscape grid: unchanged at 6 columns when the flag is off', () => {
+      const { container } = render(<SpotGrid tables={four} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} />);
+      const desktopGrid = container.querySelector('.hidden.md\\:grid');
+      expect(desktopGrid.className).toContain('grid-cols-6');
+    });
+
+    it('every tile still renders, and taps still fire, with the flag on', () => {
+      const onTapSpot = vi.fn();
+      render(<SpotGrid tables={four} parkedCount={0} onTapSpot={onTapSpot} onAddSpot={() => {}} onOpenParked={() => {}} largeTiles />);
+      for (const n of ['1', '2', '3', '4']) expect(screen.getAllByText(n).length).toBeGreaterThan(0);
+      fireEvent.click(screen.getAllByText('2')[0]);
+      expect(onTapSpot).toHaveBeenCalledWith(four[1]);
+    });
+
+    it('defaults to off when the prop is not passed at all', () => {
+      const { container } = render(<SpotGrid tables={four} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} />);
+      expect(container.querySelector('.grid.gap-2.md\\:hidden').className).toContain('grid-cols-4');
+    });
+  });
+
   it('a free spot shows a delete control that calls onDeleteSpot', () => {
     const onDeleteSpot = vi.fn();
     render(<SpotGrid tables={tables} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} onDeleteSpot={onDeleteSpot} />);

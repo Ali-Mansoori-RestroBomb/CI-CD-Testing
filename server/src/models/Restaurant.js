@@ -819,6 +819,12 @@ const RestaurantSchema = new Schema(
        *  never meant for the tile. SpotGrid also caps the length, so a long one
        *  ("Counter Pickup") can never break the tile even where this is on. */
       spotMapShortLabels: { type: Boolean, default: false },
+      /** Bigger spot tiles on the grid — fewer per row, larger type. Jalaram's
+       *  tablets fall under Tailwind's md breakpoint even in a 4-column layout,
+       *  making each tile cramped; this drops mobile 4->3 cols and desktop/
+       *  landscape 6->5, with type sized up to match. Per store: every other
+       *  outlet's floor plan is tuned for the tile size it already has. */
+      spotMapLargeTiles: { type: Boolean, default: false },
       /** Spot map groups tiles by `Table.floorOrWing` (named halls) instead of the
        *  AC/Non-AC pair. Per-store opt-in: four outlets already name their areas for
        *  printer routing, and switching them all over at once would rearrange a live

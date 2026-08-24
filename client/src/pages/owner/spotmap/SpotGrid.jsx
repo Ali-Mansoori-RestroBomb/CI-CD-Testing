@@ -149,7 +149,7 @@ export function tileLabel(t, shortLabels) {
  * When highlightTableNumber matches a tile's tableNumber the tile receives a
  * blue ring + a brief pulse (motion-safe only) and is scrolled into view.
  */
-function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false, shortLabels = false }) {
+function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false, shortLabels = false, largeTiles = false }) {
   // Ref points to the highlighted tile's button so we can scroll to it.
   const highlightRef = useRef(null);
 
@@ -167,7 +167,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
       <div key={t.tableId} className="relative">
         <button
           onClick={() => onTapSpot(t)}
-          className="w-full text-left rounded-2xl bg-white p-3 min-h-[76px] shadow-[0_1px_2px_rgba(12,10,9,0.05),0_10px_22px_-16px_rgba(12,10,9,0.35)] transition active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer"
+          className={`w-full text-left rounded-2xl bg-white shadow-[0_1px_2px_rgba(12,10,9,0.05),0_10px_22px_-16px_rgba(12,10,9,0.35)] transition active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer ${largeTiles ? 'p-3.5 min-h-[96px]' : 'p-3 min-h-[76px]'}`}
           style={occupied ? { background: 'linear-gradient(180deg,#fffdf8,#ffffff)' } : undefined}
         >
           <span
@@ -175,15 +175,15 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
             style={{ background: color.dot, boxShadow: `0 0 0 3px ${color.dot}22` }}
             aria-hidden="true"
           />
-          <div className="mt-0.5 text-[22px] font-extrabold leading-none tracking-tight tabular-nums text-gray-900">{tileLabel(t, shortLabels)}</div>
-          <div className="mt-1.5 text-[9px] font-extrabold uppercase tracking-wider" style={{ color: color.text }}>{color.label}</div>
+          <div className={`mt-0.5 font-extrabold leading-none tracking-tight tabular-nums text-gray-900 ${largeTiles ? 'text-[28px]' : 'text-[22px]'}`}>{tileLabel(t, shortLabels)}</div>
+          <div className={`mt-1.5 font-extrabold uppercase tracking-wider ${largeTiles ? 'text-[11px]' : 'text-[9px]'}`} style={{ color: color.text }}>{color.label}</div>
           {occupied && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               {t.runningTotal != null && (
-                <span className="text-[12px] font-extrabold tabular-nums tracking-tight text-gray-900">&#8377;{Math.round(Number(t.runningTotal) || 0)}</span>
+                <span className={`font-extrabold tabular-nums tracking-tight text-gray-900 ${largeTiles ? 'text-[14px]' : 'text-[12px]'}`}>&#8377;{Math.round(Number(t.runningTotal) || 0)}</span>
               )}
               {startedAt && (
-                <span className={`rounded-md px-1.5 py-0.5 text-[8px] font-bold leading-none ${overdue ? 'bg-red-600 text-white shadow-[0_3px_8px_-3px_rgba(220,38,38,0.6)]' : 'bg-gray-100 text-gray-500'}`}>
+                <span className={`rounded-md px-1.5 py-0.5 font-bold leading-none ${largeTiles ? 'text-[10px]' : 'text-[8px]'} ${overdue ? 'bg-red-600 text-white shadow-[0_3px_8px_-3px_rgba(220,38,38,0.6)]' : 'bg-gray-100 text-gray-500'}`}>
                   {elapsedLabel(startedAt, now)}
                 </span>
               )}
@@ -205,8 +205,8 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
 
   return (
     <>
-      {/* Desktop / tablet (md+) — unchanged grid */}
-      <div className="hidden md:grid grid-cols-6 gap-2.5">
+      {/* Desktop / tablet (md+) */}
+      <div className={`hidden md:grid gap-2.5 ${largeTiles ? 'grid-cols-5' : 'grid-cols-6'}`}>
       {tiles.map((t) => {
         const c = statusColor(t.status);
         const occupied = t.status && t.status !== 'free';
@@ -220,7 +220,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
             <button
               ref={isHighlighted ? highlightRef : null}
               onClick={() => onTapSpot(t)}
-              className={`w-full text-left rounded-xl bg-white border-2 p-3 min-h-[84px] cursor-pointer transition-opacity active:opacity-80${
+              className={`w-full text-left rounded-xl bg-white border-2 cursor-pointer transition-opacity active:opacity-80 ${largeTiles ? 'p-3.5 min-h-[104px]' : 'p-3 min-h-[84px]'}${
                 isHighlighted
                   ? ' ring-2 ring-blue-500 ring-offset-2 motion-safe:animate-pulse'
                   : overdue
@@ -235,16 +235,16 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
               }}
             >
               <div className="flex items-center gap-1.5">
-                <span className="text-[22px] font-black text-gray-900 leading-none">{tileLabel(t, shortLabels)}</span>
+                <span className={`font-black text-gray-900 leading-none ${largeTiles ? 'text-[27px]' : 'text-[22px]'}`}>{tileLabel(t, shortLabels)}</span>
                 <span
-                  className={`text-[9px] font-black px-1.5 py-0.5 rounded leading-none ${
+                  className={`font-black px-1.5 py-0.5 rounded leading-none ${largeTiles ? 'text-[10px]' : 'text-[9px]'} ${
                     t.isAc ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-500'
                   }`}
                 >
                   {t.isAc ? 'AC' : 'NON-AC'}
                 </span>
               </div>
-              <div className="text-xs font-bold mt-0.5" style={{ color: c.text }}>{c.label.toUpperCase()}</div>
+              <div className={`font-bold mt-0.5 ${largeTiles ? 'text-sm' : 'text-xs'}`} style={{ color: c.text }}>{c.label.toUpperCase()}</div>
               {occupied && t.runningTotal != null && (
                 <div className="text-xs text-gray-600 mt-0.5">&#8377;{Math.round(Number(t.runningTotal) || 0)}</div>
               )}
@@ -280,7 +280,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
       })}
       </div>
       {/* Mobile (below md) — premium tile branch */}
-      <div className="grid grid-cols-4 gap-2 md:hidden">
+      <div className={`grid gap-2 md:hidden ${largeTiles ? 'grid-cols-3' : 'grid-cols-4'}`}>
         {tiles.map((t) => renderMobileTile(t))}
       </div>
     </>
@@ -298,7 +298,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
  *   highlightTableNumber string|number|null — when set, the matching tile gets a
  *                        blue ring + pulse and is scrolled into view
  */
-export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false, canAddSpot = true, areaSections = false, shortLabels = false }) {
+export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false, canAddSpot = true, areaSections = false, shortLabels = false, largeTiles = false }) {
   const sections = zoneSections(tables, { areaSections });
   // One section is no section — a floor with a single hall reads better flat, and
   // this is what keeps the AC/Non-AC path's "only when BOTH are non-empty" rule.
@@ -317,11 +317,11 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
           sections.map((s, i) => (
             <div key={s.label} className={i < sections.length - 1 ? 'mb-3' : undefined}>
               <ZoneDivider label={s.label} isAc={s.isAc} />
-              <SpotTileGrid tiles={s.tiles} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} shortLabels={shortLabels} />
+              <SpotTileGrid tiles={s.tiles} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} shortLabels={shortLabels} largeTiles={largeTiles} />
             </div>
           ))
         ) : (
-          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} shortLabels={shortLabels} />
+          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} shortLabels={shortLabels} largeTiles={largeTiles} />
         )}
       </div>
 
