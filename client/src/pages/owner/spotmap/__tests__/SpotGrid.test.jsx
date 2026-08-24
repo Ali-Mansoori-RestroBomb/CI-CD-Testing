@@ -1,7 +1,7 @@
 // client/src/pages/owner/spotmap/__tests__/SpotGrid.test.jsx
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeAll } from 'vitest';
-import SpotGrid, { zoneSections } from '../SpotGrid.jsx';
+import SpotGrid, { zoneSections, tileLabel } from '../SpotGrid.jsx';
 
 // scrollIntoView is not implemented in jsdom — mock it so highlight tests work.
 beforeAll(() => {
@@ -12,6 +12,8 @@ const tables = [
   { tableId: 't1', tableNumber: 1, status: 'free' },
   { tableId: 't2', tableNumber: 2, status: 'preparing', runningTotal: 420, orderNumber: 'ORD-2', customerName: 'Ravi' },
 ];
+
+const assert_ = (actual, expected) => expect(actual).toBe(expected);
 
 describe('SpotGrid', () => {
   it('shows the colour key and tiles', () => {
@@ -258,6 +260,50 @@ describe('SpotGrid', () => {
         { tableId: 'a', tableNumber: 3, status: 'free', isAc: true },
       ];
       expect(zoneSections(sipKush, { areaSections: false }).map((x) => x.label)).toEqual(['AC', 'Non-AC']);
+    });
+  });
+
+  // Jalaram's takeaway row is spots 61-70 but the floor calls them P1-P10. The
+  // tile printed 61 while the ticket said P1 — a good way to send an order to the
+  // wrong hand.
+  describe('short spot labels on the tile (flags.spotMapShortLabels)', () => {
+    const takeaway = { tableId: 'p1', tableNumber: 61, status: 'free', isAc: false, label: 'P1' };
+    const plain = { tableId: 't1', tableNumber: 5, status: 'free', isAc: false, label: 'Table 5' };
+    const counter = { tableId: 'c0', tableNumber: 0, status: 'free', isAc: false, label: 'Counter Pickup' };
+
+    it('shows the short label in place of the number', () => {
+      assert_(tileLabel(takeaway, true), 'P1');
+    });
+
+    it('shows the NUMBER when the flag is off — 30 outlets already have labels', () => {
+      assert_(tileLabel(takeaway, false), 61);
+    });
+
+    it('a long label never reaches the tile, even with the flag on', () => {
+      // One line of 22px type. "Counter Pickup" would blow the tile apart.
+      assert_(tileLabel(counter, true), 0);
+      assert_(tileLabel(plain, true), 5);
+    });
+
+    it('falls back to the number when there is no label at all', () => {
+      assert_(tileLabel({ tableNumber: 9 }, true), 9);
+      assert_(tileLabel({ tableNumber: 9, label: '   ' }, true), 9);
+    });
+
+    it('a label that just repeats the number is not worth showing', () => {
+      assert_(tileLabel({ tableNumber: 7, label: '7' }, true), 7);
+    });
+
+    it('renders the label on the real tile, not just in the helper', () => {
+      render(<SpotGrid tables={[takeaway]} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} shortLabels />);
+      expect(screen.getAllByText('P1').length).toBeGreaterThan(0);
+      expect(screen.queryByText('61')).toBeNull();
+    });
+
+    it('renders the number when the flag is off', () => {
+      render(<SpotGrid tables={[takeaway]} parkedCount={0} onTapSpot={() => {}} onAddSpot={() => {}} onOpenParked={() => {}} />);
+      expect(screen.getAllByText('61').length).toBeGreaterThan(0);
+      expect(screen.queryByText('P1')).toBeNull();
     });
   });
 

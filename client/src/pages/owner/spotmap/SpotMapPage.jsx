@@ -803,6 +803,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             limitMin={tableLimitMin}
             bufferMin={prepBufferMin}
             areaSections={!!restaurant?.flags?.spotMapAreaSections}
+            shortLabels={!!restaurant?.flags?.spotMapShortLabels}
           />
         )}
         {takeawayBelow && takeawayTray}

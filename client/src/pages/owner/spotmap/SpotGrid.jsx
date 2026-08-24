@@ -123,11 +123,33 @@ export function zoneSections(tables, { areaSections = false } = {}) {
 }
 
 /**
+ * What the big number on a tile should read.
+ *
+ * Normally the spot number, because that is what staff shout across a floor.
+ * But a spot given a SHORT name of its own — Jalaram's takeaway row is P1..P10 —
+ * is known by that name, and printing 61 next to a ticket that says P1 is how an
+ * order goes to the wrong place.
+ *
+ * Two guards, and both matter. The flag, because 119 spots across 30 outlets
+ * already carry a label and most were never meant for the tile. The length,
+ * because a tile is one line of 22px type: "P1" fits, "Counter Pickup" and
+ * "Rooftop 3" do not, and Jalaram's own counter is labelled the former.
+ */
+const MAX_TILE_LABEL = 4;
+export function tileLabel(t, shortLabels) {
+  const label = typeof t?.label === 'string' ? t.label.trim() : '';
+  if (!shortLabels || !label) return t?.tableNumber;
+  if (label.length > MAX_TILE_LABEL) return t?.tableNumber;
+  if (label === String(t?.tableNumber)) return t?.tableNumber;
+  return label;
+}
+
+/**
  * Renders a grid of spot tiles.
  * When highlightTableNumber matches a tile's tableNumber the tile receives a
  * blue ring + a brief pulse (motion-safe only) and is scrolled into view.
  */
-function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false }) {
+function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false, shortLabels = false }) {
   // Ref points to the highlighted tile's button so we can scroll to it.
   const highlightRef = useRef(null);
 
@@ -153,7 +175,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
             style={{ background: color.dot, boxShadow: `0 0 0 3px ${color.dot}22` }}
             aria-hidden="true"
           />
-          <div className="mt-0.5 text-[22px] font-extrabold leading-none tracking-tight tabular-nums text-gray-900">{t.tableNumber}</div>
+          <div className="mt-0.5 text-[22px] font-extrabold leading-none tracking-tight tabular-nums text-gray-900">{tileLabel(t, shortLabels)}</div>
           <div className="mt-1.5 text-[9px] font-extrabold uppercase tracking-wider" style={{ color: color.text }}>{color.label}</div>
           {occupied && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -213,7 +235,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
               }}
             >
               <div className="flex items-center gap-1.5">
-                <span className="text-[22px] font-black text-gray-900 leading-none">{t.tableNumber}</span>
+                <span className="text-[22px] font-black text-gray-900 leading-none">{tileLabel(t, shortLabels)}</span>
                 <span
                   className={`text-[9px] font-black px-1.5 py-0.5 rounded leading-none ${
                     t.isAc ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-500'
@@ -276,7 +298,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
  *   highlightTableNumber string|number|null — when set, the matching tile gets a
  *                        blue ring + pulse and is scrolled into view
  */
-export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false, canAddSpot = true, areaSections = false }) {
+export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot, onOpenParked, onDeleteSpot, fullscreen = false, highlightTableNumber = null, now = Date.now(), limitMin = 30, bufferMin = 5, editMode = false, canAddSpot = true, areaSections = false, shortLabels = false }) {
   const sections = zoneSections(tables, { areaSections });
   // One section is no section — a floor with a single hall reads better flat, and
   // this is what keeps the AC/Non-AC path's "only when BOTH are non-empty" rule.
@@ -295,11 +317,11 @@ export default function SpotGrid({ tables, parkedCount = 0, onTapSpot, onAddSpot
           sections.map((s, i) => (
             <div key={s.label} className={i < sections.length - 1 ? 'mb-3' : undefined}>
               <ZoneDivider label={s.label} isAc={s.isAc} />
-              <SpotTileGrid tiles={s.tiles} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} />
+              <SpotTileGrid tiles={s.tiles} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} shortLabels={shortLabels} />
             </div>
           ))
         ) : (
-          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} />
+          <SpotTileGrid tiles={tables} onTapSpot={onTapSpot} onDeleteSpot={onDeleteSpot} highlightTableNumber={highlightTableNumber} now={now} limitMin={limitMin} bufferMin={bufferMin} editMode={editMode} shortLabels={shortLabels} />
         )}
       </div>
 

@@ -813,6 +813,12 @@ const RestaurantSchema = new Schema(
        *  footnote, while a takeaway-led one wants the opposite, and there is no
        *  right answer to hardcode. */
       spotMapTakeawayBelow: { type: Boolean, default: false },
+      /** A spot with a SHORT label of its own shows that label on its tile instead
+       *  of its number — Jalaram's takeaway row reads P1..P10, not 61..70. Per
+       *  store: 119 spots across 30 outlets already carry a label and most were
+       *  never meant for the tile. SpotGrid also caps the length, so a long one
+       *  ("Counter Pickup") can never break the tile even where this is on. */
+      spotMapShortLabels: { type: Boolean, default: false },
       /** Spot map groups tiles by `Table.floorOrWing` (named halls) instead of the
        *  AC/Non-AC pair. Per-store opt-in: four outlets already name their areas for
        *  printer routing, and switching them all over at once would rearrange a live
