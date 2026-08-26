@@ -98,9 +98,11 @@ describe('takeaway tray placement', () => {
   it('shows the same card either way — the flag moves it, it does not gate it', async () => {
     mockFlags = { spotMapTakeawayBelow: true };
     render(<SpotMapPage />);
-    // The settle affordance is what makes the card useful; it must survive the move.
+    // The card's affordance is what makes it useful; it must survive the move.
+    // The tile now opens the token sheet (add items / void / settle) rather than
+    // jumping straight to Settle, so the label reads "Open … — add items or settle".
     await waitFor(() => expect(screen.getByText(/Takeaway · 1/)).toBeInTheDocument());
-    expect(screen.getByLabelText(/Settle .*(token 4|ORD-9001)/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Open .*(token 4|ORD-9001).*add items or settle/i)).toBeInTheDocument();
   });
 
   it('renders no tray at all when nothing is waiting, on either setting', async () => {
