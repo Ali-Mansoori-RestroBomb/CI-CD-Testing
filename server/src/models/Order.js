@@ -39,6 +39,17 @@ const OrderItemSchema = new Schema({
   name: { type: String },
   price: { type: Number },
   quantity: { type: Number, required: true },
+  /**
+   * Rung on Fast POS as a typed name + typed price, with no menu item behind it.
+   *
+   * NOT inferred from a null menuItemId: an unmapped aggregator line is also null
+   * there, and sweeping those into the reconciliation queue would bury the real
+   * ones. This says a human typed it.
+   */
+  isOpenItem: { type: Boolean },
+  /** Staff id that typed the open line. A free-text price is only as safe as the
+   *  trail behind it, and orders do not otherwise record who punched them. */
+  openItemBy: { type: String },
   instructions: { type: String },
   variantKey: { type: String },
   variantLabel: { type: String },

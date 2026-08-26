@@ -53,6 +53,9 @@ const RestaurantSchema = new Schema(
       coordinates: [Number],
     },
     gstin: { type: String },
+    /** FSSAI licence number, printed under the GSTIN on the bill. Legally required
+     *  on a food bill in India, and we had nowhere to put it. */
+    fssai: { type: String },
     legalName: { type: String },
     plan: {
       tier: {
@@ -250,6 +253,17 @@ const RestaurantSchema = new Schema(
       kot: {
         enabled: { type: Boolean, default: true },
         printForTakeaway: { type: Boolean, default: true },
+        /**
+         * How the quantity prefix on a ticket line is punctuated.
+         *
+         *   x   — "2x Fulka Roti Ghee"   (default, every other outlet)
+         *   dot — "2. Fulka Roti Ghee"   (Jalaram Kathiyawadi's house style)
+         *
+         * It is still the QUANTITY either way, not a line number, so on a dot
+         * ticket the numbers repeat down the page — "1." appears against every
+         * single-portion line. The owner asked for it in that knowledge.
+         */
+        qtyStyle: { type: String, enum: ['x', 'dot'], default: 'x' },
       },
       inventory: {
         // When true, a dish auto-flips to "unavailable" the moment any ingredient in its
@@ -474,6 +488,21 @@ const RestaurantSchema = new Schema(
         businessName: { type: String, default: '' },
         addressLine: { type: String, default: '' },
         showUpiQr: { type: Boolean, default: true },
+        /**
+         * Which slip layout to print.
+         *
+         *   default — what every outlet has printed until now. Unchanged.
+         *   classic — the layout Jalaram's owner asked us to match: a two-column
+         *             Date/Cashier vs Dine-In/Bill-No meta block, bare amounts
+         *             with no "Rs." prefix, CGST@2.5-style tax labels, a signed
+         *             round-off and a rupee-symbol grand total.
+         *
+         * A template rather than a pile of booleans because the two differ in
+         * STRUCTURE, not just in what is shown — and per-store because a bill is
+         * customer-facing: no outlet should find its slip redesigned overnight
+         * because another outlet asked for something.
+         */
+        template: { type: String, enum: ['default', 'classic'], default: 'default' },
       },
       /**
        * Owner's menu-category display order (#12). A list of category NAMES, not
@@ -778,11 +807,28 @@ const RestaurantSchema = new Schema(
        *  map, which is hidden for cafe — so a cafe on Growth+ had the waitlist
        *  feature and no door to it. Off everywhere until switched on per outlet. */
       cafeWaitlist: { type: Boolean, default: false },
+      /** Fast POS can ring a dish that is not on the menu — a typed name and a
+       *  typed price. Off by default and owner/manager only: a free-text price
+       *  field is the classic POS theft vector, so it is granted per store, never
+       *  assumed. See docs/superpowers/specs/2026-08-22-open-items-design.md. */
+      openItems: { type: Boolean, default: false },
       /** Live takeaway cards render BELOW the spot tiles instead of above them.
        *  Per-store: a table-led outlet wants the floor first and takeaway as a
        *  footnote, while a takeaway-led one wants the opposite, and there is no
        *  right answer to hardcode. */
       spotMapTakeawayBelow: { type: Boolean, default: false },
+      /** A spot with a SHORT label of its own shows that label on its tile instead
+       *  of its number — Jalaram's takeaway row reads P1..P10, not 61..70. Per
+       *  store: 119 spots across 30 outlets already carry a label and most were
+       *  never meant for the tile. SpotGrid also caps the length, so a long one
+       *  ("Counter Pickup") can never break the tile even where this is on. */
+      spotMapShortLabels: { type: Boolean, default: false },
+      /** Bigger spot tiles on the grid — fewer per row, larger type. Jalaram's
+       *  tablets fall under Tailwind's md breakpoint even in a 4-column layout,
+       *  making each tile cramped; this drops mobile 4->3 cols and desktop/
+       *  landscape 6->5, with type sized up to match. Per store: every other
+       *  outlet's floor plan is tuned for the tile size it already has. */
+      spotMapLargeTiles: { type: Boolean, default: false },
       /** Spot map groups tiles by `Table.floorOrWing` (named halls) instead of the
        *  AC/Non-AC pair. Per-store opt-in: four outlets already name their areas for
        *  printer routing, and switching them all over at once would rearrange a live

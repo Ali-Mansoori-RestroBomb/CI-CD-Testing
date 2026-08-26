@@ -240,10 +240,17 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     expect(screen.getByRole('checkbox', { name: /skip kot/i })).toBeTruthy();
   });
 
-  it('dine-in target does NOT show Pay now or Skip KOT toggle', () => {
+  it('dine-in target does NOT show Pay now — settling a table happens at the bill', () => {
     renderOS(); // uses the spot target with tableId
     expect(screen.queryByRole('button', { name: /pay now/i })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: /skip kot/i })).toBeNull();
+  });
+
+  // Skip KOT used to be counter-only, in the UI and in the server rule, so a
+  // captain re-ringing something the kitchen was already making had no way to
+  // stop a duplicate ticket. It is a per-order choice on every channel now.
+  it('dine-in target DOES show the Skip KOT toggle', () => {
+    renderOS();
+    expect(screen.getAllByRole('checkbox', { name: /skip kot/i }).length).toBeGreaterThan(0);
   });
 
   it('"Pay now" opens SettleSheet in cart mode', async () => {
@@ -328,6 +335,39 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
     const payload = axios.post.mock.calls[axios.post.mock.calls.length - 1][1];
     // skipKot should be absent or false
+    expect(payload.skipKot).toBeFalsy();
+  });
+
+  // The bug this session actually hit: the checkbox was added to the dine-in
+  // footer, and the SERVER honours skipKot on a table punch — but the DINE-IN
+  // branch of the payload builder never attached the flag to the request at
+  // all, only the counter and delivery branches did. Checking the box on a
+  // table did nothing; the counter-target test above could not have caught it.
+  it('toggling Skip KOT on a DINE-IN table punch sends skipKot:true', async () => {
+    renderOS({ fastOrderMode: 'both' }); // target has tableId t1 — see top of file
+    fireEvent.click(screen.getByText('Cappuccino'));
+    // Sidebar and mobile sheet both render in jsdom (no real viewport to hide
+    // one), so every dine-in control appears twice — [0] is the sidebar copy.
+    fireEvent.click(screen.getAllByRole('checkbox', { name: /skip kot/i })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /punch/i })[0]);
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ tableId: 't1', skipKot: true })
+      )
+    );
+  });
+
+  it('a dine-in table punch with Skip KOT left OFF does not send it', async () => {
+    renderOS({ fastOrderMode: 'both' });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    // Do NOT toggle Skip KOT
+    fireEvent.click(screen.getAllByRole('button', { name: /punch/i })[0]);
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const payload = axios.post.mock.calls.at(-1)[1];
+    expect(payload.tableId).toBe('t1');
     expect(payload.skipKot).toBeFalsy();
   });
 });

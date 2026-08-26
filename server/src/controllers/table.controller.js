@@ -807,9 +807,14 @@ export async function postPrintInvoice(req, res, next) {
       paymentInfo,
       billSummary,
     });
+    // Same fix as printOrderEscpos in order.controller.js: this was hardcoded
+    // to the generic 'bill' key, bypassing service-area routing on the manual
+    // "print invoice" path while settle (a few hundred lines below, using the
+    // same table object) already resolved it correctly.
+    const { billKey } = areaPrintersFor({ serviceArea: table?.floorOrWing }, restaurant);
     await queuePrintJob(restaurantId, escBuf, {
       type: 'invoice',
-      printerKey: 'bill',
+      printerKey: billKey,
       label: `Invoice #${invoiceNumber}`,
     });
     return res.json({ success: true, message: 'Invoice queued for print' });

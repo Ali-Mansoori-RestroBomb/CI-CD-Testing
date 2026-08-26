@@ -1,14 +1,14 @@
 /**
- * Jalaram Kathiyawadi — relabel the takeaway spots T1-T10 → P1-P10.
+ * Jalaram Kathiyawadi — relabel the takeaway spots to P-1..P-10.
  *
  * Spots 61-70 in the `Takeaway` area were seeded as T1-T10 by
  * setup-jk-floor-plan.js; the owner calls them P. Label only — tableNumber,
  * qrToken, isAc and floorOrWing are all untouched, so no QR needs reprinting and
  * nothing about routing or pricing moves.
  *
- * Worth knowing where the label actually shows: the spot TILE renders
- * `tableNumber`, so the grid still reads 61-70. The label is what OrderScreen
- * titles the order with, and what the printed ticket carries.
+ * Where the label shows: with `flags.spotMapShortLabels` on, the spot TILE prints
+ * it in place of the number, so the grid reads P-1..P-10 rather than 61-70. It is
+ * also what OrderScreen titles the order with and what the printed ticket carries.
  *
  * Idempotent, and keyed off the spot number rather than the old label, so a
  * re-run after a partial rename finishes the job instead of skipping it.
@@ -26,8 +26,14 @@ const RID = '6a01ac8535155700d6263123';
 const EXPECTED_NAME = /jalaram/i;
 const AREA = 'Takeaway';
 
-/** Spot 61 is P1, 62 is P2, ... — the same offset setup-jk-floor-plan.js used for T. */
-const labelFor = (n) => `P${n - 60}`;
+/**
+ * Spot 61 is P-1, 62 is P-2 — the owner's own spelling, hyphen and all.
+ *
+ * It has to stay SHORT: SpotGrid only puts a label on the tile in place of the
+ * number when it is 4 characters or fewer, so "P-10" is the longest that will
+ * ever show. Anything longer silently falls back to the spot number.
+ */
+const labelFor = (n) => `P-${n - 60}`;
 
 async function main() {
   await mongoose.connect(process.env.MONGODB_URI);
@@ -68,7 +74,8 @@ async function main() {
   console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   console.log(`  ${changed} label(s) ${APPLY ? 'changed' : 'to change'}`);
   console.log('  Spot numbers, QR tokens, area and AC zone all untouched — no reprint needed.');
-  console.log('  Tiles still show 61-70; the label is what the order screen and ticket carry.');
+  console.log('  With flags.spotMapShortLabels on, the TILE shows this label instead of the');
+  console.log('  spot number. It also rides the order screen and the printed ticket.');
   if (!APPLY) console.log('\n--- DRY RUN. Re-run with --apply.');
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   await mongoose.disconnect();
