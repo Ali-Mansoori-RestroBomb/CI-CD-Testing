@@ -965,6 +965,11 @@ export default function OrderScreen({
         if (manualDiscount) payload.manualDiscount = manualDiscount;
       } else if (target.tableId && !isTakeaway) {
         payload.tableId = target.tableId;
+        // The checkbox was added to the dine-in footer (desktop + mobile) so a
+        // captain could stop a duplicate ticket on a table punch — but this
+        // branch never actually attached the flag to the request. The checkbox
+        // rendered, staff checked it, and a KOT printed anyway every time.
+        if (skipKot) payload.skipKot = true;
       } else {
         payload.orderType = 'counter';
         payload.isTakeaway = isTakeaway;
