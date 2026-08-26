@@ -67,6 +67,22 @@ test('a COO can reach ops inside a branch', () => {
   );
 });
 
+test('the roles that run operations hold the CHAIN module too', () => {
+  // Two layers, both needed. `ops` in branchPermissions without `operations`
+  // in permissions means the COO cannot reach the screen; `operations` without
+  // `ops` means they reach it and 403 the moment they open a branch.
+  assert.ok(GROUP_ROLE_PRESETS.coo.permissions.includes('operations'), 'COO cannot see the Operations screen');
+  assert.ok(GROUP_ROLE_PRESETS.ceo.permissions.includes('operations'), 'CEO cannot see the Operations screen');
+});
+
+test('operations is not handed to the roles that do not run it', () => {
+  // 5 presets, 2 expected — asserting the negative too, because a fail-closed
+  // layer that has quietly gone open looks identical to one that works.
+  const withOps = ['ceo', 'cfo', 'cmo', 'coo', 'rnd']
+    .filter((k) => GROUP_ROLE_PRESETS[k].permissions.includes('operations'));
+  assert.deepEqual(withOps.sort(), ['ceo', 'coo']);
+});
+
 test('the other presets did not silently gain ops', () => {
   // Five presets checked, one expected to have it — deliberately different
   // numbers so a miscount cannot pass.

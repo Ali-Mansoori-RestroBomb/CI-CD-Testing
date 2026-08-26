@@ -16,7 +16,7 @@ export const GROUP_ROLE_PRESETS = {
     title: 'CEO',
     permissions: [
       'overview', 'reports', 'finance', 'finance:approve',
-      'offers', 'offers:publish', 'branches:enter',
+      'offers', 'offers:publish', 'operations', 'branches:enter',
     ],
     branchRole: 'owner',
     branchPermissions: [],   // an owner is unrestricted inside a branch
@@ -60,6 +60,11 @@ export const GROUP_ROLE_PRESETS = {
     permissions: [
       'overview',
       'reports:sales', 'reports:leaderboard', 'reports:payments',
+      // The chain-level counterpart to `ops` below. Without BOTH, a COO either
+      // cannot see the Operations screen at all (missing this) or sees it and
+      // gets 403 the moment they touch a branch (missing that) — the module
+      // and the branch tick are two different layers and both are needed.
+      'operations',
       'branches:enter',
     ],
     branchRole: 'custom',
