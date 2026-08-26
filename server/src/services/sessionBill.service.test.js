@@ -35,6 +35,35 @@ describe('sessionBill.service', () => {
     assert.ok(b.grandTotal > 120);
   });
 
+  it('an item line stamped taxExempt is billed at full price with no GST on it', () => {
+    const order = {
+      items: [
+        { name: 'Thali', quantity: 1, price: 100 },
+        { name: 'Mineral Water', quantity: 1, price: 20, taxExempt: true },
+      ],
+    };
+    const b = computeSessionBill(null, [order], 5);
+    assert.equal(b.rawSubtotal, 120);        // full value, exempt line included
+    assert.equal(b.taxableValue, 100);       // GST base excludes the exempt line
+    assert.equal(b.totalTax, 5);             // 5% of 100 only
+    assert.equal(b.grandTotal, 125);         // 100 + 5 GST + 20 exempt, not dropped
+  });
+
+  it('an open-item line is exempt without needing to set taxExempt separately', () => {
+    // Mirrors buildOrderItems: an open line is stamped taxExempt: true at
+    // creation, so this line's shape (isOpenItem + taxExempt both true) is
+    // exactly what a real order document carries.
+    const order = {
+      items: [
+        { name: 'Thali', quantity: 1, price: 100 },
+        { name: 'Wafer packet', quantity: 1, price: 20, isOpenItem: true, taxExempt: true },
+      ],
+    };
+    const b = computeSessionBill(null, [order], 5);
+    assert.equal(b.taxableValue, 100);
+    assert.equal(b.grandTotal, 125);
+  });
+
   it('includes appliedCombos discount in the session total', () => {
     const order = {
       status: 'served',

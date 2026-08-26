@@ -108,6 +108,10 @@ export async function buildOrderItems({
       orderItems.push({
         menuItemId: null,
         isOpenItem: true,
+        // A typed line has no fixed retail price to have baked GST into (that
+        // is exactly why it needs reconciling into a real dish later) — so it
+        // is exempt outright rather than inheriting the outlet's rate.
+        taxExempt: true,
         name,
         price,
         quantity: qty,
@@ -190,6 +194,7 @@ export async function buildOrderItems({
       selectedModifiers: selectedModifiers.length ? selectedModifiers : undefined,
       courseOrder: (Number(line.courseOrder) >= 1 && Number(line.courseOrder) <= 5) ? Number(line.courseOrder) : (menuItem.courseOrder ?? 3),
       category: menuItem.category,
+      taxExempt: menuItem.taxExempt === true,
       source: 'manual',
     };
     if (line.isCombo || menuItem.isCombo) oi.isCombo = true;

@@ -75,6 +75,38 @@ describe('orderGstBreakdown', () => {
     );
     expect(b.taxableValue).toBe(100);
   });
+
+  it('a taxExempt line is out of the taxable base but stays in the stored grand total', () => {
+    const b = orderGstBreakdown(
+      {
+        items: [
+          { quantity: 1, price: 100 },
+          { quantity: 1, price: 20, taxExempt: true },
+        ],
+        total: 125, // server-computed: 100 + 5 GST + 20 exempt
+      },
+      5,
+    );
+    expect(b.taxableValue).toBe(100);
+    expect(b.totalTax).toBe(5);
+    expect(b.grandTotal).toBe(125);
+    expect(b.roundOff).toBe(0); // no drift — the preview breakdown matches the real total exactly
+  });
+
+  it('an exempt line does not silently drop out of an unpunched/legacy total either', () => {
+    // No stored total this time — deriving it, so the exempt price MUST be
+    // added back or the item becomes free on screen (the bug this closes).
+    const b = orderGstBreakdown(
+      {
+        items: [
+          { quantity: 1, price: 100 },
+          { quantity: 1, price: 20, taxExempt: true },
+        ],
+      },
+      5,
+    );
+    expect(b.grandTotal).toBe(125);
+  });
 });
 
 describe('gstOnBase — surfaces holding loose numbers (spot bill, unpunched cart)', () => {
@@ -113,6 +145,19 @@ describe('gstOnBase — surfaces holding loose numbers (spot bill, unpunched car
     const b = gstOnBase({ subtotal: 100, discount: 500, gstRatePercent: 5 });
     expect(b.taxableValue).toBe(0);
     expect(b.grandTotal).toBe(0);
+  });
+
+  it('excludes exemptSubtotal from the taxable base but adds it back to the total, untaxed', () => {
+    const b = gstOnBase({ subtotal: 120, exemptSubtotal: 20, gstRatePercent: 5 });
+    expect(b.taxableValue).toBe(100);
+    expect(b.totalTax).toBe(5);
+    expect(b.grandTotal).toBe(125); // 100 + 5 + 20 — the mineral water still costs ₹20
+  });
+
+  it('an exemptSubtotal larger than the subtotal clamps rather than going negative', () => {
+    const b = gstOnBase({ subtotal: 20, exemptSubtotal: 999, gstRatePercent: 5 });
+    expect(b.taxableValue).toBe(0);
+    expect(b.grandTotal).toBe(20);
   });
 });
 

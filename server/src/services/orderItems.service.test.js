@@ -62,6 +62,23 @@ describe('buildOrderItems', () => {
     assert.equal(out.prepTimes.length, 1);
   });
 
+  test('snapshots taxExempt from the menu item onto the order line', async () => {
+    const r = await seedRestaurant();
+    const water = await MenuItem.create({ restaurantId: r._id, name: 'Mineral Water', price: 20, isAvailable: true, category: 'Beverages', taxExempt: true });
+    const chai = await MenuItem.create({ restaurantId: r._id, name: 'Chai', price: 20, isAvailable: true, category: 'Beverages' });
+
+    const out = await buildOrderItems({
+      restaurant: r.toObject(),
+      restaurantId: r._id,
+      items: [{ menuItemId: water._id, quantity: 1 }, { menuItemId: chai._id, quantity: 1 }],
+      zone: null,
+    });
+
+    const byName = Object.fromEntries(out.orderItems.map((i) => [i.name, i]));
+    assert.equal(byName['Mineral Water'].taxExempt, true);
+    assert.equal(byName['Chai'].taxExempt, false);
+  });
+
   test('adds modifier priceAdjust into the line price', async () => {
     const r = await seedRestaurant();
     const mi = await MenuItem.create({

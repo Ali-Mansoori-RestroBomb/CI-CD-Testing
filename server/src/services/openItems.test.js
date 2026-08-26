@@ -53,6 +53,11 @@ describe('open items', () => {
     assert.equal(subtotal, 20);
   });
 
+  test('an open line is exempt from GST — a typed line has no fixed price to have tax baked into', async () => {
+    const { orderItems } = await build([OPEN]);
+    assert.equal(orderItems[0].taxExempt, true);
+  });
+
   test('quantity multiplies into the subtotal', async () => {
     const { subtotal } = await build([{ ...OPEN, quantity: 3 }]);
     assert.equal(subtotal, 60);
