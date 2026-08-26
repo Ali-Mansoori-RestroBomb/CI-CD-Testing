@@ -30,6 +30,7 @@ import { TENDER_METHODS } from '../utils/paymentTender.js';
 import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
 import { resolveIntake } from '../utils/intake.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
+import { areaPrintersFor } from '../utils/areaPrinters.js';
 import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
@@ -3111,9 +3112,19 @@ export async function printOrderEscpos(req, res, next) {
       type === 'bill'
         ? buildEscPosBillReceipt(order, restaurant, rounds ? { sessionOrders: rounds } : {})
         : buildEscPosOrderReceipt(order, restaurant);
+    /**
+     * This was hardcoded to the generic 'bill' key, so the manual Print button
+     * ignored service-area routing entirely — every hall's bill funnelled to
+     * whichever printer that generic key happened to be bound to (Main Counter,
+     * at Jalaram), even though AC-1/AC-2/Non-AC each have their OWN configured
+     * printer and 99%+ of orders already carry the correct serviceArea to route
+     * on. Settle (markBillDone) and the auto-print-on-punch path both already
+     * call areaPrintersFor; this is the one path that did not.
+     */
+    const { billKey } = areaPrintersFor(order, restaurant);
     await queuePrintJob(restaurantId, buf, {
       type: 'receipt',
-      printerKey: 'bill',
+      printerKey: billKey,
       label: `${type === 'bill' ? 'Bill' : 'Receipt'} #${order.orderNumber || orderId}`,
     });
     res.json({ ok: true });
