@@ -823,10 +823,23 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
         {takeawayBelow && takeawayTray}
       </div>
 
-      {/* RunningOrderSheet */}
+      {/* RunningOrderSheet
+          `sheet` is frozen at the moment the sheet was tapped open — table.runningTotal
+          on it never moves again. `items` DOES refresh live (its own /bill fetch below,
+          keyed on billRefetchKey), so the two drift apart the instant another device
+          merges a table in or punches a round while this sheet is sitting open: the
+          GST split recomputes off the fresh items, the grand total stays pinned at the
+          stale figure, and the gap between them shows up as a wild "Round off" (a real
+          report: subtotal ₹6822 vs a total frozen at ₹887, "round off" of -₹6276).
+          Re-resolving against the live-polled `tables` array on every render keeps the
+          total moving with the items instead of just the items. Falls back to `sheet`
+          itself if this table has dropped out of the current poll (e.g. mid-transition). */}
       {sheet && (
         <RunningOrderSheet
-          table={sheetItems !== null ? { ...sheet, items: sheetItems } : sheet}
+          table={(() => {
+            const live = tables.find((t) => String(t.tableId) === String(sheet.tableId)) || sheet;
+            return sheetItems !== null ? { ...live, items: sheetItems } : live;
+          })()}
           restaurantId={restaurantId}
           onAddItems={() => { setOrdering(sheet); setSheet(null); }}
           onBill={() => handleBill(sheet)}

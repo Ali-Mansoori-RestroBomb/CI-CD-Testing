@@ -163,3 +163,26 @@ describe('open items — the dialog', () => {
     expect(screen.queryByText('Wafer')).toBeNull();
   });
 });
+
+describe('open items — no GST on the open line', () => {
+  beforeEach(() => axios.post.mockClear());
+  const withGst = { ...withOpenItems(true), settings: { ...withOpenItems(true).settings, gstRatePercent: 5 } };
+
+  it('the cart total before punching does not tax the open item', async () => {
+    renderOS({ restaurant: withGst });
+    fireEvent.change(search(), { target: { value: 'open' } });
+    await waitFor(() => expect(openDialog()).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(/item name/i), { target: { value: 'Wafer packet' } });
+    fireEvent.change(screen.getByLabelText(/price/i), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: /add to cart/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // GST rows render (proves gstRatePercent is wired), and 5% of a ₹100
+    // open item would be ₹5 — none of the CGST/SGST cells should show that.
+    await waitFor(() => expect(screen.getAllByText(/CGST/).length).toBeGreaterThan(0));
+    expect(screen.queryAllByText('₹5.00')).toHaveLength(0);
+    // Total is the open item's own price, untaxed: ₹100, not ₹105.
+    expect(screen.getAllByText('₹100').length).toBeGreaterThan(0);
+    expect(screen.queryAllByText('₹105')).toHaveLength(0);
+  });
+});

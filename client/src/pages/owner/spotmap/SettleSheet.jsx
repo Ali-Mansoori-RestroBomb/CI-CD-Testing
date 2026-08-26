@@ -351,13 +351,25 @@ export default function SettleSheet({
   // moves the total — so back the tax out of the figure actually being charged.
   // Under exclusive pricing the total is base × (1 + rate/100), so this always
   // reconciles with the Total shown below, discount or not.
+  //
+  // A taxExempt line (mineral water, an open item) is never part of that base
+  // and is never discounted (mirrors billingMath.js — a discount only ever
+  // reduces the taxable slice). So its price comes straight off the line items
+  // at face value; only what's LEFT of payableTotal after removing it gets
+  // reverse-taxed. This is exact, not a proportional guess — the exempt price
+  // does not move just because a settle-time discount changed the total.
   const settleGstRate = Number(restaurant?.settings?.gstRatePercent) || 0;
+  const exemptFromLineItems = (lineItems ?? []).reduce(
+    (s, li) => s + (li.taxExempt ? (Number(li.price) || 0) * (Number(li.quantity) || 0) : 0), 0);
   const payableGst = !isSession && settleGstRate > 0 && payableTotal > 0
     ? (() => {
-        const taxable = Math.round((payableTotal / (1 + settleGstRate / 100)) * 100) / 100;
+        const exempt = Math.min(exemptFromLineItems, payableTotal);
+        const taxablePortion = Math.max(0, payableTotal - exempt);
+        const taxable = Math.round((taxablePortion / (1 + settleGstRate / 100)) * 100) / 100;
         return {
           taxable,
-          totalTax: Math.round((payableTotal - taxable) * 100) / 100,
+          exempt,
+          totalTax: Math.round((taxablePortion - taxable) * 100) / 100,
           half: settleGstRate / 2,
         };
       })()
@@ -1266,6 +1278,12 @@ export default function SettleSheet({
                   </span>
                   <span className="text-xs text-gray-500 tabular-nums">{rupees2(payableGst.totalTax)}</span>
                 </div>
+                {payableGst.exempt > 0 && (
+                  <div className="flex justify-between py-0.5">
+                    <span className="text-xs text-gray-500">GST-exempt items</span>
+                    <span className="text-xs text-gray-500 tabular-nums">{rupees2(payableGst.exempt)}</span>
+                  </div>
+                )}
               </>
             )}
 

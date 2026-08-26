@@ -639,6 +639,7 @@ export default function OrderScreen({
         price: effectivePrice(m),
         quantity: 1,
         ...(v ? { variantKey: v.key, variantLabel: v.label } : {}),
+        ...(m.taxExempt ? { taxExempt: true } : {}),
       }];
     });
 
@@ -780,6 +781,10 @@ export default function OrderScreen({
   /* ── charge helpers ────────────────────────────────────── */
   // Per-unit cost includes modifier add-ons chosen in the picker
   const itemsTotal = cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0);
+  // Mineral water (menu-item taxExempt) and any open item — the server prices
+  // both the same way (buildOrderItems stamps isOpenItem lines exempt outright).
+  const exemptItemsTotal = cart.reduce(
+    (s, c) => ((c.taxExempt || c.isOpenItem) ? s + (c.price + (c.modifierTotal || 0)) * c.quantity : s), 0);
   const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
   const total = itemsTotal + chargesTotal;
 
@@ -844,6 +849,7 @@ export default function OrderScreen({
   // server: tax on (items − discounts + charges), nearest-rupee round, delivery on top.
   const cartGst = gstOnBase({
     subtotal: itemsTotal,
+    exemptSubtotal: exemptItemsTotal,
     discount: offerDiscount + comboDiscount,
     chargesTotal,
     deliveryCharge: isDelivery ? (Number(deliveryFee) || 0) : 0,
@@ -2747,9 +2753,10 @@ export default function OrderScreen({
           mode="cart"
           restaurantId={restaurantId}
           table={{ tableId: null, tableNumber: target.label || 'Counter' }}
-          lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
+          lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0), taxExempt: c.taxExempt || c.isOpenItem || undefined }))}
           total={gstOnBase({
             subtotal: itemsTotal,
+            exemptSubtotal: exemptItemsTotal,
             discount: comboDiscount,
             chargesTotal,
             gstRatePercent: restaurant?.settings?.gstRatePercent,

@@ -64,6 +64,15 @@ const OrderItemSchema = new Schema({
    */
   category: { type: String },
   /**
+   * Snapshotted from MenuItem.taxExempt at punch time (or forced true for an
+   * open item — a typed line has no fixed retail price to have baked GST into,
+   * so it defaults to exempt rather than inheriting the outlet's rate). Read by
+   * computeBill() to exclude this line from the taxable base. Snapshotted, not
+   * looked up, for the same reason category is: flipping a menu item's tax
+   * status tomorrow must not change tax on a bill already printed or settled.
+   */
+  taxExempt: { type: Boolean },
+  /**
    * Which round this line arrived in. 1 (or absent) = the punch that opened the
    * order; 2,3… = Flash POS "continue order" rounds appended to the same token.
    * Drives the round grouping in the token tab sheet and the per-round KOT.
