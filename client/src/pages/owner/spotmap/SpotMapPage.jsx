@@ -391,8 +391,12 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
         return (
           <button
             key={o._id}
-            onClick={() => setSettlingOrder(o)}
-            aria-label={`Settle ${channel ? `${channel.label} order` : 'takeaway'} ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
+            // Opens the token sheet (add items / void a line / settle) rather than
+            // jumping to Settle. A takeaway order could be punched but never grown —
+            // the one thing a dine-in spot has always allowed. Settle is one tap
+            // further, from the same sheet Flash POS uses.
+            onClick={() => setTokenTab(o)}
+            aria-label={`Open ${channel ? `${channel.label} order` : 'takeaway'} ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber} — add items or settle`}
             className={`relative flex flex-col items-start rounded-xl border bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100 ${
               overdue ? 'snake-border border-red-400' : 'border-amber-300'
             }`}
@@ -631,7 +635,12 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
           <OrderScreen
             fullscreen={fullscreen}
             restaurantId={restaurantId}
-            target={takeawayTarget}
+            // `ordering` IS the target in this branch — a plain counter target from
+            // "New order", a parked cart's own target on resume, or a token carrying
+            // `continueOrderId` from the tab sheet's "+ Add items". Passing the
+            // `takeawayTarget` constant here dropped that id, so add-round silently
+            // punched a SECOND token instead of growing the open one.
+            target={ordering}
             menu={menu}
             favorites={favorites}
             categoryColors={categoryColors}
@@ -684,9 +693,13 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
 
   // ── OrderScreen (dine_in / both mode) ───────────────────────────────────
   if (ordering) {
-    const target = ordering.tableId
-      ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
-      : takeawayTarget;
+    // An add-round target is already complete — rebuilding it from `tableId` would
+    // discard `continueOrderId` and turn the round into a new token.
+    const target = ordering.continueOrderId
+      ? ordering
+      : ordering.tableId
+        ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
+        : takeawayTarget;
     return (
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
         <OrderScreen
@@ -861,6 +874,9 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             }}
           />
         )}
+        {/* Same sheet Flash POS uses — the takeaway tile opens it, and its
+            "Bill & pay" hands off to the settle sheet below. */}
+        {tokenTabSheet}
         {takeawaySettleSheet}
 
       {/* Rider picker — assign a delivery from the spot map */}
