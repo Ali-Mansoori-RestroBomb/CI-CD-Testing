@@ -330,3 +330,23 @@ export function IconQr() {
     </svg>
   );
 }
+
+// Calendar with a check mark — daily attendance register.
+export function IconAttendance() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2zM9.5 15.5l1.5 1.5 3-3" />
+    </svg>
+  );
+}
+
+// ID badge — employment records / HR people directory.
+export function IconIdBadge() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <rect x="4" y="4" width="16" height="16" rx="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="9.5" cy="10.5" r="1.75" strokeLinecap="round" strokeLinejoin="round" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M7 16c.4-1.6 1.5-2.5 2.5-2.5s2.1.9 2.5 2.5M14 9h3M14 12h3" />
+    </svg>
+  );
+}

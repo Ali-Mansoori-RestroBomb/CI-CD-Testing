@@ -28,6 +28,7 @@ const ALL_FALSE = {
   captainApp: false,
   whatsappKitchenAlerts: false,
   inventory: false,
+  hr: false,
   shiftReports: false,
   splitBill: false,
   profitabilityAnalytics: false,
@@ -105,6 +106,7 @@ const QSR_GROWTH_OVERRIDES = {
   brainAsk: true,
   brainExpectedStock: true,
   brainSuggestedPar: true,
+  hr: true,
 };
 
 const QSR_PRO_OVERRIDES = {
@@ -123,6 +125,7 @@ const QSR_PRO_OVERRIDES = {
   deadHourOffers: true,
   brainExpectedStock: true,
   brainSuggestedPar: true,
+  hr: true,
 };
 
 export const PLAN_FEATURES = {
@@ -161,6 +164,7 @@ export const PLAN_FEATURES = {
     captainApp: false,
     whatsappKitchenAlerts: false,
     inventory: true,
+    hr: true,
     shiftReports: true,
     splitBill: true,
     profitabilityAnalytics: false,
@@ -200,6 +204,7 @@ export const PLAN_FEATURES = {
     captainApp: true,
     whatsappKitchenAlerts: true,
     inventory: true,
+    hr: true,
     shiftReports: true,
     splitBill: true,
     profitabilityAnalytics: true,
@@ -238,6 +243,7 @@ export const PLAN_FEATURES = {
     captainApp: true,
     whatsappKitchenAlerts: true,
     inventory: true,
+    hr: true,
     shiftReports: true,
     splitBill: true,
     profitabilityAnalytics: true,
@@ -334,6 +340,7 @@ export const SEGMENT_PLAN_TEMPLATES = {
       onlinePayments: true,
       csvImport: true,
       inventory: true,
+      hr: true,
       shiftReports: true,
       splitBill: true,
       brainAsk: true,
@@ -395,6 +402,7 @@ export const SEGMENT_PLAN_TEMPLATES = {
       invoice: true,
       analytics: true,
       inventory: true,
+      hr: true,
       upsell: true,
       repeatCustomer: true,
       loyaltyProgram: true,
@@ -422,6 +430,7 @@ export const SEGMENT_PLAN_TEMPLATES = {
       invoice: true,
       analytics: true,
       inventory: true,
+      hr: true,
       upsell: true,
       repeatCustomer: true,
       loyaltyProgram: true,

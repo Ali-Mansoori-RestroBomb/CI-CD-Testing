@@ -49,6 +49,8 @@ import {
   IconHome,
   IconGift,
   IconQr,
+  IconAttendance,
+  IconIdBadge,
 } from '../icons/index.jsx';
 
 export const ICON_MAP = {
@@ -75,6 +77,8 @@ export const ICON_MAP = {
   '/rooms': IconRoom,
   '/room-orders': IconClipboardList,
   '/staff': IconTeam,
+  '/hr/attendance': IconAttendance,
+  '/hr/people': IconIdBadge,
   '/inventory': IconClipboardList,
   '/shift-reports': IconChart,
   '/cash-register': IconCashRegister,

@@ -91,6 +91,8 @@ const NAV_GROUPS = [
   { section: 'Team', links: [
     { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },
     { to: '/riders', label: 'Riders', feature: 'delivery', roles: ['owner', 'manager'] },
+    { to: '/hr/attendance', label: 'Attendance', feature: 'hr', roles: ['owner', 'manager'] },
+    { to: '/hr/people', label: 'People', feature: 'hr', roles: ['owner', 'manager'] },
   ]},
   { section: 'Guests', links: [
     { to: '/customers', label: 'Customers', roles: ['owner', 'manager'] },
