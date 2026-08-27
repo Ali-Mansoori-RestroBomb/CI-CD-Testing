@@ -1931,7 +1931,7 @@ Expected: PASS. This one is a regression guard, so it is green from the start â€
 // server/src/routes/hr.routes.js
 import express from 'express';
 import { requireOwner, requireOwnerOrManager } from '../middleware/auth.middleware.js';
-import { requireActivePlan, requirePlanFeature } from '../middleware/plan.middleware.js';
+import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import * as attendance from '../controllers/attendance.controller.js';
 import * as people from '../controllers/staffEmployment.controller.js';
 
