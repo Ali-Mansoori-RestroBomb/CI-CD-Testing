@@ -48,6 +48,37 @@ export const PRINT_RESTAURANT_FIELDS = [
 ].join(' ');
 
 /**
+ * Mongoose projection listing every `Order` field the bill/invoice builders read —
+ * directly (printer.service.js) or through the shared bill math (sessionBill.service.js,
+ * which computeSessionBill/isItemVoided/etc. all run against the SAME order objects
+ * a caller hands them). Same rule as PRINT_RESTAURANT_FIELDS: these fields are read
+ * defensively, so a narrower `.select()` does not throw — it silently drops the
+ * field off the printed bill.
+ *
+ * Found via exactly this failure mode: `buildInvoiceBuffer` (table.controller.js,
+ * feeding the settle print, the manual "print invoice" button, and the WebUSB
+ * invoice endpoint) hand-wrote its own projection and left `tokenNumber` out — so
+ * every classic-template bill printed "Bill No.: ORD-0490" instead of the daily
+ * token, even though the order had one. Widening the fix while in there surfaced
+ * `customerName`, `orderType`, `tableNumber`, `deliveryCharge`, `delivery`, and
+ * `manualDiscount` missing from the same query too — the exact class of bug
+ * `printerProjection.test.js` exists to catch, just on the Order side this time.
+ *
+ * KOT-only fields (kotPrints, staffName) are deliberately not in this list —
+ * they belong to the KOT reprint path, which already fetches the full,
+ * unrestricted order document.
+ */
+export const PRINT_ORDER_FIELDS = [
+  'orderNumber', 'tokenNumber', 'checkNumber',
+  'orderType', 'status', 'createdAt',
+  'items', 'subtotal', 'total', 'charges', 'roundOff',
+  'customerName', 'tableNumber', 'billedByName',
+  'delivery', 'deliveryCharge', 'isTakeaway', 'dataOrigin',
+  'appliedOffer', 'appliedCombos', 'manualDiscount',
+  'payment', 'billing',
+].join(' ');
+
+/**
  * Thermal receipt print: LAN ESC/POS (TCP 9100) when settings.printerType === 'lan'.
  *
  * When PRINT_MODE=relay (cloud deployment), print jobs are queued in MongoDB
@@ -673,9 +704,11 @@ export function buildEscPosSessionInvoice({
     const seatLabel = table?.tableNumber != null ? `${titled}: ${table.tableNumber}` : titled;
     parts.push(rowLineBoldRight(`Date: ${dateOnly}`, seatLabel, cols));
     parts.push(bufLine(now.toLocaleTimeString('en-IN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false })));
-    // Cashier has nowhere to read from yet — Order does not persist who
-    // punched or settled it — so this prints blank until that exists. The
-    // label still prints, so the column stays aligned rather than vanishing.
+    // billedByName is the staff who PUNCHED the order (Order.billedByName,
+    // snapshotted at creation) — not necessarily who's settling it now. Prints
+    // blank for an order created before this field existed, or from the
+    // unauthenticated diner endpoint. The label still prints either way, so
+    // the column stays aligned rather than vanishing.
     parts.push(rowLine(`Cashier: ${first.billedByName || ''}`.trimEnd(), `Bill No.: ${first.tokenNumber ?? checkNo}`, cols));
   } else {
     if (layout.showCustomerInfo !== false && first.customerName) {

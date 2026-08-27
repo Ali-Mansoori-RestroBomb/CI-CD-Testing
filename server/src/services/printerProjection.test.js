@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-import { escPosOrderBody, buildEscPosSessionInvoice, PRINT_RESTAURANT_FIELDS } from './printer.service.js';
+import { escPosOrderBody, buildEscPosSessionInvoice, PRINT_RESTAURANT_FIELDS, PRINT_ORDER_FIELDS } from './printer.service.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -77,6 +77,67 @@ describe('PRINT_RESTAURANT_FIELDS covers everything the ESC/POS builders read', 
       `These fields are read by the print builders but NOT selected by ` +
         `PRINT_RESTAURANT_FIELDS, so they would be silently undefined on a printed ` +
         `bill: ${missing.join(', ')}`
+    );
+  });
+});
+
+describe('PRINT_ORDER_FIELDS covers everything the bill builders read off an order', () => {
+  // Same failure mode as PRINT_RESTAURANT_FIELDS, on the Order side: a hand-rolled
+  // `.select()` in buildInvoiceBuffer (table.controller.js) left `tokenNumber` out,
+  // so the classic bill printed "Bill No.: ORD-0490" instead of the daily token —
+  // silently, no error, exactly like the QR bug. This scans the same two files the
+  // builders and the bill math live in, so a NEW field read tomorrow fails a test
+  // instead of a customer's receipt.
+  test('includes every order field referenced by printer.service.js and sessionBill.service.js', () => {
+    const sources = ['printer.service.js', 'sessionBill.service.js']
+      .map((f) => readFileSync(join(HERE, f), 'utf8'))
+      .join('\n');
+
+    const referenced = new Set();
+    // Matches both `o.field` and `o?.field` — the restaurant-side scan above only
+    // covers the bare-dot form, which is exactly how `o?.status` in
+    // sessionBill.service.js was missed on a first pass while building this list.
+    for (const m of sources.matchAll(/\b(?:o|order|first)\??\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
+      referenced.add(m[1]);
+    }
+    // `_id` always comes back from Mongoose; `toObject` is a document method.
+    for (const skip of ['_id', 'toObject']) referenced.delete(skip);
+
+    const selected = new Set(PRINT_ORDER_FIELDS.split(/\s+/));
+    const missing = [...referenced].filter((f) => !selected.has(f)).sort();
+
+    assert.deepEqual(
+      missing,
+      [],
+      `These fields are read off an order by the bill builders but NOT selected by ` +
+        `PRINT_ORDER_FIELDS, so they would be silently undefined on a printed ` +
+        `bill: ${missing.join(', ')}`
+    );
+  });
+});
+
+describe('buildInvoiceBuffer selects with PRINT_ORDER_FIELDS, not its own list', () => {
+  // The constant being right is not enough — the one call site that actually
+  // builds the settled bill (settle, "print invoice", WebUSB invoice) has to use
+  // it. This is the check that would have caught the bug as it shipped.
+  //
+  // Scoped to buildInvoiceBuffer's own function body specifically — table.controller.js
+  // has OTHER, legitimately different order queries (e.g. getTableBill's live
+  // preview endpoint, which never reaches an ESC/POS builder) that hand-roll their
+  // own narrower projection on purpose. This must not flag those.
+  test('buildInvoiceBuffer selects the order with PRINT_ORDER_FIELDS', () => {
+    const src = readFileSync(join(HERE, '..', 'controllers', 'table.controller.js'), 'utf8');
+    const start = src.indexOf('export async function buildInvoiceBuffer');
+    assert.ok(start !== -1, 'buildInvoiceBuffer not found in table.controller.js');
+    const nextExport = src.indexOf('\nexport ', start + 1);
+    const body = src.slice(start, nextExport === -1 ? undefined : nextExport);
+
+    assert.ok(body.includes('.select(PRINT_ORDER_FIELDS)'), 'buildInvoiceBuffer does not select with PRINT_ORDER_FIELDS');
+    const handRolled = body.match(/\.select\(\s*'orderNumber[^']*'\s*\)/);
+    assert.equal(
+      handRolled,
+      null,
+      `buildInvoiceBuffer hand-writes its own order projection instead of using PRINT_ORDER_FIELDS: ${handRolled?.[0]}`,
     );
   });
 });

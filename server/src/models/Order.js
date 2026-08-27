@@ -141,6 +141,14 @@ const OrderSchema = new Schema(
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customerName: { type: String },
     customerPhone: { type: String },
+    /**
+     * Staff display name at punch time — printed on the classic bill's
+     * "Cashier:" line. Snapshotted, not a ref: a captain who is renamed or
+     * deactivated tomorrow must not change who a printed bill says rang it.
+     * Absent on the unauthenticated diner endpoint (no staff involved) and on
+     * any order created before this field existed.
+     */
+    billedByName: { type: String },
     /** Order source for cloud kitchens: direct (PWA), swiggy, zomato, other. */
     source: { type: String, enum: ['direct', 'swiggy', 'zomato', 'other'], default: 'direct' },
     /** Offline-mode provenance — set when an order was created on a disconnected

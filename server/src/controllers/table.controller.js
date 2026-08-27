@@ -4,11 +4,12 @@ import Restaurant from '../models/Restaurant.js';
 import Order from '../models/Order.js';
 import MenuItem from '../models/MenuItem.js';
 import TableSession from '../models/TableSession.js';
+import WaitlistEntry from '../models/WaitlistEntry.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTableQRPdf, generateWaitlistCounterQRPdf } from '../services/qr.service.js';
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
-import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
+import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS, PRINT_ORDER_FIELDS } from '../services/printer.service.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
@@ -150,9 +151,11 @@ export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null,
     status: { $ne: 'cancelled' },
   };
   if (orderIds?.length) orderFilter._id = { $in: orderIds };
+  // MUST be PRINT_ORDER_FIELDS: this is exactly the "UPI QR missing" bug's sibling
+  // on the Order side — see the constant's own comment for how it was found.
   const orders = await Order.find(orderFilter)
     .sort({ createdAt: 1 })
-    .select('orderNumber items subtotal total createdAt status payment appliedOffer appliedCombos billing charges roundOff')
+    .select(PRINT_ORDER_FIELDS)
     .lean();
 
   // MUST be PRINT_RESTAURANT_FIELDS: this restaurant is handed to
@@ -589,6 +592,41 @@ export async function getWaitlistCounterQrPdf(req, res, next) {
       `attachment; filename="waitlist-counter-qr-${(restaurant?.name || 'restaurant').replace(/[^a-z0-9]/gi, '-')}.pdf"`
     );
     res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// A waitlist join and the eventual punch are two completely disconnected
+// moments today — a guest hands over their number to get seated, then the
+// captain has to ask for it again from scratch. This closes that gap: the
+// most recent party seated at this table (via the digital waitlist, within
+// the last hour) is offered as a suggestion the punch screen can pre-fill.
+//
+// Time-boxed deliberately, not "the latest ever seated here" — a table turns
+// over all day, and a seating from three hours ago is a completely different
+// party by the time someone new sits down. An hour comfortably covers the
+// browse-the-menu gap between being seated and the first order going in,
+// without still firing for the table's SECOND occupant of the evening.
+const WAITLIST_GUEST_SUGGESTION_WINDOW_MS = 60 * 60 * 1000;
+
+export async function getPendingWaitlistGuest(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const entry = await WaitlistEntry.findOne({
+      restaurantId,
+      tableId,
+      status: 'seated',
+      seatedAt: { $gte: new Date(Date.now() - WAITLIST_GUEST_SUGGESTION_WINDOW_MS) },
+    })
+      .sort({ seatedAt: -1 })
+      .select('guestName phone seatedAt')
+      .lean();
+    if (!entry || (!entry.guestName && !entry.phone)) {
+      return res.json({ guest: null });
+    }
+    res.json({ guest: { name: entry.guestName || null, phone: entry.phone || null } });
   } catch (err) {
     next(err);
   }

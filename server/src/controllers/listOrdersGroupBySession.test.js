@@ -153,4 +153,45 @@ describe('listOrders — groupBySession pages bills, not rounds', () => {
     assert.equal(total, 3);
     assert.equal(orders.length, 3);
   });
+
+  describe('a bill straddling the business-day boundary stays one bill on the day it opened', () => {
+    // Live bug on Jalaram: a table seated at 23:30 IST added a round at 00:10 IST.
+    // Filtering "today" by each round's own createdAt tore the late round off into
+    // its own orphaned, unlabeled row — while the table's bill (and its earlier
+    // round) correctly stayed on Yesterday. Default settings ⇒ tz Asia/Kolkata,
+    // businessDayStart offset 0, so the boundary is real IST midnight.
+    async function seedStraddlingSession() {
+      const sessionId = new mongoose.Types.ObjectId();
+      await Order.create({
+        restaurantId: rid, sessionId, orderNumber: 'ORD-0611', orderType: 'dine_in',
+        tableType: 'dine_in', tableNumber: 48, status: 'served',
+        items: [{ name: 'Fulka Roti Ghee', price: 24, quantity: 2 }],
+        subtotal: 48, total: 50,
+        createdAt: new Date('2026-08-27T18:00:00.000Z'), // 23:30 IST, before midnight
+      });
+      await Order.create({
+        restaurantId: rid, sessionId, orderNumber: 'ORD-0611-2', orderType: 'dine_in',
+        tableType: 'dine_in', tableNumber: 48, status: 'served',
+        items: [{ name: 'Fulka Roti Ghee', price: 24, quantity: 1 }],
+        subtotal: 24, total: 25,
+        createdAt: new Date('2026-08-27T18:40:00.000Z'), // 00:10 IST next day, after midnight
+      });
+      return sessionId;
+    }
+
+    test('querying the NEW day does not show the round that merely landed in it', async () => {
+      await seedStraddlingSession();
+      const { orders, total } = await get('groupBySession=1&startDate=2026-08-28&endDate=2026-08-28&limit=25&skip=0');
+      assert.equal(total, 0, 'the bill opened the day before, so it is not a "today" bill');
+      assert.equal(orders.length, 0);
+    });
+
+    test('querying the day it opened returns the WHOLE bill, including the round after midnight', async () => {
+      await seedStraddlingSession();
+      const { orders, total } = await get('groupBySession=1&startDate=2026-08-27&endDate=2026-08-27&limit=25&skip=0');
+      assert.equal(total, 1, 'one bill');
+      assert.equal(orders.length, 2, 'both rounds come back, including the one dated the next calendar day');
+      assert.equal(new Set(orders.map((o) => o.orderNumber)).size, 2);
+    });
+  });
 });

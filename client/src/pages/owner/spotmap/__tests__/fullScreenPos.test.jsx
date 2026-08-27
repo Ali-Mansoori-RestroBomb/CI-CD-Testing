@@ -150,6 +150,35 @@ describe('FullScreenPos', () => {
     expect(screen.queryByRole('navigation')).toBeNull();
   });
 
+  it('shows the signed-in captain\'s name in the corner, not just their role', async () => {
+    mockUser = { restaurantId: 'r1', role: 'captain', name: 'Ravi Captain', email: 'ravi@x.com' };
+    render(
+      <MemoryRouter>
+        <FullScreenPos />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByLabelText(/signed in as/i)).toBeInTheDocument());
+    expect(screen.getByLabelText(/signed in as/i)).toHaveTextContent('Ravi Captain');
+  });
+
+  it('falls back to email, then role, when the account has no name set', async () => {
+    mockUser = { restaurantId: 'r1', role: 'cashier', email: 'noname@x.com' };
+    render(
+      <MemoryRouter>
+        <FullScreenPos />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByLabelText(/signed in as/i)).toHaveTextContent('noname@x.com'));
+
+    mockUser = { restaurantId: 'r1', role: 'cashier' };
+    render(
+      <MemoryRouter>
+        <FullScreenPos />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getAllByLabelText(/signed in as/i).at(-1)).toHaveTextContent('cashier'));
+  });
+
   it('restaurant from /restaurants/me flows through RestaurantProvider to SpotMapPage via context', async () => {
     // A takeaway restaurant forces SpotMapPage to render "New order" instead of the
     // spot grid — this only happens if SpotMapPage actually reads fastOrderMode from

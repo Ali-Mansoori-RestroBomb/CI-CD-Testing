@@ -16,7 +16,7 @@ import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.se
 import { validateDeliverability } from '../services/delivery.service.js';
 import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal } from '../services/sessionBill.service.js';
 import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
-import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
+import { LIVE_STATUSES, billKeyAddFields, resolveBillKeysInWindow } from '../utils/orderRollup.js';
 import {
   printOrderReceipt,
   printTokenSlip,
@@ -1227,6 +1227,12 @@ export async function createManualOrder(req, res, next) {
         isCounterOrDelivery: isCounter || isDelivery,
       }),
       isTakeaway: isCounter ? Boolean(isTakeawayBody) : false,
+      // Who punched it — the "Cashier:" line on the classic bill has always read
+      // this field defensively and printed blank, because nothing ever set it.
+      // Snapshotted at punch time, not looked up at print time: a captain who
+      // renames themselves (or leaves) tomorrow must not rewrite who rang a
+      // bill that already printed.
+      billedByName: req.user?.name || undefined,
       customerName: customerName ? String(customerName).trim().slice(0, 100) : undefined,
       customerPhone: customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined,
       items: orderItems,
@@ -2158,29 +2164,74 @@ export async function listOrders(req, res, next) {
           ? new mongoose.Types.ObjectId(restaurantId)
           : filter.restaurantId,
       };
-      const [agg] = await Order.aggregate([
-        { $match: aggMatch },
-        { $addFields: { _groupKey: groupKey } },
-        // $min, not $first — $group has no input order to rely on, and the bill
-        // must sort by when the table opened, matching the merged row's createdAt.
-        { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
-        // _id breaks ties so a page boundary cannot drop or repeat a bill when two
-        // sessions opened in the same millisecond.
-        { $sort: { firstAt: sortDir, _id: 1 } },
-        {
-          $facet: {
-            page: [{ $skip: parsedSkip }, { $limit: parsedLimit }],
-            count: [{ $count: 'n' }],
+
+      let pageAgg;
+      if (filter.createdAt) {
+        // A dine-in bill's rounds can straddle the window boundary — a table seated
+        // at 11:51pm that adds a round at 12:12am is still ONE bill, opened yesterday.
+        // Matching `createdAt` per-round before grouping (the plain path below) tears
+        // that round off into its own orphaned row on the wrong day — the exact bug
+        // reported live on Jalaram: a table's late round showed as a bare, unlabeled
+        // "#143" under Today while its own bill (and its earlier round) stayed on
+        // Yesterday.
+        //
+        // Fix: find which bills TOUCHED the window (cheap — same query as before), then
+        // re-match every round of just those candidate bills with NO date filter to get
+        // each bill's true opening time, and keep only the bills that actually OPENED in
+        // the window. Non-session orders (counter/delivery/internal) are their own bill
+        // and can't straddle anything, so this changes nothing for them.
+        const { createdAt: dateRange, ...aggMatchNoDate } = aggMatch;
+        const candidates = await Order.aggregate([
+          { $match: aggMatch },
+          { $addFields: { _groupKey: groupKey } },
+          { $group: { _id: '$_groupKey' } },
+        ]);
+        const candidateKeys = candidates.map((c) => c._id).filter(Boolean);
+        [pageAgg] = candidateKeys.length
+          ? await Order.aggregate([
+            { $match: { ...aggMatchNoDate, $or: [{ sessionId: { $in: candidateKeys } }, { _id: { $in: candidateKeys } }] } },
+            { $addFields: { _groupKey: groupKey } },
+            // $min, not $first — $group has no input order to rely on, and the bill
+            // must sort by when the table opened, matching the merged row's createdAt.
+            { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
+            // Keep only bills that genuinely OPENED in the window — a round merely
+            // landing in it isn't enough (that's the bug above).
+            { $match: { firstAt: dateRange } },
+            // _id breaks ties so a page boundary cannot drop or repeat a bill when two
+            // sessions opened in the same millisecond.
+            { $sort: { firstAt: sortDir, _id: 1 } },
+            {
+              $facet: {
+                page: [{ $skip: parsedSkip }, { $limit: parsedLimit }],
+                count: [{ $count: 'n' }],
+              },
+            },
+          ])
+          : [{ page: [], count: [] }];
+      } else {
+        [pageAgg] = await Order.aggregate([
+          { $match: aggMatch },
+          { $addFields: { _groupKey: groupKey } },
+          { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
+          { $sort: { firstAt: sortDir, _id: 1 } },
+          {
+            $facet: {
+              page: [{ $skip: parsedSkip }, { $limit: parsedLimit }],
+              count: [{ $count: 'n' }],
+            },
           },
-        },
-      ]);
-      const keys = (agg?.page || []).map((g) => g._id).filter(Boolean);
-      total = agg?.count?.[0]?.n || 0;
+        ]);
+      }
+      const keys = (pageAgg?.page || []).map((g) => g._id).filter(Boolean);
+      total = pageAgg?.count?.[0]?.n || 0;
+      // filter is re-applied, not dropped: a status/payment filter must narrow the
+      // ROUNDS too, exactly as it did before grouping existed. createdAt is deliberately
+      // excluded here — once a bill has qualified for this page, every one of its rounds
+      // belongs on it regardless of that round's own timestamp (see above). Wrapped in
+      // $and because `filter` may already own $or (search) and $and (tender).
+      const { createdAt: _omitCreatedAt, ...rowFilter } = filter;
       orders = keys.length
-        // filter is re-applied, not dropped: a status/payment filter must narrow
-        // the ROUNDS too, exactly as it did before grouping existed. Wrapped in
-        // $and because `filter` may already own $or (search) and $and (tender).
-        ? await Order.find({ $and: [filter, { $or: [{ sessionId: { $in: keys } }, { _id: { $in: keys } }] }] })
+        ? await Order.find({ $and: [rowFilter, { $or: [{ sessionId: { $in: keys } }, { _id: { $in: keys } }] }] })
           .sort({ createdAt: sortDir })
           .lean()
         : [];
@@ -2269,18 +2320,33 @@ export async function ordersSummary(req, res, next) {
     // excluded from both the count and the revenue.
     match.status = { $in: LIVE_STATUSES };
 
+    // A dine-in bill's rounds can straddle the window boundary (see
+    // resolveBillKeysInWindow) — matching `match.createdAt` per-round, as the three
+    // sales aggregations below used to, fragments that one bill across two days'
+    // totals. Resolve which bills genuinely opened in the window once, then swap
+    // `match` for a bill-scoped match that pulls in every round of each of those
+    // bills regardless of that round's own timestamp.
+    let salesMatch = match;
+    if (match.createdAt) {
+      const { createdAt: dateRange, ...matchNoDate } = match;
+      const billKeys = await resolveBillKeysInWindow(Order, matchNoDate, dateRange);
+      salesMatch = billKeys.length
+        ? { ...matchNoDate, $or: [{ sessionId: { $in: billKeys } }, { _id: { $in: billKeys } }] }
+        : { ...matchNoDate, _id: { $in: [] } };
+    }
+
     const [totals, byKind, topItem, internalCount, actionAgg] = await Promise.all([
       // Count DISTINCT bills (dine-in rounds sharing a session collapse to one order),
       // then sum their revenue — so multi-round bills count once, not once per round.
       Order.aggregate([
-        { $match: match },
+        { $match: salesMatch },
         billKeyAddFields,
         { $group: { _id: '$_billKey', total: { $sum: { $ifNull: ['$total', 0] } } } },
         { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: '$total' } } },
       ]),
       // Per-channel bill counts + revenue (rounds of one bill counted once).
       Order.aggregate([
-        { $match: match },
+        { $match: salesMatch },
         billKeyAddFields,
         {
           $group: {
@@ -2294,7 +2360,7 @@ export async function ordersSummary(req, res, next) {
         { $group: { _id: '$_id.kind', count: { $sum: 1 }, revenue: { $sum: '$total' } } },
       ]),
       Order.aggregate([
-        { $match: match },
+        { $match: salesMatch },
         { $unwind: '$items' },
         { $group: { _id: '$items.name', qty: { $sum: '$items.quantity' } } },
         { $sort: { qty: -1 } },
