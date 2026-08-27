@@ -1,6 +1,10 @@
-// Route gates are the ONLY role enforcement for HR — the controllers deliberately
-// carry no role checks, matching every other controller in this codebase. That makes
-// these gates load-bearing, so they get pinned here.
+// Route gates are the FIRST layer of role enforcement for HR, so they get pinned
+// here. They are not the only layer: owner-only writes also check in the
+// controller — upsertEmployment (staffEmployment.controller.js) and reopenDay
+// (attendance.controller.js), mirroring reopenDailyStock (dailyStock.controller.js)
+// — as defence in depth in case a route ever changes under them. Do not delete
+// either check "for consistency" with a controller that has none; both layers
+// are deliberate here.
 //
 // `requireOwner` and `requireOwnerOrManager` are distinguishable by their middleware
 // chain: only the owner-or-manager composite includes `enforceModulePermissions`.

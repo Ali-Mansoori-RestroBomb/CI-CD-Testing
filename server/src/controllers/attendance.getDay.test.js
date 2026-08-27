@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongoServer, Staff, StaffEmployment, DailyAttendance, Restaurant, ctrl, rid;
+let mongoServer, Staff, StaffEmployment, DailyAttendance, Restaurant, ctrl, rid, businessDateIST;
 
 const mockRes = () => ({
   statusCode: 200, body: null,
@@ -12,6 +12,11 @@ const mockRes = () => ({
 });
 const next = (err) => { if (err) throw err; };
 
+// The register's auto-create window is bounded to "today or yesterday" —
+// these tests exercise that path, so the date they use has to actually be
+// today's business date, not a literal that drifts stale as real time passes.
+let TODAY;
+
 before(async () => {
   mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
   await mongoose.connect(mongoServer.getUri());
@@ -19,7 +24,9 @@ before(async () => {
   StaffEmployment = (await import('../models/StaffEmployment.js')).default;
   DailyAttendance = (await import('../models/DailyAttendance.js')).default;
   Restaurant = (await import('../models/Restaurant.js')).default;
+  ({ businessDateIST } = await import('../services/drawerClose.service.js'));
   ctrl = await import('./attendance.controller.js');
+  TODAY = businessDateIST(new Date());
 });
 after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
 
@@ -56,7 +63,7 @@ describe('getDay', () => {
   test('creates the register prefilled on first read', async () => {
     await addPerson('Ramesh');
     const res = mockRes();
-    await ctrl.getDay(req('2026-08-18'), res, next);
+    await ctrl.getDay(req(TODAY), res, next);
     assert.equal(res.body.status, 'draft');
     assert.equal(res.body.entries.length, 1);
     assert.equal(res.body.entries[0].status, 'present');
@@ -66,8 +73,8 @@ describe('getDay', () => {
 
   test('is idempotent — a second read does not create a second register', async () => {
     await addPerson('Ramesh');
-    await ctrl.getDay(req('2026-08-18'), mockRes(), next);
-    await ctrl.getDay(req('2026-08-18'), mockRes(), next);
+    await ctrl.getDay(req(TODAY), mockRes(), next);
+    await ctrl.getDay(req(TODAY), mockRes(), next);
     assert.equal(await DailyAttendance.countDocuments({}), 1);
   });
 
@@ -75,26 +82,26 @@ describe('getDay', () => {
     await addPerson('Ramesh');
     await addPerson('Unset', null);
     const res = mockRes();
-    await ctrl.getDay(req('2026-08-18'), res, next);
+    await ctrl.getDay(req(TODAY), res, next);
     assert.equal(res.body.entries.length, 1);
     assert.deepEqual(res.body.needsSetup.map((p) => p.name), ['Unset']);
   });
 
   test('a draft picks up someone added since it was created', async () => {
     await addPerson('Ramesh');
-    await ctrl.getDay(req('2026-08-18'), mockRes(), next);
+    await ctrl.getDay(req(TODAY), mockRes(), next);
     await addPerson('Sunita');
     const res = mockRes();
-    await ctrl.getDay(req('2026-08-18'), res, next);
+    await ctrl.getDay(req(TODAY), res, next);
     assert.equal(res.body.entries.length, 2);
   });
 
   test('keeps the row of someone deactivated after being marked', async () => {
     const person = await addPerson('Ramesh');
-    await ctrl.getDay(req('2026-08-18'), mockRes(), next);
+    await ctrl.getDay(req(TODAY), mockRes(), next);
     await Staff.updateOne({ _id: person._id }, { $set: { isActive: false } });
     const res = mockRes();
-    await ctrl.getDay(req('2026-08-18'), res, next);
+    await ctrl.getDay(req(TODAY), res, next);
     assert.equal(res.body.entries.length, 1, 'a marked day must not lose the row');
   });
 
@@ -108,5 +115,38 @@ describe('getDay', () => {
     const res = mockRes();
     await ctrl.getDay(req('18-08-2026'), res, next);
     assert.equal(res.statusCode, 400);
+  });
+});
+
+// B1 (final review, blocking): a GET must never fabricate permanent
+// attendance for a date outside the "today or yesterday" backfill window —
+// it may compute the same prefill a create would, but it must not persist
+// it. Only the first PATCH (see attendance.patchDay.test.js) opens the
+// register for a date this old.
+describe('getDay — old dates must not be persisted by a mere read', () => {
+  const oldDate = () => {
+    const d = new Date(TODAY);
+    d.setUTCDate(d.getUTCDate() - 10);
+    return d.toISOString().slice(0, 10);
+  };
+
+  test('a GET for an old date persists nothing but still returns a prefilled draft', async () => {
+    await addPerson('Ramesh');
+    const res = mockRes();
+    await ctrl.getDay(req(oldDate()), res, next);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.status, 'draft');
+    assert.equal(res.body.entries.length, 1);
+    assert.equal(res.body.entries[0].status, 'present');
+    assert.equal(res.body.entries[0].inTime, '09:00');
+    assert.equal(await DailyAttendance.countDocuments({}), 0, 'GET must not fabricate a permanent register');
+  });
+
+  test('repeated GETs for the same old date still persist nothing', async () => {
+    await addPerson('Ramesh');
+    await ctrl.getDay(req(oldDate()), mockRes(), next);
+    await ctrl.getDay(req(oldDate()), mockRes(), next);
+    assert.equal(await DailyAttendance.countDocuments({}), 0);
   });
 });

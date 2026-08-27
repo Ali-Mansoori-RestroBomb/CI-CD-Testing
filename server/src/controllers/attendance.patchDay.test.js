@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongoServer, Staff, StaffEmployment, DailyAttendance, Restaurant, ctrl, rid, staffId;
+let mongoServer, Staff, StaffEmployment, DailyAttendance, Restaurant, ctrl, rid, staffId, businessDateIST;
 
 const mockRes = () => ({
   statusCode: 200, body: null,
@@ -13,6 +13,11 @@ const mockRes = () => ({
 });
 const next = (err) => { if (err) throw err; };
 
+// The register's auto-create window is bounded to "today or yesterday" — the
+// `beforeEach` below opens the day with a GET, so it has to use today's real
+// business date rather than a literal that drifts stale as real time passes.
+let TODAY;
+
 before(async () => {
   mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
   await mongoose.connect(mongoServer.getUri());
@@ -20,7 +25,9 @@ before(async () => {
   StaffEmployment = (await import('../models/StaffEmployment.js')).default;
   DailyAttendance = (await import('../models/DailyAttendance.js')).default;
   Restaurant = (await import('../models/Restaurant.js')).default;
+  ({ businessDateIST } = await import('../services/drawerClose.service.js'));
   ctrl = await import('./attendance.controller.js');
+  TODAY = businessDateIST(new Date());
 });
 after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
 
@@ -45,8 +52,8 @@ beforeEach(async () => {
   });
 });
 
-const ctx = (body) => ({
-  params: { restaurantId: rid, date: '2026-08-18' },
+const ctx = (body, date = TODAY) => ({
+  params: { restaurantId: rid, date },
   user: { id: rid, role: 'owner', restaurantId: rid, name: 'O' },
   body,
 });
@@ -112,5 +119,74 @@ describe('patchDay', () => {
     const res = mockRes();
     await ctrl.patchDay(ctx({ entries: [{ staffId, status: null }] }), res, next);
     assert.equal(res.statusCode, 400);
+  });
+});
+
+// B1 (final review, blocking): a GET never persists a register for a date
+// older than "today or yesterday" (see attendance.getDay.test.js). This
+// proves editing such a day still works end to end — the first PATCH is what
+// actually opens the register, prefilled the same way a create always is.
+describe('patchDay — opens the register itself for an old date nobody has touched', () => {
+  const oldDate = () => {
+    const d = new Date(TODAY);
+    d.setUTCDate(d.getUTCDate() - 10);
+    return d.toISOString().slice(0, 10);
+  };
+
+  test('creates the register on first write and applies the edit', async () => {
+    assert.equal(await DailyAttendance.countDocuments({}), 0, 'no GET ran first — nothing should exist yet');
+
+    const res = mockRes();
+    await ctrl.patchDay(ctx({ entries: [{ staffId, status: 'absent' }] }, oldDate()), res, next);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(await DailyAttendance.countDocuments({}), 1);
+    const row = res.body.entries.find((e) => String(e.staffId) === staffId);
+    assert.equal(row.status, 'absent');
+  });
+
+  test('rejects a future date rather than fabricating one', async () => {
+    const future = new Date(TODAY);
+    future.setUTCDate(future.getUTCDate() + 5);
+    const res = mockRes();
+    await ctrl.patchDay(ctx({ entries: [{ staffId, status: 'absent' }] }, future.toISOString().slice(0, 10)), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.equal(await DailyAttendance.countDocuments({}), 0);
+  });
+});
+
+// B3 fix corrected an earlier decision that this codebase's HR controllers
+// "deliberately carry no role checks" — see hrRouteGates.test.js's rewritten
+// header comment. reopenDay's route is already owner-only (requireOwner), but
+// the controller now checks too, mirroring reopenDailyStock
+// (dailyStock.controller.js:353) — defence in depth, not redundancy.
+describe('reopenDay — owner-only', () => {
+  test('a non-owner is rejected with 403 and the day stays locked', async () => {
+    await ctrl.getDay(ctx({}), mockRes(), next);
+    await DailyAttendance.updateOne({ restaurantId: rid }, { $set: { status: 'locked', lockedAt: new Date() } });
+
+    const res = mockRes();
+    await ctrl.reopenDay({
+      params: { restaurantId: rid, date: TODAY },
+      user: { id: rid, role: 'manager', restaurantId: rid, name: 'M' },
+    }, res, next);
+
+    assert.equal(res.statusCode, 403);
+    const doc = await DailyAttendance.findOne({ restaurantId: rid });
+    assert.equal(doc.status, 'locked', 'a non-owner must not be able to reopen a locked day');
+  });
+
+  test('an owner can reopen a locked day', async () => {
+    await ctrl.getDay(ctx({}), mockRes(), next);
+    await DailyAttendance.updateOne({ restaurantId: rid }, { $set: { status: 'locked', lockedAt: new Date() } });
+
+    const res = mockRes();
+    await ctrl.reopenDay({
+      params: { restaurantId: rid, date: TODAY },
+      user: { id: rid, role: 'owner', restaurantId: rid, name: 'O' },
+    }, res, next);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.status, 'draft');
   });
 });

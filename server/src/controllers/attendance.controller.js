@@ -1,4 +1,3 @@
-import mongoose from 'mongoose';
 import Staff from '../models/Staff.js';
 import StaffEmployment from '../models/StaffEmployment.js';
 import DailyAttendance, { ATTENDANCE_STATUSES, LEAVE_TYPES } from '../models/DailyAttendance.js';
@@ -26,30 +25,68 @@ function assertRestaurantMatch(req) {
   return restaurantId;
 }
 
-/**
- * Load the day, creating it prefilled if it does not exist.
- *
- * A DRAFT is reconciled against the current team on every read — people who
- * gained an employment record since appear, people deactivated since drop off.
- * A LOCKED day is never reconciled: its rows are history and payroll may
- * already have read them.
- */
-async function loadOrCreate(restaurantId, date) {
+/** Employments for staff currently active, plus the raw sets a caller needs
+ *  to compute `needsSetup` alongside them. */
+async function liveEmployments(restaurantId) {
   const employments = await StaffEmployment.find({ restaurantId }).lean();
   const activeStaff = await Staff.find({ restaurantId, isActive: true }).select('name').lean();
   const activeIds = new Set(activeStaff.map((s) => String(s._id)));
   const live = employments.filter((e) => activeIds.has(String(e.staffId)));
+  return { employments, activeStaff, live };
+}
+
+/**
+ * Create the register for `date`, prefilled. Two requests racing to open the
+ * same day is settled by the unique index, not by this function.
+ */
+async function createRegister(restaurantId, date, live) {
+  const entries = buildPrefillEntries(live, date);
+  try {
+    return await DailyAttendance.create({ restaurantId, date, entries });
+  } catch (err) {
+    if (err.code !== 11000) throw err;
+    return DailyAttendance.findOne({ restaurantId, date });
+  }
+}
+
+/**
+ * A GET may only auto-create (persist) the register for today's business
+ * date or the one immediately before it — the legitimate "manager backfills
+ * yesterday" case. Anything older must not be fabricated by a mere read; see
+ * loadOrCreate below.
+ */
+function isAutoCreateWindow(date) {
+  const today = new Date(businessDateIST(new Date()));
+  const yesterday = new Date(today.getTime() - 86400000);
+  return date.getTime() === today.getTime() || date.getTime() === yesterday.getTime();
+}
+
+/**
+ * Load the day, creating it prefilled if it does not exist AND the date is
+ * within the auto-create window (today or yesterday). For anything older,
+ * the same prefill is computed and returned but never persisted — a GET must
+ * never fabricate permanent attendance for a day nobody has touched. The
+ * first PATCH (see patchDay) is what actually opens such a register.
+ *
+ * A DRAFT that already exists in the database is reconciled against the
+ * current team on every read — people who gained an employment record since
+ * appear. ADDITIVE ONLY: people deactivated since do NOT drop off (see the
+ * comment below) — a day already open never loses a row.
+ * A LOCKED day is never reconciled: its rows are history and payroll may
+ * already have read them.
+ */
+async function loadOrCreate(restaurantId, date) {
+  const { employments, activeStaff, live } = await liveEmployments(restaurantId);
 
   let doc = await DailyAttendance.findOne({ restaurantId, date });
 
   if (!doc) {
-    const entries = buildPrefillEntries(live, date);
-    try {
-      doc = await DailyAttendance.create({ restaurantId, date, entries });
-    } catch (err) {
-      // Two requests raced to open the same day; the unique index settles it.
-      if (err.code !== 11000) throw err;
-      doc = await DailyAttendance.findOne({ restaurantId, date });
+    if (isAutoCreateWindow(date)) {
+      doc = await createRegister(restaurantId, date, live);
+    } else {
+      // Ephemeral — same shape a persisted draft would have, but nothing is
+      // written. The client cannot tell the difference from the response.
+      doc = { status: 'draft', lockedAt: null, entries: buildPrefillEntries(live, date) };
     }
   } else if (doc.status === 'draft') {
     // ADDITIVE ONLY. Someone deactivated at 15:00 who was marked present at
@@ -114,8 +151,21 @@ export async function patchDay(req, res, next) {
     const date = parseDateParam(req.params.date);
     if (!date) return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
 
-    const doc = await DailyAttendance.findOne({ restaurantId, date });
-    if (!doc) return res.status(404).json({ error: 'No register for this date' });
+    // Same rule as getDay: what is planned belongs to the roster project, not
+    // attendance. Matters here now that a PATCH can create a register itself.
+    const today = businessDateIST(new Date());
+    if (date.getTime() > new Date(today).getTime()) {
+      return res.status(400).json({ error: 'Cannot open attendance for a future date' });
+    }
+
+    let doc = await DailyAttendance.findOne({ restaurantId, date });
+    if (!doc) {
+      // No register has ever been opened for this date. A GET does not
+      // persist one for a date this old (see loadOrCreate) — the edit itself
+      // is what opens it, prefilled exactly as a GET would have shown it.
+      const { live } = await liveEmployments(restaurantId);
+      doc = await createRegister(restaurantId, date, live);
+    }
 
     // A silent no-op would let the caller believe an edit landed.
     if (doc.status === 'locked') {
@@ -180,6 +230,12 @@ export async function patchDay(req, res, next) {
 export async function reopenDay(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    // Route gate (`requireOwner`) is the first layer; this is the second, matching
+    // reopenDailyStock (dailyStock.controller.js) — a controller-level check for the
+    // same owner-only write, in case the route ever changes under it.
+    if (req.user.role !== 'owner') {
+      return res.status(403).json({ error: 'Only the owner can re-open a locked day' });
+    }
     const date = parseDateParam(req.params.date);
     if (!date) return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
 

@@ -48,7 +48,10 @@ const DailyAttendanceSchema = new Schema(
     lockedAt: { type: Date, default: null },
     entries: [EntrySchema],
     /** Backdating is a genuine fraud surface and attribution is the only
-     *  defence. Mirrors `Expense.editHistory`. */
+     *  defence. Unlike `Expense.editHistory` (a structured `changes[]` of
+     *  field/from/to, `default: undefined`), this is a flat action log
+     *  (`action: String`, `default: []`) — one row per lock/reopen/edit
+     *  event, not a diff of what changed. */
     editHistory: {
       type: [{
         _id: false,
