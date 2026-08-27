@@ -53,6 +53,14 @@ export async function listPeople(req, res, next) {
 
 export async function upsertEmployment(req, res, next) {
   try {
+    // Write-side enforcement — visibleEmployment() only redacts the response;
+    // without this, a non-owner cannot read a colleague's wage but could
+    // still forge one. Comparison fails CLOSED: a missing/unexpected role is
+    // not owner, same style as the read-side check in visibleEmployment().
+    if (req.user?.role !== 'owner') {
+      return res.status(403).json({ error: 'Only the owner can change employment details' });
+    }
+
     const restaurantId = assertRestaurantMatch(req);
     const { staffId } = req.params;
 
@@ -72,6 +80,11 @@ export async function upsertEmployment(req, res, next) {
     }
     if (b.employmentType && !EMPLOYMENT_TYPES.includes(b.employmentType)) {
       return res.status(400).json({ error: 'employmentType is not valid' });
+    }
+    for (const key of ['joinedOn', 'exitedOn']) {
+      if (b[key] != null && Number.isNaN(new Date(b[key]).getTime())) {
+        return res.status(400).json({ error: `${key} must be a valid date` });
+      }
     }
 
     const update = {

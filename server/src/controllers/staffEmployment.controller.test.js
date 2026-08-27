@@ -121,4 +121,24 @@ describe('upsertEmployment', () => {
     }, res, next);
     assert.equal(res.statusCode, 404);
   });
+
+  test('a manager cannot write employment details, and the database is unmodified', async () => {
+    const res = mockRes();
+    await ctrl.upsertEmployment(asRole('manager', {
+      wageBasis: 'monthly', wageAmount: 99999, dutyStart: '09:00', dutyEnd: '17:00',
+    }), res, next);
+    assert.equal(res.statusCode, 403);
+    const doc = await StaffEmployment.findOne({ staffId });
+    assert.equal(doc.wageAmount, 18000);
+    assert.equal(doc.wageBasis, 'monthly');
+  });
+
+  test('rejects a garbage joinedOn', async () => {
+    const res = mockRes();
+    await ctrl.upsertEmployment(asRole('owner', {
+      wageBasis: 'monthly', wageAmount: 20000, dutyStart: '09:00', dutyEnd: '17:00',
+      joinedOn: 'not-a-date-lol',
+    }), res, next);
+    assert.equal(res.statusCode, 400);
+  });
 });
