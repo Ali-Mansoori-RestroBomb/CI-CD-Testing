@@ -1,5 +1,5 @@
 import express from 'express';
-import { requireOwnerOrManager, requireOrdersTableMap, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
+import { requireOwnerOrManager, requireOrdersTableMap, requireTableMapOrBilling, requirePosPunch } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as tableController from '../controllers/table.controller.js';
@@ -86,6 +86,14 @@ router.get(
   requireTableMapOrBilling,
   requireActivePlan,
   tableController.getTableBill
+);
+// Punch-time pre-fill: the party a host most recently seated here off the
+// waitlist, so the captain doesn't retype a number the guest already gave.
+router.get(
+  '/:restaurantId/tables/:tableId/pending-waitlist-guest',
+  requirePosPunch,
+  requireActivePlan,
+  tableController.getPendingWaitlistGuest
 );
 router.get(
   '/:restaurantId/tables/:tableId/bill-pdf',

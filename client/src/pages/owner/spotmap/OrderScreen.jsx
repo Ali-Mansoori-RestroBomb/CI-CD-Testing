@@ -21,6 +21,7 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { getDeviceId } from '../../../services/offlineDevice.js';
+import { getPendingWaitlistGuest } from '../../../api/spotmap.js';
 import {
   PlusIcon,
   MinusIcon,
@@ -169,6 +170,22 @@ export default function OrderScreen({
   const [adHocAmount, setAdHocAmount] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  // A guest handed over their number to get seated off the waitlist — offer it
+  // here instead of making the captain ask again. Never overwrites something
+  // already typed (the `prev ||` guard), and is harmless to re-suggest on a
+  // second round for the same table: it's still the same party.
+  useEffect(() => {
+    if (!target.tableId || !restaurantId) return;
+    let cancelled = false;
+    getPendingWaitlistGuest(restaurantId, target.tableId)
+      .then((guest) => {
+        if (cancelled || !guest) return;
+        if (guest.name) setCustomerName((prev) => prev || guest.name);
+        if (guest.phone) setCustomerPhone((prev) => prev || guest.phone);
+      })
+      .catch(() => { /* best-effort — a punch must never depend on this */ });
+    return () => { cancelled = true; };
+  }, [target.tableId, restaurantId]);
   const [isTakeaway, setIsTakeaway] = useState(fastOrderMode === 'takeaway');
   // Flash POS add-round mode: this cart joins an existing open token. No payment
   // path and no dine-in/takeaway toggle — the tab already decided both.
