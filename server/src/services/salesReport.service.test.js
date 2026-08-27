@@ -97,6 +97,57 @@ describe('salesReport.service', () => {
     assert.equal(hourly.reduce((a, b) => a + b.netSales, 0), 340);
   });
 
+  describe('a bill straddling the window boundary counts once, on the day it opened', () => {
+    // Live bug on Jalaram: Reports → Sales "Today" showed 12 orders / ₹2,283.88
+    // against the Dashboard's and Orders page's 4 / ₹2,195 for the same day — a
+    // table seated just before midnight that added a round just after it had that
+    // round counted as a whole extra "today" bill (on top of not grouping any
+    // dine-in bill's rounds into one order at all).
+    const boundary = new Date('2026-07-10T00:00:00.000Z');
+
+    beforeEach(async () => {
+      const sessionId = new mongoose.Types.ObjectId();
+      await Order.create([
+        {
+          restaurantId: rid, sessionId, orderNumber: 'S-1', orderType: 'dine_in', tableType: 'dine_in',
+          status: 'served', paymentMethod: 'cash', subtotal: 300, total: 300,
+          items: [{ name: 'Thali', quantity: 1, price: 300 }],
+          createdAt: new Date(boundary.getTime() - 20 * 60000), // 20 min before the boundary
+        },
+        {
+          restaurantId: rid, sessionId, orderNumber: 'S-1-2', orderType: 'dine_in', tableType: 'dine_in',
+          status: 'served', paymentMethod: 'cash', subtotal: 100, total: 100,
+          items: [{ name: 'Roti', quantity: 4, price: 25 }],
+          createdAt: new Date(boundary.getTime() + 15 * 60000), // 15 min after the boundary
+        },
+      ]);
+    });
+
+    test('the window it opened in gets the whole bill as ONE order', async () => {
+      const s = await svc.salesSummary(
+        rid,
+        new Date(boundary.getTime() - 6 * 3600e3),
+        boundary,
+        'Asia/Kolkata',
+      );
+      assert.equal(s.orders, 1, 'one bill, not fragmented into an orphan round');
+      assert.equal(s.netSales, 400, 'both rounds worth of revenue');
+      assert.equal(s.byPayment.cash, 400);
+      assert.equal(s.byChannel.dine_in.orders, 1, 'byChannel is bill-level too');
+    });
+
+    test('the window AFTER the boundary does not see the late round as a new bill', async () => {
+      const s = await svc.salesSummary(
+        rid,
+        boundary,
+        new Date(boundary.getTime() + 6 * 3600e3),
+        'Asia/Kolkata',
+      );
+      assert.equal(s.orders, 0, 'the bill belongs to the earlier window');
+      assert.equal(s.netSales, 0);
+    });
+  });
+
   describe('voided items stay out of item/category reports', () => {
     beforeEach(async () => {
       // A settled order where the Latte line was later voided (post-settle void keeps
