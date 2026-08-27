@@ -897,6 +897,15 @@ describe('getDay', () => {
     assert.equal(res.body.entries.length, 2);
   });
 
+  test('keeps the row of someone deactivated after being marked', async () => {
+    const person = await addPerson('Ramesh');
+    await ctrl.getDay(req('2026-08-18'), mockRes(), next);
+    await Staff.updateOne({ _id: person._id }, { $set: { isActive: false } });
+    const res = mockRes();
+    await ctrl.getDay(req('2026-08-18'), res, next);
+    assert.equal(res.body.entries.length, 1, 'a marked day must not lose the row');
+  });
+
   test('rejects a future date', async () => {
     const res = mockRes();
     await ctrl.getDay(req('2099-01-01'), res, next);
@@ -923,7 +932,7 @@ Expected: FAIL — `Cannot find module './attendance.controller.js'`
 import mongoose from 'mongoose';
 import Staff from '../models/Staff.js';
 import StaffEmployment from '../models/StaffEmployment.js';
-import DailyAttendance from '../models/DailyAttendance.js';
+import DailyAttendance, { ATTENDANCE_STATUSES, LEAVE_TYPES } from '../models/DailyAttendance.js';
 import { buildPrefillEntries } from '../services/attendancePrefill.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
 
@@ -974,14 +983,14 @@ async function loadOrCreate(restaurantId, date) {
       doc = await DailyAttendance.findOne({ restaurantId, date });
     }
   } else if (doc.status === 'draft') {
+    // ADDITIVE ONLY. Someone deactivated at 15:00 who was marked present at
+    // 09:00 genuinely worked that morning and is owed for it — dropping their
+    // row would erase a real day's attendance and silently underpay them.
+    // Rows only ever appear; they never disappear from a day already open.
     const have = new Set(doc.entries.map((e) => String(e.staffId)));
-    const shouldHave = new Set(
-      buildPrefillEntries(live, date).map((e) => String(e.staffId))
-    );
     const added = buildPrefillEntries(live, date).filter((e) => !have.has(String(e.staffId)));
-    const kept = doc.entries.filter((e) => shouldHave.has(String(e.staffId)));
-    if (added.length || kept.length !== doc.entries.length) {
-      doc.entries = [...kept, ...added];
+    if (added.length) {
+      doc.entries.push(...added);
       await doc.save();
     }
   }
@@ -1022,7 +1031,7 @@ export async function getDay(req, res, next) {
 }
 ```
 
-> **Note on `businessDateIST`.** It returns a UTC-midnight marker for the IST calendar date; check its signature at `server/src/services/drawerClose.service.js:45` and pass an offset if the restaurant defines a business-day start.
+> **Note on `businessDateIST`.** It returns a **`'YYYY-MM-DD'` string**, not a `Date` — see `server/src/services/drawerClose.service.js:45`. `new Date('YYYY-MM-DD')` parses as UTC midnight, which is exactly the marker this code compares against, so the comparison above is correct as written. Do not "fix" it into `new Date(businessDateIST(...).getTime())`. Pass an offset if the restaurant defines a business-day start.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -1186,6 +1195,12 @@ export async function patchDay(req, res, next) {
       }
       if (patch.shiftCount != null && (!Number.isFinite(patch.shiftCount) || patch.shiftCount < 0)) {
         return res.status(400).json({ error: 'shiftCount must be a number 0 or more' });
+      }
+      if (patch.status != null && !ATTENDANCE_STATUSES.includes(patch.status)) {
+        return res.status(400).json({ error: `status must be one of ${ATTENDANCE_STATUSES.join(', ')}` });
+      }
+      if (patch.leaveType != null && !LEAVE_TYPES.includes(patch.leaveType)) {
+        return res.status(400).json({ error: `leaveType must be one of ${LEAVE_TYPES.join(', ')}` });
       }
       const row = doc.entries.find((e) => String(e.staffId) === String(patch.staffId));
       if (!row) continue; // not on this register — ignore rather than invent a row
@@ -2052,12 +2067,18 @@ Expected: FAIL — `lockYesterdayForAllRestaurants is not a function`
 
 - [ ] **Step 3: Add the sweep**
 
-Append to `server/src/services/attendanceDayLock.service.js`:
+In `server/src/services/attendanceDayLock.service.js`, add these two lines to the
+**existing import block at the top of the file** — ES module imports are hoisted, so
+appending them at the bottom would work but is lint-hostile and misleading:
 
 ```js
 import Restaurant from '../models/Restaurant.js';
 import { businessDateIST } from './drawerClose.service.js';
+```
 
+Then append the function to the end of the file:
+
+```js
 /**
  * Lock every restaurant's previous business day.
  *

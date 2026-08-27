@@ -178,9 +178,14 @@ carries a separate `needsSetup: [staffId]` list, and the screen says so plainly.
 
 ### While the day is open
 
-Rows are edited and saved. Re-reading a `draft` day reconciles it against the current team:
-rows appear for anyone who gained an employment record since, and disappear for anyone
-deactivated. A `locked` day is never reconciled — its figures are history.
+Rows are edited and saved. Re-reading a `draft` day reconciles it against the current
+team, **additively**: rows appear for anyone who gained an employment record since, and
+never disappear.
+
+Rows do not disappear for someone deactivated, because someone deactivated at 15:00 who
+was marked present at 09:00 genuinely worked that morning and is owed for it — dropping
+their row would erase a real day's attendance and silently underpay them. A `locked` day
+is never reconciled at all; its figures are history.
 
 ### Locking
 
