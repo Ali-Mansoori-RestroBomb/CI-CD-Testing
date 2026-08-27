@@ -157,3 +157,47 @@ describe('revert-on-failure (task-15 review round 2)', () => {
     await waitFor(() => expect(inTimeInput.value).toBe('09:00'));
   });
 });
+
+describe('AttendancePage — leave type', () => {
+  // The model carries leaveType, patchDay validates it, and the spec commits
+  // to recording what KIND of leave a day was — but nothing could write it.
+  // leavePaid stays null on purpose: project C's rules decide whether a leave
+  // day is paid, and C ships the override alongside the rules it overrides.
+  const leaveDay = (over = {}) => day({
+    entries: [
+      { staffId: 'S1', status: 'leave', leaveType: 'sick', leavePaid: null, inTime: null, outTime: null, shiftCount: null, incomplete: false },
+    ],
+    ...over,
+  });
+
+  test('marking someone on leave defaults the type rather than leaving it unset', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.patchDay.mockResolvedValue(day());
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /mark ramesh leave/i }));
+    await waitFor(() => expect(hrApi.patchDay).toHaveBeenCalledWith(
+      expect.anything(), '2026-08-18', [{ staffId: 'S1', status: 'leave', leaveType: 'casual' }]
+    ));
+  });
+
+  test('a row already on leave offers the type, and changing it sends only that field', async () => {
+    hrApi.getDay.mockResolvedValue(leaveDay());
+    hrApi.patchDay.mockResolvedValue(leaveDay());
+    renderPage();
+    await screen.findByText('Ramesh');
+    const select = screen.getByLabelText(/leave type for ramesh/i);
+    expect(select).toHaveValue('sick');
+    await userEvent.selectOptions(select, 'earned');
+    await waitFor(() => expect(hrApi.patchDay).toHaveBeenCalledWith(
+      expect.anything(), '2026-08-18', [{ staffId: 'S1', leaveType: 'earned' }]
+    ));
+  });
+
+  test('no leave-type control on a row that is not on leave', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    renderPage();
+    await screen.findByText('Ramesh');
+    expect(screen.queryByLabelText(/leave type for ramesh/i)).not.toBeInTheDocument();
+  });
+});

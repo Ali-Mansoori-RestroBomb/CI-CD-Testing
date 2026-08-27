@@ -44,6 +44,19 @@ const STATUS_DOT_CLASS = {
 };
 const STATUS_ABBR = { present: 'P', absent: 'A', half_day: 'H', week_off: 'W', leave: 'L' };
 
+/**
+ * Leave types, matching the model's enum.
+ *
+ * Marking someone on leave DEFAULTS the type rather than leaving it null:
+ * project C classifies leave by type, and a null it cannot classify is worse
+ * than a default the manager can correct in one tap. `leavePaid` is
+ * deliberately not offered here — it stays null so C's entitlement rules
+ * decide, and C ships the override alongside the rules it overrides.
+ */
+const LEAVE_TYPES = ['casual', 'sick', 'earned', 'other'];
+const LEAVE_TYPE_LABEL = { casual: 'Casual', sick: 'Sick', earned: 'Earned', other: 'Other' };
+const DEFAULT_LEAVE_TYPE = 'casual';
+
 /** 'YYYY-MM-DD' -> the same date one calendar month earlier/later, clamped to
  *  today so the month view can never be steered past what the API allows. */
 function shiftMonth(ymd, delta) {
@@ -190,7 +203,13 @@ function AttendanceRow({ entry, person, locked, onFieldSave, saving, rowError })
                     aria-label={`Mark ${name} ${STATUS_LABEL[s].toLowerCase()}`}
                     aria-pressed={active}
                     disabled={saving}
-                    onClick={() => { if (!active) onFieldSave(entry.staffId, { status: s }); }}
+                    onClick={() => {
+                      if (active) return;
+                      // Never land a leave day with no type for C to classify.
+                      onFieldSave(entry.staffId, s === 'leave'
+                        ? { status: s, leaveType: entry.leaveType || DEFAULT_LEAVE_TYPE }
+                        : { status: s });
+                    }}
                     className={`rounded-full px-3 py-1 text-xs font-semibold transition disabled:opacity-60 ${
                       active ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                     }`}
@@ -200,6 +219,28 @@ function AttendanceRow({ entry, person, locked, onFieldSave, saving, rowError })
                 );
               })}
             </div>
+
+            {entry.status === 'leave' && (
+              <div className="mt-2">
+                <label
+                  htmlFor={`leave-type-${entry.staffId}`}
+                  className="block text-xs font-medium text-gray-500"
+                >
+                  Leave type for {name}
+                </label>
+                <select
+                  id={`leave-type-${entry.staffId}`}
+                  value={entry.leaveType || DEFAULT_LEAVE_TYPE}
+                  disabled={saving}
+                  onChange={(e) => onFieldSave(entry.staffId, { leaveType: e.target.value })}
+                  className="mt-1 rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                >
+                  {LEAVE_TYPES.map((t) => (
+                    <option key={t} value={t}>{LEAVE_TYPE_LABEL[t]}</option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="mt-2 flex flex-wrap items-end gap-3">
               <div>
