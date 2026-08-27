@@ -47,3 +47,48 @@ describe('PeoplePage', () => {
     expect(screen.queryByText(/wage/i)).not.toBeInTheDocument();
   });
 });
+
+describe('PeoplePage — departed staff', () => {
+  const active = (over = {}) => ({
+    staffId: 'S1', name: 'Ramesh', role: 'kitchen', isActive: true, deactivatedAt: null,
+    employment: { wageBasis: 'monthly', wageAmount: 18000, dutyStart: '09:00', dutyEnd: '17:00', weeklyOff: [] },
+    ...over,
+  });
+  // Login disabled, exit never recorded — the state that leaves someone
+  // permanently "employed" and on every future register.
+  const needsExit = (over = {}) => ({
+    staffId: 'S2', name: 'Farida', role: 'cashier', isActive: false,
+    deactivatedAt: '2026-08-20T00:00:00.000Z',
+    employment: { wageBasis: 'daily', wageAmount: 600, dutyStart: '10:00', dutyEnd: '18:00', weeklyOff: [], exitedOn: null },
+    ...over,
+  });
+  const departed = (over = {}) => ({
+    staffId: 'S3', name: 'Imran', role: 'kitchen', isActive: false,
+    deactivatedAt: '2026-07-01T00:00:00.000Z',
+    employment: { wageBasis: 'daily', wageAmount: 500, dutyStart: '10:00', dutyEnd: '18:00', weeklyOff: [], exitedOn: '2026-07-01T00:00:00.000Z' },
+    ...over,
+  });
+
+  test('prompts for an exit date when a login is disabled but none is recorded', async () => {
+    hrApi.listPeople.mockResolvedValue([active(), needsExit()]);
+    render(<PeoplePage />);
+    expect(await screen.findByText('Farida')).toBeInTheDocument();
+    expect(await screen.findByText(/record exit date/i)).toBeInTheDocument();
+  });
+
+  test('does not prompt for an exit date on an active person', async () => {
+    hrApi.listPeople.mockResolvedValue([active()]);
+    render(<PeoplePage />);
+    await screen.findByText('Ramesh');
+    expect(screen.queryByText(/record exit date/i)).not.toBeInTheDocument();
+  });
+
+  test('separates people who have already left', async () => {
+    hrApi.listPeople.mockResolvedValue([active(), departed()]);
+    render(<PeoplePage />);
+    expect(await screen.findByText('Imran')).toBeInTheDocument();
+    expect(await screen.findByText(/former team members/i)).toBeInTheDocument();
+    // Already exited — nothing left to record.
+    expect(screen.queryByText(/record exit date/i)).not.toBeInTheDocument();
+  });
+});

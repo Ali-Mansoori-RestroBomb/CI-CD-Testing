@@ -60,6 +60,27 @@ function formatDutyTiming(start, end) {
   return `${start || '—'}–${end || '—'}`;
 }
 
+/**
+ * Three states, not two.
+ *
+ * Disabling a login and leaving the job are separate facts. Someone whose
+ * login is off but whose exit was never recorded is UNFINISHED business — they
+ * stay in the main table, flagged, because until `exitedOn` is set they remain
+ * employed as far as the register and payroll are concerned. Someone with an
+ * exit date is history: still listed so a wrong date can be corrected, but out
+ * of the way.
+ */
+const hasLeft = (p) => p.isActive === false && Boolean(p.employment?.exitedOn);
+const needsExitDate = (p) => p.isActive === false && p.employment != null && !p.employment.exitedOn;
+
+function formatDate(value) {
+  if (!value) return '—';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime())
+    ? '—'
+    : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 function formatWeeklyOff(days) {
   if (!Array.isArray(days) || days.length === 0) return '—';
   return [...days].sort((a, b) => a - b).map((d) => DAY_LABELS[d] ?? d).join(', ');
@@ -355,6 +376,11 @@ export default function PeoplePage() {
   // on any entry (the server deleted it), so this is `false` for them
   // regardless of what this page's own `isOwner` constant says.
   const showWageColumn = useMemo(() => people.some((p) => hasWageData(p.employment)), [people]);
+  // Anyone still on the books — including someone whose login is off but whose
+  // exit has not been recorded, because that is precisely the row an owner
+  // needs to act on.
+  const currentPeople = useMemo(() => people.filter((p) => !hasLeft(p)), [people]);
+  const formerPeople = useMemo(() => people.filter(hasLeft), [people]);
 
   const editingPerson = useMemo(
     () => people.find((p) => p.staffId === editingStaffId) || null,
@@ -406,17 +432,26 @@ export default function PeoplePage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {people.map((p) => {
+                {currentPeople.map((p) => {
                   const emp = p.employment;
                   const needsSetup = emp == null;
+                  const awaitingExit = needsExitDate(p);
                   return (
-                    <tr key={p.staffId} className={needsSetup ? 'bg-warning-50/40' : ''}>
+                    <tr
+                      key={p.staffId}
+                      className={needsSetup || awaitingExit ? 'bg-warning-50/40' : ''}
+                    >
                       <td className="whitespace-nowrap px-4 py-3">
                         <div className="flex items-center gap-2">
                           <span className="font-medium text-gray-900">{p.name || 'Team member'}</span>
                           {needsSetup && (
                             <Badge variant="warning" className="inline-flex items-center gap-1">
                               <IconWarning /> Needs setup
+                            </Badge>
+                          )}
+                          {awaitingExit && (
+                            <Badge variant="warning" className="inline-flex items-center gap-1">
+                              <IconWarning /> Login disabled — record exit date
                             </Badge>
                           )}
                         </div>
@@ -434,10 +469,10 @@ export default function PeoplePage() {
                         {isOwner && (
                           <Button
                             size="sm"
-                            variant={needsSetup ? 'primary' : 'secondary'}
+                            variant={needsSetup || awaitingExit ? 'primary' : 'secondary'}
                             onClick={() => setEditingStaffId(p.staffId)}
                           >
-                            {needsSetup ? 'Set up' : 'Edit'}
+                            {needsSetup ? 'Set up' : awaitingExit ? 'Set exit date' : 'Edit'}
                           </Button>
                         )}
                       </td>
@@ -447,6 +482,37 @@ export default function PeoplePage() {
               </tbody>
             </table>
           </div>
+        </Card>
+      )}
+
+      {formerPeople.length > 0 && (
+        <Card className="mt-6" padding="none">
+          <div className="border-b border-gray-100 px-4 py-3">
+            <h2 className="text-sm font-semibold text-gray-900">Former team members</h2>
+            <p className="mt-0.5 text-xs text-gray-500">
+              Their exit is recorded, so they no longer appear on the attendance register.
+            </p>
+          </div>
+          <ul className="divide-y divide-gray-100">
+            {formerPeople.map((p) => (
+              <li key={p.staffId} className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <span className="text-sm text-gray-600">{p.name || 'Team member'}</span>
+                  <span className="ml-2 text-xs capitalize text-gray-400">{p.role || ''}</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="whitespace-nowrap text-xs text-gray-500">
+                    Left {formatDate(p.employment?.exitedOn)}
+                  </span>
+                  {isOwner && (
+                    <Button size="sm" variant="ghost" onClick={() => setEditingStaffId(p.staffId)}>
+                      Edit
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
         </Card>
       )}
 
