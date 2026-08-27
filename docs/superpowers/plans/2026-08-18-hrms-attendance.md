@@ -781,7 +781,7 @@ export function finaliseEntries(entries, wageBasisByStaffId, dutyStartByStaffId)
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && node --test src/services/attendanceLock.service.test.js`
-Expected: PASS — 12 tests
+Expected: PASS — 11 tests (3 in `minutesBetween`, 8 in `finaliseEntries`)
 
 - [ ] **Step 5: Commit**
 
