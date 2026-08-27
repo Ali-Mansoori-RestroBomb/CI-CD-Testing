@@ -66,3 +66,27 @@ test('a bill straddling the window boundary counts once, on the day it opened �
   assert.equal(after.totals.orders, 0, 'the bill belongs to the earlier window, not this one');
   assert.equal(after.totals.revenue, 0);
 });
+
+test('byPayment is bill-level, not round-level — a multi-round cash bill is ONE order', async () => {
+  // Live mismatch on Jalaram Dashboard: "Orders: 4" next to "Cash · 10 ord" for the
+  // same Today window — byPayment summed $sum:1 per ROUND while totals/byChannel
+  // already counted per BILL, so a table with several rounds inflated its own
+  // payment method's order count every time it added one.
+  const rid = new mongoose.Types.ObjectId();
+  const now = new Date();
+  const sessionId = new mongoose.Types.ObjectId();
+  await Order.create([
+    { restaurantId: rid, sessionId, orderNumber: 'P-1', orderType: 'dine_in', tableType: 'dine_in',
+      status: 'served', paymentMethod: 'cash', total: 100, createdAt: now, items: [{ name: 'A', quantity: 1, price: 100 }] },
+    { restaurantId: rid, sessionId, orderNumber: 'P-1-2', orderType: 'dine_in', tableType: 'dine_in',
+      status: 'served', paymentMethod: 'cash', total: 50, createdAt: now, items: [{ name: 'B', quantity: 1, price: 50 }] },
+    { restaurantId: rid, sessionId, orderNumber: 'P-1-3', orderType: 'dine_in', tableType: 'dine_in',
+      status: 'served', paymentMethod: 'cash', total: 25, createdAt: now, items: [{ name: 'C', quantity: 1, price: 25 }] },
+  ]);
+  const start = new Date(now.getTime() - 3600e3);
+  const end = new Date(now.getTime() + 3600e3);
+  const s = await computeTodaySummary(rid, { start, end });
+  assert.equal(s.totals.orders, 1, 'one bill');
+  assert.equal(s.byPayment.cash.orders, 1, 'one bill in the cash bucket too, not 3 rounds');
+  assert.equal(s.byPayment.cash.revenue, 175, 'revenue still sums every round');
+});
