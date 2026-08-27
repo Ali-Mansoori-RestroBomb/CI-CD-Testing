@@ -277,13 +277,21 @@ cron is therefore primary, and drawer close is an accelerator.
 
 ### Permissions
 
-One new `hr` module in `server/src/config/modules.js`, segments `attendance`, `people`,
-`wages`, and `payroll` added by C. That layer **restricts, never grants** — the role gate
-on each route still runs beneath it.
+One new `hr` module in `server/src/config/modules.js` with a **single segment, `hr`** —
+same key as the module, matching `ops` and `inventory`. That layer **restricts, never
+grants**; the role gate on each route still runs beneath it.
 
-`wages` is separate from `people` so a manager can run attendance without seeing what the
-team earns. Compensation is therefore protected twice: by permission, and structurally by
-living in its own collection.
+The single segment is load-bearing. `moduleForPath` keys off the first path segment after
+the restaurant id, which for every `/hr/*` route is `hr`. The `ops` module carries a
+comment recording this exact bug — it once declared `processes` and `today` as segments,
+which "could never be looked up, so the permission lookup missed every time and the
+tick-box enforced nothing." Sub-path names must be `actions`, never segments.
+
+**Wage visibility is a role gate, not a tick-box**, because the permission model cannot
+express it: `hr:view` grants every GET in the module, so a tick cannot hide one column.
+Wage-bearing endpoints are `requireOwner`, and the people list projects wage fields out
+for non-owners. Compensation is protected by role and structurally by living in its own
+collection — deliberately not by a tick that could not enforce it.
 
 ### Plan gating
 

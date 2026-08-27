@@ -229,7 +229,7 @@ lands.
 | `POST` | `/:rid/hr/attendance/:date/reopen` | **owner** |
 | `GET` | `/:rid/hr/attendance?from=&to=` | owner or manager |
 | `GET` | `/:rid/hr/people` | owner or manager |
-| `PUT` | `/:rid/hr/people/:staffId` | owner or manager |
+| `PUT` | `/:rid/hr/people/:staffId` | **owner** — carries wage fields |
 
 All additionally behind `requireActivePlan` + `requirePlanFeature('hr')`.
 
@@ -241,13 +241,29 @@ in, and it is owner-only.
 
 ## Permissions
 
-A new `hr` module in `server/src/config/modules.js`, with segments `attendance`, `people`,
-and `wages`. `payroll` is added by C. That layer **restricts, never grants** — the role gate
-on each route still runs beneath it.
+A new `hr` module in `server/src/config/modules.js` with **one segment, `hr`** — the same
+key as the module itself, matching `ops` and `inventory`.
 
-`wages` is separate from `people` so a manager can run attendance without seeing what the
-team earns. Combined with `StaffEmployment` living in its own collection, compensation is
-protected structurally and by permission, not by a projection somebody has to remember.
+This is not cosmetic. `moduleForPath` keys off `parts[1]`, the first path segment after the
+restaurant id, which for every `/hr/*` route is literally `hr`. The `ops` module carries a
+comment recording exactly this bug: it originally declared `processes` and `today` as
+segments, "could never be looked up, so the permission lookup missed every time and the
+tick-box enforced nothing." Declaring `attendance`, `people` or `wages` as segments would
+repeat it — three tick-boxes that silently enforce nothing, which is worse than not
+offering them.
+
+Finer control comes from `actions`, which map an HTTP verb and a path regex to a write
+power handed back on top of view-only.
+
+**Wage visibility is a role gate, not a module tick.** The permission model cannot express
+it: ticking `hr:view` grants *every* GET in the module, so there is no way to let a manager
+read the team list while hiding the wage column. Wage-bearing endpoints are therefore
+`requireOwner`, and `GET /:rid/hr/people` projects `wageBasis` and `wageAmount` out of its
+response unless the caller is the owner. Combined with `StaffEmployment` being its own
+collection, compensation is protected by role and structurally — but deliberately not by a
+tick-box that could not enforce it.
+
+`payroll` is added as an action set by C.
 
 ## Plan gating
 
