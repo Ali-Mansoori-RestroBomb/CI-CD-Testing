@@ -169,6 +169,24 @@ export const MODULES = [
     actions: [],
   },
   {
+    key: 'hr',
+    label: 'HR & attendance',
+    hint: 'Employee records, duty timings, daily attendance register',
+    // ONE segment, named for the module — same as `ops` and `inventory`.
+    // `moduleForPath` keys off parts[1], the first path segment after the
+    // restaurant id, which for every /hr/* route is literally 'hr'. Declaring
+    // 'attendance' or 'people' here would repeat the bug documented on `ops`:
+    // they could never be looked up, so the tick-box would enforce nothing.
+    segments: [
+      { key: 'hr', label: 'HR & attendance' },
+    ],
+    actions: [
+      { key: 'mark', label: 'Mark attendance', match: [
+        ['PATCH', /^\/[^/]+\/hr\/attendance\/[^/]+$/],
+      ] },
+    ],
+  },
+  {
     key: 'settings',
     label: 'Settings',
     hint: 'Restaurant settings, printers, payments, data',
