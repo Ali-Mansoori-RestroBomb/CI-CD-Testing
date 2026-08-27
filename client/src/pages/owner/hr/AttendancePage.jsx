@@ -125,17 +125,29 @@ function AttendanceRow({ entry, person, locked, onFieldSave, saving, rowError })
   useEffect(() => { setOutTime(entry.outTime || ''); }, [entry.outTime]);
   useEffect(() => { setShiftCount(entry.shiftCount ?? ''); }, [entry.shiftCount]);
 
-  const commitTime = (field, value, original) => {
+  // `onFieldSave` resolves `true`/`false` (task-15 review, Important 1): a
+  // failed save must not leave the input still showing the manager's typed
+  // value, which reads as "saved" with only a small red line to notice
+  // otherwise. Revert to the entry's own (pre-edit) value on failure — the
+  // status buttons don't need this because their active state is driven
+  // straight from `entry.status`, but these three inputs have their own
+  // local draft state that a failure never otherwise touches.
+  const commitTime = async (field, value, original) => {
     const next = value || null;
     if (next === (original || null)) return; // untouched — no network call
-    onFieldSave(entry.staffId, { [field]: next });
+    const ok = await onFieldSave(entry.staffId, { [field]: next });
+    if (!ok) {
+      if (field === 'inTime') setInTime(entry.inTime || '');
+      else setOutTime(entry.outTime || '');
+    }
   };
 
-  const commitShiftCount = () => {
+  const commitShiftCount = async () => {
     const next = shiftCount === '' ? null : Number(shiftCount);
     const original = entry.shiftCount ?? null;
     if (next === original) return;
-    onFieldSave(entry.staffId, { shiftCount: next });
+    const ok = await onFieldSave(entry.staffId, { shiftCount: next });
+    if (!ok) setShiftCount(entry.shiftCount ?? '');
   };
 
   return (
@@ -384,15 +396,20 @@ export default function AttendancePage() {
   // made against.
   const registerDate = dayData?.date || date;
 
+  // Returns `true`/`false` (task-15 review, Important 1) so a row can revert
+  // an input's local draft when a save fails, rather than leaving a typed
+  // value on screen with no persisted match behind it.
   const handleFieldSave = useCallback(async (staffId, fields) => {
-    if (!restaurantId) return;
+    if (!restaurantId) return false;
     setSavingId(staffId);
     setRowErrors((prev) => ({ ...prev, [staffId]: '' }));
     try {
       const res = await patchDay(restaurantId, registerDate, [{ staffId, ...fields }]);
       setDayData((prev) => (prev ? { ...prev, status: res.status ?? prev.status, entries: res.entries ?? prev.entries } : prev));
+      return true;
     } catch (err) {
       setRowErrors((prev) => ({ ...prev, [staffId]: err?.response?.data?.error || 'Could not save this change.' }));
+      return false;
     } finally {
       setSavingId(null);
     }

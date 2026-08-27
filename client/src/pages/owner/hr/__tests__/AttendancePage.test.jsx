@@ -24,8 +24,21 @@ vi.mock('../../../../api/hr.js', () => ({
 // "a locked day ... offers re-open" expects the owner-only Re-open control,
 // which an unauthenticated `role` cannot show without abandoning "show it
 // only to owners" (task-15-brief.md's contract detail) altogether.
+//
+// EXTENDED (task-15 review, Important 2): `role` is now mutable via
+// `vi.hoisted` rather than baked into the factory — exactly the pattern
+// `OpsPage.test.jsx` uses for its own "Build tab (task-8 review round 2,
+// Important 5)" block, added there because mutation testing proved deleting
+// the analogous `canBuild` role check passed every existing test in that
+// file. Every test here still gets `role: 'owner'` by default (reset in
+// `beforeEach`); the "Re-open gate" block below swaps it to exercise the
+// non-owner branch, which no test in this file had before.
+const { getMockUser, setMockUser } = vi.hoisted(() => {
+  let user = { restaurantId: 'rest1', role: 'owner' };
+  return { getMockUser: () => user, setMockUser: (u) => { user = u; } };
+});
 vi.mock('../../../../store/authStore.js', () => ({
-  useAuthStore: (sel) => sel({ user: { restaurantId: 'rest1', role: 'owner' } }),
+  useAuthStore: (sel) => sel({ user: getMockUser() }),
 }));
 
 import * as hrApi from '../../../../api/hr.js';
@@ -48,6 +61,10 @@ beforeEach(() => {
     { staffId: 'S1', name: 'Ramesh', role: 'kitchen', employment: { dutyStart: '09:00' } },
     { staffId: 'S2', name: 'Sunita', role: 'cashier', employment: { dutyStart: '09:00' } },
   ]);
+  // Reset to the default every test in this file (before the "Re-open gate"
+  // block) relied on implicitly — a test that calls `setMockUser` must not
+  // leak its role into whichever test runs next.
+  setMockUser({ restaurantId: 'rest1', role: 'owner' });
 });
 
 describe('AttendancePage', () => {
@@ -80,5 +97,24 @@ describe('AttendancePage', () => {
     render(<AttendancePage />);
     expect(await screen.findByRole('button', { name: /re-open/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /mark ramesh absent/i })).not.toBeInTheDocument();
+  });
+});
+
+// ADDITION (task-15 review, Important 2): the test above only ever proves an
+// owner sees Re-open — it says nothing about a non-owner NOT seeing it, so a
+// deleted role check at AttendancePage.jsx would pass every case above
+// unnoticed. Mirrors `OpsPage.test.jsx`'s "Build tab (task-8 review round 2,
+// Important 5)" block, which exists for the identical reason on that page's
+// own `canBuild` check.
+describe('Re-open gate (task-15 review, Important 2)', () => {
+  test('hides Re-open from a non-owner on a locked day', async () => {
+    setMockUser({ restaurantId: 'rest1', role: 'manager' });
+    hrApi.getDay.mockResolvedValue(day({ status: 'locked' }));
+    render(<AttendancePage />);
+    // Wait for the locked day to actually render (Ramesh's read-only status
+    // badge) before asserting an absence — otherwise a still-loading page
+    // would pass this assertion for the wrong reason.
+    expect(await screen.findByText('Ramesh')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /re-open/i })).toBeNull();
   });
 });
