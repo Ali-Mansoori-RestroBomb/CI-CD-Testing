@@ -199,3 +199,38 @@ export async function reopenDay(req, res, next) {
     return next(err);
   }
 }
+
+const MAX_RANGE_DAYS = 92;
+const toYmd = (d) => new Date(d).toISOString().slice(0, 10);
+
+/**
+ * The month view: people down the side, dates across the top, drawn client-side
+ * from this. Project C reads the same range to calculate a payroll period.
+ */
+export async function monthGrid(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const from = parseDateParam(req.query?.from);
+    const to = parseDateParam(req.query?.to);
+    if (!from || !to) return res.status(400).json({ error: 'from and to must be YYYY-MM-DD' });
+    if (to < from) return res.status(400).json({ error: 'to must not be before from' });
+
+    const span = Math.round((to - from) / 86400000) + 1;
+    if (span > MAX_RANGE_DAYS) {
+      return res.status(400).json({ error: `Range must be ${MAX_RANGE_DAYS} days or fewer` });
+    }
+
+    const docs = await DailyAttendance.find({ restaurantId, date: { $gte: from, $lte: to } })
+      .sort({ date: 1 })
+      .lean();
+
+    return res.json({
+      from: req.query.from,
+      to: req.query.to,
+      days: docs.map((d) => ({ date: toYmd(d.date), status: d.status, entries: d.entries })),
+    });
+  } catch (err) {
+    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
+    return next(err);
+  }
+}
