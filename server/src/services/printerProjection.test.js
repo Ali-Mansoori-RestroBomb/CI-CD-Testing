@@ -100,11 +100,8 @@ describe('PRINT_ORDER_FIELDS covers everything the bill builders read off an ord
     for (const m of sources.matchAll(/\b(?:o|order|first)\??\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
       referenced.add(m[1]);
     }
-    // `_id` always comes back from Mongoose; `toObject` is a document method;
-    // `billedByName` is read defensively but is not yet a real field on Order
-    // (Order does not persist who settled it — prints blank by design, not by
-    // a dropped projection).
-    for (const skip of ['_id', 'toObject', 'billedByName']) referenced.delete(skip);
+    // `_id` always comes back from Mongoose; `toObject` is a document method.
+    for (const skip of ['_id', 'toObject']) referenced.delete(skip);
 
     const selected = new Set(PRINT_ORDER_FIELDS.split(/\s+/));
     const missing = [...referenced].filter((f) => !selected.has(f)).sort();

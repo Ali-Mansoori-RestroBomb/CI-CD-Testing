@@ -64,16 +64,15 @@ export const PRINT_RESTAURANT_FIELDS = [
  * `manualDiscount` missing from the same query too — the exact class of bug
  * `printerProjection.test.js` exists to catch, just on the Order side this time.
  *
- * `billedByName` and KOT-only fields (kotPrints, staffName) are deliberately not
- * in this list — the former isn't a real field on Order yet (prints blank by
- * design), the latter belong to the KOT reprint path, which already fetches the
- * full, unrestricted order document.
+ * KOT-only fields (kotPrints, staffName) are deliberately not in this list —
+ * they belong to the KOT reprint path, which already fetches the full,
+ * unrestricted order document.
  */
 export const PRINT_ORDER_FIELDS = [
   'orderNumber', 'tokenNumber', 'checkNumber',
   'orderType', 'status', 'createdAt',
   'items', 'subtotal', 'total', 'charges', 'roundOff',
-  'customerName', 'tableNumber',
+  'customerName', 'tableNumber', 'billedByName',
   'delivery', 'deliveryCharge', 'isTakeaway', 'dataOrigin',
   'appliedOffer', 'appliedCombos', 'manualDiscount',
   'payment', 'billing',
@@ -705,9 +704,11 @@ export function buildEscPosSessionInvoice({
     const seatLabel = table?.tableNumber != null ? `${titled}: ${table.tableNumber}` : titled;
     parts.push(rowLineBoldRight(`Date: ${dateOnly}`, seatLabel, cols));
     parts.push(bufLine(now.toLocaleTimeString('en-IN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false })));
-    // Cashier has nowhere to read from yet — Order does not persist who
-    // punched or settled it — so this prints blank until that exists. The
-    // label still prints, so the column stays aligned rather than vanishing.
+    // billedByName is the staff who PUNCHED the order (Order.billedByName,
+    // snapshotted at creation) — not necessarily who's settling it now. Prints
+    // blank for an order created before this field existed, or from the
+    // unauthenticated diner endpoint. The label still prints either way, so
+    // the column stays aligned rather than vanishing.
     parts.push(rowLine(`Cashier: ${first.billedByName || ''}`.trimEnd(), `Bill No.: ${first.tokenNumber ?? checkNo}`, cols));
   } else {
     if (layout.showCustomerInfo !== false && first.customerName) {

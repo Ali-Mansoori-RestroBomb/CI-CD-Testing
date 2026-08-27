@@ -1227,6 +1227,12 @@ export async function createManualOrder(req, res, next) {
         isCounterOrDelivery: isCounter || isDelivery,
       }),
       isTakeaway: isCounter ? Boolean(isTakeawayBody) : false,
+      // Who punched it — the "Cashier:" line on the classic bill has always read
+      // this field defensively and printed blank, because nothing ever set it.
+      // Snapshotted at punch time, not looked up at print time: a captain who
+      // renames themselves (or leaves) tomorrow must not rewrite who rang a
+      // bill that already printed.
+      billedByName: req.user?.name || undefined,
       customerName: customerName ? String(customerName).trim().slice(0, 100) : undefined,
       customerPhone: customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined,
       items: orderItems,
