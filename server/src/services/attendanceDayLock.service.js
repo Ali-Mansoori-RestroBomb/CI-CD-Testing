@@ -38,24 +38,39 @@ export async function lockDay(restaurantId, date, { lockedBy = null, lockedByNam
 }
 
 /**
- * Lock every restaurant's previous business day.
+ * Lock every restaurant's stale drafts — every draft dated before today's
+ * business date, not just yesterday's. A manager who backfills last Sunday's
+ * register on Monday (or later still) must have that day lock at the next
+ * boundary sweep same as any other; leaving only "yesterday" bound left every
+ * older draft editable forever.
  *
  * Deliberately NOT gated on any plan feature. Drawer close — the other lock
  * trigger — sits behind `requirePlanFeature('shiftReports')`, which is false on
  * the base tier; if this swept only stores with the register, base-tier
  * attendance would stay editable for ever. This is the primary mechanism and
  * drawer close is merely an accelerator.
+ *
+ * Excludes suspended restaurants, matching `startDigestCron` (cron.service.js).
+ *
+ * Idempotent: `lockDay` only ever matches `status: 'draft'`, so a day already
+ * locked by an earlier sweep (or by drawer close) is simply skipped.
  */
 export async function lockYesterdayForAllRestaurants(now = new Date()) {
   const today = new Date(businessDateIST(now));
-  const yesterday = new Date(today.getTime() - 86400000);
 
-  const restaurants = await Restaurant.find({}).select('_id').lean();
+  const restaurants = await Restaurant.find({ isSuspended: { $ne: true } }).select('_id').lean();
   let locked = 0;
   for (const r of restaurants) {
     try {
-      const doc = await lockDay(r._id, yesterday, { lockedBy: null, lockedByName: 'system' });
-      if (doc) locked += 1;
+      const staleDrafts = await DailyAttendance.find({
+        restaurantId: r._id,
+        status: 'draft',
+        date: { $lt: today },
+      }).select('date').lean();
+      for (const draft of staleDrafts) {
+        const doc = await lockDay(r._id, draft.date, { lockedBy: null, lockedByName: 'system' });
+        if (doc) locked += 1;
+      }
     } catch (err) {
       // One restaurant's bad data must not stop the sweep for everyone else.
       console.error(`[attendance-lock] ${r._id}:`, err.message);
@@ -66,7 +81,8 @@ export async function lockYesterdayForAllRestaurants(now = new Date()) {
 
 /**
  * Lock a day as an accelerator when the cash drawer closes — see
- * drawerClose.service.js's buildCloseReportFields, the only caller.
+ * shift.controller.js's closeShift, the only caller (fires AFTER the
+ * ShiftReport save, beside markAutoSatisfied, with the closer's identity).
  *
  * Swallows everything, including a missing/invalid restaurantId or date.
  * Closing a cash drawer is the operator's end-of-night ritual, reconciling

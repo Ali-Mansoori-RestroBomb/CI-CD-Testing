@@ -58,4 +58,38 @@ describe('lockYesterdayForAllRestaurants', () => {
     const second = await lockYesterdayForAllRestaurants(now);
     assert.equal(second.locked, 0);
   });
+
+  // B2 (final review, blocking): the previous implementation derived a single
+  // `yesterday` and locked only that date, so a draft older than yesterday —
+  // the ordinary case of a manager backfilling last Sunday on Monday, or
+  // later — stayed editable forever.
+  test('locks a two-day-old draft too, not just yesterday', async () => {
+    const r = await makeRestaurant('growth');
+    const now = new Date('2026-08-19T02:00:00.000Z'); // 07:30 IST on the 19th
+    await DailyAttendance.create({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 17)), entries: [] }); // 2 days old
+    await DailyAttendance.create({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 18)), entries: [] }); // yesterday
+    await DailyAttendance.create({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 19)), entries: [] }); // today
+
+    const { locked } = await lockYesterdayForAllRestaurants(now);
+    assert.equal(locked, 2);
+
+    const twoDaysAgo = await DailyAttendance.findOne({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 17)) });
+    const yesterday = await DailyAttendance.findOne({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 18)) });
+    const today = await DailyAttendance.findOne({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 19)) });
+    assert.equal(twoDaysAgo.status, 'locked');
+    assert.equal(yesterday.status, 'locked');
+    assert.equal(today.status, 'draft');
+  });
+
+  test('excludes a suspended restaurant, matching startDigestCron', async () => {
+    const r = await makeRestaurant('growth');
+    await Restaurant.updateOne({ _id: r._id }, { $set: { isSuspended: true } });
+    const now = new Date('2026-08-19T02:00:00.000Z');
+    await DailyAttendance.create({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 18)), entries: [] });
+
+    const { locked } = await lockYesterdayForAllRestaurants(now);
+    assert.equal(locked, 0);
+    const doc = await DailyAttendance.findOne({ restaurantId: r._id });
+    assert.equal(doc.status, 'draft');
+  });
 });
