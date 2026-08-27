@@ -16,7 +16,7 @@ export const GROUP_ROLE_PRESETS = {
     title: 'CEO',
     permissions: [
       'overview', 'reports', 'finance', 'finance:approve',
-      'offers', 'offers:publish', 'branches:enter',
+      'offers', 'offers:publish', 'operations', 'branches:enter',
     ],
     branchRole: 'owner',
     branchPermissions: [],   // an owner is unrestricted inside a branch
@@ -60,13 +60,23 @@ export const GROUP_ROLE_PRESETS = {
     permissions: [
       'overview',
       'reports:sales', 'reports:leaderboard', 'reports:payments',
+      // The chain-level counterpart to `ops` below. Without BOTH, a COO either
+      // cannot see the Operations screen at all (missing this) or sees it and
+      // gets 403 the moment they touch a branch (missing that) — the module
+      // and the branch tick are two different layers and both are needed.
+      'operations',
       'branches:enter',
     ],
     branchRole: 'custom',
     // `aggregator` is its own module, so it has to be granted deliberately.
     // A COO needs pause/resume when the kitchen is underwater; nobody else
     // scoped to orders should inherit Swiggy/Zomato connect.
-    branchPermissions: ['orders', 'inventory', 'team', 'reports', 'aggregator'],
+    // `ops` is what lets a COO assign work inside a branch and review what
+    // comes back. Without it this allow-list 403s every /ops/* route, so the
+    // whole assigned-tasks feature is unreachable for the one role it was
+    // built for. Presets are SEEDS copied at member creation, not links —
+    // adding it here does not move a COO who already exists.
+    branchPermissions: ['orders', 'inventory', 'team', 'reports', 'aggregator', 'ops'],
   },
 
   rnd: {

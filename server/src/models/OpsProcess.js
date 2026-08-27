@@ -23,7 +23,7 @@ export const OPS_PROOFS = ['none', 'note', 'photo'];
 
 /** Same enum as Staff.role. Assignment rides on the existing people concept so
  *  HRMS extends it later instead of colliding with a second one. */
-const STAFF_ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant', 'custom'];
+export const STAFF_ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant', 'custom'];
 
 const RecurrenceSchema = new Schema({
   kind: { type: String, enum: RECURRENCE_KINDS, required: true },
@@ -33,7 +33,7 @@ const RecurrenceSchema = new Schema({
   startDate: { type: String, default: undefined },
 }, { _id: false });
 
-const AssigneeSchema = new Schema({
+export const AssigneeSchema = new Schema({
   kind: { type: String, enum: ['role', 'staff'], default: 'role' },
   role: { type: String, enum: STAFF_ROLES, default: undefined },
   staffId: { type: Schema.Types.ObjectId, ref: 'Staff', default: undefined },

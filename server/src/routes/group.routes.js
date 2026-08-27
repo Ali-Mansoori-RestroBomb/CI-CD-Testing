@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, requireGroupContext } from '../middleware/auth.middleware.js';
 import { enforceGroupPermissions, requireChainOwner } from '../middleware/groupPermissions.middleware.js';
+import { listGroupTasks, createGroupTask, getGroupCompliance, createGroupAward, listGroupAwards, listBranchStaff, reviewGroupTask, updateGroupTask } from '../controllers/groupOperations.controller.js';
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupOfferItems, previewGroupOfferMatch, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
 import * as groupTarget from '../controllers/groupTarget.controller.js';
@@ -48,6 +49,21 @@ router.get('/group/reports/offers', ...chainGate, getGroupOffersReport);
 router.get('/group/reports/leaderboard', ...chainGate, getGroupLeaderboard);
 router.get('/group/reports/payments', ...chainGate, getGroupPaymentsReport);
 router.get('/group/reports/export/:report', ...chainGate, exportGroupReport);
+
+/**
+ * Operations. Declared in groupModules.js in the SAME commit as these routes —
+ * the governance guard computes the hollow set from the live router and
+ * compares it against the module list in both directions, so a module without
+ * a route (or a route without a module) fails the build.
+ */
+router.get('/group/operations/tasks', ...chainGate, listGroupTasks);
+router.post('/group/operations/tasks', ...chainGate, createGroupTask);
+router.get('/group/operations/compliance', ...chainGate, getGroupCompliance);
+router.get('/group/operations/awards', ...chainGate, listGroupAwards);
+router.get('/group/operations/staff', ...chainGate, listBranchStaff);
+router.patch('/group/operations/tasks/:taskId', ...chainGate, updateGroupTask);
+router.post('/group/operations/tasks/:taskId/review', ...chainGate, reviewGroupTask);
+router.post('/group/operations/awards', ...chainGate, createGroupAward);
 router.get('/group/offers', ...chainGate, getGroupOffers);
 router.post('/group/offers', ...chainGate, createGroupOffers);
 router.patch('/group/offers/toggle', ...chainGate, toggleGroupOffers);

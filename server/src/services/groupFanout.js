@@ -8,7 +8,12 @@ import Restaurant from '../models/Restaurant.js';
 export async function forEachBranch(group, fn, opts = {}) {
   const links = group.branches || [];
   const ids = links.map((l) => l.restaurantId);
-  const restos = await Restaurant.find({ _id: { $in: ids } }).select('name city settings gstin').lean();
+  // `flags` is in this list because every chain feature that has to know
+  // whether a branch has opted into something reads it here. Without it,
+  // `restaurant.flags?.ops` is undefined for EVERY branch, and a chain that is
+  // using Operations reports as a chain that never turned it on — a wrong
+  // answer that looks like a working screen.
+  const restos = await Restaurant.find({ _id: { $in: ids } }).select('name city settings gstin flags').lean();
   const byId = new Map(restos.map((r) => [String(r._id), r]));
 
   return Promise.all(links.map(async (link) => {
