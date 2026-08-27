@@ -9,6 +9,7 @@ import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTabl
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
 import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
+import { areaPrintersFor } from '../utils/areaPrinters.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { isValidPhone, isValidCustomerName, normalizePhone } from '../utils/phone.js';
@@ -806,9 +807,14 @@ export async function postPrintInvoice(req, res, next) {
       paymentInfo,
       billSummary,
     });
+    // Same fix as printOrderEscpos in order.controller.js: this was hardcoded
+    // to the generic 'bill' key, bypassing service-area routing on the manual
+    // "print invoice" path while settle (a few hundred lines below, using the
+    // same table object) already resolved it correctly.
+    const { billKey } = areaPrintersFor({ serviceArea: table?.floorOrWing }, restaurant);
     await queuePrintJob(restaurantId, escBuf, {
       type: 'invoice',
-      printerKey: 'bill',
+      printerKey: billKey,
       label: `Invoice #${invoiceNumber}`,
     });
     return res.json({ success: true, message: 'Invoice queued for print' });
@@ -1318,9 +1324,13 @@ export async function markBillDone(req, res, next) {
               paymentInfo: invoiceResult.paymentInfo,
               billSummary: invoiceResult.billSummary,
             });
+            // The bill follows the table's service area (a hall/counter), same as
+            // the auto-print on punch — otherwise an AC Hall table's customer bill
+            // (often THE bill, on "Settle & print") prints at the main counter.
+            const { billKey } = areaPrintersFor({ serviceArea: table.floorOrWing }, invoiceResult.restaurant);
             await queuePrintJob(restaurantId, escBuf, {
               type: 'invoice',
-              printerKey: 'bill',
+              printerKey: billKey,
               label: `Invoice #${invoiceResult.invoiceNumber} (settle)`,
             });
           }

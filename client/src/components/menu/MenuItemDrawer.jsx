@@ -28,7 +28,6 @@ const BLANK = {
   prepTime: 10,
   sortOrder: 0,
   courseOrder: 3,
-  stationName: '',
   priceVariants: [],
   variantType: '',
   ingredients: '',
@@ -68,7 +67,6 @@ function seedFromItem(item, mode) {
     prepTime: item.prepTime ?? 10,
     sortOrder: item.sortOrder ?? 0,
     courseOrder: item.courseOrder ?? 3,
-    stationName: item.stationName || '',
     priceVariants: Array.isArray(item.priceVariants) && item.priceVariants.length > 0
       ? item.priceVariants.map((v) => ({
           key: v.key,
@@ -373,7 +371,6 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       prepTime: Number(form.prepTime) || 10,
       sortOrder: Number(form.sortOrder) || 0,
       courseOrder: Number(form.courseOrder) || 3,
-      stationName: form.stationName?.trim() || undefined,
       imageUrl: form.imageUrl || undefined,
       priceVariants: priceVariants && priceVariants.length > 0 ? priceVariants : undefined,
       variantType: form.variantType && ['portion', 'zone', 'serving', 'piece', 'custom'].includes(form.variantType) ? form.variantType : undefined,
@@ -1231,21 +1228,6 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                     </select>
                   </div>
                 </div>
-                {restaurant?.settings?.kitchen?.stations?.length > 0 && (
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-700">{labels.station} (optional)</label>
-                    <select
-                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
-                      value={form.stationName}
-                      onChange={(e) => patchForm((p) => ({ ...p, stationName: e.target.value }))}
-                    >
-                      <option value="">Auto (based on {labels.course.toLowerCase()})</option>
-                      {restaurant.settings.kitchen.stations.map((s) => (
-                        <option key={s.name} value={s.name}>{s.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input

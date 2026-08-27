@@ -195,7 +195,7 @@ export const ALL_PERMISSION_KEYS = MODULES.flatMap((m) => [
  * mid-service.
  */
 export const MODULE_NAV_PATHS = {
-  orders: ['/orders', '/take-order', '/qsr-pos', '/table-map', '/tables', '/ordering-flow', '/captain', '/kitchen', '/prep-today'],
+  orders: ['/orders', '/take-order', '/qsr-pos', '/table-map', '/tables', '/ordering-flow', '/captain', '/kitchen', '/prep-today', '/waitlist'],
   menu: ['/menu', '/menu/upsell', '/menu/intelligence', '/menu/service-slots', '/offers', '/combo-templates', '/menu-doctor'],
   inventory: ['/inventory'],
   reports: ['/reports', '/analytics', '/brain'],

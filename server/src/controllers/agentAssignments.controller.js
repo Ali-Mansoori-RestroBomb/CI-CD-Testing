@@ -31,7 +31,7 @@ export async function getAgentAssignments(req, res, next) {
 
     const restaurant = await Restaurant.findOne(
       { $or: [{ 'printAgents.token': agentToken }, { printAgentToken: agentToken }] },
-      'name settings.kitchen.stations printAgents'
+      'name settings.kitchen.stations settings.serviceAreas printAgents'
     ).lean();
     if (!restaurant) return res.status(401).json({ error: 'unknown agent token' });
 
@@ -43,7 +43,14 @@ export async function getAgentAssignments(req, res, next) {
     res.json({
       restaurantName: restaurant.name,
       deviceLabel: mine?.deviceLabel || null,
-      printers: printerRoles(restaurant.settings?.kitchen?.stations).map((r) => ({
+      // Service areas are handed over too: a hall or counter has a printer of its
+      // own, and the agent is the only place a physical printer gets bound to a key.
+      // Omit them and an owner can route a bill to `area-ac-hall-1` that no device
+      // will ever claim — it would reroute to the main kitchen, silently.
+      printers: printerRoles(
+        restaurant.settings?.kitchen?.stations,
+        restaurant.settings?.serviceAreas,
+      ).map((r) => ({
         key: r.key,
         label: r.label,
         hint: r.hint,

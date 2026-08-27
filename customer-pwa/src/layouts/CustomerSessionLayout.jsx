@@ -62,6 +62,7 @@ import WaterNudgeBanner from '../components/menu/WaterNudgeBanner.jsx';
 import { NotificationPrePermissionModal, NotificationRecoveryBanner } from '../components/NotificationMarketingBanner.jsx';
 import ReviewModal from '../components/menu/ReviewModal.jsx';
 import ItemDetailSheet from '../components/menu/ItemDetailSheet.jsx';
+import CategoryJumpSheet from '../components/menu/CategoryJumpSheet.jsx';
 import MenuItemCardSkeleton from '../components/menu/MenuItemCardSkeleton.jsx';
 import { CustomerSessionContext } from '../context/CustomerSessionContext.jsx';
 import BottomNav from '../components/BottomNav.jsx';
@@ -159,6 +160,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [moodSelected, setMoodSelected] = useState('');
   const [activeCategory, setActiveCategory] = useState('');
   const [vegFilter, setVegFilter] = useState('all');
+  /** Published by MenuTab: { categories, jumpTo }. Null on tabs that have no sections. */
+  const [categoryJump, setCategoryJump] = useState(null);
+  const [categorySheetOpen, setCategorySheetOpen] = useState(false);
   const [dishSummary, setDishSummary] = useState({
     dishSummaries: [],
     restaurantRating: { avgStars: 0, reviewCount: 0 },
@@ -2286,6 +2290,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     handlePayBillOnline,
     paymentConfig: menu?.paymentConfig,
     activeOffers: menu?.activeOffers ?? [],
+    // Display cards for the menu-page offers strip. Absent unless the store is
+    // opted into flags.offersOnMenu, in which case OffersStrip renders nothing.
+    menuOffers: menu?.menuOffers ?? [],
     upsellConfig: menu?.upsell ?? null,
     setLastCheckoutSuggestions,
     offerCode,
@@ -2305,6 +2312,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     handleOrderAgain,
     handleAskMoreFromSuggestions,
     sessionBasePath,
+    registerCategoryJump: setCategoryJump,
     isCounter: tableInfo?.isCounter === true,
     labels: getLabels(menu?.segment),
     takeawayEnabled: menu?.takeawayEnabled === true,
@@ -2657,6 +2665,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           first, the arrow slid underneath them. */}
       <PullIndicator state={pull.state} distance={pull.distance} />
       <ReviewModal dish={reviewModalDish} onClose={() => setReviewModalDish(null)} />
+      <CategoryJumpSheet
+        open={categorySheetOpen}
+        categories={categoryJump?.categories ?? []}
+        activeCategory={activeCategory}
+        onJump={(cat) => categoryJump?.jumpTo?.(cat)}
+        onClose={() => setCategorySheetOpen(false)}
+      />
       <ItemDetailSheet
         item={selectedItemDetail}
         effectivePrice={selectedItemDetail ? getEffectivePrice(selectedItemDetail) : 0}
@@ -2688,7 +2703,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         upsellConfig={menu?.upsell ?? null}
       />
       <div
-        className={`min-h-screen bg-gray-50 ${isCounterRoute ? 'pb-24' : cart.length > 0 && !location.pathname.endsWith('/cart') ? 'pb-36' : 'pb-20'}`}
+        /* pb accounts for BottomNav + the floating staff-call bar above it; without the
+           extra room that bar sits on top of the last menu row. */
+        className={`min-h-screen bg-gray-50 ${isCounterRoute ? 'pb-24' : cart.length > 0 && !location.pathname.endsWith('/cart') ? 'pb-52' : 'pb-36'}`}
       >
         {menu?.rush && (
           <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-center text-sm text-amber-900">
@@ -2933,6 +2950,18 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
                 ? `Assistance (${Math.ceil((callCooldownUntil.assistance - Date.now()) / 1000)}s)`
                 : 'Need assistance'}
             </button>
+            {menu?.settings?.categoryJumpBar === true && categoryJump?.categories?.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setCategorySheetOpen(true)}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white py-2.5 text-xs font-semibold text-gray-800 shadow-sm"
+              >
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+                Menu
+              </button>
+            )}
           </div>
         </>
       )}
