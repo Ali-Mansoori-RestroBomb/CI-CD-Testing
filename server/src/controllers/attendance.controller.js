@@ -98,3 +98,64 @@ export async function getDay(req, res, next) {
     return next(err);
   }
 }
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const EDITABLE = ['status', 'leaveType', 'leavePaid', 'inTime', 'outTime', 'shiftCount', 'note'];
+
+/**
+ * Sparse edit of a draft day.
+ *
+ * Only the fields named in the payload change — a manager marking someone
+ * absent must not blank the in-time the prefill put there.
+ */
+export async function patchDay(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const date = parseDateParam(req.params.date);
+    if (!date) return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
+
+    const doc = await DailyAttendance.findOne({ restaurantId, date });
+    if (!doc) return res.status(404).json({ error: 'No register for this date' });
+
+    // A silent no-op would let the caller believe an edit landed.
+    if (doc.status === 'locked') {
+      return res.status(409).json({ error: 'This day is locked. Ask the owner to re-open it.' });
+    }
+
+    const incoming = Array.isArray(req.body?.entries) ? req.body.entries : [];
+    for (const patch of incoming) {
+      for (const key of ['inTime', 'outTime']) {
+        if (patch[key] != null && !HHMM.test(patch[key])) {
+          return res.status(400).json({ error: `${key} must be HH:mm` });
+        }
+      }
+      if (patch.shiftCount != null && (!Number.isFinite(patch.shiftCount) || patch.shiftCount < 0)) {
+        return res.status(400).json({ error: 'shiftCount must be a number 0 or more' });
+      }
+      if (patch.status != null && !ATTENDANCE_STATUSES.includes(patch.status)) {
+        return res.status(400).json({ error: `status must be one of ${ATTENDANCE_STATUSES.join(', ')}` });
+      }
+      if (patch.leaveType != null && !LEAVE_TYPES.includes(patch.leaveType)) {
+        return res.status(400).json({ error: `leaveType must be one of ${LEAVE_TYPES.join(', ')}` });
+      }
+      const row = doc.entries.find((e) => String(e.staffId) === String(patch.staffId));
+      if (!row) continue; // not on this register — ignore rather than invent a row
+      for (const key of EDITABLE) {
+        if (Object.hasOwn(patch, key)) row[key] = patch[key];
+      }
+    }
+
+    if (doc.lockedAt) {
+      doc.editHistory.push({
+        at: new Date(), by: req.user?.id ?? null,
+        byName: req.user?.name || '', action: 'edit-after-reopen',
+      });
+    }
+
+    await doc.save();
+    return res.json({ date: req.params.date, status: doc.status, entries: doc.entries });
+  } catch (err) {
+    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
+    return next(err);
+  }
+}
