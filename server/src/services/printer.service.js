@@ -48,6 +48,38 @@ export const PRINT_RESTAURANT_FIELDS = [
 ].join(' ');
 
 /**
+ * Mongoose projection listing every `Order` field the bill/invoice builders read —
+ * directly (printer.service.js) or through the shared bill math (sessionBill.service.js,
+ * which computeSessionBill/isItemVoided/etc. all run against the SAME order objects
+ * a caller hands them). Same rule as PRINT_RESTAURANT_FIELDS: these fields are read
+ * defensively, so a narrower `.select()` does not throw — it silently drops the
+ * field off the printed bill.
+ *
+ * Found via exactly this failure mode: `buildInvoiceBuffer` (table.controller.js,
+ * feeding the settle print, the manual "print invoice" button, and the WebUSB
+ * invoice endpoint) hand-wrote its own projection and left `tokenNumber` out — so
+ * every classic-template bill printed "Bill No.: ORD-0490" instead of the daily
+ * token, even though the order had one. Widening the fix while in there surfaced
+ * `customerName`, `orderType`, `tableNumber`, `deliveryCharge`, `delivery`, and
+ * `manualDiscount` missing from the same query too — the exact class of bug
+ * `printerProjection.test.js` exists to catch, just on the Order side this time.
+ *
+ * `billedByName` and KOT-only fields (kotPrints, staffName) are deliberately not
+ * in this list — the former isn't a real field on Order yet (prints blank by
+ * design), the latter belong to the KOT reprint path, which already fetches the
+ * full, unrestricted order document.
+ */
+export const PRINT_ORDER_FIELDS = [
+  'orderNumber', 'tokenNumber', 'checkNumber',
+  'orderType', 'status', 'createdAt',
+  'items', 'subtotal', 'total', 'charges', 'roundOff',
+  'customerName', 'tableNumber',
+  'delivery', 'deliveryCharge', 'isTakeaway', 'dataOrigin',
+  'appliedOffer', 'appliedCombos', 'manualDiscount',
+  'payment', 'billing',
+].join(' ');
+
+/**
  * Thermal receipt print: LAN ESC/POS (TCP 9100) when settings.printerType === 'lan'.
  *
  * When PRINT_MODE=relay (cloud deployment), print jobs are queued in MongoDB

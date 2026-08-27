@@ -8,7 +8,7 @@ import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTableQRPdf, generateWaitlistCounterQRPdf } from '../services/qr.service.js';
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
-import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
+import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS, PRINT_ORDER_FIELDS } from '../services/printer.service.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
@@ -150,9 +150,11 @@ export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null,
     status: { $ne: 'cancelled' },
   };
   if (orderIds?.length) orderFilter._id = { $in: orderIds };
+  // MUST be PRINT_ORDER_FIELDS: this is exactly the "UPI QR missing" bug's sibling
+  // on the Order side — see the constant's own comment for how it was found.
   const orders = await Order.find(orderFilter)
     .sort({ createdAt: 1 })
-    .select('orderNumber items subtotal total createdAt status payment appliedOffer appliedCombos billing charges roundOff')
+    .select(PRINT_ORDER_FIELDS)
     .lean();
 
   // MUST be PRINT_RESTAURANT_FIELDS: this restaurant is handed to
