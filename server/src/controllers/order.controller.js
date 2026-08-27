@@ -2164,29 +2164,74 @@ export async function listOrders(req, res, next) {
           ? new mongoose.Types.ObjectId(restaurantId)
           : filter.restaurantId,
       };
-      const [agg] = await Order.aggregate([
-        { $match: aggMatch },
-        { $addFields: { _groupKey: groupKey } },
-        // $min, not $first — $group has no input order to rely on, and the bill
-        // must sort by when the table opened, matching the merged row's createdAt.
-        { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
-        // _id breaks ties so a page boundary cannot drop or repeat a bill when two
-        // sessions opened in the same millisecond.
-        { $sort: { firstAt: sortDir, _id: 1 } },
-        {
-          $facet: {
-            page: [{ $skip: parsedSkip }, { $limit: parsedLimit }],
-            count: [{ $count: 'n' }],
+
+      let pageAgg;
+      if (filter.createdAt) {
+        // A dine-in bill's rounds can straddle the window boundary — a table seated
+        // at 11:51pm that adds a round at 12:12am is still ONE bill, opened yesterday.
+        // Matching `createdAt` per-round before grouping (the plain path below) tears
+        // that round off into its own orphaned row on the wrong day — the exact bug
+        // reported live on Jalaram: a table's late round showed as a bare, unlabeled
+        // "#143" under Today while its own bill (and its earlier round) stayed on
+        // Yesterday.
+        //
+        // Fix: find which bills TOUCHED the window (cheap — same query as before), then
+        // re-match every round of just those candidate bills with NO date filter to get
+        // each bill's true opening time, and keep only the bills that actually OPENED in
+        // the window. Non-session orders (counter/delivery/internal) are their own bill
+        // and can't straddle anything, so this changes nothing for them.
+        const { createdAt: dateRange, ...aggMatchNoDate } = aggMatch;
+        const candidates = await Order.aggregate([
+          { $match: aggMatch },
+          { $addFields: { _groupKey: groupKey } },
+          { $group: { _id: '$_groupKey' } },
+        ]);
+        const candidateKeys = candidates.map((c) => c._id).filter(Boolean);
+        [pageAgg] = candidateKeys.length
+          ? await Order.aggregate([
+            { $match: { ...aggMatchNoDate, $or: [{ sessionId: { $in: candidateKeys } }, { _id: { $in: candidateKeys } }] } },
+            { $addFields: { _groupKey: groupKey } },
+            // $min, not $first — $group has no input order to rely on, and the bill
+            // must sort by when the table opened, matching the merged row's createdAt.
+            { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
+            // Keep only bills that genuinely OPENED in the window — a round merely
+            // landing in it isn't enough (that's the bug above).
+            { $match: { firstAt: dateRange } },
+            // _id breaks ties so a page boundary cannot drop or repeat a bill when two
+            // sessions opened in the same millisecond.
+            { $sort: { firstAt: sortDir, _id: 1 } },
+            {
+              $facet: {
+                page: [{ $skip: parsedSkip }, { $limit: parsedLimit }],
+                count: [{ $count: 'n' }],
+              },
+            },
+          ])
+          : [{ page: [], count: [] }];
+      } else {
+        [pageAgg] = await Order.aggregate([
+          { $match: aggMatch },
+          { $addFields: { _groupKey: groupKey } },
+          { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
+          { $sort: { firstAt: sortDir, _id: 1 } },
+          {
+            $facet: {
+              page: [{ $skip: parsedSkip }, { $limit: parsedLimit }],
+              count: [{ $count: 'n' }],
+            },
           },
-        },
-      ]);
-      const keys = (agg?.page || []).map((g) => g._id).filter(Boolean);
-      total = agg?.count?.[0]?.n || 0;
+        ]);
+      }
+      const keys = (pageAgg?.page || []).map((g) => g._id).filter(Boolean);
+      total = pageAgg?.count?.[0]?.n || 0;
+      // filter is re-applied, not dropped: a status/payment filter must narrow the
+      // ROUNDS too, exactly as it did before grouping existed. createdAt is deliberately
+      // excluded here — once a bill has qualified for this page, every one of its rounds
+      // belongs on it regardless of that round's own timestamp (see above). Wrapped in
+      // $and because `filter` may already own $or (search) and $and (tender).
+      const { createdAt: _omitCreatedAt, ...rowFilter } = filter;
       orders = keys.length
-        // filter is re-applied, not dropped: a status/payment filter must narrow
-        // the ROUNDS too, exactly as it did before grouping existed. Wrapped in
-        // $and because `filter` may already own $or (search) and $and (tender).
-        ? await Order.find({ $and: [filter, { $or: [{ sessionId: { $in: keys } }, { _id: { $in: keys } }] }] })
+        ? await Order.find({ $and: [rowFilter, { $or: [{ sessionId: { $in: keys } }, { _id: { $in: keys } }] }] })
           .sort({ createdAt: sortDir })
           .lean()
         : [];
