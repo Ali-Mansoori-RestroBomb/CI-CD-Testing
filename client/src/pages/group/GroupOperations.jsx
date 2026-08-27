@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, createGroupAward, listBranchStaff, reviewGroupTask, getGroupMe } from '../../api/group.js';
+import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, createGroupAward, listBranchStaff, reviewGroupTask, updateGroupTask, getGroupMe } from '../../api/group.js';
 import ComplianceReport from '../../components/ops/ComplianceReport.jsx';
 import TaskList from '../../components/ops/TaskList.jsx';
 
@@ -52,7 +52,7 @@ function countByStatus(tasks) {
   }, {});
 }
 
-function BranchCard({ branch, onReview, busyId }) {
+function BranchCard({ branch, onReview, onEdit, busyId }) {
   // A failed branch and an opted-out branch are DIFFERENT things, and neither
   // is "zero tasks". Showing either as an ordinary empty branch would make a
   // problem outlet look like a compliant one.
@@ -108,6 +108,8 @@ function BranchCard({ branch, onReview, busyId }) {
               canReview
               onSubmit={() => {}}
               onReview={(taskId, body) => onReview(taskId, body)}
+              onEdit={onEdit}
+              people={branch.staff || []}
               busyId={busyId}
             />
           </div>
@@ -378,6 +380,15 @@ export default function GroupOperations() {
       .catch(() => setAwards([]));
   }, [tab, cFrom, cTo]);
 
+  const handleEditTask = (taskId, body) => {
+    setBusyTaskId(taskId);
+    setError('');
+    updateGroupTask(taskId, body)
+      .then(load)
+      .catch((err) => setError(err?.response?.data?.error || 'Could not save that change.'))
+      .finally(() => setBusyTaskId(null));
+  };
+
   const handleReviewTask = (taskId, body) => {
     setBusyTaskId(taskId);
     setError('');
@@ -484,7 +495,7 @@ export default function GroupOperations() {
           </p>
           <div className="grid gap-3">
             {data.branches.map((b) => (
-              <BranchCard key={b.restaurantId} branch={b} onReview={handleReviewTask} busyId={busyTaskId} />
+              <BranchCard key={b.restaurantId} branch={b} onReview={handleReviewTask} onEdit={handleEditTask} busyId={busyTaskId} />
             ))}
           </div>
         </>

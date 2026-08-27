@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { getOpsToday, tickOpsEntry, uploadOpsPhoto, listOpsTasks, createOpsTask, submitOpsTask, reviewOpsTask, getOpsReport, listOpsAwards, createOpsAward } from '../../api/ops.js';
+import { getOpsToday, tickOpsEntry, uploadOpsPhoto, listOpsTasks, createOpsTask, updateOpsTask, submitOpsTask, reviewOpsTask, getOpsReport, listOpsAwards, createOpsAward } from '../../api/ops.js';
 import { listStaffNames } from '../../api/staff.js';
 import { useAuthStore } from '../../store/authStore.js';
 import Card from '../../components/ui/Card.jsx';
@@ -14,6 +14,7 @@ import OpsBuilder from '../../components/ops/OpsBuilder.jsx';
 import TaskList from '../../components/ops/TaskList.jsx';
 import TaskComposer from '../../components/ops/TaskComposer.jsx';
 import ComplianceReport from '../../components/ops/ComplianceReport.jsx';
+import TaskStandards from '../../components/ops/TaskStandards.jsx';
 import { groupIntoSections } from '../../utils/opsSections.js';
 
 const todayYmd = () => new Date().toLocaleDateString('en-CA'); // browser-local 'YYYY-MM-DD'
@@ -343,6 +344,15 @@ export default function OpsPage() {
     if (activeTab === 'report') loadReport();
   }, [activeTab, loadReport]);
 
+  const handleEditTask = (taskId, body) => {
+    setBusyTaskId(taskId);
+    setTaskError('');
+    updateOpsTask(restaurantId, taskId, body)
+      .then(loadTasks)
+      .catch((err) => setTaskError(err?.response?.data?.error || 'Could not save that change.'))
+      .finally(() => setBusyTaskId(null));
+  };
+
   const handleReviewTask = (taskId, body) => {
     setBusyTaskId(taskId);
     setTaskError('');
@@ -429,7 +439,7 @@ export default function OpsPage() {
       <PageHeader
         title="Operations"
         description={
-          activeTab === 'build' ? 'Set up the daily checklist staff will tick off.'
+          activeTab === 'build' ? 'Set up the daily checklist, and the jobs that repeat on a schedule.'
             : activeTab === 'tasks' ? 'Jobs assigned to a person or a role, with proof coming back.'
             : activeTab === 'report' ? 'Who is keeping up, which tasks fail, and the proof behind it.'
             : "Today's checklist for the outlet."
@@ -483,7 +493,14 @@ export default function OpsPage() {
       </div>
 
       {activeTab === 'build' ? (
-        <OpsBuilder restaurantId={restaurantId} />
+        <>
+          <OpsBuilder restaurantId={restaurantId} />
+          {/* Repeating jobs sit under the checklist builder, not inside it:
+              a checklist item is tick-and-move-on, a repeating job carries a
+              name, a proof and a review. Same tab because both answer "how do
+              we set up what happens every day". */}
+          <TaskStandards restaurantId={restaurantId} />
+        </>
       ) : activeTab === 'report' ? (
         <>
           <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -522,6 +539,8 @@ export default function OpsPage() {
             canReview={canAssign}
             onSubmit={handleSubmitTask}
             onReview={handleReviewTask}
+            onEdit={canAssign ? handleEditTask : null}
+            people={staff}
             busyId={busyTaskId}
           />
         </>

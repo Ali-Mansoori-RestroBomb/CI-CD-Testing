@@ -24,6 +24,7 @@ vi.mock('../../../api/ops.js', () => ({
   createOpsAward: vi.fn(),
   listOpsTasks: vi.fn(),
   createOpsTask: vi.fn(),
+  updateOpsTask: vi.fn(),
   submitOpsTask: vi.fn(),
   reviewOpsTask: vi.fn(),
   listOpsProcesses: vi.fn(),

@@ -64,3 +64,7 @@ export const listOpsAwards = (rid, from, to) =>
   }).then((r) => r.data);
 export const createOpsAward = (rid, body) =>
   axiosInstance.post(`/restaurants/${rid}/ops/awards`, body).then((r) => r.data);
+
+/** Change an unfinished task. Refused once it has been handed in. */
+export const updateOpsTask = (rid, taskId, body) =>
+  axiosInstance.patch(`/restaurants/${rid}/ops/tasks/${taskId}`, body).then((r) => r.data);

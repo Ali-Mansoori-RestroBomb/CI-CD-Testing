@@ -22,6 +22,7 @@ vi.mock('../../../api/ops.js', () => ({
   createOpsAward: vi.fn(),
   listOpsTasks: vi.fn(),
   createOpsTask: vi.fn(),
+  updateOpsTask: vi.fn(),
   submitOpsTask: vi.fn(),
   reviewOpsTask: vi.fn(),
   listOpsTaskTemplates: vi.fn(),
@@ -79,7 +80,7 @@ vi.mock('../../../store/authStore.js', () => ({
   useAuthStore: (sel) => sel({ user: getMockUser() }),
 }));
 
-import { getOpsToday, tickOpsEntry, listOpsProcesses, listOpsTasks, getOpsReport, listOpsAwards } from '../../../api/ops.js';
+import { getOpsToday, tickOpsEntry, listOpsProcesses, listOpsTasks, getOpsReport, listOpsAwards, listOpsTaskTemplates } from '../../../api/ops.js';
 import { listStaffNames } from '../../../api/staff.js';
 import OpsPage from '../OpsPage.jsx';
 
@@ -111,6 +112,7 @@ beforeEach(() => {
   listOpsProcesses.mockResolvedValue({ processes: [] });
   listOpsTasks.mockResolvedValue({ tasks: [] });   // the Tasks tab loads on every mount
   listOpsAwards.mockResolvedValue({ awards: [] });  // rides alongside the report
+  listOpsTaskTemplates.mockResolvedValue({ templates: [] });  // the Build tab now lists repeating jobs
   // Same axios-response shape client/src/api/staff.js's real listStaffNames
   // returns (`{ data: [...] }`, not the array directly) — matching
   // OpsBuilder.test.jsx's own mock rather than inventing a second shape.

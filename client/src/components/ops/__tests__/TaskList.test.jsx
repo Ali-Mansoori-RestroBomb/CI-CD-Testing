@@ -105,3 +105,70 @@ describe('TaskList', () => {
     expect(screen.getByText(/nothing due/i)).toBeInTheDocument();
   });
 });
+
+describe('TaskList — editing', () => {
+  const people = [{ _id: 'p1', name: 'Rajesh Kumar', role: 'kitchen' }];
+
+  it('shows no Edit control when the caller cannot edit', () => {
+    render(<TaskList tasks={[task()]} canReview onSubmit={noop} onReview={noop} />);
+    expect(screen.queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument();
+  });
+
+  it('offers Edit on work that has not been handed in', () => {
+    const { rerender } = render(<TaskList tasks={[task({ status: 'open' })]} canReview onSubmit={noop} onReview={noop} onEdit={vi.fn()} people={people} />);
+    expect(screen.getByRole('button', { name: /^edit$/i })).toBeInTheDocument();
+
+    // A sent-back task is editable again on purpose — the ask may have been
+    // the problem.
+    rerender(<TaskList tasks={[task({ status: 'flagged' })]} canReview onSubmit={noop} onReview={noop} onEdit={vi.fn()} people={people} />);
+    expect(screen.getByRole('button', { name: /^edit$/i })).toBeInTheDocument();
+  });
+
+  it('hides Edit once the work has been handed in', () => {
+    // Editing after submission would rewrite what the record says was ASKED
+    // for, after somebody already did it. Send it back instead.
+    for (const status of ['submitted', 'accepted']) {
+      const { unmount } = render(<TaskList tasks={[task({ status })]} canReview onSubmit={noop} onReview={noop} onEdit={vi.fn()} people={people} />);
+      expect(screen.queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('sends only the changed fields, in the shape the server takes', async () => {
+    const onEdit = vi.fn();
+    render(<TaskList tasks={[task()]} canReview onSubmit={noop} onReview={noop} onEdit={onEdit} people={people} />);
+    await userEvent.click(screen.getByRole('button', { name: /^edit$/i }));
+
+    const title = screen.getByLabelText(/what needs doing/i);
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Fix the signage out front');
+    await userEvent.selectOptions(screen.getByLabelText(/who is it for/i), 'staff:p1');
+    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    expect(onEdit).toHaveBeenCalledOnce();
+    const [id, body] = onEdit.mock.calls[0];
+    expect(id).toBe('a1');
+    expect(body.title).toBe('Fix the signage out front');
+    expect(body.assignee).toEqual({ kind: 'staff', staffId: 'p1' });
+  });
+
+  it('will not save an edit that blanks the title', async () => {
+    const onEdit = vi.fn();
+    render(<TaskList tasks={[task()]} canReview onSubmit={noop} onReview={noop} onEdit={onEdit} people={people} />);
+    await userEvent.click(screen.getByRole('button', { name: /^edit$/i }));
+    await userEvent.clear(screen.getByLabelText(/what needs doing/i));
+    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/title/i);
+  });
+
+  it('closes the editor without saving on cancel', async () => {
+    const onEdit = vi.fn();
+    render(<TaskList tasks={[task()]} canReview onSubmit={noop} onReview={noop} onEdit={onEdit} people={people} />);
+    await userEvent.click(screen.getByRole('button', { name: /^edit$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText(/what needs doing/i)).not.toBeInTheDocument();
+  });
+});

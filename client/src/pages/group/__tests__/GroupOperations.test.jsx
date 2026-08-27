@@ -8,6 +8,7 @@ vi.mock('../../../api/group.js', () => ({
   listGroupAwards: vi.fn(),
   listBranchStaff: vi.fn(),
   reviewGroupTask: vi.fn(),
+  updateGroupTask: vi.fn(),
   createGroupAward: vi.fn(),
   getGroupMe: vi.fn(),
 }));

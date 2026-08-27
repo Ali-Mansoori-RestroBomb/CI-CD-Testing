@@ -56,6 +56,7 @@ export function summariseBranchRows(rows) {
     error: r.error || null,
     notEnabled: Boolean(r.value?.notEnabled),
     tasks: r.value?.tasks || [],
+    staff: r.value?.staff || [],
   }));
   return { branches, totalTasks: branches.reduce((n, b) => n + b.tasks.length, 0) };
 }
@@ -129,8 +130,15 @@ export async function listGroupTasks(req, res, next) {
       // behind rather than simply not using it.
       if (!restaurant.flags?.ops) return { notEnabled: true };
       await materialiseTasks(restaurant._id, ymd);
-      const tasks = await OpsTask.find({ restaurantId: restaurant._id, dueYmd: ymd }).sort({ _id: 1 }).lean();
-      return { tasks };
+      const [tasks, staff] = await Promise.all([
+        OpsTask.find({ restaurantId: restaurant._id, dueYmd: ymd }).sort({ _id: 1 }).lean(),
+        // Carried alongside so head office can REASSIGN a task to a named
+        // person without a second round trip per branch. Names only — this is
+        // a picker, not a team roster.
+        Staff.find({ restaurantId: restaurant._id, isActive: { $ne: false } })
+          .select('name role').sort({ name: 1 }).lean(),
+      ]);
+      return { tasks, staff: staff.map((x) => ({ _id: String(x._id), name: x.name, role: x.role })) };
     });
 
     res.json({ date: ymd, ...summariseBranchRows(rows) });

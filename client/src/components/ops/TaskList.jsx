@@ -10,6 +10,8 @@ import TaskHistory from './TaskHistory.jsx';
  * UI offers.
  */
 
+const ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
+
 const STATUS_STYLE = {
   open:      { label: 'To do',      cls: 'bg-gray-100 text-gray-700' },
   submitted: { label: 'Done',       cls: 'bg-primary-100 text-primary-700' },
@@ -44,11 +46,120 @@ function IconNote() {
   );
 }
 
-function TaskCard({ task, canReview, onSubmit, onReview, busy }) {
+/**
+ * Change an unfinished task.
+ *
+ * Only offered while the work has NOT been handed in. Editing after submission
+ * would rewrite what the record says was ASKED for, after somebody already did
+ * it — sending it back is the way to change a finished job, and that leaves a
+ * trail. A sent-back task is editable again on purpose: the ask itself may
+ * have been the problem.
+ */
+function TaskEditor({ task, people, onEdit, onClose }) {
+  const [title, setTitle] = useState(task.title || '');
+  const [details, setDetails] = useState(task.details || '');
+  const [dueYmd, setDueYmd] = useState(task.dueYmd || '');
+  const [dueTime, setDueTime] = useState(task.dueTime || '');
+  const [proof, setProof] = useState(task.proof || 'none');
+  const [who, setWho] = useState(
+    task.assignee?.kind === 'staff' ? `staff:${task.assignee.staffId}` : `role:${task.assignee?.role || 'kitchen'}`,
+  );
+  const [error, setError] = useState('');
+
+  const save = () => {
+    if (!title.trim()) return setError('Give this task a title.');
+    if (!dueYmd) return setError('Choose a day this is due.');
+    const [kind, value] = who.split(':');
+    setError('');
+    onEdit(task._id, {
+      title: title.trim(),
+      details: details.trim(),
+      dueYmd,
+      dueTime,
+      proof,
+      assignee: kind === 'staff' ? { kind: 'staff', staffId: value } : { kind: 'role', role: value },
+    });
+    onClose();
+  };
+
+  return (
+    <div className="mt-3 space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+      <div>
+        <label htmlFor={`edit-title-${task._id}`} className="block text-xs font-medium text-gray-700">What needs doing?</label>
+        <input
+          id={`edit-title-${task._id}`} type="text" value={title} onChange={(e) => setTitle(e.target.value)}
+          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+        />
+      </div>
+      <div>
+        <label htmlFor={`edit-details-${task._id}`} className="block text-xs font-medium text-gray-700">Any detail</label>
+        <textarea
+          id={`edit-details-${task._id}`} rows={2} value={details} onChange={(e) => setDetails(e.target.value)}
+          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+        />
+      </div>
+      <div>
+        <label htmlFor={`edit-who-${task._id}`} className="block text-xs font-medium text-gray-700">Who is it for?</label>
+        <select
+          id={`edit-who-${task._id}`} value={who} onChange={(e) => setWho(e.target.value)}
+          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+        >
+          <optgroup label="A role">
+            {ROLES.map((r) => <option key={r} value={`role:${r}`}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>)}
+          </optgroup>
+          {people.length ? (
+            <optgroup label="A person">
+              {people.map((p) => <option key={p._id} value={`staff:${p._id}`}>{p.name || '(unnamed)'}</option>)}
+            </optgroup>
+          ) : null}
+        </select>
+      </div>
+      <div className="flex gap-3">
+        <div className="flex-1">
+          <label htmlFor={`edit-due-${task._id}`} className="block text-xs font-medium text-gray-700">Due</label>
+          <input
+            id={`edit-due-${task._id}`} type="date" value={dueYmd} onChange={(e) => setDueYmd(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+        </div>
+        <div className="flex-1">
+          <label htmlFor={`edit-time-${task._id}`} className="block text-xs font-medium text-gray-700">By</label>
+          <input
+            id={`edit-time-${task._id}`} type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+        </div>
+        <div className="flex-1">
+          <label htmlFor={`edit-proof-${task._id}`} className="block text-xs font-medium text-gray-700">Proof</label>
+          <select
+            id={`edit-proof-${task._id}`} value={proof} onChange={(e) => setProof(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          >
+            <option value="none">Just a tick</option>
+            <option value="note">A written note</option>
+            <option value="photo">A photo</option>
+          </select>
+        </div>
+      </div>
+      {error ? <p role="alert" className="text-sm text-danger-600">{error}</p> : null}
+      <div className="flex gap-2">
+        <button type="button" onClick={save} className="rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-semibold text-white">
+          Save changes
+        </button>
+        <button type="button" onClick={onClose} className="rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-700">
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TaskCard({ task, canReview, onSubmit, onReview, onEdit, people, busy }) {
   const [note, setNote] = useState('');
   const [photoFile, setPhotoFile] = useState(null);
   const [reason, setReason] = useState('');
   const [showHistory, setShowHistory] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
 
   const status = STATUS_STYLE[task.status] || STATUS_STYLE.open;
@@ -56,6 +167,8 @@ function TaskCard({ task, canReview, onSubmit, onReview, busy }) {
   // being a transition rather than an ending.
   const canSubmit = task.status === 'open' || task.status === 'flagged';
   const canBeReviewed = canReview && task.status === 'submitted';
+  // Same rule the server enforces: unfinished work only.
+  const canBeEdited = Boolean(onEdit) && (task.status === 'open' || task.status === 'flagged');
 
   const handleSubmit = () => {
     // Mirrors the server's own refusal, so the person is told before a round
@@ -173,6 +286,16 @@ function TaskCard({ task, canReview, onSubmit, onReview, busy }) {
 
       {error ? <p role="alert" className="mt-2 text-sm text-danger-600">{error}</p> : null}
 
+      {canBeEdited && !editing ? (
+        <button type="button" onClick={() => setEditing(true)} className="mt-3 mr-3 text-xs font-medium text-primary-600 underline">
+          Edit
+        </button>
+      ) : null}
+
+      {editing ? (
+        <TaskEditor task={task} people={people} onEdit={onEdit} onClose={() => setEditing(false)} />
+      ) : null}
+
       {task.history?.length ? (
         <>
           <button
@@ -193,7 +316,7 @@ function TaskCard({ task, canReview, onSubmit, onReview, busy }) {
   );
 }
 
-export default function TaskList({ tasks = [], canReview = false, onSubmit, onReview, busyId = null }) {
+export default function TaskList({ tasks = [], canReview = false, onSubmit, onReview, onEdit = null, people = [], busyId = null }) {
   if (!tasks.length) {
     return <p className="rounded-xl border border-dashed border-gray-300 p-6 text-center text-sm text-gray-500">Nothing due today.</p>;
   }
@@ -206,6 +329,8 @@ export default function TaskList({ tasks = [], canReview = false, onSubmit, onRe
           canReview={canReview}
           onSubmit={onSubmit}
           onReview={onReview}
+          onEdit={onEdit}
+          people={people}
           busy={busyId === t._id}
         />
       ))}

@@ -25,6 +25,7 @@ vi.mock('../../../api/ops.js', () => ({
   createOpsAward: vi.fn(),
   listOpsTasks: vi.fn(),
   createOpsTask: vi.fn(),
+  updateOpsTask: vi.fn(),
   submitOpsTask: vi.fn(),
   reviewOpsTask: vi.fn(),
   listOpsTaskTemplates: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock('../../../store/authStore.js', () => ({
   useAuthStore: (sel) => sel({ user: { restaurantId: 'rest1', role: 'owner' } }),
 }));
 
-import { getOpsToday, listOpsProcesses, listOpsTasks } from '../../../api/ops.js';
+import { getOpsToday, listOpsProcesses, listOpsTasks, listOpsTaskTemplates } from '../../../api/ops.js';
 import { listStaffNames } from '../../../api/staff.js';
 import OpsPage from '../../../pages/owner/OpsPage.jsx';
 import StaffPreview from '../StaffPreview.jsx';
@@ -221,6 +222,7 @@ describe('StaffPreview and OpsPage agree on section order and membership (no dri
     vi.clearAllMocks();
     listOpsProcesses.mockResolvedValue({ processes: [] });
     listOpsTasks.mockResolvedValue({ tasks: [] });   // the Tasks tab loads on every mount
+    listOpsTaskTemplates.mockResolvedValue({ templates: [] });  // the Build tab now lists repeating jobs
     listStaffNames.mockResolvedValue({ data: [] });
   });
 
