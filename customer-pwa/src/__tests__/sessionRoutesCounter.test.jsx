@@ -89,7 +89,11 @@ describe('SessionRoutesCounter', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByTestId('menu-tab')).toBeInTheDocument();
+    // SessionRoutesCounter now resolves the store's self-order experience
+    // (useKioskConfig) before choosing between the standard menu and the
+    // kiosk-style UI, rendering an aria-busy placeholder meanwhile — so the
+    // menu arrives a tick later than it used to.
+    expect(await screen.findByTestId('menu-tab')).toBeInTheDocument();
     expect(screen.queryByTestId('qsr-stage')).toBeNull();
   });
 });

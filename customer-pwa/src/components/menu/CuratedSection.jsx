@@ -2,7 +2,7 @@
  * Hero "Curated for you" section — merges recommendations + bestsellers + specials.
  * Large horizontal scroll cards (140x140 image) with badges.
  */
-export default function CuratedSection({ items = [], getEffectivePrice, onAddToCart }) {
+export default function CuratedSection({ items = [], getEffectivePrice, onAddToCart, compact = false }) {
   if (!items?.length) return null;
 
   const priceFor = (item) =>
@@ -26,20 +26,40 @@ export default function CuratedSection({ items = [], getEffectivePrice, onAddToC
           return (
             <div
               key={item.menuItemId ?? item._id}
-              className="flex w-[180px] shrink-0 flex-col rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden"
+              data-testid="curated-card"
+              className={`flex shrink-0 flex-col rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden ${
+                compact ? 'w-[140px]' : 'w-[180px]'
+              }`}
             >
-              {item.imageUrl ? (
-                <img
-                  src={item.imageUrl}
-                  alt=""
-                  className="h-[140px] w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-[140px] w-full items-center justify-center bg-gradient-to-br from-orange-50 to-amber-50 text-3xl">
-                  🍽️
-                </div>
-              )}
-              <div className="flex flex-1 flex-col p-3">
+              {/* Compact hangs the Add button off the photo's bottom edge, so the card
+                  loses a whole ~40px row and a third card peeks in on a phone. */}
+              <div data-testid="curated-media" className="relative">
+                {item.imageUrl ? (
+                  <img
+                    src={item.imageUrl}
+                    alt=""
+                    className={`w-full object-cover ${compact ? 'h-[112px]' : 'h-[140px]'}`}
+                  />
+                ) : (
+                  <div
+                    className={`flex w-full items-center justify-center bg-gradient-to-br from-orange-50 to-amber-50 text-3xl ${
+                      compact ? 'h-[112px]' : 'h-[140px]'
+                    }`}
+                  >
+                    🍽️
+                  </div>
+                )}
+                {compact && (
+                  <button
+                    type="button"
+                    onClick={() => onAddToCart(cartItem, 1)}
+                    className="absolute inset-x-2 bottom-1 rounded-lg border border-primary-600 bg-white py-1 text-sm font-bold text-primary-700 shadow-sm transition-transform duration-200 ease-out active:scale-95"
+                  >
+                    ADD
+                  </button>
+                )}
+              </div>
+              <div className={`flex flex-1 flex-col ${compact ? 'p-2' : 'p-3'}`}>
                 <span className="font-semibold text-gray-900 truncate">{item.name}</span>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                   {orderCount > 0 && (
@@ -56,13 +76,15 @@ export default function CuratedSection({ items = [], getEffectivePrice, onAddToC
                   )}
                 </div>
                 <p className="mt-1 font-semibold text-gray-900">₹{priceFor(item)}</p>
-                <button
-                  type="button"
-                  onClick={() => onAddToCart(cartItem, 1)}
-                  className="mt-2 w-full rounded-lg bg-primary-600 px-3 py-2 text-sm font-medium text-white transition-transform duration-200 ease-out hover:bg-primary-700 active:scale-95"
-                >
-                  Add
-                </button>
+                {!compact && (
+                  <button
+                    type="button"
+                    onClick={() => onAddToCart(cartItem, 1)}
+                    className="mt-2 w-full rounded-lg bg-primary-600 px-3 py-2 text-sm font-medium text-white transition-transform duration-200 ease-out hover:bg-primary-700 active:scale-95"
+                  >
+                    Add
+                  </button>
+                )}
               </div>
             </div>
           );

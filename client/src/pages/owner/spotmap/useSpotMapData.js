@@ -195,6 +195,7 @@ export function flattenBillOrders(orders) {
         itemId: item._id,
         voided,
         menuItemId,
+        taxExempt: item.taxExempt === true,
         variantKey: item.variantKey,
         variantLabel: item.variantLabel,
         selectedModifiers: Array.isArray(item.selectedModifiers) ? item.selectedModifiers : undefined,

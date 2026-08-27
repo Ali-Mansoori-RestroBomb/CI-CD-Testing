@@ -20,6 +20,7 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
+import { getDeviceId } from '../../../services/offlineDevice.js';
 import {
   PlusIcon,
   MinusIcon,
@@ -200,6 +201,11 @@ export default function OrderScreen({
   const placingRef = useRef(false);
   // Counter-only: skip KOT on this punch
   const [skipKot, setSkipKot] = useState(false);
+  /* ── open item: a dish the menu does not have, typed by name and price ── */
+  const [openItemOpen, setOpenItemOpen] = useState(false);
+  const [openItemName, setOpenItemName] = useState('');
+  const [openItemPrice, setOpenItemPrice] = useState('');
+  const [openItemQty, setOpenItemQty] = useState('1');
   // Counter-only: Pay & punch settle sheet
   const [showSettleSheet, setShowSettleSheet] = useState(false);
   const [bogusOpen, setBogusOpen] = useState(false);
@@ -233,6 +239,8 @@ export default function OrderScreen({
   // Photo grid vs dense text grid. Defaults OFF, matching the schema default —
   // this toggle previously only affected /qsr-pos, never the spot-map POS.
   const showImages = restaurant?.settings?.fastPos?.showImages === true;
+  /** Ring a dish the menu does not have. Per-outlet; the server refuses the line otherwise. */
+  const openItemsOn = restaurant?.flags?.openItems === true;
   const deliveryAvailable = (restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen') && hasPlanFeature(restaurant, 'delivery');
 
   /** True when the restaurant plan includes the upsell feature. */
@@ -470,6 +478,22 @@ export default function OrderScreen({
     return [pool.filter((m) => m.category === cat), base.hidden.length];
   }, [cat, q, menu, favoritesFull, serviceTypesOn, serviceChannel]);
 
+  /**
+   * Typing `open` opens the dialog — the gesture the owner asked for after seeing
+   * it in Petpooja.
+   *
+   * Whole query only, never a substring: thirteen menu items platform-wide have
+   * "open" in their name, and a cashier searching for one of those must still
+   * find it. Jalaram has none, which is why it is safe to switch on there first.
+   */
+  useEffect(() => {
+    if (!openItemsOn) return;
+    if (q.trim().toLowerCase() !== 'open') return;
+    setOpenItemName('');
+    setOpenItemOpen(true);
+    setQ('');
+  }, [q, openItemsOn]);
+
   /* ── keyboard fast-keys (E4) ──────────────────────────── */
   useEffect(() => {
     // Disable on touch devices
@@ -615,6 +639,7 @@ export default function OrderScreen({
         price: effectivePrice(m),
         quantity: 1,
         ...(v ? { variantKey: v.key, variantLabel: v.label } : {}),
+        ...(m.taxExempt ? { taxExempt: true } : {}),
       }];
     });
 
@@ -642,6 +667,29 @@ export default function OrderScreen({
           : [x]
       )
     );
+
+  /**
+   * Ring something the menu does not have. Gets a lineId like a picker line so
+   * lineKey, inc/dec and the note all work on it unchanged; two "Wafer" lines at
+   * different prices stay separate rather than merging.
+   */
+  const addOpenItem = () => {
+    const name = openItemName.trim();
+    const price = Number(openItemPrice);
+    const qty = Math.max(1, Math.min(99, Number(openItemQty) || 1));
+    if (!name || !Number.isFinite(price) || price <= 0) return;
+    setCart((c) => [...c, {
+      lineId: `open-${Date.now()}-${c.length}`,
+      menuItemId: null,
+      isOpenItem: true,
+      name,
+      price,
+      quantity: qty,
+    }]);
+    setOpenItemName(''); setOpenItemPrice(''); setOpenItemQty('1');
+    setOpenItemOpen(false);
+    setQ('');
+  };
 
   /** Stable key for a cart line (picker lines have lineId, quick-add lines key off menuItemId). */
   const lineKey = (c) => c.lineId ?? c.menuItemId;
@@ -733,6 +781,10 @@ export default function OrderScreen({
   /* ── charge helpers ────────────────────────────────────── */
   // Per-unit cost includes modifier add-ons chosen in the picker
   const itemsTotal = cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0);
+  // Mineral water (menu-item taxExempt) and any open item — the server prices
+  // both the same way (buildOrderItems stamps isOpenItem lines exempt outright).
+  const exemptItemsTotal = cart.reduce(
+    (s, c) => ((c.taxExempt || c.isOpenItem) ? s + (c.price + (c.modifierTotal || 0)) * c.quantity : s), 0);
   const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
   const total = itemsTotal + chargesTotal;
 
@@ -797,6 +849,7 @@ export default function OrderScreen({
   // server: tax on (items − discounts + charges), nearest-rupee round, delivery on top.
   const cartGst = gstOnBase({
     subtotal: itemsTotal,
+    exemptSubtotal: exemptItemsTotal,
     discount: offerDiscount + comboDiscount,
     chargesTotal,
     deliveryCharge: isDelivery ? (Number(deliveryFee) || 0) : 0,
@@ -855,7 +908,10 @@ export default function OrderScreen({
     try {
       const payload = {
         items: cart.map((c) => ({
-          menuItemId: c.menuItemId,
+          // An open line carries no menuItemId; name + price + the flag ARE the
+          // line. The server refuses the shape unless the outlet has openItems on
+          // and the punching role is allowed.
+          ...(c.isOpenItem ? { isOpenItem: true, name: c.name } : { menuItemId: c.menuItemId }),
           quantity: c.quantity,
           // Server contract: send variant price ONLY (not modifier-inclusive).
           // Server re-resolves selectedModifiers and adds modifier total itself.
@@ -883,7 +939,14 @@ export default function OrderScreen({
       if (target.continueOrderId) {
         const { data } = await axios.post(
           `/restaurants/${restaurantId}/orders/${target.continueOrderId}/round`,
-          { items: payload.items, ...(skipKot ? { skipKot: true } : {}) }
+          {
+            items: payload.items,
+            ...(skipKot ? { skipKot: true } : {}),
+            // Which till rang this round. The order already carries the service
+            // area it was opened with; this travels for parity with every other
+            // punch even though the round endpoint does not read it today.
+            deviceId: getDeviceId(),
+          }
         );
         setCart([]);
         setCharges([]);
@@ -908,6 +971,11 @@ export default function OrderScreen({
         if (manualDiscount) payload.manualDiscount = manualDiscount;
       } else if (target.tableId && !isTakeaway) {
         payload.tableId = target.tableId;
+        // The checkbox was added to the dine-in footer (desktop + mobile) so a
+        // captain could stop a duplicate ticket on a table punch — but this
+        // branch never actually attached the flag to the request. The checkbox
+        // rendered, staff checked it, and a KOT printed anyway every time.
+        if (skipKot) payload.skipKot = true;
       } else {
         payload.orderType = 'counter';
         payload.isTakeaway = isTakeaway;
@@ -935,6 +1003,10 @@ export default function OrderScreen({
       // Bogus punch — internal (₹0, non-sale) order. Server forces total: 0 and
       // ignores payment fields when internal.isInternal is true.
       if (internal) payload.internal = internal;
+      // Which till rang this. Counter orders share one table, so the device is the
+      // only thing that can tell the Main counter from the Toy shop when the bill
+      // needs to print at the right one.
+      payload.deviceId = getDeviceId();
 
       const { data } = await axios.post(
         `/restaurants/${restaurantId}/orders/manual`,
@@ -1114,6 +1186,91 @@ export default function OrderScreen({
       {deliveryNote && <p className="text-xs text-amber-600">{deliveryNote}</p>}
     </div>
   );
+
+  /**
+   * Open item — a dish the menu does not have, typed by name and price.
+   *
+   * Price is required and must be above zero. A zero-priced open line is either a
+   * slip or a giveaway somebody is hiding; comps belong in the discount flow,
+   * which is already audited.
+   */
+  const openItemModal = openItemOpen ? (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4" onClick={() => setOpenItemOpen(false)}>
+      <form
+        className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => { e.preventDefault(); addOpenItem(); }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add open item"
+      >
+        <h3 className="text-[16px] font-black text-slate-900">Open item</h3>
+        <p className="mt-1 text-[12px] text-slate-500">
+          Something not on the menu. It bills and prints like any dish, but deducts no stock.
+        </p>
+
+        <label className="mt-4 block text-[12px] font-bold text-slate-600" htmlFor="open-item-name">Item name</label>
+        <input
+          id="open-item-name"
+          autoFocus
+          type="text"
+          value={openItemName}
+          onChange={(e) => setOpenItemName(e.target.value)}
+          placeholder="e.g. Wafer packet"
+          maxLength={120}
+          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+        />
+
+        <div className="mt-3 flex gap-2">
+          <div className="flex-1">
+            <label className="block text-[12px] font-bold text-slate-600" htmlFor="open-item-price">Price ₹</label>
+            <input
+              id="open-item-price"
+              type="number"
+              inputMode="decimal"
+              min="1"
+              value={openItemPrice}
+              onChange={(e) => setOpenItemPrice(e.target.value)}
+              placeholder="20"
+              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+          </div>
+          <div className="w-24">
+            <label className="block text-[12px] font-bold text-slate-600" htmlFor="open-item-qty">Qty</label>
+            <input
+              id="open-item-qty"
+              type="number"
+              inputMode="numeric"
+              min="1"
+              max="99"
+              value={openItemQty}
+              onChange={(e) => setOpenItemQty(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+          </div>
+        </div>
+
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            onClick={() => setOpenItemOpen(false)}
+            className="flex-1 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"
+            style={{ minHeight: 44 }}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!openItemName.trim() || !(Number(openItemPrice) > 0)}
+            className="flex-[1.4] rounded-xl bg-blue-600 py-2.5 text-sm font-black text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
+            style={{ minHeight: 44 }}
+          >
+            Add to cart
+          </button>
+        </div>
+      </form>
+    </div>
+  ) : null;
 
   // Takeaway-only confirmation — states plainly what the switch will cost, because it
   // silently changes the price of everything already in the cart.
@@ -1592,8 +1749,21 @@ export default function OrderScreen({
             /* ── Normal item grid — 2 cols narrow → 4 md+ ── */
             <div className="flex-1 min-h-0 overflow-y-auto p-3 max-md:bg-[#f6f6f4] max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2.5 max-md:gap-3 content-start items-start auto-rows-max">
               {shown.length === 0 && (
-                <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 text-sm text-slate-400 py-8 text-center">
-                  No items
+                <div className="col-span-2 md:col-span-3 lg:col-span-4 xl:col-span-5 py-8 text-center">
+                  <div className="text-sm text-slate-400">No items</div>
+                  {/* The moment the cashier learns the dish is missing. Offering it
+                      HERE, with what they typed already filled in, beats making them
+                      clear the box and type "open" instead. */}
+                  {openItemsOn && q.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => { setOpenItemName(q.trim()); setOpenItemOpen(true); }}
+                      className="mt-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-[13px] font-black text-blue-700 hover:bg-blue-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                      style={{ minHeight: 44 }}
+                    >
+                      Add “{q.trim()}” as an open item
+                    </button>
+                  )}
                 </div>
               )}
               {/* order-last because this is a grid child — without it the hint
@@ -2155,8 +2325,25 @@ export default function OrderScreen({
                 )}
               </>
             ) : (
-              /* ── Dine-in footer: Hold + Punch (unchanged) ── */
+              /* ── Dine-in footer: Skip KOT + Hold + Punch ── */
               <>
+                {/* Skip KOT — a per-order choice on a table punch too, not just at
+                    the counter. Same control and wording as the counter footer
+                    below: one screen must not offer the same switch under two
+                    different names. */}
+                <label
+                  className="flex items-center gap-2 mb-2.5 cursor-pointer select-none"
+                  style={{ minHeight: 36 }}
+                >
+                  <input
+                    type="checkbox"
+                    className="w-4 h-4 accent-amber-500 cursor-pointer"
+                    checked={skipKot}
+                    onChange={(e) => setSkipKot(e.target.checked)}
+                    aria-label="Skip KOT"
+                  />
+                  <span className="text-[13px] font-semibold text-slate-700">Skip KOT</span>
+                </label>
                 <div className="flex gap-2">
                   <button
                     onClick={hold}
@@ -2266,6 +2453,40 @@ export default function OrderScreen({
                       </div>
                     )}
                     <div className="text-[12px] tabular-nums text-slate-400">{rupee(c.price + (c.modifierTotal || 0))} each</div>
+                    {/* Per-item note. The sheet's cart line is a near-copy of the
+                        desktop one and this block was simply never carried over,
+                        so on a phone or tablet there was no way to tell the
+                        kitchen "no onion" at all. */}
+                    {editingNoteLine === lineKey(c) ? (
+                      <input
+                        autoFocus
+                        type="text"
+                        value={c.instructions || ''}
+                        onChange={(e) => setLineNote(c, e.target.value)}
+                        onBlur={() => setEditingNoteLine(null)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); setEditingNoteLine(null); } }}
+                        placeholder="Note e.g. no onion, less spicy"
+                        maxLength={140}
+                        className="mt-1 w-full text-[12px] px-2 py-1 rounded-md border border-slate-200 bg-white focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      />
+                    ) : c.instructions ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditingNoteLine(lineKey(c))}
+                        className="mt-0.5 max-w-full truncate text-left text-[11px] italic text-amber-700 hover:text-amber-800"
+                        title="Edit note"
+                      >
+                        Note: {c.instructions}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setEditingNoteLine(lineKey(c))}
+                        className="mt-0.5 text-[11px] font-semibold text-blue-600 hover:text-blue-700"
+                      >
+                        + Note
+                      </button>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -2478,6 +2699,19 @@ export default function OrderScreen({
               ) : (
                 /* ── Dine-in footer (sheet) ── */
                 <>
+                  <label
+                    className="flex items-center gap-2 mb-2.5 cursor-pointer select-none"
+                    style={{ minHeight: 36 }}
+                  >
+                    <input
+                      type="checkbox"
+                      className="w-4 h-4 accent-amber-500 cursor-pointer"
+                      checked={skipKot}
+                      onChange={(e) => setSkipKot(e.target.checked)}
+                      aria-label="Skip KOT"
+                    />
+                    <span className="text-[13px] font-semibold text-slate-700">Skip KOT</span>
+                  </label>
                   <div className="flex gap-2">
                     <button
                       onClick={() => { hold(); setShowCartSheet(false); }}
@@ -2519,9 +2753,10 @@ export default function OrderScreen({
           mode="cart"
           restaurantId={restaurantId}
           table={{ tableId: null, tableNumber: target.label || 'Counter' }}
-          lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
+          lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0), taxExempt: c.taxExempt || c.isOpenItem || undefined }))}
           total={gstOnBase({
             subtotal: itemsTotal,
+            exemptSubtotal: exemptItemsTotal,
             discount: comboDiscount,
             chargesTotal,
             gstRatePercent: restaurant?.settings?.gstRatePercent,
@@ -2569,6 +2804,7 @@ export default function OrderScreen({
       {/* ── Delivery details modal ── */}
       {deliveryModal}
       {takeawayOnlyModal}
+      {openItemModal}
     </div>
   );
 }

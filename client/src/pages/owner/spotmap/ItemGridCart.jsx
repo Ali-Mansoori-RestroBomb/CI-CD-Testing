@@ -2,6 +2,7 @@
 import { useState, useMemo, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { PlusIcon, MinusIcon, CheckIcon, SearchIcon, StarIcon } from './spotIcons.jsx';
+import { getDeviceId } from '../../../services/offlineDevice.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -74,6 +75,10 @@ export default function ItemGridCart({ restaurantId, menu, favorites, presetChar
       if (target.tableId) payload.tableId = target.tableId;
       else { payload.orderType = 'counter'; payload.isTakeaway = !!target.isTakeaway; }
       if (charges.length) payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
+      // Which till rang this. Counter orders share one table, so the device is the
+      // only thing that can tell the Main counter from the Toy shop when the bill
+      // needs to print at the right one.
+      payload.deviceId = getDeviceId();
       const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, payload);
       setCart([]);
       setCharges([]);

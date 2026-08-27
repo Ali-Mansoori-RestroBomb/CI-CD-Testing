@@ -95,10 +95,14 @@ describe('OwnerLayout — role landing matrix (no hooks crash for any role)', ()
     expect(nav.getAttribute('data-to')).toBe(dest);
   });
 
-  it('supervisor at a restro (non-cafe/qsr) outlet lands on /take-order', async () => {
+  // hasPlanFeature is blanket-mocked true above, so this fixture HAS fastPos and
+  // Fast POS stands in for Take order. The landing is read off the sidebar, so
+  // it follows. The no-feature case (restro keeps Take order) is covered in
+  // navFastPosAnySegment.test.jsx, which does not mock plans.js.
+  it('supervisor at a restro with Fast POS lands on it, not the old Take order', async () => {
     await renderAs('supervisor', 'restro');
     const nav = await screen.findByTestId('navigate');
-    expect(nav.getAttribute('data-to')).toBe('/take-order');
+    expect(nav.getAttribute('data-to')).toBe('/qsr-pos');
   });
 
   it('captain at a restro lands on the room-service queue', async () => {

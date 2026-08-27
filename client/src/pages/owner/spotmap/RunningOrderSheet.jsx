@@ -333,6 +333,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   // bill will. Item lines are pre-tax, so the two used to look inconsistent.
   const gst = gstOnBase({
     subtotal: items.reduce((s, it) => (it.voided ? s : s + (Number(it.lineTotal ?? (it.quantity * it.price)) || 0)), 0),
+    exemptSubtotal: items.reduce((s, it) => (it.voided || !it.taxExempt ? s : s + (Number(it.lineTotal ?? (it.quantity * it.price)) || 0)), 0),
     storedTotal: grandTotal,
     gstRatePercent: restaurant?.settings?.gstRatePercent,
   });

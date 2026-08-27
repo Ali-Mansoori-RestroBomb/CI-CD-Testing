@@ -250,4 +250,42 @@ describe('createManualOrder — KOT-only punch + pay-&-punch', () => {
     const order = await Order.findById(res.body._id).lean();
     assert.notEqual(order.payment?.status, 'paid', 'dine-in punch should not be marked paid');
   });
+
+  // -------------------------------------------------------------------------
+  // Case 5: skipKot on a TABLE punch — the flag used to be counter-only
+  // -------------------------------------------------------------------------
+  // `printKot` read skipKot inside the counter arm, so on a table punch
+  // `!isCounter` short-circuited the clause true and the flag was never
+  // consulted. A captain re-ringing something the kitchen was already making
+  // had no way to stop a duplicate ticket.
+  test('skipKot:true dine-in punch: KOT NOT printed', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, menuItem } = await seed();
+
+    const table = await Table.create({
+      restaurantId: restaurant._id,
+      tableNumber: 2,
+      tableType: 'dine_in',
+      isActive: true,
+      qrToken: 'dinein_skipkot_' + Date.now(),
+    });
+
+    const res = await supertest(app)
+      .post(`/test/${restaurant._id}/orders/manual`)
+      .send({
+        orderType: 'dine_in',
+        tableId: table._id.toString(),
+        items: [{ menuItemId: menuItem._id.toString(), quantity: 1 }],
+        skipKot: true,
+      });
+
+    assert.equal(res.status, 201, `expected 201, got ${res.status}: ${JSON.stringify(res.body)}`);
+
+    const kotJobs = await PrintJob.find({ restaurantId: restaurant._id, type: 'kot' });
+    assert.equal(kotJobs.length, 0, 'no KOT PrintJob when skipKot is true on a table order');
+
+    // The order itself is unaffected — only the ticket is suppressed.
+    const order = await Order.findById(res.body._id).lean();
+    assert.equal(order.items.length, 1, 'the order is still placed in full');
+  });
 });

@@ -139,24 +139,29 @@ router.post(
   requireActivePlan,
   tableController.markBillDone
 );
+// Discount is floor work, not back-office work. It sat behind requireOwnerOrManager
+// while the SAME person could already discount a counter order at punch and at
+// settle, so a supervisor or captain on a dine-in table tapped the settle sheet's
+// discount picker — which the client renders for every role — and got a bare
+// "Forbidden". Cashier is deliberately still out: they keep the counter path only.
+//
+// One gate, not two stacked: gates intersect, so leaving the narrow one on top
+// would have vetoed the wider one. That stacking is how the rule drifted.
 router.post(
   '/:restaurantId/tables/:tableId/discount',
-  requireOwnerOrManager,
-  requireTableMapOrBilling,
+  requireOrdersTableMap,
   requireActivePlan,
   tableController.applyDiscountPreset
 );
 router.post(
   '/:restaurantId/tables/:tableId/manual-discount',
-  requireOwnerOrManager,
-  requireTableMapOrBilling,
+  requireOrdersTableMap,
   requireActivePlan,
   tableController.postManualDiscount
 );
 router.delete(
   '/:restaurantId/tables/:tableId/manual-discount',
-  requireOwnerOrManager,
-  requireTableMapOrBilling,
+  requireOrdersTableMap,
   requireActivePlan,
   tableController.deleteManualDiscount
 );
