@@ -276,8 +276,13 @@ export default function OpsPage() {
   // Only an owner or manager assigns work, so only they need the people list.
   useEffect(() => {
     if (!restaurantId || !canAssign) return;
+    // `listStaffNames` returns the RAW axios response — it does not unwrap
+    // `.data` the way api/ops.js's helpers do. Reading the response object as
+    // if it were the array left `staff.length` undefined, so the composer's
+    // "A person" group silently never rendered and every task could only be
+    // assigned to a role. Same unwrap OpsBuilder.jsx uses.
     listStaffNames(restaurantId)
-      .then((data) => setStaff(data?.staff || data || []))
+      .then(({ data }) => setStaff(Array.isArray(data) ? data : []))
       .catch(() => setStaff([]));   // the composer still works with roles alone
   }, [restaurantId, canAssign]);
 

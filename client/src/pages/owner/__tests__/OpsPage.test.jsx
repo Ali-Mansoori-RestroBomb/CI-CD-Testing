@@ -392,6 +392,41 @@ describe('Build tab (task-8 review round 2, Important 5)', () => {
     expect(screen.getByRole('button', { name: 'Tasks' })).toBeInTheDocument();
   });
 
+  it('lists real people in the task composer, not just roles', async () => {
+    // The regression this guards: listStaffNames returns the RAW axios
+    // response, so reading it as an array left `staff.length` undefined and
+    // the "A person" group never rendered — every task could only go to a
+    // role. Two named people and six roles, so a count cannot pass by luck.
+    setMockUser({ restaurantId: 'rest1', role: 'owner' });
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    listStaffNames.mockResolvedValue({ data: [
+      { _id: 's1', name: 'Rajesh Kumar', role: 'kitchen' },
+      { _id: 's2', name: 'Priya Sharma', role: 'manager' },
+    ] });
+    render(<OpsPage />);
+    await userEvent.click(screen.getByRole('button', { name: 'Tasks' }));
+    await userEvent.click(await screen.findByRole('button', { name: /new task/i }));
+
+    const who = screen.getByLabelText(/who is it for/i);
+    expect(within(who).getByRole('option', { name: 'Rajesh Kumar' })).toBeInTheDocument();
+    expect(within(who).getByRole('option', { name: 'Priya Sharma' })).toBeInTheDocument();
+    // Roles are still there alongside them.
+    expect(within(who).getByRole('option', { name: 'Kitchen' })).toBeInTheDocument();
+  });
+
+  it('still offers roles when the people list fails to load', async () => {
+    setMockUser({ restaurantId: 'rest1', role: 'owner' });
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    listStaffNames.mockRejectedValue(new Error('boom'));
+    render(<OpsPage />);
+    await userEvent.click(screen.getByRole('button', { name: 'Tasks' }));
+    await userEvent.click(await screen.findByRole('button', { name: /new task/i }));
+
+    const who = screen.getByLabelText(/who is it for/i);
+    expect(within(who).getByRole('option', { name: 'Kitchen' })).toBeInTheDocument();
+    expect(within(who).queryByRole('option', { name: 'Rajesh Kumar' })).not.toBeInTheDocument();
+  });
+
   it('hides the Report tab from a cashier', async () => {
     // The per-person view names colleagues and their miss rates. That is
     // owner/manager reading, not floor reading — and the route agrees:
