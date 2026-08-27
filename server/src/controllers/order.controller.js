@@ -16,7 +16,7 @@ import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.se
 import { validateDeliverability } from '../services/delivery.service.js';
 import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal } from '../services/sessionBill.service.js';
 import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
-import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
+import { LIVE_STATUSES, billKeyAddFields, resolveBillKeysInWindow } from '../utils/orderRollup.js';
 import {
   printOrderReceipt,
   printTokenSlip,
@@ -2320,18 +2320,33 @@ export async function ordersSummary(req, res, next) {
     // excluded from both the count and the revenue.
     match.status = { $in: LIVE_STATUSES };
 
+    // A dine-in bill's rounds can straddle the window boundary (see
+    // resolveBillKeysInWindow) — matching `match.createdAt` per-round, as the three
+    // sales aggregations below used to, fragments that one bill across two days'
+    // totals. Resolve which bills genuinely opened in the window once, then swap
+    // `match` for a bill-scoped match that pulls in every round of each of those
+    // bills regardless of that round's own timestamp.
+    let salesMatch = match;
+    if (match.createdAt) {
+      const { createdAt: dateRange, ...matchNoDate } = match;
+      const billKeys = await resolveBillKeysInWindow(Order, matchNoDate, dateRange);
+      salesMatch = billKeys.length
+        ? { ...matchNoDate, $or: [{ sessionId: { $in: billKeys } }, { _id: { $in: billKeys } }] }
+        : { ...matchNoDate, _id: { $in: [] } };
+    }
+
     const [totals, byKind, topItem, internalCount, actionAgg] = await Promise.all([
       // Count DISTINCT bills (dine-in rounds sharing a session collapse to one order),
       // then sum their revenue — so multi-round bills count once, not once per round.
       Order.aggregate([
-        { $match: match },
+        { $match: salesMatch },
         billKeyAddFields,
         { $group: { _id: '$_billKey', total: { $sum: { $ifNull: ['$total', 0] } } } },
         { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: '$total' } } },
       ]),
       // Per-channel bill counts + revenue (rounds of one bill counted once).
       Order.aggregate([
-        { $match: match },
+        { $match: salesMatch },
         billKeyAddFields,
         {
           $group: {
@@ -2345,7 +2360,7 @@ export async function ordersSummary(req, res, next) {
         { $group: { _id: '$_id.kind', count: { $sum: 1 }, revenue: { $sum: '$total' } } },
       ]),
       Order.aggregate([
-        { $match: match },
+        { $match: salesMatch },
         { $unwind: '$items' },
         { $group: { _id: '$items.name', qty: { $sum: '$items.quantity' } } },
         { $sort: { qty: -1 } },

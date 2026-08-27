@@ -12,7 +12,7 @@
 
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
-import { LIVE_STATUSES, billKeyAddFields } from './orderRollup.js';
+import { LIVE_STATUSES, billKeyAddFields, resolveBillKeysInWindow } from './orderRollup.js';
 import { tenderProjectStages } from './paymentTender.js';
 
 const PIPELINE_STATUSES = ['received', 'preparing', 'ready'];
@@ -24,15 +24,25 @@ const PIPELINE_STATUSES = ['received', 'preparing', 'ready'];
  */
 export async function computeTodaySummary(restaurantId, { start, end }) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
-  const baseMatch = {
+  const matchNoDate = {
     restaurantId: rid,
-    createdAt: { $gte: start, $lt: end },
     // Exclude placeholder / test orders defensively — no-op today (schema lacks these)
     // but keeps us safe if they're added later via a schema migration.
     isPlaceholder: { $ne: true },
     isDummy: { $ne: true },
     'internal.isInternal': { $ne: true },
   };
+  // A dine-in bill's rounds can straddle the window boundary (see
+  // resolveBillKeysInWindow) — matching each round's own createdAt against
+  // [start, end) fragments that one bill across two days' worth of "Today"
+  // reports. Resolve which bills genuinely opened in the window, then scope
+  // every facet below to those bills' rounds, regardless of a given round's
+  // own timestamp.
+  const dateRange = { $gte: start, $lt: end };
+  const billKeys = await resolveBillKeysInWindow(Order, matchNoDate, dateRange);
+  const baseMatch = billKeys.length
+    ? { ...matchNoDate, $or: [{ sessionId: { $in: billKeys } }, { _id: { $in: billKeys } }] }
+    : { ...matchNoDate, _id: { $in: [] } };
 
   const pipeline = [
     { $match: baseMatch },
