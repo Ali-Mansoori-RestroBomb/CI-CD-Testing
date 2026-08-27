@@ -2455,6 +2455,14 @@ vi.mock('../../../../api/hr.js', () => ({
   saveEmployment: vi.fn(),
 }));
 
+// Without this the page reads an empty localStorage, `user` is null, and both
+// restaurantId and role come out undefined — which fails the save assertion and
+// hides the owner-only Re-open button for reasons that have nothing to do with
+// the behaviour under test. `OpsPage.test.jsx` mocks the store the same way.
+vi.mock('../../../../store/authStore.js', () => ({
+  useAuthStore: (sel) => sel({ user: { restaurantId: 'rest1', role: 'owner' } }),
+}));
+
 import * as hrApi from '../../../../api/hr.js';
 import AttendancePage from '../AttendancePage.jsx';
 
