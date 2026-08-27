@@ -19,7 +19,6 @@ import Restaurant from '../models/Restaurant.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { orderTenderBuckets } from '../utils/paymentTender.js';
 import { sumGstCollected } from './gstCollected.service.js';
-import { lockDayForDrawerClose } from './attendanceDayLock.service.js';
 
 /** Most recent business-day start at or before `now` (server-local, like openShift). */
 export function businessDayStartFor(now, offsetMin) {
@@ -169,28 +168,16 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
   // shift.controller.js's closeShift). Falls back to `null`, which
   // markAutoSatisfied's own isValidYmd treats the same as "no date given" and
   // resolves to today.
-  const opsBusinessDate = opsDateInstant ? businessDateIST(opsDateInstant, businessDayOffsetMinutes(restaurantDoc)) : null;
-
-  // Attendance accelerator (fire-and-forget, matches markAutoSatisfied at
-  // shift.controller.js:92): lock the SAME business date the ops-checklist
-  // signal above just resolved, the moment the drawer is known to be
-  // closing, instead of waiting for the nightly boundary sweep
-  // (lockYesterdayForAllRestaurants) to get to it. Deliberately NOT awaited —
-  // lockDayForDrawerClose catches everything internally and never rejects,
-  // so there is no unhandled-rejection risk, and a money-critical drawer
-  // close must not pick up an extra DB round trip (findOne + StaffEmployment
-  // scan + save) for a side effect that is explicitly a non-critical
-  // accelerator, not a dependency.
   //
-  // Only reaches a real date on the manual-close path: autoCloseOverdueDrawers
-  // (below) never passes `opsDateInstant`, so `opsBusinessDate` is always
-  // `null` there and this call is a no-op for every auto-closed drawer (see
-  // lockDayForDrawerClose's own `!date` guard) — that path relies entirely on
-  // the nightly sweep, which an overdue drawer is by definition already close
-  // to the boundary of.
-  lockDayForDrawerClose(restaurantId, opsBusinessDate ? new Date(opsBusinessDate) : null, {
-    lockedByName: 'Drawer close',
-  });
+  // The attendance-lock accelerator that used to fire here, on this same
+  // business date, now lives in closeShift itself (shift.controller.js),
+  // beside markAutoSatisfied — AFTER the ShiftReport is actually saved, and
+  // with the closer's real identity (req.user) in hand for attribution. This
+  // function runs before the save and has no access to req.user, and it is
+  // also called from autoCloseOverdueDrawers below and from the DRY-RUN path
+  // of rebase-drawer-boundary.js — neither of which should be locking
+  // attendance as a side effect of a report recompute.
+  const opsBusinessDate = opsDateInstant ? businessDateIST(opsDateInstant, businessDayOffsetMinutes(restaurantDoc)) : null;
 
   return {
     restaurantId,
