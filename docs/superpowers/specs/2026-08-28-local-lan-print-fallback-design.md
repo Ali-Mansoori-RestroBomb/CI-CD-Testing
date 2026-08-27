@@ -200,17 +200,16 @@ triggering a duplicate physical print.
 
 ## 9. Deferred — Phase 2 (separate spec)
 
-Live spot-map sync between tablets during an outage, using the same
-print-agent-PC-as-hub topology, as a **dumb relay**: it never holds its own
-copy of order/table state or reimplements business rules, it just
-rebroadcasts each tablet's local actions (punch, settle, item add) to every
-other tablet currently connected to it. Each tablet keeps building its own
-local picture from its last known cloud state plus everything relayed
-since — the existing offline outbox is still what reconciles with the
-server once back online; the hub only keeps everyone's *live view* in sync
-in the meantime. Not designed further here — this phase's local-server and
-discovery infrastructure (§4, §5, §6) is exactly what Phase 2 would build
-on, which is why printing goes first.
+Live table-status sync between tablets during an outage, using the same
+print-agent-PC-as-hub topology and the same local connection this phase
+builds — see `2026-08-28-local-lan-tablet-sync-design.md`. Deliberately
+narrow: occupied/free plus who's on a table, not a live mirror of orders,
+items, or totals. The hub stays a lightweight relay plus a small in-memory
+status board, never a copy of real order/session state or a
+reimplementation of business rules; the existing offline outbox remains
+the only thing that reconciles with the server once back online. This
+phase's local-server and discovery infrastructure (§4, §5, §6) is exactly
+what Phase 2 builds on, which is why printing goes first.
 
 ## 10. Testing
 
