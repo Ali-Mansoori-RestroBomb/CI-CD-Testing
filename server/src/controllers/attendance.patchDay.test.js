@@ -88,4 +88,29 @@ describe('patchDay', () => {
     await ctrl.patchDay(ctx({ entries: [{ staffId, status: 'absent' }] }), res, next);
     assert.equal(res.statusCode, 409);
   });
+
+  test('a no-op patch on a reopened day does not grow editHistory', async () => {
+    // Simulate Task 8's reopenDay: status back to draft, lockedAt left intact
+    // as real history. A day in this state is exactly what future edits are
+    // audited against.
+    await DailyAttendance.updateOne(
+      { restaurantId: rid },
+      { $set: { status: 'draft', lockedAt: new Date() } }
+    );
+    const before = await DailyAttendance.findOne({ restaurantId: rid });
+    assert.equal(before.editHistory.length, 0);
+
+    const res = mockRes();
+    await ctrl.patchDay(ctx({ entries: [] }), res, next);
+    assert.equal(res.statusCode, 200);
+
+    const after = await DailyAttendance.findOne({ restaurantId: rid });
+    assert.equal(after.editHistory.length, 0, 'a no-op must not fabricate an audit row');
+  });
+
+  test('rejects an explicit null status', async () => {
+    const res = mockRes();
+    await ctrl.patchDay(ctx({ entries: [{ staffId, status: null }] }), res, next);
+    assert.equal(res.statusCode, 400);
+  });
 });
