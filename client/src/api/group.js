@@ -97,3 +97,6 @@ export const listGroupAwards = (from, to) =>
   }).then((r) => r.data);
 export const createGroupAward = (body) =>
   axiosInstance.post('/group/operations/awards', body).then((r) => r.data);
+/** Active staff on ONE branch, for the chain composer's person picker. */
+export const listBranchStaff = (restaurantId) =>
+  axiosInstance.get('/group/operations/staff', { params: { restaurantId } }).then((r) => r.data);

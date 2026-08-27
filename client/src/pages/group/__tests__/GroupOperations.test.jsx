@@ -6,11 +6,12 @@ vi.mock('../../../api/group.js', () => ({
   createGroupTask: vi.fn(),
   getGroupCompliance: vi.fn(),
   listGroupAwards: vi.fn(),
+  listBranchStaff: vi.fn(),
   createGroupAward: vi.fn(),
   getGroupMe: vi.fn(),
 }));
 
-import { listGroupTasks, getGroupCompliance, listGroupAwards, getGroupMe } from '../../../api/group.js';
+import { listGroupTasks, getGroupCompliance, listGroupAwards, listBranchStaff, createGroupTask, getGroupMe } from '../../../api/group.js';
 import GroupOperations from '../GroupOperations.jsx';
 
 // Four branches, four tasks, two healthy branches, one failure — deliberately
@@ -57,6 +58,8 @@ beforeEach(() => {
   listGroupTasks.mockResolvedValue(payload);
   getGroupCompliance.mockResolvedValue(compliancePayload);
   listGroupAwards.mockResolvedValue({ branches: [], total: 0 });
+  listBranchStaff.mockResolvedValue({ staff: [] });
+  createGroupTask.mockResolvedValue({ task: {} });
   getGroupMe.mockResolvedValue({ branches: payload.branches.map((b) => ({ restaurantId: b.restaurantId, name: b.name })) });
 });
 
@@ -202,5 +205,61 @@ describe('GroupOperations — awards', () => {
     // so exactly one 'Awarded' badge and exactly one Award button remain.
     expect(within(people).getAllByText(/awarded/i)).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /^award$/i })).toHaveLength(1);
+  });
+});
+
+describe('GroupOperations — naming a person in a branch', () => {
+  const openComposer = async () => {
+    const { default: userEvent } = await import('@testing-library/user-event');
+    render(<GroupOperations />);
+    await userEvent.click(await screen.findByRole('button', { name: /new task/i }));
+    return userEvent;
+  };
+
+  it('offers only roles until a branch is chosen', async () => {
+    await openComposer();
+    const who = screen.getByLabelText(/who\?/i);
+    expect(within(who).getByRole('option', { name: 'Kitchen' })).toBeInTheDocument();
+    expect(listBranchStaff).not.toHaveBeenCalled();
+    expect(screen.getByText(/choose a branch first/i)).toBeInTheDocument();
+  });
+
+  it("loads that branch's people once a branch is picked", async () => {
+    listBranchStaff.mockResolvedValue({ staff: [
+      { _id: 's1', name: 'Rajesh Kumar', role: 'kitchen' },
+      { _id: 's2', name: 'Priya Sharma', role: 'manager' },
+    ] });
+    const userEvent = await openComposer();
+    await userEvent.selectOptions(screen.getByLabelText(/which branch/i), 'a');
+
+    const who = await screen.findByLabelText(/who\?/i);
+    expect(within(who).getByRole('option', { name: 'Rajesh Kumar' })).toBeInTheDocument();
+    expect(listBranchStaff).toHaveBeenCalledWith('a');
+  });
+
+  it('sends a staff assignee, not a role, when a person is chosen', async () => {
+    listBranchStaff.mockResolvedValue({ staff: [{ _id: 's1', name: 'Rajesh Kumar', role: 'kitchen' }] });
+    const userEvent = await openComposer();
+    await userEvent.selectOptions(screen.getByLabelText(/which branch/i), 'a');
+    await userEvent.type(screen.getByLabelText(/what needs doing/i), 'Fix the signage');
+    await userEvent.selectOptions(await screen.findByLabelText(/who\?/i), 'staff:s1');
+    await userEvent.click(screen.getByRole('button', { name: /assign it/i }));
+
+    expect(createGroupTask).toHaveBeenCalledOnce();
+    expect(createGroupTask.mock.calls[0][0].assignee).toEqual({ kind: 'staff', staffId: 's1' });
+  });
+
+  it('never carries a person across a branch change', async () => {
+    // A staffId belongs to ONE outlet. Keeping the selection after switching
+    // branches would name somebody who does not work there — and the server
+    // would (correctly) refuse it, which reads as a broken form.
+    listBranchStaff.mockResolvedValue({ staff: [{ _id: 's1', name: 'Rajesh Kumar', role: 'kitchen' }] });
+    const userEvent = await openComposer();
+    await userEvent.selectOptions(screen.getByLabelText(/which branch/i), 'a');
+    await userEvent.selectOptions(await screen.findByLabelText(/who\?/i), 'staff:s1');
+
+    listBranchStaff.mockResolvedValue({ staff: [] });
+    await userEvent.selectOptions(screen.getByLabelText(/which branch/i), 'd');
+    expect(await screen.findByLabelText(/who\?/i)).toHaveValue('role:manager');
   });
 });

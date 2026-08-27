@@ -11,6 +11,7 @@ import { loadComplianceItems, buildComplianceReport } from '../services/opsCompl
 import { reportRange } from './opsReport.controller.js';
 import OpsAward from '../models/OpsAward.js';
 import Staff from '../models/Staff.js';
+import { STAFF_ROLES } from '../models/OpsProcess.js';
 
 /**
  * The acting member's group.
@@ -57,6 +58,51 @@ export function summariseBranchRows(rows) {
     tasks: r.value?.tasks || [],
   }));
   return { branches, totalTasks: branches.reduce((n, b) => n + b.tasks.length, 0) };
+}
+
+/**
+ * Why this assignee cannot be used for a task in this branch, or null.
+ *
+ * `staffIds` is every active staff id ON THE TARGET BRANCH. Checking against
+ * it is the point: without this, `req.body.assignee` went straight into the
+ * document, so a chain member could name a staffId from ANY outlet on the
+ * platform and the task — plus its push notification — would land on a
+ * stranger in a restaurant they have nothing to do with.
+ *
+ * An unknown `kind` is refused rather than defaulted to 'role': silently
+ * reassigning to a role work the caller meant for a person is a wrong answer
+ * that looks like a working feature.
+ */
+export function assigneeProblem(assignee, staffIds = []) {
+  if (!assignee) return null;                       // omitted entirely -> the model's role default
+  const a = assignee;
+  if (a.kind === 'role') return STAFF_ROLES.includes(a.role) ? null : 'Choose who this is for.';
+  if (a.kind === 'staff') {
+    if (!a.staffId) return 'Choose who this is for.';
+    return staffIds.some((id) => String(id) === String(a.staffId))
+      ? null
+      : 'That person is not on that branch’s team.';
+  }
+  return 'Choose who this is for.';
+}
+
+/** Active staff on one branch, for the chain composer's person picker. */
+export async function listBranchStaff(req, res, next) {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+
+    const restaurantId = String(req.query.restaurantId || '').trim();
+    // Same ownership check every other write here makes — the id comes from
+    // the query string and is attacker-controlled, so a branch outside this
+    // chain must MISS rather than return somebody else's team.
+    const link = (group.branches || []).find((b) => String(b.restaurantId) === restaurantId);
+    if (!link) return res.status(404).json({ error: 'That branch is not part of this chain.' });
+
+    const staff = await Staff.find({ restaurantId, isActive: { $ne: false } })
+      .select('name role').sort({ name: 1 }).lean();
+    res.json({ staff: staff.map((s) => ({ _id: String(s._id), name: s.name, role: s.role })) });
+  } catch (err) { next(err); }
 }
 
 /** What is wrong with a chain create request, or null. */
@@ -110,6 +156,12 @@ export async function createGroupTask(req, res, next) {
 
     const restaurant = await Restaurant.findById(restaurantId).select('flags.ops').lean();
     if (!restaurant?.flags?.ops) return res.status(400).json({ error: 'That branch does not have Operations turned on yet.' });
+
+    // Validate the assignee against THIS branch's own team before writing.
+    const staffIds = (await Staff.find({ restaurantId, isActive: { $ne: false } }).select('_id').lean())
+      .map((s) => String(s._id));
+    const who = assigneeProblem(req.body.assignee, staffIds);
+    if (who) return res.status(400).json({ error: who });
 
     const actor = await groupActor(req);
     const doc = await OpsTask.create({

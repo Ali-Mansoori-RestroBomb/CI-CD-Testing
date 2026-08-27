@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, createGroupAward, getGroupMe } from '../../api/group.js';
+import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, createGroupAward, listBranchStaff, getGroupMe } from '../../api/group.js';
 import ComplianceReport from '../../components/ops/ComplianceReport.jsx';
 
 /**
@@ -112,18 +112,35 @@ function BranchCard({ branch }) {
 function Composer({ branches, onCreate, busy }) {
   const [open, setOpen] = useState(false);
   const [restaurantId, setRestaurantId] = useState('');
+  // People are per-branch, so the list can only be fetched once a branch is
+  // chosen. `who` therefore resets whenever the branch changes — carrying a
+  // staffId across branches would name somebody who does not work there.
+  const [staff, setStaff] = useState([]);
   const [title, setTitle] = useState('');
   const [details, setDetails] = useState('');
-  const [role, setRole] = useState('manager');
+  const [who, setWho] = useState('role:manager');
   const [dueYmd, setDueYmd] = useState(todayYmd);
   const [proof, setProof] = useState('photo');
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!restaurantId) { setStaff([]); return; }
+    setWho('role:manager');            // never carry a person across branches
+    listBranchStaff(restaurantId)
+      .then((d) => setStaff(d?.staff || []))
+      .catch(() => setStaff([]));      // roles still work if the list fails
+  }, [restaurantId]);
+
   const submit = () => {
     if (!restaurantId) return setError('Choose which branch this is for.');
     if (!title.trim()) return setError('Give this task a title.');
+    const [kind, value] = who.split(':');
     setError('');
-    onCreate({ restaurantId, title: title.trim(), details: details.trim(), assignee: { kind: 'role', role }, dueYmd, proof });
+    onCreate({
+      restaurantId, title: title.trim(), details: details.trim(),
+      assignee: kind === 'staff' ? { kind: 'staff', staffId: value } : { kind: 'role', role: value },
+      dueYmd, proof,
+    });
     setTitle(''); setDetails(''); setOpen(false);
   };
 
@@ -159,13 +176,21 @@ function Composer({ branches, onCreate, busy }) {
       <div className="flex gap-3">
         <div className="flex-1">
           <label htmlFor="gt-role" className="block text-sm font-medium text-gray-700">Who?</label>
-          <select id="gt-role" value={role} onChange={(e) => setRole(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
-            {ROLES.map((r) => <option key={r} value={r}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>)}
+          <select id="gt-role" value={who} onChange={(e) => setWho(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+            <optgroup label="A role">
+              {ROLES.map((r) => <option key={r} value={`role:${r}`}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>)}
+            </optgroup>
+            {staff.length ? (
+              <optgroup label="A person">
+                {staff.map((p) => <option key={p._id} value={`staff:${p._id}`}>{p.name || '(unnamed)'}</option>)}
+              </optgroup>
+            ) : null}
           </select>
-          {/* A person only exists inside one outlet, so naming an individual
-              from here would mean loading that branch's staff first. Roles
-              travel; people do not. */}
-          <p className="mt-1 text-xs text-gray-500">A role, not a person — the outlet decides who picks it up.</p>
+          <p className="mt-1 text-xs text-gray-500">
+            {restaurantId
+              ? 'A role reaches everyone who holds it. A person is told directly, and only them.'
+              : 'Choose a branch first to name one of its people.'}
+          </p>
         </div>
         <div className="flex-1">
           <label htmlFor="gt-due" className="block text-sm font-medium text-gray-700">Due</label>
