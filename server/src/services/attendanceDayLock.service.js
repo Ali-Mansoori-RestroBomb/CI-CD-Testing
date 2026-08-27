@@ -63,3 +63,25 @@ export async function lockYesterdayForAllRestaurants(now = new Date()) {
   }
   return { locked };
 }
+
+/**
+ * Lock a day as an accelerator when the cash drawer closes — see
+ * drawerClose.service.js's buildCloseReportFields, the only caller.
+ *
+ * Swallows everything, including a missing/invalid restaurantId or date.
+ * Closing a cash drawer is the operator's end-of-night ritual, reconciling
+ * real money — it must never fail because attendance had a problem.
+ * `lockYesterdayForAllRestaurants` (the nightly boundary sweep) is the
+ * primary mechanism and will catch the day regardless; this is merely an
+ * accelerator so the day locks the moment the drawer does, instead of
+ * waiting for the sweep.
+ */
+export async function lockDayForDrawerClose(restaurantId, date, { lockedBy = null, lockedByName = '' } = {}) {
+  try {
+    if (!restaurantId || !date) return null;
+    return await lockDay(restaurantId, date, { lockedBy, lockedByName });
+  } catch (err) {
+    console.error('[attendance-lock] drawer-close hook:', err.message);
+    return null;
+  }
+}

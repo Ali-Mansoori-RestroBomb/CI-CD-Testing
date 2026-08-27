@@ -19,6 +19,7 @@ import Restaurant from '../models/Restaurant.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { orderTenderBuckets } from '../utils/paymentTender.js';
 import { sumGstCollected } from './gstCollected.service.js';
+import { lockDayForDrawerClose } from './attendanceDayLock.service.js';
 
 /** Most recent business-day start at or before `now` (server-local, like openShift). */
 export function businessDayStartFor(now, offsetMin) {
@@ -163,6 +164,29 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
   // subtracting the session discountAmount again read as a false shortage.
   const expectedCash = openingFloat + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal;
 
+  // Ops-checklist signal only — NOT a ShiftReport field (callers must strip it
+  // before spreading this object onto a document to save; see
+  // shift.controller.js's closeShift). Falls back to `null`, which
+  // markAutoSatisfied's own isValidYmd treats the same as "no date given" and
+  // resolves to today.
+  const opsBusinessDate = opsDateInstant ? businessDateIST(opsDateInstant, businessDayOffsetMinutes(restaurantDoc)) : null;
+
+  // Attendance accelerator: lock the SAME business date the ops-checklist
+  // signal above just resolved, the moment the drawer is known to be
+  // closing — instead of waiting for the nightly boundary sweep
+  // (lockYesterdayForAllRestaurants) to get to it. This function is the one
+  // place shared by both the manual close (shift.controller.js) and the
+  // overdue-drawer cron (autoCloseOverdueDrawers below), so putting the call
+  // here covers both without duplicating it at each call site. Neither
+  // caller's identity (who closed it) is in scope at this point — that's
+  // fine, lockDayForDrawerClose defaults to an unattributed lock. Every
+  // failure is swallowed inside lockDayForDrawerClose: a drawer close is
+  // real money reconciling and must never fail because attendance had a
+  // problem — the nightly sweep re-locks the day regardless.
+  await lockDayForDrawerClose(restaurantId, opsBusinessDate ? new Date(opsBusinessDate) : null, {
+    lockedByName: 'Drawer close',
+  });
+
   return {
     restaurantId,
     status: 'closed',
@@ -191,12 +215,7 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     cancelledAmount,
     openTokenTabs,
     notes: notes || '',
-    // Ops-checklist signal only — NOT a ShiftReport field (callers must strip
-    // it before spreading this object onto a document to save; see
-    // shift.controller.js's closeShift). Falls back to `null`, which
-    // markAutoSatisfied's own isValidYmd treats the same as "no date given"
-    // and resolves to today.
-    opsBusinessDate: opsDateInstant ? businessDateIST(opsDateInstant, businessDayOffsetMinutes(restaurantDoc)) : null,
+    opsBusinessDate,
   };
 }
 
