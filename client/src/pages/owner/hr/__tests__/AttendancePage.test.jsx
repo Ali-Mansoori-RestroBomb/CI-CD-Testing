@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../../../../api/hr.js', () => ({
@@ -116,5 +116,38 @@ describe('Re-open gate (task-15 review, Important 2)', () => {
     // would pass this assertion for the wrong reason.
     expect(await screen.findByText('Ramesh')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /re-open/i })).toBeNull();
+  });
+});
+
+// ADDITION (task-15 review round 2 — the gap flagged in task-15-report.md's
+// Finding 1 fix, which the reviewer correctly refused to wave through: a
+// process argument ("the fix instruction named two findings") doesn't hold
+// up against what the bug actually was). Nothing else here ever calls a
+// rejecting `patchDay`, so a future edit that drops AttendanceRow's `if
+// (!ok)` branch, or that changes `handleFieldSave` to swallow the error and
+// return `undefined` instead of `false`, would pass every other test in this
+// file clean while reintroducing "shows unsaved data as saved" on a surface
+// that feeds payroll.
+describe('revert-on-failure (task-15 review round 2)', () => {
+  test('reverts the in-time input to its original value when the save fails', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.patchDay.mockRejectedValue(new Error('network error'));
+    render(<AttendancePage />);
+    await screen.findByText('Ramesh');
+
+    // Ramesh's in-time input is prefilled '09:00' (Sunita's is empty — she's
+    // week_off) — unique enough to grab the right element by its starting
+    // display value before it changes.
+    const inTimeInput = screen.getByDisplayValue('09:00');
+    fireEvent.change(inTimeInput, { target: { value: '10:30' } });
+    fireEvent.blur(inTimeInput);
+
+    // Wait for the row's error text, not just for patchDay to have been
+    // called — this proves the save was actually awaited through to its
+    // rejection (and the revert branch had a chance to run) rather than the
+    // assertion below racing ahead of the promise.
+    await screen.findByText(/could not save this change/i);
+
+    await waitFor(() => expect(inTimeInput.value).toBe('09:00'));
   });
 });
