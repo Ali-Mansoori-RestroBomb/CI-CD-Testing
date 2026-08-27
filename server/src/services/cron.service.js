@@ -27,6 +27,7 @@ import { runAlertCron } from './alertCron.service.js';
 import { runOverdueCron, runMrrSnapshotCron } from './overdueCron.service.js';
 import { runCashRegisterReminderSweep } from './cashRegisterReminder.service.js';
 import Session from '../models/Session.js';
+import { lockYesterdayForAllRestaurants } from './attendanceDayLock.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -166,6 +167,25 @@ export function startDigestCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Daily pulse cron started (6 AM Asia/Kolkata)');
+}
+
+/** 00:20 IST — safely past the business-day boundary and any late drawer close.
+ *  Deliberately NOT gated on any plan feature — see the doc comment on
+ *  `lockYesterdayForAllRestaurants` in attendanceDayLock.service.js. */
+export function startAttendanceLockCron() {
+  cron.schedule(
+    '20 0 * * *',
+    async () => {
+      try {
+        const { locked } = await lockYesterdayForAllRestaurants(new Date());
+        if (locked) console.log(`[attendance-lock] locked ${locked} day(s)`);
+      } catch (err) {
+        console.error('[attendance-lock] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Attendance lock cron started (00:20 Asia/Kolkata)');
 }
 
 export function startMoodPresetsCron() {
