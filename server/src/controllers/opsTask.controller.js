@@ -54,6 +54,43 @@ export function visibleTo(tasks, user) {
   });
 }
 
+/**
+ * Why this task cannot be edited, or null.
+ *
+ * Only work that has NOT been handed in may be changed. Editing after
+ * submission would rewrite what the record says was asked for, after somebody
+ * already did it — send it back instead, which is what the flag is for and
+ * leaves a trail. A sent-back task is editable again on purpose: the ask
+ * itself may have been the problem.
+ */
+export function editProblem(task, body = {}) {
+  if (task.status === 'submitted' || task.status === 'accepted') {
+    return 'This task has already been handed in. Send it back if it needs changing.';
+  }
+  if (body.title !== undefined && !String(body.title).trim()) return 'Give this task a title.';
+  if (body.dueYmd !== undefined && !isValidYmd(String(body.dueYmd).trim())) return 'Choose a day this is due.';
+  return null;
+}
+
+/**
+ * The subset of a request body a caller may write to a task.
+ *
+ * Never spread `req.body` into the document: `status`, `history` and
+ * `submittedBy` ARE the record, and a caller must not be able to post their
+ * way past the state machine. An omitted field is left alone rather than
+ * blanked, so a partial edit does not erase what it did not mention.
+ */
+export function editableFields(body = {}) {
+  const out = {};
+  if (body.title !== undefined) out.title = String(body.title).trim();
+  if (body.details !== undefined) out.details = String(body.details).trim();
+  if (body.dueYmd !== undefined) out.dueYmd = String(body.dueYmd).trim();
+  if (body.dueTime !== undefined) out.dueTime = String(body.dueTime).trim();
+  if (body.proof !== undefined) out.proof = body.proof;
+  if (body.assignee !== undefined) out.assignee = body.assignee;
+  return out;
+}
+
 /** The audience for a task's notifications: one person, or a role. */
 function audienceFor(task) {
   const a = task.assignee || {};
@@ -110,6 +147,45 @@ export async function createTask(req, res, next) {
     });
 
     res.status(201).json({ task: doc.toObject() });
+  } catch (err) { next(err); }
+}
+
+export async function updateTask(req, res, next) {
+  try {
+    const restaurantId = String(req.params.restaurantId);
+    const task = await OpsTask.findOne({ _id: req.params.taskId, restaurantId });
+    if (!task) return res.status(404).json({ error: 'Task not found.' });
+
+    const problem = editProblem(task, req.body);
+    if (problem) return res.status(400).json({ error: problem });
+
+    const fields = editableFields(req.body);
+    const before = String(task.assignee?.staffId || task.assignee?.role || '');
+    Object.assign(task, fields);
+    const after = String(task.assignee?.staffId || task.assignee?.role || '');
+
+    const actor = await staffActor(req);
+    // A reassignment is a distinct event, not a silent field change — the
+    // person who lost it and the person who gained it both matter later.
+    if (after !== before) task.history.push(historyEvent(actor, 'reassigned'));
+    await task.save();
+
+    if (after !== before) {
+      const io = req.app.get('io');
+      await resolveByRef(io, { restaurantId, type: 'ops_task_assigned', refId: task._id });
+      await createNotification(io, {
+        restaurantId,
+        ...audienceFor(task),
+        type: 'ops_task_assigned',
+        title: 'A task was reassigned to you',
+        body: task.title,
+        refType: 'ops_task',
+        refId: task._id,
+        deepLink: '/ops?tab=tasks',
+      });
+    }
+
+    res.json({ task: task.toObject() });
   } catch (err) { next(err); }
 }
 

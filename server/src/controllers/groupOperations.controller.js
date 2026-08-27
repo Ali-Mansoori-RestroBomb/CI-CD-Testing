@@ -4,8 +4,8 @@ import RestaurantGroup from '../models/RestaurantGroup.js';
 import GroupMember from '../models/GroupMember.js';
 import { forEachBranch } from '../services/groupFanout.js';
 import { materialiseTasks } from '../services/opsTask.service.js';
-import { historyEvent } from './opsTask.controller.js';
-import { createNotification } from '../services/notification.service.js';
+import { historyEvent, transitionProblem, editProblem, editableFields } from './opsTask.controller.js';
+import { createNotification, resolveByRef } from '../services/notification.service.js';
 import { isValidYmd, todayYmd } from '../services/opsRecurrence.service.js';
 import { loadComplianceItems, buildComplianceReport } from '../services/opsCompliance.service.js';
 import { reportRange } from './opsReport.controller.js';
@@ -343,5 +343,115 @@ export async function listGroupAwards(req, res, next) {
       awards: r.value?.awards || [],
     }));
     res.json({ branches, total: branches.reduce((n, b) => n + b.awards.length, 0) });
+  } catch (err) { next(err); }
+}
+
+/**
+ * The task, if it lives in a branch of THIS chain and that branch is writable.
+ *
+ * The task id comes from the URL and is attacker-controlled, so ownership is
+ * proved from the group's own branch list — never from the task's own
+ * restaurantId taken on trust.
+ */
+async function loadBranchTask(req) {
+  const group = await loadGroup(req);
+  if (!group) return { error: [404, 'Group not found'] };
+
+  const task = await OpsTask.findById(req.params.taskId);
+  if (!task) return { error: [404, 'Task not found.'] };
+
+  const link = (group.branches || []).find((b) => String(b.restaurantId) === String(task.restaurantId));
+  if (!link) return { error: [404, 'Task not found.'] };
+  if (link.access === 'view') return { error: [403, 'You have read-only access to that branch.'] };
+
+  return { group, task };
+}
+
+/** POST /group/operations/tasks/:taskId/review — accept or send back. */
+export async function reviewGroupTask(req, res, next) {
+  try {
+    const action = String(req.body?.action || '').trim();
+    if (action !== 'accept' && action !== 'flag') return res.status(400).json({ error: 'Unknown action.' });
+
+    const { task, error } = await loadBranchTask(req);
+    if (error) return res.status(error[0]).json({ error: error[1] });
+
+    // The SAME state machine the outlet uses. A COO must not be able to accept
+    // work that was never handed in just because they came through a different
+    // door.
+    const problem = transitionProblem(task, action, req.body);
+    if (problem) return res.status(400).json({ error: problem });
+
+    const actor = await groupActor(req);
+    const reason = String(req.body?.reason || '').trim();
+    const restaurantId = String(task.restaurantId);
+
+    task.status = action === 'accept' ? 'accepted' : 'flagged';
+    task.reviewedBy = { userId: actor.userId, name: actor.name };
+    task.reviewedAt = new Date();
+    task.flagReason = action === 'flag' ? reason : '';
+    task.history.push(historyEvent(actor, action === 'accept' ? 'accepted' : 'flagged', reason));
+    await task.save();
+
+    const io = req.app.get('io');
+    await resolveByRef(io, { restaurantId, type: 'ops_task_submitted', refId: task._id });
+    if (action === 'flag') {
+      const a = task.assignee || {};
+      await createNotification(io, {
+        restaurantId,
+        userId: a.kind === 'staff' && a.staffId ? a.staffId : null,
+        type: 'ops_task_flagged',
+        title: 'A task needs redoing',
+        body: `${task.title} — ${reason}`,
+        refType: 'ops_task',
+        refId: task._id,
+        deepLink: '/ops?tab=tasks',
+      });
+    }
+    res.json({ task: task.toObject() });
+  } catch (err) { next(err); }
+}
+
+/** PATCH /group/operations/tasks/:taskId — change an unfinished task. */
+export async function updateGroupTask(req, res, next) {
+  try {
+    const { task, error } = await loadBranchTask(req);
+    if (error) return res.status(error[0]).json({ error: error[1] });
+
+    const problem = editProblem(task, req.body);
+    if (problem) return res.status(400).json({ error: problem });
+
+    const restaurantId = String(task.restaurantId);
+    if (req.body.assignee !== undefined) {
+      const staffIds = (await Staff.find({ restaurantId, isActive: { $ne: false } }).select('_id').lean())
+        .map((x) => String(x._id));
+      const who = assigneeProblem(req.body.assignee, staffIds);
+      if (who) return res.status(400).json({ error: who });
+    }
+
+    const before = String(task.assignee?.staffId || task.assignee?.role || '');
+    Object.assign(task, editableFields(req.body));
+    const after = String(task.assignee?.staffId || task.assignee?.role || '');
+
+    const actor = await groupActor(req);
+    if (after !== before) task.history.push(historyEvent(actor, 'reassigned'));
+    await task.save();
+
+    if (after !== before) {
+      const io = req.app.get('io');
+      const a = task.assignee || {};
+      await resolveByRef(io, { restaurantId, type: 'ops_task_assigned', refId: task._id });
+      await createNotification(io, {
+        restaurantId,
+        userId: a.kind === 'staff' && a.staffId ? a.staffId : null,
+        type: 'ops_task_assigned',
+        title: 'A task was reassigned to you',
+        body: task.title,
+        refType: 'ops_task',
+        refId: task._id,
+        deepLink: '/ops?tab=tasks',
+      });
+    }
+    res.json({ task: task.toObject() });
   } catch (err) { next(err); }
 }

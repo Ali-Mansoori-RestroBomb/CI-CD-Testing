@@ -20,7 +20,15 @@ test('the chain award path never notifies the employee either', () => {
   // import createNotification — for assigning a task, which is loud on
   // purpose — so this checks the award function itself rather than the file.
   const src = readFileSync(new URL('./groupOperations.controller.js', import.meta.url), 'utf8');
-  const fn = src.slice(src.indexOf('export async function createGroupAward'));
-  assert.ok(fn.length > 0, 'createGroupAward must exist');
+  const start = src.indexOf('export async function createGroupAward');
+  assert.ok(start >= 0, 'createGroupAward must exist');
+  // Slice to the NEXT export, not to end-of-file. Slicing to the end made this
+  // guard fail the moment any notifying function was appended below — which
+  // says nothing about whether awarding notifies, and would have pushed
+  // whoever hit it toward weakening the assertion.
+  const rest = src.slice(start + 1);
+  const next = rest.indexOf('\nexport ');
+  const fn = next === -1 ? rest : rest.slice(0, next);
+  assert.ok(/OpsAward.create/.test(fn), 'sliced the wrong function');
   assert.ok(!/createNotification|sendPushTo/.test(fn), 'awarding must stay silent');
 });

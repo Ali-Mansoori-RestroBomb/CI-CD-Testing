@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
-import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, createGroupAward, listBranchStaff, getGroupMe } from '../../api/group.js';
+import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, createGroupAward, listBranchStaff, reviewGroupTask, getGroupMe } from '../../api/group.js';
 import ComplianceReport from '../../components/ops/ComplianceReport.jsx';
+import TaskList from '../../components/ops/TaskList.jsx';
 
 /**
  * Operations across the chain.
@@ -51,7 +52,7 @@ function countByStatus(tasks) {
   }, {});
 }
 
-function BranchCard({ branch }) {
+function BranchCard({ branch, onReview, busyId }) {
   // A failed branch and an opted-out branch are DIFFERENT things, and neither
   // is "zero tasks". Showing either as an ordinary empty branch would make a
   // problem outlet look like a compliant one.
@@ -90,17 +91,26 @@ function BranchCard({ branch }) {
               <span key={status}>{STATUS_LABEL[status] || status}: {n}</span>
             ))}
           </p>
-          <ul className="mt-3 space-y-1.5">
-            {branch.tasks.map((t) => (
-              <li key={t._id} className="flex items-center justify-between gap-3 text-sm">
-                <span className="flex min-w-0 items-center gap-1.5 text-gray-800">
-                  <ClipboardIcon />
-                  <span className="truncate">{t.title}</span>
-                </span>
-                <span className="shrink-0 text-xs text-gray-500">{STATUS_LABEL[t.status] || t.status}</span>
-              </li>
-            ))}
-          </ul>
+          {/*
+            The SAME TaskList the outlet's own Tasks tab renders — full card,
+            photos, flag reason, and the History disclosure. A summary line of
+            titles let a COO create work and then never look at what came back,
+            which is the half of the loop the feature exists for.
+
+            `onSubmit` is a no-op: handing work IN is the outlet's job, and a
+            COO pressing Mark done on somebody else's behalf would put a name
+            on the record that did not do it. TaskList only shows that control
+            for open/flagged tasks, and head office has no business there.
+          */}
+          <div className="mt-3">
+            <TaskList
+              tasks={branch.tasks}
+              canReview
+              onSubmit={() => {}}
+              onReview={(taskId, body) => onReview(taskId, body)}
+              busyId={busyId}
+            />
+          </div>
         </>
       ) : (
         <p className="mt-1 text-sm text-gray-500">Nothing due.</p>
@@ -332,6 +342,7 @@ export default function GroupOperations() {
   const [complianceError, setComplianceError] = useState('');
   const [openBranch, setOpenBranch] = useState(null);
   const [awards, setAwards] = useState([]);
+  const [busyTaskId, setBusyTaskId] = useState(null);
 
   const load = useCallback(() => {
     setError('');
@@ -366,6 +377,15 @@ export default function GroupOperations() {
       .then((d) => setAwards((d?.branches || []).flatMap((b) => b.awards || [])))
       .catch(() => setAwards([]));
   }, [tab, cFrom, cTo]);
+
+  const handleReviewTask = (taskId, body) => {
+    setBusyTaskId(taskId);
+    setError('');
+    reviewGroupTask(taskId, body)
+      .then(load)
+      .catch((err) => setError(err?.response?.data?.error || 'Could not save that review.'))
+      .finally(() => setBusyTaskId(null));
+  };
 
   const handleAward = ({ restaurantId, staffId, reason }) => {
     createGroupAward({ restaurantId, staffId, reason, periodFrom: cFrom, periodTo: cTo })
@@ -462,8 +482,10 @@ export default function GroupOperations() {
           <p className="mb-3 text-sm text-gray-500">
             {data.totalTasks} task{data.totalTasks === 1 ? '' : 's'} across {data.branches.length} branch{data.branches.length === 1 ? '' : 'es'}
           </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {data.branches.map((b) => <BranchCard key={b.restaurantId} branch={b} />)}
+          <div className="grid gap-3">
+            {data.branches.map((b) => (
+              <BranchCard key={b.restaurantId} branch={b} onReview={handleReviewTask} busyId={busyTaskId} />
+            ))}
           </div>
         </>
       ) : null}

@@ -138,6 +138,7 @@ router.delete('/:restaurantId/ops/task-templates/:tplId', ...buildGate('restaura
  */
 router.get('/:restaurantId/ops/tasks', ...buildAccessGate('restaurantId'), task.listTasks);
 router.post('/:restaurantId/ops/tasks', ...buildGate('restaurantId'), task.createTask);
+router.patch('/:restaurantId/ops/tasks/:taskId', ...buildGate('restaurantId', 'taskId'), task.updateTask);
 router.post('/:restaurantId/ops/tasks/:taskId/submit', ...buildAccessGate('restaurantId', 'taskId'), task.submitTask);
 router.post('/:restaurantId/ops/tasks/:taskId/review', ...buildGate('restaurantId', 'taskId'), task.reviewTask);
 

@@ -7,11 +7,12 @@ vi.mock('../../../api/group.js', () => ({
   getGroupCompliance: vi.fn(),
   listGroupAwards: vi.fn(),
   listBranchStaff: vi.fn(),
+  reviewGroupTask: vi.fn(),
   createGroupAward: vi.fn(),
   getGroupMe: vi.fn(),
 }));
 
-import { listGroupTasks, getGroupCompliance, listGroupAwards, listBranchStaff, createGroupTask, getGroupMe } from '../../../api/group.js';
+import { listGroupTasks, getGroupCompliance, listGroupAwards, listBranchStaff, createGroupTask, reviewGroupTask, getGroupMe } from '../../../api/group.js';
 import GroupOperations from '../GroupOperations.jsx';
 
 // Four branches, four tasks, two healthy branches, one failure — deliberately
@@ -60,6 +61,7 @@ beforeEach(() => {
   listGroupAwards.mockResolvedValue({ branches: [], total: 0 });
   listBranchStaff.mockResolvedValue({ staff: [] });
   createGroupTask.mockResolvedValue({ task: {} });
+  reviewGroupTask.mockResolvedValue({ task: {} });
   getGroupMe.mockResolvedValue({ branches: payload.branches.map((b) => ({ restaurantId: b.restaurantId, name: b.name })) });
 });
 
@@ -261,5 +263,66 @@ describe('GroupOperations — naming a person in a branch', () => {
     listBranchStaff.mockResolvedValue({ staff: [] });
     await userEvent.selectOptions(screen.getByLabelText(/which branch/i), 'd');
     expect(await screen.findByLabelText(/who\?/i)).toHaveValue('role:manager');
+  });
+});
+
+describe('GroupOperations — reviewing a branch task from head office', () => {
+  const submitted = {
+    date: '2026-08-16', totalTasks: 1,
+    branches: [
+      { restaurantId: 'a', name: 'Bhayandar', error: null, notEnabled: false, tasks: [{
+        _id: 't1', title: 'Deep clean the fryer', status: 'submitted', proof: 'photo',
+        assignee: { kind: 'role', role: 'kitchen' },
+        submittedBy: { name: 'Rajesh Kumar' }, photoUrls: ['https://x/1.jpg'],
+        history: [
+          { at: new Date('2026-08-16T09:00:00Z').toISOString(), actor: { kind: 'system', name: 'Schedule' }, action: 'created' },
+          { at: new Date('2026-08-16T18:00:00Z').toISOString(), actor: { kind: 'staff', name: 'Rajesh Kumar' }, action: 'submitted' },
+        ],
+      }] },
+      { restaurantId: 'd', name: 'Borivali', error: null, notEnabled: false, tasks: [] },
+    ],
+  };
+
+  it('shows the full task, not just its title', async () => {
+    listGroupTasks.mockResolvedValue(submitted);
+    render(<GroupOperations />);
+    expect(await screen.findByText('Deep clean the fryer')).toBeInTheDocument();
+    expect(screen.getByText(/handed in by rajesh kumar/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /view photo/i })).toBeInTheDocument();
+  });
+
+  it('lets head office accept or send it back', async () => {
+    const { default: userEvent } = await import('@testing-library/user-event');
+    listGroupTasks.mockResolvedValue(submitted);
+    render(<GroupOperations />);
+    await screen.findByText('Deep clean the fryer');
+
+    // Sending back with no reason is refused, same as at the outlet.
+    await userEvent.click(screen.getByRole('button', { name: /send back/i }));
+    expect(reviewGroupTask).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/what is wrong/i);
+
+    await userEvent.type(screen.getByLabelText(/reason/i), 'Missed the back panel');
+    await userEvent.click(screen.getByRole('button', { name: /send back/i }));
+    expect(reviewGroupTask).toHaveBeenCalledWith('t1', { action: 'flag', reason: 'Missed the back panel' });
+  });
+
+  it('offers head office no way to hand the work in themselves', async () => {
+    // A COO pressing Mark done would put a name on the record that did not do
+    // the work. TaskList only shows it for open/flagged tasks; this asserts
+    // the submitted one has none.
+    listGroupTasks.mockResolvedValue(submitted);
+    render(<GroupOperations />);
+    await screen.findByText('Deep clean the fryer');
+    expect(screen.queryByRole('button', { name: /mark done/i })).not.toBeInTheDocument();
+  });
+
+  it('exposes the timeline from the chain screen too', async () => {
+    const { default: userEvent } = await import('@testing-library/user-event');
+    listGroupTasks.mockResolvedValue(submitted);
+    render(<GroupOperations />);
+    await screen.findByText('Deep clean the fryer');
+    await userEvent.click(screen.getByRole('button', { name: /^history$/i }));
+    expect(within(screen.getByRole('list', { name: /history/i })).getByText(/schedule/i)).toBeInTheDocument();
   });
 });
