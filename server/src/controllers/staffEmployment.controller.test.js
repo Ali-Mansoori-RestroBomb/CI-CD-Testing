@@ -141,4 +141,20 @@ describe('upsertEmployment', () => {
     }), res, next);
     assert.equal(res.statusCode, 400);
   });
+
+  // Only small finding from the final review that can produce a wrong payroll
+  // number: isEmployedOn (attendancePrefill.service.js) reads an inverted
+  // pair as "never employed on any date", so the person silently vanishes
+  // from every attendance register and is paid nothing, with no error
+  // anywhere until this check.
+  test('rejects exitedOn earlier than joinedOn', async () => {
+    const res = mockRes();
+    await ctrl.upsertEmployment(asRole('owner', {
+      wageBasis: 'monthly', wageAmount: 20000, dutyStart: '09:00', dutyEnd: '17:00',
+      joinedOn: '2026-08-15', exitedOn: '2026-08-01',
+    }), res, next);
+    assert.equal(res.statusCode, 400);
+    const doc = await StaffEmployment.findOne({ staffId });
+    assert.equal(doc.exitedOn, null, 'the inverted pair must not be written');
+  });
 });

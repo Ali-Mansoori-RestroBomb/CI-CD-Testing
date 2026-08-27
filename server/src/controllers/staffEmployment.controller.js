@@ -86,6 +86,12 @@ export async function upsertEmployment(req, res, next) {
         return res.status(400).json({ error: `${key} must be a valid date` });
       }
     }
+    // An inverted pair is not merely bad data: isEmployedOn (attendancePrefill.service.js)
+    // reads exitedOn < joinedOn as "never employed", so this person silently vanishes
+    // from every attendance register and is paid nothing, with no error anywhere.
+    if (b.joinedOn != null && b.exitedOn != null && new Date(b.exitedOn).getTime() < new Date(b.joinedOn).getTime()) {
+      return res.status(400).json({ error: 'exitedOn must not be before joinedOn' });
+    }
 
     const update = {
       restaurantId,
