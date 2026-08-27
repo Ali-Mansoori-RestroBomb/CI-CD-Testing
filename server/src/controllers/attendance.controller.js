@@ -200,6 +200,17 @@ export async function patchDay(req, res, next) {
           changed = true;
         }
       }
+
+      // A leave classification on a row that is no longer leave is stale data
+      // heading for payroll — `{ status: 'present', leaveType: 'casual' }` is
+      // a row that reads two ways. The invariant lives here rather than in the
+      // client so it holds for every writer, including project B's
+      // self-marking.
+      if (row.status !== 'leave' && (row.leaveType != null || row.leavePaid != null)) {
+        row.leaveType = null;
+        row.leavePaid = null;
+        changed = true;
+      }
     }
 
     // Attribution is the only defence against backdating fraud (see the model

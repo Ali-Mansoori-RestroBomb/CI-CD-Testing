@@ -61,6 +61,26 @@ const ctx = (body, date = TODAY) => ({
 describe('patchDay', () => {
   beforeEach(async () => { await ctrl.getDay(ctx({}), mockRes(), next); });
 
+  // A leave classification on a row that is no longer leave is stale data
+  // heading for payroll. The invariant lives here rather than in the client so
+  // it holds for every writer — including project B's self-marking.
+  test('clears the leave classification when a row stops being leave', async () => {
+    await ctrl.patchDay(ctx({ entries: [{ staffId, status: 'leave', leaveType: 'sick' }] }), mockRes(), next);
+    const res = mockRes();
+    await ctrl.patchDay(ctx({ entries: [{ staffId, status: 'present' }] }), res, next);
+    const row = res.body.entries.find((e) => String(e.staffId) === staffId);
+    assert.equal(row.status, 'present');
+    assert.equal(row.leaveType, null, 'a present row must not carry a leave type');
+    assert.equal(row.leavePaid, null, 'a present row must not carry a paid-leave override');
+  });
+
+  test('keeps the leave classification while the row is still leave', async () => {
+    const res = mockRes();
+    await ctrl.patchDay(ctx({ entries: [{ staffId, status: 'leave', leaveType: 'earned' }] }), res, next);
+    const row = res.body.entries.find((e) => String(e.staffId) === staffId);
+    assert.equal(row.leaveType, 'earned');
+  });
+
   test('updates only the fields named', async () => {
     const res = mockRes();
     await ctrl.patchDay(ctx({ entries: [{ staffId, status: 'absent' }] }), res, next);
