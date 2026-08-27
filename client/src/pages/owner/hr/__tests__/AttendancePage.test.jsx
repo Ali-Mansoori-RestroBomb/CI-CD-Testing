@@ -1,6 +1,7 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../../../../api/hr.js', () => ({
   getDay: vi.fn(),
@@ -44,6 +45,11 @@ vi.mock('../../../../store/authStore.js', () => ({
 import * as hrApi from '../../../../api/hr.js';
 import AttendancePage from '../AttendancePage.jsx';
 
+// Wrapped in MemoryRouter: the needsSetup banner's "Set up now" link is a
+// react-router <Link> (fixed from a plain <a>, which forced a full page
+// reload in this SPA), and <Link> throws when rendered outside a Router.
+const renderPage = () => render(<MemoryRouter><AttendancePage /></MemoryRouter>);
+
 const day = (over = {}) => ({
   date: '2026-08-18',
   status: 'draft',
@@ -70,21 +76,21 @@ beforeEach(() => {
 describe('AttendancePage', () => {
   test('shows each person with their prefilled status', async () => {
     hrApi.getDay.mockResolvedValue(day());
-    render(<AttendancePage />);
+    renderPage();
     expect(await screen.findByText('Ramesh')).toBeInTheDocument();
     expect(await screen.findByText('Sunita')).toBeInTheDocument();
   });
 
   test('warns about team members with no employment record', async () => {
     hrApi.getDay.mockResolvedValue(day({ needsSetup: [{ staffId: 'S9', name: 'Unset' }] }));
-    render(<AttendancePage />);
+    renderPage();
     expect(await screen.findByText(/no employment details/i)).toBeInTheDocument();
   });
 
   test('marking someone absent saves that person only', async () => {
     hrApi.getDay.mockResolvedValue(day());
     hrApi.patchDay.mockResolvedValue(day());
-    render(<AttendancePage />);
+    renderPage();
     await screen.findByText('Ramesh');
     await userEvent.click(screen.getByRole('button', { name: /mark ramesh absent/i }));
     await waitFor(() => expect(hrApi.patchDay).toHaveBeenCalledWith(
@@ -94,7 +100,7 @@ describe('AttendancePage', () => {
 
   test('a locked day is read-only and offers re-open', async () => {
     hrApi.getDay.mockResolvedValue(day({ status: 'locked' }));
-    render(<AttendancePage />);
+    renderPage();
     expect(await screen.findByRole('button', { name: /re-open/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /mark ramesh absent/i })).not.toBeInTheDocument();
   });
@@ -110,7 +116,7 @@ describe('Re-open gate (task-15 review, Important 2)', () => {
   test('hides Re-open from a non-owner on a locked day', async () => {
     setMockUser({ restaurantId: 'rest1', role: 'manager' });
     hrApi.getDay.mockResolvedValue(day({ status: 'locked' }));
-    render(<AttendancePage />);
+    renderPage();
     // Wait for the locked day to actually render (Ramesh's read-only status
     // badge) before asserting an absence — otherwise a still-loading page
     // would pass this assertion for the wrong reason.
@@ -132,7 +138,7 @@ describe('revert-on-failure (task-15 review round 2)', () => {
   test('reverts the in-time input to its original value when the save fails', async () => {
     hrApi.getDay.mockResolvedValue(day());
     hrApi.patchDay.mockRejectedValue(new Error('network error'));
-    render(<AttendancePage />);
+    renderPage();
     await screen.findByText('Ramesh');
 
     // Ramesh's in-time input is prefilled '09:00' (Sunita's is empty — she's

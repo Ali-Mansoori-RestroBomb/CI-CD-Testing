@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { getDay, patchDay, reopenDay, getRange, listPeople } from '../../../api/hr.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import Card from '../../../components/ui/Card.jsx';
@@ -505,7 +506,7 @@ export default function AttendancePage() {
           <span>
             {needsSetup.length} team member{needsSetup.length === 1 ? '' : 's'} {needsSetup.length === 1 ? 'has' : 'have'} no
             employment details — they won&apos;t appear in attendance or payroll.{' '}
-            <a href="/hr/people" className="font-semibold underline">Set up now</a>
+            <Link to="/hr/people" className="font-semibold underline">Set up now</Link>
           </span>
         </Alert>
       )}
