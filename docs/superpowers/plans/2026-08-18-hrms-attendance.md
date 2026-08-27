@@ -70,7 +70,7 @@
 
 **Interfaces:**
 - Consumes: nothing
-- Produces: default export `StaffEmployment`; named export `WAGE_BASES = ['monthly','daily','per_shift','hourly']`
+- Produces: default export `StaffEmployment`; named exports `WAGE_BASES = ['monthly','daily','per_shift','hourly']` and `EMPLOYMENT_TYPES = ['full_time','part_time','casual']` (Task 10 imports both)
 
 - [ ] **Step 1: Write the failing test**
 
