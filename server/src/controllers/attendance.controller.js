@@ -169,3 +169,33 @@ export async function patchDay(req, res, next) {
     return next(err);
   }
 }
+
+/**
+ * Owner-only. The person who marks attendance must not be able to rewrite it
+ * afterwards — that is the whole point of locking.
+ *
+ * NOTE for project C: re-opening a day inside a period that has already been
+ * paid must be blocked or must force a recompute. This is where that lands.
+ */
+export async function reopenDay(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const date = parseDateParam(req.params.date);
+    if (!date) return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
+
+    const doc = await DailyAttendance.findOne({ restaurantId, date });
+    if (!doc) return res.status(404).json({ error: 'No register for this date' });
+    if (doc.status !== 'locked') return res.status(400).json({ error: 'This day is not locked' });
+
+    doc.status = 'draft';
+    doc.editHistory.push({
+      at: new Date(), by: req.user?.id ?? null,
+      byName: req.user?.name || '', action: 'reopen',
+    });
+    await doc.save();
+    return res.json({ date: req.params.date, status: doc.status, entries: doc.entries });
+  } catch (err) {
+    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
+    return next(err);
+  }
+}
