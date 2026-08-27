@@ -73,6 +73,61 @@ describe('listPeople', () => {
   });
 });
 
+describe('listPeople and departed staff', () => {
+  // A person whose login is disabled has no way back onto this page today, so
+  // their StaffEmployment.exitedOn can never be set and they stay permanently
+  // "employed" — appearing on every future register.
+  const addPerson = async (name, { active = true, employment = {} } = {}) => {
+    const s = await Staff.create({
+      restaurantId: rid, name, phone: String(Math.floor(1e9 + Math.random() * 8e9)),
+      passwordHash: 'x', role: 'cashier',
+      isActive: active, deactivatedAt: active ? null : new Date('2026-08-20T00:00:00Z'),
+    });
+    if (employment) {
+      await StaffEmployment.create({
+        restaurantId: rid, staffId: s._id, wageBasis: 'daily', wageAmount: 600,
+        dutyStart: '10:00', dutyEnd: '18:00', ...employment,
+      });
+    }
+    return s;
+  };
+
+  test('lists someone whose login is disabled but who still has an employment record', async () => {
+    await addPerson('Farida', { active: false });
+    const res = mockRes();
+    await ctrl.listPeople(asRole('owner'), res, next);
+    const farida = res.body.find((p) => p.name === 'Farida');
+    assert.ok(farida, 'a departed employee must remain reachable to record their exit');
+    assert.equal(farida.isActive, false);
+    assert.ok(farida.deactivatedAt, 'the client needs the date to offer as a default');
+  });
+
+  test('omits a disabled login that was never set up as an employee', async () => {
+    await addPerson('OldLogin', { active: false, employment: null });
+    const res = mockRes();
+    await ctrl.listPeople(asRole('owner'), res, next);
+    assert.equal(res.body.find((p) => p.name === 'OldLogin'), undefined);
+  });
+
+  test('marks active people as active', async () => {
+    const res = mockRes();
+    await ctrl.listPeople(asRole('owner'), res, next);
+    const ramesh = res.body.find((p) => p.name === 'Ramesh');
+    assert.equal(ramesh.isActive, true);
+    assert.equal(ramesh.deactivatedAt, null);
+  });
+
+  test('still hides wages from a manager now that departed staff are included', async () => {
+    await addPerson('Farida', { active: false });
+    const res = mockRes();
+    await ctrl.listPeople(asRole('manager'), res, next);
+    const json = JSON.stringify(res.body);
+    for (const banned of ['wageAmount', 'wageBasis', '600', '18000']) {
+      assert.equal(json.includes(banned), false, `listPeople leaked "${banned}" to a manager`);
+    }
+  });
+});
+
 describe('upsertEmployment', () => {
   test('creates a record for someone who had none', async () => {
     const s = await Staff.create({

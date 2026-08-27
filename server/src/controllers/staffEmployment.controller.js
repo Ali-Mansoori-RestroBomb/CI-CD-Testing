@@ -35,16 +35,36 @@ export async function listPeople(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const [staff, employments] = await Promise.all([
-      Staff.find({ restaurantId, isActive: true }).select('name role phone email').sort({ name: 1 }).lean(),
+      Staff.find({ restaurantId })
+        .select('name role phone email isActive deactivatedAt')
+        .sort({ name: 1 })
+        .lean(),
       StaffEmployment.find({ restaurantId }).lean(),
     ]);
     const byStaffId = new Map(employments.map((e) => [String(e.staffId), e]));
-    return res.json(staff.map((s) => ({
-      staffId: s._id,
-      name: s.name || '',
-      role: s.role,
-      employment: visibleEmployment(byStaffId.get(String(s._id)), req.user?.role),
-    })));
+
+    /**
+     * Deactivated staff stay listed IF they have an employment record.
+     *
+     * Disabling a login and leaving the job are separate facts, and this page
+     * is the only place the second one can be recorded. Filtering on
+     * `isActive` hid departed employees the moment their login was disabled,
+     * so `exitedOn` could never be set and they stayed permanently employed —
+     * appearing on every future register. A disabled login that was never set
+     * up as an employee is just an old account, and stays out.
+     */
+    return res.json(
+      staff
+        .filter((s) => s.isActive !== false || byStaffId.has(String(s._id)))
+        .map((s) => ({
+          staffId: s._id,
+          name: s.name || '',
+          role: s.role,
+          isActive: s.isActive !== false,
+          deactivatedAt: s.deactivatedAt ?? null,
+          employment: visibleEmployment(byStaffId.get(String(s._id)), req.user?.role),
+        }))
+    );
   } catch (err) {
     if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
     return next(err);
