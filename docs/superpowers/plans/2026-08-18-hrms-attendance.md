@@ -1974,11 +1974,89 @@ app.use('/api/v1/restaurants', hrRoutes);
 Run: `cd server && node --test src/config/routeCoverage.test.js src/config/hrModule.test.js`
 Expected: PASS. If `routeCoverage` reports ungoverned paths, the `hr` module from Task 3 is missing or its segment key is not `hr`.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 6: Add a route-gate test**
+
+Task 8's review raised that `reopenDay` performs no role check of its own — enforcement is
+deferred entirely to this task's route gate. That matches how every controller in this
+codebase works (the route layer gates, not the handler), so the controller stays as it is.
+But "deferred" must not mean "unverified": this test pins the gates so a later edit cannot
+quietly drop `requireOwner` from a route that reopens locked attendance or writes wages.
+
+Create `server/src/routes/hrRouteGates.test.js`:
+
+```js
+// Route gates are the ONLY role enforcement for HR — the controllers deliberately
+// carry no role checks, matching every other controller in this codebase. That makes
+// these gates load-bearing, so they get pinned here.
+//
+// `requireOwner` and `requireOwnerOrManager` are distinguishable by their middleware
+// chain: only the owner-or-manager composite includes `enforceModulePermissions`.
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import app from '../app.js';
+import { routeHandlerNames } from '../config/routeCoverage.js';
+
+const R = '/api/v1/restaurants/:restaurantId';
+const names = (path, method) => routeHandlerNames(app, path, method);
+
+describe('HR route gates', () => {
+  test('re-opening a locked day is owner-only', () => {
+    const chain = names(`${R}/hr/attendance/:date/reopen`, 'POST');
+    assert.ok(chain, 'reopen route is not mounted');
+    assert.ok(chain.includes('authenticate'), 'reopen is unauthenticated');
+    assert.equal(
+      chain.includes('enforceModulePermissions'), false,
+      'reopen is gated for owner-or-manager; it must be owner-only'
+    );
+  });
+
+  test('writing employment details is owner-only, because it carries wages', () => {
+    const chain = names(`${R}/hr/people/:staffId`, 'PUT');
+    assert.ok(chain, 'people upsert route is not mounted');
+    assert.ok(chain.includes('authenticate'), 'people upsert is unauthenticated');
+    assert.equal(
+      chain.includes('enforceModulePermissions'), false,
+      'people upsert must be owner-only — it accepts wageBasis and wageAmount'
+    );
+  });
+
+  test('marking attendance is open to owner or manager', () => {
+    const chain = names(`${R}/hr/attendance/:date`, 'PATCH');
+    assert.ok(chain, 'patch route is not mounted');
+    assert.ok(chain.includes('enforceModulePermissions'), 'patch should be owner-or-manager');
+  });
+
+  test('every HR route is plan-gated', () => {
+    const routes = [
+      [`${R}/hr/attendance`, 'GET'],
+      [`${R}/hr/attendance/:date`, 'GET'],
+      [`${R}/hr/attendance/:date`, 'PATCH'],
+      [`${R}/hr/attendance/:date/reopen`, 'POST'],
+      [`${R}/hr/people`, 'GET'],
+      [`${R}/hr/people/:staffId`, 'PUT'],
+    ];
+    for (const [path, method] of routes) {
+      const chain = names(path, method);
+      assert.ok(chain, `${method} ${path} is not mounted`);
+      assert.ok(
+        chain.includes('requireActivePlan'),
+        `${method} ${path} is missing requireActivePlan`
+      );
+    }
+  });
+});
+```
+
+Run: `cd server && node --test src/routes/hrRouteGates.test.js`
+Expected: PASS — 4 tests.
+
+If a gate assertion fails, fix the ROUTE, not the test.
+
+- [ ] **Step 7: Commit**
 
 ```bash
-git add server/src/routes/hr.routes.js server/src/app.js server/src/controllers/staffListNoWages.test.js
-git commit -m "feat(hr): mount HR routes, guard staff.list against wage leaks"
+git add server/src/routes/hr.routes.js server/src/app.js server/src/controllers/staffListNoWages.test.js server/src/routes/hrRouteGates.test.js
+git commit -m "feat(hr): mount HR routes, pin their gates, guard staff.list against wage leaks"
 ```
 
 ---
