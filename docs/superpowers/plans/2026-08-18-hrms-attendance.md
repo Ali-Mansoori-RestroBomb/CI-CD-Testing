@@ -20,7 +20,7 @@
 - **Times are `'HH:mm'` 24-hour strings.** Never `Date` objects for duty timings or in/out times.
 - **Dates are IST business dates.** Use `businessDateIST` from `server/src/services/drawerClose.service.js`. Never `setHours` on a host-local `Date`.
 - **Amounts are plain Numbers in rupees.**
-- **No emoji in UI.** Inline `<svg>` only; the client has no icon library.
+- **No emoji in UI.** The client has no third-party icon library, but it DOES have a shared internal icon module at `client/src/components/icons/index.jsx`, consumed via `ICON_MAP` in `AppLayout.jsx`. Add new inline-SVG icons there rather than inventing a per-entry icon prop.
 - **New feature is OFF by default** — `hr: false` in `ALL_FALSE`, true only on growth and above.
 
 ---
@@ -2382,19 +2382,19 @@ In `client/src/config/modules.js`, add an entry matching the server's exactly �
 
 ```js
 // client/src/api/hr.js
-import api from './client.js';
+import axiosInstance from './axiosInstance.js';
 
 const base = (rid) => `/restaurants/${rid}/hr`;
 
-export const getDay = (rid, date) => api.get(`${base(rid)}/attendance/${date}`).then((r) => r.data);
-export const patchDay = (rid, date, entries) => api.patch(`${base(rid)}/attendance/${date}`, { entries }).then((r) => r.data);
-export const reopenDay = (rid, date) => api.post(`${base(rid)}/attendance/${date}/reopen`).then((r) => r.data);
-export const getRange = (rid, from, to) => api.get(`${base(rid)}/attendance`, { params: { from, to } }).then((r) => r.data);
-export const listPeople = (rid) => api.get(`${base(rid)}/people`).then((r) => r.data);
-export const saveEmployment = (rid, staffId, body) => api.put(`${base(rid)}/people/${staffId}`, body).then((r) => r.data);
+export const getDay = (rid, date) => axiosInstance.get(`${base(rid)}/attendance/${date}`).then((r) => r.data);
+export const patchDay = (rid, date, entries) => axiosInstance.patch(`${base(rid)}/attendance/${date}`, { entries }).then((r) => r.data);
+export const reopenDay = (rid, date) => axiosInstance.post(`${base(rid)}/attendance/${date}/reopen`).then((r) => r.data);
+export const getRange = (rid, from, to) => axiosInstance.get(`${base(rid)}/attendance`, { params: { from, to } }).then((r) => r.data);
+export const listPeople = (rid) => axiosInstance.get(`${base(rid)}/people`).then((r) => r.data);
+export const saveEmployment = (rid, staffId, body) => axiosInstance.put(`${base(rid)}/people/${staffId}`, body).then((r) => r.data);
 ```
 
-> Check the axios instance's real filename and default export in `client/src/api/` — other modules there show the established import. Match it rather than assuming `client.js`.
+> The axios instance is `axiosInstance` exported from `client/src/api/axiosInstance.js`. Every other module in that directory imports it that way.
 
 - [ ] **Step 4: Add routes and nav**
 
