@@ -171,19 +171,24 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
   // resolves to today.
   const opsBusinessDate = opsDateInstant ? businessDateIST(opsDateInstant, businessDayOffsetMinutes(restaurantDoc)) : null;
 
-  // Attendance accelerator: lock the SAME business date the ops-checklist
+  // Attendance accelerator (fire-and-forget, matches markAutoSatisfied at
+  // shift.controller.js:92): lock the SAME business date the ops-checklist
   // signal above just resolved, the moment the drawer is known to be
-  // closing — instead of waiting for the nightly boundary sweep
-  // (lockYesterdayForAllRestaurants) to get to it. This function is the one
-  // place shared by both the manual close (shift.controller.js) and the
-  // overdue-drawer cron (autoCloseOverdueDrawers below), so putting the call
-  // here covers both without duplicating it at each call site. Neither
-  // caller's identity (who closed it) is in scope at this point — that's
-  // fine, lockDayForDrawerClose defaults to an unattributed lock. Every
-  // failure is swallowed inside lockDayForDrawerClose: a drawer close is
-  // real money reconciling and must never fail because attendance had a
-  // problem — the nightly sweep re-locks the day regardless.
-  await lockDayForDrawerClose(restaurantId, opsBusinessDate ? new Date(opsBusinessDate) : null, {
+  // closing, instead of waiting for the nightly boundary sweep
+  // (lockYesterdayForAllRestaurants) to get to it. Deliberately NOT awaited —
+  // lockDayForDrawerClose catches everything internally and never rejects,
+  // so there is no unhandled-rejection risk, and a money-critical drawer
+  // close must not pick up an extra DB round trip (findOne + StaffEmployment
+  // scan + save) for a side effect that is explicitly a non-critical
+  // accelerator, not a dependency.
+  //
+  // Only reaches a real date on the manual-close path: autoCloseOverdueDrawers
+  // (below) never passes `opsDateInstant`, so `opsBusinessDate` is always
+  // `null` there and this call is a no-op for every auto-closed drawer (see
+  // lockDayForDrawerClose's own `!date` guard) — that path relies entirely on
+  // the nightly sweep, which an overdue drawer is by definition already close
+  // to the boundary of.
+  lockDayForDrawerClose(restaurantId, opsBusinessDate ? new Date(opsBusinessDate) : null, {
     lockedByName: 'Drawer close',
   });
 
