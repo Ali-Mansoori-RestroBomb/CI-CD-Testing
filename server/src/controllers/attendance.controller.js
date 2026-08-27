@@ -1,0 +1,100 @@
+import mongoose from 'mongoose';
+import Staff from '../models/Staff.js';
+import StaffEmployment from '../models/StaffEmployment.js';
+import DailyAttendance, { ATTENDANCE_STATUSES, LEAVE_TYPES } from '../models/DailyAttendance.js';
+import { buildPrefillEntries } from '../services/attendancePrefill.service.js';
+import { businessDateIST } from '../services/drawerClose.service.js';
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 'YYYY-MM-DD' -> UTC-midnight marker, or null when unparseable. */
+export function parseDateParam(raw) {
+  if (!YMD.test(String(raw || ''))) return null;
+  const [y, m, d] = String(raw).split('-').map(Number);
+  const at = new Date(Date.UTC(y, m - 1, d));
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
+/** Guard against a caller reaching another restaurant's data. */
+function assertRestaurantMatch(req) {
+  const { restaurantId } = req.params;
+  if (req.user?.restaurantId && String(req.user.restaurantId) !== String(restaurantId)) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  return restaurantId;
+}
+
+/**
+ * Load the day, creating it prefilled if it does not exist.
+ *
+ * A DRAFT is reconciled against the current team on every read — people who
+ * gained an employment record since appear, people deactivated since drop off.
+ * A LOCKED day is never reconciled: its rows are history and payroll may
+ * already have read them.
+ */
+async function loadOrCreate(restaurantId, date) {
+  const employments = await StaffEmployment.find({ restaurantId }).lean();
+  const activeStaff = await Staff.find({ restaurantId, isActive: true }).select('name').lean();
+  const activeIds = new Set(activeStaff.map((s) => String(s._id)));
+  const live = employments.filter((e) => activeIds.has(String(e.staffId)));
+
+  let doc = await DailyAttendance.findOne({ restaurantId, date });
+
+  if (!doc) {
+    const entries = buildPrefillEntries(live, date);
+    try {
+      doc = await DailyAttendance.create({ restaurantId, date, entries });
+    } catch (err) {
+      // Two requests raced to open the same day; the unique index settles it.
+      if (err.code !== 11000) throw err;
+      doc = await DailyAttendance.findOne({ restaurantId, date });
+    }
+  } else if (doc.status === 'draft') {
+    // ADDITIVE ONLY. Someone deactivated at 15:00 who was marked present at
+    // 09:00 genuinely worked that morning and is owed for it — dropping their
+    // row would erase a real day's attendance and silently underpay them.
+    // Rows only ever appear; they never disappear from a day already open.
+    const have = new Set(doc.entries.map((e) => String(e.staffId)));
+    const added = buildPrefillEntries(live, date).filter((e) => !have.has(String(e.staffId)));
+    if (added.length) {
+      doc.entries.push(...added);
+      await doc.save();
+    }
+  }
+
+  const withRecord = new Set(employments.map((e) => String(e.staffId)));
+  const needsSetup = activeStaff
+    .filter((s) => !withRecord.has(String(s._id)))
+    .map((s) => ({ staffId: s._id, name: s.name || '' }));
+
+  return { doc, needsSetup };
+}
+
+export async function getDay(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const date = parseDateParam(req.params.date);
+    if (!date) return res.status(400).json({ error: 'Date must be YYYY-MM-DD' });
+
+    // Attendance records what happened. What is planned belongs to the roster
+    // project, so a date that has not arrived yet is rejected outright.
+    const today = businessDateIST(new Date());
+    if (date.getTime() > new Date(today).getTime()) {
+      return res.status(400).json({ error: 'Cannot open attendance for a future date' });
+    }
+
+    const { doc, needsSetup } = await loadOrCreate(restaurantId, date);
+    return res.json({
+      date: req.params.date,
+      status: doc.status,
+      lockedAt: doc.lockedAt,
+      entries: doc.entries,
+      needsSetup,
+    });
+  } catch (err) {
+    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
+    return next(err);
+  }
+}
