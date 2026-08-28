@@ -716,6 +716,7 @@ export async function createOrder(req, res, next) {
       source: orderSource,
       tableId: table?._id,
       tableNumber: table?.tableNumber,
+      tableLabel: table?.label || undefined,
       sessionId,
       customerId: customerId || undefined,
       customerName: customerNameFinal,
@@ -1218,6 +1219,7 @@ export async function createManualOrder(req, res, next) {
       orderType: isDelivery ? 'delivery' : (isCounter ? 'counter' : 'dine_in'),
       tableId: table._id,
       tableNumber: table.tableNumber,
+      tableLabel: table.label || undefined,
       sessionId: session?._id || undefined,
       tableType: (isCounter || isDelivery) ? 'counter' : table.tableType || 'dine_in',
       serviceArea: resolveServiceArea({
@@ -4307,6 +4309,7 @@ export async function moveOrderToTable(req, res, next) {
     order.isTakeaway = false;
     order.tableId = table._id;
     order.tableNumber = table.tableNumber;
+    order.tableLabel = table.label || undefined;
     order.sessionId = session._id;
     await order.save();
 

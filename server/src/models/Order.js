@@ -137,6 +137,15 @@ const OrderSchema = new Schema(
     intake: { type: String, enum: ['pos', 'self_qr', 'kiosk', 'qr_dinein', 'online'], default: 'pos' },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },
+    /**
+     * Table.label at punch time (e.g. "P-1" for a spot the owner numbers
+     * differently from its internal `tableNumber`). Snapshotted, same reason
+     * billedByName is: a table relabelled tomorrow must not rewrite what a
+     * ticket already printed. Falls back to tableNumber wherever this is
+     * absent (every order punched before this field existed, or a table with
+     * no custom label).
+     */
+    tableLabel: { type: String },
     sessionId: { type: Schema.Types.ObjectId, ref: 'TableSession' },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customerName: { type: String },

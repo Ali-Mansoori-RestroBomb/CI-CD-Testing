@@ -106,14 +106,20 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   const headerNo = tokenLed ? `Token #${o.tokenNumber}` : checkNo;
   parts.push(bufLine(`${headerNo}${roundSuffix}          ${hh}:${mm}`));
   const meta = [];
-  if (o.tableNumber != null) meta.push(`Table ${o.tableNumber}`);
+  // tableLabel (e.g. "P-1") wins over the raw spot number when the owner has
+  // given the spot its own name — a captain reading the ticket keys off the
+  // label printed on the table, not the internal tableNumber.
+  if (o.tableLabel || o.tableNumber != null) meta.push(`Table ${o.tableLabel || o.tableNumber}`);
   // Not repeated when it already led the header above.
   if (!tokenLed && o.tokenNumber != null) meta.push(`Token #${o.tokenNumber}`);
   if (meta.length) parts.push(bufLine(meta.join('    ')));
 
   parts.push(bufLine(channelLabel(o)));
 
-  if (o.staffName) parts.push(bufLine(`Server: ${o.staffName}`));
+  // Was `o.staffName`, a field that has never existed on Order — this line has
+  // silently never printed. billedByName is the captain who punched the order
+  // (snapshotted at creation), the same field the classic bill's "Cashier:" line reads.
+  if (o.billedByName) parts.push(bufLine(`Captain: ${o.billedByName}`));
 
   parts.push(bufLine('-'.repeat(cols)));
 

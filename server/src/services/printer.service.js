@@ -72,7 +72,7 @@ export const PRINT_ORDER_FIELDS = [
   'orderNumber', 'tokenNumber', 'checkNumber',
   'orderType', 'status', 'createdAt',
   'items', 'subtotal', 'total', 'charges', 'roundOff',
-  'customerName', 'tableNumber', 'billedByName',
+  'customerName', 'tableNumber', 'tableLabel', 'billedByName',
   'delivery', 'deliveryCharge', 'isTakeaway', 'dataOrigin',
   'appliedOffer', 'appliedCombos', 'manualDiscount',
   'payment', 'billing',
@@ -368,6 +368,14 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   const dateOnly = when.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' });
 
   if (classic) {
+    // Captain who punched this order, printed FIRST in the meta block — the owner
+    // asked for the name to be visible at a glance rather than sharing a row with
+    // Bill No. further down (which stays put, unchanged, for the reference slip).
+    // Additive only: an order with no billedByName (pre-existing orders, or the
+    // unauthenticated diner endpoint) prints exactly as before.
+    if (o.billedByName) {
+      parts.push(bufBold(true), bufLine(`Captain: ${o.billedByName}`), bufBold(false));
+    }
     /**
      * Two columns: what the shop needs on the left, what the guest quotes back on
      * the right. `Name:` prints whether or not there is one — the reference slip
@@ -379,7 +387,9 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
     // "Dine In", not "DINE IN" — the reference slip is title case here, and this
     // line sits beside sentence-case labels rather than in the shouty header row.
     const titled = orderTypeLabel(o).toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
-    const seatLabel = o.tableNumber != null ? `${titled}: ${o.tableNumber}` : titled;
+    // tableLabel (e.g. "P-1") wins over the raw spot number — see Order.tableLabel.
+    const seat = o.tableLabel || o.tableNumber;
+    const seatLabel = seat != null ? `${titled}: ${seat}` : titled;
     parts.push(rowLineBoldRight(`Date: ${dateOnly}`, seatLabel, cols));
     parts.push(bufLine(when.toLocaleTimeString('en-IN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false })));
     // Cashier is the point of the left column — a slip nobody signs is a slip
@@ -392,7 +402,7 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
     parts.push(bufBold(true), bufLine(
       o.tokenNumber != null ? `BILL NO: ${checkNo} / Token: ${o.tokenNumber}` : `BILL NO: ${checkNo}`
     ), bufBold(false));
-    if (o.tableNumber != null) parts.push(bufLine(`TABLE NO: ${o.tableNumber}`));
+    if (o.tableLabel || o.tableNumber != null) parts.push(bufLine(`TABLE NO: ${o.tableLabel || o.tableNumber}`));
     parts.push(bufLine(`DATE: ${when.toLocaleString('en-IN', {
       timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit',
       hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -695,13 +705,21 @@ export function buildEscPosSessionInvoice({
   const dateOnly = now.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' });
 
   if (classic) {
+    // Captain who punched this order, printed FIRST in the meta block — see
+    // escPosOrderBody's identical comment. Additive; the Cashier/Bill No. row
+    // below is untouched.
+    if (first.billedByName) {
+      parts.push(bufBold(true), bufLine(`Captain: ${first.billedByName}`), bufBold(false));
+    }
     // Same two-column layout as escPosOrderBody's classic branch — see that
     // function's comment for why each piece is shaped this way.
     if (layout.showCustomerInfo !== false) {
       parts.push(bufLine(`Name: ${first.customerName || ''}`.trimEnd()), sepLine(cols));
     }
     const titled = orderTypeLabel(first).toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
-    const seatLabel = table?.tableNumber != null ? `${titled}: ${table.tableNumber}` : titled;
+    // table.label (e.g. "P-1") wins over the raw spot number — see Order.tableLabel.
+    const seat = table?.label || table?.tableNumber;
+    const seatLabel = seat != null ? `${titled}: ${seat}` : titled;
     parts.push(rowLineBoldRight(`Date: ${dateOnly}`, seatLabel, cols));
     parts.push(bufLine(now.toLocaleTimeString('en-IN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false })));
     // billedByName is the staff who PUNCHED the order (Order.billedByName,
@@ -719,7 +737,7 @@ export function buildEscPosSessionInvoice({
     parts.push(bufBold(true), bufLine(
       first.tokenNumber != null ? `BILL NO: ${checkNo} / Token: ${first.tokenNumber}` : `BILL NO: ${checkNo}`
     ), bufBold(false));
-    if (table?.tableNumber != null) parts.push(bufLine(`TABLE NO: ${table.tableNumber}`));
+    if (table?.label || table?.tableNumber != null) parts.push(bufLine(`TABLE NO: ${table?.label || table?.tableNumber}`));
     parts.push(rowLine(
       `DATE: ${now.toLocaleString('en-IN', {
         timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit',
