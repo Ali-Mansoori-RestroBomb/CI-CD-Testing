@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, createGroupAward, listBranchStaff, reviewGroupTask, updateGroupTask, getGroupMe } from '../../api/group.js';
-import ComplianceReport from '../../components/ops/ComplianceReport.jsx';
+import ComplianceReport, { TrendArrow } from '../../components/ops/ComplianceReport.jsx';
 import TaskList from '../../components/ops/TaskList.jsx';
 
 /**
@@ -267,7 +267,8 @@ function ComplianceRow({ branch, onOpen }) {
         >
           Open {branch.name}
         </button>
-        <span className="shrink-0 text-sm text-gray-700">
+        <span className="flex shrink-0 items-baseline gap-2 text-sm text-gray-700">
+          <TrendArrow direction={branch.totals?.trendDirection} />
           {typeof rate === 'number' ? `${rate}%` : 'No work was due'}
           {/* The denominator, always — an 8-item branch and a 200-item branch
               are not comparable on rate alone. */}

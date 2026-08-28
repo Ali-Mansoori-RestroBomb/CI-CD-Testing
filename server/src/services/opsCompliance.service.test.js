@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import {
-  normaliseRunEntries, normaliseTasks, buildComplianceReport, rangeProblem, RANGE_MAX_DAYS,
+  normaliseRunEntries, normaliseTasks, buildComplianceReport, rangeProblem, RANGE_MAX_DAYS, trendDirection,
 } from './opsCompliance.service.js';
 
 const oid = () => new mongoose.Types.ObjectId();
@@ -215,4 +215,52 @@ test('90 days is accepted and 91 is refused', () => {
 test('a backwards or malformed range is refused', () => {
   assert.match(rangeProblem('2026-08-18', '2026-08-17'), /before|after|order/i);
   assert.match(rangeProblem('friday', '2026-08-18'), /date/i);
+});
+
+// ── trend direction ───────────────────────────────────────────────────────
+// A COO seeing 72% cannot tell 72%-and-climbing from 72%-and-sliding. The
+// per-day rates are already computed; this reduces them to a direction.
+
+const day = (ymd, rate) => ({ ymd, owed: 10, done: rate / 10, rate });
+
+test('a rising run reads as up, a falling one as down', () => {
+  assert.equal(trendDirection([day('1', 40), day('2', 50), day('3', 80), day('4', 90)]), 'up');
+  assert.equal(trendDirection([day('1', 90), day('2', 80), day('3', 50), day('4', 40)]), 'down');
+});
+
+test('a steady run reads as flat, not as noise', () => {
+  // Compares the mean of the first half against the second, so one bad
+  // Tuesday does not read as a collapse.
+  assert.equal(trendDirection([day('1', 80), day('2', 82), day('3', 79), day('4', 81)]), 'flat');
+});
+
+test('a single dip inside a steady run does not flip the direction', () => {
+  assert.equal(trendDirection([day('1', 90), day('2', 88), day('3', 40), day('4', 92), day('5', 90), day('6', 91)]), 'flat');
+});
+
+test('too few days to say returns null, not flat', () => {
+  // 'flat' is a claim; null is an admission. Three days is not a trend, and
+  // drawing an arrow off it would be inventing information.
+  assert.equal(trendDirection([]), null);
+  assert.equal(trendDirection([day('1', 50)]), null);
+  assert.equal(trendDirection([day('1', 50), day('2', 90)]), null);
+  assert.equal(trendDirection([day('1', 50), day('2', 90), day('3', 70)]), null);
+  assert.notEqual(trendDirection([day('1', 40), day('2', 40), day('3', 90), day('4', 90)]), null);
+});
+
+test('days with no rate are ignored rather than counted as zero', () => {
+  const noRate = { ymd: 'x', owed: 0, done: 0, rate: null };
+  assert.equal(trendDirection([day('1', 40), noRate, day('2', 40), day('3', 90), day('4', 90)]), 'up');
+});
+
+test('the report carries the direction alongside the rate', () => {
+  const mk = (ymd, state) => item({ ymd, key: `${ymd}-${state}`, state });
+  const r = buildComplianceReport({
+    items: [
+      mk('2026-08-01', 'pending'), mk('2026-08-02', 'pending'),
+      mk('2026-08-03', 'done'), mk('2026-08-04', 'done'),
+    ],
+    from: '2026-08-01', to: '2026-08-04',
+  });
+  assert.equal(r.totals.trendDirection, 'up');
 });

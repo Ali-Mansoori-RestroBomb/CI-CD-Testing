@@ -171,6 +171,42 @@ function ownerOf(it) {
   return null;
 }
 
+/**
+ * Which way a run of daily rates is heading: 'up' | 'down' | 'flat' | null.
+ *
+ * A COO reading 72% cannot tell 72%-and-climbing from 72%-and-sliding, and
+ * that difference is the whole reason to open the screen.
+ *
+ * Compares the MEDIAN of the first half against the second, not the first day
+ * against the last and not the mean. The mean is not robust here: one bad
+ * Tuesday sitting in the first half drags that half down and the run reads as
+ * a recovery it never had. A median ignores the outlier and reports what the
+ * typical day did.
+ *
+ * Returns null under four scoreable days: 'flat' is a claim, null is an
+ * admission, and drawing an arrow off three days would be inventing
+ * information. Days where nothing was owed carry no rate and are skipped
+ * entirely — counting them as zero would manufacture a decline out of a
+ * holiday.
+ */
+export const TREND_MIN_DAYS = 4;
+const TREND_FLAT_BAND = 5;          // percentage points either way
+
+export function trendDirection(trend = []) {
+  const rated = trend.filter((d) => typeof d?.rate === 'number');
+  if (rated.length < TREND_MIN_DAYS) return null;
+  const mid = Math.floor(rated.length / 2);
+  const median = (rows) => {
+    const xs = rows.map((d) => d.rate).sort((a, b) => a - b);
+    const m = Math.floor(xs.length / 2);
+    return xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2;
+  };
+  const delta = median(rated.slice(mid)) - median(rated.slice(0, mid));
+  if (delta > TREND_FLAT_BAND) return 'up';
+  if (delta < -TREND_FLAT_BAND) return 'down';
+  return 'flat';
+}
+
 export function buildComplianceReport({ items = [], from, to }) {
   // never_fired is owed by nobody. Excluded from EVERY denominator below —
   // totals, people, tasks and the daily trend.
@@ -224,6 +260,10 @@ export function buildComplianceReport({ items = [], from, to }) {
 
   const judgeable = owedItems.filter((i) => i.onTime !== null);
 
+  const trend = [...days.values()]
+    .map((d) => ({ ...d, rate: pct(d.done, d.owed) }))
+    .sort((a, b) => (a.ymd < b.ymd ? -1 : 1));
+
   return {
     from,
     to,
@@ -233,6 +273,7 @@ export function buildComplianceReport({ items = [], from, to }) {
       rate: pct(doneItems.length, owedItems.length),
       neverFired: items.length - owedItems.length,
       autoDone: doneItems.filter((i) => i.auto).length,
+      trendDirection: trendDirection(trend),
       onTime: judgeable.filter((i) => i.onTime).length,
       onTimeOf: judgeable.length,
       flagged: owedItems.filter((i) => i.flagged).length,
@@ -251,9 +292,7 @@ export function buildComplianceReport({ items = [], from, to }) {
     tasks: [...tasks.values()]
       .map((t) => ({ ...t, rate: pct(t.done, t.owed) }))
       .sort((a, b) => a.rate - b.rate || b.owed - a.owed),
-    trend: [...days.values()]
-      .map((d) => ({ ...d, rate: pct(d.done, d.owed) }))
-      .sort((a, b) => (a.ymd < b.ymd ? -1 : 1)),
+    trend,
     photos,
   };
 }
