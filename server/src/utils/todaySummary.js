@@ -106,15 +106,27 @@ export async function computeTodaySummary(restaurantId, { start, end }) {
 
         // Payment breakdown (live only). Split-tender orders distribute their revenue
         // across the methods they were actually paid with (cash/upi/…); non-split fold
-        // manual → cash. paymentMethod null → 'unpaid'.
+        // manual → cash. paymentMethod null → 'unpaid'. Bill-level, like totals/
+        // byChannel above: a multi-round bill paid the same way throughout must count
+        // once here too, not once per round (the mismatch reported live on Jalaram —
+        // "Orders: 4" next to "Cash · 10 ord" for the same Today window). A bill whose
+        // rounds were genuinely paid through different methods still contributes to
+        // each method it used, same as a single split-tender order always has.
         byPayment: [
           { $match: { status: { $in: LIVE_STATUSES } } },
           ...tenderProjectStages(),
+          billKeyAddFields,
           {
             $group: {
-              _id: '$__tenders.method',
-              orders: { $sum: 1 },
+              _id: { method: '$__tenders.method', bill: '$_billKey' },
               revenue: { $sum: '$__tenders.amount' },
+            },
+          },
+          {
+            $group: {
+              _id: '$_id.method',
+              orders: { $sum: 1 },
+              revenue: { $sum: '$revenue' },
             },
           },
         ],
