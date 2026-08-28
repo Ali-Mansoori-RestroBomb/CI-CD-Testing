@@ -15,6 +15,32 @@ import { useState } from 'react';
  *     the wrong person.
  */
 
+/**
+ * Which way the rate is heading. Rendered beside the headline, never instead
+ * of it: a direction without a level says nothing, and a level without a
+ * direction is the gap this closes.
+ *
+ * `null` renders nothing at all — under four scoreable days there is no trend
+ * to draw, and an arrow would be inventing one.
+ */
+export function TrendArrow({ direction }) {
+  if (!direction) return null;
+  const spec = {
+    up:   { d: 'M5 15l7-7 7 7', cls: 'text-success-600', label: 'Improving' },
+    down: { d: 'M19 9l-7 7-7-7',  cls: 'text-danger-600',  label: 'Slipping' },
+    flat: { d: 'M5 12h14',       cls: 'text-gray-400',    label: 'Steady' },
+  }[direction];
+  if (!spec) return null;
+  return (
+    <span data-testid="trend-direction" className={`inline-flex items-center gap-1 text-xs font-medium ${spec.cls}`}>
+      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d={spec.d} />
+      </svg>
+      {spec.label}
+    </span>
+  );
+}
+
 function Stat({ label, value, sub, testId, tone = 'gray' }) {
   const tones = {
     gray: 'text-gray-900',
@@ -138,12 +164,14 @@ export default function ComplianceReport({ report, awards = null, onAward = null
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat
-          label="Completed"
-          testId="headline"
-          value={nothingDue ? 'No work was due' : `${t.rate}%`}
-          sub={nothingDue ? 'in this range' : `${t.done} of ${t.owed}`}
-        />
+        <div data-testid="headline" className="rounded-xl border border-gray-200 bg-white p-4">
+          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">Completed</p>
+          <p className="mt-1 flex items-baseline gap-2 text-2xl font-semibold text-gray-900">
+            {nothingDue ? 'No work was due' : `${t.rate}%`}
+            <TrendArrow direction={t.trendDirection} />
+          </p>
+          <p className="mt-0.5 text-xs text-gray-500">{nothingDue ? 'in this range' : `${t.done} of ${t.owed}`}</p>
+        </div>
         {/*
           never_fired sits OUTSIDE the percentage on purpose. These are tasks
           fed by a system signal that never fired on a day that has ended — an

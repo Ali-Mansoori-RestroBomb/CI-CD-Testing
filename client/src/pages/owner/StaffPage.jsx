@@ -9,6 +9,7 @@ import StaffAccessEditor from '../../components/owner/StaffAccessEditor.jsx';
 import StaffEditForm from '../../components/owner/StaffEditForm.jsx';
 import StaffTransferForm from '../../components/owner/StaffTransferForm.jsx';
 import { listTransferTargets } from '../../api/staff.js';
+import { listOpsAwards } from '../../api/ops.js';
 import CustomRoleManager from '../../components/owner/CustomRoleManager.jsx';
 import ModuleAccessPicker from '../../components/owner/ModuleAccessPicker.jsx';
 import { permissionsForRole } from '../../config/roleMatrix.js';
@@ -17,11 +18,72 @@ import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { deactivateStaff, reactivateStaff } from '../../api/sessions.js';
 
+/** Icon: a rosette, marking somebody who holds a recorded award. */
+function IconAward() {
+  return (
+    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+      <circle cx="12" cy="9" r="5" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 13.5L7.5 21l4.5-2.5L16.5 21 15 13.5" />
+    </svg>
+  );
+}
+
+/**
+ * Awards on a staff row.
+ *
+ * Says nothing about the employee having been told, because they have not
+ * been — the recognition is deliberately silent, and copy implying otherwise
+ * would make the record a lie the first time somebody read it back.
+ */
+function StaffAwards({ awards }) {
+  if (!awards?.length) return null;
+  const latest = awards[0];
+  const period = latest.periodFrom === latest.periodTo
+    ? latest.periodFrom
+    : `${latest.periodFrom} to ${latest.periodTo}`;
+  return (
+    <span
+      data-testid="staff-awards"
+      title={`${period}${latest.reason ? ` — ${latest.reason}` : ''}`}
+      className="ml-2 inline-flex items-center gap-1 rounded-full bg-success-50 px-2 py-0.5 align-middle text-xs font-medium text-success-700"
+    >
+      <IconAward />
+      {awards.length === 1 ? 'Awarded' : `Awarded ×${awards.length}`}
+    </span>
+  );
+}
+
 export default function StaffPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
+  const [awardsByStaff, setAwardsByStaff] = useState({});
   const restaurantId = user?.restaurantId;
   const canAddSupervisor = restaurant && hasPlanFeature(restaurant, 'delivery');
+
+  /**
+   * Recorded recognitions, grouped by person.
+   *
+   * The award is SILENT to the employee by design, so the record is the only
+   * place it exists — and a record only findable by opening Operations, then
+   * Report, then guessing the right date range is very nearly write-only.
+   * This is where somebody actually looks a person up.
+   *
+   * Gated on flags.ops: the route 404s for a store without Operations, and a
+   * console error on every visit to Team would be noise.
+   */
+  useEffect(() => {
+    if (!restaurantId || !restaurant?.flags?.ops) return;
+    listOpsAwards(restaurantId)               // no range = every award on record
+      .then((d) => {
+        const by = {};
+        for (const a of d?.awards || []) {
+          const k = String(a.staffId);
+          (by[k] = by[k] || []).push(a);
+        }
+        setAwardsByStaff(by);
+      })
+      .catch(() => setAwardsByStaff({}));
+  }, [restaurantId, restaurant?.flags?.ops]);
   const canAddCaptain = restaurant && hasPlanFeature(restaurant, 'roomService');
   const canAddAccountant = restaurant && hasPlanFeature(restaurant, 'pnl');
   const [staff, setStaff] = useState([]);
@@ -311,7 +373,10 @@ export default function StaffPage() {
               {staff.map((s) => (
                 <Fragment key={s._id}>
                 <tr>
-                  <td className="px-4 py-3 text-sm text-gray-900">{s.name || '—'}</td>
+                  <td className="px-4 py-3 text-sm text-gray-900">
+                    {s.name || '—'}
+                    <StaffAwards awards={awardsByStaff[String(s._id)]} />
+                  </td>
                   <td className="px-4 py-3 text-sm text-gray-600">
                     {s.phone && <span className="block">{s.phone}</span>}
                     {s.email && <span className="block text-xs text-gray-400">{s.email}</span>}

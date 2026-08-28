@@ -7,7 +7,7 @@ const report = (over = {}) => ({
   from: '2026-07-20', to: '2026-08-18',
   totals: {
     owed: 40, done: 34, rate: 85, neverFired: 7, autoDone: 12,
-    onTime: 9, onTimeOf: 11, flagged: 3, resubmissions: 2,
+    onTime: 9, onTimeOf: 11, flagged: 3, resubmissions: 2, trendDirection: 'up',
     bySource: { checklist: 31, task: 9 },
   },
   people: [
@@ -75,6 +75,8 @@ describe('ComplianceReport', () => {
 
   it('shows the day-by-day trend', () => {
     render(<ComplianceReport report={report()} />);
+    // The day-by-day SECTION, not the direction arrow — two different things
+    // that briefly shared a test id.
     const trend = screen.getByTestId('trend');
     expect(within(trend).getAllByRole('listitem')).toHaveLength(2);
   });
@@ -156,5 +158,25 @@ describe('ComplianceReport — awards', () => {
       awards={[{ _id: 'aw9', staffId: 'nobody-here', staffName: 'Ghost' }]}
     />);
     expect(screen.getAllByRole('button', { name: /^award$/i })).toHaveLength(2);
+  });
+});
+
+describe('ComplianceReport — trend', () => {
+  it('shows which way the rate is heading, beside the level not instead of it', () => {
+    render(<ComplianceReport report={report()} />);
+    expect(screen.getByTestId('trend-direction')).toHaveTextContent(/improving/i);
+    expect(screen.getByText('85%')).toBeInTheDocument();
+  });
+
+  it('says slipping when it is slipping', () => {
+    render(<ComplianceReport report={report({ totals: { ...report().totals, trendDirection: 'down' } })} />);
+    expect(screen.getByTestId('trend-direction')).toHaveTextContent(/slipping/i);
+  });
+
+  it('draws no arrow when there is not enough history to claim one', () => {
+    // null is an admission, not 'flat'. An arrow off three days would be
+    // inventing information.
+    render(<ComplianceReport report={report({ totals: { ...report().totals, trendDirection: null } })} />);
+    expect(screen.queryByTestId('trend-direction')).not.toBeInTheDocument();
   });
 });
