@@ -1,0 +1,98 @@
+// HRMS ships dark. `Restaurant.flags.hrms` is the per-outlet switch on top of
+// the `hr` plan feature — both must be on. The gate returns 404 rather than
+// 403 for the same reason `requireOpsFlag` does: a 403 would tell a caller
+// that the outlet exists and simply lacks the feature, and the 404-vs-403
+// split then becomes an oracle. See ops.routes.js.
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongoServer, Restaurant, requireHrFlag, app, routeHandlerNames;
+
+const mockRes = () => ({
+  statusCode: 200, body: null,
+  status(c) { this.statusCode = c; return this; },
+  json(b) { this.body = b; return this; },
+});
+
+before(async () => {
+  mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+  await mongoose.connect(mongoServer.getUri());
+  Restaurant = (await import('../models/Restaurant.js')).default;
+  ({ requireHrFlag } = await import('./hr.routes.js'));
+  app = (await import('../app.js')).default;
+  ({ routeHandlerNames } = await import('../config/routeCoverage.js'));
+});
+after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+beforeEach(async () => { await Restaurant.deleteMany({}); });
+
+const makeRestaurant = async (flags) => Restaurant.create({
+  name: 'Test Cafe',
+  owner: { name: 'O', email: `o${Math.random()}@x.com`, phone: '9', passwordHash: 'x' },
+  plan: { tier: 'growth', isActive: true },
+  flags,
+});
+
+describe('requireHrFlag', () => {
+  test('is off by default — a new restaurant does not get HRMS', async () => {
+    const r = await makeRestaurant(undefined);
+    const res = mockRes();
+    let called = false;
+    await requireHrFlag({ params: { restaurantId: r._id.toString() } }, res, () => { called = true; });
+    assert.equal(called, false);
+    assert.equal(res.statusCode, 404, 'a 403 would reveal the outlet exists without the feature');
+  });
+
+  test('lets the request through when the flag is on', async () => {
+    const r = await makeRestaurant({ hrms: true });
+    const res = mockRes();
+    let called = false;
+    await requireHrFlag({ params: { restaurantId: r._id.toString() } }, res, () => { called = true; });
+    assert.equal(called, true);
+    assert.equal(res.statusCode, 200);
+  });
+
+  test('404s for an outlet that does not exist, same as one without the flag', async () => {
+    const res = mockRes();
+    let called = false;
+    await requireHrFlag(
+      { params: { restaurantId: new mongoose.Types.ObjectId().toString() } },
+      res,
+      () => { called = true; }
+    );
+    assert.equal(called, false);
+    assert.equal(res.statusCode, 404);
+  });
+});
+
+describe('every HR route carries the flag gate', () => {
+  const R = '/api/v1/restaurants/:restaurantId';
+  const ROUTES = [
+    [`${R}/hr/attendance`, 'GET'],
+    [`${R}/hr/attendance/:date`, 'GET'],
+    [`${R}/hr/attendance/:date`, 'PATCH'],
+    [`${R}/hr/attendance/:date/reopen`, 'POST'],
+    [`${R}/hr/people`, 'GET'],
+    [`${R}/hr/people/:staffId`, 'PUT'],
+  ];
+
+  test('no HR route is reachable without the outlet check and the flag gate', () => {
+    for (const [path, method] of ROUTES) {
+      const chain = routeHandlerNames(app, path, method);
+      assert.ok(chain, `${method} ${path} is not mounted`);
+      assert.ok(chain.includes('requireHrFlag'), `${method} ${path} is missing requireHrFlag`);
+      assert.ok(chain.includes('requireOutletMatch'), `${method} ${path} is missing requireOutletMatch`);
+    }
+  });
+
+  test('the outlet check runs BEFORE the flag gate, so status codes are not an oracle', () => {
+    for (const [path, method] of ROUTES) {
+      const chain = routeHandlerNames(app, path, method);
+      assert.ok(
+        chain.indexOf('requireOutletMatch') < chain.indexOf('requireHrFlag'),
+        `${method} ${path}: a cross-tenant caller must be refused before the flag is consulted`
+      );
+    }
+  });
+});

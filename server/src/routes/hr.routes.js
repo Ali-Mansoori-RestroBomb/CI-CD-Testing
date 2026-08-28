@@ -1,22 +1,53 @@
 import express from 'express';
 import { requireOwner, requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
+import { requireOutletMatch } from './ops.routes.js';
+import Restaurant from '../models/Restaurant.js';
 import * as attendance from '../controllers/attendance.controller.js';
 import * as people from '../controllers/staffEmployment.controller.js';
 
 const router = express.Router();
 const requireHr = requirePlanFeature('hr');
 
-// Every path here begins `/:restaurantId/hr/` so `moduleForPath` resolves them
-// to the `hr` module — see the single-segment note in config/modules.js.
+/**
+ * Per-outlet switch, on top of the `hr` plan feature — both must be on. HRMS
+ * ships dark and reaches one store at a time (Sip & Kush first); see
+ * `src/scripts/set-store-flag.js`.
+ *
+ * 404, not 403, and the ordering in `buildGate` below matters as much as the
+ * status: a caller pointed at ANOTHER outlet must be refused by
+ * `requireOutletMatch` before this ever runs, or the 404-vs-403 split becomes
+ * an oracle — a cross-tenant caller could learn whether another store has HRMS
+ * purely from the status code. Same reasoning, same shape, as
+ * `requireOpsFlag`.
+ */
+export async function requireHrFlag(req, res, next) {
+  try {
+    const r = await Restaurant.findById(req.params.restaurantId).select('flags.hrms').lean();
+    if (!r?.flags?.hrms) return res.status(404).json({ error: 'Not found' });
+    next();
+  } catch (err) { next(err); }
+}
 
-router.get('/:restaurantId/hr/attendance', requireOwnerOrManager, requireActivePlan, requireHr, attendance.monthGrid);
-router.get('/:restaurantId/hr/attendance/:date', requireOwnerOrManager, requireActivePlan, requireHr, attendance.getDay);
-router.patch('/:restaurantId/hr/attendance/:date', requireOwnerOrManager, requireActivePlan, requireHr, attendance.patchDay);
-router.post('/:restaurantId/hr/attendance/:date/reopen', requireOwner, requireActivePlan, requireHr, attendance.reopenDay);
+/**
+ * Every path here begins `/:restaurantId/hr/` so `moduleForPath` resolves them
+ * to the `hr` module — see the single-segment note in config/modules.js.
+ *
+ * `requireOutletMatch` is composed here rather than left to each controller's
+ * own `assertRestaurantMatch`. Ops learned this the hard way (findings A/C/D
+ * of its task-4 review): a controller that forgets the check is an IDOR again,
+ * whereas a route built from this helper cannot forget it. The controllers
+ * keep their own check as well — two layers, same as the owner gates.
+ */
+const gate = (...role) => [...role, requireOutletMatch, requireHrFlag, requireActivePlan, requireHr];
 
-router.get('/:restaurantId/hr/people', requireOwnerOrManager, requireActivePlan, requireHr, people.listPeople);
+router.get('/:restaurantId/hr/attendance', ...gate(...requireOwnerOrManager), attendance.monthGrid);
+router.get('/:restaurantId/hr/attendance/:date', ...gate(...requireOwnerOrManager), attendance.getDay);
+router.patch('/:restaurantId/hr/attendance/:date', ...gate(...requireOwnerOrManager), attendance.patchDay);
+router.post('/:restaurantId/hr/attendance/:date/reopen', ...gate(...requireOwner), attendance.reopenDay);
+
+router.get('/:restaurantId/hr/people', ...gate(...requireOwnerOrManager), people.listPeople);
 // Owner-only: this payload carries wage fields.
-router.put('/:restaurantId/hr/people/:staffId', requireOwner, requireActivePlan, requireHr, people.upsertEmployment);
+router.put('/:restaurantId/hr/people/:staffId', ...gate(...requireOwner), people.upsertEmployment);
 
 export default router;

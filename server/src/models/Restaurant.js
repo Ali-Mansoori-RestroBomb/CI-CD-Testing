@@ -800,6 +800,11 @@ const RestaurantSchema = new Schema(
     /** Owner-dismissable banner flags (key → bool). false = show banner; true = dismissed; absent = never shown. */
     dismissedFlags: { type: Schema.Types.Mixed, default: undefined },
     flags: {
+      /** Employee records + the daily attendance register (HRMS project A).
+       *  Stacks ON TOP of the `hr` plan feature — a Growth+ store still sees
+       *  nothing until this is switched on for it. New feature, ships dark,
+       *  Sip & Kush first; see src/scripts/set-store-flag.js. */
+      hrms: { type: Boolean, default: false },
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },

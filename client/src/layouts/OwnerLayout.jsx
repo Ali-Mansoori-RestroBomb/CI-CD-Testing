@@ -101,8 +101,12 @@ const NAV_GROUPS = [
   { section: 'Team', links: [
     { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },
     { to: '/riders', label: 'Riders', feature: 'delivery', roles: ['owner', 'manager'] },
-    { to: '/hr/attendance', label: 'Attendance', feature: 'hr', roles: ['owner', 'manager'] },
-    { to: '/hr/people', label: 'People', feature: 'hr', roles: ['owner', 'manager'] },
+    // `feature` is the plan gate (Growth+), `flag` the per-outlet switch — both
+    // must be on, matching the server, where requirePlanFeature('hr') and
+    // requireHrFlag both sit in front of every /hr/* route. New feature, ships
+    // dark, Sip & Kush first.
+    { to: '/hr/attendance', label: 'Attendance', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    { to: '/hr/people', label: 'People', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
   ]},
   { section: 'Guests', links: [
     { to: '/customers', label: 'Customers', roles: ['owner', 'manager'] },
