@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
+// Every report in this file now counts only SETTLED orders (payment.status='paid'),
+// dated by payment.paidAt — see 2026-08-30-settlement-based-revenue-recognition-design.md.
+// Fixtures settle at the same moment they're punched (paidAt = createdAt) unless a
+// test is specifically about the settlement-vs-punch distinction.
+const paid = (paidAt) => ({ status: 'paid', paidAt });
+
 describe('salesReport.service', () => {
   let mongod, Restaurant, MenuItem, Order, svc;
   let rid, latte, samosa, start, end;
@@ -25,13 +31,13 @@ describe('salesReport.service', () => {
     const base = new Date('2026-07-05T06:00:00.000Z'); // inside window
     start = new Date('2026-07-01T00:00:00.000Z');
     end = new Date('2026-07-31T00:00:00.000Z');
-    // 3 live orders + 1 cancelled
+    // 3 live + settled orders + 1 cancelled
     await Order.create([
-      { restaurantId: rid, orderNumber: 'ORD-0001', orderType: 'dine_in', source: 'direct', status: 'served', paymentMethod: 'cash', subtotal: 200, total: 210, charges: [{ name: 'Service', amount: 10 }], createdAt: base,
+      { restaurantId: rid, orderNumber: 'ORD-0001', orderType: 'dine_in', source: 'direct', status: 'served', paymentMethod: 'cash', subtotal: 200, total: 210, charges: [{ name: 'Service', amount: 10 }], createdAt: base, payment: paid(base),
         items: [{ menuItemId: latte._id, name: 'Latte', quantity: 2, price: 100, variantLabel: 'Hot', selectedModifiers: [{ label: 'Oat milk', priceAdjust: 10 }] }] },
-      { restaurantId: rid, orderNumber: 'ORD-0002', orderType: 'delivery', source: 'swiggy', status: 'delivered', paymentMethod: 'online', subtotal: 100, total: 90, manualDiscount: { amount: 10 }, discountAmount: 10, createdAt: base,
+      { restaurantId: rid, orderNumber: 'ORD-0002', orderType: 'delivery', source: 'swiggy', status: 'delivered', paymentMethod: 'online', subtotal: 100, total: 90, manualDiscount: { amount: 10 }, discountAmount: 10, createdAt: base, payment: paid(base),
         items: [{ menuItemId: latte._id, name: 'Latte', quantity: 1, price: 100, variantLabel: 'Iced' }] },
-      { restaurantId: rid, orderNumber: 'ORD-0003', orderType: 'counter', source: 'direct', status: 'served', paymentMethod: 'upi', subtotal: 40, total: 40, createdAt: base,
+      { restaurantId: rid, orderNumber: 'ORD-0003', orderType: 'counter', source: 'direct', status: 'served', paymentMethod: 'upi', subtotal: 40, total: 40, createdAt: base, payment: paid(base),
         items: [{ menuItemId: samosa._id, name: 'Samosa', quantity: 2, price: 20 }] },
       { restaurantId: rid, orderNumber: 'ORD-0004', orderType: 'dine_in', status: 'cancelled', total: 500, createdAt: base, items: [{ name: 'X', quantity: 1, price: 500 }] },
     ]);
@@ -51,6 +57,18 @@ describe('salesReport.service', () => {
     assert.equal(s.byPayment.upi, 40);
     assert.equal(s.byChannel.dine_in.revenue, 210);
     assert.equal(s.byChannel.delivery.revenue, 90);
+  });
+
+  test('a running (unsettled) order contributes nothing to the summary', async () => {
+    await Order.create({
+      restaurantId: rid, orderNumber: 'ORD-0006', orderType: 'counter', status: 'served',
+      subtotal: 999, total: 999, createdAt: new Date('2026-07-05T07:00:00.000Z'),
+      items: [{ name: 'Unsettled', quantity: 1, price: 999 }],
+      // No payment.status — still running.
+    });
+    const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
+    assert.equal(s.orders, 3, 'unchanged — the running order does not count');
+    assert.equal(s.netSales, 340, 'unchanged');
   });
 
   test('items: grouped by name with nested variants + add-ons + 86 list', async () => {
@@ -90,20 +108,20 @@ describe('salesReport.service', () => {
     assert.equal(bySource.find((s) => s.source === 'swiggy').revenue, 90);
   });
 
-  test('trend + hourly return series', async () => {
+  test('trend + hourly bucket by settlement time and return series', async () => {
     const { series } = await svc.salesTrend(rid, start, end, 'Asia/Kolkata', 'day');
     assert.equal(series.reduce((a, b) => a + b.netSales, 0), 340);
     const { hourly } = await svc.salesHourly(rid, start, end, 'Asia/Kolkata');
     assert.equal(hourly.reduce((a, b) => a + b.netSales, 0), 340);
   });
 
-  describe('a bill straddling the window boundary counts once, on the day it opened', () => {
-    // Live bug on Jalaram: Reports → Sales "Today" showed 12 orders / ₹2,283.88
-    // against the Dashboard's and Orders page's 4 / ₹2,195 for the same day — a
-    // table seated just before midnight that added a round just after it had that
-    // round counted as a whole extra "today" bill (on top of not grouping any
-    // dine-in bill's rounds into one order at all).
+  describe('a bill punched before midnight but settled after it counts on the new day', () => {
+    // The Jalaram request this pins: revenue is recognized at settlement, dated by
+    // when it was paid, not when it was punched. A table punched at 11:50 PM, still
+    // running past midnight, settled at 12:30 AM belongs entirely to the new day —
+    // the reverse of the old punch-time bill-boundary attribution.
     const boundary = new Date('2026-07-10T00:00:00.000Z');
+    const paidAt = new Date(boundary.getTime() + 30 * 60000); // 00:30, after midnight
 
     beforeEach(async () => {
       const sessionId = new mongoose.Types.ObjectId();
@@ -113,21 +131,34 @@ describe('salesReport.service', () => {
           status: 'served', paymentMethod: 'cash', subtotal: 300, total: 300,
           items: [{ name: 'Thali', quantity: 1, price: 300 }],
           createdAt: new Date(boundary.getTime() - 20 * 60000), // 20 min before the boundary
+          payment: { status: 'paid', method: 'cash', paidAt },
         },
         {
           restaurantId: rid, sessionId, orderNumber: 'S-1-2', orderType: 'dine_in', tableType: 'dine_in',
           status: 'served', paymentMethod: 'cash', subtotal: 100, total: 100,
           items: [{ name: 'Roti', quantity: 4, price: 25 }],
           createdAt: new Date(boundary.getTime() + 15 * 60000), // 15 min after the boundary
+          payment: { status: 'paid', method: 'cash', paidAt }, // settled together, same moment
         },
       ]);
     });
 
-    test('the window it opened in gets the whole bill as ONE order', async () => {
+    test('the OLD day (before the boundary) sees nothing — not settled yet as of then', async () => {
       const s = await svc.salesSummary(
         rid,
         new Date(boundary.getTime() - 6 * 3600e3),
         boundary,
+        'Asia/Kolkata',
+      );
+      assert.equal(s.orders, 0, 'unsettled-as-of-the-old-day bill must not count on the old day');
+      assert.equal(s.netSales, 0);
+    });
+
+    test('the NEW day gets the whole bill as ONE order, dated by settlement', async () => {
+      const s = await svc.salesSummary(
+        rid,
+        boundary,
+        new Date(boundary.getTime() + 6 * 3600e3),
         'Asia/Kolkata',
       );
       assert.equal(s.orders, 1, 'one bill, not fragmented into an orphan round');
@@ -135,27 +166,17 @@ describe('salesReport.service', () => {
       assert.equal(s.byPayment.cash, 400);
       assert.equal(s.byChannel.dine_in.orders, 1, 'byChannel is bill-level too');
     });
-
-    test('the window AFTER the boundary does not see the late round as a new bill', async () => {
-      const s = await svc.salesSummary(
-        rid,
-        boundary,
-        new Date(boundary.getTime() + 6 * 3600e3),
-        'Asia/Kolkata',
-      );
-      assert.equal(s.orders, 0, 'the bill belongs to the earlier window');
-      assert.equal(s.netSales, 0);
-    });
   });
 
   describe('voided items stay out of item/category reports', () => {
     beforeEach(async () => {
       // A settled order where the Latte line was later voided (post-settle void keeps
       // quantity, only billAdjustment.voided flags it) — the Samosa line stays live.
+      const at = new Date('2026-07-06T06:00:00.000Z');
       await Order.create({
         restaurantId: rid, orderNumber: 'ORD-0005', orderType: 'counter', source: 'direct',
         status: 'served', paymentMethod: 'cash', subtotal: 40, total: 40,
-        createdAt: new Date('2026-07-06T06:00:00.000Z'),
+        createdAt: at, payment: paid(at),
         items: [
           { menuItemId: latte._id, name: 'Latte', quantity: 5, price: 100, variantLabel: 'Hot',
             billAdjustment: { voided: true, reason: 'cancelled', originalQty: 5, originalPrice: 100 } },
@@ -210,14 +231,14 @@ describe('salesReport.service — GST collected', () => {
     await Order.create([
       // plain: 300 + 5% = 315 → 15 tax
       { restaurantId: rid, orderNumber: 'G-1', orderType: 'counter', status: 'served', paymentMethod: 'cash',
-        subtotal: 300, total: 315, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] },
+        subtotal: 300, total: 315, createdAt: base, payment: paid(base), items: [{ name: 'A', quantity: 1, price: 300 }] },
       // charge inside the base: taxable 110 → 5.50 tax, 0.50 round-off, total 116
       { restaurantId: rid, orderNumber: 'G-2', orderType: 'counter', status: 'served', paymentMethod: 'cash',
-        subtotal: 100, charges: [{ name: 'Container', amount: 10 }], roundOff: 0.5, total: 116, createdAt: base,
+        subtotal: 100, charges: [{ name: 'Container', amount: 10 }], roundOff: 0.5, total: 116, createdAt: base, payment: paid(base),
         items: [{ name: 'B', quantity: 1, price: 100 }] },
       // delivery outside the base: taxable 100 → 5 tax, +40 delivery = 145
       { restaurantId: rid, orderNumber: 'G-3', orderType: 'delivery', status: 'delivered', paymentMethod: 'online',
-        subtotal: 100, deliveryCharge: 40, total: 145, createdAt: base, items: [{ name: 'C', quantity: 1, price: 100 }] },
+        subtotal: 100, deliveryCharge: 40, total: 145, createdAt: base, payment: paid(base), items: [{ name: 'C', quantity: 1, price: 100 }] },
       // cancelled — must not contribute
       { restaurantId: rid, orderNumber: 'G-4', orderType: 'counter', status: 'cancelled',
         subtotal: 500, total: 525, createdAt: base, items: [{ name: 'D', quantity: 1, price: 500 }] },
@@ -229,7 +250,7 @@ describe('salesReport.service — GST collected', () => {
   test('an outlet with no GST rate reports zero', async () => {
     await Restaurant.updateOne({ _id: rid }, { $set: { 'settings.gstRatePercent': 0 } });
     await Order.create({ restaurantId: rid, orderNumber: 'G-9', orderType: 'counter', status: 'served',
-      paymentMethod: 'cash', subtotal: 300, total: 315, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] });
+      paymentMethod: 'cash', subtotal: 300, total: 315, createdAt: base, payment: paid(base), items: [{ name: 'A', quantity: 1, price: 300 }] });
     const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
     assert.equal(s.gstCollected, 0);
   });
@@ -240,7 +261,7 @@ describe('salesReport.service — GST collected', () => {
     // total. It reconciles with the bills a CA files from, at the cost of restating
     // past periods if the owner edits the GST %.
     await Order.create({ restaurantId: rid, orderNumber: 'G-5', orderType: 'counter', status: 'served',
-      paymentMethod: 'cash', subtotal: 300, total: 300, createdAt: base, items: [{ name: 'A', quantity: 1, price: 300 }] });
+      paymentMethod: 'cash', subtotal: 300, total: 300, createdAt: base, payment: paid(base), items: [{ name: 'A', quantity: 1, price: 300 }] });
     const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
     assert.equal(s.gstCollected, 15, '5% of 300 — billed, not read off the stored total');
   });
@@ -248,9 +269,9 @@ describe('salesReport.service — GST collected', () => {
   test('agrees with the biller the drawer uses', async () => {
     const rows = [
       { restaurantId: rid, orderNumber: 'G-6', orderType: 'counter', status: 'served', paymentMethod: 'cash',
-        subtotal: 95, total: 99.75, createdAt: base, items: [{ name: 'A', quantity: 1, price: 95 }] },
+        subtotal: 95, total: 99.75, createdAt: base, payment: paid(base), items: [{ name: 'A', quantity: 1, price: 95 }] },
       { restaurantId: rid, orderNumber: 'G-7', orderType: 'counter', status: 'served', paymentMethod: 'cash',
-        subtotal: 300, manualDiscount: { amount: 100 }, total: 210, createdAt: base, items: [{ name: 'B', quantity: 1, price: 300 }] },
+        subtotal: 300, manualDiscount: { amount: 100 }, total: 210, createdAt: base, payment: paid(base), items: [{ name: 'B', quantity: 1, price: 300 }] },
     ];
     await Order.create(rows);
     const expected = await gstSvc.sumGstCollected(await Order.find({ restaurantId: rid }).lean(), 5);
@@ -281,10 +302,10 @@ describe('salesReport.service — discounts read the canonical field', () => {
   test('counts offer and combo discounts, which the old field name missed entirely', async () => {
     await Order.create([
       { restaurantId: rid, orderNumber: 'X-1', orderType: 'counter', status: 'served', subtotal: 200,
-        total: 150, discountAmount: 50, appliedOffer: { discountAmount: 50 }, createdAt: base,
+        total: 150, discountAmount: 50, appliedOffer: { discountAmount: 50 }, createdAt: base, payment: paid(base),
         items: [{ name: 'A', quantity: 1, price: 200 }] },
       { restaurantId: rid, orderNumber: 'X-2', orderType: 'counter', status: 'served', subtotal: 200,
-        total: 170, discountAmount: 30, appliedCombos: [{ discountAmount: 30 }], createdAt: base,
+        total: 170, discountAmount: 30, appliedCombos: [{ discountAmount: 30 }], createdAt: base, payment: paid(base),
         items: [{ name: 'B', quantity: 1, price: 200 }] },
     ]);
     const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
@@ -294,7 +315,7 @@ describe('salesReport.service — discounts read the canonical field', () => {
   test('a stale manualDiscount bigger than the bill cannot inflate the figure', async () => {
     // The live Shreenath row: ₹423 manualDiscount on a ₹20 item that gave ₹5 off.
     await Order.create({ restaurantId: rid, orderNumber: 'X-3', orderType: 'counter', status: 'served',
-      subtotal: 20, total: 15, discountAmount: 5, manualDiscount: { amount: 423 }, createdAt: base,
+      subtotal: 20, total: 15, discountAmount: 5, manualDiscount: { amount: 423 }, createdAt: base, payment: paid(base),
       items: [{ name: 'C', quantity: 1, price: 20 }] });
     const s = await svc.salesSummary(rid, start, end, 'Asia/Kolkata');
     assert.equal(s.discounts, 5, 'what was actually forgone, not the stale field');
