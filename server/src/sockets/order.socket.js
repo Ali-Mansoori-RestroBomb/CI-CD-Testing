@@ -117,6 +117,36 @@ export async function disconnectKdsDevice(restaurantId, token) {
   return dropped;
 }
 
+/**
+ * Drop the live socket(s) of one paired print agent, now.
+ *
+ * Same gap as `disconnectKdsDevice` above, for print agents: `$pull`ing a
+ * `printAgents[]` entry only refuses the agent's *next* auth attempt — an
+ * already-connected agent keeps its socket, stays in `agentRoom`, and keeps
+ * receiving (and printing) every `print:job` broadcast indefinitely. A
+ * restaurant that re-pairs or replaces a device without this would end up
+ * with the old, revoked agent silently printing every ticket a second time
+ * alongside the new one.
+ *
+ * Scoped to one agentToken, not the room: revoking one agent must not drop
+ * every other print agent connected for the same restaurant.
+ *
+ * @param {string} restaurantId
+ * @param {string} agentToken the revoked agent's token
+ * @returns {Promise<number>} how many sockets were dropped
+ */
+export async function disconnectPrintAgent(restaurantId, agentToken) {
+  if (!_io || !restaurantId || !agentToken) return 0;
+  const sockets = await _io.in(agentRoom(String(restaurantId))).fetchSockets();
+  let dropped = 0;
+  for (const s of sockets) {
+    if (s.data?.agentToken !== agentToken) continue;
+    s.disconnect(true);
+    dropped += 1;
+  }
+  return dropped;
+}
+
 /** Emit to one rider's room on the /rider namespace. No-op if io isn't registered. */
 export function emitToRider(riderId, event, payload) {
   if (!_io || !riderId) return;

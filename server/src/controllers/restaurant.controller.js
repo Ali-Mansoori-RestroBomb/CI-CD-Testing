@@ -12,7 +12,7 @@ import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 import { applyAutoAvailability, clearStockDisables } from '../services/stockMutator.service.js';
 import { buildEscPosOrderReceipt, buildEscPosCalibration, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
-import { disconnectKdsDevice } from '../sockets/order.socket.js';
+import { disconnectKdsDevice, disconnectPrintAgent } from '../sockets/order.socket.js';
 
 const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
 
@@ -991,25 +991,33 @@ export async function getPrintAgentStatus(req, res, next) {
 /**
  * DELETE /api/v1/restaurants/me/print-agent/:agentId
  * Auth: requireOwner
- * Removes a paired device entry from Restaurant.printAgents[].
- * The agent's next socket op will fail auth and the app will return to its pair screen.
+ * Removes a paired device entry from Restaurant.printAgents[] AND drops its
+ * live socket immediately.
+ *
+ * `$pull` alone only closes the HTTP half of this: an already-connected
+ * agent keeps its socket and keeps receiving (and printing) every
+ * `print:job` broadcast for the restaurant until it happens to reconnect on
+ * its own, which a working agent process never does — a re-paired or
+ * replaced device would otherwise silently keep printing every ticket twice
+ * alongside its replacement. `findOneAndUpdate` with the default `new: false`
+ * hands back the pre-update document, so the token is read before the row
+ * disappears; `disconnectPrintAgent` then drops exactly that agent's socket,
+ * scoped by token so revoking one device never touches another agent paired
+ * for the same restaurant.
  */
 export async function revokePrintAgent(req, res, next) {
   try {
     const restaurantId = req.user?.restaurantId;
     if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
     const { agentId } = req.params;
-    // Use the agentId match in the filter so modifiedCount is 0 only when the
-    // entry doesn't exist (document not matched at all → $pull is a no-op for
-    // docs that don't contain the subdoc). We target the restaurant that has
-    // at least one printAgents entry with the given agentId.
-    const result = await Restaurant.updateOne(
+    const before = await Restaurant.findOneAndUpdate(
       { _id: restaurantId, 'printAgents.agentId': agentId },
-      { $pull: { printAgents: { agentId } } }
-    );
-    if (result.matchedCount === 0) {
-      return res.status(404).json({ error: 'Agent not found' });
-    }
+      { $pull: { printAgents: { agentId } } },
+      { projection: { printAgents: 1 } },
+    ).lean();
+    if (!before) return res.status(404).json({ error: 'Agent not found' });
+    const removed = (before.printAgents ?? []).find((a) => a.agentId === agentId);
+    if (removed?.token) await disconnectPrintAgent(restaurantId, removed.token);
     res.json({ ok: true });
   } catch (err) {
     next(err);
