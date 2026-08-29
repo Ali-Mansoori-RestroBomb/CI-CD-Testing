@@ -97,12 +97,16 @@ export async function resolveBillKeysInWindow(Order, matchNoDate, dateRange) {
  * paidAt than its siblings. Bills still collapse to one row via
  * billKeyAddFields/BILL_KEY_EXPR, same as everywhere else — that's a
  * separate concern (rounds vs. bills), orthogonal to when the bill counts.
+ *
+ * @param {object} matchNoDate restaurantId + whatever exclusions the caller needs
+ * @param {{$gte: Date, $lt: Date}} [dateRange] omit for an all-time match (no window)
  */
 export function settledMatch(matchNoDate, dateRange) {
-  return {
+  const match = {
     ...matchNoDate,
     status: { $in: LIVE_STATUSES },
     'payment.status': 'paid',
-    'payment.paidAt': dateRange,
   };
+  if (dateRange) match['payment.paidAt'] = dateRange;
+  return match;
 }

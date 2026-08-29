@@ -51,8 +51,8 @@ describe('internal/bogus orders — separate section', () => {
       plan: { tier: 'starter', isActive: true }, settings: { timezone: 'Asia/Kolkata' },
     });
     const rid = restaurant._id;
-    // one real counter sale
-    await Order.create({ restaurantId: rid, orderNumber: 'ORD-1', orderType: 'counter', tableType: 'counter', status: 'received', total: 100, items: [{ name: 'Chai', price: 100, quantity: 1 }] });
+    // one real, SETTLED counter sale
+    await Order.create({ restaurantId: rid, orderNumber: 'ORD-1', orderType: 'counter', tableType: 'counter', status: 'received', total: 100, payment: { status: 'paid', paidAt: new Date() }, items: [{ name: 'Chai', price: 100, quantity: 1 }] });
     // one bogus/internal punch
     await Order.create({ restaurantId: rid, orderNumber: 'ORD-2', orderType: 'counter', tableType: 'counter', status: 'received', total: 0, items: [{ name: 'Chai', price: 100, quantity: 1 }], internal: { isInternal: true, reason: 'staff_meal', staffName: 'Ramesh', costValue: 40, menuValue: 100 } });
     return rid.toString();

@@ -54,15 +54,17 @@ describe('order summaries — bill-level count + cancelled exclusion', () => {
     const S1 = new mongoose.Types.ObjectId();
     const S2 = new mongoose.Types.ObjectId();
     const S3 = new mongoose.Types.ObjectId();
-    const mk = (o) => Order.create({ restaurantId: rid, source: 'direct', ...o });
-    // Bill A — dine-in, 2 served rounds in one session → 1 bill, revenue 240.
-    await mk({ orderType: 'dine_in', tableType: 'dine_in', sessionId: S1, status: 'served', subtotal: 140, total: 140, items: [{ name: 'Momo', quantity: 1, price: 140 }] });
-    await mk({ orderType: 'dine_in', tableType: 'dine_in', sessionId: S1, status: 'served', subtotal: 100, total: 100, items: [{ name: 'Chai', quantity: 1, price: 100 }] });
-    // Bill B — dine-in, 1 served + 1 cancelled round → 1 live bill, revenue 140 (cancelled excluded).
-    await mk({ orderType: 'dine_in', tableType: 'dine_in', sessionId: S2, status: 'served', subtotal: 140, total: 140, items: [{ name: 'Momo', quantity: 1, price: 140 }] });
+    const now = new Date();
+    const paid = { status: 'paid', paidAt: now };
+    const mk = (o) => Order.create({ restaurantId: rid, source: 'direct', createdAt: now, ...o });
+    // Bill A — dine-in, 2 served + SETTLED rounds in one session → 1 bill, revenue 240.
+    await mk({ orderType: 'dine_in', tableType: 'dine_in', sessionId: S1, status: 'served', subtotal: 140, total: 140, payment: paid, items: [{ name: 'Momo', quantity: 1, price: 140 }] });
+    await mk({ orderType: 'dine_in', tableType: 'dine_in', sessionId: S1, status: 'served', subtotal: 100, total: 100, payment: paid, items: [{ name: 'Chai', quantity: 1, price: 100 }] });
+    // Bill B — dine-in, 1 served+settled + 1 cancelled round → 1 live bill, revenue 140 (cancelled excluded).
+    await mk({ orderType: 'dine_in', tableType: 'dine_in', sessionId: S2, status: 'served', subtotal: 140, total: 140, payment: paid, items: [{ name: 'Momo', quantity: 1, price: 140 }] });
     await mk({ orderType: 'dine_in', tableType: 'dine_in', sessionId: S2, status: 'cancelled', subtotal: 140, total: 140, items: [] });
-    // Bill C — counter order, no session → its own bill, revenue 200.
-    await mk({ orderType: 'counter', tableType: 'counter', status: 'served', subtotal: 200, total: 200, items: [{ name: 'Combo', quantity: 1, price: 200 }] });
+    // Bill C — counter order, no session, settled → its own bill, revenue 200.
+    await mk({ orderType: 'counter', tableType: 'counter', status: 'served', subtotal: 200, total: 200, payment: paid, items: [{ name: 'Combo', quantity: 1, price: 200 }] });
     // Bill D — dine-in, single cancelled round → fully voided, excluded from live count/revenue.
     await mk({ orderType: 'dine_in', tableType: 'dine_in', sessionId: S3, status: 'cancelled', subtotal: 90, total: 90, items: [] });
   }
@@ -120,6 +122,50 @@ describe('order summaries — bill-level count + cancelled exclusion', () => {
     assert.equal(c.out_for_delivery, 1);
     assert.equal(c.to_settle, 1, 'served + not paid');
     assert.equal(c.cancelled, 2, 'cancelled + rejected');
+  });
+
+  test('ordersSummary: a running table contributes nothing until settled', async () => {
+    const { default: supertest } = await import('supertest');
+    const rid = restaurant._id;
+    await Order.create({
+      restaurantId: rid, source: 'direct', orderType: 'dine_in', tableType: 'dine_in',
+      status: 'served', total: 999, items: [{ name: 'X', quantity: 1, price: 999 }],
+      // no payment.status — still running
+    });
+    const res = await supertest(app).get(`/test/${rid}/summary`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.totalOrders, 0);
+    assert.equal(res.body.totalRevenue, 0);
+    assert.equal(res.body.countsByAction.to_settle, 1, 'still surfaced as needing settlement');
+  });
+
+  test('ordersSummary: a table punched before midnight but settled after it counts on the new business day', async () => {
+    const { default: supertest } = await import('supertest');
+    const rid = restaurant._id;
+    const sessionId = new mongoose.Types.ObjectId();
+    // Restaurant timezone is Asia/Kolkata (UTC+5:30), no businessDayStart override —
+    // midnight IST on 2026-07-10 is 18:30 UTC on 2026-07-09.
+    const boundary = new Date('2026-07-09T18:30:00.000Z');
+    const paidAt = new Date(boundary.getTime() + 30 * 60000);
+    await Order.create([
+      { restaurantId: rid, source: 'direct', sessionId, orderNumber: 'MW-1', orderType: 'dine_in', tableType: 'dine_in',
+        status: 'served', total: 300, items: [{ name: 'Thali', quantity: 1, price: 300 }],
+        createdAt: new Date(boundary.getTime() - 20 * 60000), payment: { status: 'paid', paidAt } },
+      { restaurantId: rid, source: 'direct', sessionId, orderNumber: 'MW-1-2', orderType: 'dine_in', tableType: 'dine_in',
+        status: 'served', total: 100, items: [{ name: 'Roti', quantity: 4, price: 25 }],
+        createdAt: new Date(boundary.getTime() + 15 * 60000), payment: { status: 'paid', paidAt } },
+    ]);
+
+    // ordersSummary's startDate/endDate are IST calendar dates (business day),
+    // resolved via businessWindow — not the UTC calendar date of the boundary instant.
+    const before = await supertest(app).get(`/test/${rid}/summary?startDate=2026-07-09&endDate=2026-07-09`);
+    assert.equal(before.status, 200, JSON.stringify(before.body));
+    assert.equal(before.body.totalOrders, 0, 'not settled yet as of the old day');
+
+    const after = await supertest(app).get(`/test/${rid}/summary?startDate=2026-07-10&endDate=2026-07-10`);
+    assert.equal(after.status, 200, JSON.stringify(after.body));
+    assert.equal(after.body.totalOrders, 1, 'one bill, dated by settlement');
+    assert.equal(after.body.totalRevenue, 400, 'both rounds worth of revenue');
   });
 
   test('listOrders: discounted=true returns only orders with a discount', async () => {

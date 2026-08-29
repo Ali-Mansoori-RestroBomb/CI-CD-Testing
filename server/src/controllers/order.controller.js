@@ -16,7 +16,7 @@ import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.se
 import { validateDeliverability } from '../services/delivery.service.js';
 import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal } from '../services/sessionBill.service.js';
 import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
-import { LIVE_STATUSES, billKeyAddFields, resolveBillKeysInWindow } from '../utils/orderRollup.js';
+import { billKeyAddFields, settledMatch } from '../utils/orderRollup.js';
 import {
   printOrderReceipt,
   printTokenSlip,
@@ -2314,28 +2314,17 @@ export async function ordersSummary(req, res, next) {
     // Bogus/internal punches aren't sales — count them separately and keep them out of the totals.
     const internalMatch = { ...match, 'internal.isInternal': true };
     match['internal.isInternal'] = { $ne: true };
-    // Action-bar counts span EVERY status (incl. pending_approval / cancelled), so capture
-    // the match before the live-status filter narrows the sales figures below.
+    // Action-bar counts span EVERY status (incl. pending_approval / cancelled) and
+    // every payment state (to_settle is literally "not yet paid") — capture the
+    // match before settledMatch narrows it for the sales figures below.
     const actionMatch = { ...match };
-    // Only live (non-cancelled/rejected) orders count toward the summary — mirrors the
-    // dashboard today-summary so the two pages agree. Cancelled/voided orders are
-    // excluded from both the count and the revenue.
-    match.status = { $in: LIVE_STATUSES };
 
-    // A dine-in bill's rounds can straddle the window boundary (see
-    // resolveBillKeysInWindow) — matching `match.createdAt` per-round, as the three
-    // sales aggregations below used to, fragments that one bill across two days'
-    // totals. Resolve which bills genuinely opened in the window once, then swap
-    // `match` for a bill-scoped match that pulls in every round of each of those
-    // bills regardless of that round's own timestamp.
-    let salesMatch = match;
-    if (match.createdAt) {
-      const { createdAt: dateRange, ...matchNoDate } = match;
-      const billKeys = await resolveBillKeysInWindow(Order, matchNoDate, dateRange);
-      salesMatch = billKeys.length
-        ? { ...matchNoDate, $or: [{ sessionId: { $in: billKeys } }, { _id: { $in: billKeys } }] }
-        : { ...matchNoDate, _id: { $in: [] } };
-    }
+    // Revenue figures (totals/byKind/topItem) count only SETTLED bills — live,
+    // non-cancelled status AND payment.status='paid' — dated by when they were
+    // paid (payment.paidAt), not punched. See settledMatch (orderRollup.js) and
+    // 2026-08-30-settlement-based-revenue-recognition-design.md.
+    const { createdAt: dateRange, ...matchNoDate } = match;
+    const salesMatch = settledMatch(matchNoDate, dateRange);
 
     const [totals, byKind, topItem, internalCount, actionAgg] = await Promise.all([
       // Count DISTINCT bills (dine-in rounds sharing a session collapse to one order),
