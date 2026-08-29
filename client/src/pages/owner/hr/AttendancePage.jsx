@@ -451,11 +451,16 @@ export default function AttendancePage() {
       return true;
     } catch (err) {
       setRowErrors((prev) => ({ ...prev, [staffId]: err?.response?.data?.error || 'Could not save this change.' }));
+      // 409 means the day locked underneath this page — the boundary sweep ran,
+      // or the drawer closed. Without re-reading, the page keeps offering
+      // controls that will all keep failing, and the manager cannot tell the
+      // day became history rather than their edit being broken.
+      if (err?.response?.status === 409) loadDay();
       return false;
     } finally {
       setSavingId(null);
     }
-  }, [restaurantId, registerDate]);
+  }, [restaurantId, registerDate, loadDay]);
 
   const handleReopen = async () => {
     if (!restaurantId) return;

@@ -62,7 +62,11 @@ const day = (over = {}) => ({
 });
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  // resetAllMocks, not clearAllMocks: `clear` wipes call history but leaves
+  // any UNCONSUMED `mockResolvedValueOnce` queued, so a test that sets up two
+  // responses and only uses one leaks the second into whichever test runs
+  // next. That makes failures order-dependent and maddening to diagnose.
+  vi.resetAllMocks();
   hrApi.listPeople.mockResolvedValue([
     { staffId: 'S1', name: 'Ramesh', role: 'kitchen', employment: { dutyStart: '09:00' } },
     { staffId: 'S2', name: 'Sunita', role: 'cashier', employment: { dutyStart: '09:00' } },
@@ -199,5 +203,73 @@ describe('AttendancePage — leave type', () => {
     renderPage();
     await screen.findByText('Ramesh');
     expect(screen.queryByLabelText(/leave type for ramesh/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('AttendancePage — a day that locks underneath an open page', () => {
+  // The server 409s a write to a locked day. Without re-reading, the page goes
+  // on offering controls that will keep failing, and the manager cannot tell
+  // that the day is now history rather than that their edit is broken.
+  test('re-reads the day on 409 so the page becomes read-only', async () => {
+    hrApi.getDay
+      .mockResolvedValueOnce(day())
+      .mockResolvedValueOnce(day({ status: 'locked' }));
+    hrApi.patchDay.mockRejectedValue({ response: { status: 409, data: { error: 'This day is locked. Ask the owner to re-open it.' } } });
+
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /mark ramesh absent/i }));
+
+    await waitFor(() => expect(hrApi.getDay).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /mark ramesh absent/i })).not.toBeInTheDocument()
+    );
+  });
+
+  test('does not re-read on an ordinary save failure', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.patchDay.mockRejectedValue({ response: { status: 500, data: { error: 'boom' } } });
+
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /mark ramesh absent/i }));
+
+    await screen.findByText(/boom/i);
+    expect(hrApi.getDay).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AttendancePage — month view', () => {
+  const monthPayload = {
+    from: '2026-08-01',
+    to: '2026-08-31',
+    days: [
+      { date: '2026-08-17', status: 'locked', entries: [{ staffId: 'S1', status: 'present' }, { staffId: 'S2', status: 'absent' }] },
+      { date: '2026-08-18', status: 'draft', entries: [{ staffId: 'S1', status: 'week_off' }] },
+    ],
+  };
+
+  test('fetches the range and shows each person against the days', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.getRange.mockResolvedValue(monthPayload);
+
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /month/i }));
+
+    await waitFor(() => expect(hrApi.getRange).toHaveBeenCalled());
+    // People down the side, both of them, in the grid.
+    expect(await screen.findByText('Sunita')).toBeInTheDocument();
+  });
+
+  test('surfaces a month-view failure instead of rendering an empty grid', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.getRange.mockRejectedValue({ response: { data: { error: 'month blew up' } } });
+
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /month/i }));
+
+    expect(await screen.findByText(/month blew up/i)).toBeInTheDocument();
   });
 });
