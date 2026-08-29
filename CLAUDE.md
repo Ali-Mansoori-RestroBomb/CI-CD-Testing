@@ -206,6 +206,26 @@ Menu-availability endpoints: `POST /menu/items/:id/availability` (manual overrid
 
 `GET /restaurants/:rid/orders/today-summary` (`todayReport.controller.js`) — one `$facet` aggregation returns totals / pipeline / byChannel (dine-in/delivery/counter/room) / byPayment (`manual` folds into `cash`, `null` → `unpaid`) / byTimeSlot / hourly[24] / topItems[5] / deliveryAvgMinutes. Auth `requireOwnerOrManager`, no plan gate (operational). Timezone-aware via `dateRangeInTZ` (also used in `inventory.controller.js`). Rendered on `/dashboard` by `TodayReportCard.jsx` with segment-aware sub-layouts (restro MVP shipped; cafe/qsr/cloud_kitchen variants are Phase 2).
 
+### HRMS — People Records & Attendance
+
+Employee records and a daily attendance register. Spec: `docs/superpowers/specs/2026-08-18-hrms-attendance-design.md`; programme context for all three projects (A attendance, C payroll, B verified self-marking) in `2026-08-18-hrms-payroll-overview.md`. **Only project A is built.** Nothing here calculates pay.
+
+**Two collections.** `StaffEmployment` — one per person, `staffId` unique: designation, employment type, joining/exit, `wageBasis` (`monthly|daily|per_shift|hourly`), `wageAmount`, `dutyStart`/`dutyEnd` (`'HH:mm'`), `weeklyOff` (`[0-6]`, 0 = Sunday). `DailyAttendance` — one per restaurant per date, `status: draft|locked`, with an entry per employed person (`status`, `leaveType`, `leavePaid`, `inTime`, `outTime`, `shiftCount`, `lateMinutes`, `incomplete`) plus an `editHistory` audit trail.
+
+**`Staff` must never gain an HR field.** `staff.controller.js:list` projects with a *blacklist* (`-passwordHash`), so anything added there is returned to every manager. Compensation lives in `StaffEmployment` for exactly this reason, and `staffListNoWages.test.js` guards it permanently.
+
+**Routes** (`hr.routes.js`, all under `/:restaurantId/hr/`): `GET|PATCH /attendance/:date`, `POST /attendance/:date/reopen` (owner), `GET /attendance?from=&to=`, `GET /people`, `PUT /people/:staffId` (owner — carries wages). Chain: role gate → `requireOutletMatch` → `requireHrFlag` → `requireActivePlan` → `requirePlanFeature('hr')`.
+
+**Two gates, both required.** Plan feature `hr` (Growth+) AND `Restaurant.flags.hrms` per outlet. `requireHrFlag` returns **404, not 403**, and the outlet check runs before it — otherwise the 404-vs-403 split tells a cross-tenant caller whether another store has the feature. Roll out with `node src/scripts/set-store-flag.js hrms on "<store>" --apply`.
+
+**The register is prefilled, not blank** — everyone present at their `dutyStart`, weekly-offs marked. Reconciliation of a draft is **additive only**: rows never disappear, because someone deactivated at 15:00 who was marked present at 09:00 worked that morning. Staff with no `StaffEmployment` record appear in `needsSetup`, never silently omitted.
+
+**Locking.** `startAttendanceLockCron` (00:20 IST) locks every stale draft, per store, using that store's own `businessDayStart` — deliberately NOT plan-gated, because drawer close sits behind `shiftReports` which is false on the base tier. Drawer close (`shift.controller.js`, beside `markAutoSatisfied`, fire-and-forget) locks the day early where available. `lateMinutes` is computed once at lock and frozen; an invalid row locks anyway, flagged `incomplete`.
+
+**Reads must not write.** `getDay` auto-creates only for today or yesterday; older dates return the prefill unsaved. `patchDay` opens the register itself, but only once a row actually changes — a write that moves nothing must not fabricate payroll input either.
+
+**Permission module `hr`** declares exactly ONE segment, `hr` — `moduleForPath` keys off the first path segment, so a sub-path name as a segment enforces nothing (see the `ops` module's comment). Wage visibility is a role gate plus a projection, not a tick-box: `hr:view` grants every GET in the module, so no tick can hide one column.
+
 ### Print Agent System
 
 Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-21-multi-device-pairing.md`.
