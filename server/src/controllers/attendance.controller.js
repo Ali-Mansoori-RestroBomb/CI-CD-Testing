@@ -49,6 +49,13 @@ async function createRegister(restaurantId, date, live) {
   }
 }
 
+/** The same register, built but NOT saved — the caller decides whether it
+ *  earns persistence. `patchDay` uses this so a write that changes nothing
+ *  cannot open a register. */
+function buildRegister(restaurantId, date, live) {
+  return new DailyAttendance({ restaurantId, date, entries: buildPrefillEntries(live, date) });
+}
+
 /**
  * A GET may only auto-create (persist) the register for today's business
  * date or the one immediately before it — the legitimate "manager backfills
@@ -159,12 +166,14 @@ export async function patchDay(req, res, next) {
     }
 
     let doc = await DailyAttendance.findOne({ restaurantId, date });
-    if (!doc) {
-      // No register has ever been opened for this date. A GET does not
-      // persist one for a date this old (see loadOrCreate) — the edit itself
-      // is what opens it, prefilled exactly as a GET would have shown it.
+    // Whether THIS request is what opens the register. A GET refuses to
+    // persist one for an old date so a read cannot fabricate payroll input; a
+    // write that changes nothing is the same fabrication behind a different
+    // verb, so an unsaved register is only committed once a row really moves.
+    const opening = !doc;
+    if (opening) {
       const { live } = await liveEmployments(restaurantId);
-      doc = await createRegister(restaurantId, date, live);
+      doc = buildRegister(restaurantId, date, live);
     }
 
     // A silent no-op would let the caller believe an edit landed.
@@ -223,7 +232,11 @@ export async function patchDay(req, res, next) {
       });
     }
 
-    await doc.save();
+    // An opening request that moved nothing is not an edit — returning the
+    // prefill unsaved matches exactly what a GET does for a date this old.
+    if (!(opening && !changed)) {
+      await doc.save();
+    }
     return res.json({ date: req.params.date, status: doc.status, entries: doc.entries });
   } catch (err) {
     if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });

@@ -4,6 +4,7 @@ import DailyAttendance from '../models/DailyAttendance.js';
 import Restaurant from '../models/Restaurant.js';
 import { finaliseEntries } from './attendanceLock.service.js';
 import { businessDateIST } from './drawerClose.service.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
 /**
  * Commit one day. Idempotent: a day already locked is left exactly as it is,
@@ -56,12 +57,19 @@ export async function lockDay(restaurantId, date, { lockedBy = null, lockedByNam
  * locked by an earlier sweep (or by drawer close) is simply skipped.
  */
 export async function lockYesterdayForAllRestaurants(now = new Date()) {
-  const today = new Date(businessDateIST(now));
-
-  const restaurants = await Restaurant.find({ isSuspended: { $ne: true } }).select('_id').lean();
+  const restaurants = await Restaurant.find({ isSuspended: { $ne: true } })
+    .select('_id settings.businessDayStart')
+    .lean();
   let locked = 0;
   for (const r of restaurants) {
     try {
+      // "Today" is per store, not global. A store whose business day starts at
+      // 05:00 is still serving at 00:20 IST when this runs; at offset 0 its
+      // current day would read as stale and get locked mid-shift — freezing
+      // lateness and refusing further edits on a day still in service. The
+      // drawer-close hook already passes each store's real offset; this agrees
+      // with it rather than contradicting it.
+      const today = new Date(businessDateIST(now, businessDayOffsetMinutes(r)));
       const staleDrafts = await DailyAttendance.find({
         restaurantId: r._id,
         status: 'draft',

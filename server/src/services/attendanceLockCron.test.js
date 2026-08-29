@@ -26,6 +26,47 @@ const makeRestaurant = async (tier) => Restaurant.create({
   plan: { tier, isActive: true },
 });
 
+describe('lockYesterdayForAllRestaurants — per-store business day', () => {
+  // A store whose business day starts at 05:00 is still serving at 00:20 IST
+  // when the sweep runs. Computing "today" at offset 0 for everyone would lock
+  // a day still in service — and a locked day freezes lateness and refuses
+  // edits. The drawer-close hook already passes each store's real offset;
+  // the sweep must agree with it.
+  test('does not lock the current day of a store whose business day starts at 05:00', async () => {
+    const r = await Restaurant.create({
+      name: 'Late Start Cafe',
+      owner: { name: 'O', email: `o${Math.random()}@x.com`, phone: '9', passwordHash: 'x' },
+      plan: { tier: 'growth', isActive: true },
+      settings: { businessDayStart: '05:00' },
+    });
+    // 02:00 IST on the 19th. At offset 0 that reads as the 19th, so the 18th
+    // looks stale. With a 05:00 start the business day is still the 18th.
+    const now = new Date('2026-08-18T20:30:00.000Z');
+    await DailyAttendance.create({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 18)), entries: [] });
+
+    await lockYesterdayForAllRestaurants(now);
+
+    const doc = await DailyAttendance.findOne({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 18)) });
+    assert.equal(doc.status, 'draft', 'the day is still in service — locking it would freeze a day mid-shift');
+  });
+
+  test('still locks a genuinely past day for that same store', async () => {
+    const r = await Restaurant.create({
+      name: 'Late Start Cafe 2',
+      owner: { name: 'O', email: `o${Math.random()}@x.com`, phone: '9', passwordHash: 'x' },
+      plan: { tier: 'growth', isActive: true },
+      settings: { businessDayStart: '05:00' },
+    });
+    const now = new Date('2026-08-18T20:30:00.000Z');
+    await DailyAttendance.create({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 16)), entries: [] });
+
+    await lockYesterdayForAllRestaurants(now);
+
+    const doc = await DailyAttendance.findOne({ restaurantId: r._id, date: new Date(Date.UTC(2026, 7, 16)) });
+    assert.equal(doc.status, 'locked');
+  });
+});
+
 describe('lockYesterdayForAllRestaurants', () => {
   test('locks yesterday and leaves today alone', async () => {
     const r = await makeRestaurant('growth');

@@ -153,6 +153,26 @@ describe('patchDay — opens the register itself for an old date nobody has touc
     return d.toISOString().slice(0, 10);
   };
 
+  // A GET refuses to persist a register for a date this old precisely so a
+  // read cannot fabricate payroll input. A PATCH that changes nothing is the
+  // same fabrication behind a different verb — the register must be opened by
+  // a real edit, never by a request that touched no row.
+  test('a patch that changes nothing does not open the register', async () => {
+    const res = mockRes();
+    await ctrl.patchDay(ctx({ entries: [] }, oldDate()), res, next);
+    assert.equal(res.statusCode, 200);
+    assert.ok(res.body.entries.length > 0, 'the prefill is still returned');
+    assert.equal(await DailyAttendance.countDocuments({}), 0, 'nothing may be persisted');
+  });
+
+  test('a patch naming only unknown staff does not open the register either', async () => {
+    const stranger = new mongoose.Types.ObjectId().toString();
+    const res = mockRes();
+    await ctrl.patchDay(ctx({ entries: [{ staffId: stranger, status: 'absent' }] }, oldDate()), res, next);
+    assert.equal(res.statusCode, 200);
+    assert.equal(await DailyAttendance.countDocuments({}), 0);
+  });
+
   test('creates the register on first write and applies the edit', async () => {
     assert.equal(await DailyAttendance.countDocuments({}), 0, 'no GET ran first — nothing should exist yet');
 
