@@ -891,6 +891,18 @@ export async function getInvoiceEscpos(req, res, next) {
   }
 }
 
+/**
+ * The dashboard's own button labels this "Close session (mark bill paid)" —
+ * so it has to actually mark the bill paid, not just free the table. Revenue
+ * now counts only settled orders (payment.status='paid', dated by
+ * payment.paidAt — see settledMatch, orderRollup.js, and
+ * 2026-08-30-settlement-based-revenue-recognition-design.md §4.5): a table
+ * closed here without this would silently vanish from every sales report
+ * forever, despite the button's own promise. No payment breakdown is
+ * collected on this path, so it stamps a single flat 'manual' payment for
+ * the whole session — mirrors markBillDone's own non-split-tender fallback,
+ * minus the split-tender UI this lightweight close never had.
+ */
 export async function closeSession(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -899,14 +911,33 @@ export async function closeSession(req, res, next) {
     if (!table) {
       return res.status(404).json({ error: 'Table not found' });
     }
+    const now = new Date();
+    const closedBy = req.user?.id?.toString() || req.user?._id?.toString() || 'owner';
     const session = await TableSession.findOneAndUpdate(
       { restaurantId, endedAt: null, $or: [{ tableId: table._id }, { mergedTableIds: table._id }] },
-      { $set: { endedAt: new Date(), closedBy: req.user?.id?.toString() || req.user?._id?.toString() || 'owner' } },
+      { $set: {
+        endedAt: now,
+        closedBy,
+        'payment.status': 'paid',
+        'payment.method': 'manual',
+        'payment.paidAt': now,
+      } },
       { new: true }
     );
     if (!session) {
       return res.status(404).json({ error: 'No open session for this table' });
     }
+    // Money reports aggregate per ORDER, not per session — every order in the
+    // session needs the same stamp, same as markBillDone.
+    await Order.updateMany(
+      { restaurantId, sessionId: session._id, status: { $ne: 'cancelled' } },
+      { $set: {
+        paymentMethod: 'manual',
+        'payment.status': 'paid',
+        'payment.method': 'manual',
+        'payment.paidAt': now,
+      } },
+    );
     const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
     const restaurantName = restaurant?.name ?? '';
     const io = req.app.get('io');
