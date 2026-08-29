@@ -9,11 +9,11 @@ let mongod;
 before(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
-test('computeTodaySummary rolls up live orders at bill level', async () => {
+test('computeTodaySummary rolls up settled orders at bill level', async () => {
   const rid = new mongoose.Types.ObjectId();
   const now = new Date();
   await Order.create([
-    { restaurantId: rid, status: 'served', total: 200, paymentMethod: 'cash', orderType: 'dine_in', createdAt: now, items: [{ name: 'Tea', quantity: 2, price: 100 }] },
+    { restaurantId: rid, status: 'served', total: 200, paymentMethod: 'cash', orderType: 'dine_in', createdAt: now, items: [{ name: 'Tea', quantity: 2, price: 100 }], payment: { status: 'paid', paidAt: now } },
     { restaurantId: rid, status: 'cancelled', total: 999, orderType: 'dine_in', createdAt: now, items: [] },
   ]);
   const start = new Date(now.getTime() - 3600e3);
@@ -25,46 +25,69 @@ test('computeTodaySummary rolls up live orders at bill level', async () => {
   assert.equal(s.byPayment.cash.revenue, 200);
 });
 
-test('a bill straddling the window boundary counts once, on the day it opened — not fragmented', async () => {
-  // Live bug on Jalaram: Dashboard "Today" (6 orders/₹2,283) disagreed with the
-  // Orders page because a table seated just before the boundary added a round just
-  // after it. Matching each round's own createdAt against [start, end) would count
-  // that late round as a whole "today" bill on its own, while its earlier round(s)
-  // — and its true revenue — vanish from today's total and get counted as a partial
-  // bill on yesterday's window instead.
+test('a running table contributes nothing until settled', async () => {
+  // The Jalaram request this pins: revenue is recognized at settlement, not at
+  // punch. A table that has been ordered from but not yet paid must not show up
+  // in "today's sales" at all, no matter how long it's been open.
+  const rid = new mongoose.Types.ObjectId();
+  const now = new Date();
+  await Order.create({
+    restaurantId: rid, status: 'served', total: 500, paymentMethod: 'cash',
+    orderType: 'dine_in', createdAt: now, items: [{ name: 'Thali', quantity: 1, price: 500 }],
+    // No payment.status: still running.
+  });
+  const start = new Date(now.getTime() - 3600e3);
+  const end = new Date(now.getTime() + 3600e3);
+  const s = await computeTodaySummary(rid, { start, end });
+  assert.equal(s.totals.orders, 0, 'an unsettled table must not count toward orders');
+  assert.equal(s.totals.revenue, 0, 'an unsettled table must not count toward revenue');
+  assert.equal(s.byChannel.dine_in.revenue, 0);
+  assert.equal(s.byPayment.cash.revenue, 0, 'nothing is "cash" revenue yet — it has not been collected');
+});
+
+test('a bill punched before midnight but settled after it counts entirely on the new day', async () => {
+  // The exact scenario from the request: a table punched at 11:50 PM, still
+  // running past midnight, gets another round after midnight, and isn't settled
+  // until after midnight too. The whole bill belongs to the day it was PAID, not
+  // the day it was opened — the reverse of resolveBillKeysInWindow's punch-time
+  // attribution, which still governs the operational (pipeline/cancelledTotals)
+  // facets but no longer the revenue ones.
   const rid = new mongoose.Types.ObjectId();
   const sessionId = new mongoose.Types.ObjectId();
-  const boundary = new Date('2026-08-28T00:00:00.000Z');
+  const boundary = new Date('2026-08-28T00:00:00.000Z'); // midnight
+  const paidAt = new Date(boundary.getTime() + 30 * 60000); // 00:30, after midnight
+
   await Order.create([
     {
       restaurantId: rid, sessionId, orderNumber: 'ORD-1', orderType: 'dine_in', tableType: 'dine_in',
-      status: 'served', paymentMethod: 'cash', total: 300, items: [{ name: 'Thali', quantity: 1, price: 300 }],
-      createdAt: new Date(boundary.getTime() - 20 * 60000), // 20 min before the boundary
+      status: 'served', total: 300, items: [{ name: 'Thali', quantity: 1, price: 300 }],
+      createdAt: new Date(boundary.getTime() - 10 * 60000), // 11:50 PM — before midnight
+      payment: { status: 'paid', method: 'cash', paidAt },
     },
     {
       restaurantId: rid, sessionId, orderNumber: 'ORD-1-2', orderType: 'dine_in', tableType: 'dine_in',
-      status: 'served', paymentMethod: 'cash', total: 100, items: [{ name: 'Roti', quantity: 4, price: 25 }],
-      createdAt: new Date(boundary.getTime() + 15 * 60000), // 15 min after the boundary
+      status: 'served', total: 100, items: [{ name: 'Roti', quantity: 4, price: 25 }],
+      createdAt: new Date(boundary.getTime() + 15 * 60000), // 00:15 — after midnight
+      payment: { status: 'paid', method: 'cash', paidAt }, // settled together, same moment
     },
   ]);
 
-  // Querying the window BEFORE the boundary: the whole bill (both rounds, ₹400) —
-  // it opened here, so every round belongs to it regardless of its own timestamp.
-  const before = await computeTodaySummary(rid, {
+  // The OLD day's window (business day that ended at `boundary`): nothing —
+  // even though the bill opened there, it wasn't settled until the new day.
+  const oldDay = await computeTodaySummary(rid, {
     start: new Date(boundary.getTime() - 6 * 3600e3),
     end: boundary,
   });
-  assert.equal(before.totals.orders, 1, 'one bill, not fragmented into an orphan round');
-  assert.equal(before.totals.revenue, 400, 'both rounds worth of revenue');
+  assert.equal(oldDay.totals.orders, 0, 'unsettled-as-of-the-old-day bill must not count on the old day');
+  assert.equal(oldDay.totals.revenue, 0);
 
-  // Querying the window AFTER the boundary: nothing — the bill opened before it,
-  // so the late round alone must not masquerade as a new bill here.
-  const after = await computeTodaySummary(rid, {
+  // The NEW day's window: the whole bill, both rounds, one bill.
+  const newDay = await computeTodaySummary(rid, {
     start: boundary,
     end: new Date(boundary.getTime() + 6 * 3600e3),
   });
-  assert.equal(after.totals.orders, 0, 'the bill belongs to the earlier window, not this one');
-  assert.equal(after.totals.revenue, 0);
+  assert.equal(newDay.totals.orders, 1, 'one bill, dated by when it was paid');
+  assert.equal(newDay.totals.revenue, 400, 'both rounds worth of revenue, on the day it was settled');
 });
 
 test('byPayment is bill-level, not round-level — a multi-round cash bill is ONE order', async () => {
@@ -77,11 +100,11 @@ test('byPayment is bill-level, not round-level — a multi-round cash bill is ON
   const sessionId = new mongoose.Types.ObjectId();
   await Order.create([
     { restaurantId: rid, sessionId, orderNumber: 'P-1', orderType: 'dine_in', tableType: 'dine_in',
-      status: 'served', paymentMethod: 'cash', total: 100, createdAt: now, items: [{ name: 'A', quantity: 1, price: 100 }] },
+      status: 'served', paymentMethod: 'cash', total: 100, createdAt: now, items: [{ name: 'A', quantity: 1, price: 100 }], payment: { status: 'paid', paidAt: now } },
     { restaurantId: rid, sessionId, orderNumber: 'P-1-2', orderType: 'dine_in', tableType: 'dine_in',
-      status: 'served', paymentMethod: 'cash', total: 50, createdAt: now, items: [{ name: 'B', quantity: 1, price: 50 }] },
+      status: 'served', paymentMethod: 'cash', total: 50, createdAt: now, items: [{ name: 'B', quantity: 1, price: 50 }], payment: { status: 'paid', paidAt: now } },
     { restaurantId: rid, sessionId, orderNumber: 'P-1-3', orderType: 'dine_in', tableType: 'dine_in',
-      status: 'served', paymentMethod: 'cash', total: 25, createdAt: now, items: [{ name: 'C', quantity: 1, price: 25 }] },
+      status: 'served', paymentMethod: 'cash', total: 25, createdAt: now, items: [{ name: 'C', quantity: 1, price: 25 }], payment: { status: 'paid', paidAt: now } },
   ]);
   const start = new Date(now.getTime() - 3600e3);
   const end = new Date(now.getTime() + 3600e3);
@@ -89,4 +112,21 @@ test('byPayment is bill-level, not round-level — a multi-round cash bill is ON
   assert.equal(s.totals.orders, 1, 'one bill');
   assert.equal(s.byPayment.cash.orders, 1, 'one bill in the cash bucket too, not 3 rounds');
   assert.equal(s.byPayment.cash.revenue, 175, 'revenue still sums every round');
+});
+
+test('pipeline (kitchen chip counts) still reflects what is punched, unaffected by settlement', async () => {
+  // Operational facets answer "what's currently in the kitchen", not "what have we
+  // collected" — a running, unpaid order must still show up here so staff can see it.
+  const rid = new mongoose.Types.ObjectId();
+  const now = new Date();
+  await Order.create({
+    restaurantId: rid, status: 'preparing', total: 150, orderType: 'dine_in',
+    createdAt: now, items: [{ name: 'Dosa', quantity: 1, price: 150 }],
+    // No payment.status — still running, but the pipeline must still count it.
+  });
+  const start = new Date(now.getTime() - 3600e3);
+  const end = new Date(now.getTime() + 3600e3);
+  const s = await computeTodaySummary(rid, { start, end });
+  assert.equal(s.pipeline.preparing, 1, 'an unpaid but actively-cooking order still shows in the pipeline');
+  assert.equal(s.totals.orders, 0, 'but it still contributes zero to revenue until settled');
 });

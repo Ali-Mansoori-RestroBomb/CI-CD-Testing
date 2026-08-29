@@ -81,3 +81,28 @@ export async function resolveBillKeysInWindow(Order, matchNoDate, dateRange) {
   ]);
   return verified.map((v) => v._id).filter(Boolean);
 }
+
+/**
+ * Revenue counts only what's actually been PAID, dated by when it was paid —
+ * not when it was punched. A running table contributes nothing until its
+ * bill is settled; the moment it is, the whole bill counts, dated by
+ * payment.paidAt's business day, not createdAt's — a table punched at 11:50
+ * PM and settled at 12:30 AM the next day is entirely the new day's sales.
+ *
+ * Needs none of resolveBillKeysInWindow's candidate-then-verify dance:
+ * markBillDone / settleCounterOrder / online-prepay all stamp payment.paidAt
+ * identically across every round of a bill in ONE atomic update, so a plain
+ * match on payment.paidAt falling in the window is correct by construction
+ * — there is no way for one round of a settled bill to have a different
+ * paidAt than its siblings. Bills still collapse to one row via
+ * billKeyAddFields/BILL_KEY_EXPR, same as everywhere else — that's a
+ * separate concern (rounds vs. bills), orthogonal to when the bill counts.
+ */
+export function settledMatch(matchNoDate, dateRange) {
+  return {
+    ...matchNoDate,
+    status: { $in: LIVE_STATUSES },
+    'payment.status': 'paid',
+    'payment.paidAt': dateRange,
+  };
+}
