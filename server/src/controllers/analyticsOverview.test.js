@@ -16,7 +16,8 @@ beforeEach(async () => { await Order.deleteMany({}); });
 function mockRes() { return { statusCode: 200, body: null, status(c){this.statusCode=c;return this;}, json(b){this.body=b;return this;} }; }
 
 async function order(rid, total, iso, internal = false) {
-  return Order.create({ restaurantId: rid, orderType: 'counter', total, createdAt: new Date(iso), items: [], status: 'served', ...(internal ? { internal: { isInternal: true } } : {}) });
+  const at = new Date(iso);
+  return Order.create({ restaurantId: rid, orderType: 'counter', total, createdAt: at, items: [], status: 'served', payment: { status: 'paid', paidAt: at }, ...(internal ? { internal: { isInternal: true } } : {}) });
 }
 
 describe('getOverview comparison + hourly', () => {
@@ -55,5 +56,36 @@ describe('getOverview comparison + hourly', () => {
     const dates = res.body.daily.map((d) => d.date);
     assert.ok(dates.includes('2026-07-06'), `expected IST day 2026-07-06 in ${JSON.stringify(dates)}`);
     assert.ok(!dates.includes('2026-07-05'), 'UTC day 2026-07-05 must NOT be the bucket');
+  });
+
+  it('a running (unsettled) order contributes nothing until paid', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    await Order.create({
+      restaurantId: rid, orderType: 'counter', total: 999, createdAt: new Date('2026-07-05T10:00:00Z'),
+      items: [], status: 'served',
+      // no payment.status — still running
+    });
+    const req = { params: { restaurantId: String(rid) }, user: { restaurantId: String(rid), role: 'owner' }, query: { from: '2026-07-05', to: '2026-07-05' } };
+    const res = mockRes();
+    await getOverview(req, res, (e) => { if (e) throw e; });
+    assert.equal(res.body.totalRevenue, 0);
+    assert.equal(res.body.orderCount, 0);
+  });
+
+  it('a dine-in table with 3 rounds counts as ONE order, not 3', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const sessionId = new mongoose.Types.ObjectId();
+    const at = new Date('2026-07-05T10:00:00Z');
+    for (const total of [100, 50, 25]) {
+      await Order.create({
+        restaurantId: rid, sessionId, orderType: 'dine_in', tableType: 'dine_in',
+        total, createdAt: at, items: [], status: 'served', payment: { status: 'paid', paidAt: at },
+      });
+    }
+    const req = { params: { restaurantId: String(rid) }, user: { restaurantId: String(rid), role: 'owner' }, query: { from: '2026-07-05', to: '2026-07-05' } };
+    const res = mockRes();
+    await getOverview(req, res, (e) => { if (e) throw e; });
+    assert.equal(res.body.orderCount, 1, 'one bill, not 3 rounds');
+    assert.equal(res.body.totalRevenue, 175, 'revenue still sums every round');
   });
 });
