@@ -4,14 +4,18 @@
 //   • Offers entry pinned at the top of the left rail (above Faves/All)
 //   • A deal-cards work area when that entry is selected
 // The pill/strip tests have been moved to offersRailTop.test.jsx.
-// This file retains only the assertions that are still independently meaningful:
+// This file retains only the assertion that is still independently meaningful:
 //   (1) The old offers-row strip is completely gone (always returns null)
-//   (7) The narrow mobile category bar still has no "Offers" chip
-//   (8) Same assertion when offers is empty
+//
+// The narrow-mobile "no Offers chip" assertions that used to live here were
+// pinning a bug, not a design decision: Task 2 gave the Offers entry to the
+// desktop rail only, so the admin dashboard viewed on a phone had no way to
+// reach it at all. Coverage for the mobile chip (hidden at 0 offers, badge
+// count, opens deal-cards) now lives in offersRailTop.test.jsx alongside the
+// rail's own coverage.
 
-import { render, screen } from '@testing-library/react';
+import { render } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
-import { within } from '@testing-library/react';
 
 vi.mock('../../../../api/axiosInstance.js', () => ({
   default: { post: vi.fn(() => Promise.resolve({ data: { _id: 'ord1', tokenNumber: 5 } })) },
@@ -73,21 +77,5 @@ describe('OrderScreen — Offers strip removed (Task 2 regression)', () => {
   it('does NOT render offers-row even when live offers are provided', () => {
     renderOS({ offers: [pctOffer] });
     expect(document.querySelector('[data-testid="offers-row"]')).toBeNull();
-  });
-
-  // ── (7) Narrow mobile category bar has no "Offers" chip ─────────────────
-  it('does NOT have an "Offers" chip in the narrow mobile category bar', () => {
-    renderOS({ offers: [pctOffer] });
-    const categoryBar = screen.getByRole('list', { name: /categories/i });
-    const chips = within(categoryBar).queryAllByRole('listitem');
-    const offerChip = chips.find((el) => el.textContent.trim() === 'Offers');
-    expect(offerChip).toBeUndefined();
-  });
-
-  // ── (8) Same check when offers is empty ─────────────────────────────────
-  it('category bar has no Offers chip when no offers provided', () => {
-    renderOS({ offers: [] });
-    const categoryBar = screen.getByRole('list', { name: /categories/i });
-    expect(within(categoryBar).queryByText('Offers')).toBeNull();
   });
 });

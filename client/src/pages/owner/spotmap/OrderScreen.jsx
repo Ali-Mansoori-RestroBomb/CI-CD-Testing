@@ -1593,6 +1593,34 @@ export default function OrderScreen({
               role="list"
               aria-label="Categories"
             >
+              {/* Offers chip — pinned first, the narrow-screen equivalent of the
+                  left rail's offers-rail-entry (that rail is md+ only, so without
+                  this a phone had no way to reach the deal-cards view at all).
+                  Hidden when there are no live non-price_override offers. */}
+              {liveOfferCount > 0 && (
+                <button
+                  role="listitem"
+                  data-testid="chip-offers"
+                  aria-pressed={view === 'offers' && !q.trim()}
+                  aria-label="Offers"
+                  onClick={() => { setView('offers'); setQ(''); }}
+                  className={`inline-flex items-center gap-1.5 shrink-0 rounded-2xl px-3.5 min-h-[42px] text-[13px] font-black transition-all cursor-pointer active:scale-[0.97] motion-reduce:active:scale-100 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40 ${
+                    view === 'offers' && !q.trim()
+                      ? 'bg-orange-500 text-white'
+                      : 'bg-orange-50 text-orange-700 border-2 border-orange-200'
+                  }`}
+                >
+                  <TagIcon className="w-3.5 h-3.5 shrink-0" />
+                  Offers
+                  <span
+                    className={`text-[10px] font-black tabular-nums rounded-full px-1.5 py-0.5 min-w-[18px] text-center leading-none ${
+                      view === 'offers' && !q.trim() ? 'bg-white/30 text-white' : 'bg-orange-500 text-white'
+                    }`}
+                  >
+                    {liveOfferCount}
+                  </span>
+                </button>
+              )}
               {categories.map((c) => {
                 const isActive = cat === c && !q.trim();
                 const isFave = c === 'favorites';

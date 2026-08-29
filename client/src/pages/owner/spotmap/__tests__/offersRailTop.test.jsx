@@ -13,8 +13,16 @@
 //  9. Selecting a category from the rail clears the Offers view and shows the item grid
 // 10. Search overrides the Offers view and shows search results (not deal cards)
 // 11. price_override offers do not appear as deal cards
+//
+// Narrow-mobile chip (data-testid="chip-offers", the category-bar equivalent of the
+// rail entry — the rail itself is `hidden md:flex`, invisible below md, and originally
+// had no mobile counterpart at all, which is what the admin dashboard reported as
+// "can't see offers on mobile"):
+// 12. With 0 live offers: chip is hidden
+// 13. With live offers: chip renders in the category bar, with a count badge
+// 14. Tapping the chip renders deal cards, same as the rail entry
 
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../../../../api/axiosInstance.js', () => ({
@@ -288,5 +296,34 @@ describe('OrderScreen — Offers rail entry + deal cards (Task 2)', () => {
     const dealCards = container.querySelector('[data-testid="deal-cards"]');
     expect(dealCards.textContent).toContain('Combo Deal');
     expect(dealCards.textContent).not.toContain('Happy Hour Espresso');
+  });
+
+  // ── Narrow-mobile "Offers" chip — the category bar's equivalent of the rail entry ──
+
+  // ── (12) 0 offers → chip hidden ──────────────────────────────────────────
+  it('hides the mobile Offers chip when there are no live offers', () => {
+    renderOS({ offers: [] });
+    const categoryBar = screen.getByRole('list', { name: /categories/i });
+    expect(within(categoryBar).queryByTestId('chip-offers')).toBeNull();
+  });
+
+  // ── (13) live offers → chip renders with a count badge ──────────────────
+  it('renders the mobile Offers chip with a count badge when there are live offers', () => {
+    renderOS({ offers: [comboOffer, pctOffer] });
+    const categoryBar = screen.getByRole('list', { name: /categories/i });
+    const chip = within(categoryBar).getByTestId('chip-offers');
+    expect(chip.textContent).toContain('Offers');
+    expect(chip.textContent).toContain('2');
+  });
+
+  // ── (14) Tapping the chip renders deal cards, same as the rail entry ────
+  it('tapping the mobile Offers chip renders deal cards', () => {
+    const { container } = renderOS({ offers: [comboOffer] });
+    const categoryBar = screen.getByRole('list', { name: /categories/i });
+    fireEvent.click(within(categoryBar).getByTestId('chip-offers'));
+
+    const dealCards = container.querySelector('[data-testid="deal-cards"]');
+    expect(dealCards).toBeTruthy();
+    expect(dealCards.textContent).toContain('Combo Deal');
   });
 });
