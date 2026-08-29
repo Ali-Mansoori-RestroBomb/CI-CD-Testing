@@ -30,7 +30,7 @@ import { TENDER_METHODS } from '../utils/paymentTender.js';
 import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
 import { resolveIntake } from '../utils/intake.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
-import { areaPrintersFor } from '../utils/areaPrinters.js';
+import { BILL_KEY } from '../utils/printerRoles.js';
 import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
@@ -3181,18 +3181,15 @@ export async function printOrderEscpos(req, res, next) {
         ? buildEscPosBillReceipt(order, restaurant, rounds ? { sessionOrders: rounds } : {})
         : buildEscPosOrderReceipt(order, restaurant);
     /**
-     * This was hardcoded to the generic 'bill' key, so the manual Print button
-     * ignored service-area routing entirely — every hall's bill funnelled to
-     * whichever printer that generic key happened to be bound to (Main Counter,
-     * at Jalaram), even though AC-1/AC-2/Non-AC each have their OWN configured
-     * printer and 99%+ of orders already carry the correct serviceArea to route
-     * on. Settle (markBillDone) and the auto-print-on-punch path both already
-     * call areaPrintersFor; this is the one path that did not.
+     * Deliberately NOT area-routed: this is the manual Print/Reprint action —
+     * the original bill already went to the table's area printer automatically
+     * via printOrderReceipt (order create/settle) or markBillDone. A staffer
+     * reprinting a lost or disputed bill needs it at the counter where they're
+     * standing, not chasing it to a hall printer across the restaurant.
      */
-    const { billKey } = areaPrintersFor(order, restaurant);
     await queuePrintJob(restaurantId, buf, {
       type: 'receipt',
-      printerKey: billKey,
+      printerKey: BILL_KEY,
       label: `${type === 'bill' ? 'Bill' : 'Receipt'} #${order.orderNumber || orderId}`,
     });
     res.json({ ok: true });

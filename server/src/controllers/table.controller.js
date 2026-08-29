@@ -11,6 +11,7 @@ import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
 import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS, PRINT_ORDER_FIELDS } from '../services/printer.service.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
+import { BILL_KEY } from '../utils/printerRoles.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { isValidPhone, isValidCustomerName, normalizePhone } from '../utils/phone.js';
@@ -845,14 +846,14 @@ export async function postPrintInvoice(req, res, next) {
       paymentInfo,
       billSummary,
     });
-    // Same fix as printOrderEscpos in order.controller.js: this was hardcoded
-    // to the generic 'bill' key, bypassing service-area routing on the manual
-    // "print invoice" path while settle (a few hundred lines below, using the
-    // same table object) already resolved it correctly.
-    const { billKey } = areaPrintersFor({ serviceArea: table?.floorOrWing }, restaurant);
+    // Deliberately NOT area-routed, same as printOrderEscpos in
+    // order.controller.js: this is the manual "print invoice" action — the
+    // original already went to the table's area printer automatically via
+    // settle (markBillDone, a few hundred lines below). A staffer reprinting
+    // needs it at the counter where they're standing, not at the hall printer.
     await queuePrintJob(restaurantId, escBuf, {
       type: 'invoice',
-      printerKey: billKey,
+      printerKey: BILL_KEY,
       label: `Invoice #${invoiceNumber}`,
     });
     return res.json({ success: true, message: 'Invoice queued for print' });

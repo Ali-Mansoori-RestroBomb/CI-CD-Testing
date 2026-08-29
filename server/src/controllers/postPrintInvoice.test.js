@@ -67,3 +67,65 @@ describe('postPrintInvoice — legacy gate removal', () => {
     assert.equal(res.statusCode, 404);
   });
 });
+
+/**
+ * The manual "print invoice" action is a counter action, same as the manual
+ * Print/Reprint button on the orders list (printOrderEscpos.js) — see
+ * printAreaRouting.test.js. It is deliberately NOT area-routed: the original
+ * bill already printed at the table's area automatically via settle
+ * (markBillDone, still area-routed — see markBillDoneAreaPrinter.test.js).
+ */
+describe('postPrintInvoice — manual invoice print always goes to the counter', () => {
+  let mongoServer, Order, Restaurant, Table, TableSession, PrintJob, postPrintInvoiceLive;
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    Order = (await import('../models/Order.js')).default;
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Table = (await import('../models/Table.js')).default;
+    TableSession = (await import('../models/TableSession.js')).default;
+    PrintJob = (await import('../models/PrintJob.js')).default;
+    ({ postPrintInvoice: postPrintInvoiceLive } = await import('./table.controller.js'));
+  });
+  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+  beforeEach(async () => {
+    await Promise.all([
+      Order.deleteMany({}), Restaurant.deleteMany({}),
+      Table.deleteMany({}), TableSession.deleteMany({}), PrintJob.deleteMany({}),
+    ]);
+  });
+
+  test('an AC Hall table\'s manual invoice print goes to the counter key, not the area\'s printer', async () => {
+    const r = await Restaurant.create({
+      name: 'Kathiyawadi',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '9999999999', passwordHash: 'h' },
+      flags: { areaPrinterRouting: true },
+      settings: {
+        printerType: 'agent', gstRatePercent: 0,
+        serviceAreas: [{ name: 'AC Hall 1', billPrinterKey: 'area-ac-hall-1', kotFallbackKey: 'area-ac-hall-1' }],
+      },
+    });
+    const t = await Table.create({
+      restaurantId: r._id, tableNumber: 7, floorOrWing: 'AC Hall 1', qrToken: `k-${Date.now()}`,
+    });
+    const s = await TableSession.create({ restaurantId: r._id, tableId: t._id, endedAt: null });
+    await Order.create({
+      restaurantId: r._id, tableId: t._id, sessionId: s._id, orderType: 'dine_in',
+      orderNumber: 'ORD-1', status: 'served',
+      items: [{ name: 'Sev Tameta', quantity: 1, price: 180 }], subtotal: 180, total: 180,
+    });
+
+    const req = {
+      params: { restaurantId: r._id.toString(), tableId: t._id.toString() },
+      user: { restaurantId: r._id.toString() },
+      query: {},
+    };
+    const res = { statusCode: 200, json(p) { this._json = p; return this; } };
+    await postPrintInvoiceLive(req, res, (err) => { throw err; });
+
+    const jobs = await PrintJob.find({ restaurantId: r._id, type: 'invoice' }).lean();
+    assert.deepEqual(jobs.map((j) => j.printerKey), ['bill'],
+      'a manual invoice print must go to the counter, not the table\'s service-area printer');
+  });
+});

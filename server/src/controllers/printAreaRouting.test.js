@@ -1,12 +1,14 @@
 /**
- * The manual Print button (POST /orders/print) hardcoded printerKey: 'bill',
- * bypassing service-area routing entirely — every hall's bill funnelled to
- * whichever printer the generic 'bill' key happened to be bound to (Main
- * Counter, at Jalaram), even though AC-1/AC-2/Non-AC each have their own
- * configured printer and the order already carries the right serviceArea to
- * route on. Settle and the auto-print-on-punch path already got this right;
- * this pins the one path that did not, using Jalaram's real configuration
- * shape (flags.areaPrinterRouting, four serviceAreas, area-* printer keys).
+ * The manual Print/Reprint button (POST /orders/print) used to follow
+ * service-area routing, same as the automatic bill. In practice that meant a
+ * staffer reprinting a lost or disputed bill from the counter had it land at
+ * whichever hall printer the ORIGINAL bill was configured for — not at the
+ * counter they were standing at. The original bill copy already printed
+ * there automatically (printOrderReceipt / markBillDone); a manual reprint
+ * is a counter action and now always lands at the counter printer, no
+ * matter what area the order was placed in. Settle and the auto-print-on-
+ * punch path are unaffected — they still resolve the real service area (see
+ * markBillDoneAreaPrinter.test.js and areaPrinting.integration.test.js).
  */
 import { test, before, after, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +16,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-describe('POST /orders/print — bill follows the service area', () => {
+describe('POST /orders/print — manual reprint always goes to the counter', () => {
   let mongod, app, Restaurant, MenuItem, Order, PrintJob;
   let restaurantId;
 
@@ -71,45 +73,45 @@ describe('POST /orders/print — bill follows the service area', () => {
     });
   }
 
-  test('an AC-1 bill routes to area-ac-1, NOT the generic bill key', async () => {
+  test('an AC-1 bill reprint goes to the counter key, NOT area-ac-1', async () => {
     const { default: supertest } = await import('supertest');
     const order = await seedOrder('AC-1');
     const res = await supertest(app).post(`/o/${restaurantId}/orders/print`).send({ orderId: order._id.toString(), type: 'bill' });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     const jobs = await PrintJob.find({ restaurantId }).lean();
     assert.equal(jobs.length, 1);
-    assert.equal(jobs[0].printerKey, 'area-ac-1');
-    assert.notEqual(jobs[0].printerKey, 'bill');
+    assert.equal(jobs[0].printerKey, 'bill');
+    assert.notEqual(jobs[0].printerKey, 'area-ac-1');
   });
 
-  test('AC-2 and Non-AC each route to their own key, not to each other or Main Counter', async () => {
+  test('AC-2 and Non-AC reprints both land on the counter key, not their own areas', async () => {
     const { default: supertest } = await import('supertest');
-    for (const [area, expectedKey] of [['AC-2', 'area-ac-2'], ['Non-AC', 'area-non-ac']]) {
+    for (const area of ['AC-2', 'Non-AC']) {
       const order = await seedOrder(area);
       await supertest(app).post(`/o/${restaurantId}/orders/print`).send({ orderId: order._id.toString(), type: 'bill' });
     }
     const jobs = await PrintJob.find({ restaurantId }).lean();
     const byKey = jobs.map((j) => j.printerKey).sort();
-    assert.deepEqual(byKey, ['area-ac-2', 'area-non-ac']);
+    assert.deepEqual(byKey, ['bill', 'bill']);
   });
 
-  test('a Takeaway bill DOES go to the Main Counter key — that half was never broken', async () => {
+  test('a Takeaway bill reprint still goes to the counter key', async () => {
     const { default: supertest } = await import('supertest');
     const order = await seedOrder('Takeaway', 'counter');
     await supertest(app).post(`/o/${restaurantId}/orders/print`).send({ orderId: order._id.toString(), type: 'bill' });
     const job = await PrintJob.findOne({ restaurantId }).lean();
-    assert.equal(job.printerKey, 'area-main-counter');
+    assert.equal(job.printerKey, 'bill');
   });
 
-  test('the plain "order" receipt copy is routed too, not just type:bill', async () => {
+  test('the plain "order" receipt copy is exempt too, not just type:bill', async () => {
     const { default: supertest } = await import('supertest');
     const order = await seedOrder('AC-1');
     await supertest(app).post(`/o/${restaurantId}/orders/print`).send({ orderId: order._id.toString(), type: 'order' });
     const job = await PrintJob.findOne({ restaurantId }).lean();
-    assert.equal(job.printerKey, 'area-ac-1');
+    assert.equal(job.printerKey, 'bill');
   });
 
-  test('an order with no serviceArea falls back to the generic bill key — degrades, does not drop', async () => {
+  test('an order with no serviceArea also lands on the counter key', async () => {
     const { default: supertest } = await import('supertest');
     const order = await seedOrder(undefined, 'counter');
     await supertest(app).post(`/o/${restaurantId}/orders/print`).send({ orderId: order._id.toString(), type: 'bill' });
@@ -117,7 +119,7 @@ describe('POST /orders/print — bill follows the service area', () => {
     assert.equal(job.printerKey, 'bill');
   });
 
-  test('with the routing flag off, every area still lands on the generic bill key (old behaviour)', async () => {
+  test('with the routing flag off, reprint still lands on the counter key (unaffected either way)', async () => {
     const { default: supertest } = await import('supertest');
     await Restaurant.updateOne({ _id: restaurantId }, { $set: { 'flags.areaPrinterRouting': false } });
     const order = await seedOrder('AC-1');
