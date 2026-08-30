@@ -332,6 +332,22 @@ const RestaurantSchema = new Schema(
         // otherwise allowed = tableTimeLimitMinutes.
         tableTimeLimitMinutes: { type: Number, default: 30, min: 1, max: 480 },
         prepBufferMinutes: { type: Number, default: 5, min: 0, max: 120 },
+        /**
+         * Who may ring an OPEN ITEM — a line with a typed name and typed price
+         * and no menu item behind it.
+         *
+         * Deliberately narrower than the punch itself: requirePosPunch admits
+         * supervisor, cashier and captain, and a type-your-own-price field is
+         * how a POS gets robbed — ring ₹500 of food as "Misc 50" and pocket the
+         * difference. Widening it is a decision an outlet makes knowingly.
+         *
+         * `default: undefined` rather than a role list: unset must stay unset so
+         * the fallback stays in one place (order.controller.js reads
+         * ['owner','manager'] when this is empty). A default here would be a
+         * second source of truth, and the kind that silently widens access if it
+         * ever drifts from the controller's.
+         */
+        openItemRoles: { type: [String], default: undefined },
       },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
       kiosk: {
