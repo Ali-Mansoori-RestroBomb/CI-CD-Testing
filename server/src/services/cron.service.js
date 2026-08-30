@@ -512,8 +512,16 @@ export async function runTokenRolloverSweep(io) {
     const offset = businessDayOffsetMinutes(r);
     const todayKey = businessDayKey(new Date(), tz, offset);
 
+    // Oldest table first, so the new day's tokens are handed out in the order
+    // the tables were actually seated. Without a sort this is Mongo's natural
+    // order, which is undefined and shifts as documents are updated: on
+    // 2026-08-31 Jalaram's four carried-over tables came out 1321, 1322, 1323,
+    // 1320 — the table seated FIRST (23:43) was numbered #4 and the one seated
+    // a minute later got #1, because the earlier session had been relocated by
+    // its own round updates.
     const staleSessions = await TableSession.find({ ...openSessionFilter, restaurantId: r._id })
       .select('_id tokenMintedAt startedAt')
+      .sort({ startedAt: 1 })
       .lean();
     for (const s of staleSessions) {
       // A null tokenMintedAt is NOT "definitely from before today" — it's just
@@ -528,8 +536,10 @@ export async function runTokenRolloverSweep(io) {
       await rolloverSession(r._id, s._id, tz, offset, io);
     }
 
+    // Same ordering rule as the tables above: oldest tab takes the lower number.
     const staleCounterOrders = await Order.find({ ...openCounterFilter, restaurantId: r._id })
       .select('_id tokenMintedAt createdAt')
+      .sort({ createdAt: 1 })
       .lean();
     for (const o of staleCounterOrders) {
       const mintedRef = o.tokenMintedAt || o.createdAt;
