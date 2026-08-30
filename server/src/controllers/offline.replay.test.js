@@ -108,4 +108,55 @@ describe('offline replay (idempotent op-log)', () => {
     assert.equal(rs.body.results[1].status, 'applied');
     assert.equal(await Order.countDocuments({ restaurantId: r._id }), 1);
   });
+
+  /**
+   * Live at Jalaram, 2026-08-30: the captain's tablet showed "2 actions on this
+   * device could not be saved — show this to support." Five of the six stuck
+   * actions on record were close-the-bill ops for tables the till had already
+   * closed while the tablet was offline. Nothing was lost, but each was reported
+   * as a failure, dead-lettered on the device, and put a red banner in front of
+   * staff mid-service.
+   */
+  describe('an op whose end state already holds is not a failure', () => {
+    test('bill_done on a table with no open session reports duplicate, not failed', async () => {
+      const { r } = await seed();
+      const Table = (await import('../models/Table.js')).default;
+      const table = await Table.create({ restaurantId: r._id, tableNumber: 7, qrToken: `q-${Date.now()}` });
+      const ops = [{
+        clientOpId: 'op-billdone-1', opType: 'bill_done', tableId: String(table._id),
+        deviceId: 'dev1', clientTs: new Date().toISOString(), payload: {},
+      }];
+      const rs = res();
+      await ctrl.replayOps(req(r._id, { ops }), rs, (e) => { if (e) throw e; });
+
+      assert.equal(rs.body.results[0].status, 'duplicate', JSON.stringify(rs.body.results));
+      const audit = await OfflineOpAudit.findOne({ restaurantId: r._id, clientOpId: 'op-billdone-1' }).lean();
+      assert.equal(audit.status, 'applied', 'recorded as done, so it is never re-sent or shown as stuck');
+    });
+
+    test('a refusal that turns on authority still fails — it is a real rejection', async () => {
+      const { r } = await seed();
+      // cancel of a non-existent order: not an end state that already holds.
+      const ops = [{
+        clientOpId: 'op-cancel-1', opType: 'cancel',
+        targetOrderId: String(new mongoose.Types.ObjectId()),
+        deviceId: 'dev1', clientTs: new Date().toISOString(), payload: {},
+      }];
+      const rs = res();
+      await ctrl.replayOps(req(r._id, { ops }), rs, (e) => { if (e) throw e; });
+      assert.equal(rs.body.results[0].status, 'failed', 'a genuine refusal must keep surfacing');
+    });
+
+    test('a create is never treated as already-done, so a lost order cannot go quiet', async () => {
+      const { r } = await seed();
+      const ops = [{
+        clientOpId: 'op-create-bad', opType: 'create_order', ref: 'A-9', deviceId: 'dev1',
+        clientTs: new Date().toISOString(),
+        payload: { orderType: 'counter', items: [] }, // empty → rejected
+      }];
+      const rs = res();
+      await ctrl.replayOps(req(r._id, { ops }), rs, (e) => { if (e) throw e; });
+      assert.notEqual(rs.body.results[0].status, 'duplicate', 'a failed create must never read as done');
+    });
+  });
 });

@@ -12,7 +12,7 @@
 
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
-import { LIVE_STATUSES, billKeyAddFields } from './orderRollup.js';
+import { LIVE_STATUSES, billKeyAddFields, resolveBillKeysInWindow, settledMatch } from './orderRollup.js';
 import { tenderProjectStages } from './paymentTender.js';
 
 const PIPELINE_STATUSES = ['received', 'preparing', 'ready'];
@@ -24,120 +24,155 @@ const PIPELINE_STATUSES = ['received', 'preparing', 'ready'];
  */
 export async function computeTodaySummary(restaurantId, { start, end }) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
-  const baseMatch = {
+  const matchNoDate = {
     restaurantId: rid,
-    createdAt: { $gte: start, $lt: end },
     // Exclude placeholder / test orders defensively — no-op today (schema lacks these)
     // but keeps us safe if they're added later via a schema migration.
     isPlaceholder: { $ne: true },
     isDummy: { $ne: true },
     'internal.isInternal': { $ne: true },
   };
+  const dateRange = { $gte: start, $lt: end };
 
-  const pipeline = [
-    { $match: baseMatch },
-    // Stamp _billKey first so count facets collapse dine-in rounds (which share a
-    // TableSession) into one order instead of counting each round.
-    billKeyAddFields,
-    {
-      $facet: {
-        // Live order count + revenue at the BILL level (rounds counted once).
-        totals: [
-          { $match: { status: { $in: LIVE_STATUSES } } },
-          { $group: { _id: '$_billKey', total: { $sum: { $ifNull: ['$total', 0] } } } },
-          { $group: { _id: null, orders: { $sum: 1 }, revenue: { $sum: '$total' } } },
-        ],
+  // Operational facets — pipeline (kitchen chip counts) and cancelledTotals
+  // (voided-amount indicator) — answer "what was punched today", not "what
+  // did we collect today". They stay on the creation-time bill window: a
+  // dine-in bill's rounds can straddle the window boundary (see
+  // resolveBillKeysInWindow) — matching each round's own createdAt against
+  // [start, end) fragments that one bill across two days' worth of "Today"
+  // reports. Resolve which bills genuinely opened in the window, then scope
+  // these facets to those bills' rounds, regardless of a given round's own
+  // timestamp.
+  const billKeys = await resolveBillKeysInWindow(Order, matchNoDate, dateRange);
+  const punchMatch = billKeys.length
+    ? { ...matchNoDate, $or: [{ sessionId: { $in: billKeys } }, { _id: { $in: billKeys } }] }
+    : { ...matchNoDate, _id: { $in: [] } };
 
-        // Cancelled breakout stays round-level (a voided-amount indicator, unchanged).
-        cancelledTotals: [
-          { $match: { status: 'cancelled' } },
-          {
-            $group: {
-              _id: null,
-              cancelled: { $sum: 1 },
-              cancelledAmount: { $sum: { $ifNull: ['$total', 0] } },
-            },
-          },
-        ],
+  // Revenue facets — totals, byChannel, byPayment, topItems — count only
+  // what's been PAID, dated by when (payment.paidAt), not punched (see
+  // settledMatch). A running table contributes nothing here until settled;
+  // the moment it is, its whole bill counts on the day it was actually paid.
+  const revenueMatch = settledMatch(matchNoDate, dateRange);
 
-        // Pipeline (live chip counts)
-        pipeline: [
-          { $match: { status: { $in: PIPELINE_STATUSES } } },
-          { $group: { _id: '$status', count: { $sum: 1 } } },
-        ],
-
-        // Channel breakdown (live orders only). tableType='room' → room bucket.
-        // Bill-level: group by (channel, bill) first so a multi-round bill counts once.
-        byChannel: [
-          { $match: { status: { $in: LIVE_STATUSES } } },
-          {
-            $group: {
-              _id: {
-                ch: {
-                  $cond: [
-                    { $eq: ['$tableType', 'room'] },
-                    'room',
-                    { $ifNull: ['$orderType', 'dine_in'] },
-                  ],
-                },
-                bill: '$_billKey',
-              },
-              total: { $sum: { $ifNull: ['$total', 0] } },
-            },
-          },
-          {
-            $group: {
-              _id: '$_id.ch',
-              orders: { $sum: 1 },
-              revenue: { $sum: '$total' },
-            },
-          },
-        ],
-
-        // Payment breakdown (live only). Split-tender orders distribute their revenue
-        // across the methods they were actually paid with (cash/upi/…); non-split fold
-        // manual → cash. paymentMethod null → 'unpaid'.
-        byPayment: [
-          { $match: { status: { $in: LIVE_STATUSES } } },
-          ...tenderProjectStages(),
-          {
-            $group: {
-              _id: '$__tenders.method',
-              orders: { $sum: 1 },
-              revenue: { $sum: '$__tenders.amount' },
-            },
-          },
-        ],
-
-        // Top 5 items by qty across live orders.
-        topItems: [
-          { $match: { status: { $in: LIVE_STATUSES } } },
-          { $unwind: '$items' },
-          {
-            $group: {
-              _id: {
-                menuItemId: '$items.menuItemId',
-                name: '$items.name',
-              },
-              qty: { $sum: { $ifNull: ['$items.quantity', 0] } },
-              revenue: {
-                $sum: {
-                  $multiply: [
-                    { $ifNull: ['$items.quantity', 0] },
-                    { $ifNull: ['$items.price', 0] },
-                  ],
-                },
+  const [opAgg, revAgg] = await Promise.all([
+    Order.aggregate([
+      { $match: punchMatch },
+      // Stamp _billKey first so count facets collapse dine-in rounds (which share a
+      // TableSession) into one order instead of counting each round.
+      billKeyAddFields,
+      {
+        $facet: {
+          // Cancelled breakout stays round-level (a voided-amount indicator, unchanged).
+          cancelledTotals: [
+            { $match: { status: 'cancelled' } },
+            {
+              $group: {
+                _id: null,
+                cancelled: { $sum: 1 },
+                cancelledAmount: { $sum: { $ifNull: ['$total', 0] } },
               },
             },
-          },
-          { $sort: { qty: -1 } },
-          { $limit: 5 },
-        ],
+          ],
+
+          // Pipeline (live chip counts)
+          pipeline: [
+            { $match: { status: { $in: PIPELINE_STATUSES } } },
+            { $group: { _id: '$status', count: { $sum: 1 } } },
+          ],
+        },
       },
-    },
-  ];
+    ]),
+    Order.aggregate([
+      { $match: revenueMatch },
+      billKeyAddFields,
+      {
+        $facet: {
+          // Settled order count + revenue at the BILL level (rounds counted once).
+          totals: [
+            { $group: { _id: '$_billKey', total: { $sum: { $ifNull: ['$total', 0] } } } },
+            { $group: { _id: null, orders: { $sum: 1 }, revenue: { $sum: '$total' } } },
+          ],
 
-  const [agg] = await Order.aggregate(pipeline);
+          // Channel breakdown. tableType='room' → room bucket.
+          // Bill-level: group by (channel, bill) first so a multi-round bill counts once.
+          byChannel: [
+            {
+              $group: {
+                _id: {
+                  ch: {
+                    $cond: [
+                      { $eq: ['$tableType', 'room'] },
+                      'room',
+                      { $ifNull: ['$orderType', 'dine_in'] },
+                    ],
+                  },
+                  bill: '$_billKey',
+                },
+                total: { $sum: { $ifNull: ['$total', 0] } },
+              },
+            },
+            {
+              $group: {
+                _id: '$_id.ch',
+                orders: { $sum: 1 },
+                revenue: { $sum: '$total' },
+              },
+            },
+          ],
+
+          // Payment breakdown. Split-tender orders distribute their revenue across the
+          // methods they were actually paid with (cash/upi/…); non-split fold manual →
+          // cash. Bill-level, like totals/byChannel above: a multi-round bill paid the
+          // same way throughout must count once here too, not once per round (the
+          // mismatch reported live on Jalaram — "Orders: 4" next to "Cash · 10 ord" for
+          // the same Today window). A bill whose rounds were genuinely paid through
+          // different methods still contributes to each method it used, same as a
+          // single split-tender order always has.
+          byPayment: [
+            ...tenderProjectStages(),
+            {
+              $group: {
+                _id: { method: '$__tenders.method', bill: '$_billKey' },
+                revenue: { $sum: '$__tenders.amount' },
+              },
+            },
+            {
+              $group: {
+                _id: '$_id.method',
+                orders: { $sum: 1 },
+                revenue: { $sum: '$revenue' },
+              },
+            },
+          ],
+
+          // Top 5 items by qty across settled orders.
+          topItems: [
+            { $unwind: '$items' },
+            {
+              $group: {
+                _id: {
+                  menuItemId: '$items.menuItemId',
+                  name: '$items.name',
+                },
+                qty: { $sum: { $ifNull: ['$items.quantity', 0] } },
+                revenue: {
+                  $sum: {
+                    $multiply: [
+                      { $ifNull: ['$items.quantity', 0] },
+                      { $ifNull: ['$items.price', 0] },
+                    ],
+                  },
+                },
+              },
+            },
+            { $sort: { qty: -1 } },
+            { $limit: 5 },
+          ],
+        },
+      },
+    ]),
+  ]);
+  const agg = { ...opAgg?.[0], ...revAgg?.[0] };
 
   const totalsRaw = agg?.totals?.[0] || {};
   const cancelledRaw = agg?.cancelledTotals?.[0] || {};

@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import MenuItem from '../models/MenuItem.js';
 import Customer from '../models/Customer.js';
@@ -9,6 +10,54 @@ import Restaurant from '../models/Restaurant.js';
 import { isSingleDay, comparisonYmdRange, businessDayKey, localHour } from '../utils/analyticsPeriod.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessWindow } from '../utils/businessWindow.js';
+import { billKeyAddFields } from '../utils/orderRollup.js';
+
+/**
+ * Every revenue-shaped handler below counts only SETTLED orders, dated by when
+ * they were paid (payment.paidAt) — see
+ * 2026-08-30-settlement-based-revenue-recognition-design.md. A running order
+ * contributes nothing until its bill is settled. This mirrors Dashboard /
+ * Reports → Sales / Orders page's own settlement gate, but keeps this file's
+ * existing, narrower ['served','delivered'] status set rather than widening it
+ * to LIVE_STATUSES — that set was never about settlement, it's Analytics' own,
+ * unrelated definition of "a completed order" for behavioral analysis.
+ *
+ * getPurchaseSuggestions is deliberately EXEMPT: it forecasts ingredient
+ * CONSUMPTION, not revenue — food is cooked (and ingredients used) the moment
+ * an order is punched, regardless of whether or when it's later paid for.
+ * Gating it on settlement would undercount real consumption and produce worse
+ * restock suggestions, which is the opposite of what this change is for.
+ */
+const ANALYTICS_STATUSES = ['served', 'delivered'];
+function analyticsMatch(restaurantId, dateRange) {
+  const match = {
+    restaurantId,
+    status: { $in: ANALYTICS_STATUSES },
+    'internal.isInternal': { $ne: true },
+    'payment.status': 'paid',
+  };
+  if (dateRange) match['payment.paidAt'] = dateRange;
+  return match;
+}
+
+/** Same shape as analyticsMatch, for handlers that build [from,to] straight off
+ *  query params ($gte/$lte, not tzWindow's [start,end)) rather than resolving a
+ *  business-day window. */
+function paidAtRangeFilter(from, to) {
+  if (!from && !to) return undefined;
+  const r = {};
+  if (from) r.$gte = new Date(from);
+  if (to) r.$lte = new Date(to);
+  return r;
+}
+
+/** Bill-level count from a set of order rows carrying _billKey (billKeyAddFields) —
+ *  a dine-in table's several rounds are one bill, matching Dashboard / Reports →
+ *  Sales / Orders page. Revenue sums stay round-additive (unaffected either way);
+ *  only COUNTS need this — see 2026-08-30-settlement-based-revenue-recognition-design.md §4.3. */
+function billCount(orders) {
+  return new Set(orders.map((o) => String(o._billKey))).size;
+}
 
 /**
  * Resolve the analytics window in the OUTLET'S business day: its timezone + businessDayStart, so
@@ -43,26 +92,25 @@ export async function getOverview(req, res, next) {
     const { from, to } = req.query;
     // Business-day window: the outlet's timezone + businessDayStart (so "per day" follows set hours).
     const { tz, offset, start, end } = await tzWindow(restaurantId, from, to);
-    const filter = {
-      restaurantId,
-      status: { $in: ['served', 'delivered'] },
-      'internal.isInternal': { $ne: true },
-    };
-    if (start && end) filter.createdAt = { $gte: start, $lt: end };
-    const orders = await Order.find(filter)
-      .select('total createdAt tableId tableNumber')
-      .lean();
+    const rid = new mongoose.Types.ObjectId(restaurantId);
+    const filter = analyticsMatch(rid, start && end ? { $gte: start, $lt: end } : undefined);
+    const orders = await Order.aggregate([
+      { $match: filter },
+      billKeyAddFields,
+      { $project: { total: 1, paidAt: '$payment.paidAt', tableId: 1, tableNumber: 1, _billKey: 1 } },
+    ]);
     const totalRevenue = orders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
-    const orderCount = orders.length;
+    // Bill-level, not round-level: a dine-in table's several rounds are one bill.
+    const orderCount = billCount(orders);
     const byDay = {};
-    const countByDay = {};
+    const dayBills = {};
     const bySlot = { breakfast: 0, lunch: 0, dinner: 0, late_night: 0 };
     const byTable = {};
     orders.forEach((o) => {
-      const day = businessDayKey(o.createdAt, tz, offset); // group by the outlet's business day
+      const day = businessDayKey(o.paidAt, tz, offset); // dated by settlement, not punch
       byDay[day] = (byDay[day] || 0) + (Number(o.total) || 0);
-      countByDay[day] = (countByDay[day] || 0) + 1;
-      bySlot[getTimeSlot(localHour(o.createdAt, tz))] += Number(o.total) || 0;
+      (dayBills[day] || (dayBills[day] = new Set())).add(String(o._billKey));
+      bySlot[getTimeSlot(localHour(o.paidAt, tz))] += Number(o.total) || 0;
       if (o.tableId) {
         const tid = o.tableId.toString();
         if (!byTable[tid]) byTable[tid] = { tableId: o.tableId, tableNumber: o.tableNumber ?? 0, revenue: 0 };
@@ -72,8 +120,8 @@ export async function getOverview(req, res, next) {
     const daily = Object.entries(byDay)
       .map(([date, revenue]) => ({ date, revenue }))
       .sort((a, b) => a.date.localeCompare(b.date));
-    const orderVolumeByDay = Object.entries(countByDay)
-      .map(([date, count]) => ({ date, count }))
+    const orderVolumeByDay = Object.entries(dayBills)
+      .map(([date, bills]) => ({ date, count: bills.size }))
       .sort((a, b) => a.date.localeCompare(b.date));
     const revenueByTimeSlot = Object.entries(bySlot).map(([slot, revenue]) => ({ slot, revenue }));
     const revenueByTable = Object.values(byTable).sort((a, b) => a.tableNumber - b.tableNumber);
@@ -85,14 +133,13 @@ export async function getOverview(req, res, next) {
       const cmp = comparisonYmdRange(String(from).slice(0, 10), String(to).slice(0, 10));
       const cmpStart = dateRangeInTZ(cmp.from, tz, undefined, offset).start;
       const cmpEnd = dateRangeInTZ(cmp.to, tz, undefined, offset).end;
-      const cmpOrders = await Order.find({
-        restaurantId,
-        status: { $in: ['served', 'delivered'] },
-        'internal.isInternal': { $ne: true },
-        createdAt: { $gte: cmpStart, $lt: cmpEnd },
-      }).select('total').lean();
+      const cmpOrders = await Order.aggregate([
+        { $match: analyticsMatch(rid, { $gte: cmpStart, $lt: cmpEnd }) },
+        billKeyAddFields,
+        { $project: { total: 1, _billKey: 1 } },
+      ]);
       const cmpRev = cmpOrders.reduce((s, o) => s + (Number(o.total) || 0), 0);
-      const cmpCount = cmpOrders.length;
+      const cmpCount = billCount(cmpOrders);
       comparison = { totalRevenue: cmpRev, orderCount: cmpCount, aov: cmpCount ? cmpRev / cmpCount : 0 };
     }
 
@@ -100,13 +147,16 @@ export async function getOverview(req, res, next) {
     let hourly;
     if (from && to && isSingleDay(from, to)) {
       const byHour = {};
+      const hourBills = {};
       for (const o of orders) {
-        const h = localHour(o.createdAt, tz);
-        if (!byHour[h]) byHour[h] = { hour: h, revenue: 0, orders: 0 };
+        const h = localHour(o.paidAt, tz);
+        if (!byHour[h]) byHour[h] = { hour: h, revenue: 0 };
         byHour[h].revenue += Number(o.total) || 0;
-        byHour[h].orders += 1;
+        (hourBills[h] || (hourBills[h] = new Set())).add(String(o._billKey));
       }
-      hourly = Object.values(byHour).sort((a, b) => a.hour - b.hour);
+      hourly = Object.entries(byHour)
+        .map(([h, v]) => ({ hour: Number(h), revenue: v.revenue, orders: hourBills[h].size }))
+        .sort((a, b) => a.hour - b.hour);
     }
 
     res.json({
@@ -129,24 +179,25 @@ export async function getRevenue(req, res, next) {
   try {
     const restaurantId = assertOwnerAccess(req);
     const { from, to } = req.query;
-    const filter = {
-      restaurantId,
-      status: { $in: ['served', 'delivered'] },
-      'internal.isInternal': { $ne: true },
-    };
     const { tz, offset, start, end } = await tzWindow(restaurantId, from, to);
-    if (start && end) filter.createdAt = { $gte: start, $lt: end };
-    const orders = await Order.find(filter).select('total createdAt').lean();
+    const rid = new mongoose.Types.ObjectId(restaurantId);
+    const filter = analyticsMatch(rid, start && end ? { $gte: start, $lt: end } : undefined);
+    const orders = await Order.aggregate([
+      { $match: filter },
+      billKeyAddFields,
+      { $project: { total: 1, paidAt: '$payment.paidAt', _billKey: 1 } },
+    ]);
     const totalRevenue = orders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
     const byDay = {};
     orders.forEach((o) => {
-      const day = businessDayKey(o.createdAt, tz, offset); // outlet's business day
+      const day = businessDayKey(o.paidAt, tz, offset); // dated by settlement, not punch
       byDay[day] = (byDay[day] || 0) + (Number(o.total) || 0);
     });
     const daily = Object.entries(byDay)
       .map(([date, revenue]) => ({ date, revenue }))
       .sort((a, b) => a.date.localeCompare(b.date));
-    res.json({ totalRevenue, orderCount: orders.length, daily });
+    // Bill-level, not round-level: a dine-in table's several rounds are one bill.
+    res.json({ totalRevenue, orderCount: billCount(orders), daily });
   } catch (err) {
     next(err);
   }
@@ -203,13 +254,8 @@ export async function getDishes(req, res, next) {
   try {
     const restaurantId = assertOwnerAccess(req);
     const { from, to, labels: labelsParam } = req.query;
-    const filter = {
-      restaurantId,
-      status: { $in: ['served', 'delivered'] },
-      'internal.isInternal': { $ne: true },
-    };
     const { tz, offset, start, end } = await tzWindow(restaurantId, from, to);
-    if (start && end) filter.createdAt = { $gte: start, $lt: end };
+    const filter = analyticsMatch(restaurantId, start && end ? { $gte: start, $lt: end } : undefined);
     const orders = await Order.find(filter).select('items').lean();
     const map = buildDishMapFromOrders(orders);
     let dishes = Object.values(map)
@@ -231,12 +277,7 @@ export async function getDishes(req, res, next) {
         toPrev.setDate(toPrev.getDate() - 1);
         const fromPrev = new Date(toPrev);
         fromPrev.setDate(fromPrev.getDate() - days);
-        const prevFilter = {
-          restaurantId,
-          status: { $in: ['served', 'delivered'] },
-          'internal.isInternal': { $ne: true },
-          createdAt: { $gte: fromPrev, $lte: toPrev },
-        };
+        const prevFilter = analyticsMatch(restaurantId, { $gte: fromPrev, $lte: toPrev });
         const prevOrders = await Order.find(prevFilter).select('items').lean();
         const prevMap = buildDishMapFromOrders(prevOrders);
         prevQuantityMap = {};
@@ -259,12 +300,8 @@ export async function getDishes(req, res, next) {
       const cmp = comparisonYmdRange(String(from).slice(0, 10), String(to).slice(0, 10));
       const cmpStart = dateRangeInTZ(cmp.from, tz, undefined, offset).start;
       const cmpEnd = dateRangeInTZ(cmp.to, tz, undefined, offset).end;
-      const prevOrders = await Order.find({
-        restaurantId,
-        status: { $in: ['served', 'delivered'] },
-        'internal.isInternal': { $ne: true },
-        createdAt: { $gte: cmpStart, $lt: cmpEnd },
-      }).select('items').lean();
+      const prevOrders = await Order.find(analyticsMatch(restaurantId, { $gte: cmpStart, $lt: cmpEnd }))
+        .select('items').lean();
       const prevByName = new Map();
       for (const o of prevOrders) for (const it of (o.items || [])) prevByName.set(it.name, (prevByName.get(it.name) || 0) + (Number(it.quantity) || 0));
       const changes = [...curByName.entries()].map(([name, qty]) => {
@@ -291,16 +328,9 @@ export async function getCustomerSegments(req, res, next) {
     const restaurantId = assertOwnerAccess(req);
     const { from, to } = req.query;
     const orderFilter = {
-      restaurantId,
-      status: { $in: ['served', 'delivered'] },
-      'internal.isInternal': { $ne: true },
+      ...analyticsMatch(restaurantId, paidAtRangeFilter(from, to)),
       customerId: { $exists: true, $ne: null },
     };
-    if (from || to) {
-      orderFilter.createdAt = {};
-      if (from) orderFilter.createdAt.$gte = new Date(from);
-      if (to) orderFilter.createdAt.$lte = new Date(to);
-    }
     const customers = await Customer.find({ restaurantId })
       .select('_id orderCount lastOrderAt lastOrderId')
       .lean();
@@ -357,16 +387,7 @@ export async function getSizeBreakdown(req, res, next) {
   try {
     const restaurantId = assertOwnerAccess(req);
     const { from, to } = req.query;
-    const filter = {
-      restaurantId,
-      status: { $in: ['served', 'delivered'] },
-      'internal.isInternal': { $ne: true },
-    };
-    if (from || to) {
-      filter.createdAt = {};
-      if (from) filter.createdAt.$gte = new Date(from);
-      if (to) filter.createdAt.$lte = new Date(to);
-    }
+    const filter = analyticsMatch(restaurantId, paidAtRangeFilter(from, to));
     const orders = await Order.find(filter).select('items').lean();
     const byItem = new Map();
     for (const order of orders) {
@@ -413,17 +434,14 @@ export async function getUpsellStats(req, res, next) {
     if (to) dateFilter.$lte = new Date(to);
     const hasDateRange = Object.keys(dateFilter).length > 0;
 
+    // UpsellEvent stays on createdAt — it's an event log (when a prompt was shown/
+    // accepted/dismissed), not a revenue figure, so it's unaffected by settlement.
     const eventFilter = { restaurantId };
     if (hasDateRange) eventFilter.createdAt = dateFilter;
 
     const [events, orders] = await Promise.all([
       UpsellEvent.find(eventFilter).select('type triggerItemId suggestedItemId createdAt').lean(),
-      Order.find({
-        restaurantId,
-        status: { $in: ['served', 'delivered'] },
-        'internal.isInternal': { $ne: true },
-        ...(hasDateRange && { createdAt: dateFilter }),
-      })
+      Order.find(analyticsMatch(restaurantId, hasDateRange ? dateFilter : undefined))
         .select('items total')
         .lean(),
     ]);
@@ -522,16 +540,7 @@ export async function getDishProfitability(req, res, next) {
   try {
     const restaurantId = assertOwnerAccess(req);
     const { from, to } = req.query;
-    const filter = {
-      restaurantId,
-      status: { $in: ['served', 'delivered'] },
-      'internal.isInternal': { $ne: true },
-    };
-    if (from || to) {
-      filter.createdAt = {};
-      if (from) filter.createdAt.$gte = new Date(from);
-      if (to) filter.createdAt.$lte = new Date(to);
-    }
+    const filter = analyticsMatch(restaurantId, paidAtRangeFilter(from, to));
 
     const [orders, recipes, menuItems] = await Promise.all([
       Order.find(filter).select('items').lean(),
@@ -595,16 +604,7 @@ export async function getMenuMatrix(req, res, next) {
   try {
     const restaurantId = assertOwnerAccess(req);
     const { from, to } = req.query;
-    const filter = {
-      restaurantId,
-      status: { $in: ['served', 'delivered'] },
-      'internal.isInternal': { $ne: true },
-    };
-    if (from || to) {
-      filter.createdAt = {};
-      if (from) filter.createdAt.$gte = new Date(from);
-      if (to) filter.createdAt.$lte = new Date(to);
-    }
+    const filter = analyticsMatch(restaurantId, paidAtRangeFilter(from, to));
 
     const [orders, recipes, menuItems] = await Promise.all([
       Order.find(filter).select('items').lean(),
@@ -670,6 +670,9 @@ export async function getMenuMatrix(req, res, next) {
 
 // ---------- Smart Purchase Suggestions ----------
 
+// Deliberately NOT settlement-gated — see the file-header comment. This forecasts
+// ingredient consumption, not revenue: food is cooked whether or not it's been
+// paid for yet, so gating on payment.status here would undercount real usage.
 export async function getPurchaseSuggestions(req, res, next) {
   try {
     const restaurantId = assertOwnerAccess(req);

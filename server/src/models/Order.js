@@ -39,11 +39,39 @@ const OrderItemSchema = new Schema({
   name: { type: String },
   price: { type: Number },
   quantity: { type: Number, required: true },
+  /**
+   * Rung on Fast POS as a typed name + typed price, with no menu item behind it.
+   *
+   * NOT inferred from a null menuItemId: an unmapped aggregator line is also null
+   * there, and sweeping those into the reconciliation queue would bury the real
+   * ones. This says a human typed it.
+   */
+  isOpenItem: { type: Boolean },
+  /** Staff id that typed the open line. A free-text price is only as safe as the
+   *  trail behind it, and orders do not otherwise record who punched them. */
+  openItemBy: { type: String },
   instructions: { type: String },
   variantKey: { type: String },
   variantLabel: { type: String },
   selectedModifiers: { type: [SelectedModifierSchema], default: undefined },
   courseOrder: { type: Number },
+  /**
+   * The menu category this line was ordered from, snapshotted at punch time.
+   * A kitchen station may claim whole categories, and the router only ever sees
+   * the line — without this it could not tell a latte from a sandwich, since
+   * both are course 5 on most cafe menus. Snapshotted, not looked up, so
+   * recategorising a dish tomorrow cannot re-route tickets already cooking.
+   */
+  category: { type: String },
+  /**
+   * Snapshotted from MenuItem.taxExempt at punch time (or forced true for an
+   * open item — a typed line has no fixed retail price to have baked GST into,
+   * so it defaults to exempt rather than inheriting the outlet's rate). Read by
+   * computeBill() to exclude this line from the taxable base. Snapshotted, not
+   * looked up, for the same reason category is: flipping a menu item's tax
+   * status tomorrow must not change tax on a bill already printed or settled.
+   */
+  taxExempt: { type: Boolean },
   /**
    * Which round this line arrived in. 1 (or absent) = the punch that opened the
    * order; 2,3… = Flash POS "continue order" rounds appended to the same token.
@@ -96,6 +124,11 @@ const OrderSchema = new Schema(
     checkNumber: { type: String, index: true },
     roundSeq: { type: Number, default: 1 }, // 1 = first round / standalone; 2,3… = later rounds
     tokenNumber: { type: Number },
+    // Business day the CURRENT tokenNumber was minted on — not createdAt, which
+    // never changes. Lets the token-rollover sweep (cron.service.js) tell "was
+    // this number minted before today's business day rolled over" for a
+    // standalone counter/Flash-POS tab (no TableSession to track it on).
+    tokenMintedAt: { type: Date, default: null },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
     /**
      * Intake channel — which surface created this order. Distinguishes the three
@@ -109,10 +142,27 @@ const OrderSchema = new Schema(
     intake: { type: String, enum: ['pos', 'self_qr', 'kiosk', 'qr_dinein', 'online'], default: 'pos' },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },
+    /**
+     * Table.label at punch time (e.g. "P-1" for a spot the owner numbers
+     * differently from its internal `tableNumber`). Snapshotted, same reason
+     * billedByName is: a table relabelled tomorrow must not rewrite what a
+     * ticket already printed. Falls back to tableNumber wherever this is
+     * absent (every order punched before this field existed, or a table with
+     * no custom label).
+     */
+    tableLabel: { type: String },
     sessionId: { type: Schema.Types.ObjectId, ref: 'TableSession' },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customerName: { type: String },
     customerPhone: { type: String },
+    /**
+     * Staff display name at punch time — printed on the classic bill's
+     * "Cashier:" line. Snapshotted, not a ref: a captain who is renamed or
+     * deactivated tomorrow must not change who a printed bill says rang it.
+     * Absent on the unauthenticated diner endpoint (no staff involved) and on
+     * any order created before this field existed.
+     */
+    billedByName: { type: String },
     /** Order source for cloud kitchens: direct (PWA), swiggy, zomato, other. */
     source: { type: String, enum: ['direct', 'swiggy', 'zomato', 'other'], default: 'direct' },
     /** Offline-mode provenance — set when an order was created on a disconnected
@@ -210,6 +260,15 @@ const OrderSchema = new Schema(
       default: 'received',
     },
     tableType: { type: String, enum: ['dine_in', 'room', 'counter'], default: 'dine_in' },
+    /**
+     * The hall or counter this order was taken in, snapshotted at punch. It picks
+     * the bill printer and the fallback KOT printer (utils/areaPrinters.js).
+     *
+     * A snapshot, not a lookup: renaming an area must not re-route bills already
+     * printed, and printing must not need a Table read. Declared here or strict
+     * mode drops it silently — the way externalItemId was lost once already.
+     */
+    serviceArea: { type: String },
     captainNote: { type: String },
     captainActedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
     captainActedAt: { type: Date },
@@ -304,6 +363,18 @@ const OrderSchema = new Schema(
             modifiers: [String],
             specialInstructions: { type: String },
             stationName: { type: String },
+            /**
+             * Station routing (#30) resolves by named dish -> category -> course.
+             * Without these, a reprint (which replays THIS snapshot, not
+             * order.items) can only ever match by stationName/courseOrder —
+             * named-dish and category claims would silently fall back to the
+             * default printer on every reprint. Frozen at print time, same as
+             * every other field here: a reprint must not drift onto whatever
+             * the dish's category/course happen to be today.
+             */
+            menuItemId: { type: Schema.Types.ObjectId },
+            category: { type: String },
+            courseOrder: { type: Number },
           }],
           default: undefined,
         },
@@ -437,6 +508,7 @@ OrderSchema.pre('save', async function (next) {
       offset = businessDayOffsetMinutes(r);
     }
     this.tokenNumber = await getNextToken(this.restaurantId, tz, offset);
+    this.tokenMintedAt = new Date();
   }
   next();
 });
@@ -534,6 +606,9 @@ OrderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 // Backs the ETA historical queries (filter by restaurant+status+createdAt window,
 // sort by readyAt) so they use an index instead of an in-memory sort.
 OrderSchema.index({ restaurantId: 1, readyAt: -1 });
+// Backs both the rollover sweep's "still open, not yet on today's token" scan and
+// listOrders's tokenMintedAt-based day-membership candidate pass.
+OrderSchema.index({ restaurantId: 1, tokenMintedAt: -1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });

@@ -1,4 +1,5 @@
 import axios from './axiosInstance.js';
+import { getDeviceId } from '../services/offlineDevice.js';
 
 export async function markItemsServed(restaurantId, entries) {
   const { data } = await axios.post(`/restaurants/${restaurantId}/orders/mark-items-served`, { entries });
@@ -30,6 +31,10 @@ export async function addSpotItem(restaurantId, tableId, item, quantity = 1) {
   const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, {
     tableId,
     items: [line],
+    // Which till rang this. Counter orders share one table, so the device is the
+    // only thing that can tell the Main counter from the Toy shop when the bill
+    // needs to print at the right one.
+    deviceId: getDeviceId(),
   });
   return data;
 }

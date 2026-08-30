@@ -55,6 +55,7 @@ Allow: /
 User-agent: DuckAssistBot
 Allow: /
 
+# No video sitemap: it advertised eight scene MP4s that no page embeds.
+# A video sitemap has to point at a page that plays the video.
 Sitemap: https://restrobomb.com/sitemap.xml
 Sitemap: https://restrobomb.com/sitemap-images.xml
-Sitemap: https://restrobomb.com/sitemap-videos.xml

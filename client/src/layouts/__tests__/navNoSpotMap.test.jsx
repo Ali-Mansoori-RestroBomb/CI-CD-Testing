@@ -61,6 +61,40 @@ describe('OwnerLayout - Nav Spot Map Gating', () => {
     expect(tableMapLink.label).toBe('Table map');
   });
 
+  // A restro outlet switched onto spot-map ordering: Fast POS renders SpotMapPage
+  // (SpotMapRouteGate), so the legacy /table-map link would be the same floor
+  // listed twice. Jalaram Kathiyawadi is the outlet this was written for.
+  it('should hide /table-map for a restro outlet with flags.spotMapOrdering on', () => {
+    const restroOnSpotMap = {
+      _id: 'test-restro-spotmap',
+      segment: 'restro',
+      flags: { spotMapOrdering: true },
+      plan: { tier: 'custom', isActive: true, featureOverrides: { fastPos: true } },
+    };
+
+    const liveSection = buildSidebarGroups(restroOnSpotMap, 'owner').find((g) => g.section === 'Live');
+    expect(liveSection).toBeDefined();
+
+    // The legacy table map is gone...
+    expect(liveSection.links.some((l) => l.to === '/table-map')).toBe(false);
+    // ...and Fast POS (which now IS the spot map) is the single floor screen.
+    const pos = liveSection.links.find((l) => l.to === '/qsr-pos');
+    expect(pos).toBeDefined();
+    expect(pos.label).toBe('Fast POS');
+  });
+
+  it('leaves /table-map alone for a restro outlet with the flag off', () => {
+    const restroNoFlag = {
+      _id: 'test-restro-noflag',
+      segment: 'restro',
+      flags: { spotMapOrdering: false },
+      plan: { tier: 'custom', isActive: true, featureOverrides: { fastPos: true } },
+    };
+
+    const liveSection = buildSidebarGroups(restroNoFlag, 'owner').find((g) => g.section === 'Live');
+    expect(liveSection.links.some((l) => l.to === '/table-map')).toBe(true);
+  });
+
   it('should show /table-map for cloud_kitchen segment', () => {
     const cloudKitchenRestaurant = {
       _id: 'test-cloud-id',

@@ -202,6 +202,23 @@ export const MODULES = [
     actions: [
       { key: 'tick', label: 'Complete tasks', match: [
         ['POST', /^\/[^/]+\/ops\/runs\/[^/]+\/entries\/[^/]+$/],
+        // Handing in an assigned job is the same power as ticking a checklist
+        // entry — both are "I did this". Without this line a staff member
+        // narrowed to `ops:view` + `ops:tick` could tick today's list and then
+        // be refused on their own assigned task, which reads as a bug to them
+        // and has no defensible reason behind it.
+        ['POST', /^\/[^/]+\/ops\/tasks\/[^/]+\/submit$/],
+      ] },
+      { key: 'assign', label: 'Create and review tasks', match: [
+        // Creating a job or a recurring standard, and reviewing what comes
+        // back. The first pattern deliberately ENDS at /tasks — the submit
+        // route below it must stay open to whoever the task is FOR, or a
+        // cashier could never hand in their own work.
+        ['POST', /^\/[^/]+\/ops\/tasks$/],
+        ['POST', /^\/[^/]+\/ops\/tasks\/[^/]+\/review$/],
+        ['POST', /^\/[^/]+\/ops\/task-templates$/],
+        ['PATCH', /^\/[^/]+\/ops\/task-templates\/[^/]+$/],
+        ['DELETE', /^\/[^/]+\/ops\/task-templates\/[^/]+$/],
       ] },
     ],
   },

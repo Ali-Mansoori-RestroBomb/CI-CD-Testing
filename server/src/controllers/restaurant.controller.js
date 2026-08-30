@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
@@ -11,7 +12,7 @@ import { validateTreeNodes } from '../utils/validateTreeNodes.js';
 import { applyAutoAvailability, clearStockDisables } from '../services/stockMutator.service.js';
 import { buildEscPosOrderReceipt, buildEscPosCalibration, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
-import { disconnectKdsDevice } from '../sockets/order.socket.js';
+import { disconnectKdsDevice, disconnectPrintAgent } from '../sockets/order.socket.js';
 
 const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
 
@@ -353,6 +354,20 @@ export async function patchMe(req, res, next) {
             s.chefCount = Math.max(1, Math.min(20, Number(s.chefCount) || 2));
             s.courseOrders = (Array.isArray(s.courseOrders) ? s.courseOrders : [])
               .map(Number).filter((v) => v >= 1 && v <= 5);
+            // Categories and dishes the station also claims. A blank category would
+            // match every line whose category is missing, and an unparseable id
+            // throws on save and loses the owner's whole station edit — so both are
+            // filtered rather than trusted.
+            s.categories = [...new Set(
+              (Array.isArray(s.categories) ? s.categories : [])
+                .map((c) => (typeof c === 'string' ? c.trim().slice(0, 100) : ''))
+                .filter(Boolean),
+            )].slice(0, 100);
+            s.menuItemIds = [...new Set(
+              (Array.isArray(s.menuItemIds) ? s.menuItemIds : [])
+                .map((m) => String(m ?? ''))
+                .filter((m) => mongoose.isValidObjectId(m)),
+            )].slice(0, 500);
             // KOT printer for this station (#30). Blank means "main kitchen ticket",
             // so it is dropped rather than stored as an empty string.
             const pk = typeof s.printerKey === 'string' ? s.printerKey.trim().slice(0, 40) : '';
@@ -362,6 +377,36 @@ export async function patchMe(req, res, next) {
           if (k.stations.length === 0) k.stations = undefined;
         }
         k.autoFireBufferMinutes = Math.max(1, Math.min(15, Number(k.autoFireBufferMinutes) || 3));
+      }
+      if (Array.isArray(updates.settings.serviceAreas)) {
+        const areaNames = new Set();
+        updates.settings.serviceAreas = updates.settings.serviceAreas.filter((a) => {
+          if (!a || typeof a.name !== 'string') return false;
+          // Capped to match the POS-device endpoint, which slices areaName to 100
+          // chars — an uncapped name here could never be assigned to a till.
+          const n = a.name.trim().slice(0, 100);
+          if (!n || areaNames.has(n)) return false;
+          areaNames.add(n);
+          a.name = n;
+          // A blank key stored as '' looks like a routing target and addresses
+          // nothing, so it is dropped exactly as stations[].printerKey is.
+          for (const k of ['billPrinterKey', 'kotFallbackKey']) {
+            const v = typeof a[k] === 'string' ? a[k].trim().slice(0, 40) : '';
+            if (v) a[k] = v; else delete a[k];
+          }
+          // Full-copy printers for this area. Same key rules, deduped — two
+          // identical keys would queue the same ticket twice on one printer.
+          const copies = [...new Set(
+            (Array.isArray(a.kotCopyKeys) ? a.kotCopyKeys : [])
+              .map((k) => (typeof k === 'string' ? k.trim().slice(0, 40) : ''))
+              .filter(Boolean),
+          )].slice(0, 8);
+          if (copies.length) a.kotCopyKeys = copies; else delete a.kotCopyKeys;
+          return true;
+        });
+        if (updates.settings.serviceAreas.length === 0) updates.settings.serviceAreas = undefined;
+      } else if (updates.settings.serviceAreas !== undefined) {
+        updates.settings.serviceAreas = undefined;
       }
       if (updates.segment === 'cafe') {
         updates.settings.kitchen = updates.settings.kitchen || {};
@@ -946,25 +991,33 @@ export async function getPrintAgentStatus(req, res, next) {
 /**
  * DELETE /api/v1/restaurants/me/print-agent/:agentId
  * Auth: requireOwner
- * Removes a paired device entry from Restaurant.printAgents[].
- * The agent's next socket op will fail auth and the app will return to its pair screen.
+ * Removes a paired device entry from Restaurant.printAgents[] AND drops its
+ * live socket immediately.
+ *
+ * `$pull` alone only closes the HTTP half of this: an already-connected
+ * agent keeps its socket and keeps receiving (and printing) every
+ * `print:job` broadcast for the restaurant until it happens to reconnect on
+ * its own, which a working agent process never does — a re-paired or
+ * replaced device would otherwise silently keep printing every ticket twice
+ * alongside its replacement. `findOneAndUpdate` with the default `new: false`
+ * hands back the pre-update document, so the token is read before the row
+ * disappears; `disconnectPrintAgent` then drops exactly that agent's socket,
+ * scoped by token so revoking one device never touches another agent paired
+ * for the same restaurant.
  */
 export async function revokePrintAgent(req, res, next) {
   try {
     const restaurantId = req.user?.restaurantId;
     if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
     const { agentId } = req.params;
-    // Use the agentId match in the filter so modifiedCount is 0 only when the
-    // entry doesn't exist (document not matched at all → $pull is a no-op for
-    // docs that don't contain the subdoc). We target the restaurant that has
-    // at least one printAgents entry with the given agentId.
-    const result = await Restaurant.updateOne(
+    const before = await Restaurant.findOneAndUpdate(
       { _id: restaurantId, 'printAgents.agentId': agentId },
-      { $pull: { printAgents: { agentId } } }
-    );
-    if (result.matchedCount === 0) {
-      return res.status(404).json({ error: 'Agent not found' });
-    }
+      { $pull: { printAgents: { agentId } } },
+      { projection: { printAgents: 1 } },
+    ).lean();
+    if (!before) return res.status(404).json({ error: 'Agent not found' });
+    const removed = (before.printAgents ?? []).find((a) => a.agentId === agentId);
+    if (removed?.token) await disconnectPrintAgent(restaurantId, removed.token);
     res.json({ ok: true });
   } catch (err) {
     next(err);

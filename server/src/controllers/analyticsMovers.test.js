@@ -16,7 +16,8 @@ after(async () => { await mongoose.disconnect(); await mem.stop(); });
 beforeEach(async () => { await Promise.all([Order.deleteMany({}), MenuItem.deleteMany({})]); });
 function mockRes() { return { statusCode: 200, body: null, status(c){this.statusCode=c;return this;}, json(b){this.body=b;return this;} }; }
 async function ord(rid, name, qty, iso) {
-  return Order.create({ restaurantId: rid, orderType: 'counter', total: qty * 100, status: 'served', createdAt: new Date(iso), items: [{ name, quantity: qty, price: 100 }] });
+  const at = new Date(iso);
+  return Order.create({ restaurantId: rid, orderType: 'counter', total: qty * 100, status: 'served', createdAt: at, payment: { status: 'paid', paidAt: at }, items: [{ name, quantity: qty, price: 100 }] });
 }
 
 describe('getDishes movers', () => {

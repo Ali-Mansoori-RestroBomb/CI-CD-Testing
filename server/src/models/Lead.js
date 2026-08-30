@@ -34,9 +34,14 @@ const LeadSchema = new Schema(
     estimatedMonthlyRevenue: { type: Number },
     source: {
       type: String,
-      enum: ['website', 'website_v2', 'manual', 'referral', 'event', 'social', 'upgrade_request', 'other'],
+      // Union of both sides of the website-revamp merge: this branch added
+      // 'website_v3' (kept so leads already stored under it still validate,
+      // even though the site now posts 'website'), test added 'upgrade_request'.
+      enum: ['website', 'website_v2', 'website_v3', 'manual', 'referral', 'event', 'social', 'upgrade_request', 'other'],
       default: 'website',
     },
+    sourcePage: { type: String },      // which page/CTA produced the lead (e.g. 'home_hero')
+    currentSoftware: { type: String }, // what they use today (e.g. 'petpooja', 'none')
     referredBy: { type: Schema.Types.ObjectId, ref: 'Restaurant' },
     assignedTo: { type: Schema.Types.ObjectId, ref: 'Admin' },
     assignedToName: { type: String },

@@ -53,6 +53,9 @@ const RestaurantSchema = new Schema(
       coordinates: [Number],
     },
     gstin: { type: String },
+    /** FSSAI licence number, printed under the GSTIN on the bill. Legally required
+     *  on a food bill in India, and we had nowhere to put it. */
+    fssai: { type: String },
     legalName: { type: String },
     plan: {
       tier: {
@@ -207,13 +210,60 @@ const RestaurantSchema = new Schema(
              * no station covers.
              */
             printerKey: { type: String, default: undefined },
+            /**
+             * Whole menu categories this station cooks, by name. Courses are too
+             * blunt on a real menu — nearly every cafe dish is course 5 — so this
+             * is the layer that can tell a latte from a sandwich. Additive with
+             * courseOrders: a station handles the union of what it claims.
+             */
+            categories: { type: [String], default: undefined },
+            /** Individual dishes this station cooks, whatever their course or category. */
+            menuItemIds: { type: [Schema.Types.ObjectId], default: undefined },
           }],
           default: undefined,
         },
       },
+      /**
+       * Service areas — the halls and counters an order can come from. An area
+       * selects the BILL printer and the fallback KOT printer, so it sits at
+       * settings level rather than under `kitchen`: it drives the counter as
+       * much as the kitchen. Station routing is unaffected.
+       */
+      serviceAreas: {
+        type: [{
+          _id: false,
+          /** Matches Table.floorOrWing for dine-in, offlineDevices[].areaName for counters. */
+          name: { type: String, required: true },
+          /** Unset = the global `bill` printer. */
+          billPrinterKey: { type: String, default: undefined },
+          /** Unset = the global `kot` printer. Lines no station claimed land here. */
+          kotFallbackKey: { type: String, default: undefined },
+          /**
+           * Printers that take a FULL copy of every order from this area — the
+           * hall's own counter and the main kitchen both want the whole ticket,
+           * not the slice left after the stations took theirs. Station slips still
+           * print alongside, so a farshan line appears twice on purpose. When this
+           * is set the fallback ticket is suppressed: the copies already carry
+           * every line, so the leftover slip would duplicate a duplicate.
+           */
+          kotCopyKeys: { type: [String], default: undefined },
+        }],
+        default: undefined,
+      },
       kot: {
         enabled: { type: Boolean, default: true },
         printForTakeaway: { type: Boolean, default: true },
+        /**
+         * How the quantity prefix on a ticket line is punctuated.
+         *
+         *   x   — "2x Fulka Roti Ghee"   (default, every other outlet)
+         *   dot — "2. Fulka Roti Ghee"   (Jalaram Kathiyawadi's house style)
+         *
+         * It is still the QUANTITY either way, not a line number, so on a dot
+         * ticket the numbers repeat down the page — "1." appears against every
+         * single-portion line. The owner asked for it in that knowledge.
+         */
+        qtyStyle: { type: String, enum: ['x', 'dot'], default: 'x' },
       },
       inventory: {
         // When true, a dish auto-flips to "unavailable" the moment any ingredient in its
@@ -282,6 +332,22 @@ const RestaurantSchema = new Schema(
         // otherwise allowed = tableTimeLimitMinutes.
         tableTimeLimitMinutes: { type: Number, default: 30, min: 1, max: 480 },
         prepBufferMinutes: { type: Number, default: 5, min: 0, max: 120 },
+        /**
+         * Who may ring an OPEN ITEM — a line with a typed name and typed price
+         * and no menu item behind it.
+         *
+         * Deliberately narrower than the punch itself: requirePosPunch admits
+         * supervisor, cashier and captain, and a type-your-own-price field is
+         * how a POS gets robbed — ring ₹500 of food as "Misc 50" and pocket the
+         * difference. Widening it is a decision an outlet makes knowingly.
+         *
+         * `default: undefined` rather than a role list: unset must stay unset so
+         * the fallback stays in one place (order.controller.js reads
+         * ['owner','manager'] when this is empty). A default here would be a
+         * second source of truth, and the kind that silently widens access if it
+         * ever drifts from the controller's.
+         */
+        openItemRoles: { type: [String], default: undefined },
       },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
       kiosk: {
@@ -438,6 +504,21 @@ const RestaurantSchema = new Schema(
         businessName: { type: String, default: '' },
         addressLine: { type: String, default: '' },
         showUpiQr: { type: Boolean, default: true },
+        /**
+         * Which slip layout to print.
+         *
+         *   default — what every outlet has printed until now. Unchanged.
+         *   classic — the layout Jalaram's owner asked us to match: a two-column
+         *             Date/Cashier vs Dine-In/Bill-No meta block, bare amounts
+         *             with no "Rs." prefix, CGST@2.5-style tax labels, a signed
+         *             round-off and a rupee-symbol grand total.
+         *
+         * A template rather than a pile of booleans because the two differ in
+         * STRUCTURE, not just in what is shown — and per-store because a bill is
+         * customer-facing: no outlet should find its slip redesigned overnight
+         * because another outlet asked for something.
+         */
+        template: { type: String, enum: ['default', 'classic'], default: 'default' },
       },
       /**
        * Owner's menu-category display order (#12). A list of category NAMES, not
@@ -612,6 +693,12 @@ const RestaurantSchema = new Schema(
         label: { type: String, required: true, maxlength: 4 },
         registeredAt: { type: Date, default: Date.now },
         lastSeenAt: { type: Date },
+        /**
+         * Which service area this POS device sells from. Counter orders carry no
+         * table, so the device is the only thing that can say whether a sale was
+         * rung at the Main counter or the Toy shop.
+         */
+        areaName: { type: String },
       }],
       default: [],
     },
@@ -732,6 +819,37 @@ const RestaurantSchema = new Schema(
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
+      /** Standalone /waitlist page. The queue UI has only ever lived inside Table
+       *  map, which is hidden for cafe — so a cafe on Growth+ had the waitlist
+       *  feature and no door to it. Off everywhere until switched on per outlet. */
+      cafeWaitlist: { type: Boolean, default: false },
+      /** Fast POS can ring a dish that is not on the menu — a typed name and a
+       *  typed price. Off by default and owner/manager only: a free-text price
+       *  field is the classic POS theft vector, so it is granted per store, never
+       *  assumed. See docs/superpowers/specs/2026-08-22-open-items-design.md. */
+      openItems: { type: Boolean, default: false },
+      /** Live takeaway cards render BELOW the spot tiles instead of above them.
+       *  Per-store: a table-led outlet wants the floor first and takeaway as a
+       *  footnote, while a takeaway-led one wants the opposite, and there is no
+       *  right answer to hardcode. */
+      spotMapTakeawayBelow: { type: Boolean, default: false },
+      /** A spot with a SHORT label of its own shows that label on its tile instead
+       *  of its number — Jalaram's takeaway row reads P1..P10, not 61..70. Per
+       *  store: 119 spots across 30 outlets already carry a label and most were
+       *  never meant for the tile. SpotGrid also caps the length, so a long one
+       *  ("Counter Pickup") can never break the tile even where this is on. */
+      spotMapShortLabels: { type: Boolean, default: false },
+      /** Bigger spot tiles on the grid — fewer per row, larger type. Jalaram's
+       *  tablets fall under Tailwind's md breakpoint even in a 4-column layout,
+       *  making each tile cramped; this drops mobile 4->3 cols and desktop/
+       *  landscape 6->5, with type sized up to match. Per store: every other
+       *  outlet's floor plan is tuned for the tile size it already has. */
+      spotMapLargeTiles: { type: Boolean, default: false },
+      /** Spot map groups tiles by `Table.floorOrWing` (named halls) instead of the
+       *  AC/Non-AC pair. Per-store opt-in: four outlets already name their areas for
+       *  printer routing, and switching them all over at once would rearrange a live
+       *  floor plan nobody asked to have rearranged. */
+      spotMapAreaSections: { type: Boolean, default: false },
       inventoryHome: { type: Boolean, default: false },
       /** Shows the POS ⇄ Pickup-board switch on the full-screen POS (/pos). Per-store opt-in. */
       pickupBoard: { type: Boolean, default: false },
@@ -748,8 +866,45 @@ const RestaurantSchema = new Schema(
        * a stray printerKey can never quietly split a live kitchen's slips in two.
        */
       kotStationRouting: { type: Boolean, default: false },
+      /**
+       * Bills and the fallback KOT follow the area an order came from, instead of
+       * the single global `bill` / `kot` pair. OFF everywhere: an outlet that has
+       * not defined areas must print exactly what it prints today.
+       */
+      areaPrinterRouting: { type: Boolean, default: false },
       /** Shows the Smart Features settings screen. Off everywhere until piloted. */
       smartFeatures: { type: Boolean, default: false },
+      /**
+       * Surfaces running offers on the customer PWA's menu page, and narrows the
+       * cart's "Available offers" list to the only two types it can honour
+       * (percentage | fixed).
+       *
+       * OFF means today's behaviour exactly: the cart lists every live offer with
+       * an Apply button — including combos, which are applied automatically at
+       * checkout and whose manual application REJECTS the order when the cart is
+       * incomplete, and price_overrides, which are already in the dish price and
+       * so apply ₹0. Both traps stay until a store is opted in.
+       */
+      offersOnMenu: { type: Boolean, default: false },
+      /**
+       * Swiggy/Zomato row geometry on the customer menu: text left, a 96px image
+       * right, and ADD riding on the image instead of costing its own row. Measured
+       * on a 59-dish menu, a row goes from 260px (240px card + 20px gap) to 129px
+       * with its own divider — 2.02x the dishes per screen, so a 375x667 phone
+       * shows four instead of two. Dishes with size variants stop showing inline chips and hand the choice
+       * to ItemDetailSheet, which is a real change to how those dishes are added —
+       * hence the opt-in. AC/non-AC zone pricing is unaffected either way.
+       */
+      compactMenuRows: { type: Boolean, default: false },
+      /**
+       * Moves category navigation from the sticky top chip rail into the bottom bar,
+       * beside Call waiter / Need assistance — a "Menu" button opening a sheet that
+       * lists every category with its dish count. The chip rail sits at the furthest
+       * point from the thumb on a tall phone and hides a dozen categories behind a
+       * horizontal scroll. Independent of compactMenuRows so either can be rolled
+       * back without the other.
+       */
+      categoryJumpBar: { type: Boolean, default: false },
       /**
        * The kitchen-board changes that are visible without anyone opting in: the
        * Queue Board splitting on chef capacity, station tabs on the plain board,

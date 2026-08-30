@@ -1,0 +1,1140 @@
+[
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Chocolate Chips",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Chocolate",
+  "price": 205,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Chocolate Almond",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Kaju Chocolate",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Kitkat",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Ferrero Rocher",
+  "price": 335,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Dark Ferrero",
+  "price": 260,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Choco Blast",
+  "price": 335,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Nutella Plain",
+  "price": 245,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Naughty Nutella",
+  "price": 260,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Naughty Nutella Crunch",
+  "price": 275,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Plain Biscoff",
+  "price": 260,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Biscoff Crunch",
+  "price": 275,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Biscoff Lovers",
+  "price": 335,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Chocolate",
+  "course": 5,
+  "name": "American Choco Family",
+  "price": 304,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Brownie",
+  "course": 5,
+  "name": "American Chocolate Brownie",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Brownie",
+  "course": 5,
+  "name": "American Walnut Brownie",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Brownie",
+  "course": 5,
+  "name": "American Nutella Brownie",
+  "price": 290,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Brownie",
+  "course": 5,
+  "name": "American Roasted Almond Brownie",
+  "price": 260,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Brownie",
+  "course": 5,
+  "name": "American Choco Brownie Crunch",
+  "price": 245,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Brownie",
+  "course": 5,
+  "name": "American Nutella Brownie Crunch",
+  "price": 304,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Brownie",
+  "course": 5,
+  "name": "American Coffee Brownie",
+  "price": 245,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Brownie",
+  "course": 5,
+  "name": "American Coffee Brownie Crunch",
+  "price": 260,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Oreo",
+  "course": 5,
+  "name": "American Oreo Cookies",
+  "price": 205,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Oreo",
+  "course": 5,
+  "name": "American Oreo Kaju",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Oreo",
+  "course": 5,
+  "name": "American Oreo Chocolate",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Oreo",
+  "course": 5,
+  "name": "American Oreo Tukda",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Oreo",
+  "course": 5,
+  "name": "American Oreo Cookies Chips",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Oreo",
+  "course": 5,
+  "name": "American Black Magic",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Oreo",
+  "course": 5,
+  "name": "American White Magic",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Oreo",
+  "course": 5,
+  "name": "American Red Magic",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Oreo",
+  "course": 5,
+  "name": "American Strawberry Magic",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Oreo",
+  "course": 5,
+  "name": "American Choco Classic",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Kaju Anjeer",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Roasted Almond Anjeer",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Kaju Badam Pista",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Kaju Badam",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Kaju Gulkand",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Akhrot Badam",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Kesar Pista",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Rajbhog Dry Fruit",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Akhrot Anjeer",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Coconut Kaju",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Roasted Almond",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Kaju Draksh",
+  "price": 260,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Khajoor Akhrot",
+  "price": 260,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Kaju",
+  "price": 260,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Dry Fruit",
+  "course": 5,
+  "name": "American Dry Fruit Twist",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Fruit",
+  "course": 5,
+  "name": "American Fresh Mango",
+  "price": 304,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Fruit",
+  "course": 5,
+  "name": "American Lychee Punch",
+  "price": 350,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Fruit",
+  "course": 5,
+  "name": "American Custard Apple Fresh",
+  "price": 304,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Fruit",
+  "course": 5,
+  "name": "American Strawberry Fresh",
+  "price": 320,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Fruit",
+  "course": 5,
+  "name": "American Mango",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Fruit",
+  "course": 5,
+  "name": "American Mango Kaju",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Fruit",
+  "course": 5,
+  "name": "American Black Current",
+  "price": 205,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Fruit",
+  "course": 5,
+  "name": "American Strawberry",
+  "price": 205,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Fruit",
+  "course": 5,
+  "name": "American Naughty Blueberry",
+  "price": 335,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Cold Coffee",
+  "price": 205,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Coffee Crunch",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Coffee Masti",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Vanilla Chips",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Vanilla",
+  "price": 205,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Vanilla Kaju",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Butterscotch",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Thandai",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Rose",
+  "price": 205,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Gulab Masti",
+  "price": 205,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "American Thickshake - Other",
+  "course": 5,
+  "name": "American Gulab Masti Kaju",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "thickshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Cold Coco",
+  "price": 120,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Cold Coco With Chips",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju Coco",
+  "price": 175,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kitkat Coco",
+  "price": 160,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Coco With Ice-Cream",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju Coco With Ice-Cream",
+  "price": 175,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Fruit Salad",
+  "price": 130,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Fruit Salad With Ice-Cream",
+  "price": 160,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Fruit Salad With Dry Fruit",
+  "price": 190,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Cold Coco (1 Liter)",
+  "price": 415,
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Fruit Salad (1 Liter)",
+  "price": 460,
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju Badam",
+  "price": 260,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju Badam Pista",
+  "price": 275,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju Badam Anjeer",
+  "price": 275,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Chikoo",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Chikoo With Ice-Cream",
+  "price": 175,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Chikoo Chocolate",
+  "price": 175,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Chikoo Chocolate With Ice-Cream",
+  "price": 205,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Rose Milkshake",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Strawberry Milkshake",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Strawberry Fresh (Seasonal)",
+  "price": 290,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Cold Coffee",
+  "price": 175,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Chocolate",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Mango",
+  "price": 160,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Fresh Mango Milkshake",
+  "price": 290,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Mango With Ice-Cream",
+  "price": 160,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju Mango",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju Mango With Ice-Cream",
+  "price": 245,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju Anjeer",
+  "price": 290,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Anjeer Milk Shake",
+  "price": 220,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju Gulkand",
+  "price": 290,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju",
+  "price": 290,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Kaju Chocolate",
+  "price": 304,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Oreo",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Vanilla",
+  "price": 175,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Lassi",
+  "price": 105,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Mango Lassi",
+  "price": 130,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Milk Shake",
+  "course": 5,
+  "name": "Dry Fruit Lassi",
+  "price": 160,
+  "description": "250 ml",
+  "addons": [
+   "milkshakeExtras"
+  ]
+ },
+ {
+  "category": "Fresh Juice",
+  "course": 5,
+  "name": "Sweet Lime (Mosambi)",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "juiceIce"
+  ]
+ },
+ {
+  "category": "Fresh Juice",
+  "course": 5,
+  "name": "Pineapple",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "juiceIce"
+  ]
+ },
+ {
+  "category": "Fresh Juice",
+  "course": 5,
+  "name": "Ganga Jamna (Mosambi, Orange)",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "juiceIce"
+  ]
+ },
+ {
+  "category": "Fresh Juice",
+  "course": 5,
+  "name": "Mosambi Pineapple Mix",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "juiceIce"
+  ]
+ },
+ {
+  "category": "Fresh Juice",
+  "course": 5,
+  "name": "Ganga Jamna Sarswati (Mosambi, Pineapple, Orange)",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "juiceIce"
+  ]
+ },
+ {
+  "category": "Fresh Juice",
+  "course": 5,
+  "name": "Orange (Seasonal)",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "juiceIce"
+  ]
+ },
+ {
+  "category": "Fresh Juice",
+  "course": 5,
+  "name": "Strawberry (Seasonal)",
+  "price": 235,
+  "description": "250 ml",
+  "addons": [
+   "juiceIce"
+  ]
+ },
+ {
+  "category": "Fresh Juice",
+  "course": 5,
+  "name": "Watermelon",
+  "price": 145,
+  "description": "250 ml",
+  "addons": [
+   "juiceIce"
+  ]
+ }
+]

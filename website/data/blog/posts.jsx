@@ -7,7 +7,7 @@ export const BLOG_POSTS = {
   "how-to-reduce-wrong-orders": {
     slug: "how-to-reduce-wrong-orders",
     title: "How to Reduce Wrong Orders in Your Restaurant: 7 Proven Methods",
-    metaTitle: "How to Reduce Wrong Orders in Your Restaurant: 7 Proven Methods | RestroBomb Blog",
+    metaTitle: "How to Reduce Wrong Orders in Your Restaurant: 7 Proven Methods",
     metaDescription: "Wrong orders cost Indian restaurants 8-12% of revenue. Learn 7 proven methods to eliminate order errors using QR ordering, KDS, and smart workflows.",
     date: "2026-03-10",
     category: "Operations",
@@ -187,9 +187,25 @@ export const BLOG_POSTS = {
   },
 
   "petpooja-vs-restrobomb": {
+    /**
+     * Unpublished, not deleted.
+     *
+     * This post states things about another company's product, pricing and
+     * user reviews as fact — that their KDS is "typically a paid add-on", that
+     * their QR module draws particular complaints, what they do and do not
+     * offer as of a date. None of it is sourced, and we cannot substantiate it.
+     * It is the same problem the /vs/ pages were rebuilt to remove (see the
+     * header of data/competitors.js); leaving it live in the blog would mean
+     * having cleaned the front door and left the back one open.
+     *
+     * /vs/petpooja makes the comparison we can stand behind: what we do, and
+     * the questions to put to them. Kept here rather than deleted so nothing
+     * is lost if someone wants to rewrite it against sources.
+     */
+    draft: true,
     slug: "petpooja-vs-restrobomb",
     title: "Petpooja vs RestroBomb: Honest Comparison for Indian Restaurants (2026)",
-    metaTitle: "Petpooja vs RestroBomb: Honest Comparison for Indian Restaurants (2026) | RestroBomb Blog",
+    metaTitle: "Petpooja vs RestroBomb: Honest Comparison for Indian Restaurants (2026)",
     metaDescription: "Detailed Petpooja vs RestroBomb comparison covering features, pricing, UX, and real user reviews. Find the best restaurant POS for your Indian restaurant in 2026.",
     date: "2026-03-08",
     category: "Technology",
@@ -387,7 +403,7 @@ export const BLOG_POSTS = {
   "why-indian-restaurants-fail": {
     slug: "why-indian-restaurants-fail",
     title: "Why 73% of Indian Restaurants Fail — And How Technology Prevents It",
-    metaTitle: "Why 73% of Indian Restaurants Fail — And How Technology Prevents It | RestroBomb Blog",
+    metaTitle: "Why 73% of Indian Restaurants Fail — And How Technology Prevents It",
     metaDescription: "73% of Indian restaurants close within 5 years. Learn the top 5 failure reasons from NRAI data and how restaurant technology prevents each one.",
     date: "2026-03-05",
     category: "Industry",
@@ -569,7 +585,7 @@ export const BLOG_POSTS = {
   "qr-code-ordering-guide": {
     slug: "qr-code-ordering-guide",
     title: "QR Code Ordering for Restaurants: Complete Guide for Indian Cafe Owners",
-    metaTitle: "QR Code Ordering for Restaurants: Complete Guide for Indian Cafe Owners | RestroBomb Blog",
+    metaTitle: "QR Code Ordering for Restaurants: Complete Guide for Indian Cafe Owners",
     metaDescription: "Complete guide to QR code ordering for Indian restaurants. Learn setup, benefits (10-20% higher AOV), costs, and implementation steps for your cafe.",
     date: "2026-03-03",
     category: "Technology",
@@ -701,9 +717,12 @@ export const BLOG_POSTS = {
 
             <h3 className="text-xl font-semibold text-gray-900">&ldquo;It&rsquo;s too expensive for a small cafe&rdquo;</h3>
             <p>
-              Many QR ordering solutions (including RestroBomb&rsquo;s Starter plan) are free or under &#8377;1,500/month.
-              Compare that to the &#8377;15,000&ndash;&#8377;20,000/month salary of the extra waiter you
-              won&rsquo;t need to hire.
+              This is the objection worth taking seriously, because the honest answer depends on what you
+              run &mdash; a tea counter and a forty-cover restaurant are different problems wearing the same
+              name. What is worth doing before you talk to anybody is adding up what your current setup
+              already costs you across a year: the licence, whatever went out up front for setup or annual
+              maintenance, and any commission on your own ordering link. Most owners have never put those
+              three in the same place, and the total is usually the surprising part.
             </p>
           </section>
 
@@ -772,7 +791,7 @@ export const BLOG_POSTS = {
   "increase-average-order-value": {
     slug: "increase-average-order-value",
     title: "How to Increase Average Order Value in Your Cafe: AI Upselling Guide",
-    metaTitle: "How to Increase Average Order Value in Your Cafe: AI Upselling Guide | RestroBomb Blog",
+    metaTitle: "How to Increase Average Order Value in Your Cafe: AI Upselling Guide",
     metaDescription: "Learn how AI-powered upselling can increase your restaurant's average order value by 15-30%. Practical guide with Indian cafe examples and real data.",
     date: "2026-03-01",
     category: "Growth",
@@ -962,7 +981,7 @@ export const BLOG_POSTS = {
   "kds-vs-paper-kot": {
     slug: "kds-vs-paper-kot",
     title: "Kitchen Display System (KDS) vs Paper KOT: Which Is Better for Indian Restaurants?",
-    metaTitle: "Kitchen Display System (KDS) vs Paper KOT: Which Is Better for Indian Restaurants? | RestroBomb Blog",
+    metaTitle: "Kitchen Display System (KDS) vs Paper KOT: Which Is Better for Indian Restaurants?",
     metaDescription: "KDS vs Paper KOT: comprehensive comparison for Indian restaurants. Learn about wave, rail, and cafe KDS modes, and why digital kitchen management reduces errors by 80%.",
     date: "2026-02-26",
     category: "Technology",
@@ -1151,7 +1170,7 @@ export const BLOG_POSTS = {
   "restaurant-inventory-management": {
     slug: "restaurant-inventory-management",
     title: "Restaurant Inventory Management: How to Reduce Food Waste by 15%",
-    metaTitle: "Restaurant Inventory Management: How to Reduce Food Waste by 15% | RestroBomb Blog",
+    metaTitle: "Restaurant Inventory Management: How to Reduce Food Waste by 15%",
     metaDescription: "Master restaurant inventory management with this guide. Learn ingredient tracking, recipe costing, supplier management, and waste reduction strategies for Indian restaurants.",
     date: "2026-02-22",
     category: "Operations",
@@ -1339,9 +1358,22 @@ export const BLOG_POSTS = {
   },
 
   "best-restaurant-billing-software-india": {
+    /**
+     * Unpublished, not deleted. Same reason as petpooja-vs-restrobomb above,
+     * and worse in scale: this one runs a feature matrix asserting what
+     * Petpooja, DotPe, POSist and Torqus each cost, which of their features
+     * are "add-on" or "basic", and where their answer is "No" — none of it
+     * sourced, all of it about four named companies. It also claims we are
+     * "the only option in this price range with AI-powered upselling", which
+     * is a superiority claim over a market we have not surveyed.
+     *
+     * The rewrite that would work is the one /vs/ already uses: what we do,
+     * and the question to put to each of them.
+     */
+    draft: true,
     slug: "best-restaurant-billing-software-india",
     title: "Best Restaurant Billing Software in India: 2026 Comparison",
-    metaTitle: "Best Restaurant Billing Software in India: 2026 Comparison | RestroBomb Blog",
+    metaTitle: "Best Restaurant Billing Software in India: 2026 Comparison",
     metaDescription: "Compare the best restaurant billing software in India for 2026. Detailed analysis of RestroBomb, Petpooja, DotPe, POSist, and more with pricing, features, and honest reviews.",
     date: "2026-02-18",
     category: "Technology",
@@ -1574,7 +1606,7 @@ export const BLOG_POSTS = {
   "ai-in-indian-restaurants": {
     slug: "ai-in-indian-restaurants",
     title: "AI in Indian Restaurants: 5 Ways Artificial Intelligence Is Changing How You Dine",
-    metaTitle: "AI in Indian Restaurants: 5 Ways Artificial Intelligence Is Changing How You Dine | RestroBomb Blog",
+    metaTitle: "AI in Indian Restaurants: 5 Ways Artificial Intelligence Is Changing How You Dine",
     metaDescription: "Discover 5 practical ways AI is transforming Indian restaurants in 2026. From mood-based menus to smart upselling, see how artificial intelligence improves dining experiences.",
     date: "2026-02-14",
     category: "Industry",
@@ -1769,9 +1801,26 @@ export const BLOG_POSTS = {
   },
 
   "mumbai-cafe-technology": {
+    /**
+     * Unpublished, not deleted.
+     *
+     * It opens with five one-star reviews presented as real, attributed to
+     * Zomato and Google and placed in Bandra, Andheri and Lower Parel. They
+     * were written for the post. It then runs three "Before and After: Three
+     * Real Scenarios" that are also invented, down to the minute and the bill
+     * total, and closes on an outcome list — service complaints down 60-75%,
+     * rating up 0.3-0.5 stars, "slow service" mentions down 80%+ — with no
+     * source for any of it.
+     *
+     * Inventing customer reviews and labelling them real is the same thing the
+     * /vs pages were rebuilt to stop doing, except these are about our own
+     * customers and named neighbourhoods. Kept so the structure can be reused
+     * with real quotes and real permission.
+     */
+    draft: true,
     slug: "mumbai-cafe-technology",
     title: "How Mumbai Cafes Are Using Technology to Fix Their 1-Star Service Reviews",
-    metaTitle: "How Mumbai Cafes Are Using Technology to Fix Their 1-Star Service Reviews | RestroBomb Blog",
+    metaTitle: "How Mumbai Cafes Are Using Technology to Fix Their 1-Star Service Reviews",
     metaDescription: "Mumbai cafes are fighting 1-star service reviews with QR ordering and KDS technology. Real before/after scenarios showing how tech fixes slow service and wrong orders.",
     date: "2026-02-10",
     category: "Growth",

@@ -15,6 +15,7 @@ import { channelFor, itemAllowedIn, hiddenHint } from '../../utils/serviceTypes.
 import { isChannelItem, channelVariant, channelPrice } from '../../utils/channelPrice.js';
 import { getLabels } from '../../utils/labels.js';
 import ServingArrangement from '../../components/orders/ServingArrangement.jsx';
+import { getDeviceId } from '../../services/offlineDevice.js';
 
 function CartLine({ line, onQtyChange, onRemove }) {
   const lineKey = `${line.menuItemId}-${line.variantKey ?? line.price}`;
@@ -194,6 +195,10 @@ export default function TakeOrderPage() {
         instructions: c.instructions || undefined,
         courseOrder: courseOverrides[`${c.menuItemId}-${c.variantKey ?? ''}`] ?? undefined,
       })),
+      // Which till rang this. Counter orders share one table, so the device is the
+      // only thing that can tell the Main counter from the Toy shop when the bill
+      // needs to print at the right one.
+      deviceId: getDeviceId(),
     };
     if (isCounter) {
       payload.orderType = 'counter';

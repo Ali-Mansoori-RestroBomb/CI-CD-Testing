@@ -342,7 +342,9 @@ export default function Dashboard() {
           <Link to="/orders">
             <Button size="lg">Orders</Button>
           </Link>
-          {(restaurant?.segment === 'qsr' || restaurant?.segment === 'cafe') && hasPlanFeature(restaurant, 'fastPos') && (
+          {/* Feature-gated only. Segment-gating this hid the button from any
+              restro/bar outlet that had been granted Fast POS. */}
+          {hasPlanFeature(restaurant, 'fastPos') && (
             <Link to="/qsr-pos">
               <Button size="lg">Fast POS</Button>
             </Link>
