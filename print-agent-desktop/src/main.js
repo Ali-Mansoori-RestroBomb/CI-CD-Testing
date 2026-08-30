@@ -3,6 +3,7 @@ import { startAgent, stopAgent } from './agent.js';
 import { startSetupServer, stopSetupServer } from './setup-server.js';
 import { startTray, killTray } from './tray.js';
 import { closeAllBluetoothConnections } from './printers/bluetooth.js';
+import { acquireInstanceLock } from './instanceLock.js';
 import open from 'open';
 
 const SETUP_URL = 'http://localhost:19100';
@@ -52,13 +53,28 @@ function shutdown() {
   process.exit(0);
 }
 
-ensureAppDir();
+// One agent per machine. A second copy would print every ticket a second time
+// (see instanceLock.js), and the counter staff have no way to tell from the
+// tray icon that one is already running.
+//
+// Callback rather than top-level await on purpose: installer/bundle.js emits
+// CommonJS for pkg, which cannot carry a top-level await.
+acquireInstanceLock((lock) => {
+  if (!lock) {
+    console.log('[main] Another copy of the print agent is already running.');
+    console.log('[main] Use its tray icon — starting a second copy would print everything twice.');
+    process.exit(0);
+    return;
+  }
 
-if (configExists()) {
-  launchAgent();
-} else {
-  launchSetup();
-}
+  ensureAppDir();
+
+  if (configExists()) {
+    launchAgent();
+  } else {
+    launchSetup();
+  }
+});
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
