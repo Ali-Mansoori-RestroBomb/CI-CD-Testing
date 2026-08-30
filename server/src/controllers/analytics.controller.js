@@ -13,14 +13,20 @@ import { businessWindow } from '../utils/businessWindow.js';
 import { billKeyAddFields } from '../utils/orderRollup.js';
 
 /**
- * Every revenue-shaped handler below counts only SETTLED orders, dated by when
- * they were paid (payment.paidAt) — see
- * 2026-08-30-settlement-based-revenue-recognition-design.md. A running order
- * contributes nothing until its bill is settled. This mirrors Dashboard /
- * Reports → Sales / Orders page's own settlement gate, but keeps this file's
- * existing, narrower ['served','delivered'] status set rather than widening it
- * to LIVE_STATUSES — that set was never about settlement, it's Analytics' own,
- * unrelated definition of "a completed order" for behavioral analysis.
+ * Every revenue-shaped handler below counts only SETTLED orders, landing on the
+ * business day the bill's TOKEN belongs to — the same rule as settledMatch
+ * (../utils/orderRollup.js), which Dashboard / Reports → Sales / the Orders page
+ * all share. A running order contributes nothing until its bill is settled.
+ *
+ * This file keeps its own copy of the match rather than calling settledMatch,
+ * because it keeps a narrower ['served','delivered'] status set — that set was
+ * never about settlement, it is Analytics' own definition of "a completed order"
+ * for behavioural analysis. The copy is the hazard: when the day rule moved from
+ * payment.paidAt to the token's day, this function was missed, and Analytics
+ * spent a day reporting ₹9,779 and six bills more than every other screen at
+ * Jalaram — exactly the six tables carried over from the previous night, which
+ * the other surfaces had already stopped counting as today's. Any future change
+ * to how a settled bill is dated has to be made in both places.
  *
  * getPurchaseSuggestions is deliberately EXEMPT: it forecasts ingredient
  * CONSUMPTION, not revenue — food is cooked (and ingredients used) the moment
@@ -36,7 +42,17 @@ function analyticsMatch(restaurantId, dateRange) {
     'internal.isInternal': { $ne: true },
     'payment.status': 'paid',
   };
-  if (dateRange) match['payment.paidAt'] = dateRange;
+  if (!dateRange) return match;
+  // tokenMintedAt is the business day the bill's current token belongs to; the
+  // rollover cron moves it when it renumbers a table into a new day, so number
+  // and revenue always agree. Falls back to payment.paidAt for orders predating
+  // the field, so historical periods do not move.
+  match.$and = [{
+    $or: [
+      { tokenMintedAt: dateRange },
+      { tokenMintedAt: null, 'payment.paidAt': dateRange },
+    ],
+  }];
   return match;
 }
 
