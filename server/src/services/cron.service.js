@@ -513,18 +513,27 @@ export async function runTokenRolloverSweep(io) {
     const todayKey = businessDayKey(new Date(), tz, offset);
 
     const staleSessions = await TableSession.find({ ...openSessionFilter, restaurantId: r._id })
-      .select('_id tokenMintedAt')
+      .select('_id tokenMintedAt startedAt')
       .lean();
     for (const s of staleSessions) {
-      if (s.tokenMintedAt && businessDayKey(s.tokenMintedAt, tz, offset) === todayKey) continue;
+      // A null tokenMintedAt is NOT "definitely from before today" — it's just
+      // "not tracked yet" (every session that existed before this field shipped
+      // has one). Falling back to startedAt (never null, set at creation) is
+      // what stops the very first sweep after deploy from mass-renumbering
+      // every table that happens to already be open, including ones punched
+      // this morning that already carry a perfectly correct today's token —
+      // the exact live incident this fallback exists to prevent a repeat of.
+      const mintedRef = s.tokenMintedAt || s.startedAt;
+      if (mintedRef && businessDayKey(mintedRef, tz, offset) === todayKey) continue;
       await rolloverSession(r._id, s._id, tz, offset, io);
     }
 
     const staleCounterOrders = await Order.find({ ...openCounterFilter, restaurantId: r._id })
-      .select('_id tokenMintedAt')
+      .select('_id tokenMintedAt createdAt')
       .lean();
     for (const o of staleCounterOrders) {
-      if (o.tokenMintedAt && businessDayKey(o.tokenMintedAt, tz, offset) === todayKey) continue;
+      const mintedRef = o.tokenMintedAt || o.createdAt;
+      if (mintedRef && businessDayKey(mintedRef, tz, offset) === todayKey) continue;
       await rolloverCounterOrder(r._id, o._id, tz, offset, io);
     }
   }

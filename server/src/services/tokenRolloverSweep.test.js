@@ -171,4 +171,52 @@ describe('runTokenRolloverSweep', () => {
     assert.equal(fresh.tokenNumber, 3);
     assert.equal(io.emitted('order:updated').length, 0);
   });
+
+  // Regression: live incident on Jalaram, 2026-08-30. tokenMintedAt is a brand
+  // new field — every session/order that existed before this feature shipped
+  // has it as null, including ones punched THIS MORNING, well after midnight.
+  // The first sweep after deploy treated null as "definitely from before
+  // today" and mass-renumbered every open table regardless of when it was
+  // actually punched — burning several of today's token numbers (a gap from
+  // #28 straight to #31-#33) on tables that already had a correct number.
+  test('a table punched TODAY with no tokenMintedAt yet (pre-migration data) is NOT renumbered', async () => {
+    const today = new Date();
+    const session = await TableSession.create({
+      restaurantId: restaurant._id, tableId: table._id, endedAt: null,
+      tokenNumber: 29, tokenMintedAt: null, startedAt: today,
+    });
+    const io = recordingIo();
+    await runTokenRolloverSweep(io);
+    const fresh = await TableSession.findById(session._id).lean();
+    assert.equal(fresh.tokenNumber, 29, 'already correctly numbered for today — a null tokenMintedAt must not force a renumber');
+    assert.equal(io.emitted('order:updated').length, 0);
+  });
+
+  test('a table opened YESTERDAY with no tokenMintedAt yet (genuine pre-migration carryover) still gets backfilled', async () => {
+    const session = await TableSession.create({
+      restaurantId: restaurant._id, tableId: table._id, endedAt: null,
+      tokenNumber: 47, tokenMintedAt: null, startedAt: yesterday,
+    });
+    await runTokenRolloverSweep(recordingIo());
+    const fresh = await TableSession.findById(session._id).lean();
+    assert.notEqual(fresh.tokenNumber, 47, 'genuinely carried over from yesterday — still needs the fresh token');
+    assert.ok(fresh.tokenMintedAt, 'tokenMintedAt is now backfilled, so future ticks leave it alone');
+  });
+
+  test('a counter tab punched TODAY with no tokenMintedAt yet is NOT renumbered', async () => {
+    const counterTable = await Table.create({
+      restaurantId: restaurant._id, tableType: 'counter', tableNumber: 0, label: 'Counter Pickup', qrToken: `c3-${Date.now()}`,
+    });
+    const today = new Date();
+    const tab = await Order.create({
+      restaurantId: restaurant._id, tableId: counterTable._id, orderType: 'counter',
+      orderNumber: 'ORD-0011', status: 'preparing', tokenNumber: 30, tokenMintedAt: null, createdAt: today,
+      payment: { status: 'pending' }, items: [], total: 50,
+    });
+    const io = recordingIo();
+    await runTokenRolloverSweep(io);
+    const fresh = await Order.findById(tab._id).lean();
+    assert.equal(fresh.tokenNumber, 30, 'punched today — a null tokenMintedAt must not force a renumber');
+    assert.equal(io.emitted('order:updated').length, 0);
+  });
 });
