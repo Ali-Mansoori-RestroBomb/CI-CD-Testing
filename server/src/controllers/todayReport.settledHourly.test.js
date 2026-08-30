@@ -39,17 +39,23 @@ test('hourly buckets by payment.paidAt, not createdAt — and excludes an unsett
   const createdAt = new Date('2026-06-18T14:30:00.000Z'); // 20:00 IST
   const paidAt = new Date('2026-06-18T07:30:00.000Z');    // 13:00 IST (settled earlier the same business day — e.g. an online prepay)
 
+  // tokenMintedAt set explicitly to the punch day: WHICH day a bill counts on is
+  // its token's day (settledMatch, orderRollup.js), and left unset the pre-save
+  // hook stamps the real clock — putting the fixture on whatever day the suite
+  // happens to run. tokenNumber must be set too, or that same hook mints one and
+  // overwrites tokenMintedAt along with it. Which HOUR within the day a bill lands
+  // in is still paidAt, which is what this test is about.
   await Order.create([
     {
       restaurantId: restaurant._id, orderType: 'counter', status: 'served',
       orderNumber: 'ORD-H1', total: 500, items: [{ name: 'Thali', quantity: 1, price: 500 }],
-      createdAt, payment: { status: 'paid', method: 'cash', paidAt },
+      createdAt, tokenNumber: 1, tokenMintedAt: createdAt, payment: { status: 'paid', method: 'cash', paidAt },
     },
     {
       // A running, unsettled order at the same punched hour — must contribute nothing.
       restaurantId: restaurant._id, orderType: 'counter', status: 'served',
       orderNumber: 'ORD-H2', total: 300, items: [{ name: 'Dosa', quantity: 1, price: 300 }],
-      createdAt,
+      createdAt, tokenNumber: 2, tokenMintedAt: createdAt,
     },
   ]);
 

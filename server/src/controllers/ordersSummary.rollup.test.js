@@ -139,33 +139,82 @@ describe('order summaries — bill-level count + cancelled exclusion', () => {
     assert.equal(res.body.countsByAction.to_settle, 1, 'still surfaced as needing settlement');
   });
 
-  test('ordersSummary: a table punched before midnight but settled after it counts on the new business day', async () => {
-    const { default: supertest } = await import('supertest');
-    const rid = restaurant._id;
+  /**
+   * A bill straddling midnight counts on the day its TOKEN belongs to, so the
+   * revenue always lands on the same day as the number printed on the bill.
+   * Reported live on Jalaram: six tables carried over from the previous night
+   * kept yesterday's numbers (#206-#211) but settled after midnight, so dating
+   * purely by payment.paidAt filed ₹9,779 under today while every order list
+   * still showed them as yesterday's — the owner's tally of today's tokens
+   * could never reconcile with the dashboard.
+   */
+  async function seedStraddlingBill(rid, { boundary, tokenNumber, tokenMintedAt }) {
     const sessionId = new mongoose.Types.ObjectId();
-    // Restaurant timezone is Asia/Kolkata (UTC+5:30), no businessDayStart override —
-    // midnight IST on 2026-07-10 is 18:30 UTC on 2026-07-09.
-    const boundary = new Date('2026-07-09T18:30:00.000Z');
-    const paidAt = new Date(boundary.getTime() + 30 * 60000);
+    const paidAt = new Date(boundary.getTime() + 30 * 60000); // settled after midnight
+    // Both rounds share tokenMintedAt — reserveRoundNumbering cascades it (see
+    // checkNumber.service.js), so a bill's rounds never disagree about their day.
     await Order.create([
       { restaurantId: rid, source: 'direct', sessionId, orderNumber: 'MW-1', orderType: 'dine_in', tableType: 'dine_in',
         status: 'served', total: 300, items: [{ name: 'Thali', quantity: 1, price: 300 }],
+        tokenNumber, tokenMintedAt,
         createdAt: new Date(boundary.getTime() - 20 * 60000), payment: { status: 'paid', paidAt } },
       { restaurantId: rid, source: 'direct', sessionId, orderNumber: 'MW-1-2', orderType: 'dine_in', tableType: 'dine_in',
         status: 'served', total: 100, items: [{ name: 'Roti', quantity: 4, price: 25 }],
+        tokenNumber, tokenMintedAt,
         createdAt: new Date(boundary.getTime() + 15 * 60000), payment: { status: 'paid', paidAt } },
     ]);
+  }
 
-    // ordersSummary's startDate/endDate are IST calendar dates (business day),
-    // resolved via businessWindow — not the UTC calendar date of the boundary instant.
+  // Restaurant timezone is Asia/Kolkata (UTC+5:30), no businessDayStart override —
+  // midnight IST on 2026-07-10 is 18:30 UTC on 2026-07-09. ordersSummary's
+  // startDate/endDate are IST business days, not the UTC date of that instant.
+  const BOUNDARY = new Date('2026-07-09T18:30:00.000Z');
+
+  test('ordersSummary: a table RENUMBERED into the new day counts on the new day, with its new token', async () => {
+    const { default: supertest } = await import('supertest');
+    const rid = restaurant._id;
+    // The rollover cron swept it just after midnight: fresh token #1, tokenMintedAt bumped.
+    await seedStraddlingBill(rid, {
+      boundary: BOUNDARY, tokenNumber: 1, tokenMintedAt: new Date(BOUNDARY.getTime() + 60000),
+    });
+
     const before = await supertest(app).get(`/test/${rid}/summary?startDate=2026-07-09&endDate=2026-07-09`);
     assert.equal(before.status, 200, JSON.stringify(before.body));
-    assert.equal(before.body.totalOrders, 0, 'not settled yet as of the old day');
+    assert.equal(before.body.totalOrders, 0, 'renumbered away from the old day — no longer counts there');
 
     const after = await supertest(app).get(`/test/${rid}/summary?startDate=2026-07-10&endDate=2026-07-10`);
     assert.equal(after.status, 200, JSON.stringify(after.body));
-    assert.equal(after.body.totalOrders, 1, 'one bill, dated by settlement');
+    assert.equal(after.body.totalOrders, 1, 'one bill, on the day its token belongs to');
     assert.equal(after.body.totalRevenue, 400, 'both rounds worth of revenue');
+  });
+
+  test('ordersSummary: a table that KEPT yesterday\'s token stays on yesterday, even though it settled after midnight', async () => {
+    const { default: supertest } = await import('supertest');
+    const rid = restaurant._id;
+    // Never renumbered — still carrying the previous day's #207 (the live Jalaram case).
+    await seedStraddlingBill(rid, {
+      boundary: BOUNDARY, tokenNumber: 207, tokenMintedAt: new Date(BOUNDARY.getTime() - 20 * 60000),
+    });
+
+    const after = await supertest(app).get(`/test/${rid}/summary?startDate=2026-07-10&endDate=2026-07-10`);
+    assert.equal(after.status, 200, JSON.stringify(after.body));
+    assert.equal(after.body.totalOrders, 0, 'its number says yesterday, so its revenue must not land on today');
+
+    const before = await supertest(app).get(`/test/${rid}/summary?startDate=2026-07-09&endDate=2026-07-09`);
+    assert.equal(before.status, 200, JSON.stringify(before.body));
+    assert.equal(before.body.totalOrders, 1, 'counts on the day its token belongs to');
+    assert.equal(before.body.totalRevenue, 400, 'both rounds worth of revenue');
+  });
+
+  test('ordersSummary: a legacy bill with no tokenMintedAt still dates by settlement (history does not move)', async () => {
+    const { default: supertest } = await import('supertest');
+    const rid = restaurant._id;
+    await seedStraddlingBill(rid, { boundary: BOUNDARY, tokenNumber: 88, tokenMintedAt: null });
+
+    const after = await supertest(app).get(`/test/${rid}/summary?startDate=2026-07-10&endDate=2026-07-10`);
+    assert.equal(after.status, 200, JSON.stringify(after.body));
+    assert.equal(after.body.totalOrders, 1, 'no token day recorded — falls back to payment.paidAt, exactly as before');
+    assert.equal(after.body.totalRevenue, 400);
   });
 
   test('listOrders: discounted=true returns only orders with a discount', async () => {

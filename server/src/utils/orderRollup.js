@@ -107,6 +107,32 @@ export function settledMatch(matchNoDate, dateRange) {
     status: { $in: LIVE_STATUSES },
     'payment.status': 'paid',
   };
-  if (dateRange) match['payment.paidAt'] = dateRange;
+  if (!dateRange) return match;
+  // WHICH DAY a settled bill counts on follows the bill's TOKEN, not the clock
+  // reading at the moment cash changed hands. A bill's revenue must land on the
+  // same day as the number printed on it — otherwise the owner tallies today's
+  // tokens (#1..#47), gets one figure, and the dashboard shows another, with no
+  // way to see where the gap came from. Reported live on Jalaram: a ₹9,779 gap
+  // that was entirely six tables carried over from the previous night — numbered
+  // #206-#211 (yesterday's sequence) but settled after midnight, so a paidAt
+  // rule filed them under today while every list still showed them as yesterday's.
+  //
+  // tokenMintedAt is the business day a bill's CURRENT token belongs to. The
+  // rollover cron (runTokenRolloverSweep, cron.service.js) bumps it when it
+  // renumbers a still-open table into the new day — so a table that genuinely
+  // carries over gets a fresh number AND lands on the new day here, together.
+  // One never happens without the other, which is the whole point.
+  //
+  // Falls back to payment.paidAt when tokenMintedAt is absent, which covers every
+  // order predating the field — so historical reports do not move.
+  const dayMatch = {
+    $or: [
+      { tokenMintedAt: dateRange },
+      { tokenMintedAt: null, 'payment.paidAt': dateRange },
+    ],
+  };
+  // $and, not a bare $or key: matchNoDate may already own one, and a second
+  // top-level $or would silently replace the caller's filter instead of narrowing it.
+  match.$and = (matchNoDate.$and || []).concat([dayMatch]);
   return match;
 }
