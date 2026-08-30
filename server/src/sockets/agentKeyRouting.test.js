@@ -128,18 +128,22 @@ describe('print jobs reach only the agent that owns the key', () => {
     }
   });
 
-  test('a key nobody claims still reaches every agent, so the ticket is not lost', async () => {
+  test('a key nobody claims still reaches ONE agent, so the ticket is not lost and not doubled', async () => {
     // The owner mapped a station whose printer was never set up on any machine.
-    // Dropping it would lose the food; the agent-side fallback prints it on the
-    // main kitchen printer instead.
+    // Dropping it would lose the food, so it still goes out and the agent-side
+    // fallback prints it on that machine's default printer.
+    //
+    // It goes to exactly one agent, though: sending an orphan ticket to every
+    // machine means every machine's default printer prints it, which is the same
+    // duplicate this routing exists to avoid.
     const tandoor = await connectAgent(TANDOOR_TOK, 'a-tandoor', ['kot-tandoor']);
     const counter = await connectAgent(COUNTER_TOK, 'a-counter', ['bill', 'kot']);
     try {
       await queuePrintJob(restaurant._id, Buffer.from('orphan'), { type: 'kot', printerKey: 'kot-nobody' });
       await new Promise((r) => setTimeout(r, 250));
 
-      assert.deepEqual(keysOf(tandoor.received), ['kot-nobody']);
-      assert.deepEqual(keysOf(counter.received), ['kot-nobody']);
+      const delivered = [...keysOf(tandoor.received), ...keysOf(counter.received)];
+      assert.deepEqual(delivered, ['kot-nobody'], 'exactly one machine gets the orphan ticket, not both');
     } finally {
       tandoor.client.close(); counter.client.close();
     }

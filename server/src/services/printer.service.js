@@ -927,19 +927,42 @@ export async function queuePrintJob(restaurantId, buffer, opts = {}) {
       type: job.type,
     };
     const keyRoom = agentKeyRoom(restaurantId, job.printerKey);
-    let owners = [];
+    // Exactly ONE agent may be handed a job.
+    //
+    // Several copies of the agent app on the same counter PC all authenticate with
+    // the same token and all join this room, so a room-wide emit gives the same
+    // ticket to every one of them and that many slips come out of the printer. The
+    // database cannot catch it: the ack is a conditional update on status
+    // 'pending', so the first ack wins and the rest are silent no-ops — the job
+    // still reads status 'printed', attempts 1, looking perfectly normal. Live on
+    // Jalaram: five agent instances, every KOT and every bill printed five times,
+    // with nothing in the job record to show for it.
+    //
+    // Addressing one socket makes the duplicate structurally impossible, rather
+    // than relying on the counter PC only ever running one copy.
+    const pickAgent = async (room) => {
+      const sockets = await _io.in(room).fetchSockets();
+      if (!sockets.length) return null;
+      // Newest connection wins — if older sockets are zombies from a crashed
+      // instance, the one that just handshook is likeliest to still be alive.
+      return sockets.reduce((a, b) => ((b.handshake?.issued || 0) > (a.handshake?.issued || 0) ? b : a));
+    };
     try {
-      owners = await _io.in(keyRoom).fetchSockets();
+      // Falls back to any agent when nobody claims the key: it prints on its
+      // default printer, which beats the ticket expiring unprinted in an hour.
+      const target = (await pickAgent(keyRoom)) || (await pickAgent(agentRoom(restaurantId)));
+      if (target) {
+        _io.to(target.id).emit('print:job', payload);
+      } else {
+        // No agent connected at all. The job stays pending and is replayed by the
+        // print-agent connect handler in the socket layer when one next appears.
+        console.warn(`[printer] no print agent connected for ${job.printerKey}; job ${job._id} left pending`);
+      }
     } catch (err) {
       // Adapter hiccup (Redis in cluster mode) — a print must not depend on it.
-      console.error('[printer] key-room lookup failed, broadcasting:', err.message);
-    }
-    if (owners.length) {
+      // Broadcasting risks a duplicate, which still beats a ticket that never prints.
+      console.error('[printer] agent lookup failed, broadcasting:', err.message);
       _io.to(keyRoom).emit('print:job', payload);
-    } else {
-      // Nobody claims this key. Still send it: the agent falls back to its default
-      // printer, which beats the ticket expiring unprinted an hour later.
-      _io.to(agentRoom(restaurantId)).emit('print:job', payload);
     }
   }
   console.log(`[printer] Queued ${job.type} print job ${job._id} (printerKey=${job.printerKey})`);
