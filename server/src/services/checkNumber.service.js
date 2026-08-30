@@ -15,12 +15,15 @@ export async function reserveRoundNumbering(session) {
   ).lean();
   const roundSeq = updated.roundCount;
   // Later rounds share the bill's daily "Order #" (tokenNumber) — they must NOT draw
-  // a new daily token, so the Orders page numbers per bill, not per round.
+  // a new daily token, so the Orders page numbers per bill, not per round. They must
+  // also inherit tokenMintedAt (which day that token belongs to), or a rollover mid-bill
+  // would leave later rounds looking like they still belong to the old day.
   return {
     orderNumber: `${updated.checkNumber}-${roundSeq}`,
     checkNumber: updated.checkNumber,
     roundSeq,
     tokenNumber: updated.tokenNumber ?? null,
+    tokenMintedAt: updated.tokenMintedAt ?? null,
   };
 }
 

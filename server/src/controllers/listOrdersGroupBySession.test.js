@@ -162,18 +162,24 @@ describe('listOrders — groupBySession pages bills, not rounds', () => {
     // businessDayStart offset 0, so the boundary is real IST midnight.
     async function seedStraddlingSession() {
       const sessionId = new mongoose.Types.ObjectId();
+      // Both rounds share the same tokenMintedAt (round 2 inherits it via
+      // checkNumber.service.js's reserveRoundNumbering) — no rollover swept this
+      // table between the two punches, exactly as in the live incident. Setting
+      // tokenNumber explicitly is what stops the pre-save hook auto-minting
+      // tokenMintedAt to "now" (real test-run time) instead of this scenario's time.
+      const mintedAt = new Date('2026-08-27T18:00:00.000Z');
       await Order.create({
         restaurantId: rid, sessionId, orderNumber: 'ORD-0611', orderType: 'dine_in',
         tableType: 'dine_in', tableNumber: 48, status: 'served',
         items: [{ name: 'Fulka Roti Ghee', price: 24, quantity: 2 }],
-        subtotal: 48, total: 50,
-        createdAt: new Date('2026-08-27T18:00:00.000Z'), // 23:30 IST, before midnight
+        subtotal: 48, total: 50, tokenNumber: 611, tokenMintedAt: mintedAt,
+        createdAt: mintedAt, // 23:30 IST, before midnight
       });
       await Order.create({
         restaurantId: rid, sessionId, orderNumber: 'ORD-0611-2', orderType: 'dine_in',
         tableType: 'dine_in', tableNumber: 48, status: 'served',
         items: [{ name: 'Fulka Roti Ghee', price: 24, quantity: 1 }],
-        subtotal: 24, total: 25,
+        subtotal: 24, total: 25, tokenNumber: 611, tokenMintedAt: mintedAt,
         createdAt: new Date('2026-08-27T18:40:00.000Z'), // 00:10 IST next day, after midnight
       });
       return sessionId;

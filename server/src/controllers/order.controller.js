@@ -778,8 +778,11 @@ export async function createOrder(req, res, next) {
       orderData.checkNumber = roundNumbering.checkNumber;
       orderData.roundSeq = roundNumbering.roundSeq;
       // Later rounds inherit the bill's daily token (pre-save hook then skips) so the
-      // whole table is ONE "Order #", not one per round.
+      // whole table is ONE "Order #", not one per round. tokenMintedAt must come with it —
+      // otherwise a round added after a rollover mid-bill would look like it's still on
+      // the old business day (see resolveBillKeysInWindow / listOrders day-membership).
       if (roundNumbering.tokenNumber != null) orderData.tokenNumber = roundNumbering.tokenNumber;
+      if (roundNumbering.tokenMintedAt != null) orderData.tokenMintedAt = roundNumbering.tokenMintedAt;
     }
 
     const order = new Order(orderData);
@@ -1270,8 +1273,11 @@ export async function createManualOrder(req, res, next) {
       orderData.checkNumber = roundNumbering.checkNumber;
       orderData.roundSeq = roundNumbering.roundSeq;
       // Later rounds inherit the bill's daily token (pre-save hook then skips) so the
-      // whole table is ONE "Order #", not one per round.
+      // whole table is ONE "Order #", not one per round. tokenMintedAt must come with it —
+      // otherwise a round added after a rollover mid-bill would look like it's still on
+      // the old business day (see resolveBillKeysInWindow / listOrders day-membership).
       if (roundNumbering.tokenNumber != null) orderData.tokenNumber = roundNumbering.tokenNumber;
+      if (roundNumbering.tokenMintedAt != null) orderData.tokenMintedAt = roundNumbering.tokenMintedAt;
     }
 
     // Offline replay: use the device's leased numbers + stamp the idempotency key.
@@ -2167,51 +2173,70 @@ export async function listOrders(req, res, next) {
           : filter.restaurantId,
       };
 
-      let pageAgg;
+      let keys;
       if (filter.createdAt) {
-        // A dine-in bill's rounds can straddle the window boundary — a table seated
-        // at 11:51pm that adds a round at 12:12am is still ONE bill, opened yesterday.
-        // Matching `createdAt` per-round before grouping (the plain path below) tears
-        // that round off into its own orphaned row on the wrong day — the exact bug
-        // reported live on Jalaram: a table's late round showed as a bare, unlabeled
-        // "#143" under Today while its own bill (and its earlier round) stayed on
-        // Yesterday.
+        // A bill's "day" for this filter follows its CURRENT token, not when it was
+        // punched — the same question the token-rollover cron answers when it renumbers
+        // a still-open table into the new business day. Otherwise a table renumbered at
+        // midnight (see cron.service.js runTokenRolloverSweep) shows its fresh #1 token
+        // but stays listed under yesterday, which is exactly the inconsistency this was
+        // built to close: the number says "new day" and the list says "old day".
         //
-        // Fix: find which bills TOUCHED the window (cheap — same query as before), then
-        // re-match every round of just those candidate bills with NO date filter to get
-        // each bill's true opening time, and keep only the bills that actually OPENED in
-        // the window. Non-session orders (counter/delivery/internal) are their own bill
-        // and can't straddle anything, so this changes nothing for them.
+        // tokenMintedAt is set once per bill (at mint, and again by the rollover cron)
+        // and — since checkNumber.service.js's reserveRoundNumbering copies it onto every
+        // later round too — every live round of a bill agrees on the same value. So unlike
+        // createdAt (which genuinely differs per round and needs the candidate/re-verify
+        // dance below it replaces), a bill's day can be read off ANY one of its rounds
+        // directly, no unbounded re-fetch-and-verify needed for membership itself.
+        //
+        // The one exception: bills that predate this field entirely (tokenMintedAt is
+        // null on every round) have no token-based day to fall back on — those keep using
+        // their true opening time (min createdAt across all rounds), exactly as before,
+        // so historical dates are unaffected.
         const { createdAt: dateRange, ...aggMatchNoDate } = aggMatch;
+        // $and, not a spread-in $or key: aggMatchNoDate can already own an $or (e.g. the
+        // search filter matches customerName/customerPhone/orderNumber) — overwriting it
+        // with a second top-level $or would silently drop the search filter here.
+        // Cheap candidate pass: a bill qualifies as a candidate if EITHER signal touches
+        // the window — broadened from the old createdAt-only match so a bill opened days
+        // ago but rolled over into today isn't missed just because its createdAt is old.
         const candidates = await Order.aggregate([
-          { $match: aggMatch },
+          { $match: { $and: [aggMatchNoDate, { $or: [{ createdAt: dateRange }, { tokenMintedAt: dateRange }] }] } },
           { $addFields: { _groupKey: groupKey } },
           { $group: { _id: '$_groupKey' } },
         ]);
         const candidateKeys = candidates.map((c) => c._id).filter(Boolean);
-        [pageAgg] = candidateKeys.length
+        const allRounds = candidateKeys.length
           ? await Order.aggregate([
-            { $match: { ...aggMatchNoDate, $or: [{ sessionId: { $in: candidateKeys } }, { _id: { $in: candidateKeys } }] } },
+            { $match: { $and: [aggMatchNoDate, { $or: [{ sessionId: { $in: candidateKeys } }, { _id: { $in: candidateKeys } }] }] } },
             { $addFields: { _groupKey: groupKey } },
-            // $min, not $first — $group has no input order to rely on, and the bill
-            // must sort by when the table opened, matching the merged row's createdAt.
-            { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
-            // Keep only bills that genuinely OPENED in the window — a round merely
-            // landing in it isn't enough (that's the bug above).
-            { $match: { firstAt: dateRange } },
-            // _id breaks ties so a page boundary cannot drop or repeat a bill when two
-            // sessions opened in the same millisecond.
-            { $sort: { firstAt: sortDir, _id: 1 } },
-            {
-              $facet: {
-                page: [{ $skip: parsedSkip }, { $limit: parsedLimit }],
-                count: [{ $count: 'n' }],
-              },
-            },
+            { $project: { _groupKey: 1, createdAt: 1, tokenMintedAt: 1 } },
           ])
-          : [{ page: [], count: [] }];
+          : [];
+        const byGroup = new Map();
+        for (const r of allRounds) {
+          const k = String(r._groupKey);
+          let g = byGroup.get(k);
+          if (!g) { g = { key: r._groupKey, createdDay: null, tokenDay: null }; byGroup.set(k, g); }
+          if (r.createdAt && (!g.createdDay || r.createdAt < g.createdDay)) g.createdDay = r.createdAt;
+          if (r.tokenMintedAt && (!g.tokenDay || r.tokenMintedAt < g.tokenDay)) g.tokenDay = r.tokenMintedAt;
+        }
+        const inWindow = (d) => d && d >= dateRange.$gte && d < dateRange.$lt;
+        const matched = [...byGroup.values()]
+          .map((g) => ({ key: g.key, day: g.tokenDay || g.createdDay }))
+          .filter((g) => inWindow(g.day));
+        // _id breaks ties so a page boundary cannot drop or repeat a bill when two
+        // bills land on the same millisecond.
+        matched.sort((a, b) => {
+          const diff = sortDir === 1 ? a.day - b.day : b.day - a.day;
+          if (diff !== 0) return diff;
+          const ka = String(a.key); const kb = String(b.key);
+          return ka < kb ? -1 : ka > kb ? 1 : 0;
+        });
+        total = matched.length;
+        keys = matched.slice(parsedSkip, parsedSkip + parsedLimit).map((g) => g.key);
       } else {
-        [pageAgg] = await Order.aggregate([
+        const [pageAgg] = await Order.aggregate([
           { $match: aggMatch },
           { $addFields: { _groupKey: groupKey } },
           { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
@@ -2223,9 +2248,10 @@ export async function listOrders(req, res, next) {
             },
           },
         ]);
+        keys = (pageAgg?.page || []).map((g) => g._id).filter(Boolean);
+        total = pageAgg?.count?.[0]?.n || 0;
       }
-      const keys = (pageAgg?.page || []).map((g) => g._id).filter(Boolean);
-      total = pageAgg?.count?.[0]?.n || 0;
+      keys = keys.filter(Boolean);
       // filter is re-applied, not dropped: a status/payment filter must narrow the
       // ROUNDS too, exactly as it did before grouping existed. createdAt is deliberately
       // excluded here — once a bill has qualified for this page, every one of its rounds

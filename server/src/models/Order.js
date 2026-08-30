@@ -606,6 +606,9 @@ OrderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 // Backs the ETA historical queries (filter by restaurant+status+createdAt window,
 // sort by readyAt) so they use an index instead of an in-memory sort.
 OrderSchema.index({ restaurantId: 1, readyAt: -1 });
+// Backs both the rollover sweep's "still open, not yet on today's token" scan and
+// listOrders's tokenMintedAt-based day-membership candidate pass.
+OrderSchema.index({ restaurantId: 1, tokenMintedAt: -1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
