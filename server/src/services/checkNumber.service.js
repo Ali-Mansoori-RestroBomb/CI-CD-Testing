@@ -33,6 +33,11 @@ export async function finalizeFirstCheck(session, order) {
   // Also record the base round's daily token as the bill's shared "Order #".
   await TableSession.updateOne(
     { _id: session._id, checkNumber: null },
-    { $set: { checkNumber: order.orderNumber, roundCount: 1, tokenNumber: order.tokenNumber ?? null } },
+    { $set: {
+      checkNumber: order.orderNumber,
+      roundCount: 1,
+      tokenNumber: order.tokenNumber ?? null,
+      tokenMintedAt: order.tokenMintedAt ?? null,
+    } },
   );
 }

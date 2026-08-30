@@ -124,6 +124,11 @@ const OrderSchema = new Schema(
     checkNumber: { type: String, index: true },
     roundSeq: { type: Number, default: 1 }, // 1 = first round / standalone; 2,3… = later rounds
     tokenNumber: { type: Number },
+    // Business day the CURRENT tokenNumber was minted on — not createdAt, which
+    // never changes. Lets the token-rollover sweep (cron.service.js) tell "was
+    // this number minted before today's business day rolled over" for a
+    // standalone counter/Flash-POS tab (no TableSession to track it on).
+    tokenMintedAt: { type: Date, default: null },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
     /**
      * Intake channel — which surface created this order. Distinguishes the three
@@ -503,6 +508,7 @@ OrderSchema.pre('save', async function (next) {
       offset = businessDayOffsetMinutes(r);
     }
     this.tokenNumber = await getNextToken(this.restaurantId, tz, offset);
+    this.tokenMintedAt = new Date();
   }
   next();
 });

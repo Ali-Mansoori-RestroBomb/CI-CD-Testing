@@ -1,0 +1,174 @@
+/**
+ * runTokenRolloverSweep (cron.service.js) — renumbers a still-open bill into the
+ * new business day's token sequence the moment the boundary rolls over, for
+ * both shapes of "still open": dine-in TableSessions and standalone counter /
+ * Flash-POS Order tabs. See 2026-08-30-open-table-token-rollover-design.md.
+ */
+import { test, before, after, beforeEach, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+function recordingIo() {
+  const emits = [];
+  const sink = (room, ns) => ({
+    emit(event, payload) { emits.push({ ns, room, event, payload }); },
+  });
+  return {
+    emits,
+    to(room) { return sink(room, null); },
+    of(ns) { return { to(room) { return sink(room, ns); } }; },
+    emitted(event) { return emits.filter((e) => e.event === event); },
+  };
+}
+
+describe('runTokenRolloverSweep', () => {
+  let mongoServer, Restaurant, Table, TableSession, Order, runTokenRolloverSweep;
+
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Table = (await import('../models/Table.js')).default;
+    TableSession = (await import('../models/TableSession.js')).default;
+    Order = (await import('../models/Order.js')).default;
+    ({ runTokenRolloverSweep } = await import('./cron.service.js'));
+  });
+  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+
+  let restaurant, table;
+  // Business day is 00:00 IST (UTC+5:30, no businessDayStart override). "Yesterday"
+  // is any instant before today's 18:30-UTC-previous-day boundary.
+  const yesterday = new Date(Date.now() - 24 * 3600e3);
+
+  beforeEach(async () => {
+    await Promise.all([
+      Restaurant.deleteMany({}), Table.deleteMany({}), TableSession.deleteMany({}), Order.deleteMany({}),
+    ]);
+    restaurant = await Restaurant.create({
+      name: 'Rollover Cafe', slug: 'rollover-' + Date.now() + Math.random().toString(36).slice(2, 6),
+      orderType: 'delivery',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      settings: { timezone: 'Asia/Kolkata' },
+    });
+    table = await Table.create({ restaurantId: restaurant._id, tableNumber: 5, qrToken: `t-${Date.now()}` });
+  });
+
+  test('a dine-in table open since yesterday gets a fresh today token, cascaded to every live round', async () => {
+    const session = await TableSession.create({
+      restaurantId: restaurant._id, tableId: table._id, endedAt: null,
+      tokenNumber: 47, tokenMintedAt: yesterday, checkNumber: 'ORD-0047', roundCount: 2,
+    });
+    const live1 = await Order.create({
+      restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', orderNumber: 'ORD-0047', status: 'served',
+      tokenNumber: 47, tokenMintedAt: yesterday, items: [{ name: 'A', quantity: 1, price: 100 }], total: 100,
+    });
+    const live2 = await Order.create({
+      restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', orderNumber: 'ORD-0047-2', status: 'served',
+      tokenNumber: 47, tokenMintedAt: yesterday, items: [{ name: 'B', quantity: 1, price: 50 }], total: 50,
+    });
+    const cancelled = await Order.create({
+      restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', orderNumber: 'ORD-0047-3', status: 'cancelled',
+      tokenNumber: 47, tokenMintedAt: yesterday, items: [], total: 0,
+    });
+
+    const io = recordingIo();
+    await runTokenRolloverSweep(io);
+
+    const freshSession = await TableSession.findById(session._id).lean();
+    assert.notEqual(freshSession.tokenNumber, 47, 'session got a new token');
+    assert.ok(freshSession.tokenMintedAt > yesterday, 'tokenMintedAt refreshed');
+
+    const freshLive1 = await Order.findById(live1._id).lean();
+    const freshLive2 = await Order.findById(live2._id).lean();
+    assert.equal(freshLive1.tokenNumber, freshSession.tokenNumber, 'live round 1 matches the new session token');
+    assert.equal(freshLive2.tokenNumber, freshSession.tokenNumber, 'live round 2 matches the new session token');
+
+    const freshCancelled = await Order.findById(cancelled._id).lean();
+    assert.equal(freshCancelled.tokenNumber, 47, 'a cancelled round is left alone');
+
+    // emitToBoards fans one order:updated out to both the restaurant room and the
+    // kds room (order:updated is a board event), plus a third to the /customer
+    // room — 3 emits per live round, none for the cancelled one.
+    const updates = io.emitted('order:updated');
+    assert.equal(updates.length, 6, 'two live rounds × 3 rooms each, none for the cancelled round');
+    const touchedOrderIds = new Set(updates.map((u) => String(u.payload._id)));
+    assert.deepEqual([...touchedOrderIds].sort(), [String(live1._id), String(live2._id)].sort());
+  });
+
+  test('an already-closed session is left alone', async () => {
+    const session = await TableSession.create({
+      restaurantId: restaurant._id, tableId: table._id, endedAt: yesterday,
+      tokenNumber: 47, tokenMintedAt: yesterday,
+    });
+    await runTokenRolloverSweep(recordingIo());
+    const fresh = await TableSession.findById(session._id).lean();
+    assert.equal(fresh.tokenNumber, 47, 'a settled/closed session never gets swept');
+  });
+
+  test('a session already renumbered today is a no-op on the next tick', async () => {
+    const session = await TableSession.create({
+      restaurantId: restaurant._id, tableId: table._id, endedAt: null,
+      tokenNumber: 47, tokenMintedAt: yesterday,
+    });
+    await runTokenRolloverSweep(recordingIo());
+    const afterFirst = await TableSession.findById(session._id).lean();
+    assert.notEqual(afterFirst.tokenNumber, 47);
+
+    await runTokenRolloverSweep(recordingIo());
+    const afterSecond = await TableSession.findById(session._id).lean();
+    assert.equal(afterSecond.tokenNumber, afterFirst.tokenNumber, 'already current — second tick does not re-mint');
+  });
+
+  test('a counter/Flash-POS tab (no TableSession) gets its own fresh token', async () => {
+    const counterTable = await Table.create({
+      restaurantId: restaurant._id, tableType: 'counter', tableNumber: 0, label: 'Counter Pickup', qrToken: `c-${Date.now()}`,
+    });
+    const tab = await Order.create({
+      restaurantId: restaurant._id, tableId: counterTable._id, orderType: 'counter',
+      orderNumber: 'ORD-0009', status: 'preparing', tokenNumber: 9, tokenMintedAt: yesterday,
+      payment: { status: 'pending' }, items: [{ name: 'X', quantity: 1, price: 80 }], total: 80,
+    });
+
+    const io = recordingIo();
+    await runTokenRolloverSweep(io);
+
+    const fresh = await Order.findById(tab._id).lean();
+    assert.notEqual(fresh.tokenNumber, 9, 'the open counter tab gets a fresh today token');
+    assert.ok(fresh.tokenMintedAt > yesterday);
+    // emitToBoards fans one order:updated out to 2 rooms, plus a third to /customer.
+    assert.equal(io.emitted('order:updated').length, 3);
+  });
+
+  test('a paid (settled) counter tab is left alone', async () => {
+    const counterTable = await Table.create({
+      restaurantId: restaurant._id, tableType: 'counter', tableNumber: 0, label: 'Counter Pickup', qrToken: `c2-${Date.now()}`,
+    });
+    const tab = await Order.create({
+      restaurantId: restaurant._id, tableId: counterTable._id, orderType: 'counter',
+      orderNumber: 'ORD-0010', status: 'served', tokenNumber: 10, tokenMintedAt: yesterday,
+      payment: { status: 'paid', paidAt: yesterday }, items: [], total: 80,
+    });
+    await runTokenRolloverSweep(recordingIo());
+    const fresh = await Order.findById(tab._id).lean();
+    assert.equal(fresh.tokenNumber, 10, 'already settled — not "still open", never swept');
+  });
+
+  test('a table already on today\'s token (no rollover due) is untouched', async () => {
+    const now = new Date();
+    const session = await TableSession.create({
+      restaurantId: restaurant._id, tableId: table._id, endedAt: null,
+      tokenNumber: 3, tokenMintedAt: now,
+    });
+    const io = recordingIo();
+    await runTokenRolloverSweep(io);
+    const fresh = await TableSession.findById(session._id).lean();
+    assert.equal(fresh.tokenNumber, 3);
+    assert.equal(io.emitted('order:updated').length, 0);
+  });
+});

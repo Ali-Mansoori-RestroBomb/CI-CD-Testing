@@ -27,6 +27,9 @@ import { runAlertCron } from './alertCron.service.js';
 import { runOverdueCron, runMrrSnapshotCron } from './overdueCron.service.js';
 import { runCashRegisterReminderSweep } from './cashRegisterReminder.service.js';
 import Session from '../models/Session.js';
+import { getNextToken } from './token.service.js';
+import { businessDayKey } from '../utils/analyticsPeriod.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -422,6 +425,120 @@ export function startTableSessionIdleCron(io) {
     }
   });
   console.log('[cron] Table session idle timeout started (every 2 min)');
+}
+
+/**
+ * Renumber a still-open bill into the new business day's token sequence the
+ * moment the boundary rolls over — not waiting for it to settle. Covers both
+ * shapes of "still open": dine-in TableSessions, and standalone counter /
+ * Flash-POS Order tabs, which never get a TableSession at all. See
+ * 2026-08-30-open-table-token-rollover-design.md.
+ *
+ * tokenMintedAt (not startedAt/createdAt, which never change once a document
+ * exists) tracks how current a token is — comparing its business day against
+ * today's is what makes this safe to run every tick forever: once a bill is
+ * renumbered, the check is false again until the NEXT rollover.
+ *
+ * Deliberately does not reprint anything already on paper (KOTs, bills, a
+ * counter token slip already handed to a customer) — accepted trade-off, see
+ * the spec. Every write below is guarded so a session/order that closes
+ * between the query and the write is left alone, not resurrected.
+ */
+async function rolloverSession(restaurantId, sessionId, tz, offset, io) {
+  const newToken = await getNextToken(restaurantId, tz, offset);
+  const now = new Date();
+  const updated = await TableSession.findOneAndUpdate(
+    { _id: sessionId, endedAt: null },
+    { $set: { tokenNumber: newToken, tokenMintedAt: now } },
+    { new: true }
+  ).lean();
+  if (!updated) return; // settled/closed between query and write
+
+  await Order.updateMany(
+    { restaurantId, sessionId, status: { $ne: 'cancelled' } },
+    { $set: { tokenNumber: newToken, tokenMintedAt: now } },
+  );
+  if (!io) return;
+  const orders = await Order.find({ restaurantId, sessionId, status: { $ne: 'cancelled' } });
+  for (const o of orders) {
+    const payload = await enrichOrderPayloadWithQueuePosition(o);
+    emitToBoards(io, restaurantId, 'order:updated', payload);
+    io.of('/customer').to(`order:${o._id}`).emit('order:updated', payload);
+  }
+}
+
+async function rolloverCounterOrder(restaurantId, orderId, tz, offset, io) {
+  const newToken = await getNextToken(restaurantId, tz, offset);
+  const now = new Date();
+  const updated = await Order.findOneAndUpdate(
+    { _id: orderId, status: { $nin: ['cancelled', 'rejected'] }, 'payment.status': { $ne: 'paid' } },
+    { $set: { tokenNumber: newToken, tokenMintedAt: now } },
+    { new: true }
+  );
+  if (!updated) return; // settled/cancelled between query and write
+  if (!io) return;
+  const payload = await enrichOrderPayloadWithQueuePosition(updated);
+  emitToBoards(io, restaurantId, 'order:updated', payload);
+  io.of('/customer').to(`order:${updated._id}`).emit('order:updated', payload);
+}
+
+/** One sweep tick, extracted from the cron wrapper so it's directly callable from tests. */
+export async function runTokenRolloverSweep(io) {
+  const openSessionFilter = { endedAt: null };
+  const openCounterFilter = {
+    orderType: 'counter',
+    $or: [{ sessionId: { $exists: false } }, { sessionId: null }],
+    status: { $nin: ['cancelled', 'rejected'] },
+    'payment.status': { $ne: 'paid' },
+  };
+  const [sessionRestaurantIds, counterRestaurantIds] = await Promise.all([
+    TableSession.distinct('restaurantId', openSessionFilter),
+    Order.distinct('restaurantId', openCounterFilter),
+  ]);
+  const restaurantIds = [...new Set(
+    [...sessionRestaurantIds, ...counterRestaurantIds].map((id) => String(id))
+  )];
+  if (!restaurantIds.length) return;
+
+  const restaurants = await Restaurant.find({
+    _id: { $in: restaurantIds },
+    isSuspended: { $ne: true },
+  })
+    .select('_id settings.timezone settings.businessDayStart')
+    .lean();
+
+  for (const r of restaurants) {
+    const tz = r.settings?.timezone || 'Asia/Kolkata';
+    const offset = businessDayOffsetMinutes(r);
+    const todayKey = businessDayKey(new Date(), tz, offset);
+
+    const staleSessions = await TableSession.find({ ...openSessionFilter, restaurantId: r._id })
+      .select('_id tokenMintedAt')
+      .lean();
+    for (const s of staleSessions) {
+      if (s.tokenMintedAt && businessDayKey(s.tokenMintedAt, tz, offset) === todayKey) continue;
+      await rolloverSession(r._id, s._id, tz, offset, io);
+    }
+
+    const staleCounterOrders = await Order.find({ ...openCounterFilter, restaurantId: r._id })
+      .select('_id tokenMintedAt')
+      .lean();
+    for (const o of staleCounterOrders) {
+      if (o.tokenMintedAt && businessDayKey(o.tokenMintedAt, tz, offset) === todayKey) continue;
+      await rolloverCounterOrder(r._id, o._id, tz, offset, io);
+    }
+  }
+}
+
+export function startTokenRolloverCron(io) {
+  cron.schedule('*/1 * * * *', async () => {
+    try {
+      await runTokenRolloverSweep(io);
+    } catch (err) {
+      console.error('[cron] Token rollover error:', err);
+    }
+  });
+  console.log('[cron] Token rollover started (every 1 min)');
 }
 
 /**
