@@ -203,6 +203,57 @@ describe('runTokenRolloverSweep', () => {
     assert.ok(fresh.tokenMintedAt, 'tokenMintedAt is now backfilled, so future ticks leave it alone');
   });
 
+  // The owner's exact question, pinned: "if there are 5 tables running when it
+  // hits 12:00 AM, they all shift to the new day and get renumbered from #1".
+  test('5 tables still running at midnight all move to the new day, renumbered #1-#5', async () => {
+    const sessions = [];
+    for (let i = 0; i < 5; i++) {
+      const t = await Table.create({ restaurantId: restaurant._id, tableNumber: 10 + i, qrToken: `m-${i}-${Date.now()}` });
+      const s = await TableSession.create({
+        restaurantId: restaurant._id, tableId: t._id, endedAt: null,
+        tokenNumber: 201 + i, tokenMintedAt: yesterday, checkNumber: `ORD-0${201 + i}`, roundCount: 2,
+      });
+      // Two rounds each — the whole bill must move, not just its first round.
+      for (let rnd = 1; rnd <= 2; rnd++) {
+        await Order.create({
+          restaurantId: restaurant._id, tableId: t._id, sessionId: s._id,
+          orderType: 'dine_in', tableType: 'dine_in', status: 'served',
+          orderNumber: `ORD-0${201 + i}${rnd > 1 ? `-${rnd}` : ''}`,
+          tokenNumber: 201 + i, tokenMintedAt: yesterday,
+          items: [{ name: 'X', quantity: 1, price: 100 }], total: 100,
+        });
+      }
+      sessions.push(s);
+    }
+
+    await runTokenRolloverSweep(recordingIo());
+
+    const fresh = await TableSession.find({ _id: { $in: sessions.map((s) => s._id) } }).lean();
+    const newTokens = fresh.map((s) => s.tokenNumber).sort((a, b) => a - b);
+    assert.deepEqual(newTokens, [1, 2, 3, 4, 5], 'the new business day starts its sequence over at #1');
+
+    for (const s of fresh) {
+      assert.ok(s.tokenMintedAt > yesterday, 'session now belongs to the new day');
+      const rounds = await Order.find({ sessionId: s._id }).lean();
+      assert.equal(rounds.length, 2);
+      for (const o of rounds) {
+        assert.equal(o.tokenNumber, s.tokenNumber, 'every round carries the bill\'s new number');
+        assert.equal(
+          o.tokenMintedAt.getTime(), s.tokenMintedAt.getTime(),
+          'every round agrees with its bill on the day — so revenue cannot split across two days',
+        );
+      }
+    }
+
+    // A walk-in seated after midnight continues the SAME sequence, not a parallel one.
+    const walkIn = await Order.create({
+      restaurantId: restaurant._id, tableId: table._id, orderType: 'counter',
+      orderNumber: 'ORD-9001', status: 'received',
+      items: [{ name: 'Tea', quantity: 1, price: 20 }], total: 20,
+    });
+    assert.equal(walkIn.tokenNumber, 6, 'the next new customer gets #6, sharing the day\'s counter');
+  });
+
   test('a counter tab punched TODAY with no tokenMintedAt yet is NOT renumbered', async () => {
     const counterTable = await Table.create({
       restaurantId: restaurant._id, tableType: 'counter', tableNumber: 0, label: 'Counter Pickup', qrToken: `c3-${Date.now()}`,
