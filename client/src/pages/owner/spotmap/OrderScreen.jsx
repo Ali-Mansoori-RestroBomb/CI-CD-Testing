@@ -1248,7 +1248,11 @@ export default function OrderScreen({
               min="1"
               value={openItemPrice}
               onChange={(e) => setOpenItemPrice(e.target.value)}
-              placeholder="20"
+              /* No placeholder digits. A grey "20" sitting in a price box reads
+                 as a value already filled in, or as a ceiling — a captain at
+                 Jalaram reported not being able to ring more than ₹20 on a
+                 field that has never had an upper bound. The label above
+                 already says what this is. */
               className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             />
           </div>
