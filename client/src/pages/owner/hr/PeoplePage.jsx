@@ -116,7 +116,7 @@ function IconWarning() {
  * 403 branch in `handleSubmit` is kept anyway as the honest fallback: this
  * component must never assume the button that opened it was the only way in.
  */
-function EmploymentDrawer({ restaurantId, person, onClose, onSaved }) {
+function EmploymentDrawer({ restaurantId, person, onClose, onSaved, canSetWage }) {
   const emp = person.employment || {};
   const [designation, setDesignation] = useState(emp.designation || '');
   const [employmentType, setEmploymentType] = useState(emp.employmentType || 'full_time');
@@ -142,8 +142,11 @@ function EmploymentDrawer({ restaurantId, person, onClose, onSaved }) {
       setError('Duty start and end times are required.');
       return;
     }
+    // Pay is optional now: a manager sets someone up without one and the owner
+    // fills it in later. Only validate a figure that was actually entered.
     const amountNum = Number(wageAmount);
-    if (wageAmount === '' || !Number.isFinite(amountNum) || amountNum < 0) {
+    const hasAmount = wageAmount !== '';
+    if (hasAmount && (!Number.isFinite(amountNum) || amountNum < 0)) {
       setError('Wage amount must be a number 0 or more.');
       return;
     }
@@ -155,12 +158,18 @@ function EmploymentDrawer({ restaurantId, person, onClose, onSaved }) {
         joinedOn: joinedOn || null,
         exitedOn: exitedOn || null,
         exitReason: exitReason.trim(),
-        wageBasis,
-        wageAmount: amountNum,
         dutyStart,
         dutyEnd,
         weeklyOff,
       };
+      // Only send pay when this caller may set it AND a figure exists. A
+      // manager echoing the stored wage back is allowed by the server, but not
+      // sending it at all is simpler and removes the whole class of accidental
+      // change.
+      if (canSetWage && hasAmount) {
+        body.wageBasis = wageBasis;
+        body.wageAmount = amountNum;
+      }
       const res = await saveEmployment(restaurantId, person.staffId, body);
       onSaved(res);
     } catch (err) {
@@ -300,7 +309,7 @@ function EmploymentDrawer({ restaurantId, person, onClose, onSaved }) {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="emp-wage-basis" className={labelClass}>Wage basis</label>
-              <select id="emp-wage-basis" value={wageBasis} onChange={(e) => setWageBasis(e.target.value)} className={inputClass}>
+              <select id="emp-wage-basis" value={wageBasis} disabled={!canSetWage} onChange={(e) => setWageBasis(e.target.value)} className={inputClass}>
                 {WAGE_BASIS_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>{o.label}</option>
                 ))}
@@ -315,6 +324,7 @@ function EmploymentDrawer({ restaurantId, person, onClose, onSaved }) {
                 step="1"
                 inputMode="numeric"
                 value={wageAmount}
+                disabled={!canSetWage}
                 onChange={(e) => setWageAmount(e.target.value)}
                 className={inputClass}
               />
@@ -375,7 +385,18 @@ export default function PeoplePage() {
   // by `user.role`. A manager's `listPeople` response has no `wageBasis` key
   // on any entry (the server deleted it), so this is `false` for them
   // regardless of what this page's own `isOwner` constant says.
-  const showWageColumn = useMemo(() => people.some((p) => hasWageData(p.employment)), [people]);
+  /**
+   * Show the wage column for anyone who has an employment record at all — not
+   * only when a wage already exists.
+   *
+   * This used to key off `hasWageData`, back when the server stripped wage
+   * fields for a manager and their absence meant "hidden from you". The server
+   * no longer strips them, so an absent wage now means exactly one thing:
+   * nobody has set pay yet. Hiding the column in that case would hide the very
+   * gap that makes those people unpayable — and the realistic starting state,
+   * once a manager has set everyone up, is that NOBODY has a wage.
+   */
+  const showWageColumn = useMemo(() => people.some((p) => p.employment != null), [people]);
   // Anyone still on the books — including someone whose login is off but whose
   // exit has not been recorded, because that is precisely the row an owner
   // needs to act on.
@@ -460,13 +481,21 @@ export default function PeoplePage() {
                       <td className="px-4 py-3 text-gray-600">{emp?.designation || '—'}</td>
                       {showWageColumn && (
                         <td className="whitespace-nowrap px-4 py-3 text-gray-600">
-                          {hasWageData(emp) ? formatWage(emp.wageBasis, emp.wageAmount) : '—'}
+                          {emp?.wageAmount != null ? (
+                            formatWage(emp.wageBasis, emp.wageAmount)
+                          ) : emp ? (
+                            <Badge variant="warning" className="inline-flex items-center gap-1">
+                              <IconWarning /> Wage not set
+                            </Badge>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                       )}
                       <td className="whitespace-nowrap px-4 py-3 text-gray-600">{formatDutyTiming(emp?.dutyStart, emp?.dutyEnd)}</td>
                       <td className="whitespace-nowrap px-4 py-3 text-gray-600">{formatWeeklyOff(emp?.weeklyOff)}</td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">
-                        {isOwner && (
+                        {(
                           <Button
                             size="sm"
                             variant={needsSetup || awaitingExit ? 'primary' : 'secondary'}
@@ -504,11 +533,9 @@ export default function PeoplePage() {
                   <span className="whitespace-nowrap text-xs text-gray-500">
                     Left {formatDate(p.employment?.exitedOn)}
                   </span>
-                  {isOwner && (
-                    <Button size="sm" variant="ghost" onClick={() => setEditingStaffId(p.staffId)}>
-                      Edit
-                    </Button>
-                  )}
+                  <Button size="sm" variant="ghost" onClick={() => setEditingStaffId(p.staffId)}>
+                    Edit
+                  </Button>
                 </div>
               </li>
             ))}
@@ -518,6 +545,7 @@ export default function PeoplePage() {
 
       {editingPerson && (
         <EmploymentDrawer
+          canSetWage={isOwner}
           restaurantId={restaurantId}
           person={editingPerson}
           onClose={() => setEditingStaffId(null)}

@@ -18,14 +18,21 @@ vi.mock('../../../../api/hr.js', () => ({
 // `screen.findByText(...)` calls below would simply time out — a failure
 // that has nothing to do with the behaviour under test. The fix belongs in
 // the test, not in loosening that guard.
+const { getMockUser, setMockUser } = vi.hoisted(() => {
+  let user = { restaurantId: 'rest1', role: 'owner' };
+  return { getMockUser: () => user, setMockUser: (u) => { user = u; } };
+});
 vi.mock('../../../../store/authStore.js', () => ({
-  useAuthStore: (sel) => sel({ user: { restaurantId: 'rest1', role: 'owner' } }),
+  useAuthStore: (sel) => sel({ user: getMockUser() }),
 }));
 
 import * as hrApi from '../../../../api/hr.js';
 import PeoplePage from '../PeoplePage.jsx';
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  setMockUser({ restaurantId: 'rest1', role: 'owner' });
+});
 
 describe('PeoplePage', () => {
   test('flags people with no employment record as needing setup', async () => {
@@ -38,13 +45,36 @@ describe('PeoplePage', () => {
     expect(await screen.findByText(/set up/i)).toBeInTheDocument();
   });
 
-  test('hides the wage column entirely when the server withheld wages', async () => {
-    hrApi.listPeople.mockResolvedValue([
-      { staffId: 'S1', name: 'Ramesh', role: 'kitchen', employment: { dutyStart: '09:00', dutyEnd: '17:00', weeklyOff: [] } },
-    ]);
+  // REVERSED DELIBERATELY, but the principle it protected is kept and is now
+  // stated directly. This used to assert the column vanished when the payload
+  // carried no wage fields — correct back when the server stripped them for a
+  // manager. The server no longer strips, so an absent wage means "nobody has
+  // set pay", which must be SHOWN, not hidden.
+  //
+  // What must never change is WHY the column appears: the payload decides, not
+  // `user.role`. If the page ever grew its own role check, the client's rule
+  // and the server's could disagree — and the version that leaks is the
+  // client's. So: same payload, two roles, identical result.
+  test('column presence is decided by the payload, never by the caller role', async () => {
+    const payload = [{
+      staffId: 'S1', name: 'Ramesh', role: 'kitchen', isActive: true, deactivatedAt: null,
+      employment: { wageBasis: 'monthly', wageAmount: 18000, dutyStart: '09:00', dutyEnd: '17:00', weeklyOff: [] },
+    }];
+
+    hrApi.listPeople.mockResolvedValue(payload);
+    const asOwner = render(<PeoplePage />);
+    await screen.findByText('Ramesh');
+    const ownerSeesWage = screen.queryAllByText(/18,?000/).length > 0;
+    asOwner.unmount();
+
+    setMockUser({ restaurantId: 'rest1', role: 'manager' });
+    hrApi.listPeople.mockResolvedValue(payload);
     render(<PeoplePage />);
     await screen.findByText('Ramesh');
-    expect(screen.queryByText(/wage/i)).not.toBeInTheDocument();
+    const managerSeesWage = screen.queryAllByText(/18,?000/).length > 0;
+
+    expect(managerSeesWage).toBe(ownerSeesWage);
+    expect(managerSeesWage).toBe(true);
   });
 });
 
@@ -90,5 +120,60 @@ describe('PeoplePage — departed staff', () => {
     expect(await screen.findByText(/former team members/i)).toBeInTheDocument();
     // Already exited — nothing left to record.
     expect(screen.queryByText(/record exit date/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('PeoplePage — a manager sets people up, an owner sets pay', () => {
+  const withWage = {
+    staffId: 'S1', name: 'Ramesh', role: 'kitchen', isActive: true, deactivatedAt: null,
+    employment: { wageBasis: 'monthly', wageAmount: 18000, dutyStart: '09:00', dutyEnd: '17:00', weeklyOff: [] },
+  };
+  const noWage = {
+    staffId: 'S2', name: 'Farida', role: 'cashier', isActive: true, deactivatedAt: null,
+    employment: { dutyStart: '10:00', dutyEnd: '18:00', weeklyOff: [] },
+  };
+  const asManager = () => setMockUser({ restaurantId: 'rest1', role: 'manager' });
+
+  test('a manager is offered Set up, not a dead end', async () => {
+    asManager();
+    hrApi.listPeople.mockResolvedValue([{ ...withWage, employment: null }]);
+    render(<PeoplePage />);
+    await screen.findByText('Ramesh');
+    expect(screen.getByRole('button', { name: /set up/i })).toBeInTheDocument();
+  });
+
+  test('a manager sees the wage column', async () => {
+    asManager();
+    hrApi.listPeople.mockResolvedValue([withWage]);
+    render(<PeoplePage />);
+    await screen.findByText('Ramesh');
+    expect(screen.getByText(/wage/i)).toBeInTheDocument();
+  });
+
+  // The gap has to be visible: an empty cell reads as zero, and payroll cannot
+  // pay this person at all.
+  test('marks a person who has no wage yet', async () => {
+    hrApi.listPeople.mockResolvedValue([withWage, noWage]);
+    render(<PeoplePage />);
+    await screen.findByText('Farida');
+    expect(screen.getByText(/wage not set/i)).toBeInTheDocument();
+  });
+
+  // The realistic starting state once a manager sets people up: everyone has a
+  // duty pattern, nobody has pay yet. If the wage column only appeared when
+  // someone already had a wage, this whole cohort would show no wage column at
+  // all — and the gap that makes them unpayable would be invisible.
+  test('shows the wage column even when nobody has a wage yet', async () => {
+    hrApi.listPeople.mockResolvedValue([noWage]);
+    render(<PeoplePage />);
+    await screen.findByText('Farida');
+    expect(screen.getByText(/wage not set/i)).toBeInTheDocument();
+  });
+
+  test('does not mark a person who has a wage', async () => {
+    hrApi.listPeople.mockResolvedValue([withWage]);
+    render(<PeoplePage />);
+    await screen.findByText('Ramesh');
+    expect(screen.queryByText(/wage not set/i)).not.toBeInTheDocument();
   });
 });
