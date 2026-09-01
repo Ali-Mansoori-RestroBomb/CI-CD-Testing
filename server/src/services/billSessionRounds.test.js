@@ -65,8 +65,12 @@ describe('bill slip — dine-in session rounds', () => {
 
   test('the recap line counts the whole table, not one round', () => {
     const text = slip(round1, { sessionOrders: ROUNDS });
-    // 5 item lines across the three rounds; 4 + 3 + 1 = 8 pieces.
-    assert.match(text, /ITEMS: 5\s+QTY: 8\s+AMT: 408\.00/);
+    // 4 dishes across the three rounds, 8 pieces. Fulka Roti Ghee was punched
+    // twice (2 in round 1, 3 in round 2) and now prints as ONE line of 5 — see
+    // mergeBillLines. The count is of dishes; the pieces and the money are
+    // untouched.
+    assert.match(text, /ITEMS: 4\s+QTY: 8\s+AMT: 408\.00/);
+    assert.match(text, /Fulka Roti Ghee\s+5\s+26\.00\s+130\.00/);
   });
 
   test('GST is charged on the session total, not the first round', () => {
