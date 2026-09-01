@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 import { detectWindowsPrinters, scanLanPrinters, discoverBluetoothPrinters, testPrint } from './printer.js';
+import { routeAndPrint } from './printerRouter.js';
 import { writeConfig, readConfig, setPrinter, removePrinter, readConfigWithPrinters } from './config.js';
 import { validateToken } from './agent.js';
 import { getAgentId } from './agentId.js';
@@ -25,6 +26,54 @@ export function startSetupServer(onComplete) {
 
   app.get('/', (req, res) => {
     res.sendFile(path.join(uiDir, 'index.html'));
+  });
+
+  /**
+   * Print for a dashboard on THIS machine while the cloud is unreachable.
+   *
+   * The normal path is a server-side queue, so an outage silences an agent-mode
+   * outlet completely: the agent is still running and still holds the LAN
+   * printers, but nothing can reach it. This lets the till's own browser hand
+   * the bytes over directly.
+   *
+   * Only the RestroBomb dashboard origins are allowed. Without that check any
+   * page the user happens to open could drive the restaurant's printers, and
+   * this port answers to every process on the machine. `Allow-Private-Network`
+   * is what lets Chrome's Private Network Access preflight through at all.
+   */
+  const ALLOWED_ORIGINS = new Set([
+    'https://app.restrobomb.com',
+    'https://restrobomb.com',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+  ]);
+  const allowBrowser = (req, res) => {
+    const origin = req.headers.origin;
+    if (!origin || !ALLOWED_ORIGINS.has(origin)) return false;
+    res.set('Access-Control-Allow-Origin', origin);
+    res.set('Access-Control-Allow-Headers', 'Content-Type');
+    res.set('Access-Control-Allow-Private-Network', 'true');
+    return true;
+  };
+
+  app.options('/api/print', (req, res) => {
+    if (!allowBrowser(req, res)) return res.status(403).end();
+    res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.status(204).end();
+  });
+
+  // Own parser: a bill carrying a rasterised logo outgrows the default 100kb.
+  app.post('/api/print', express.json({ limit: '2mb' }), async (req, res) => {
+    if (!allowBrowser(req, res)) return res.status(403).json({ ok: false, error: 'origin not allowed' });
+    const { printerKey, type, escposBase64 } = req.body || {};
+    if (!escposBase64) return res.status(400).json({ ok: false, error: 'escposBase64 required' });
+    try {
+      const escposBytes = Buffer.from(escposBase64, 'base64');
+      await routeAndPrint({ printerKey: printerKey || 'bill', escposBytes, type });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err?.message || err) });
+    }
   });
 
   app.get('/api/printers', async (req, res) => {

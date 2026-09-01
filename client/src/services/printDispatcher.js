@@ -5,6 +5,7 @@ import { getAgentStatus } from '../api/printAgent.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 import { buildKotBytes } from './escpos/kot.js';
 import { buildBillBytes, buildSessionBillBytes } from './escpos/bill.js';
+import { printViaLocalAgent } from './localAgent.js';
 
 /**
  * Manual print dispatch.
@@ -37,6 +38,12 @@ export async function dispatchPrint({ restaurant, order, bill, type, source }) {
       await postServerSidePrint({ restaurantId, order, bill, type });
       return { dispatchedVia: 'agent', message: 'Sent to printer' };
     }
+    // The cloud could not answer, or says no agent is connected. The agent may
+    // still be running on this very machine, holding the same LAN printers —
+    // ask it directly before giving up on the printers the outlet actually has.
+    if (await tryLocalAgent({ order, bill, type, restaurant })) {
+      return { dispatchedVia: 'local-agent', message: 'Printed from this counter' };
+    }
     // No agent connected — graceful fallback. Prefer Web Bluetooth if supported.
     if (isBluetoothSupported()) {
       await runWebBluetoothPath({ restaurantId, order, bill, type, restaurant });
@@ -64,6 +71,28 @@ export async function dispatchPrint({ restaurant, order, bill, type, source }) {
   }
 
   throw new Error(`Unknown printerType "${printerType}"`);
+}
+
+/** ESC/POS built in the browser, for every path that cannot fetch bytes from the cloud. */
+function buildOfflineBytes({ order, bill, type, restaurant }) {
+  if (type === 'kot') return buildKotBytes(order, restaurant);
+  if (type === 'invoice') return buildSessionBillBytes(bill, restaurant);
+  return buildBillBytes(order, restaurant); // order | bill
+}
+
+/**
+ * Best-effort hand-off to the agent on this machine. A failure to build the
+ * bytes is not fatal here — the caller still has Web Bluetooth and the system
+ * print dialog to try.
+ */
+async function tryLocalAgent({ order, bill, type, restaurant }) {
+  let bytes;
+  try {
+    bytes = buildOfflineBytes({ order, bill, type, restaurant });
+  } catch {
+    return false;
+  }
+  return printViaLocalAgent({ printerKey: type === 'kot' ? 'kot' : 'bill', bytes, type });
 }
 
 async function postServerSidePrint({ restaurantId, order, bill, type }) {
@@ -94,11 +123,7 @@ async function runWebBluetoothPath({ restaurantId, order, bill, type, restaurant
   const isOptimistic = order && String(order._id || '').startsWith('tmp-');
   const offline = isOptimistic || !useConnectionStore.getState().online;
   if (offline) {
-    let bytes;
-    if (type === 'kot') bytes = buildKotBytes(order, restaurant);
-    else if (type === 'invoice') bytes = buildSessionBillBytes(bill, restaurant);
-    else bytes = buildBillBytes(order, restaurant); // order | bill
-    await printEscPosViaBluetooth(bytes);
+    await printEscPosViaBluetooth(buildOfflineBytes({ order, bill, type, restaurant }));
     return;
   }
 
