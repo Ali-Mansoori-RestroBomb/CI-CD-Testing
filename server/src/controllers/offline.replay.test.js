@@ -159,4 +159,105 @@ describe('offline replay (idempotent op-log)', () => {
       assert.notEqual(rs.body.results[0].status, 'duplicate', 'a failed create must never read as done');
     });
   });
+
+  /**
+   * The dedupe guard exists to stop a double-apply. It was also stopping the
+   * FIRST apply: any prior audit row short-circuited the replay, so an op that
+   * failed once on a dropped connection could never be sent again. Live on
+   * 2026-08-23, a 33-minute Atlas outage left 6 real punches with a
+   * `terminal: false` audit row, no order, and no way back through the API.
+   */
+  describe('a failure that could still succeed is retried, not cached', () => {
+    // Mirrors the prod rows exactly: the op was dispatched, the infrastructure
+    // dropped it, and the order was never created.
+    async function priorFailure(rid, clientOpId, { terminal, error }) {
+      await OfflineOpAudit.create({
+        restaurantId: rid, clientOpId, opType: 'create_order', status: 'failed',
+        error, terminal, clientTs: new Date(Date.now() - 60000).toISOString(),
+      });
+    }
+
+    test('a punch lost to a dropped connection is applied on the next reconnect', async () => {
+      const { r, item } = await seed();
+      await priorFailure(r._id, 'op-blip', { terminal: false, error: 'Socket "secureConnect" timed out after 39178ms' });
+
+      const rs = res();
+      await ctrl.replayOps(req(r._id, { ops: makeOps(item._id, 1, 1).map((o) => ({ ...o, clientOpId: 'op-blip' })) }), rs, (e) => { if (e) throw e; });
+
+      assert.equal(rs.body.results[0].status, 'applied', JSON.stringify(rs.body.results));
+      assert.equal(await Order.countDocuments({ restaurantId: r._id }), 1, 'the punch reaches the books');
+      const audit = await OfflineOpAudit.findOne({ restaurantId: r._id, clientOpId: 'op-blip' }).lean();
+      assert.equal(audit.status, 'applied', 'the stale failure is cleared, not left to be retried for ever');
+    });
+
+    test('a business rejection is still cached — retrying it is pointless', async () => {
+      const { r, item } = await seed();
+      await priorFailure(r._id, 'op-refused', { terminal: true, error: 'No open session for this table' });
+
+      const rs = res();
+      await ctrl.replayOps(req(r._id, { ops: makeOps(item._id, 1, 1).map((o) => ({ ...o, clientOpId: 'op-refused' })) }), rs, (e) => { if (e) throw e; });
+
+      assert.equal(rs.body.results[0].status, 'failed', JSON.stringify(rs.body.results));
+      assert.equal(rs.body.results[0].terminal, true, 'the client must still dead-letter it');
+      assert.equal(await Order.countDocuments({ restaurantId: r._id }), 0, 'a refused op must not be re-dispatched');
+    });
+
+    test('a recovered punch is not applied twice when the device syncs again', async () => {
+      const { r, item } = await seed();
+      await priorFailure(r._id, 'op-blip', { terminal: false, error: 'connection pool cleared' });
+      const ops = makeOps(item._id, 1, 1).map((o) => ({ ...o, clientOpId: 'op-blip' }));
+
+      await ctrl.replayOps(req(r._id, { ops }), res(), (e) => { if (e) throw e; });
+      const rs2 = res();
+      await ctrl.replayOps(req(r._id, { ops }), rs2, (e) => { if (e) throw e; });
+
+      assert.equal(rs2.body.results[0].status, 'duplicate', JSON.stringify(rs2.body.results));
+      assert.equal(await Order.countDocuments({ restaurantId: r._id }), 1, 'exactly one order, however many times it replays');
+    });
+
+    /**
+     * The audit row is the memory. If a retry resolves an op but the row still
+     * says "failed, retryable", the device sends it again on every reconnect —
+     * quieter than a lost punch, but the same stale row driving the same loop.
+     */
+    test('a retried bill_done that is already done clears its stale failure', async () => {
+      const { r } = await seed();
+      const Table = (await import('../models/Table.js')).default;
+      const table = await Table.create({ restaurantId: r._id, tableNumber: 9, qrToken: `q-${Date.now()}` });
+      await OfflineOpAudit.create({
+        restaurantId: r._id, clientOpId: 'op-settle-blip', opType: 'bill_done', status: 'failed',
+        error: 'connection pool cleared', terminal: false,
+      });
+
+      const rs = res();
+      await ctrl.replayOps(req(r._id, { ops: [{
+        clientOpId: 'op-settle-blip', opType: 'bill_done', tableId: String(table._id),
+        deviceId: 'dev1', clientTs: new Date().toISOString(), payload: {},
+      }] }), rs, (e) => { if (e) throw e; });
+
+      assert.equal(rs.body.results[0].status, 'duplicate', JSON.stringify(rs.body.results));
+      const audit = await OfflineOpAudit.findOne({ restaurantId: r._id, clientOpId: 'op-settle-blip' }).lean();
+      assert.equal(audit.status, 'applied', 'the row must move on, or the device keeps re-sending it');
+    });
+
+    test('a retry that fails for a new, permanent reason is dead-lettered', async () => {
+      const { r } = await seed();
+      await OfflineOpAudit.create({
+        restaurantId: r._id, clientOpId: 'op-turned-terminal', opType: 'cancel', status: 'failed',
+        error: 'connection pool cleared', terminal: false,
+      });
+
+      const rs = res();
+      await ctrl.replayOps(req(r._id, { ops: [{
+        clientOpId: 'op-turned-terminal', opType: 'cancel',
+        targetOrderId: String(new mongoose.Types.ObjectId()),
+        deviceId: 'dev1', clientTs: new Date().toISOString(), payload: {},
+      }] }), rs, (e) => { if (e) throw e; });
+
+      assert.equal(rs.body.results[0].status, 'failed');
+      assert.equal(rs.body.results[0].terminal, true, 'the device must stop retrying it');
+      const audit = await OfflineOpAudit.findOne({ restaurantId: r._id, clientOpId: 'op-turned-terminal' }).lean();
+      assert.equal(audit.terminal, true, 'the stale retryable row must be overwritten, not kept');
+    });
+  });
 });
