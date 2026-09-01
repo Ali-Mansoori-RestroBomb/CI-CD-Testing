@@ -34,8 +34,18 @@ const StaffEmploymentSchema = new Schema(
     joinedOn: { type: Date, default: null },
     exitedOn: { type: Date, default: null },
     exitReason: { type: String, trim: true, default: '' },
-    wageBasis: { type: String, enum: WAGE_BASES, required: true },
-    wageAmount: { type: Number, required: true, min: 0 },
+    /**
+     * Pay is OPTIONAL on the record, and owner-only to set.
+     *
+     * A manager can set someone up — designation, duty pattern, weekly off —
+     * but cannot decide what they are paid, so the record has to be able to
+     * exist before a wage does. Such a person is set up but NOT payable:
+     * project C must treat a missing wage as "cannot pay, surface it", never
+     * as zero, and the People page marks the gap rather than showing an empty
+     * cell that reads as ₹0.
+     */
+    wageBasis: { type: String, enum: WAGE_BASES },
+    wageAmount: { type: Number, min: 0 },
     dutyStart: { ...hhmm, required: true },
     dutyEnd: { ...hhmm, required: true },
     /** 0 = Sunday … 6 = Saturday. An array because some staff get two offs;

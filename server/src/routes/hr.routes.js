@@ -47,7 +47,9 @@ router.patch('/:restaurantId/hr/attendance/:date', ...gate(...requireOwnerOrMana
 router.post('/:restaurantId/hr/attendance/:date/reopen', ...gate(...requireOwner), attendance.reopenDay);
 
 router.get('/:restaurantId/hr/people', ...gate(...requireOwnerOrManager), people.listPeople);
-// Owner-only: this payload carries wage fields.
-router.put('/:restaurantId/hr/people/:staffId', ...gate(...requireOwner), people.upsertEmployment);
+// Owner-or-manager: a manager sets someone up and edits their duty pattern.
+// Pay is guarded INSIDE the controller instead — only the owner may change a
+// wage — because the distinction is per-field, which a route gate cannot make.
+router.put('/:restaurantId/hr/people/:staffId', ...gate(...requireOwnerOrManager), people.upsertEmployment);
 
 export default router;

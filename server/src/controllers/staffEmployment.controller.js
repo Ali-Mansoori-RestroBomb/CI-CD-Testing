@@ -12,12 +12,18 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
  */
 const WAGE_FIELDS = ['wageBasis', 'wageAmount'];
 
-function visibleEmployment(emp, role) {
+/**
+ * Everyone who can reach this module may SEE pay; only the owner may change
+ * it. Visibility was narrowed to the owner originally; that was relaxed
+ * deliberately — a manager running attendance and payroll prep needs to see
+ * the figures they are working against. The protection that matters, and
+ * stays, is that nobody but the owner can CHANGE what someone is paid.
+ */
+function visibleEmployment(emp) {
   if (!emp) return null;
   const out = { ...emp };
   delete out._id;
   delete out.__v;
-  if (role !== 'owner') for (const f of WAGE_FIELDS) delete out[f];
   return out;
 }
 
@@ -62,7 +68,7 @@ export async function listPeople(req, res, next) {
           role: s.role,
           isActive: s.isActive !== false,
           deactivatedAt: s.deactivatedAt ?? null,
-          employment: visibleEmployment(byStaffId.get(String(s._id)), req.user?.role),
+          employment: visibleEmployment(byStaffId.get(String(s._id))),
         }))
     );
   } catch (err) {
@@ -73,26 +79,44 @@ export async function listPeople(req, res, next) {
 
 export async function upsertEmployment(req, res, next) {
   try {
-    // Write-side enforcement — visibleEmployment() only redacts the response;
-    // without this, a non-owner cannot read a colleague's wage but could
-    // still forge one. Comparison fails CLOSED: a missing/unexpected role is
-    // not owner, same style as the read-side check in visibleEmployment().
-    if (req.user?.role !== 'owner') {
-      return res.status(403).json({ error: 'Only the owner can change employment details' });
-    }
-
     const restaurantId = assertRestaurantMatch(req);
     const { staffId } = req.params;
+    const isOwner = req.user?.role === 'owner'; // fails CLOSED on a missing/unexpected role
 
     // Scoped lookup — a staffId from another restaurant must not resolve.
     const person = await Staff.findOne({ _id: staffId, restaurantId }).select('_id').lean();
     if (!person) return res.status(404).json({ error: 'No such team member' });
 
     const b = req.body || {};
-    if (!WAGE_BASES.includes(b.wageBasis)) {
+    const existing = await StaffEmployment.findOne({ staffId }).lean();
+
+    /**
+     * A manager may set someone up and edit their duty pattern; only the owner
+     * may decide pay.
+     *
+     * The rule is about a real CHANGE, not about the payload mentioning
+     * wages: the edit drawer echoes the stored wage back on every save, so a
+     * manager saving a duty timing legitimately sends the existing figures
+     * untouched. Refusing on mere presence would make the drawer unusable for
+     * them. It refuses — rather than silently dropping the field — because a
+     * silent drop is exactly what let an earlier version return 200 while a
+     * forged wage landed in the database.
+     */
+    if (!isOwner) {
+      const changesWage = WAGE_FIELDS.some(
+        (k) => Object.hasOwn(b, k) && b[k] != null && b[k] !== existing?.[k]
+      );
+      if (changesWage) {
+        return res.status(403).json({ error: 'Only the owner can change wages' });
+      }
+    }
+
+    // Wage is optional — a manager sets someone up without one, and the owner
+    // fills it in later. Validate only what was actually supplied.
+    if (b.wageBasis != null && !WAGE_BASES.includes(b.wageBasis)) {
       return res.status(400).json({ error: `wageBasis must be one of ${WAGE_BASES.join(', ')}` });
     }
-    if (!Number.isFinite(b.wageAmount) || b.wageAmount < 0) {
+    if (b.wageAmount != null && (!Number.isFinite(b.wageAmount) || b.wageAmount < 0)) {
       return res.status(400).json({ error: 'wageAmount must be a number 0 or more' });
     }
     for (const key of ['dutyStart', 'dutyEnd']) {
@@ -121,12 +145,18 @@ export async function upsertEmployment(req, res, next) {
       joinedOn: b.joinedOn ? new Date(b.joinedOn) : null,
       exitedOn: b.exitedOn ? new Date(b.exitedOn) : null,
       exitReason: b.exitReason ?? '',
-      wageBasis: b.wageBasis,
-      wageAmount: b.wageAmount,
       dutyStart: b.dutyStart,
       dutyEnd: b.dutyEnd,
       weeklyOff: Array.isArray(b.weeklyOff) ? b.weeklyOff : [],
     };
+
+    // Pay is only touched when the caller actually supplied it. Writing
+    // `undefined` unconditionally would erase an existing wage the moment
+    // anyone saved the form without it — silent data loss on a field only the
+    // owner can restore.
+    for (const key of WAGE_FIELDS) {
+      if (Object.hasOwn(b, key)) update[key] = b[key];
+    }
 
     const doc = await StaffEmployment.findOneAndUpdate(
       { staffId },
@@ -134,7 +164,7 @@ export async function upsertEmployment(req, res, next) {
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
 
-    return res.json({ staffId, employment: visibleEmployment(doc, req.user?.role) });
+    return res.json({ staffId, employment: visibleEmployment(doc) });
   } catch (err) {
     if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
     if (err.name === 'ValidationError') return res.status(400).json({ error: err.message });

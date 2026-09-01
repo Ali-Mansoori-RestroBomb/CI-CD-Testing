@@ -54,11 +54,16 @@ describe('listPeople', () => {
     assert.equal(res.body[0].employment.wageBasis, 'monthly');
   });
 
-  test('a manager does not see wages but does see the duty pattern', async () => {
+  // REVERSED DELIBERATELY. This asserted that a manager could not see wages.
+  // Wage visibility was opened to managers on purpose — a manager running
+  // attendance needs the figures they are working against. What did NOT
+  // change, and is covered in 'manager access to employment' above, is that
+  // only the owner can CHANGE pay.
+  test('a manager sees wages and the duty pattern', async () => {
     const res = mockRes();
     await ctrl.listPeople(asRole('manager'), res, next);
-    assert.equal(res.body[0].employment.wageAmount, undefined);
-    assert.equal(res.body[0].employment.wageBasis, undefined);
+    assert.equal(res.body[0].employment.wageAmount, 18000);
+    assert.equal(res.body[0].employment.wageBasis, 'monthly');
     assert.equal(res.body[0].employment.dutyStart, '09:00');
   });
 
@@ -70,6 +75,102 @@ describe('listPeople', () => {
     await ctrl.listPeople(asRole('owner'), res, next);
     const unset = res.body.find((p) => p.name === 'Unset');
     assert.equal(unset.employment, null);
+  });
+});
+
+// Managers may SEE what people earn and may set someone up — designation,
+// duty pattern, weekly off — but may never CHANGE pay. The rule is about a
+// real change, not about the payload mentioning wages: the edit drawer echoes
+// the stored wage back on every save, so a manager saving a duty timing sends
+// the existing wage untouched and must succeed.
+describe('manager access to employment', () => {
+  const asManager = (body) => ({
+    params: { restaurantId: rid, staffId },
+    user: { id: rid, role: 'manager', restaurantId: rid },
+    body,
+  });
+  const stored = () => StaffEmployment.findOne({ staffId }).lean();
+
+  test('a manager sees wages', async () => {
+    const res = mockRes();
+    await ctrl.listPeople(asManager(), res, next);
+    const ramesh = res.body.find((p) => p.name === 'Ramesh');
+    assert.equal(ramesh.employment.wageAmount, 18000);
+    assert.equal(ramesh.employment.wageBasis, 'monthly');
+  });
+
+  test('a manager can set someone up without naming a wage at all', async () => {
+    const s = await Staff.create({
+      restaurantId: rid, name: 'NewHire', phone: '9333333333', passwordHash: 'x', role: 'cashier',
+    });
+    const res = mockRes();
+    await ctrl.upsertEmployment({
+      params: { restaurantId: rid, staffId: s._id.toString() },
+      user: { id: rid, role: 'manager', restaurantId: rid },
+      body: { designation: 'Helper', dutyStart: '10:00', dutyEnd: '18:00', weeklyOff: [1] },
+    }, res, next);
+    assert.equal(res.statusCode, 200);
+    const doc = await StaffEmployment.findOne({ staffId: s._id }).lean();
+    assert.equal(doc.dutyStart, '10:00');
+    assert.equal(doc.wageAmount, undefined, 'a manager cannot set pay, so none was recorded');
+  });
+
+  test('a manager can edit duty timing while echoing the unchanged wage back', async () => {
+    const res = mockRes();
+    await ctrl.upsertEmployment(asManager({
+      wageBasis: 'monthly', wageAmount: 18000, dutyStart: '08:00', dutyEnd: '16:00',
+    }), res, next);
+    assert.equal(res.statusCode, 200);
+    const doc = await stored();
+    assert.equal(doc.dutyStart, '08:00');
+    assert.equal(doc.wageAmount, 18000);
+  });
+
+  test('a manager changing the wage amount is refused and nothing is written', async () => {
+    const res = mockRes();
+    await ctrl.upsertEmployment(asManager({
+      wageBasis: 'monthly', wageAmount: 99999, dutyStart: '09:00', dutyEnd: '17:00',
+    }), res, next);
+    assert.equal(res.statusCode, 403);
+    const doc = await stored();
+    assert.equal(doc.wageAmount, 18000, 'the stored wage must be untouched');
+  });
+
+  test('a manager changing the wage basis is refused too', async () => {
+    const res = mockRes();
+    await ctrl.upsertEmployment(asManager({
+      wageBasis: 'daily', wageAmount: 18000, dutyStart: '09:00', dutyEnd: '17:00',
+    }), res, next);
+    assert.equal(res.statusCode, 403);
+    assert.equal((await stored()).wageBasis, 'monthly');
+  });
+
+  test('a manager cannot add a wage to someone who has none', async () => {
+    const s = await Staff.create({
+      restaurantId: rid, name: 'NoWage', phone: '9444444444', passwordHash: 'x', role: 'cashier',
+    });
+    await StaffEmployment.create({
+      restaurantId: rid, staffId: s._id, dutyStart: '10:00', dutyEnd: '18:00',
+    });
+    const res = mockRes();
+    await ctrl.upsertEmployment({
+      params: { restaurantId: rid, staffId: s._id.toString() },
+      user: { id: rid, role: 'manager', restaurantId: rid },
+      body: { wageBasis: 'daily', wageAmount: 700, dutyStart: '10:00', dutyEnd: '18:00' },
+    }, res, next);
+    assert.equal(res.statusCode, 403);
+    assert.equal((await StaffEmployment.findOne({ staffId: s._id }).lean()).wageAmount, undefined);
+  });
+
+  test('an owner still changes the wage freely', async () => {
+    const res = mockRes();
+    await ctrl.upsertEmployment(asRole('owner', {
+      wageBasis: 'daily', wageAmount: 750, dutyStart: '09:00', dutyEnd: '17:00',
+    }), res, next);
+    assert.equal(res.statusCode, 200);
+    const doc = await stored();
+    assert.equal(doc.wageAmount, 750);
+    assert.equal(doc.wageBasis, 'daily');
   });
 });
 
@@ -117,14 +218,17 @@ describe('listPeople and departed staff', () => {
     assert.equal(ramesh.deactivatedAt, null);
   });
 
-  test('still hides wages from a manager now that departed staff are included', async () => {
+  // REVERSED DELIBERATELY, same reason as above. Kept rather than deleted
+  // because it still earns its place: it proves the departed-staff path
+  // projects employment the same way the active path does, rather than
+  // dropping fields on the way through.
+  test('a manager sees wages for departed staff too', async () => {
     await addPerson('Farida', { active: false });
     const res = mockRes();
     await ctrl.listPeople(asRole('manager'), res, next);
-    const json = JSON.stringify(res.body);
-    for (const banned of ['wageAmount', 'wageBasis', '600', '18000']) {
-      assert.equal(json.includes(banned), false, `listPeople leaked "${banned}" to a manager`);
-    }
+    const farida = res.body.find((p) => p.name === 'Farida');
+    assert.equal(farida.employment.wageAmount, 600);
+    assert.equal(farida.employment.wageBasis, 'daily');
   });
 });
 

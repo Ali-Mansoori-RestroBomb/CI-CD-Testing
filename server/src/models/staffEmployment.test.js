@@ -33,6 +33,23 @@ describe('StaffEmployment', () => {
     );
   });
 
+  // A manager can set up a person's duty pattern but not their pay, so a
+  // record must be able to exist before anyone has decided the wage. The
+  // person is then set up but NOT payable — project C must treat a missing
+  // wage as "cannot pay, surface it", never as zero.
+  test('can be created without a wage, for a manager to set up the duty pattern', async () => {
+    const { wageBasis, wageAmount, ...noWage } = base();
+    const doc = await StaffEmployment.create(noWage);
+    assert.equal(doc.wageBasis, undefined);
+    assert.equal(doc.wageAmount, undefined);
+    assert.equal(doc.dutyStart, '09:00', 'the rest of the record is still required and still saved');
+  });
+
+  test('still requires the duty pattern even when the wage is absent', async () => {
+    const { wageBasis, wageAmount, dutyStart, ...noDuty } = base();
+    await assert.rejects(() => StaffEmployment.create(noDuty));
+  });
+
   test('rejects an unknown wage basis', async () => {
     await assert.rejects(() => StaffEmployment.create({ ...base(), wageBasis: 'weekly' }));
   });

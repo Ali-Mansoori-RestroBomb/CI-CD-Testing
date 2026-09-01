@@ -27,13 +27,19 @@ describe('HR route gates', () => {
     );
   });
 
-  test('writing employment details is owner-only, because it carries wages', () => {
+  // REVERSED DELIBERATELY. This asserted the whole endpoint was owner-only.
+  // It is now owner-or-manager, because a manager sets someone up and edits
+  // their duty pattern. Pay did not open up with it — the wage guard moved
+  // INTO the controller, where it can refuse a per-field change a route gate
+  // cannot see. That guard is covered in staffEmployment.controller.test.js
+  // ('manager access to employment').
+  test('writing employment details is open to owner or manager', () => {
     const chain = names(`${R}/hr/people/:staffId`, 'PUT');
     assert.ok(chain, 'people upsert route is not mounted');
     assert.ok(chain.includes('authenticate'), 'people upsert is unauthenticated');
-    assert.equal(
-      chain.includes('enforceModulePermissions'), false,
-      'people upsert must be owner-only — it accepts wageBasis and wageAmount'
+    assert.ok(
+      chain.includes('enforceModulePermissions'),
+      'people upsert should be owner-or-manager; pay is guarded in the controller'
     );
   });
 
