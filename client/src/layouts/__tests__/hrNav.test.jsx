@@ -30,8 +30,8 @@ describe('HR nav links — flag gate', () => {
     expect(hrLinks(growth({ hrms: false }))).toEqual([]);
   });
 
-  it('shows both links when flags.hrms is on', () => {
-    expect(hrLinks(growth({ hrms: true }))).toEqual(['/hr/attendance', '/hr/people']);
+  it('shows all three links when flags.hrms is on', () => {
+    expect(hrLinks(growth({ hrms: true }))).toEqual(['/hr/attendance', '/hr/people', '/hr/adjustments']);
   });
 
   it('stays hidden on a tier without the hr plan feature, flag or not', () => {
@@ -52,6 +52,38 @@ describe('HR nav links — flag gate', () => {
       const before = landingPathFor(growth(), role);
       const after = landingPathFor(growth({ hrms: true }), role);
       expect(after, `landing moved for "${role}"`).toBe(before);
+    }
+  });
+});
+
+describe('Adjustments nav link', () => {
+  const growth = (flags) => ({ segment: 'restro', plan: { tier: 'growth', isActive: true }, ...(flags ? { flags } : {}) });
+  const link = (restaurant, role = 'owner') =>
+    buildSidebarGroups(restaurant, role)
+      .flatMap((g) => g.links)
+      .find((l) => l.to === '/hr/adjustments');
+
+  it('is absent when flags.hrms is unset', () => {
+    expect(link(growth())).toBeUndefined();
+  });
+
+  it('appears for an owner once the outlet is flagged on', () => {
+    expect(link(growth({ hrms: true }))).toBeTruthy();
+  });
+
+  it('appears for a manager too — they record advances, the owner approves', () => {
+    expect(link(growth({ hrms: true }), 'manager')).toBeTruthy();
+  });
+
+  it('is not offered to a role the server would refuse', () => {
+    for (const role of ['kitchen', 'cashier', 'captain', 'accountant', 'supervisor']) {
+      expect(link(growth({ hrms: true }), role), `role "${role}" must not see it`).toBeUndefined();
+    }
+  });
+
+  it('does not move the landing page when the flag flips on', () => {
+    for (const role of ['owner', 'manager']) {
+      expect(landingPathFor(growth({ hrms: true }), role)).toBe(landingPathFor(growth(), role));
     }
   });
 });
