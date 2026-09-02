@@ -5,6 +5,30 @@ import path from 'node:path';
 const FILE = 'oplog.jsonl';
 
 /**
+ * Everything a stored record may carry besides the bookkeeping fields this module
+ * owns (`seq`, `receivedAt`, `drainedAt`). `append()` builds the stored record from
+ * exactly this list — never by spreading the caller's object — because a caller
+ * (a route handler, or a future path that reconstructs an op from a catch-up entry
+ * for a re-post) sending a `drainedAt` of its own would otherwise be stored
+ * verbatim: `pendingDrain()` would skip that op for ever, and the order it
+ * describes would be logged, cooked, printed and settled while never reaching the
+ * cloud. This is the one place that decides what's durable; it must not trust the
+ * shape of whatever is handed to it.
+ */
+const ENVELOPE_FIELDS = [
+  'clientOpId', 'opType', 'ref', 'targetOrderId', 'tableId', 'targetTableId',
+  'deviceId', 'clientTs', 'payload', 'staffId', 'staffRole',
+];
+
+function pickEnvelope(op) {
+  const picked = {};
+  for (const key of ENVELOPE_FIELDS) {
+    if (op[key] !== undefined) picked[key] = op[key];
+  }
+  return picked;
+}
+
+/**
  * The shift's orders, as an append-only file.
  *
  * JSON Lines rather than a database: `node:sqlite` does not exist on the pinned Node
@@ -22,11 +46,16 @@ export function createOpLog({ dir }) {
   const file = path.join(dir, FILE);
   let entries = [];
   let byId = new Map();
+  // Whether the file, as last known, ends in a newline (or is empty/absent). A
+  // power cut mid-write can leave the file WITHOUT its trailing newline — see
+  // `write()` below for why that matters and what this flag does about it.
+  let terminated = true;
 
   const load = () => {
     entries = []; byId = new Map();
     let raw = '';
-    try { raw = fs.readFileSync(file, 'utf8'); } catch { return; }
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { terminated = true; return; }
+    terminated = raw.length === 0 || raw.endsWith('\n');
     for (const line of raw.split('\n')) {
       if (!line.trim()) continue;
       let parsed;
@@ -36,6 +65,16 @@ export function createOpLog({ dir }) {
       if (!parsed?.clientOpId) continue;
       const existing = byId.get(parsed.clientOpId);
       if (existing) { Object.assign(existing, parsed); continue; }
+      // A line with no `opType` is a bookkeeping MARKER (markDrained's own write
+      // is exactly `{clientOpId, seq, drainedAt}`, no opType), not a full op. If
+      // it arrives here with nothing already in byId to merge into — the op line
+      // itself never made it to disk, whether to this same torn-write hazard or
+      // any other loss — promoting it to a first-class entry would create a
+      // ghost: an itemless "order" with no opType/payload/ref/deviceId that
+      // opToOrder() still happily renders, handed to every screen that calls
+      // GET /hub/ops. Drop it instead: it is a marker for something already
+      // gone, not a stored op to recover.
+      if (!parsed.opType) continue;
       entries.push(parsed);
       byId.set(parsed.clientOpId, parsed);
     }
@@ -43,7 +82,16 @@ export function createOpLog({ dir }) {
 
   const write = (record) => {
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+    // If the file's current tail is NOT terminated (a power cut left a torn,
+    // newline-less line behind — see the torn-final-line test), a plain append
+    // would concatenate this write onto that garbled tail: one unparseable
+    // physical line, and on the NEXT restart both records are lost, not just
+    // the torn one. A leading newline here closes off the torn tail as its own
+    // (still unparseable, but ISOLATED) line, so only the truly torn record is
+    // ever lost — never the one written after it.
+    const prefix = terminated ? '' : '\n';
+    fs.appendFileSync(file, `${prefix}${JSON.stringify(record)}\n`, { mode: 0o600 });
+    terminated = true;
   };
 
   load();
@@ -53,14 +101,21 @@ export function createOpLog({ dir }) {
       if (!op?.clientOpId) throw new Error('op requires a clientOpId');
       const existing = byId.get(op.clientOpId);
       if (existing) return existing;
-      const record = { ...op, seq: entries.length + 1, receivedAt: new Date().toISOString() };
+      const record = { ...pickEnvelope(op), seq: entries.length + 1, receivedAt: new Date().toISOString() };
       write(record);
       entries.push(record);
       byId.set(record.clientOpId, record);
       return record;
     },
     all() { return entries.slice(); },
-    since(seq) { return entries.filter((e) => e.seq > Number(seq || 0)); },
+    since(seq) {
+      // A garbage `?since=` (non-numeric, or absent) must fall back to "everything",
+      // not silently to "nothing": `Number('abc') > x` is always false, and a screen
+      // reading an empty catch-up would believe itself caught up when it is not.
+      const n = Number(seq);
+      const from = Number.isFinite(n) ? n : 0;
+      return entries.filter((e) => e.seq > from);
+    },
     pendingDrain() { return entries.filter((e) => !e.drainedAt); },
     /** Record that these ops reached the cloud. Appended, not rewritten — the file stays append-only. */
     markDrained(clientOpIds) {

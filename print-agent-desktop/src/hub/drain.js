@@ -40,6 +40,18 @@ const DEFAULT_BATCH_SIZE = 100;
  * keep real headroom under 1MB. That global limit lives in server/src/app.js and
  * is not this file's to change; if it ever needs to move, this margin has to
  * move with it.
+ *
+ * Residual case this batching does NOT defend against: a SINGLE op whose own
+ * serialised size already exceeds the cap would still be sent alone and still
+ * 413 forever, since a batch always contains at least one op (see
+ * `makeBatches` below). In practice this is bounded from the other end: the
+ * hub's own intake, `POST /hub/ops` (print-agent-desktop/src/hub/api.js), runs
+ * `express.json({ limit: '1mb' })` — an op this large could never have been
+ * accepted onto the log in the first place. Not a hard guarantee (the drain
+ * request wraps the op in `{"ops":[...]}`, a few bytes of overhead an op
+ * accepted right at the 1MB edge would not have paid), but it is why this case
+ * is a theoretical residual rather than a real one worth engineering around
+ * here.
  */
 const DEFAULT_MAX_BATCH_BYTES = 700_000;
 
