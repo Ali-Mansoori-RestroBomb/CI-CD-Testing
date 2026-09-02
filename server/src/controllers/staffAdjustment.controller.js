@@ -12,6 +12,20 @@ function assertRestaurantMatch(req) {
   return restaurantId;
 }
 
+/**
+ * The one place an error in this file becomes a status code.
+ *
+ * All five handlers reach the same collection through `doc.save()` or
+ * `create()`, so a malformed payload is the caller's fault in every one of
+ * them — not only in `recordAdjustment`, where the catch happened to be
+ * written first. Five copies of the block is how the fifth one gets forgotten.
+ */
+function respondToError(err, res, next) {
+  if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
+  if (err.name === 'ValidationError') return res.status(400).json({ error: err.message });
+  return next(err);
+}
+
 /** Every row for one person, so a balance can be derived from its own history. */
 const rowsFor = (restaurantId, staffId) =>
   StaffAdjustment.find({ restaurantId, staffId }).lean();
@@ -65,9 +79,7 @@ export async function recordAdjustment(req, res, next) {
 
     return res.json(doc.toObject());
   } catch (err) {
-    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
-    if (err.name === 'ValidationError') return res.status(400).json({ error: err.message });
-    return next(err);
+    return respondToError(err, res, next);
   }
 }
 
@@ -103,8 +115,7 @@ export async function listAdjustments(req, res, next) {
 
     return res.json({ rows, balances });
   } catch (err) {
-    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
-    return next(err);
+    return respondToError(err, res, next);
   }
 }
 
@@ -144,8 +155,7 @@ export async function approveAdjustment(req, res, next) {
     await doc.save();
     return res.json(doc.toObject());
   } catch (err) {
-    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
-    return next(err);
+    return respondToError(err, res, next);
   }
 }
 
@@ -167,8 +177,7 @@ export async function rejectAdjustment(req, res, next) {
     await doc.save();
     return res.json(doc.toObject());
   } catch (err) {
-    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
-    return next(err);
+    return respondToError(err, res, next);
   }
 }
 
@@ -191,8 +200,7 @@ export async function voidAdjustment(req, res, next) {
     await doc.save();
     return res.json(doc.toObject());
   } catch (err) {
-    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
-    return next(err);
+    return respondToError(err, res, next);
   }
 }
 
@@ -220,7 +228,6 @@ export async function markIncentivePaid(req, res, next) {
     await doc.save();
     return res.json(doc.toObject());
   } catch (err) {
-    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
-    return next(err);
+    return respondToError(err, res, next);
   }
 }

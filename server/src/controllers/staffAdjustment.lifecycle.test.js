@@ -158,6 +158,23 @@ describe('over-recovery', () => {
   });
 });
 
+// recordAdjustment turned a Mongoose ValidationError into a 400; the four
+// lifecycle handlers write through the same doc.save() and did not, so a
+// malformed payload 500'd instead. One shared catch, so the fifth handler
+// cannot be the one that forgets.
+describe('a malformed payload is the caller\'s fault, not a server error', () => {
+  test('approve refuses a non-string note with 400 rather than 500ing', async () => {
+    const doc = await pendingRow();
+    const res = mockRes();
+    await ctrl.approveAdjustment(owner(doc._id.toString(), { note: { $set: 1 } }), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.equal(
+      (await StaffAdjustment.findById(doc._id).lean()).approval.status, 'pending',
+      'and nothing is written'
+    );
+  });
+});
+
 describe('rejectAdjustment', () => {
   test('a pending row becomes rejected, with the reason kept', async () => {
     const doc = await pendingRow();
