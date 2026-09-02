@@ -76,8 +76,42 @@ describe('hub auth', () => {
   test('no snapshot means nobody can log in, rather than everybody', async () => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-auth-empty-'));
     try {
-      assert.equal(await createAuth({ snapshotDir: empty }).login('c@x.com', PASSWORD), null);
+      // Uses the dummy plaintext itself, not a wrong password: if the `!member` guard
+      // is ever dropped, `bcrypt.compare('dummy-for-constant-time', DUMMY_HASH)` would
+      // return true and this would wrongly grant a session with no snapshot at all.
+      assert.equal(await createAuth({ snapshotDir: empty }).login('anyone@x.com', 'dummy-for-constant-time'), null);
     } finally { fs.rmSync(empty, { recursive: true, force: true }); }
+  });
+
+  test('a member with no usable password hash denies the dummy plaintext specifically', async () => {
+    // DUMMY_HASH is a timing decoy for a MISSING member, never a substitute password
+    // for a member who was FOUND but has an unusable hash. Without the `hasHash` guard,
+    // `member?.passwordHash || DUMMY_HASH` would fall back to DUMMY_HASH for these rows
+    // too, and the literal plaintext below would authenticate as any of them.
+    writeSnapshot(dir, [
+      { id: 'm1', name: 'Missing', email: 'missing@x.com', role: 'cashier' },
+      { id: 'n1', name: 'NullHash', email: 'null@x.com', role: 'cashier', passwordHash: null },
+      { id: 'e1', name: 'EmptyHash', email: 'empty@x.com', role: 'cashier', passwordHash: '' },
+    ]);
+    for (const email of ['missing@x.com', 'null@x.com', 'empty@x.com']) {
+      assert.equal(
+        await auth.login(email, 'dummy-for-constant-time'),
+        null,
+        `${email} must not authenticate via the dummy hash`,
+      );
+    }
+  });
+
+  test('an ambiguous email denies without granting access, distinguishably from a plain rejection', async () => {
+    writeSnapshot(dir, [
+      { id: 'd1', name: 'Dup1', email: 'dup@x.com', role: 'cashier', passwordHash: bcrypt.hashSync(PASSWORD, 8) },
+      { id: 'd2', name: 'Dup2', email: 'dup@x.com', role: 'cashier', passwordHash: bcrypt.hashSync(PASSWORD, 8) },
+    ]);
+    const r = await auth.login('dup@x.com', PASSWORD);
+    assert.notEqual(r, null, 'an ambiguous match must be distinguishable from an ordinary rejection');
+    assert.equal(r.token, undefined, 'must not grant a session');
+    assert.equal(r.user, undefined, 'must not grant a session');
+    assert.equal(r.error, 'ambiguous');
   });
 
   test('a wrong password costs about as long as an unknown user', async () => {

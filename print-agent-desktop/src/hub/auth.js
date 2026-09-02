@@ -23,25 +23,46 @@ const DUMMY_HASH = bcrypt.hashSync('dummy-for-constant-time', 8);
  * is replayable here.
  */
 export function createAuth({ snapshotDir, ttlMs = DEFAULT_TTL_MS, now = () => Date.now() }) {
+  // Deliberate: a session is never re-checked against the snapshot after it is issued,
+  // so it outlives a staff deactivation or password change until its TTL lapses or the
+  // device logs out explicitly. Re-reading the snapshot on every request would buy
+  // little — a stale session during a live outage is a rare, bounded-by-TTL case — for
+  // the cost of a filesystem read on every authenticated call.
   const sessions = new Map(); // token -> { user, expiresAt }
+
+  const AMBIGUOUS = Symbol('ambiguous-identifier');
 
   const findMember = (identifier) => {
     const snap = readSnapshot(snapshotDir);
     if (!snap) return null;
     const id = String(identifier || '').trim().toLowerCase();
     if (!id) return null;
-    return (snap.staff || []).find(
+    const matches = (snap.staff || []).filter(
       (s) => String(s.email || '').toLowerCase() === id || String(s.phone || '') === id,
-    ) || null;
+    );
+    // The cloud rejects a duplicate email at signup (409 STAFF_EMAIL_AMBIGUOUS); the
+    // snapshot is a point-in-time copy and can still contain one if two staff share an
+    // address. Picking the first array entry would resolve by silent, unstable order —
+    // deny instead, distinguishably, so a caller can tell a staff member why they can't
+    // get in rather than just saying "wrong password".
+    if (matches.length > 1) return AMBIGUOUS;
+    return matches[0] || null;
   };
 
   return {
     async login(identifier, password) {
-      const member = findMember(identifier);
-      // Always run a comparison, even on a miss: returning instantly for an unknown
-      // email tells anyone on the shop wifi which staff addresses are real.
-      const ok = await bcrypt.compare(String(password || ''), member?.passwordHash || DUMMY_HASH);
-      if (!member || !ok) return null;
+      const found = findMember(identifier);
+      const ambiguous = found === AMBIGUOUS;
+      const member = ambiguous ? null : found;
+      const hasHash = typeof member?.passwordHash === 'string' && member.passwordHash.length > 0;
+      // Always run exactly one bcrypt comparison — on an unknown identifier, an
+      // ambiguous one, or a member whose hash is missing/null/empty — so returning
+      // early never leaks over shop wifi which identifiers are real. DUMMY_HASH is a
+      // timing decoy only: it must never itself be treated as a matched row's password,
+      // or anyone who knows the literal plaintext could log in as any hashless account.
+      const ok = await bcrypt.compare(String(password || ''), hasHash ? member.passwordHash : DUMMY_HASH);
+      if (ambiguous) return { error: 'ambiguous' };
+      if (!member || !hasHash || !ok) return null;
 
       const token = crypto.randomBytes(32).toString('hex');
       const { passwordHash, ...user } = member;
