@@ -58,10 +58,37 @@ class WebAppActivity : AppCompatActivity() {
         web.loadUrl(config.serverUrl)
     }
 
+    override fun onResume() {
+        super.onResume()
+        live = this
+    }
+
     override fun onPause() {
+        if (live === this) live = null
         super.onPause()
         // Flush so a cookie set moments ago is visible to the native HTTP client.
         CookieManager.getInstance().flush()
+    }
+
+    private fun evaluate(script: String) = web.post { web.evaluateJavascript(script, null) }
+
+    companion object {
+        /**
+         * The one live instance, so the service can drive the screen it is already
+         * looking at. Null when the app is backgrounded — and that is correct, not a
+         * bug: a voice command with no visible dashboard has no screen to navigate,
+         * and the cart change it triggered is applied server-side regardless.
+         */
+        @Volatile private var live: WebAppActivity? = null
+
+        fun runScript(context: android.content.Context, script: String) {
+            val activity = live
+            if (activity == null) {
+                android.util.Log.i("ChotuWeb", "no live dashboard — skipping navigation")
+                return
+            }
+            activity.evaluate(script)
+        }
     }
 
     @Suppress("DEPRECATION")

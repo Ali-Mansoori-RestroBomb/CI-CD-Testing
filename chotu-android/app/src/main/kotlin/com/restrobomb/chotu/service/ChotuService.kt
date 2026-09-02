@@ -158,9 +158,14 @@ class ChotuService : LifecycleService() {
     }
 
     private fun applyAction(action: VoiceAction?) {
-        // v1 applies actions through the existing web POS in the WebView (next task).
-        // Logged here so a hardware test can see the round trip completed.
-        android.util.Log.i("ChotuService", "action=${action?.action} transcript=${action?.transcript}")
+        android.util.Log.i(TAG, "action=${action?.action} transcript=${action?.transcript}")
+
+        // Only screen-changing actions navigate. Everything else — adds, punches,
+        // totals — is already applied by the web POS itself once it is on the right
+        // screen, so yanking the view would only get in the way.
+        val nav = com.restrobomb.chotu.ui.navForAction(action, config.restaurantId) ?: return
+        val script = com.restrobomb.chotu.ui.stashAndNavigateScript(nav, config.restaurantId)
+        com.restrobomb.chotu.ui.WebAppActivity.runScript(this, script)
     }
 
     private fun stopPipeline() {
@@ -265,6 +270,7 @@ class ChotuService : LifecycleService() {
             )
         }
 
+        private const val TAG = "ChotuService"
         private const val MODEL_RATE = 16000
         /** Conservative until measured in a real kitchen; metrics.md's 0.30 is superseded. */
         private const val WAKE_THRESHOLD = 0.7f
