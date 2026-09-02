@@ -91,4 +91,34 @@ describe('AdjustmentsPage', () => {
     renderPage();
     expect(await screen.findByText(/no outstanding/i)).toBeInTheDocument();
   });
+
+  // Review finding: the server (staffAdjustment.controller.js:96) omits
+  // anyone from `balances` whose advanceOutstanding and incentiveOwed are
+  // both zero — including someone who fully repaid an advance. Without a
+  // second way in, that person's ledger becomes unreachable from the UI the
+  // moment they're settled, which is exactly when a dispute is most likely
+  // to ask for it. Sunita/S2 here has two approved rows (a 3000 advance,
+  // fully repaid) that net to zero, so she is deliberately absent from
+  // `balances` — same shape the real server would return.
+  test('a settled person is still reachable, and their ledger shows their rows', async () => {
+    hrApi.listAdjustments.mockResolvedValue({
+      rows: [
+        { _id: 'B1', staffId: 'S1', kind: 'advance', amount: 5000, paymentMode: 'cash', occurredAt: '2026-09-01T00:00:00.000Z', approval: { status: 'approved' }, voided: { isVoided: false }, paidAt: null },
+        { _id: 'B2', staffId: 'S2', kind: 'advance', amount: 3000, paymentMode: 'cash', occurredAt: '2026-08-25T00:00:00.000Z', approval: { status: 'approved' }, voided: { isVoided: false }, paidAt: null },
+        { _id: 'B3', staffId: 'S2', kind: 'repayment', amount: 3000, paymentMode: 'cash', occurredAt: '2026-08-30T00:00:00.000Z', approval: { status: 'approved' }, voided: { isVoided: false }, paidAt: null },
+      ],
+      balances: [{ staffId: 'S1', name: 'Ramesh', advanceOutstanding: 5000, incentiveOwed: 0 }],
+    });
+    renderPage();
+
+    await screen.findByText('Ramesh');
+    const settledEntry = screen.getByText('Sunita');
+    expect(settledEntry).toBeInTheDocument();
+
+    await userEvent.click(settledEntry);
+
+    expect(await screen.findByRole('heading', { name: 'Sunita' })).toBeInTheDocument();
+    expect(screen.getByText('Repayment')).toBeInTheDocument();
+    expect(screen.getAllByText(/3,?000/)).toHaveLength(2);
+  });
 });

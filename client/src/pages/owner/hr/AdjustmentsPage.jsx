@@ -544,6 +544,28 @@ export default function AdjustmentsPage() {
     [rows, ledgerStaffId],
   );
 
+  // The balances table is deliberately non-zero-only — that's what keeps the
+  // primary question ("who owes what right now") uncluttered. But `rows` is
+  // unfiltered, and the server drops anyone from `balances` the instant their
+  // advanceOutstanding and incentiveOwed both hit zero (fully repaid, paid
+  // out, or only ever pending/rejected/voided) — staffAdjustment.controller
+  // .js:96. Without this, that person's history becomes permanently
+  // unreachable from the UI the moment it's settled, which is exactly when a
+  // dispute is most likely to ask for it. Anyone with at least one row who
+  // isn't already a balances row is "settled" and gets a quieter way in.
+  const settledPeople = useMemo(() => {
+    const balanceIds = new Set(balances.map((b) => String(b.staffId)));
+    const seen = new Set();
+    const list = [];
+    for (const r of rows) {
+      const id = String(r.staffId);
+      if (balanceIds.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      list.push({ staffId: r.staffId, name: nameFor(r.staffId) });
+    }
+    return list;
+  }, [rows, balances, nameFor]);
+
   const doApprove = (id) => approveAdjustment(restaurantId, id).then(() => loadAdjustments());
   const doReject = (id, note) => rejectAdjustment(restaurantId, id, note).then(() => loadAdjustments());
   const doVoid = (id, reason) => voidAdjustment(restaurantId, id, reason).then(() => loadAdjustments());
@@ -633,6 +655,26 @@ export default function AdjustmentsPage() {
                 </table>
               </div>
             </Card>
+          )}
+
+          {settledPeople.length > 0 && (
+            <div className="mt-6">
+              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">
+                Settled — no outstanding balance
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                {settledPeople.map((p) => (
+                  <button
+                    key={p.staffId}
+                    type="button"
+                    onClick={() => setLedgerStaffId(p.staffId)}
+                    className="rounded-full border border-gray-200 bg-white px-3 py-1 text-xs text-gray-500 transition hover:border-primary-300 hover:text-primary-700"
+                  >
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
         </>
       )}
