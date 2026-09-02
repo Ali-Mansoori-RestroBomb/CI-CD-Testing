@@ -4,6 +4,8 @@ import { readSnapshot } from './snapshotStore.js';
 import { createLoginLimiter } from './loginLimiter.js';
 import { validateOp, WRITE_ROLES } from './ops.js';
 import { businessToday } from './businessDay.js';
+import { buildActiveByTable } from './tableState.js';
+import { isOfferLiveNow } from './offerTiming.js';
 import { routeAndPrint as realRouteAndPrint } from '../printerRouter.js';
 
 export const HUB_COOKIE = 'rb_hub_auth';
@@ -307,6 +309,46 @@ export function createHubApi({
   router.get(`${RID}/tables/for-order`, ...withSnapshot((snap, _req, res) => res.json(snap.tables)));
 
   router.get(`${RID}/frequent-items`, ...withSnapshot((_snap, _req, res) => res.json([])));
+
+  /**
+   * The dine-in floor. Plan 2A deferred this route "until Plan 2B decides how open
+   * sessions and unsettled orders reach the snapshot"; without it `useSpotMapData` got
+   * `[]` and the spot map rendered ZERO spots, so a dine-in order could not be punched
+   * on the hub at all (Critical #4).
+   *
+   * The response is `getActiveOrdersByTable`'s exact shape —
+   * `{ tables, requireTableOccupancy, waitingCount, waitlist }`, `tables` a bare array
+   * — because the SAME React code runs against the hub and the cloud. `useSpotMapData`
+   * happens to tolerate either `{tables}` or a bare array, but that tolerance must not
+   * be leaned on: a past defect on this branch returned `{tables:[]}` where the cloud
+   * returns a bare array and broke a different consumer with
+   * `tables.find is not a function`.
+   *
+   * `buildActiveByTable` folds this hub's own op-log over the snapshot, so a spot shows
+   * its pre-outage running bill PLUS everything punched on the hub since.
+   */
+  router.get(`${RID}/orders/active-by-table`, ...withSnapshot((snap, _req, res) =>
+    res.json(buildActiveByTable(snap, opLog ? opLog.all() : []))));
+
+  /**
+   * Offers, so a deal can still be applied at the till during an outage.
+   *
+   * `{ offers }`, matching offer.controller.js's `listOffers` exactly — NOT a bare
+   * array. `useSpotMapData` reads `oData?.offers` first, so a bare array would silently
+   * hand it nothing.
+   *
+   * `activeOnly=true` is re-evaluated HERE rather than baked into the snapshot: a
+   * snapshot synced at 9am cannot know whether a 16:00–18:00 happy hour is live at
+   * 17:30, and during an outage there is nothing to re-sync from. Same rule the cloud
+   * applies per request — see offerTiming.js for why that rule is copied rather than
+   * imported.
+   */
+  router.get(`${RID}/offers`, ...withSnapshot((snap, req, res) => {
+    const offers = Array.isArray(snap.offers) ? snap.offers : [];
+    if (req.query.activeOnly !== 'true') return res.json({ offers });
+    const now = new Date();
+    res.json({ offers: offers.filter((o) => o.isActive !== false && isOfferLiveNow(o, now)) });
+  }));
 
   /**
    * The reference this order will carry on every slip and every screen — "A-3".

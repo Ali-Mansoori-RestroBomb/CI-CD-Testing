@@ -5,7 +5,8 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { buildSnapshot, isDesignatedHub, getHubSnapshot } from './hubSnapshot.controller.js';
 
-let mongoServer, Restaurant, Staff, MenuItem, Table;
+let mongoServer, Restaurant, Staff, MenuItem, Table, TableSession, Order, Offer;
+let openTable, openSession, dosa;
 let restaurant, restaurantFlagOff, restaurantInactivePlan, restaurantNoOfflineFeature, restaurantOther;
 const HUB_TOKEN = 'tok-hub';
 const OTHER_TOKEN = 'tok-other';
@@ -61,6 +62,9 @@ before(async () => {
   ({ default: Staff } = await import('../models/Staff.js'));
   ({ default: MenuItem } = await import('../models/MenuItem.js'));
   ({ default: Table } = await import('../models/Table.js'));
+  ({ default: TableSession } = await import('../models/TableSession.js'));
+  ({ default: Order } = await import('../models/Order.js'));
+  ({ default: Offer } = await import('../models/Offer.js'));
 
   restaurant = await Restaurant.create({
     name: 'Snapshot Test', slug: 'snap-' + Date.now(),
@@ -142,6 +146,52 @@ before(async () => {
   await MenuItem.create([
     { restaurantId: restaurant._id, category: 'Beverages', name: 'Cold Coffee', price: 120, isAvailable: true, availabilityMode: 'auto', sortOrder: 2 },
     { restaurantId: restaurant._id, category: 'Beverages', name: 'Lassi', price: 90, isAvailable: true, availabilityMode: 'auto', sortOrder: 1 },
+  ]);
+
+  // Dine-in fixtures for Critical #4: an OPEN session on T7 with two rounds on it, and a
+  // CLOSED one on T3 that must never reach the hub. Without open sessions in the
+  // snapshot the hub had nothing to answer /orders/active-by-table with, so the spot
+  // map rendered zero spots and dine-in could not be punched on the hub at all.
+  openTable = await Table.findOne({ restaurantId: restaurant._id, tableNumber: 7 }).lean();
+  const closedTable = await Table.findOne({ restaurantId: restaurant._id, tableNumber: 3 }).lean();
+  dosa = await MenuItem.findOne({ restaurantId: restaurant._id, name: 'Paneer Tikka' }).lean();
+  openSession = await TableSession.create({
+    restaurantId: restaurant._id, tableId: openTable._id,
+    startedAt: new Date('2026-09-03T12:00:00.000Z'),
+    billRequestedAt: new Date('2026-09-03T13:00:00.000Z'),
+    payment: { status: 'unpaid' },
+    // A real credential on this document — it must never ride out to a shop PC.
+    ownerTokenHash: '$2b$10$fakeSessionOwnerTokenHashXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+  });
+  const closedSession = await TableSession.create({
+    restaurantId: restaurant._id, tableId: closedTable._id,
+    startedAt: new Date('2026-09-03T09:00:00.000Z'), endedAt: new Date('2026-09-03T10:00:00.000Z'),
+  });
+  await Order.create([
+    {
+      restaurantId: restaurant._id, sessionId: openSession._id, tableId: openTable._id,
+      orderNumber: 'ORD-0101', status: 'preparing', orderType: 'dine_in', customerName: 'Riya',
+      total: 480, createdAt: new Date('2026-09-03T12:05:00.000Z'),
+      items: [{ menuItemId: dosa._id, name: 'Paneer Tikka', price: 240, quantity: 2 }],
+    },
+    {
+      restaurantId: restaurant._id, sessionId: closedSession._id, tableId: closedTable._id,
+      orderNumber: 'ORD-0100', status: 'served', orderType: 'dine_in',
+      total: 90, createdAt: new Date('2026-09-03T09:05:00.000Z'),
+      items: [{ name: 'Lassi', price: 90, quantity: 1 }],
+    },
+  ]);
+  await Offer.create([
+    {
+      restaurantId: restaurant._id, label: 'Lunch 10%', type: 'percentage', value: 10,
+      startAt: new Date('2026-01-01T00:00:00.000Z'), endAt: new Date('2030-01-01T00:00:00.000Z'),
+      isActive: true, dailyWindow: { start: 720, end: 900 }, days: [1, 2, 3],
+    },
+    {
+      restaurantId: restaurant._id, label: 'Expired deal', type: 'fixed', value: 50,
+      startAt: new Date('2020-01-01T00:00:00.000Z'), endAt: new Date('2020-02-01T00:00:00.000Z'),
+      isActive: false,
+    },
   ]);
 
   // Fixtures for the route-handler branch coverage below.
@@ -335,6 +385,80 @@ describe('hubSnapshot — buildSnapshot', () => {
     const snap = await buildSnapshot(restaurant._id);
     assert.equal(snap.restaurant.offlineDevices, undefined,
       'it belongs at the top level beside tables/staff, not duplicated into the shop document');
+  });
+
+  /**
+   * Critical #4. Plan 2A deferred `/orders/active-by-table` and `/offers` "until Plan 2B
+   * decides how open sessions and unsettled orders reach the snapshot", and 2B never
+   * did. `useSpotMapData` got `[]` from both, so the spot map rendered ZERO spots and a
+   * dine-in order could not be punched on the hub at all — for the store type the spec
+   * itself nominates as the pilot.
+   */
+  test('carries the OPEN table sessions, and only those', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    assert.ok(Array.isArray(snap.openSessions));
+    assert.equal(snap.openSessions.length, 1, 'a session that has already ended is not a running bill');
+    const [s] = snap.openSessions;
+    assert.equal(s._id, String(openSession._id));
+    assert.equal(s.tableId, String(openTable._id));
+    assert.equal(s.paymentStatus, 'unpaid');
+    assert.ok(s.billRequestedAt, 'the spot map shows "Bill asked" off this');
+  });
+
+  test('an open session carries no ownerTokenHash — the allow-list discipline holds one level down too', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    for (const s of snap.openSessions) {
+      assert.equal(s.ownerTokenHash, undefined, 'a bcrypt session-ownership hash must never reach a shop PC');
+      assert.deepEqual(
+        Object.keys(s).sort(),
+        ['_id', 'billRequestedAt', 'manualDiscountAmount', 'mergedTableIds', 'paymentStatus', 'startedAt', 'tableId'].sort(),
+      );
+    }
+  });
+
+  test('carries the unsettled orders on those sessions, so a table shows its running bill', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    assert.ok(Array.isArray(snap.openOrders));
+    assert.equal(snap.openOrders.length, 1, 'an order on a closed session is already billed and gone');
+    const [o] = snap.openOrders;
+    assert.equal(o.orderNumber, 'ORD-0101');
+    assert.equal(o.sessionId, String(openSession._id));
+    assert.equal(o.total, 480);
+    assert.equal(o.customerName, 'Riya');
+    assert.deepEqual(o.items, [{ menuItemId: String(dosa._id), name: 'Paneer Tikka', price: 240, quantity: 2 }]);
+  });
+
+  test('menu items carry prepTime — the spot map colours a tile overdue off prep + buffer', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    assert.ok(snap.menuItems.every((m) => 'prepTime' in m), 'without it every tile computes a 0-minute allowance');
+  });
+
+  test('carries the offers, field by field, so the POS can apply a deal during an outage', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    assert.ok(Array.isArray(snap.offers));
+    const lunch = snap.offers.find((o) => o.label === 'Lunch 10%');
+    assert.ok(lunch, 'an active offer must be present');
+    assert.equal(lunch.type, 'percentage');
+    assert.equal(lunch.value, 10);
+    assert.deepEqual(lunch.days, [1, 2, 3]);
+    assert.equal(lunch.dailyWindow.start, 720);
+    // startAt/endAt ride along because the hub re-checks the window at REQUEST time —
+    // a snapshot synced this morning cannot decide what is live this evening.
+    assert.ok(lunch.startAt && lunch.endAt);
+  });
+
+  test('an offer carries only the fields the POS evaluates', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    const allowed = [
+      '_id', 'label', 'type', 'value', 'minOrderAmount', 'code', 'itemIds', 'startAt', 'endAt',
+      'isActive', 'maxUses', 'usageCount', 'comboItems', 'comboPrice', 'priceOverrides',
+      'dailyWindow', 'days',
+    ];
+    for (const o of snap.offers) {
+      for (const k of Object.keys(o)) {
+        assert.ok(allowed.includes(k), `unexpected field on an offer: ${k}`);
+      }
+    }
   });
 
   // Same story for the menu: menu.controller.js's listItems (which also answers

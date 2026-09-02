@@ -4,6 +4,9 @@ import Restaurant from '../models/Restaurant.js';
 import Staff from '../models/Staff.js';
 import MenuItem from '../models/MenuItem.js';
 import Table from '../models/Table.js';
+import TableSession from '../models/TableSession.js';
+import Order from '../models/Order.js';
+import Offer from '../models/Offer.js';
 import { hasPlanFeature } from '../config/plans.js';
 
 /** Roles that can actually use the POS. A kitchen screen does not log in to punch. */
@@ -40,6 +43,23 @@ const SETTINGS_ALLOW_LIST = [
   'fastPos', 'deliveryEnabled', 'categoryOrder', 'gstRatePercent', 'categoryColors',
   'discounts', 'charges', 'fastOrderMode', 'fastKeys', 'timezone', 'businessDayStart',
   'operatingHours', 'whatsapp', 'kitchen', 'printerType', 'zonePricing',
+  // A plain boolean the cloud's own getActiveOrdersByTable echoes back on that
+  // response. Named here so the hub's copy of that route can answer honestly rather
+  // than reporting a hard-coded false at every store that has it switched on.
+  'requireTableOccupancy',
+];
+
+/**
+ * Offer fields the POS evaluates when applying a deal — `offerEligibility.js`,
+ * `autoCombos.js` and `OrderScreen.jsx` on the client, plus the date/window/day gates
+ * the hub re-checks at request time. Named field by field like everything else here:
+ * an Offer holds nothing secret today, but nothing about that is guaranteed tomorrow,
+ * and this file's whole discipline is that a new field ships only when someone names it.
+ */
+const OFFER_FIELDS = [
+  'label', 'type', 'value', 'minOrderAmount', 'code', 'itemIds', 'startAt', 'endAt',
+  'isActive', 'maxUses', 'usageCount', 'comboItems', 'comboPrice', 'priceOverrides',
+  'dailyWindow', 'days',
 ];
 
 /**
@@ -90,15 +110,18 @@ export async function buildSnapshot(restaurantId) {
   }
   const r = { ...rest, settings };
 
-  const [menuItems, tables, staff] = await Promise.all([
+  const [menuItems, tables, staff, openSessionRows, offerRows] = await Promise.all([
     // Sorted to match the cloud exactly: menu.controller.js's listItems (which also
     // answers /menu/order-items) sorts { category: 1, sortOrder: 1 }, and
     // table.controller.js's list sorts { tableNumber: 1 }. Without this the hub's
     // /menu/order-items and /tables(/for-order) come back in whatever order Mongo
     // happens to return them in — on a real floor that is a scrambled table picker
     // and a shuffled menu grid, against counter staff working from muscle memory.
+    // `prepTime` rides along for the spot map's overdue colouring: a tile's allowance is
+    // prep + buffer (useSpotMapData's `allowedMinutes`), and without it every occupied
+    // spot computes a zero-minute allowance and goes red immediately.
     MenuItem.find({ restaurantId })
-      .select('name category price priceVariants zonePrices isAvailable availabilityMode courseOrder stationName modifierGroups imageUrl')
+      .select('name category price priceVariants zonePrices isAvailable availabilityMode courseOrder stationName modifierGroups imageUrl prepTime')
       .sort({ category: 1, sortOrder: 1 })
       .lean(),
     Table.find({ restaurantId, isActive: { $ne: false } })
@@ -108,7 +131,29 @@ export async function buildSnapshot(restaurantId) {
     Staff.find({ restaurantId, isActive: true })
       .select('name email phone passwordHash role permissions customRoleId')
       .lean(),
+    // The running bills. `endedAt: null` is the same open-session predicate every
+    // by-table lookup on the cloud uses (and the partial unique index is built on).
+    // `ownerTokenHash` — a real bcrypt credential on this document — is deliberately
+    // not selected.
+    TableSession.find({ restaurantId, endedAt: null })
+      .select('tableId startedAt billRequestedAt payment.status manualDiscount.amount mergedTableIds')
+      .lean(),
+    Offer.find({ restaurantId, isActive: true, endAt: { $gte: new Date() } })
+      .select(OFFER_FIELDS.join(' '))
+      .sort({ startAt: -1 })
+      .lean(),
   ]);
+
+  // The orders ON those sessions — a second round trip because it depends on the first.
+  // Same field set the cloud's own getActiveOrdersByTable selects, minus `customerId`
+  // (it uses that only for a returning-guest lookup the hub cannot do) and plus
+  // `tableId` (the hub folds op-log punches in by table).
+  const openOrderRows = openSessionRows.length
+    ? await Order.find({ restaurantId, sessionId: { $in: openSessionRows.map((s) => s._id) } })
+      .select('orderNumber status sessionId tableId customerName total items createdAt')
+      .sort({ createdAt: -1 })
+      .lean()
+    : [];
 
   // `restaurantId` rides on every roster entry because the cloud's own login
   // response carries it (auth.controller.js's `res.json({ user: { ... } })`, both
@@ -148,10 +193,57 @@ export async function buildSnapshot(restaurantId) {
     .filter((d) => d?.deviceId && d?.label)
     .map((d) => ({ deviceId: String(d.deviceId), label: String(d.label), areaName: d.areaName }));
 
+  /**
+   * The floor's running state, rebuilt field by field like everything else.
+   *
+   * This is the snapshot content Plan 2A deferred and 2B never collected, which left
+   * the hub with nothing to answer `/orders/active-by-table` with — so the spot map
+   * rendered zero spots and dine-in could not be punched on the hub at all
+   * (Critical #4). The hub overlays its own op-log on top of these, so a table shows
+   * its pre-outage bill plus whatever has been punched since.
+   */
+  const openSessions = openSessionRows.map((s) => ({
+    _id: String(s._id),
+    tableId: String(s.tableId),
+    startedAt: s.startedAt,
+    billRequestedAt: s.billRequestedAt,
+    paymentStatus: s.payment?.status === 'paid' ? 'paid' : 'unpaid',
+    manualDiscountAmount: s.manualDiscount?.amount ?? null,
+    mergedTableIds: (s.mergedTableIds || []).map(String),
+  }));
+
+  const openOrders = openOrderRows.map((o) => ({
+    _id: String(o._id),
+    orderNumber: o.orderNumber,
+    status: o.status,
+    sessionId: String(o.sessionId),
+    tableId: o.tableId ? String(o.tableId) : null,
+    customerName: o.customerName || null,
+    total: o.total,
+    createdAt: o.createdAt,
+    // Named, not spread: an order line also carries `openItemBy`, aggregator ids and
+    // per-line bill adjustments the POS has no use for on a hub.
+    items: (o.items || []).map((it) => ({
+      menuItemId: it.menuItemId ? String(it.menuItemId) : null,
+      name: it.name,
+      quantity: it.quantity,
+      price: it.price,
+    })),
+  }));
+
+  const offers = offerRows.map((o) => {
+    const out = { _id: String(o._id) };
+    for (const k of OFFER_FIELDS) if (o[k] !== undefined) out[k] = o[k];
+    return out;
+  });
+
   const body = {
     generatedAt: new Date().toISOString(),
     restaurant: r,
     offlineDevices,
+    openSessions,
+    openOrders,
+    offers,
     categories: [...new Set(menuItems.map((m) => m.category).filter(Boolean))],
     menuItems,
     tables,
