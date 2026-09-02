@@ -105,6 +105,13 @@ export async function listAdjustments(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
 
+    // Deliberately UNPAGINATED, unlike listExpenses.
+    //
+    // The balance is derived from the whole history, so a page of it is not a
+    // balance — a `skip`/`limit` here would quietly compute what someone owes
+    // from the most recent 25 rows. The volume justifies it: a restaurant
+    // records a handful of advances a month, not a stream of orders.
+    //
     // ONE query for every row, then group in memory — never a query per person.
     const [rows, staff] = await Promise.all([
       StaffAdjustment.find({ restaurantId }).sort({ occurredAt: -1 }).lean(),

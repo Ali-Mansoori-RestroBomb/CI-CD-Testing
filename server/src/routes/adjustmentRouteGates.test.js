@@ -27,6 +27,18 @@ const OWNER_OR_MANAGER = [
   [`${R}/hr/adjustments`, 'POST'],
 ];
 
+/**
+ * authenticate · authorize('owner') · requireOutletMatch · requireHrFlag ·
+ * requireActivePlan · requirePlanFeature('hr') · validateObjectId('id') · handler
+ *
+ * The count is asserted because the checks above cannot be. `authorize('owner')`
+ * is an anonymous closure, so a downgrade to a bare `[authenticate]` chain still
+ * satisfies "authenticate is present" and "enforceModulePermissions is absent" —
+ * it would look owner-only while being open to every logged-in role. Dropping
+ * the authorize drops one entry, and that is visible.
+ */
+const OWNER_ONLY_CHAIN_LENGTH = 8;
+
 describe('adjustment route gates', () => {
   test('approve, reject, void and mark-paid are owner-only', () => {
     for (const [path, method] of OWNER_ONLY) {
@@ -36,6 +48,10 @@ describe('adjustment route gates', () => {
       assert.equal(
         chain.includes('enforceModulePermissions'), false,
         `${method} ${path} is gated for owner-or-manager; it must be owner-only`
+      );
+      assert.equal(
+        chain.length, OWNER_ONLY_CHAIN_LENGTH,
+        `${method} ${path} has ${chain.length} middlewares, expected ${OWNER_ONLY_CHAIN_LENGTH}: ${chain.join(' · ')}`
       );
     }
   });
