@@ -242,11 +242,16 @@ async function recordOutcome(restaurantId, clientOpId, fields) {
  * construct; everything past that point is this one function, not a copy of it —
  * a second implementation of replay is the one change that could reintroduce
  * duplicate orders, which is the failure this whole design exists to prevent.
+ *
+ * `ops` defaults to `req.body?.ops` — the shape both the staff replay route and the
+ * hub's own drain send. `hubRecovery.controller.js` is a third caller: it parses ops
+ * out of an uploaded file rather than a JSON body, so it passes the array directly
+ * instead of faking one onto `req.body`.
  */
-export async function replayOpsFor(req, restaurantId) {
-  const ops = Array.isArray(req.body?.ops) ? req.body.ops : [];
+export async function replayOpsFor(req, restaurantId, ops = req.body?.ops) {
+  const list = Array.isArray(ops) ? ops : [];
   const results = [];
-  for (const op of ops) {
+  for (const op of list) {
     const clientOpId = op?.clientOpId;
     if (!clientOpId || !op?.opType) {
       results.push({ clientOpId: clientOpId || null, status: 'error', error: 'missing clientOpId/opType' });

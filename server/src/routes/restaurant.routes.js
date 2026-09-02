@@ -1,4 +1,5 @@
 import express from 'express';
+import multer from 'multer';
 import { requireOwner, requireOwnerOrManager, requireRestaurant, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import * as restaurantController from '../controllers/restaurant.controller.js';
@@ -10,8 +11,13 @@ import { cancelOrder, voidOrderItem, decrementOrderItem, addOrderRound, updateOr
 import kioskRoutes from './kiosk.routes.js';
 import { listPosDevices, setPosDeviceArea } from '../controllers/posDevices.controller.js';
 import { getHub, setHub } from '../controllers/hubDesignation.controller.js';
+import { recoverFromLog } from '../controllers/hubRecovery.controller.js';
 
 const router = express.Router();
+
+// Memory storage, 5 MB. A shift's op-log is tens of KB; a file larger than this is not
+// one of ours and is better refused than read into the API process.
+const oplogUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 router.get('/me', requireRestaurant, restaurantController.getMe);
 router.patch('/me/onboarding', requireOwnerOrManager, restaurantController.updateOnboarding);
@@ -80,6 +86,10 @@ router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantContr
 // state through the API, even though nothing else about offline mode would work for it.
 router.get('/me/hub', requireRestaurant, requireActivePlan, requirePlanFeature('offlineMode'), getHub);
 router.put('/me/hub', requireOwnerOrManager, requireActivePlan, requirePlanFeature('offlineMode'), setHub);
+// Recovery from a dead hub's op-log file (Task 8). Owner-only — this is a last-resort
+// restore of a shift's takings, not a routine operational action.
+router.post('/me/hub/recover', requireOwner, requireActivePlan, requirePlanFeature('offlineMode'),
+  oplogUpload.single('oplog'), recoverFromLog);
 
 // ── Kitchen screens (Android TV KDS pairing — Task 5) ──
 router.get('/me/kds-devices', requireOwnerOrManager, restaurantController.getKdsDevices);
