@@ -138,11 +138,46 @@ describe('AdjustmentsPage', () => {
     await screen.findByText('Ramesh');
     const settledEntry = screen.getByText('Sunita');
     expect(settledEntry).toBeInTheDocument();
+    expect(screen.getByText(/settled/i)).toBeInTheDocument();
+    expect(screen.queryByText(/awaiting approval/i)).not.toBeInTheDocument();
 
     await userEvent.click(settledEntry);
 
     expect(await screen.findByRole('heading', { name: 'Sunita' })).toBeInTheDocument();
     expect(screen.getByText('Repayment')).toBeInTheDocument();
     expect(screen.getAllByText(/3,?000/)).toHaveLength(2);
+  });
+
+  // Review finding: "Settled — no outstanding balance" swept up anyone with
+  // no non-zero balance, INCLUDING someone whose only row is still pending.
+  // A pending advance counts toward nothing yet; it has not been settled, it
+  // has not been decided. Filing it under "settled" is a false headline on a
+  // money screen.
+  test('someone whose only row is still pending is awaiting approval, not settled', async () => {
+    hrApi.listAdjustments.mockResolvedValue(payload());
+    renderPage();
+    await screen.findByText('Ramesh');
+    expect(screen.getByText(/awaiting approval/i)).toBeInTheDocument();
+    expect(screen.queryByText(/settled/i)).not.toBeInTheDocument();
+  });
+
+  // The manager view is where the mislabel actually bit: the pending queue is
+  // owner-only, so "Settled" was the ONLY thing this page said about an
+  // advance the manager had just recorded.
+  test('a manager who just recorded an advance is told it is awaiting approval', async () => {
+    setMockUser({ restaurantId: 'rest1', role: 'manager' });
+    hrApi.listAdjustments.mockResolvedValue({
+      rows: [
+        { _id: 'M1', staffId: 'S2', kind: 'advance', amount: 5000, paymentMode: 'cash', occurredAt: '2026-09-02T00:00:00.000Z', approval: { status: 'pending' }, voided: { isVoided: false }, paidAt: null },
+      ],
+      balances: [],
+    });
+    renderPage();
+
+    expect(await screen.findByText(/awaiting approval/i)).toBeInTheDocument();
+    expect(screen.getByText('Sunita')).toBeInTheDocument();
+    expect(screen.queryByText(/settled/i)).not.toBeInTheDocument();
+    // The owner-only approval queue stays hidden — that part was correct.
+    expect(screen.queryByText(/^pending approval$/i)).not.toBeInTheDocument();
   });
 });

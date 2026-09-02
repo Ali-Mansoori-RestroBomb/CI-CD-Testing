@@ -501,6 +501,32 @@ function RecordDrawer({ restaurantId, people, onClose, onSaved }) {
   );
 }
 
+/**
+ * A quiet way into the ledger of someone the balances table does not list.
+ * Two of these render, with different titles, because "no balance" has two
+ * quite different causes and only one of them is settlement.
+ */
+function LedgerShortcuts({ title, people, onOpen }) {
+  if (people.length === 0) return null;
+  return (
+    <div className="mt-6">
+      <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">{title}</h2>
+      <div className="flex flex-wrap gap-2">
+        {people.map((p) => (
+          <button
+            key={p.staffId}
+            type="button"
+            onClick={() => onOpen(p.staffId)}
+            className="rounded-full border border-gray-200 bg-white px-3 py-1 text-xs text-gray-500 transition hover:border-primary-300 hover:text-primary-700"
+          >
+            {p.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function AdjustmentsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
@@ -565,25 +591,33 @@ export default function AdjustmentsPage() {
 
   // The balances table is deliberately non-zero-only — that's what keeps the
   // primary question ("who owes what right now") uncluttered. But `rows` is
-  // unfiltered, and the server drops anyone from `balances` the instant their
-  // advanceOutstanding and incentiveOwed both hit zero (fully repaid, paid
-  // out, or only ever pending/rejected/voided) — staffAdjustment.controller
-  // .js:96. Without this, that person's history becomes permanently
-  // unreachable from the UI the moment it's settled, which is exactly when a
-  // dispute is most likely to ask for it. Anyone with at least one row who
-  // isn't already a balances row is "settled" and gets a quieter way in.
-  const settledPeople = useMemo(() => {
+  // unfiltered, and the server drops anyone from `balances` the instant all
+  // three of their figures hit zero (fully repaid, paid out, or only ever
+  // pending/rejected/voided) — staffAdjustment.controller.js. Without this,
+  // that person's history becomes permanently unreachable from the UI the
+  // moment it's settled, which is exactly when a dispute is most likely to
+  // ask for it.
+  //
+  // Two groups, not one. Calling everybody here "settled" was a false
+  // headline: a person whose only row is a PENDING advance has settled
+  // nothing — the row simply counts toward no balance until an owner acts on
+  // it. And the approval queue above is owner-only, so for a MANAGER that
+  // word was the only thing this page said about an advance they had just
+  // recorded.
+  const { awaitingPeople, settledPeople } = useMemo(() => {
     const balanceIds = new Set(balances.map((b) => String(b.staffId)));
+    const pendingIds = new Set(pendingRows.map((r) => String(r.staffId)));
     const seen = new Set();
-    const list = [];
+    const awaiting = [];
+    const settled = [];
     for (const r of rows) {
       const id = String(r.staffId);
       if (balanceIds.has(id) || seen.has(id)) continue;
       seen.add(id);
-      list.push({ staffId: r.staffId, name: nameFor(r.staffId) });
+      (pendingIds.has(id) ? awaiting : settled).push({ staffId: r.staffId, name: nameFor(r.staffId) });
     }
-    return list;
-  }, [rows, balances, nameFor]);
+    return { awaitingPeople: awaiting, settledPeople: settled };
+  }, [rows, balances, pendingRows, nameFor]);
 
   const doApprove = (id) => approveAdjustment(restaurantId, id).then(() => loadAdjustments());
   const doReject = (id, note) => rejectAdjustment(restaurantId, id, note).then(() => loadAdjustments());
@@ -681,25 +715,16 @@ export default function AdjustmentsPage() {
             </Card>
           )}
 
-          {settledPeople.length > 0 && (
-            <div className="mt-6">
-              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">
-                Settled — no outstanding balance
-              </h2>
-              <div className="flex flex-wrap gap-2">
-                {settledPeople.map((p) => (
-                  <button
-                    key={p.staffId}
-                    type="button"
-                    onClick={() => setLedgerStaffId(p.staffId)}
-                    className="rounded-full border border-gray-200 bg-white px-3 py-1 text-xs text-gray-500 transition hover:border-primary-300 hover:text-primary-700"
-                  >
-                    {p.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          <LedgerShortcuts
+            title="Awaiting approval — nothing counted yet"
+            people={awaitingPeople}
+            onOpen={setLedgerStaffId}
+          />
+          <LedgerShortcuts
+            title="Settled — no outstanding balance"
+            people={settledPeople}
+            onOpen={setLedgerStaffId}
+          />
         </>
       )}
 
