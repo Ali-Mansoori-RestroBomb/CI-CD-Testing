@@ -6,6 +6,7 @@ import {
   startKdsPairing, claimKdsPairing,
 } from '../controllers/pairing.controller.js';
 import { getAgentAssignments } from '../controllers/agentAssignments.controller.js';
+import { getBundleManifest, getBundleFile } from '../controllers/dashboardBundle.controller.js';
 
 /**
  * Shared options for both claim endpoints' rate limiters. Each device kind gets its OWN
@@ -31,6 +32,13 @@ restaurantPairingRouter.post('/pair/start', requireOwnerOrManager, startPairing)
 export const publicPairingRouter = express.Router();
 publicPairingRouter.post('/pair/claim', claimRateLimit, claimPairing);
 publicPairingRouter.get('/version', getAgentVersion);
+/**
+ * The dashboard build, for a hub to serve during an outage. Unauthenticated for the
+ * same reason /version is: an agent needs it before it can prove anything, and the
+ * contents are the public dashboard bundle that any browser can already download.
+ */
+publicPairingRouter.get('/dashboard-bundle/manifest', getBundleManifest);
+publicPairingRouter.get('/dashboard-bundle/file', getBundleFile);
 /**
  * Not owner-authenticated: the caller is the agent itself, holding the agentToken
  * it was issued at pairing. It carries no owner session and cannot reach
