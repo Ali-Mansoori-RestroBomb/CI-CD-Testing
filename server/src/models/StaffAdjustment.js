@@ -20,8 +20,8 @@ export const PAYMENT_MODES = ['cash', 'upi', 'bank'];
  */
 const StaffAdjustmentSchema = new Schema(
   {
-    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true, index: true },
-    staffId: { type: Schema.Types.ObjectId, ref: 'Staff', required: true, index: true },
+    restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
+    staffId: { type: Schema.Types.ObjectId, ref: 'Staff', required: true },
     kind: { type: String, enum: ADJUSTMENT_KINDS, required: true },
     /** ALWAYS positive. `kind` carries the direction. */
     amount: { type: Number, required: true, min: [0.01, 'amount must be greater than 0'] },
@@ -57,6 +57,17 @@ const StaffAdjustmentSchema = new Schema(
   { timestamps: true }
 );
 
+/**
+ * The two queries this collection actually serves: one person's ledger, and
+ * the whole restaurant's list newest-first. `Expense` carries the same pair
+ * for the same shapes.
+ *
+ * No single-field index on `restaurantId` or `staffId`. Every read here is
+ * tenancy-scoped, so neither field is ever queried on its own: `restaurantId`
+ * is the prefix of both compounds and `staffId` only ever arrives alongside
+ * it. A standalone index buys no read and costs a write on every insert.
+ */
 StaffAdjustmentSchema.index({ restaurantId: 1, staffId: 1, occurredAt: -1 });
+StaffAdjustmentSchema.index({ restaurantId: 1, occurredAt: -1 });
 
 export default mongoose.model('StaffAdjustment', StaffAdjustmentSchema);
