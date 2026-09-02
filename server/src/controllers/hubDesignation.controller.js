@@ -61,12 +61,23 @@ function shape(r) {
     lanAddresses: a.lanAddresses || [],
     connected: !!(a.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS),
   }));
+  // The designated hub's own report of what it is holding, as of its last
+  // agent:hello (order.socket.js). This is the ONLY channel by which an owner
+  // reading Settings WHILE ONLINE — served by the cloud, not the hub — can learn
+  // whether the hub is actually ready: the hub's own /__hub marker is same-origin
+  // only when the SPA is being served BY the hub, which a cloud-served HTTPS
+  // session never is (mixed content blocks a direct http://192.168.x.x fetch).
+  const hubAgent = r.flags?.offlineHub && r.hub?.agentId
+    ? (r.printAgents || []).find((a) => a.agentId === r.hub.agentId)
+    : null;
   return {
     enabled: !!r.flags?.offlineHub,
     agentId: r.hub?.agentId || null,
     port: r.hub?.port || 7180,
     agents,
     hubUrl: r.flags?.offlineHub ? pickHubUrl(agents, r.hub) : null,
+    snapshotVersion: hubAgent?.snapshotVersion || null,
+    snapshotAt: hubAgent?.snapshotAt ? new Date(hubAgent.snapshotAt).toISOString() : null,
   };
 }
 

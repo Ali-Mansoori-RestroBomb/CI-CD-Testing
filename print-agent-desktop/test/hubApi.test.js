@@ -91,6 +91,42 @@ describe('hub api', () => {
     assert.equal(body[0].name, 'T1');
   });
 
+  test('order-categories comes back as a bare array too, matching menu.controller.js\'s listCategories exactly', async () => {
+    // Without this route, TakeOrderPage.jsx's Promise.all([order-items, order-categories])
+    // rejects on the hub's 503 catch-all and the menu never loads at all.
+    const { cookie } = await login();
+    const r = await fetch(`${base}/api/v1/restaurants/me/menu/order-categories`, { headers: { cookie } });
+    const body = await r.json();
+    assert.equal(r.status, 200);
+    assert.ok(Array.isArray(body), 'order-categories must be a bare array, like the cloud — not { categories: [...] }');
+    assert.deepEqual(body, ['Coffee']);
+  });
+
+  test('order-categories honours settings.categoryOrder, with an alphabetical fallback for the rest — same rule as the cloud', async () => {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-hubapi-catorder-'));
+    fs.mkdirSync(path.join(dir2, 'files'), { recursive: true });
+    fs.writeFileSync(path.join(dir2, 'VERSION'), 'v1');
+    fs.writeFileSync(path.join(dir2, 'files', 'index.html'), '<html><head></head><body>POS</body></html>');
+    fs.writeFileSync(path.join(dir2, 'snapshot.json'), JSON.stringify({
+      version: 'snap-cat',
+      restaurant: { name: 'Cat Cafe', settings: { categoryOrder: ['Desserts', 'Coffee'] } },
+      categories: ['Coffee', 'Bakery', 'Desserts'],
+      menuItems: [], tables: [],
+      staff: [{ id: 's1', name: 'Cashier', email: 'cat@x.com', role: 'cashier', passwordHash: bcrypt.hashSync(PASSWORD, 8) }],
+    }));
+    const h = await startHubServer({ port: 0, bundleDir: dir2, snapshotDir: dir2, info: () => ({}) });
+    try {
+      const loginRes = await fetch(`http://127.0.0.1:${h.port}/api/v1/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'cat@x.com', password: PASSWORD }),
+      });
+      const cookie2 = loginRes.headers.get('set-cookie');
+      const r = await fetch(`http://127.0.0.1:${h.port}/api/v1/restaurants/me/menu/order-categories`, { headers: { cookie: cookie2 } });
+      const body = await r.json();
+      assert.deepEqual(body, ['Desserts', 'Coffee', 'Bakery'], 'saved order first, then the rest alphabetically — orderCategories() exactly');
+    } finally { await h.close(); fs.rmSync(dir2, { recursive: true, force: true }); }
+  });
+
   test('an endpoint the hub still does not implement is 503, not 404 and not HTML', async () => {
     const { cookie } = await login();
     const r = await fetch(`${base}/api/v1/restaurants/me/analytics`, { headers: { cookie } });

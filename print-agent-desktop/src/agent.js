@@ -4,6 +4,7 @@ import { readConfigWithPrinters, writeConfig, getAppDir } from './config.js';
 import { getAgentId } from './agentId.js';
 import { getLanAddresses } from './lanAddress.js';
 import { startHub, stopHub, isHubRunning } from './hub/lifecycle.js';
+import { readSnapshot } from './hub/snapshotStore.js';
 import { EventEmitter } from 'events';
 import { createRequire } from 'module';
 import path from 'node:path';
@@ -18,7 +19,22 @@ const HEARTBEAT_MS = 30 * 1000;
 let socket = null;
 let heartbeatTimer = null;
 
-function sendHello(s, agentId) {
+/**
+ * @param {object} s socket.io client (or fake with emit)
+ * @param {string} agentId
+ * @param {{ bundleDir?: string }} [deps] — `bundleDir` is injectable for tests;
+ *   production callers omit it and get the real bundle dir (same one
+ *   applyHubRole() below passes to startHub(), and the same one snapshot.json
+ *   actually lives in — see hub/lifecycle.js's syncSnapshot() call).
+ */
+export function sendHello(s, agentId, deps = {}) {
+  const bundleDir = deps.bundleDir ?? path.join(getAppDir(), 'bundle');
+  // Only meaningful when this device is (or recently was) the hub — readSnapshot
+  // returns null for every other agent, and this reports null/null right along
+  // with it. Read on every hello (including the 30s heartbeat re-send) so an owner
+  // checking Settings WHILE ONLINE sees a live answer, not just whatever was true
+  // at the last reconnect — see hubDesignation.controller.js's shape().
+  const snapshot = readSnapshot(bundleDir);
   s.emit('agent:hello', {
     agentId,
     version: pkg.version,
@@ -26,6 +42,8 @@ function sendHello(s, agentId) {
     // Cached by every dashboard while online, so a tablet already knows where the
     // hub lives by the time it cannot ask.
     lanAddresses: getLanAddresses(),
+    snapshotVersion: snapshot?.version || null,
+    snapshotAt: snapshot?.generatedAt || null,
   });
 }
 

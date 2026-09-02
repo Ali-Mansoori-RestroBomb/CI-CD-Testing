@@ -727,6 +727,21 @@ const RestaurantSchema = new Schema(
          * reachable now, and DHCP can move it (see the printer-DHCP history).
          */
         lanAddresses: { type: [String], default: undefined },
+        /**
+         * The shop snapshot (menu, tables, staff roster) this device is currently
+         * holding, and when it fetched it — reported on `agent:hello` the same way
+         * `lanAddresses` is, and stored only for the device currently designated
+         * `hub.agentId` (every other paired agent is never handed a snapshot in the
+         * first place — see hubSnapshot.controller.js's `isDesignatedHub`).
+         *
+         * This is the ONLY channel that reaches an owner reading Settings while
+         * still online: the hub's own `/__hub` marker is same-origin only when the
+         * SPA is being SERVED by the hub, which an HTTPS cloud session never is
+         * (mixed content). Read by GET /restaurants/me/hub (hubDesignation.controller.js)
+         * on the designated agent's entry.
+         */
+        snapshotVersion: { type: String, maxlength: 64 },
+        snapshotAt: { type: Date },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],

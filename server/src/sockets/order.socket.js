@@ -319,9 +319,17 @@ export function attachOrderSocket(io) {
 
       socket.on('agent:hello', async (payload) => {
         if (socket.data.role !== 'print_agent') return;
-        const { agentId, version, printerKeys, lanAddresses } = payload || {};
+        const { agentId, version, printerKeys, lanAddresses, snapshotVersion, snapshotAt } = payload || {};
         if (!agentId) return;
         const agentToken = socket.data.agentToken;
+        // A timestamp must actually parse — an agent-reported value gets no more
+        // trust than any other field an agent reports (lanAddresses above is the
+        // same story: validate, don't just cap length).
+        let parsedSnapshotAt = null;
+        if (snapshotAt) {
+          const d = new Date(snapshotAt);
+          if (!Number.isNaN(d.getTime())) parsedSnapshotAt = d;
+        }
         try {
           // Try to update the matching printAgents[] entry via positional operator.
           // Agent-reported keys seed the entry, but never overwrite an owner
@@ -345,6 +353,12 @@ export function attachOrderSocket(io) {
                 'printAgents.$.lanAddresses': Array.isArray(lanAddresses)
                   ? lanAddresses.map(String).filter(isStrictIpv4).slice(0, 8)
                   : undefined,
+                // Explicit null (not undefined) when the agent reports none — unlike
+                // version/lanAddresses, a device that legitimately loses its snapshot
+                // (or was never the hub) must have that reflected, not leave a stale
+                // version/timestamp from whenever it last held one.
+                'printAgents.$.snapshotVersion': snapshotVersion ? String(snapshotVersion).slice(0, 64) : null,
+                'printAgents.$.snapshotAt': parsedSnapshotAt,
               },
             }
           );

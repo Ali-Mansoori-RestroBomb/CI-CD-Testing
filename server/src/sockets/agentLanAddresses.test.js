@@ -68,6 +68,77 @@ describe('agent:hello — lanAddresses reach printAgents[]', () => {
   });
 });
 
+describe('agent:hello — snapshotVersion/snapshotAt reach printAgents[]', () => {
+  // GET /restaurants/me/hub (hubDesignation.controller.js) reads these off the
+  // designated agent's printAgents[] entry, so Settings can tell an owner whether
+  // the hub is actually ready WHILE STILL ONLINE — the only time they'd check.
+  let mongoServer3, httpServer3, ioServer3, port3, Restaurant3, restaurant3;
+  const TOKEN3 = 'agent-token-snapshot-test';
+
+  before(async () => {
+    mongoServer3 = await MongoMemoryServer.create();
+    await mongoose.connect(mongoServer3.getUri());
+    ({ default: Restaurant3 } = await import('../models/Restaurant.js'));
+    const { attachOrderSocket: attach3 } = await import('./order.socket.js');
+    restaurant3 = await Restaurant3.create({
+      name: 'Snap Test', slug: 'snap-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'snaptest@test.com', phone: '0000000000', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      printAgents: [{ token: TOKEN3, agentId: 'a-1', platform: 'windows', createdAt: new Date() }],
+    });
+    httpServer3 = createServer();
+    ioServer3 = new Server(httpServer3);
+    attach3(ioServer3);
+    await new Promise((r) => httpServer3.listen(0, r));
+    port3 = httpServer3.address().port;
+  });
+
+  after(async () => {
+    ioServer3?.close(); httpServer3?.close();
+    await mongoose.disconnect(); await mongoServer3?.stop();
+  });
+
+  // Same single-restaurant, repeated-hello pattern as `hello()` above — one
+  // printAgents[] entry, overwritten on every call, so each test's payload
+  // deterministically produces the next read-back rather than racing sibling tests.
+  const hello3 = async (payload) => {
+    const c = ioClient(`http://localhost:${port3}`, { auth: { agentToken: TOKEN3 }, transports: ['websocket'] });
+    await new Promise((r) => c.on('connect', r));
+    await new Promise((r) => setTimeout(r, 200));
+    c.emit('agent:hello', payload);
+    await new Promise((r) => setTimeout(r, 250));
+    c.close();
+    const fresh = await Restaurant3.findById(restaurant3._id).lean();
+    return fresh.printAgents[0];
+  };
+
+  test('stores the reported snapshot version and generatedAt', async () => {
+    const agent = await hello3({
+      agentId: 'a-1', version: '1.3.0',
+      snapshotVersion: 'snap-abc123', snapshotAt: '2026-09-02T10:00:00.000Z',
+    });
+    assert.equal(agent.snapshotVersion, 'snap-abc123');
+    assert.equal(new Date(agent.snapshotAt).toISOString(), '2026-09-02T10:00:00.000Z');
+  });
+
+  test('a device reporting no snapshot is stored as null, not left undefined or stale', async () => {
+    const agent = await hello3({ agentId: 'a-1', version: '1.3.0', snapshotVersion: null, snapshotAt: null });
+    assert.equal(agent.snapshotVersion, null);
+    assert.equal(agent.snapshotAt, null);
+  });
+
+  test('a timestamp that does not parse as a date is refused, not stored as Invalid Date', async () => {
+    const agent = await hello3({ agentId: 'a-1', snapshotVersion: 'snap-x', snapshotAt: 'not-a-date' });
+    assert.equal(agent.snapshotAt, null);
+  });
+
+  test('an oversized snapshot version is capped, same as version/lanAddresses', async () => {
+    const agent = await hello3({ agentId: 'a-1', snapshotVersion: 'v'.repeat(500) });
+    assert.equal(agent.snapshotVersion.length, 64);
+  });
+});
+
 describe('agent:hello — hub:role obeys the offlineMode plan feature, not just flags.offlineHub', () => {
   // GET/PUT /me/hub are gated by requireActivePlan + requirePlanFeature('offlineMode')
   // (restaurant.routes.js), but this socket push is what actually starts a hub

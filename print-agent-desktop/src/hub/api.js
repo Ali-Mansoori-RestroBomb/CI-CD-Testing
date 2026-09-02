@@ -5,6 +5,33 @@ import { readSnapshot } from './snapshotStore.js';
 export const HUB_COOKIE = 'rb_hub_auth';
 
 /**
+ * Menu category display order (#12) — duplicated from
+ * server/src/controllers/menu.controller.js's `listCategories` (via
+ * server/src/utils/categoryOrder.js), the same way that file is itself already
+ * duplicated into client/src/utils/categoryOrder.js: the agent cannot share a
+ * module across the server/client/agent boundary (no new dependency, no reach
+ * into a sibling package pkg would not bundle), so the rule is copied here
+ * verbatim instead. Any category present in `saved` comes first, in that exact
+ * order; the rest follow alphabetically. Change one copy, change all three —
+ * see hubApi.test.js's order-categories tests for the shape/ordering parity check.
+ *
+ * @param {string[]} categories categories actually present on the menu
+ * @param {string[]} [saved]    settings.categoryOrder
+ * @returns {string[]}
+ */
+function orderCategories(categories, saved) {
+  const present = [...new Set((categories || []).filter(Boolean))];
+  const order = Array.isArray(saved) ? saved : [];
+
+  const ranked = order.filter((c) => present.includes(c));
+  const rest = present
+    .filter((c) => !ranked.includes(c))
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+
+  return [...ranked, ...rest];
+}
+
+/**
  * Parse one cookie without pulling in cookie-parser — the agent takes no new deps.
  *
  * Resolves first-wins on a duplicate name (returns on the first match found while
@@ -99,6 +126,13 @@ export function createHubApi({ snapshotDir, auth }) {
   // them) call .find/.filter/.map straight on the response; wrapping it would 200
   // and then crash the page on the very first array method.
   router.get(`${RID}/menu/order-items`, ...withSnapshot((snap, _req, res) => res.json(snap.menuItems)));
+
+  // Also a bare array (menu.controller.js's listCategories sends `res.json(orderCategories(...))`
+  // directly, not `{ categories: [...] }`). Without this route, TakeOrderPage.jsx's
+  // `Promise.all([...order-items, ...order-categories])` rejects on the hub's 503
+  // catch-all and the menu never loads at all, even though order-items alone is fine.
+  router.get(`${RID}/menu/order-categories`, ...withSnapshot((snap, _req, res) =>
+    res.json(orderCategories(snap.categories, snap.restaurant?.settings?.categoryOrder))));
 
   router.get(`${RID}/tables`, ...withSnapshot((snap, _req, res) => res.json(snap.tables)));
 

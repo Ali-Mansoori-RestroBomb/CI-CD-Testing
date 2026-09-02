@@ -1,6 +1,9 @@
 import { test, describe, mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { handlePrintJob, startHeartbeat, stopHeartbeat, applyHubRole } from '../src/agent.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { handlePrintJob, startHeartbeat, stopHeartbeat, applyHubRole, sendHello } from '../src/agent.js';
 
 describe('agent — handlePrintJob', () => {
   test('routes by printerKey, emits print:ack with status=ok on success', async () => {
@@ -124,6 +127,46 @@ describe('agent — heartbeat keeps lastSeenAt fresh', () => {
 
     mock.timers.tick(30000);
     assert.equal(sent.length, 1, 'only the most recent timer fires, not both');
+  });
+});
+
+describe('agent — sendHello reports the snapshot it is holding', () => {
+  // What GET /restaurants/me/hub (hubDesignation.controller.js) shows an owner
+  // checking Settings while online depends entirely on this payload reaching the
+  // server — see agentLanAddresses.test.js for the receiving side.
+  let dir;
+  afterEach(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); dir = undefined; });
+
+  test('reports the real snapshot version and generatedAt when one is on disk', () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-agent-hello-'));
+    fs.writeFileSync(path.join(dir, 'snapshot.json'), JSON.stringify({
+      version: 'snap-9', generatedAt: '2026-09-02T00:00:00.000Z',
+      restaurant: {}, categories: [], menuItems: [], tables: [], staff: [],
+    }));
+    let emitted = null;
+    const socket = { emit: (event, payload) => { if (event === 'agent:hello') emitted = payload; } };
+    sendHello(socket, 'agent-x', { bundleDir: dir });
+    assert.equal(emitted.snapshotVersion, 'snap-9');
+    assert.equal(emitted.snapshotAt, '2026-09-02T00:00:00.000Z');
+  });
+
+  test('reports null/null when there is no snapshot yet — never a stale or fabricated value', () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-agent-hello-empty-'));
+    let emitted = null;
+    const socket = { emit: (event, payload) => { if (event === 'agent:hello') emitted = payload; } };
+    sendHello(socket, 'agent-x', { bundleDir: dir });
+    assert.equal(emitted.snapshotVersion, null);
+    assert.equal(emitted.snapshotAt, null);
+  });
+
+  test('still reports agentId/version/lanAddresses alongside the new fields — this is an addition, not a replacement', () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-agent-hello-full-'));
+    let emitted = null;
+    const socket = { emit: (event, payload) => { if (event === 'agent:hello') emitted = payload; } };
+    sendHello(socket, 'agent-full', { bundleDir: dir });
+    assert.equal(emitted.agentId, 'agent-full');
+    assert.ok(typeof emitted.version === 'string' && emitted.version.length > 0);
+    assert.ok(Array.isArray(emitted.lanAddresses));
   });
 });
 

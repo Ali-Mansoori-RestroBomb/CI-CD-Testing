@@ -172,3 +172,110 @@ describe('hubDesignation — setHub (cross-tenant guard)', () => {
     });
   });
 });
+
+describe("hubDesignation — getHub surfaces the designated hub's snapshot state", () => {
+  // The ONE channel by which an owner reading Settings WHILE ONLINE (served by the
+  // cloud, not the hub) can tell a synced hub from one that has never been left
+  // online long enough — the hub's own /__hub marker is same-origin only when the
+  // SPA is served BY the hub, which a cloud session never is (mixed content).
+  let mongoServer2, Restaurant2, getHub2;
+
+  before(async () => {
+    mongoServer2 = await MongoMemoryServer.create();
+    await mongoose.connect(mongoServer2.getUri());
+    ({ default: Restaurant2 } = await import('../models/Restaurant.js'));
+    ({ getHub: getHub2 } = await import('./hubDesignation.controller.js'));
+  });
+
+  after(async () => {
+    await mongoose.disconnect();
+    await mongoServer2?.stop();
+  });
+
+  function makeRes2() {
+    const res = { statusCode: 200 };
+    res.status = (code) => { res.statusCode = code; return res; };
+    res.json = (payload) => { res.body = payload; return res; };
+    return res;
+  }
+
+  async function callGetHub(restaurantId) {
+    const req = { user: { restaurantId: restaurantId.toString() } };
+    const res = makeRes2();
+    let nextErr = null;
+    await getHub2(req, res, (err) => { nextErr = err; });
+    if (nextErr) throw nextErr;
+    return res;
+  }
+
+  test("returns the designated agent's snapshot version and timestamp", async () => {
+    const r = await Restaurant2.create({
+      name: 'Snap Hub', slug: 'snap-hub-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'snaphub@test.com', phone: '0000000001', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      flags: { offlineHub: true },
+      hub: { agentId: 'a-1', port: 7180 },
+      printAgents: [{
+        token: 'tok-a', agentId: 'a-1', platform: 'windows', createdAt: new Date(),
+        snapshotVersion: 'snap-77', snapshotAt: new Date('2026-09-02T09:00:00.000Z'),
+      }],
+    });
+    const res = await callGetHub(r._id);
+    assert.equal(res.body.snapshotVersion, 'snap-77');
+    assert.equal(res.body.snapshotAt, '2026-09-02T09:00:00.000Z');
+  });
+
+  test('a hub that has never synced reports null/null, not undefined or a stale value', async () => {
+    const r = await Restaurant2.create({
+      name: 'Never Synced', slug: 'never-synced-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'neversynced@test.com', phone: '0000000002', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      flags: { offlineHub: true },
+      hub: { agentId: 'a-2', port: 7180 },
+      printAgents: [{ token: 'tok-b', agentId: 'a-2', platform: 'windows', createdAt: new Date() }],
+    });
+    const res = await callGetHub(r._id);
+    assert.equal(res.body.snapshotVersion, null);
+    assert.equal(res.body.snapshotAt, null);
+  });
+
+  test("a non-designated agent's snapshot never leaks through — only the DESIGNATED hub's", async () => {
+    const r = await Restaurant2.create({
+      name: 'Wrong Agent', slug: 'wrong-agent-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'wrongagent@test.com', phone: '0000000003', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      flags: { offlineHub: true },
+      hub: { agentId: 'a-designated', port: 7180 },
+      printAgents: [
+        {
+          token: 'tok-other', agentId: 'a-other', platform: 'windows', createdAt: new Date(),
+          snapshotVersion: 'snap-other', snapshotAt: new Date(),
+        },
+        { token: 'tok-designated', agentId: 'a-designated', platform: 'windows', createdAt: new Date() },
+      ],
+    });
+    const res = await callGetHub(r._id);
+    assert.equal(res.body.snapshotVersion, null, "the designated agent itself has never synced — a-other's snapshot must not leak through");
+  });
+
+  test('nothing observable when flags.offlineHub is off, even if a printAgents entry carries snapshot fields', async () => {
+    const r = await Restaurant2.create({
+      name: 'Flag Off', slug: 'flag-off-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'flagoff@test.com', phone: '0000000004', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      hub: { agentId: 'a-1', port: 7180 },
+      printAgents: [{
+        token: 'tok-off', agentId: 'a-1', platform: 'windows', createdAt: new Date(),
+        snapshotVersion: 'snap-should-not-show', snapshotAt: new Date(),
+      }],
+    });
+    const res = await callGetHub(r._id);
+    assert.equal(res.body.enabled, false);
+    assert.equal(res.body.snapshotVersion, null);
+    assert.equal(res.body.snapshotAt, null);
+  });
+});
