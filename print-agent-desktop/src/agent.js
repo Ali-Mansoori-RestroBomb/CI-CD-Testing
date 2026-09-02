@@ -4,7 +4,7 @@ import { readConfigWithPrinters, writeConfig, getAppDir } from './config.js';
 import { getAgentId } from './agentId.js';
 import { getLanAddresses } from './lanAddress.js';
 import { startHub, stopHub, isHubRunning } from './hub/lifecycle.js';
-import { readSnapshot } from './hub/snapshotStore.js';
+import { readSnapshot, deleteSnapshot } from './hub/snapshotStore.js';
 import { EventEmitter } from 'events';
 import { createRequire } from 'module';
 import path from 'node:path';
@@ -118,6 +118,7 @@ export function applyHubRole(payload, deps = {}) {
     const start = deps.start ?? startHub;
     const stop = deps.stop ?? stopHub;
     const running = deps.isRunning ?? isHubRunning;
+    const doDeleteSnapshot = deps.deleteSnapshot ?? deleteSnapshot;
 
     const current = doReadConfig();
     // The server's port wins outright — a malformed/absent one falls back to whatever
@@ -142,6 +143,20 @@ export function applyHubRole(payload, deps = {}) {
       });
     } else {
       stop();
+      // High #5, corrected by the second review pass: THIS is the demotion path
+      // that actually fires in practice, not the snapshot endpoint's own 403.
+      // The server re-emits hub:role on EVERY agent:hello — including the 30s
+      // heartbeat re-send, not just reconnects — so a role loss (owner moves the
+      // hub, flags.offlineHub goes off, the plan drops offlineMode) reaches this
+      // branch within one heartbeat. lifecycle.js's syncSnapshot() 403 branch
+      // only wins in the narrow window where the socket happens to be down when
+      // the hourly bundle-refresh timer fires — and stop() just cancelled that
+      // timer, so on this path it can never fire again at all. Deleting here,
+      // not just in the 403 branch, is what actually protects the roster: a
+      // credential (bcrypt hashes for the whole shop) outliving its entitlement
+      // by staying on a demoted machine is worse than a hub needing to re-sync
+      // before the next outage.
+      doDeleteSnapshot(path.join(getAppDir(), 'bundle'));
     }
   } catch (err) {
     console.error('[agent] applyHubRole failed:', err.message);

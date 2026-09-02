@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { handlePrintJob, startHeartbeat, stopHeartbeat, applyHubRole, sendHello } from '../src/agent.js';
+import { deleteSnapshot as realDeleteSnapshot } from '../src/hub/snapshotStore.js';
+import { getAppDir } from '../src/config.js';
 
 describe('agent — handlePrintJob', () => {
   test('routes by printerKey, emits print:ack with status=ok on success', async () => {
@@ -256,6 +258,74 @@ describe('agent — applyHubRole', () => {
     assert.equal(written.hub.enabled, false);
     assert.equal(stopCalls, 1);
     assert.equal(startCalls, 0);
+  });
+
+  // High #5, corrected by the second review pass: the server re-emits hub:role on
+  // EVERY agent:hello — including the 30s heartbeat re-send, not just reconnects —
+  // so THIS branch, not the snapshot endpoint's own 403 (see hubSnapshotRefresh.test.js),
+  // is the demotion path that actually fires for an owner moving the hub role, the
+  // offlineHub flag going off, or the plan dropping offlineMode. Without deleting here,
+  // the previous fix (lifecycle.js's syncSnapshot 403 branch) is live but nearly
+  // unreachable: stop() cancels the hourly refresh timer, so syncSnapshot can never
+  // even run again to return 'not-hub' on this machine.
+  test('an actual disable transition also deletes the stored snapshot, not just stopping the hub', () => {
+    let deleteCalls = 0, deletedDir = null;
+    const deps = {
+      readConfig: () => baseConfig({ enabled: true, port: 7180 }),
+      writeConfig: () => {},
+      start: () => { throw new Error('start must not run on a disable transition'); },
+      stop: () => {},
+      isRunning: () => true,
+      deleteSnapshot: (dir) => { deleteCalls += 1; deletedDir = dir; },
+    };
+    applyHubRole({ enabled: false }, deps);
+    assert.equal(deleteCalls, 1, 'losing the role must delete the snapshot exactly once');
+    assert.equal(deletedDir, path.join(getAppDir(), 'bundle'), 'must delete from the same bundleDir the hub itself uses');
+  });
+
+  test('an actual disable transition removes a REAL snapshot.json from disk — the fired cashier\'s hash does not survive', () => {
+    // Exercises the REAL deleteSnapshot from snapshotStore.js (not a mock),
+    // redirected at this test's own temp dir — applyHubRole always resolves ITS
+    // OWN bundleDir via getAppDir() internally (asserted above), so this is the
+    // hermetic way to prove the real function, wired through this exact branch,
+    // actually removes a file from disk. This is the same shape of check the
+    // reviewer drove live against a real hub.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-agent-demote-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'snapshot.json'), JSON.stringify({
+        version: 'v1', restaurant: { name: 'Drive Test Cafe' }, categories: [], menuItems: [], tables: [],
+        staff: [{ id: 's1', email: 'cashier@drive.test', role: 'cashier', passwordHash: '$2a$08$xyxRr...' }],
+      }));
+      assert.ok(fs.existsSync(path.join(dir, 'snapshot.json')), 'sanity: the fixture snapshot must exist before the test runs');
+
+      const deps = {
+        readConfig: () => baseConfig({ enabled: true, port: 7180 }),
+        writeConfig: () => {},
+        start: () => { throw new Error('start must not run on a disable transition'); },
+        stop: () => {},
+        isRunning: () => true,
+        deleteSnapshot: () => realDeleteSnapshot(dir),
+      };
+      applyHubRole({ enabled: false }, deps);
+
+      assert.ok(!fs.existsSync(path.join(dir, 'snapshot.json')), 'the socket demotion path must remove the roster from disk, not just stop the server');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('an enable transition never touches deleteSnapshot — only losing the role does', () => {
+    let deleteCalls = 0;
+    const deps = {
+      readConfig: () => baseConfig({ enabled: false, port: 7180 }),
+      writeConfig: () => {},
+      start: () => {},
+      stop: () => { throw new Error('stop must not run on an enable transition'); },
+      isRunning: () => false,
+      deleteSnapshot: () => { deleteCalls += 1; },
+    };
+    applyHubRole({ enabled: true, port: 7180 }, deps);
+    assert.equal(deleteCalls, 0);
   });
 
   test('a port change on an already-enabled, already-running hub still restarts it', () => {

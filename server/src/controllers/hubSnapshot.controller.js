@@ -80,10 +80,20 @@ export async function buildSnapshot(restaurantId) {
   const r = { ...rest, settings };
 
   const [menuItems, tables, staff] = await Promise.all([
+    // Sorted to match the cloud exactly: menu.controller.js's listItems (which also
+    // answers /menu/order-items) sorts { category: 1, sortOrder: 1 }, and
+    // table.controller.js's list sorts { tableNumber: 1 }. Without this the hub's
+    // /menu/order-items and /tables(/for-order) come back in whatever order Mongo
+    // happens to return them in — on a real floor that is a scrambled table picker
+    // and a shuffled menu grid, against counter staff working from muscle memory.
     MenuItem.find({ restaurantId })
       .select('name category price priceVariants zonePrices isAvailable availabilityMode courseOrder stationName modifierGroups imageUrl')
+      .sort({ category: 1, sortOrder: 1 })
       .lean(),
-    Table.find({ restaurantId, isActive: { $ne: false } }).select('tableNumber label floorOrWing isAc capacity tableType').lean(),
+    Table.find({ restaurantId, isActive: { $ne: false } })
+      .select('tableNumber label floorOrWing isAc capacity tableType')
+      .sort({ tableNumber: 1 })
+      .lean(),
     Staff.find({ restaurantId, isActive: true })
       .select('name email phone passwordHash role permissions customRoleId')
       .lean(),

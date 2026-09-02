@@ -120,6 +120,21 @@ before(async () => {
     capacity: 4,
     tableType: 'dine_in',
   });
+  // Deliberately inserted OUT OF ORDER — Mongo's natural (insertion/_id) order
+  // would return these in creation order, which is not tableNumber order and not
+  // category+sortOrder order. A sort regression can only be caught by a fixture
+  // shaped like this; a single-row fixture (like the one above) can't fail it.
+  // qrToken given explicitly on each — the schema's `unique: true` on that field is
+  // NOT sparse, so a second table left to default to an implicit null would collide
+  // with the one already created above.
+  await Table.create([
+    { restaurantId: restaurant._id, tableNumber: 12, label: 'T12', floorOrWing: 'Ground', isAc: true, capacity: 2, tableType: 'dine_in', qrToken: 'snap-test-qr-12' },
+    { restaurantId: restaurant._id, tableNumber: 3, label: 'T3', floorOrWing: 'Ground', isAc: true, capacity: 2, tableType: 'dine_in', qrToken: 'snap-test-qr-3' },
+  ]);
+  await MenuItem.create([
+    { restaurantId: restaurant._id, category: 'Beverages', name: 'Cold Coffee', price: 120, isAvailable: true, availabilityMode: 'auto', sortOrder: 2 },
+    { restaurantId: restaurant._id, category: 'Beverages', name: 'Lassi', price: 90, isAvailable: true, availabilityMode: 'auto', sortOrder: 1 },
+  ]);
 
   // Fixtures for the route-handler branch coverage below.
   restaurantFlagOff = await Restaurant.create({
@@ -266,6 +281,27 @@ describe('hubSnapshot — buildSnapshot', () => {
     assert.ok(table, 'the seeded table must be present');
     assert.equal(table.tableNumber, 7);
     assert.equal(table.label, 'T7');
+  });
+
+  // MINOR from the second review pass: table.controller.js's list sorts
+  // { tableNumber: 1 }, and neither QsrPosPage nor TakeOrderPage sorts
+  // client-side — they map the hub's response straight out. Without a matching
+  // sort here, /tables and /tables/for-order come back in Mongo's natural
+  // (creation) order, which on a real floor is a scrambled table picker.
+  test('tables come back sorted by tableNumber, matching table.controller.js\'s list exactly', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    const tableNumbers = snap.tables.map((t) => t.tableNumber);
+    assert.deepEqual(tableNumbers, [3, 7, 12], 'must be ascending by tableNumber, not creation order (12 and 3 were inserted before 7 was re-checked, in that order)');
+  });
+
+  // Same story for the menu: menu.controller.js's listItems (which also answers
+  // /menu/order-items) sorts { category: 1, sortOrder: 1 }.
+  test('menu items come back sorted by category then sortOrder, matching menu.controller.js\'s listItems exactly', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    const categoriesInOrder = snap.menuItems.map((m) => m.category);
+    assert.deepEqual(categoriesInOrder, ['Beverages', 'Beverages', 'Starters'], 'categories must sort alphabetically ahead of anything sortOrder does within them');
+    const beveragesInOrder = snap.menuItems.filter((m) => m.category === 'Beverages').map((m) => m.name);
+    assert.deepEqual(beveragesInOrder, ['Lassi', 'Cold Coffee'], 'within one category, items must follow sortOrder (Lassi=1 before Cold Coffee=2), not insertion order (Cold Coffee was created first)');
   });
 });
 
