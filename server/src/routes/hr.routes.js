@@ -2,9 +2,11 @@ import express from 'express';
 import { requireOwner, requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { requireOutletMatch } from './ops.routes.js';
+import { validateObjectId } from '../middleware/validateObjectId.js';
 import Restaurant from '../models/Restaurant.js';
 import * as attendance from '../controllers/attendance.controller.js';
 import * as people from '../controllers/staffEmployment.controller.js';
+import * as adjustments from '../controllers/staffAdjustment.controller.js';
 
 const router = express.Router();
 const requireHr = requirePlanFeature('hr');
@@ -51,5 +53,20 @@ router.get('/:restaurantId/hr/people', ...gate(...requireOwnerOrManager), people
 // Pay is guarded INSIDE the controller instead — only the owner may change a
 // wage — because the distinction is per-field, which a route gate cannot make.
 router.put('/:restaurantId/hr/people/:staffId', ...gate(...requireOwnerOrManager), people.upsertEmployment);
+
+// Pay adjustments (C1). `moduleForPath` resolves `/hr/adjustments` to the `hr`
+// module because it keys off the FIRST path segment after the restaurant id —
+// no config change needed, and routeCoverage passes unaltered.
+router.get('/:restaurantId/hr/adjustments', ...gate(...requireOwnerOrManager), adjustments.listAdjustments);
+router.post('/:restaurantId/hr/adjustments', ...gate(...requireOwnerOrManager), adjustments.recordAdjustment);
+
+// Owner-only. Approving turns a request into a debt; voiding erases one. Both
+// are stricter than `Expense`, which permits a manager to void — deliberately,
+// because the manager voiding an advance often shares a shift with the person
+// who owes it.
+router.post('/:restaurantId/hr/adjustments/:id/approve', ...gate(...requireOwner), validateObjectId('id'), adjustments.approveAdjustment);
+router.post('/:restaurantId/hr/adjustments/:id/reject', ...gate(...requireOwner), validateObjectId('id'), adjustments.rejectAdjustment);
+router.post('/:restaurantId/hr/adjustments/:id/void', ...gate(...requireOwner), validateObjectId('id'), adjustments.voidAdjustment);
+router.post('/:restaurantId/hr/adjustments/:id/mark-paid', ...gate(...requireOwner), validateObjectId('id'), adjustments.markIncentivePaid);
 
 export default router;
