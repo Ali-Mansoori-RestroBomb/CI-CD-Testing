@@ -25,6 +25,18 @@ export function computeBalances(rows) {
 
   for (const row of rows || []) {
     if (!countsTowardBalance(row)) continue;
+
+    // Guard: amount must be a finite number. A non-finite amount silently
+    // poisons the entire ledger total as NaN, understating what is owed and
+    // overpaying someone. Throw loudly so upstream bugs are caught.
+    if (!Number.isFinite(row.amount)) {
+      throw new Error(
+        `Invalid amount in adjustment row: amount must be a finite number, ` +
+        `got ${row.amount} (${typeof row.amount}). ` +
+        `Row: kind=${row.kind} _id=${row._id || 'unknown'}`
+      );
+    }
+
     if (row.kind === 'advance') advances += row.amount;
     else if (row.kind === 'repayment') repayments += row.amount;
     else if (row.kind === 'incentive' && row.paidAt == null) incentives += row.amount;

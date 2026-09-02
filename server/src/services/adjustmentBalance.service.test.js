@@ -78,4 +78,30 @@ describe('computeBalances', () => {
     ]);
     assert.equal(b.advanceOutstanding, 0);
   });
+
+  test('throws on a non-finite amount, naming the row', () => {
+    assert.throws(
+      () => computeBalances([
+        row({ kind: 'advance', amount: 5000 }),
+        row({ kind: 'advance', amount: undefined, _id: 'row123' }),
+      ]),
+      /Invalid amount in adjustment row/,
+      'must throw on undefined amount'
+    );
+  });
+
+  test('an advance with paidAt set still counts toward advanceOutstanding', () => {
+    const b = computeBalances([
+      row({ kind: 'advance', amount: 3000, paidAt: new Date() }),
+    ]);
+    assert.equal(b.advanceOutstanding, 3000, 'paidAt does not affect advances');
+  });
+
+  test('a repayment with paidAt set still reduces advanceOutstanding', () => {
+    const b = computeBalances([
+      row({ kind: 'advance', amount: 5000 }),
+      row({ kind: 'repayment', amount: 1000, paidAt: new Date() }),
+    ]);
+    assert.equal(b.advanceOutstanding, 4000, 'paidAt does not affect repayments');
+  });
 });
