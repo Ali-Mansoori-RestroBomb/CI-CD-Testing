@@ -130,7 +130,17 @@ async function persistOp(op, optimistic) {
       if (err instanceof HubRefused) throw err;
       result = null; // an unexpected throw is treated no differently than "unreachable"
     }
-    if (result) return optimistic;
+    if (result) {
+      // The hub, not this device, assigns the offline reference (spec §6): storage is
+      // origin-scoped, so on the hub origin `nextOfflineRef()` reads an empty store and
+      // `op.ref` is null. Stamping what the hub answered onto the optimistic order is
+      // what puts "A-3" on the KOT and the bill this very device prints — every OTHER
+      // screen already gets it from the op-log, but the punching device renders the
+      // object returned here, not the op-log entry. Without this the till that took the
+      // order was the one place that still printed no identifier at all.
+      if (result.ref) optimistic.offlineRef = result.ref;
+      return optimistic;
+    }
   }
   await idbSet('outbox', op.clientOpId, op);
   await refreshUnsynced();

@@ -10,6 +10,7 @@ import { createAuth } from './auth.js';
 import { createLoginLimiter } from './loginLimiter.js';
 import { readSnapshot } from './snapshotStore.js';
 import { createOpLog } from './opLog.js';
+import { createDeviceRegistry } from './deviceRegistry.js';
 import { opToOrder } from './ops.js';
 
 /**
@@ -60,6 +61,15 @@ export async function startHubServer({
   // too — never a second one pointed at the same file, which would only agree with
   // the first after both happened to reload from disk.
   const opLog = createOpLog({ dir: snapshotDir || bundleDir });
+
+  // The hub's own record of which device is which till (Critical #2). Seeded LAZILY
+  // from the current snapshot's `offlineDevices` — read on each assignment rather than
+  // captured once — so a snapshot that refreshes mid-shift is respected and a letter
+  // this hub issues can never collide with one the cloud has already printed on a slip.
+  const deviceRegistry = createDeviceRegistry({
+    dir: snapshotDir || bundleDir,
+    snapshotDevices: () => readSnapshot(snapshotDir || bundleDir)?.offlineDevices || [],
+  });
 
   const hubAuth = auth || createAuth({ snapshotDir: snapshotDir || bundleDir });
   const hubLoginLimiter = loginLimiter || createLoginLimiter();
@@ -182,8 +192,8 @@ export async function startHubServer({
 
   // Real endpoints first; the 503 below is the answer for everything still unbuilt.
   app.use('/api/v1', createHubApi({
-    snapshotDir: snapshotDir || bundleDir, auth: hubAuth, loginLimiter: hubLoginLimiter, opLog, emit,
-    routeAndPrint: routeAndPrintImpl,
+    snapshotDir: snapshotDir || bundleDir, auth: hubAuth, loginLimiter: hubLoginLimiter, opLog,
+    deviceRegistry, emit, routeAndPrint: routeAndPrintImpl,
   }));
 
   // Any /api/v1/* path this hub does not implement gets an honest, machine-readable

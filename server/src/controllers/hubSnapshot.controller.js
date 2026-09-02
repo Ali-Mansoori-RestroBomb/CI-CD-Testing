@@ -60,6 +60,13 @@ export async function buildSnapshot(restaurantId) {
   const doc = await Restaurant.findById(restaurantId)
     .select([
       'name', 'slug', 'segment', 'flags', 'owner', 'plan.tier', 'plan.isActive',
+      // The tills the cloud has already labelled. The hub needs the labels — NOT to
+      // match a device by id, which cannot work (a tablet's deviceId is origin-scoped,
+      // so on the hub origin it is one the cloud has never seen) — but to know which
+      // letters are taken, so a reference it issues during an outage cannot collide
+      // with one already printed on a slip. See print-agent-desktop/src/hub/
+      // deviceRegistry.js and spec §6.
+      'offlineDevices',
       ...SETTINGS_ALLOW_LIST.map((k) => `settings.${k}`),
     ].join(' '))
     .lean();
@@ -67,7 +74,11 @@ export async function buildSnapshot(restaurantId) {
   // `owner` carries otpCode/otpExpiresAt/passwordHash alongside name/email/phone — kept
   // out of `restaurant` below (same shape the old two-query version produced) and used
   // only to build the owner's roster entry.
-  const { owner, settings: rawSettings, ...rest } = doc;
+  //
+  // `offlineDevices` is pulled out for the same reason: it belongs at the TOP level of
+  // the snapshot, beside tables and staff, and is rebuilt field by field below — not
+  // spread into `restaurant` as whatever the document happens to hold.
+  const { owner, settings: rawSettings, offlineDevices: rawOfflineDevices, ...rest } = doc;
 
   // Rebuilt field by field even though the select above already narrowed the DB
   // projection — belt and suspenders: a future edit to the select array above
@@ -129,9 +140,18 @@ export async function buildSnapshot(restaurantId) {
     });
   }
 
+  // Named field by field, never spread. `registeredAt`/`lastSeenAt` are operational
+  // bookkeeping the hub has no use for, and this array is exactly the kind of place the
+  // next credential would ride in unnoticed — the same discipline SETTINGS_ALLOW_LIST
+  // exists for, applied one level down.
+  const offlineDevices = (rawOfflineDevices || [])
+    .filter((d) => d?.deviceId && d?.label)
+    .map((d) => ({ deviceId: String(d.deviceId), label: String(d.label), areaName: d.areaName }));
+
   const body = {
     generatedAt: new Date().toISOString(),
     restaurant: r,
+    offlineDevices,
     categories: [...new Set(menuItems.map((m) => m.category).filter(Boolean))],
     menuItems,
     tables,

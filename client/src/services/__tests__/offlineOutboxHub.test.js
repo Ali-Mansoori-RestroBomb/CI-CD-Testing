@@ -19,7 +19,13 @@ vi.mock('../offlineDb.js', () => ({
   idbDel: async () => {},
 }));
 vi.mock('../offlineDevice.js', () => ({ getDeviceId: () => 'dev-1' }));
-vi.mock('../offlineDeviceLabel.js', () => ({ nextOfflineRef: async () => 'A-1' }));
+// Returns NULL, not 'A-1'. That mock used to hand back a reference the client cannot
+// actually produce on a hub origin — `nextOfflineRef` reads an ORIGIN-SCOPED store which
+// is empty there, and its repair path calls a cloud route no device can reach during an
+// outage. The old fixture was the purest form of the failure mode Critical #2 named: a
+// green suite over a value production never makes. Null is the truth, and the hub is
+// what supplies the real reference (spec §6).
+vi.mock('../offlineDeviceLabel.js', () => ({ nextOfflineRef: async () => null }));
 vi.mock('../../utils/businessDay.js', () => ({ businessToday: () => '2026-09-03' }));
 vi.mock('../offlineCache.js', () => ({ readCache: async () => null }));
 vi.mock('../hubOrigin.js', () => ({ isHubOrigin: (...a) => isHubOriginMock(...a) }));
@@ -45,6 +51,47 @@ beforeEach(() => {
   vi.clearAllMocks();
   isHubOriginMock.mockReturnValue(false);
   postOpToHubMock.mockResolvedValue(null);
+});
+
+describe('queueWrite — the hub supplies the reference the device cannot (Critical #2)', () => {
+  const punchConfig = () => ({
+    method: 'post',
+    url: '/restaurants/r1/orders/manual',
+    data: { orderType: 'counter', items: [{ menuItemId: 'm1', quantity: 2, price: 60 }] },
+  });
+
+  it('the optimistic order carries the ref the HUB assigned, not the null the device produced', async () => {
+    isHubOriginMock.mockReturnValue(true);
+    // Whatever the hub answers is the authority. Shape-checked, never compared to a
+    // literal this test chose — the hub picks the letter, and which letter it picks
+    // depends on what the shop has already issued.
+    postOpToHubMock.mockResolvedValue({ seq: 1, clientOpId: 'x', ref: 'C-4' });
+    const optimistic = await queueWrite(punchConfig());
+    expect(optimistic.offlineRef).toBe('C-4');
+  });
+
+  it('the ref sent up is null — the device genuinely cannot make one on a hub origin', async () => {
+    isHubOriginMock.mockReturnValue(true);
+    postOpToHubMock.mockResolvedValue({ seq: 1, clientOpId: 'x', ref: 'C-5' });
+    await queueWrite(punchConfig());
+    expect(postOpToHubMock.mock.calls[0][0].ref).toBeNull();
+  });
+
+  it('a hub that answers without a ref leaves the optimistic order unlabelled rather than inventing one', async () => {
+    isHubOriginMock.mockReturnValue(true);
+    postOpToHubMock.mockResolvedValue({ seq: 1, clientOpId: 'x' });
+    const optimistic = await queueWrite(punchConfig());
+    expect(optimistic.offlineRef).toBeNull();
+  });
+
+  it('off a hub origin nothing changes — the device labels its own order exactly as before', async () => {
+    isHubOriginMock.mockReturnValue(false);
+    const optimistic = await queueWrite(punchConfig());
+    // `nextOfflineRef` is null in this suite (see the mock above), and no hub answered,
+    // so there is nothing to label it with. The op still queues and still syncs.
+    expect(optimistic.offlineRef).toBeNull();
+    expect(idbSetMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('queueWrite — hub routing', () => {

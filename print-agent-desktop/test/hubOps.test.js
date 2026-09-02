@@ -12,8 +12,11 @@ import { opToOrder } from '../src/hub/ops.js';
 let dir, hub, base, cookie;
 const PASSWORD = 'shift-pass';
 
+// `ref` is deliberately absent: on a hub origin the client cannot produce one (its
+// device-label store is origin-scoped and empty there), so the hub assigns it — see
+// api.js's `assignRef`, deviceRegistry.js, and hubRef.test.js.
 const opBody = (id) => ({
-  clientOpId: id, opType: 'create_order', ref: `A-${id}`, deviceId: 'dev-1',
+  clientOpId: id, opType: 'create_order', deviceId: 'dev-1',
   clientTs: new Date().toISOString(),
   payload: { orderType: 'counter', items: [{ name: 'Chai', price: 20, quantity: 2 }] },
 });
@@ -112,7 +115,16 @@ describe('hub ops', () => {
     const seen = new Promise((resolve) => socket.on('order:new', resolve));
     await post(opBody('c9'));
     const order = await Promise.race([seen, new Promise((_r, rej) => setTimeout(() => rej(new Error('no order:new within 2s')), 2000))]);
-    assert.equal(order.offline?.ref, 'A-c9');
+    assert.equal(order.clientOpId ?? order.offline?.clientOpId, 'c9', 'the screen must be told about THIS op');
+    // Deliberately a SHAPE, not a literal. This used to assert `ref === 'A-c9'` — the
+    // value the fixture put on the request body — which is the exact failure mode
+    // Critical #2 of the final review named: a suite green over a value production
+    // cannot produce. On a hub origin the client's `nextOfflineRef()` reads an empty
+    // origin-scoped store and sends `ref: null`, so the HUB assigns it (spec §6, see
+    // api.js's `assignRef` and deviceRegistry.js) and the body's ref is ignored.
+    // hubRef.test.js covers the assignment rules; this only proves the assigned ref
+    // reaches the screen.
+    assert.match(order.offline?.ref, /^[A-Z][0-9]*-[0-9]+$/, `expected a hub-assigned ref, got ${order.offline?.ref}`);
     socket.close();
   });
 

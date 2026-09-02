@@ -3,6 +3,7 @@ import express from 'express';
 import { readSnapshot } from './snapshotStore.js';
 import { createLoginLimiter } from './loginLimiter.js';
 import { validateOp, WRITE_ROLES } from './ops.js';
+import { businessToday } from './businessDay.js';
 import { routeAndPrint as realRouteAndPrint } from '../printerRouter.js';
 
 export const HUB_COOKIE = 'rb_hub_auth';
@@ -85,9 +86,14 @@ function readCookie(req, name) {
  *   [opts.routeAndPrint] dispatches a print job to this machine's physical printer
  *   (Task 6). Defaults to the real `printerRouter.routeAndPrint`; injectable so
  *   tests never touch a real printer driver.
+ * @param {import('./deviceRegistry.js').DeviceRegistry} [opts.deviceRegistry] the hub's
+ *   own record of which device is which till. Required for `/hub/ops` to stamp a
+ *   reference on a new order — see that route, and deviceRegistry.js's header, for why
+ *   the hub and not the device has to assign it.
  */
 export function createHubApi({
-  snapshotDir, auth, loginLimiter, opLog, emit = () => {}, routeAndPrint = realRouteAndPrint,
+  snapshotDir, auth, loginLimiter, opLog, deviceRegistry,
+  emit = () => {}, routeAndPrint = realRouteAndPrint,
 }) {
   const router = express.Router();
   router.use(express.json({ limit: '1mb' }));
@@ -303,6 +309,29 @@ export function createHubApi({
   router.get(`${RID}/frequent-items`, ...withSnapshot((_snap, _req, res) => res.json([])));
 
   /**
+   * The reference this order will carry on every slip and every screen — "A-3".
+   *
+   * Returns `undefined`, not null, when no reference applies, so the stored envelope
+   * keeps exactly the shape it had before (opLog's `pickEnvelope` skips undefined
+   * keys). The envelope shape is frozen; this stamps a field that was always in it.
+   *
+   * Wrapped in a try/catch because it touches the filesystem and this process also
+   * does every store's printing with no `uncaughtException` handler above it. A
+   * registry that cannot be written must degrade to an unlabelled order — which is
+   * exactly what shipped before this fix, so it is no worse — rather than refusing
+   * the punch or taking the agent down mid-service.
+   */
+  const assignRef = (op) => {
+    if (op?.opType !== 'create_order' || !deviceRegistry) return undefined;
+    try {
+      const day = businessToday(snapshot()?.restaurant);
+      return deviceRegistry.nextRef(op.deviceId, day) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  /**
    * A device punches (or settles, cancels, ...) an order through the hub.
    *
    * The hub computes NOTHING here — no prices, no totals, no tax. The client that
@@ -317,13 +346,30 @@ export function createHubApi({
    * refuses an op that carries neither (server/src/controllers/hubReplay.controller.js)
    * rather than silently attributing every hub-origin write to the owner — see that
    * file's own comment for why a single owner actor for the whole batch was wrong.
+   *
+   * `ref` is likewise stamped HERE and the body's own `ref` is ignored (spec §6: "the
+   * hub assigns the ref, not the device"). This is not defensiveness about a hostile
+   * client — the honest client cannot produce one. `nextOfflineRef()` reads an
+   * ORIGIN-SCOPED store, and on the hub origin that store is empty, so the body
+   * arrives carrying `ref: null` and its repair path calls a cloud route no device can
+   * reach during an outage. Without this the KDS printed "—" on every card and the KOT
+   * printed no identifier at all (Critical #2 of the final review). See
+   * deviceRegistry.js for how the letter is chosen and why it cannot collide with one
+   * the cloud already issued.
+   *
+   * Only a `create_order` takes a reference: it is the identifier of a NEW order, and
+   * spending one on a settle or a cancel would put holes in the day's numbering for no
+   * one's benefit. A retry (same clientOpId, dropped response) reuses the reference
+   * already stored rather than minting a second one, for the same reason.
    */
   router.post('/hub/ops', requireSession, requireWriteRole, (req, res) => {
     if (!opLog) return res.status(503).json({ error: 'The hub has no op-log yet' });
     const problem = validateOp(req.body);
     if (problem) return res.status(400).json({ error: problem });
+    const already = opLog.get(req.body.clientOpId);
     const entry = opLog.append({
       ...req.body,
+      ref: already ? already.ref : assignRef(req.body),
       staffId: req.hubUser.id,
       staffRole: req.hubUser.role,
     });

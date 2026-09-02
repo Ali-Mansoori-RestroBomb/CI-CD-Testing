@@ -108,6 +108,15 @@ export function createOpLog({ dir }) {
       return record;
     },
     all() { return entries.slice(); },
+    /**
+     * The stored record for this clientOpId, or undefined.
+     *
+     * Used by the `/hub/ops` route to tell a RETRY apart from a new punch before it
+     * assigns a reference: `append()` already de-duplicates, but by the time it does
+     * the caller has burned a number off the device's daily counter, so a dropped
+     * response would leave a hole in that till's numbering ("A-3" then "A-5").
+     */
+    get(clientOpId) { return byId.get(clientOpId); },
     since(seq) {
       // A garbage `?since=` (non-numeric, or absent) must fall back to "everything",
       // not silently to "nothing": `Number('abc') > x` is always false, and a screen

@@ -84,6 +84,14 @@ before(async () => {
       { token: OTHER_TOKEN, agentId: 'a-2', platform: 'windows', createdAt: new Date() },
     ],
     hub: { agentId: 'a-1', port: 7180 },
+    // Two tills the cloud has already labelled. The hub seeds its own registry from
+    // these so a letter it issues during an outage cannot collide with one already
+    // printed on a slip — Critical #2. Deliberately NOT sequential letters and one
+    // with an areaName, so a test cannot pass by inventing an order of its own.
+    offlineDevices: [
+      { deviceId: 'cloud-tab-1', label: 'B', registeredAt: new Date(), areaName: 'Main counter' },
+      { deviceId: 'cloud-tab-2', label: 'A', registeredAt: new Date() },
+    ],
   });
   await Staff.create([
     { restaurantId: restaurant._id, name: 'Cashier', email: 'c@x.com', passwordHash: 'cash-hash', role: 'cashier', isActive: true },
@@ -292,6 +300,41 @@ describe('hubSnapshot — buildSnapshot', () => {
     const snap = await buildSnapshot(restaurant._id);
     const tableNumbers = snap.tables.map((t) => t.tableNumber);
     assert.deepEqual(tableNumbers, [3, 7, 12], 'must be ascending by tableNumber, not creation order (12 and 3 were inserted before 7 was re-checked, in that order)');
+  });
+
+  /**
+   * Critical #2. The hub has to assign the offline reference itself (spec §6) because a
+   * tablet on the hub origin has a fresh, origin-scoped deviceId the cloud has never
+   * seen. To do that without colliding with a letter the cloud already issued — which
+   * would put the same reference on two different slips — it needs to know which
+   * letters are taken. That list was simply absent from the snapshot.
+   */
+  test('carries the offlineDevices roster, so the hub cannot reissue a label the cloud already gave out', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    assert.ok(Array.isArray(snap.offlineDevices), 'offlineDevices must be on the snapshot');
+    const byId = Object.fromEntries(snap.offlineDevices.map((d) => [d.deviceId, d]));
+    assert.deepEqual(Object.keys(byId).sort(), ['cloud-tab-1', 'cloud-tab-2']);
+    assert.equal(byId['cloud-tab-1'].label, 'B');
+    assert.equal(byId['cloud-tab-2'].label, 'A');
+    assert.equal(byId['cloud-tab-1'].areaName, 'Main counter');
+  });
+
+  test('an offlineDevices entry carries ONLY deviceId/label/areaName — the allow-list discipline holds', async () => {
+    // This file's whole reason for being field-by-field: a past defect leaked otpCode,
+    // two pin hashes and an encrypted Google refresh token onto a shop PC. A new array
+    // is exactly where the next one would ride in, so it is named field by field too —
+    // registeredAt/lastSeenAt are operational bookkeeping the hub has no use for.
+    const snap = await buildSnapshot(restaurant._id);
+    for (const d of snap.offlineDevices) {
+      assert.deepEqual(Object.keys(d).sort(), ['areaName', 'deviceId', 'label'],
+        `unexpected fields on an offlineDevices entry: ${Object.keys(d).join(', ')}`);
+    }
+  });
+
+  test('offlineDevices does not also ride along inside `restaurant`', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    assert.equal(snap.restaurant.offlineDevices, undefined,
+      'it belongs at the top level beside tables/staff, not duplicated into the shop document');
   });
 
   // Same story for the menu: menu.controller.js's listItems (which also answers
