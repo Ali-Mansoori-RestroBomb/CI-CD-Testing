@@ -168,6 +168,7 @@ export async function drainOpLog({
       } else if (status === 'failed' && terminal === true) {
         toMarkDrained.push(clientOpId);
         failed += 1;
+        emit?.(result);
       } else {
         // Transient failure ('failed' with terminal !== true) or an
         // unrecognised status — leave it pending, retried on the next drain.
