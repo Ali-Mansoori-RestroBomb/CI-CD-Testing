@@ -5,7 +5,7 @@ import { useConnectionStore } from '../store/connectionStore.js';
 import { isCacheableGet, cacheReadResponse, readCache, cacheKey } from '../services/offlineCache.js';
 import { matchQueueable, queueWrite } from '../services/offlineOutbox.js';
 import { kdsDeviceSession } from '../utils/kdsDeviceToken.js';
-import { apiBaseUrl } from '../services/hubOrigin.js';
+import { apiBaseUrl, isHubOrigin } from '../services/hubOrigin.js';
 
 const BUILT_IN_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
 const baseURL = apiBaseUrl(BUILT_IN_BASE);
@@ -71,6 +71,30 @@ axiosInstance.interceptors.request.use(async (config) => {
   }
 
   if (config._skipOfflineQueue || config._offlineReplay) return config; // health ping etc. must probe
+
+  /**
+   * On a hub origin, a queueable write goes to the hub REGARDLESS of `online`.
+   *
+   * The hub's own `GET /health` answers exactly the body `connectionStore.ping()`
+   * requires (print-agent-desktop/src/hub/api.js) — that is deliberate, so the client
+   * does not sit under a false "offline" banner while the hub is up. But it also means
+   * `online` is true for nearly the whole outage, and the `online` short-circuit below
+   * would hand a punch straight to axios's real transport, which sends it to a
+   * cloud-shaped URL (`/orders/manual`, `/orders/:id/settle`, ...) the hub does not
+   * implement. That comes back a genuine 503 — a response exists, so
+   * `isNetworkError()` is false and the response interceptor's queue-on-network-error
+   * fallback never fires either. Nothing would reach `/hub/ops`, nothing would reach
+   * IndexedDB, and the punch would simply fail. This check must run BEFORE the
+   * `online` check for exactly that reason. Off a hub origin `isHubOrigin()` is false
+   * and this changes nothing — the `online` gate below keeps its exact current
+   * behaviour, which is what every production store depends on today.
+   */
+  if (isHubOrigin() && matchQueueable(config)) {
+    const optimistic = await queueWrite(config);
+    config.adapter = () => Promise.resolve(queuedResponse(config, optimistic));
+    return config;
+  }
+
   if (useConnectionStore.getState().online) return config;
 
   const method = (config.method || 'get').toLowerCase();
