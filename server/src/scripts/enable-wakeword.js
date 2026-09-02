@@ -33,9 +33,14 @@ if (!uri) { console.error('MONGODB_URI required (server/.env)'); process.exit(1)
 await mongoose.connect(uri);
 console.log(`[db] ${mongoose.connection.name}${useDev ? '  [DEV DB — USE_DEV_DB=1]' : '  *** PRODUCTION ***'}`);
 const rx = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-const matches = await Restaurant.find({ name: rx })
+let matches = await Restaurant.find({ name: rx })
   .select('name segment plan.featureOverrides flags')
   .lean();
+
+// An exact (case-insensitive) name wins outright — otherwise a store is forever
+// ambiguous with a test branch that merely starts with the same words.
+const exact = matches.filter((m) => m.name.toLowerCase() === name.toLowerCase());
+if (exact.length === 1) matches = exact;
 
 if (!matches.length) { console.log('NOT FOUND matching:', name); await mongoose.disconnect(); process.exit(1); }
 if (matches.length > 1) {

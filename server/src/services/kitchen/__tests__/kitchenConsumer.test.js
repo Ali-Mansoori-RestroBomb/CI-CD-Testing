@@ -57,3 +57,41 @@ describe('kitchen consumer', () => {
     assert.equal(h.asked[0].id, 'o1:i1');
   });
 });
+
+describe('escalation target', () => {
+  it('never escalates a question back to the person who was asked', async () => {
+    // Whispering "nobody answered" into the ear of the person who did not answer
+    // is noise, not escalation. With no one else to tell, escalateTo is null and
+    // the machine SURFACEs it on screen instead.
+    const asked = [];
+    const runner = { ask: async (p) => { asked.push(p); return p; } };
+    const consumer = createKitchenConsumer({
+      runner,
+      findStationChefs: async () => ['c1'],
+      findSessionStatus: async () => 'free',
+      predictRemainingSec: async () => 600,
+      now: () => T0,
+    });
+    await consumer.onTicket({
+      restaurantId: 'r1', orderId: 'o1', itemId: 'i1', stationName: 'Tandoor', headChefId: 'c1',
+    });
+    assert.equal(asked[0].askedOf, 'c1');
+    assert.equal(asked[0].escalateTo, null, 'no second human to tell');
+  });
+
+  it('escalates to the head chef when they are a different person', async () => {
+    const asked = [];
+    const runner = { ask: async (p) => { asked.push(p); return p; } };
+    const consumer = createKitchenConsumer({
+      runner,
+      findStationChefs: async () => ['c1'],
+      findSessionStatus: async () => 'free',
+      predictRemainingSec: async () => 600,
+      now: () => T0,
+    });
+    await consumer.onTicket({
+      restaurantId: 'r1', orderId: 'o1', itemId: 'i1', stationName: 'Tandoor', headChefId: 'head1',
+    });
+    assert.equal(asked[0].escalateTo, 'head1');
+  });
+});

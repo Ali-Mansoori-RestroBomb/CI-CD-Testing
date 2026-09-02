@@ -23,6 +23,7 @@ export function createKitchenConsumer({
 
   async function onTicket({ restaurantId, orderId, itemId, stationName, headChefId }) {
     const chef = await pickChef(restaurantId, stationName);
+    const assignee = chef || headChefId;
     const remainingSec = await predictRemainingSec({ restaurantId, orderId, itemId });
     return runner.ask({
       // Stable per order+item so re-punching the same ticket cannot open a
@@ -31,10 +32,13 @@ export function createKitchenConsumer({
       restaurantId,
       // Nobody free → the head chef is asked directly rather than a ticket
       // going to someone on break and rotting there.
-      askedOf: chef || headChefId,
+      askedOf: assignee,
       about: { orderId, itemId },
       expecting: 'item_ready',
-      escalateTo: headChefId,
+      // Never escalate a question back to the person who did not answer it —
+      // that is noise, not escalation. With no second human to tell, this is
+      // null and the machine SURFACEs the dropped thread on screen instead.
+      escalateTo: String(headChefId) === String(assignee) ? null : headChefId,
       firstAskAt: now() + remainingSec * 1000,
     });
   }
