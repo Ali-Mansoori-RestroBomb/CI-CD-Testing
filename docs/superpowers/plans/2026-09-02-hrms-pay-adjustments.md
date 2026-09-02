@@ -358,7 +358,7 @@ export function computeBalances(rows) {
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && node --test src/services/adjustmentBalance.service.test.js`
-Expected: PASS — 12 tests
+Expected: PASS — 11 tests (4 in `countsTowardBalance`, 7 in `computeBalances`)
 
 - [ ] **Step 5: Commit**
 
