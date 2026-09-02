@@ -58,8 +58,8 @@ One row per movement. **The balance is derived, never stored.**
 
 | Field | Notes |
 |---|---|
-| `restaurantId` | required, indexed |
-| `staffId` | ref `Staff`, indexed |
+| `restaurantId` | required |
+| `staffId` | ref `Staff` |
 | `kind` | `advance` \| `repayment` \| `incentive` |
 | `amount` | Number, **> 0 always** — `kind` carries the sign, not the value |
 | `occurredAt` | Date |
@@ -70,6 +70,24 @@ One row per movement. **The balance is derived, never stored.**
 | `recordedBy` | `{ userId, name, role }` |
 | `voided` | `{ isVoided, by, byName, at, reason }` |
 | `payRunId` | ObjectId, **C3's, unused in C1** — see below |
+
+Indexed on `(restaurantId, staffId, occurredAt desc)` for one person's ledger and
+`(restaurantId, occurredAt desc)` for the whole-restaurant list — the same pair `Expense`
+carries for the same two shapes. No single-field index on `restaurantId` or `staffId`:
+every read here is tenancy-scoped, so neither is ever queried alone, and a standalone
+index would cost a write on every insert for no read.
+
+**Append-only, balance derived.** This is the shape `StockLog` already uses and this
+codebase already trusts. A stored balance is a number that can drift from its own history,
+and the first time it disagrees nobody can tell which is right. Rows per person are few;
+summing costs nothing.
+
+**Amounts are always positive.** A signed amount plus a `kind` is two sources of truth for
+direction, and eventually a `-500` advance appears and nobody knows what it meant.
+
+**Nothing is deleted.** A wrong row is rejected (if pending) or voided (if approved), with
+a reason and an attribution. This is money owed between an employer and someone who works
+for them; a row that can vanish is exactly the wrong property.
 
 ### C1 is the schema C3 has to live in
 
@@ -90,18 +108,6 @@ now:
 
 **`recordedBy` comes from `req.user`.** C3's writes are server-side and have no request
 user, so they land unattributed unless the pay run passes a synthetic actor of its own.
-
-**Append-only, balance derived.** This is the shape `StockLog` already uses and this
-codebase already trusts. A stored balance is a number that can drift from its own history,
-and the first time it disagrees nobody can tell which is right. Rows per person are few;
-summing costs nothing.
-
-**Amounts are always positive.** A signed amount plus a `kind` is two sources of truth for
-direction, and eventually a `-500` advance appears and nobody knows what it meant.
-
-**Nothing is deleted.** A wrong row is rejected (if pending) or voided (if approved), with
-a reason and an attribution. This is money owed between an employer and someone who works
-for them; a row that can vanish is exactly the wrong property.
 
 ### Three balances, not one
 
@@ -218,6 +224,13 @@ pick a person, pick advance / repayment / incentive, amount, payment mode, note.
 **Click a person for their ledger** — every row, including rejected and voided ones, greyed
 with their reason. The history is the product: a balance nobody can explain is worth very
 little the moment it is disputed.
+
+**Anyone with rows but no balance still needs a way in**, and they fall into two groups that
+must not share a label: **"Awaiting approval"** for someone whose only rows are pending, and
+**"Settled"** for someone with no live rows at all. Calling both "settled" is a false
+headline — a pending advance has settled nothing — and it lands hardest on a **manager**,
+who never sees the approval queue above and would otherwise be told only that the advance
+they just recorded belongs to someone with nothing outstanding.
 
 No emoji; inline `<svg>` from the shared icon module. Follows `OpsPage.jsx` conventions like
 the other HR pages.
