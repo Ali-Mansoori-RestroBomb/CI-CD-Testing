@@ -143,12 +143,18 @@ export function createHubApi({
    * 3. Whether their role — read fresh from the roster, not from the stale session —
    *    is actually one the cloud lets punch an order.
    *
-   * Mirrors `requireOrdersTableMap` (server/src/middleware/auth.middleware.js) —
-   * owner/manager/supervisor/captain — because a hub write IS that operation: punching
-   * (or printing) an order. `cashier` can log in and READ the hub (the cloud's own
-   * snapshot builder's POS_ROLES admits it) but cannot write here, exactly as
-   * requireOrdersTableMap excludes it on the cloud. Reading and writing are different
-   * gates; being logged in only ever satisfied the first.
+   * Mirrors `requirePosPunch` (server/src/middleware/auth.middleware.js:163) —
+   * owner/manager/supervisor/cashier/captain — because a hub write IS that
+   * operation: punching (or printing) an order. See `WRITE_ROLES` in ops.js for why
+   * this is `requirePosPunch` and deliberately NOT `requireOrdersTableMap`, which
+   * looks like the obvious match but excludes cashier — the primary person standing
+   * at a counter till — for reasons that have nothing to do with punching an order.
+   * `kitchen` is refused here defensively: `requirePosPunch` excludes it on the
+   * cloud too, and the cloud's own snapshot builder's POS_ROLES filter
+   * (hubSnapshot.controller.js) would normally keep a kitchen role out of the
+   * roster in the first place — but this gate must not depend on that filter
+   * having run correctly, so a kitchen entry that somehow reaches the snapshot is
+   * still refused, not treated as any-logged-in-role-may-write.
    *
    * A `custom` role is refused outright, never evaluated: the roster carries a
    * `customRoleId` but the snapshot never carries the `CustomRole` preset it points at

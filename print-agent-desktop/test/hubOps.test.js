@@ -19,17 +19,19 @@ const opBody = (id) => ({
 });
 
 /**
- * Writes the hub's snapshot fixture. The base roster carries one 'captain' — a role
- * `requireOrdersTableMap` (server/src/middleware/auth.middleware.js) admits for
- * punching an order on the cloud — so the happy-path tests below exercise a write
- * that SHOULD succeed, not one the new role gate would refuse. `extraStaff` adds
- * additional roster rows for the authorisation tests further down.
+ * Writes the hub's snapshot fixture. The base roster carries one 'cashier' — the
+ * single most common case this feature has: a cashier is the primary person
+ * standing at a counter till, and `requirePosPunch`
+ * (server/src/middleware/auth.middleware.js:163) — the gate this hub's write route
+ * mirrors — admits cashier for exactly that reason. So the happy-path tests below
+ * exercise a write that SHOULD succeed. `extraStaff` adds additional roster rows
+ * for the authorisation tests further down.
  */
 function writeSnapshot(dir, extraStaff = []) {
   fs.writeFileSync(path.join(dir, 'snapshot.json'), JSON.stringify({
     version: 's1', restaurant: { name: 'Cafe' }, categories: [], menuItems: [], tables: [],
     staff: [
-      { id: 's1', restaurantId: 'r1', name: 'Captain', email: 'c@x.com', role: 'captain', passwordHash: bcrypt.hashSync(PASSWORD, 8) },
+      { id: 's1', restaurantId: 'r1', name: 'Cashier', email: 'c@x.com', role: 'cashier', passwordHash: bcrypt.hashSync(PASSWORD, 8) },
       ...extraStaff,
     ],
   }));
@@ -94,7 +96,7 @@ describe('hub ops', () => {
     const list = await (await fetch(`${base}/api/v1/hub/ops?since=0`, { headers: { cookie } })).json();
     const stored = list.ops.find((o) => o.clientOpId === 'staff-stamp');
     assert.equal(stored.staffId, 's1', 'must come from the session, not the request body');
-    assert.equal(stored.staffRole, 'captain', 'must come from the session, not the request body');
+    assert.equal(stored.staffRole, 'cashier', 'must come from the session, not the request body');
   });
 
   test('catch-up returns only what a device has not seen', async () => {
@@ -163,19 +165,21 @@ describe('hub ops', () => {
 
   // --- Authorisation on the write route (batch addendum a) ---
   describe('write authorisation', () => {
-    test('a role the cloud refuses for punching (cashier) is refused here too — reading and writing are different gates', async () => {
-      // POS_ROLES on the cloud's snapshot builder (hubSnapshot.controller.js) lets a
-      // cashier log in and read the hub, but requireOrdersTableMap — the cloud's own
-      // gate on punching an order — does not admit cashier. Granting every logged-in
-      // role every write would be fail-open exactly where it matters most.
-      writeSnapshot(dir, [{ id: 's-cashier', restaurantId: 'r1', name: 'Cashier', email: 'cash@x.com', role: 'cashier', passwordHash: bcrypt.hashSync(PASSWORD, 8) }]);
+    test('a role the cloud refuses for punching (kitchen) is refused here too — reading and writing are different gates', async () => {
+      // requirePosPunch (server/src/middleware/auth.middleware.js:163) — the gate
+      // this hub write route mirrors (see WRITE_ROLES in ops.js) — does not admit
+      // kitchen. Granting every logged-in role every write would be fail-open
+      // exactly where it matters most. (kitchen is used here rather than cashier —
+      // requirePosPunch DOES admit cashier, the single most common punching role,
+      // and the happy-path tests above already exercise that case.)
+      writeSnapshot(dir, [{ id: 's-kitchen', restaurantId: 'r1', name: 'Kitchen', email: 'kitchen@x.com', role: 'kitchen', passwordHash: bcrypt.hashSync(PASSWORD, 8) }]);
       const loginRes = await fetch(`${base}/api/v1/auth/login`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'cash@x.com', password: PASSWORD }),
+        body: JSON.stringify({ email: 'kitchen@x.com', password: PASSWORD }),
       });
-      const cashierCookie = loginRes.headers.get('set-cookie');
-      assert.ok(cashierCookie, 'sanity: the cashier must be able to log in and read the hub');
-      const r = await post(opBody('cashier-op'), cashierCookie);
+      const kitchenCookie = loginRes.headers.get('set-cookie');
+      assert.ok(kitchenCookie, 'sanity: the kitchen role must be able to log in and read the hub');
+      const r = await post(opBody('kitchen-op'), kitchenCookie);
       assert.equal(r.status, 403);
       assert.ok((await r.json()).error);
       writeSnapshot(dir);

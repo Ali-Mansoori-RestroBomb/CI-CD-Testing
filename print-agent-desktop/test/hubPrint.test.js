@@ -11,17 +11,18 @@ let dir, hub, base, cookie, printed;
 const PASSWORD = 'p';
 
 /**
- * The base roster carries one 'captain' — a role `requireOrdersTableMap`
- * (server/src/middleware/auth.middleware.js) admits for punching/printing an
- * order on the cloud — so the happy-path tests exercise a write the new
- * authorisation gate SHOULD let through. `extraStaff` adds rows for the
- * authorisation tests further down.
+ * The base roster carries one 'cashier' — the single most common case this
+ * feature has: a cashier is the primary person standing at a counter till, and
+ * `requirePosPunch` (server/src/middleware/auth.middleware.js:163) — the gate
+ * this hub's write route mirrors (see WRITE_ROLES in ops.js) — admits cashier
+ * for exactly that reason. So the happy-path tests exercise a write that SHOULD
+ * succeed. `extraStaff` adds rows for the authorisation tests further down.
  */
 function writeSnapshot(dir, extraStaff = []) {
   fs.writeFileSync(path.join(dir, 'snapshot.json'), JSON.stringify({
     version: 's1', restaurant: {}, categories: [], menuItems: [], tables: [],
     staff: [
-      { id: 's1', restaurantId: 'r1', name: 'Captain', email: 'c@x.com', role: 'captain', passwordHash: bcrypt.hashSync(PASSWORD, 8) },
+      { id: 's1', restaurantId: 'r1', name: 'Cashier', email: 'c@x.com', role: 'cashier', passwordHash: bcrypt.hashSync(PASSWORD, 8) },
       ...extraStaff,
     ],
   }));
@@ -93,15 +94,18 @@ describe('hub print', () => {
   // proven wired here too, not merely described. A middleware bug on one route would
   // not be caught by only testing the other.
   describe('write authorisation', () => {
-    test('a role the cloud refuses for punching (cashier) is refused here too', async () => {
-      writeSnapshot(dir, [{ id: 's-cashier', restaurantId: 'r1', name: 'Cashier', email: 'cash@x.com', role: 'cashier', passwordHash: bcrypt.hashSync(PASSWORD, 8) }]);
+    test('a role the cloud refuses for punching (kitchen) is refused here too', async () => {
+      // kitchen, not cashier — requirePosPunch (auth.middleware.js:163), the gate
+      // this route mirrors, DOES admit cashier (the happy-path tests above already
+      // exercise that), but excludes kitchen.
+      writeSnapshot(dir, [{ id: 's-kitchen', restaurantId: 'r1', name: 'Kitchen', email: 'kitchen@x.com', role: 'kitchen', passwordHash: bcrypt.hashSync(PASSWORD, 8) }]);
       const loginRes = await fetch(`${base}/api/v1/auth/login`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'cash@x.com', password: PASSWORD }),
+        body: JSON.stringify({ email: 'kitchen@x.com', password: PASSWORD }),
       });
-      const cashierCookie = loginRes.headers.get('set-cookie');
-      assert.ok(cashierCookie);
-      const r = await print({ printerKey: 'kot', escposBytes: 'AAA=' }, cashierCookie);
+      const kitchenCookie = loginRes.headers.get('set-cookie');
+      assert.ok(kitchenCookie);
+      const r = await print({ printerKey: 'kot', escposBytes: 'AAA=' }, kitchenCookie);
       assert.equal(r.status, 403);
       assert.ok((await r.json()).error);
       writeSnapshot(dir);

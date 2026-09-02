@@ -46,15 +46,22 @@ export function validateOp(op) {
 
 /**
  * Roles allowed to WRITE through the hub (`POST /hub/ops`, `POST /hub/print`) —
- * deliberately the exact set `requireOrdersTableMap` admits on the cloud
- * (server/src/middleware/auth.middleware.js), because a hub write is the same
- * operation that route gates: punching (or printing) an order. A role the cloud
- * would refuse for that must not be granted it here just because the hub let it
- * log in to read the shop.
+ * deliberately the exact set `requirePosPunch` admits on the cloud
+ * (server/src/middleware/auth.middleware.js:163), because a hub write IS that
+ * operation: punching (or printing) an order.
  *
- * `cashier` is deliberately absent even though the snapshot's own POS_ROLES filter
- * (hubSnapshot.controller.js) lets a cashier authenticate and read the hub — reading
- * and writing are different gates on the cloud, and the hub must keep them different
- * too.
+ * This mirrors `requirePosPunch`, NOT `requireOrdersTableMap` — do not "fix" it back.
+ * `requireOrdersTableMap` looks like the obvious match (it is literally named for
+ * orders/table-map) but it is the wrong gate: per its own comment in
+ * auth.middleware.js, `requirePosPunch` exists SEPARATELY "rather than widening
+ * requireOrdersTableMap, which also fronts waitlist, riders and offers across seven
+ * route files — none of which a cashier needs." `requirePosPunch` is what actually
+ * guards the punch routes (server/src/routes/order.routes.js,
+ * menu.routes.js:38-39), and it admits `cashier` where `requireOrdersTableMap` does
+ * not. A cashier is the primary person standing at a counter till — refusing them
+ * here breaks this feature for exactly the staff it exists to serve.
+ *
+ * `kitchen` is deliberately absent: it is a real role, but `requirePosPunch`
+ * excludes it too, and a kitchen screen does not punch orders.
  */
-export const WRITE_ROLES = new Set(['owner', 'manager', 'supervisor', 'captain']);
+export const WRITE_ROLES = new Set(['owner', 'manager', 'supervisor', 'cashier', 'captain']);
