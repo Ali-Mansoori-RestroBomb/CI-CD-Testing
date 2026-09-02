@@ -101,13 +101,30 @@ export function mergeOps(existing, ops) {
  * this board (every other piece of local state — waves, station assignments — keys off
  * it), and swapping it out from under the board would break exactly what this update
  * is trying to preserve continuity of.
+ *
+ * `result.status === 'failed'` is a TERMINAL drain failure (drain.js's own `emit?.`
+ * on that branch, fix-round MINOR) — the cloud permanently rejected this op. It is
+ * marked `_hubSyncFailed: true` rather than left looking identical to "still
+ * pending": without this, a permanently-rejected order kept showing its local
+ * reference for ever with no way to tell it apart from one that simply hasn't synced
+ * yet. Deliberately does NOT change `status` or drop the order off `BOARD_STATUSES` —
+ * the kitchen still has food to make regardless of what the cloud's bookkeeping
+ * decided, so this is additive metadata for whichever surface (a future admin/ops
+ * view) chooses to act on it, not a change to what the KDS shows today.
  */
 export function applySynced(orders, result) {
   if (!result?.clientOpId) return orders;
   const id = `hub-${result.clientOpId}`;
+  const failed = result.status === 'failed';
   return (orders || []).map((o) => (
     o._id === id
-      ? { ...o, orderNumber: result.orderNumber ?? o.orderNumber, serverId: result.serverId ?? o.serverId, _hubPending: false }
+      ? {
+          ...o,
+          orderNumber: result.orderNumber ?? o.orderNumber,
+          serverId: result.serverId ?? o.serverId,
+          _hubPending: false,
+          ...(failed ? { _hubSyncFailed: true, _hubSyncError: result.error || null } : {}),
+        }
       : o
   ));
 }

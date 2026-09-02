@@ -113,6 +113,24 @@ describe('applySynced — the drain\'s temp→real id mapping', () => {
     expect(synced).toEqual(created);
   });
 
+  it('marks a TERMINAL drain failure instead of leaving it looking merely pending (fix-round MINOR)', () => {
+    // drain.js now emits for the terminal-failure branch too, not just
+    // applied/duplicate — this is the client side that consumes it.
+    const created = mergeOps([], [order('A-1', 1)]);
+    const synced = applySynced(created, { clientOpId: 'c1', status: 'failed', terminal: true, error: 'restaurant not found' });
+    expect(synced[0]._hubSyncFailed).toBe(true);
+    expect(synced[0]._hubSyncError).toBe('restaurant not found');
+    expect(synced[0]._hubPending).toBe(false);
+  });
+
+  it('a terminal failure does not invent an order number, and does not remove the order from the board', () => {
+    const created = mergeOps([], [order('A-1', 1)]);
+    const synced = applySynced(created, { clientOpId: 'c1', status: 'failed', terminal: true });
+    expect(synced[0].orderNumber).toBeUndefined();
+    expect(synced[0].status).toBe('received'); // the kitchen still has food to make
+    expect(synced).toHaveLength(1);
+  });
+
   it('survives a malformed result rather than throwing', () => {
     const created = mergeOps([], [order('A-1', 1)]);
     expect(() => applySynced(created, null)).not.toThrow();
