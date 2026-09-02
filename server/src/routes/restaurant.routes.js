@@ -9,6 +9,7 @@ import sessionsRouter from './sessions.routes.js';
 import { cancelOrder, voidOrderItem, decrementOrderItem, addOrderRound, updateOrderCustomer } from '../controllers/order.controller.js';
 import kioskRoutes from './kiosk.routes.js';
 import { listPosDevices, setPosDeviceArea } from '../controllers/posDevices.controller.js';
+import { getHub, setHub } from '../controllers/hubDesignation.controller.js';
 
 const router = express.Router();
 
@@ -70,6 +71,8 @@ router.patch('/me/dismissed-flags', requireOwner, restaurantController.updateDis
 router.get('/me/print-agent/status', requireRestaurant, restaurantController.getPrintAgentStatus);
 router.post('/me/print-agent-token', requireOwnerOrManager, restaurantController.generatePrintAgentToken);
 router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantController.revokePrintAgent);
+router.get('/me/hub', requireRestaurant, getHub);
+router.put('/me/hub', requireOwnerOrManager, setHub);
 
 // ── Kitchen screens (Android TV KDS pairing — Task 5) ──
 router.get('/me/kds-devices', requireOwnerOrManager, restaurantController.getKdsDevices);

@@ -17,6 +17,12 @@ const DEFAULT_CONFIG = {
     ip: '',
     port: 9100,
   },
+  /**
+   * Whether this machine acts as the shop's offline hub. The CLOUD decides — the
+   * agent caches the last answer here so it can still take the role after a power
+   * cut, when nothing can be asked.
+   */
+  hub: { enabled: false, port: 7180, bundleVersion: null },
 };
 
 const LEGACY_PRINTER_TYPE_MAP = {

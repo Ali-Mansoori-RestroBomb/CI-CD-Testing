@@ -733,6 +733,20 @@ const RestaurantSchema = new Schema(
       default: [],
     },
     /**
+     * Which paired agent acts as the shop's offline hub, and on what port.
+     *
+     * Exactly ONE, designated here rather than elected on the LAN. Two hubs would
+     * mean two op-logs and a shop split in half at the end of the shift; the same
+     * shape as the bug where five copies of the agent printed every ticket five
+     * times. Designating from the cloud is authoritative, needs no LAN election
+     * protocol, and matches how comparable products are configured at install.
+     */
+    hub: {
+      agentId: { type: String, default: null },
+      port: { type: Number, default: 7180 },
+      designatedAt: { type: Date, default: null },
+    },
+    /**
      * Paired kitchen screens (Android TV). Deliberately NOT reused from printAgents[]:
      * the two kinds are listed, authorised and revoked differently, and printerKeys is
      * meaningless for a screen. Shapes mirror each other so one Settings component can
@@ -952,6 +966,9 @@ const RestaurantSchema = new Schema(
       tvKds: { type: Boolean, default: false },
       /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
       ops: { type: Boolean, default: false },
+      /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —
+       *  see docs/superpowers/specs/2026-09-02-offline-hub-design.md §14. */
+      offlineHub: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
