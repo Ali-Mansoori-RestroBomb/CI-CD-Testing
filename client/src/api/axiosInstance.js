@@ -5,8 +5,10 @@ import { useConnectionStore } from '../store/connectionStore.js';
 import { isCacheableGet, cacheReadResponse, readCache, cacheKey } from '../services/offlineCache.js';
 import { matchQueueable, queueWrite } from '../services/offlineOutbox.js';
 import { kdsDeviceSession } from '../utils/kdsDeviceToken.js';
+import { apiBaseUrl } from '../services/hubOrigin.js';
 
-const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+const BUILT_IN_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+const baseURL = apiBaseUrl(BUILT_IN_BASE);
 
 const axiosInstance = axios.create({
   baseURL,

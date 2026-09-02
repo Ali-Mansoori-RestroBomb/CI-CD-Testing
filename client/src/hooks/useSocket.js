@@ -3,8 +3,12 @@ import { io } from 'socket.io-client';
 import { useAuthStore } from '../store/authStore.js';
 import { kdsDeviceSession } from '../utils/kdsDeviceToken.js';
 import api from '../api/axiosInstance.js';
+import { socketUrl } from '../services/hubOrigin.js';
 
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || import.meta.env.VITE_API_BASE_URL?.replace(/\/api\/v1.*$/, '') || 'http://localhost:5000';
+const BUILT_IN_SOCKET = import.meta.env.VITE_SOCKET_URL
+  || import.meta.env.VITE_API_BASE_URL?.replace(/\/api\/v1.*$/, '')
+  || 'http://localhost:5000';
+const SOCKET_URL = socketUrl(BUILT_IN_SOCKET);
 
 export function useSocket() {
   const user = useAuthStore((s) => s.user);
