@@ -102,7 +102,38 @@ async function invokeController(controller, parentReq, restaurantId, body, extra
   return captured || { code: 500, body: { error: 'no response' } };
 }
 
+/**
+ * The actor a dispatched controller sees as `req.user` for THIS op.
+ *
+ * A hub-originated op carries the acting staff member's own id/role (`staffId`/
+ * `staffRole`), stamped at `POST /hub/ops` time from their SESSION — never from
+ * a request body a client could spoof (print-agent-desktop/src/hub/api.js). A
+ * per-op actor, not one actor for the whole batch, is what makes that
+ * attribution real: `createManualOrder` reads `req.user.role` for its own
+ * open-items gate (settings.fastPos.openItemRoles) and `req.user.id` for who
+ * gets recorded as having placed the order. A single static actor for the
+ * batch — this hub's original design, and a real RBAC bypass — would let a
+ * cashier restricted from open items punch one anyway, and would attribute
+ * every hub-origin order to the restaurant/owner regardless of who actually
+ * punched it.
+ *
+ * A staff-originated op (the direct staff replay route,
+ * `POST /restaurants/:rid/offline/replay`) carries neither field — that
+ * route's own `parentReq.user` IS the real, JWT-authenticated actor already,
+ * so it is used unchanged. `hubReplay.controller.js` guarantees every op that
+ * reaches this function via the HUB path carries staffId/staffRole (it
+ * refuses one that doesn't before dispatch ever runs), so this check is not
+ * itself the enforcement point — it is what makes the override apply only
+ * where it is supposed to.
+ */
+function actorFor(parentReq, op) {
+  if (!op.staffId || !op.staffRole) return parentReq;
+  return { ...parentReq, user: { ...parentReq.user, id: op.staffId, role: op.staffRole } };
+}
+
 async function dispatchOp(parentReq, restaurantId, op) {
+  const req = actorFor(parentReq, op);
+
   if (op.opType === 'create_order') {
     const body = {
       ...op.payload,
@@ -116,7 +147,7 @@ async function dispatchOp(parentReq, restaurantId, op) {
         clientTs: op.clientTs,
       },
     };
-    const { code, body: resBody } = await invokeController(createManualOrder, parentReq, restaurantId, body);
+    const { code, body: resBody } = await invokeController(createManualOrder, req, restaurantId, body);
     if (code >= 400) throw new Error(resBody?.error || `create failed (${code})`);
     return { refId: resBody._id, orderNumber: resBody.orderNumber };
   }
@@ -132,7 +163,7 @@ async function dispatchOp(parentReq, restaurantId, op) {
     }
     if (!target) throw new Error(`${op.opType}: target order not found`);
     const controller = op.opType === 'settle' ? settleCounterOrder : cancelOrder;
-    const { code, body: resBody } = await invokeController(controller, parentReq, restaurantId, op.payload || {}, { orderId: String(target._id) });
+    const { code, body: resBody } = await invokeController(controller, req, restaurantId, op.payload || {}, { orderId: String(target._id) });
     if (code >= 400) throw new Error(resBody?.error || `${op.opType} failed (${code})`);
     return { refId: target._id, orderNumber: target.orderNumber };
   }
@@ -145,7 +176,7 @@ async function dispatchOp(parentReq, restaurantId, op) {
     // the next number from the live series. Nothing was printed offline that carries one —
     // a dine-in "Settle & print" during an outage queues the op and prints on reconnect.
     const body = { ...(op.payload || {}) };
-    const { code, body: resBody } = await invokeController(markBillDone, parentReq, restaurantId, body, { tableId: String(op.tableId) });
+    const { code, body: resBody } = await invokeController(markBillDone, req, restaurantId, body, { tableId: String(op.tableId) });
     if (code >= 400) throw new Error(resBody?.error || `bill_done failed (${code})`);
     return { refId: resBody?.session?._id || null, orderNumber: null };
   }
@@ -153,7 +184,7 @@ async function dispatchOp(parentReq, restaurantId, op) {
   // move an open session to another table (no numbers; naturally idempotent).
   if (op.opType === 'transfer_session') {
     if (!op.tableId || !op.targetTableId) throw new Error('transfer_session: missing table ids');
-    const { code, body: resBody } = await invokeController(transferSession, parentReq, restaurantId, { targetTableId: String(op.targetTableId) }, { tableId: String(op.tableId) });
+    const { code, body: resBody } = await invokeController(transferSession, req, restaurantId, { targetTableId: String(op.targetTableId) }, { tableId: String(op.tableId) });
     if (code >= 400) throw new Error(resBody?.error || `transfer_session failed (${code})`);
     return { refId: resBody?.session?._id || null, orderNumber: null };
   }
@@ -254,6 +285,10 @@ export async function replayOpsFor(req, restaurantId) {
         opType: op.opType, status: 'applied',
         resultRefId: out.refId, resultOrderNumber: out.orderNumber, clientTs: op.clientTs,
         error: '', terminal: false,
+        // Who actually made this write — a hub-origin op's real staff member
+        // (see actorFor above), or null for the staff replay route (whose own
+        // req.user is already the audited actor via the session, not this row).
+        staffId: op.staffId || null, staffRole: op.staffRole || null,
       });
       results.push({ clientOpId, status: 'applied', serverId: out.refId, orderNumber: out.orderNumber });
     } catch (err) {
@@ -263,7 +298,10 @@ export async function replayOpsFor(req, restaurantId) {
       if (existing) {
         await OfflineOpAudit.updateOne(
           { restaurantId, clientOpId },
-          { $setOnInsert: { opType: op.opType, status: 'applied', resultRefId: existing._id, resultOrderNumber: existing.orderNumber, clientTs: op.clientTs } },
+          { $setOnInsert: {
+            opType: op.opType, status: 'applied', resultRefId: existing._id, resultOrderNumber: existing.orderNumber,
+            clientTs: op.clientTs, staffId: op.staffId || null, staffRole: op.staffRole || null,
+          } },
           { upsert: true },
         ).catch(() => {});
         results.push({ clientOpId, status: 'duplicate', serverId: existing._id, orderNumber: existing.orderNumber });
@@ -277,6 +315,7 @@ export async function replayOpsFor(req, restaurantId) {
         // stuck actions were exactly this.
         await recordOutcome(restaurantId, clientOpId, {
           opType: op.opType, status: 'applied', clientTs: op.clientTs, error: '', terminal: false,
+          staffId: op.staffId || null, staffRole: op.staffRole || null,
         });
         results.push({ clientOpId, status: 'duplicate' });
       } else {
@@ -288,6 +327,7 @@ export async function replayOpsFor(req, restaurantId) {
         await recordOutcome(restaurantId, clientOpId, {
           opType: op.opType, status: 'failed',
           error: message, terminal, tableId: op.tableId || null, clientTs: op.clientTs,
+          staffId: op.staffId || null, staffRole: op.staffRole || null,
         });
         results.push({ clientOpId, status: 'failed', error: message, terminal });
       }

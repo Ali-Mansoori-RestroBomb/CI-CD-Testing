@@ -15,6 +15,16 @@ import { hasPlanFeature } from '../config/plans.js';
  * dispatch into the real controllers, the same OfflineOpAudit dedupe, the same terminal
  * classification. A second implementation of replay is the one thing that could
  * reintroduce duplicate orders, which is the failure this whole design exists to avoid.
+ *
+ * The agent token authenticates the DEVICE, not a person — but a batch here can carry
+ * ops from several different staff members punched over one shift, so a single actor
+ * for the whole request is wrong. Each op is required to carry the acting staff
+ * member's own `staffId`/`staffRole` (stamped by the hub at write time, from their
+ * session — see print-agent-desktop/src/hub/api.js) and is refused, not silently
+ * attributed to the owner, if it carries neither: `dispatchOp`'s `actorFor`
+ * (offline.controller.js) then builds the actual per-op actor from it, so the write
+ * this op performs sees the real staff member's role — including any module
+ * permissions restriction the owner placed on them — not a blanket owner escalation.
  */
 export async function hubReplay(req, res, next) {
   try {
@@ -36,10 +46,32 @@ export async function hubReplay(req, res, next) {
       return res.status(403).json({ error: 'offline mode is not enabled for this restaurant' });
     }
 
-    // The synthetic user the shared dispatch path expects. The hub acts for the shop,
-    // not for a person: an op already carries the deviceId that produced it.
-    const actor = { restaurantId: String(restaurant._id), id: String(restaurant._id), role: 'owner' };
-    const results = await replayOpsFor({ ...req, user: actor }, String(restaurant._id));
-    res.json({ results });
+    // The BASE actor every dispatched op's user object is spread over — carries
+    // only restaurantId. dispatchOp's actorFor (offline.controller.js) overrides
+    // id/role PER OP from that op's own staffId/staffRole, so no punch here is
+    // ever actually attributed to this placeholder.
+    const actor = { restaurantId: String(restaurant._id) };
+
+    const ops = Array.isArray(req.body?.ops) ? req.body.ops : [];
+    const results = [];
+    const attributed = [];
+    for (const op of ops) {
+      if (!op?.staffId || !op?.staffRole) {
+        // Every op this hub accepts is stamped with the acting staff member's id
+        // and role at write time, from their SESSION — never from a request
+        // body a client could spoof (POST /hub/ops, requireWriteRole,
+        // print-agent-desktop/src/hub/api.js). An op reaching here with neither
+        // is refused outright rather than silently attributed to the owner: a
+        // hub write must never be able to escalate its own audit trail, or
+        // bypass a restriction the owner placed on the actual staff member's
+        // module permissions, just by omitting who made it.
+        results.push({ clientOpId: op?.clientOpId || null, status: 'error', error: 'missing staffId/staffRole' });
+        continue;
+      }
+      attributed.push(op);
+    }
+
+    const dispatched = await replayOpsFor({ ...req, body: { ops: attributed }, user: actor }, String(restaurant._id));
+    res.json({ results: [...results, ...dispatched] });
   } catch (err) { next(err); }
 }
