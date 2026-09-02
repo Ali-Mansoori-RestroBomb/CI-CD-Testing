@@ -1,0 +1,170 @@
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongoServer, Staff, StaffAdjustment, Restaurant, ctrl, rid, staffId;
+
+const mockRes = () => ({
+  statusCode: 200, body: null,
+  status(c) { this.statusCode = c; return this; },
+  json(b) { this.body = b; return this; },
+});
+const next = (err) => { if (err) throw err; };
+
+before(async () => {
+  mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+  await mongoose.connect(mongoServer.getUri());
+  Staff = (await import('../models/Staff.js')).default;
+  StaffAdjustment = (await import('../models/StaffAdjustment.js')).default;
+  Restaurant = (await import('../models/Restaurant.js')).default;
+  ctrl = await import('./staffAdjustment.controller.js');
+});
+after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+
+beforeEach(async () => {
+  await Promise.all([Staff.deleteMany({}), StaffAdjustment.deleteMany({}), Restaurant.deleteMany({})]);
+  const r = await Restaurant.create({
+    name: 'Test Cafe',
+    owner: { name: 'O', email: `o${Date.now()}@x.com`, phone: '9', passwordHash: 'x' },
+    plan: { tier: 'growth', isActive: true },
+  });
+  rid = r._id.toString();
+  const s = await Staff.create({
+    restaurantId: rid, name: 'Ramesh', phone: '9876543210', passwordHash: 'x', role: 'kitchen',
+  });
+  staffId = s._id.toString();
+});
+
+const owner = (id, body = {}) => ({
+  params: { restaurantId: rid, id },
+  user: { id: rid, role: 'owner', restaurantId: rid, name: 'Owner' },
+  body,
+});
+const pendingRow = (over = {}) => StaffAdjustment.create({
+  restaurantId: rid, staffId, kind: 'advance', amount: 5000, paymentMode: 'cash', ...over,
+});
+
+describe('approveAdjustment', () => {
+  test('a pending row becomes approved and stamped', async () => {
+    const doc = await pendingRow();
+    const res = mockRes();
+    await ctrl.approveAdjustment(owner(doc._id.toString()), res, next);
+    assert.equal(res.statusCode, 200);
+    const after = await StaffAdjustment.findById(doc._id).lean();
+    assert.equal(after.approval.status, 'approved');
+    assert.ok(after.approval.at);
+    assert.equal(after.approval.byName, 'Owner');
+  });
+
+  // Terminal states are terminal. Without this, a rejected row could be
+  // resurrected into a debt nobody agreed to.
+  test('a rejected row can never later be approved', async () => {
+    const doc = await pendingRow({ approval: { status: 'rejected' } });
+    const res = mockRes();
+    await ctrl.approveAdjustment(owner(doc._id.toString()), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.equal((await StaffAdjustment.findById(doc._id).lean()).approval.status, 'rejected');
+  });
+
+  test('approving twice is refused rather than silently re-stamping', async () => {
+    const doc = await pendingRow();
+    await ctrl.approveAdjustment(owner(doc._id.toString()), mockRes(), next);
+    const res = mockRes();
+    await ctrl.approveAdjustment(owner(doc._id.toString()), res, next);
+    assert.equal(res.statusCode, 400);
+  });
+
+  // The client may have been looking at a stale balance. The decision is
+  // re-made against the database, not against what it last saw.
+  test('re-checks the balance at approval, so a repayment cannot overdraw', async () => {
+    await StaffAdjustment.create({
+      restaurantId: rid, staffId, kind: 'advance', amount: 1000, paymentMode: 'cash',
+      approval: { status: 'approved' },
+    });
+    const repay = await pendingRow({ kind: 'repayment', amount: 800 });
+    const other = await pendingRow({ kind: 'repayment', amount: 800 });
+    await ctrl.approveAdjustment(owner(repay._id.toString()), mockRes(), next);
+    const res = mockRes();
+    await ctrl.approveAdjustment(owner(other._id.toString()), res, next);
+    assert.equal(res.statusCode, 400, 'the second would take the balance negative');
+    assert.equal((await StaffAdjustment.findById(other._id).lean()).approval.status, 'pending');
+  });
+});
+
+describe('rejectAdjustment', () => {
+  test('a pending row becomes rejected, with the reason kept', async () => {
+    const doc = await pendingRow();
+    const res = mockRes();
+    await ctrl.rejectAdjustment(owner(doc._id.toString(), { note: 'wrong person' }), res, next);
+    const after = await StaffAdjustment.findById(doc._id).lean();
+    assert.equal(after.approval.status, 'rejected');
+    assert.equal(after.approval.note, 'wrong person');
+  });
+
+  test('an approved row cannot be rejected — void it instead', async () => {
+    const doc = await pendingRow({ approval: { status: 'approved' } });
+    const res = mockRes();
+    await ctrl.rejectAdjustment(owner(doc._id.toString()), res, next);
+    assert.equal(res.statusCode, 400);
+  });
+});
+
+describe('voidAdjustment', () => {
+  test('an approved row is voided in place, with a reason and who did it', async () => {
+    const doc = await pendingRow({ approval: { status: 'approved' } });
+    const res = mockRes();
+    await ctrl.voidAdjustment(owner(doc._id.toString(), { reason: 'entered twice' }), res, next);
+    const after = await StaffAdjustment.findById(doc._id).lean();
+    assert.equal(after.voided.isVoided, true);
+    assert.equal(after.voided.reason, 'entered twice');
+    assert.equal(after.voided.byName, 'Owner');
+    assert.ok(await StaffAdjustment.findById(doc._id), 'the row still exists — nothing is deleted');
+  });
+
+  test('a pending row cannot be voided — reject it instead', async () => {
+    const doc = await pendingRow();
+    const res = mockRes();
+    await ctrl.voidAdjustment(owner(doc._id.toString()), res, next);
+    assert.equal(res.statusCode, 400);
+  });
+
+  test('voiding twice is refused', async () => {
+    const doc = await pendingRow({ approval: { status: 'approved' } });
+    await ctrl.voidAdjustment(owner(doc._id.toString(), { reason: 'a' }), mockRes(), next);
+    const res = mockRes();
+    await ctrl.voidAdjustment(owner(doc._id.toString(), { reason: 'b' }), res, next);
+    assert.equal(res.statusCode, 400);
+  });
+});
+
+describe('markIncentivePaid', () => {
+  test('an approved incentive is marked paid and stops being owed', async () => {
+    const doc = await pendingRow({ kind: 'incentive', amount: 1500, approval: { status: 'approved' } });
+    const res = mockRes();
+    await ctrl.markIncentivePaid(owner(doc._id.toString()), res, next);
+    assert.ok((await StaffAdjustment.findById(doc._id).lean()).paidAt);
+  });
+
+  test('refuses a pending incentive', async () => {
+    const doc = await pendingRow({ kind: 'incentive', amount: 1500 });
+    const res = mockRes();
+    await ctrl.markIncentivePaid(owner(doc._id.toString()), res, next);
+    assert.equal(res.statusCode, 400);
+  });
+
+  test('refuses an advance — only an incentive gets paid out', async () => {
+    const doc = await pendingRow({ approval: { status: 'approved' } });
+    const res = mockRes();
+    await ctrl.markIncentivePaid(owner(doc._id.toString()), res, next);
+    assert.equal(res.statusCode, 400);
+  });
+
+  test('refuses a second mark-paid on the same row', async () => {
+    const doc = await pendingRow({ kind: 'incentive', amount: 1500, approval: { status: 'approved' } });
+    await ctrl.markIncentivePaid(owner(doc._id.toString()), mockRes(), next);
+    const res = mockRes();
+    await ctrl.markIncentivePaid(owner(doc._id.toString()), res, next);
+    assert.equal(res.statusCode, 400);
+  });
+});

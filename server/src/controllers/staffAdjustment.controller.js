@@ -104,3 +104,112 @@ export async function listAdjustments(req, res, next) {
     return next(err);
   }
 }
+
+/** Scoped fetch — an id from another restaurant must not resolve. */
+async function findOwnRow(req) {
+  const restaurantId = assertRestaurantMatch(req);
+  const doc = await StaffAdjustment.findOne({ _id: req.params.id, restaurantId });
+  return { restaurantId, doc };
+}
+
+export async function approveAdjustment(req, res, next) {
+  try {
+    const { restaurantId, doc } = await findOwnRow(req);
+    if (!doc) return res.status(404).json({ error: 'No such adjustment' });
+    if (doc.approval.status !== 'pending') {
+      return res.status(400).json({ error: `This adjustment is already ${doc.approval.status}` });
+    }
+
+    // Re-read rather than trust what the client last saw: two approvals racing
+    // must not both land and drive a balance negative.
+    if (doc.kind === 'repayment') {
+      const { advanceOutstanding } = computeBalances(await rowsFor(restaurantId, doc.staffId));
+      if (doc.amount > advanceOutstanding) {
+        return res.status(400).json({
+          error: `Approving this would exceed the outstanding advance of ${advanceOutstanding}`,
+        });
+      }
+    }
+
+    doc.approval = {
+      status: 'approved',
+      by: req.user?.id ?? null,
+      byName: req.user?.name || '',
+      at: new Date(),
+      note: req.body?.note ?? '',
+    };
+    await doc.save();
+    return res.json(doc.toObject());
+  } catch (err) {
+    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
+    return next(err);
+  }
+}
+
+export async function rejectAdjustment(req, res, next) {
+  try {
+    const { doc } = await findOwnRow(req);
+    if (!doc) return res.status(404).json({ error: 'No such adjustment' });
+    // Reject is for a request. An approved row is already a fact — void it.
+    if (doc.approval.status !== 'pending') {
+      return res.status(400).json({ error: 'Only a pending adjustment can be rejected' });
+    }
+    doc.approval = {
+      status: 'rejected',
+      by: req.user?.id ?? null,
+      byName: req.user?.name || '',
+      at: new Date(),
+      note: req.body?.note ?? '',
+    };
+    await doc.save();
+    return res.json(doc.toObject());
+  } catch (err) {
+    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
+    return next(err);
+  }
+}
+
+export async function voidAdjustment(req, res, next) {
+  try {
+    const { doc } = await findOwnRow(req);
+    if (!doc) return res.status(404).json({ error: 'No such adjustment' });
+    if (doc.approval.status !== 'approved') {
+      return res.status(400).json({ error: 'Only an approved adjustment can be voided' });
+    }
+    if (doc.voided.isVoided) return res.status(400).json({ error: 'Already voided' });
+
+    doc.voided = {
+      isVoided: true,
+      by: req.user?.id ?? null,
+      byName: req.user?.name || '',
+      at: new Date(),
+      reason: req.body?.reason ?? '',
+    };
+    await doc.save();
+    return res.json(doc.toObject());
+  } catch (err) {
+    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
+    return next(err);
+  }
+}
+
+export async function markIncentivePaid(req, res, next) {
+  try {
+    const { doc } = await findOwnRow(req);
+    if (!doc) return res.status(404).json({ error: 'No such adjustment' });
+    if (doc.kind !== 'incentive') {
+      return res.status(400).json({ error: 'Only an incentive can be marked paid' });
+    }
+    if (doc.approval.status !== 'approved') {
+      return res.status(400).json({ error: 'Only an approved incentive can be marked paid' });
+    }
+    if (doc.paidAt) return res.status(400).json({ error: 'Already paid' });
+
+    doc.paidAt = new Date();
+    await doc.save();
+    return res.json(doc.toObject());
+  } catch (err) {
+    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
+    return next(err);
+  }
+}
