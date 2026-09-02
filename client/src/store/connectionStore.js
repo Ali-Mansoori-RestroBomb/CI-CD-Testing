@@ -72,14 +72,18 @@ export const useConnectionStore = create((set, get) => ({
     }
   },
   /**
-   * Set by the POS screens so an in-flight cart survives the jump.
+   * The in-flight cart, so it survives the jump to the hub.
    *
-   * Nothing calls this yet. The producer — wiring POS screens to push the live cart in
-   * here before it might be lost to a switch — arrives with the op-log plan (Plan 2);
-   * it is moot before then, because today a tablet that switches lands on a hub it can
-   * look at but cannot punch an order into (no `/api/v1/hub/ops` yet). Until that lands,
-   * `switchToHub` always receives `cart: undefined` — `readHandoff`/`clearHandoff` in
-   * `hubSwitch.js` are tested library code with no caller, not a shipped feature.
+   * Written by the punch screens through `useCartHandoff`
+   * (hooks/useCartHandoff.js + services/cartHandoff.js): QsrPosPage and the
+   * spot-map's ItemGridCart publish here whenever their cart changes, and read the
+   * fragment back on the far side. `switchToHub` picks it up below at the moment
+   * it decides to jump.
+   *
+   * This is what makes the automatic switch safe to do with no countdown (spec §3:
+   * "Safe only because the in-flight cart travels with the navigation"). It must
+   * travel WITH the navigation and not through storage — every browser store is
+   * origin-scoped, and the hub is a different origin, so its stores are empty.
    */
   pendingCart: null,
   setPendingCart: (cart) => set({ pendingCart: cart }),
