@@ -484,6 +484,22 @@ working agent for this session — no worse than today."
 
 ### Task 3: The cloud publishes the dashboard build
 
+> **WARNING — the code in this task as written carries two Critical defects, found in review and
+> fixed in commit `20c69a9d`. Do not re-execute this task from the code blocks below.**
+>
+> 1. `resolveBundleFile` checks containment lexically. `path.resolve` does not resolve symlinks, so a
+>    symlink inside the bundle directory pointing outside it passes the check and `res.sendFile`
+>    streams the target — on an unauthenticated endpoint. The fix resolves real paths on both sides
+>    before re-applying the `root + path.sep` test.
+> 2. `buildManifest` re-walks and SHA-256s all 175 files on every request: ~21.5ms of blocked event
+>    loop, uncached, unauthenticated, on the one process serving every tenant. The fix caches on a
+>    statSync-only mtime signature and adds per-route rate limiters.
+>
+> The tests below are also insufficient: weakening `root + path.sep` to bare `root` — reintroducing
+> the prefix-sibling hole — leaves all five passing. See the final state of
+> `server/src/controllers/dashboardBundle.controller.js` and its test file for what shipped.
+
+
 The hub serves the real dashboard, so it needs to fetch it. A manifest of files with hashes, and the files themselves — no archive format, because the agent is packaged with `pkg` and must not gain a dependency. Measured in the spike: 175 files, 5.2 MB raw.
 
 **Files:**
