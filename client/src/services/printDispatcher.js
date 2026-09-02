@@ -5,7 +5,8 @@ import { getAgentStatus } from '../api/printAgent.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 import { buildKotBytes } from './escpos/kot.js';
 import { buildBillBytes, buildSessionBillBytes } from './escpos/bill.js';
-import { printViaLocalAgent } from './localAgent.js';
+import { printViaLocalAgent, toBase64 } from './localAgent.js';
+import { isHubOrigin } from './hubOrigin.js';
 
 /**
  * Manual print dispatch.
@@ -15,7 +16,7 @@ import { printViaLocalAgent } from './localAgent.js';
  *   - bill:       full session-bill payload (for session invoice; OR pass `order`)
  *   - type:       'order' | 'bill' | 'kot' | 'invoice'
  *   - source:     'kot-reprint' | 'bill-print' | 'invoice-print' | 'receipt-print'
- * @returns { dispatchedVia: 'agent' | 'web-bluetooth' | 'browser-print', message: string }
+ * @returns { dispatchedVia: 'agent' | 'local-agent' | 'hub' | 'web-bluetooth' | 'browser-print', message: string }
  */
 export async function dispatchPrint({ restaurant, order, bill, type, source }) {
   const printerType = restaurant?.settings?.printerType;
@@ -37,6 +38,14 @@ export async function dispatchPrint({ restaurant, order, bill, type, source }) {
     if (agentConnected) {
       await postServerSidePrint({ restaurantId, order, bill, type });
       return { dispatchedVia: 'agent', message: 'Sent to printer' };
+    }
+    // On the hub, ANY device on the shop LAN can hand the counter PC bytes to
+    // print, not just the machine the agent runs on. The 127.0.0.1 path below
+    // only ever rescues that one machine — an HTTPS page cannot call a LAN
+    // address as mixed content, so a tablet could never reach it directly. On
+    // the hub the page IS this same origin, so this just works.
+    if (isHubOrigin() && (await tryHubPrint({ order, bill, type, restaurant }))) {
+      return { dispatchedVia: 'hub', message: 'Printed through the hub' };
     }
     // The cloud could not answer, or says no agent is connected. The agent may
     // still be running on this very machine, holding the same LAN printers —
@@ -93,6 +102,36 @@ async function tryLocalAgent({ order, bill, type, restaurant }) {
     return false;
   }
   return printViaLocalAgent({ printerKey: type === 'kot' ? 'kot' : 'bill', bytes, type });
+}
+
+/**
+ * Hand the counter PC bytes to print, through the hub's own same-origin API
+ * (`POST /hub/print`, print-agent-desktop/src/hub/api.js). `axios`'s baseURL is
+ * already the hub's own origin when `isHubOrigin()` is true (hubOrigin.js's
+ * `apiBaseUrl`), so this is just another authenticated call like any other —
+ * the hub session cookie rides along automatically.
+ *
+ * Never throws: a failure here means "not available through the hub", and the
+ * caller still has this counter's own 127.0.0.1 agent, Web Bluetooth and the
+ * system print dialog to try.
+ */
+async function tryHubPrint({ order, bill, type, restaurant }) {
+  let bytes;
+  try {
+    bytes = buildOfflineBytes({ order, bill, type, restaurant });
+  } catch {
+    return false;
+  }
+  try {
+    const { data } = await axios.post('/hub/print', {
+      printerKey: type === 'kot' ? 'kot' : 'bill',
+      escposBytes: toBase64(bytes),
+      type,
+    });
+    return data?.ok !== false;
+  } catch {
+    return false;
+  }
 }
 
 async function postServerSidePrint({ restaurantId, order, bill, type }) {

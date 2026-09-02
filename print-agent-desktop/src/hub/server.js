@@ -47,6 +47,9 @@ const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 export async function startHubServer({
   port = 7180, bundleDir, info = () => ({}), host = '0.0.0.0',
   snapshotDir, auth, loginLimiter, sweepIntervalMs = SWEEP_INTERVAL_MS,
+  // Injectable for tests (Task 6) — production omits this and createHubApi's own
+  // default (the real printerRouter.routeAndPrint) takes over.
+  routeAndPrintImpl,
 }) {
   const app = express();
   const filesRoot = path.resolve(bundleDir, 'files');
@@ -166,6 +169,7 @@ export async function startHubServer({
   // Real endpoints first; the 503 below is the answer for everything still unbuilt.
   app.use('/api/v1', createHubApi({
     snapshotDir: snapshotDir || bundleDir, auth: hubAuth, loginLimiter: hubLoginLimiter, opLog, emit,
+    routeAndPrint: routeAndPrintImpl,
   }));
 
   // Any /api/v1/* path this hub does not implement gets an honest, machine-readable

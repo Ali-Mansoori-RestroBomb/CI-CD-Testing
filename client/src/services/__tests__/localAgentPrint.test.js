@@ -18,6 +18,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const getAgentStatus = vi.fn();
 const printEscPosViaBluetooth = vi.fn();
 const isBluetoothSupported = vi.fn(() => true);
+const isHubOrigin = vi.fn(() => false);
 
 vi.mock('../../api/printAgent.js', () => ({ getAgentStatus: (...a) => getAgentStatus(...a) }));
 vi.mock('../bluetoothPrinter.js', () => ({
@@ -36,15 +37,19 @@ vi.mock('../escpos/bill.js', () => ({
   buildBillBytes: () => new Uint8Array([27, 64, 66]),
   buildSessionBillBytes: () => new Uint8Array([27, 64, 83]),
 }));
+vi.mock('../hubOrigin.js', () => ({ isHubOrigin: (...a) => isHubOrigin(...a) }));
 
 const restaurant = { _id: 'r1', settings: { printerType: 'agent' } };
 const order = { _id: 'o1', orderNumber: 'ORD-0001', items: [] };
 
 let dispatchPrint;
+let axiosInstance;
 beforeEach(async () => {
   vi.clearAllMocks();
+  isHubOrigin.mockReturnValue(false);
   vi.resetModules();
   ({ dispatchPrint } = await import('../printDispatcher.js'));
+  ({ default: axiosInstance } = await import('../../api/axiosInstance.js'));
 });
 afterEach(() => { delete globalThis.fetch; });
 
@@ -81,5 +86,52 @@ describe('printing when the cloud is unreachable', () => {
 
     expect(out.dispatchedVia).toBe('agent');
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A tablet has no printer of its own and cannot reach 127.0.0.1:19100 — that
+ * loopback address is the counter PC's, not the tablet's. On the hub the page
+ * is served same-origin by the counter PC itself, so it can hand it bytes
+ * through POST /hub/print (print-agent-desktop/src/hub/api.js) instead.
+ */
+describe('printing through the hub', () => {
+  it('prints through the hub when this device is one of its screens and the cloud is unreachable', async () => {
+    getAgentStatus.mockRejectedValue(new Error('Network Error'));
+    isHubOrigin.mockReturnValue(true);
+    axiosInstance.post.mockResolvedValue({ data: { ok: true, printerKey: 'kot', rerouted: false } });
+    globalThis.fetch = vi.fn(); // 127.0.0.1 must never be tried when the hub already worked
+
+    const out = await dispatchPrint({ restaurant, order, type: 'kot', source: 'kot-offline' });
+
+    expect(out.dispatchedVia).toBe('hub');
+    expect(axiosInstance.post).toHaveBeenCalledWith('/hub/print', expect.objectContaining({
+      printerKey: 'kot', type: 'kot',
+    }));
+    expect(typeof axiosInstance.post.mock.calls[0][1].escposBytes).toBe('string');
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(printEscPosViaBluetooth).not.toHaveBeenCalled();
+  });
+
+  it('falls through to this counter\'s own agent when the hub print fails', async () => {
+    getAgentStatus.mockRejectedValue(new Error('Network Error'));
+    isHubOrigin.mockReturnValue(true);
+    axiosInstance.post.mockRejectedValue(new Error('502'));
+    globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+
+    const out = await dispatchPrint({ restaurant, order, type: 'kot', source: 'kot-offline' });
+
+    expect(out.dispatchedVia).toBe('local-agent');
+  });
+
+  it('never tries the hub when this device is not on one', async () => {
+    getAgentStatus.mockRejectedValue(new Error('Network Error'));
+    isHubOrigin.mockReturnValue(false);
+    globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+
+    const out = await dispatchPrint({ restaurant, order, type: 'kot', source: 'kot-offline' });
+
+    expect(out.dispatchedVia).toBe('local-agent');
+    expect(axiosInstance.post).not.toHaveBeenCalled();
   });
 });

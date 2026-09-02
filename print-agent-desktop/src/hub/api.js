@@ -3,6 +3,7 @@ import express from 'express';
 import { readSnapshot } from './snapshotStore.js';
 import { createLoginLimiter } from './loginLimiter.js';
 import { validateOp, WRITE_ROLES } from './ops.js';
+import { routeAndPrint as realRouteAndPrint } from '../printerRouter.js';
 
 export const HUB_COOKIE = 'rb_hub_auth';
 
@@ -80,8 +81,14 @@ function readCookie(req, name) {
  *   AFTER the write — never before, so a screen can never learn about an order that
  *   is not yet on disk. Defaults to a no-op so tests that don't care about fan-out
  *   don't have to supply one.
+ * @param {(job: {printerKey: string, escposBytes: Buffer, type?: string}) => Promise<object>}
+ *   [opts.routeAndPrint] dispatches a print job to this machine's physical printer
+ *   (Task 6). Defaults to the real `printerRouter.routeAndPrint`; injectable so
+ *   tests never touch a real printer driver.
  */
-export function createHubApi({ snapshotDir, auth, loginLimiter, opLog, emit = () => {} }) {
+export function createHubApi({
+  snapshotDir, auth, loginLimiter, opLog, emit = () => {}, routeAndPrint = realRouteAndPrint,
+}) {
   const router = express.Router();
   router.use(express.json({ limit: '1mb' }));
 
@@ -279,6 +286,40 @@ export function createHubApi({ snapshotDir, auth, loginLimiter, opLog, emit = ()
   router.get('/hub/ops', requireSession, (req, res) => {
     if (!opLog) return res.status(503).json({ error: 'The hub has no op-log yet' });
     res.json({ ops: opLog.since(req.query.since) });
+  });
+
+  /**
+   * Any device on the LAN can hand this counter PC bytes to print, not just the
+   * machine the agent itself runs on. The 127.0.0.1 fix (localAgent.js on the
+   * client) only ever rescued that one machine — an HTTPS page cannot call a LAN
+   * address as mixed content, so a tablet could never reach it. On the hub the
+   * page IS this origin, so a captain's tablet can hand it bytes directly and the
+   * kitchen gets its ticket even though the tablet has no printer of its own.
+   *
+   * 502, not 500, on a printer failure: the request itself was valid — a jammed or
+   * disconnected printer must not read as a bug in the hub, and must not take the
+   * hub down with it.
+   */
+  router.post('/hub/print', requireSession, requireWriteRole, async (req, res) => {
+    const { printerKey, escposBytes, type } = req.body || {};
+    if (!printerKey || typeof printerKey !== 'string') {
+      return res.status(400).json({ error: 'printerKey is required' });
+    }
+    if (!escposBytes || typeof escposBytes !== 'string') {
+      return res.status(400).json({ error: 'escposBytes is required' });
+    }
+    let bytes;
+    try {
+      bytes = Buffer.from(escposBytes, 'base64');
+    } catch {
+      return res.status(400).json({ error: 'escposBytes must be base64' });
+    }
+    try {
+      const outcome = await routeAndPrint({ printerKey, escposBytes: bytes, type });
+      res.json({ ok: true, printerKey: outcome.printerKey, rerouted: outcome.rerouted });
+    } catch (err) {
+      res.status(502).json({ error: String(err?.message || err) });
+    }
   });
 
   return router;

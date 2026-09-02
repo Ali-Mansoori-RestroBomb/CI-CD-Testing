@@ -21,7 +21,8 @@ const LOCAL_AGENT_ORIGIN = 'http://127.0.0.1:19100';
 /** Beyond this the till is better off falling through than waiting on a print. */
 const TIMEOUT_MS = 3000;
 
-function toBase64(bytes) {
+/** Exported for printDispatcher.js's hub branch — same encoding, one implementation. */
+export function toBase64(bytes) {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   // Chunked: String.fromCharCode(...arr) blows the argument limit on a long bill.
   let s = '';
