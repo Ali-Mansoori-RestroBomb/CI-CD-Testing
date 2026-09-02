@@ -7,6 +7,7 @@ import {
 } from '../controllers/pairing.controller.js';
 import { getAgentAssignments } from '../controllers/agentAssignments.controller.js';
 import { getBundleManifest, getBundleFile } from '../controllers/dashboardBundle.controller.js';
+import { getHubSnapshot } from '../controllers/hubSnapshot.controller.js';
 
 /**
  * Shared options for both claim endpoints' rate limiters. Each device kind gets its OWN
@@ -68,6 +69,12 @@ publicPairingRouter.get('/version', getAgentVersion);
  */
 publicPairingRouter.get('/dashboard-bundle/manifest', dashboardManifestRateLimit, getBundleManifest);
 publicPairingRouter.get('/dashboard-bundle/file', dashboardFileRateLimit, getBundleFile);
+/**
+ * The shop's read-only data, for the designated hub to serve during an outage.
+ * Unlike the bundle routes this is NOT public — it carries the staff roster, so it is
+ * gated on the agent token AND on that agent being the current hub.
+ */
+publicPairingRouter.get('/hub-snapshot', dashboardManifestRateLimit, getHubSnapshot);
 /**
  * Not owner-authenticated: the caller is the agent itself, holding the agentToken
  * it was issued at pairing. It carries no owner session and cannot reach
