@@ -103,36 +103,22 @@ async function invokeController(controller, parentReq, restaurantId, body, extra
 }
 
 /**
- * The actor a dispatched controller sees as `req.user` for THIS op.
- *
- * A hub-originated op carries the acting staff member's own id/role (`staffId`/
- * `staffRole`), stamped at `POST /hub/ops` time from their SESSION — never from
- * a request body a client could spoof (print-agent-desktop/src/hub/api.js). A
- * per-op actor, not one actor for the whole batch, is what makes that
- * attribution real: `createManualOrder` reads `req.user.role` for its own
- * open-items gate (settings.fastPos.openItemRoles) and `req.user.id` for who
- * gets recorded as having placed the order. A single static actor for the
- * batch — this hub's original design, and a real RBAC bypass — would let a
- * cashier restricted from open items punch one anyway, and would attribute
- * every hub-origin order to the restaurant/owner regardless of who actually
- * punched it.
- *
- * A staff-originated op (the direct staff replay route,
- * `POST /restaurants/:rid/offline/replay`) carries neither field — that
- * route's own `parentReq.user` IS the real, JWT-authenticated actor already,
- * so it is used unchanged. `hubReplay.controller.js` guarantees every op that
- * reaches this function via the HUB path carries staffId/staffRole (it
- * refuses one that doesn't before dispatch ever runs), so this check is not
- * itself the enforcement point — it is what makes the override apply only
- * where it is supposed to.
+ * A dispatched controller sees `parentReq.user` as-is — this function no longer
+ * decides who the actor is. That decision moved to `replayOpsFor`'s loop, ONE
+ * call site, because whether an op's own `staffId`/`staffRole` may override the
+ * caller's real identity depends on WHICH ROUTE the batch arrived through, not
+ * on anything in the op itself. Inferring trust from the data (whether the
+ * fields were merely PRESENT) was exactly the bug this used to have: the direct
+ * staff replay route, `POST /restaurants/:rid/offline/replay`, passes
+ * `req.body.ops` through with no sanitisation, and is reachable by any
+ * owner/manager/supervisor/captain JWT — so a captain could add
+ * `staffId`/`staffRole: 'owner'` to an op in their OWN batch and be elevated to
+ * whatever they claimed, bypassing `createManualOrder`'s open-item gate ("a
+ * field where you type your own price is how a POS gets robbed"). See
+ * `replayOpsFor` for where the trust decision is actually made now.
  */
-function actorFor(parentReq, op) {
-  if (!op.staffId || !op.staffRole) return parentReq;
-  return { ...parentReq, user: { ...parentReq.user, id: op.staffId, role: op.staffRole } };
-}
-
 async function dispatchOp(parentReq, restaurantId, op) {
-  const req = actorFor(parentReq, op);
+  const req = parentReq;
 
   if (op.opType === 'create_order') {
     const body = {
@@ -247,8 +233,23 @@ async function recordOutcome(restaurantId, clientOpId, fields) {
  * hub's own drain send. `hubRecovery.controller.js` is a third caller: it parses ops
  * out of an uploaded file rather than a JSON body, so it passes the array directly
  * instead of faking one onto `req.body`.
+ *
+ * `trustOpActor` — false unless a caller explicitly opts in — decides whether an
+ * op's own `staffId`/`staffRole` may override `req.user` for THAT op. Resolved
+ * once per op, in the loop below, into `actorUser` — the SAME object used both
+ * for the actual dispatched write and for what gets recorded on the
+ * `OfflineOpAudit` row, so there is exactly one notion of "who did this," never
+ * two that could disagree. Only `hubReplay.controller.js` and
+ * `hubRecovery.controller.js` pass `true` (both already verify the identity
+ * they attach before it reaches here — see each file's own comment); the
+ * direct staff route (`replayOps` below) omits it, so any `staffId`/`staffRole`
+ * a client puts on an op there is silently ignored — never trusted, and never a
+ * reason to refuse the op (refusing would let one client break someone ELSE's
+ * replay batch just by adding junk fields to their own op). Ignoring it falls
+ * back to `req.user`, the real, JWT-authenticated caller — exactly right for
+ * this route, since that IS the actual actor.
  */
-export async function replayOpsFor(req, restaurantId, ops = req.body?.ops) {
+export async function replayOpsFor(req, restaurantId, ops = req.body?.ops, { trustOpActor = false } = {}) {
   const list = Array.isArray(ops) ? ops : [];
   const results = [];
   for (const op of list) {
@@ -282,18 +283,35 @@ export async function replayOpsFor(req, restaurantId, ops = req.body?.ops) {
       results.push({ clientOpId, status: 'failed', error: prior.error || undefined, terminal: true });
       continue;
     }
+    /**
+     * Resolve the REAL actor for THIS op — ONCE, here, and use the SAME
+     * resolved object for both the dispatched write below and the audit row.
+     * Two different notions of "who did this" (one for the write, another for
+     * the log) is exactly how the previous version of this fix let the write
+     * see the real caller while the audit row still recorded whatever the op
+     * claimed.
+     *
+     * Trusted per-op attribution (`trustOpActor`, opt-in per caller — see this
+     * function's own doc comment above) overrides `req.user`'s id/role from
+     * `op.staffId`/`op.staffRole`. Every other case — untrusted, or trusted but
+     * the op happens to carry neither field — uses `req.user` unchanged, which
+     * for the direct staff replay route IS the real, JWT-authenticated caller
+     * already.
+     */
+    const actorUser = (trustOpActor && op.staffId && op.staffRole)
+      ? { ...req.user, id: op.staffId, role: op.staffRole }
+      : req.user;
+    const reqForOp = { ...req, user: actorUser };
+
     try {
-      const out = await dispatchOp(req, restaurantId, op);
+      const out = await dispatchOp(reqForOp, restaurantId, op);
       // upsert, not create: a retry of an earlier failure already has a row,
       // and leaving it saying 'failed' would re-send the op on every reconnect.
       await recordOutcome(restaurantId, clientOpId, {
         opType: op.opType, status: 'applied',
         resultRefId: out.refId, resultOrderNumber: out.orderNumber, clientTs: op.clientTs,
         error: '', terminal: false,
-        // Who actually made this write — a hub-origin op's real staff member
-        // (see actorFor above), or null for the staff replay route (whose own
-        // req.user is already the audited actor via the session, not this row).
-        staffId: op.staffId || null, staffRole: op.staffRole || null,
+        staffId: actorUser?.id || null, staffRole: actorUser?.role || null,
       });
       results.push({ clientOpId, status: 'applied', serverId: out.refId, orderNumber: out.orderNumber });
     } catch (err) {
@@ -305,7 +323,7 @@ export async function replayOpsFor(req, restaurantId, ops = req.body?.ops) {
           { restaurantId, clientOpId },
           { $setOnInsert: {
             opType: op.opType, status: 'applied', resultRefId: existing._id, resultOrderNumber: existing.orderNumber,
-            clientTs: op.clientTs, staffId: op.staffId || null, staffRole: op.staffRole || null,
+            clientTs: op.clientTs, staffId: actorUser?.id || null, staffRole: actorUser?.role || null,
           } },
           { upsert: true },
         ).catch(() => {});
@@ -320,7 +338,7 @@ export async function replayOpsFor(req, restaurantId, ops = req.body?.ops) {
         // stuck actions were exactly this.
         await recordOutcome(restaurantId, clientOpId, {
           opType: op.opType, status: 'applied', clientTs: op.clientTs, error: '', terminal: false,
-          staffId: op.staffId || null, staffRole: op.staffRole || null,
+          staffId: actorUser?.id || null, staffRole: actorUser?.role || null,
         });
         results.push({ clientOpId, status: 'duplicate' });
       } else {
@@ -332,7 +350,7 @@ export async function replayOpsFor(req, restaurantId, ops = req.body?.ops) {
         await recordOutcome(restaurantId, clientOpId, {
           opType: op.opType, status: 'failed',
           error: message, terminal, tableId: op.tableId || null, clientTs: op.clientTs,
-          staffId: op.staffId || null, staffRole: op.staffRole || null,
+          staffId: actorUser?.id || null, staffRole: actorUser?.role || null,
         });
         results.push({ clientOpId, status: 'failed', error: message, terminal });
       }

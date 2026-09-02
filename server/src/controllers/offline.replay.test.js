@@ -109,6 +109,63 @@ describe('offline replay (idempotent op-log)', () => {
     assert.equal(await Order.countDocuments({ restaurantId: r._id }), 1);
   });
 
+  // --- Fix round 3: a client-supplied staffId/staffRole must NOT be trusted on
+  // this route. replayOps (the direct staff replay route) omits trustOpActor, so
+  // replayOpsFor must ignore any staffId/staffRole an op carries and use the
+  // REAL, JWT-authenticated req.user for both the write and the audit row.
+  test('a captain cannot smuggle staffRole:"owner" on their own op to bypass the open-items gate', async () => {
+    const { r } = await seed();
+    const captainId = new mongoose.Types.ObjectId().toString();
+    const captainReq = {
+      user: { restaurantId: r._id.toString(), id: captainId, role: 'captain' },
+      app: { get: (k) => (k === 'io' ? noopIo : undefined) },
+    };
+    // Open items are owner/manager only by default (settings.fastPos.openItemRoles) —
+    // "a field where you type your own price is how a POS gets robbed"
+    // (order.controller.js). A captain punching one directly would be refused;
+    // this op tries to escape that by claiming to be the owner.
+    const spoofedOp = {
+      clientOpId: 'op-spoof-openitem', opType: 'create_order', ref: 'A-1', deviceId: 'dev1',
+      staffId: 'someone-else-entirely', staffRole: 'owner',
+      clientTs: new Date().toISOString(),
+      payload: { orderType: 'counter', items: [{ isOpenItem: true, name: 'Misc', price: 500, quantity: 1 }] },
+    };
+    const rs = res();
+    await ctrl.replayOps({ ...captainReq, body: { ops: [spoofedOp] } }, rs, (e) => { if (e) throw e; });
+
+    assert.equal(rs.body.results[0].status, 'failed', 'the open-items gate must see the REAL captain, not the claimed owner');
+    assert.match(rs.body.results[0].error, /open items/i);
+    assert.equal(await Order.countDocuments({ restaurantId: r._id }), 0, 'the escalated punch must never actually apply');
+
+    const audit = await OfflineOpAudit.findOne({ restaurantId: r._id, clientOpId: 'op-spoof-openitem' }).lean();
+    assert.equal(audit.staffId, captainId, 'the recorded actor must be the real caller, not the claimed one');
+    assert.equal(audit.staffRole, 'captain');
+  });
+
+  test('a client-supplied staffId/staffRole on a SUCCESSFUL op is still ignored — the real caller is what gets recorded', async () => {
+    const { r, item } = await seed();
+    const captainId = new mongoose.Types.ObjectId().toString();
+    const captainReq = {
+      user: { restaurantId: r._id.toString(), id: captainId, role: 'captain' },
+      app: { get: (k) => (k === 'io' ? noopIo : undefined) },
+    };
+    const spoofedOp = {
+      clientOpId: 'op-spoof-ok', opType: 'create_order', ref: 'A-2', deviceId: 'dev1',
+      staffId: 'not-the-real-actor', staffRole: 'owner',
+      clientTs: new Date().toISOString(),
+      payload: { orderType: 'counter', items: [{ menuItemId: String(item._id), quantity: 1, price: 100 }] },
+    };
+    const rs = res();
+    await ctrl.replayOps({ ...captainReq, body: { ops: [spoofedOp] } }, rs, (e) => { if (e) throw e; });
+
+    assert.equal(rs.body.results[0].status, 'applied');
+    const audit = await OfflineOpAudit.findOne({ restaurantId: r._id, clientOpId: 'op-spoof-ok' }).lean();
+    assert.equal(audit.staffId, captainId, 'must never trust the op\'s own staffId on this route');
+    assert.notEqual(audit.staffId, 'not-the-real-actor');
+    assert.equal(audit.staffRole, 'captain');
+    assert.notEqual(audit.staffRole, 'owner');
+  });
+
   /**
    * Live at Jalaram, 2026-08-30: the captain's tablet showed "2 actions on this
    * device could not be saved — show this to support." Five of the six stuck

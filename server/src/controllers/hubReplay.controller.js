@@ -71,7 +71,13 @@ export async function hubReplay(req, res, next) {
       attributed.push(op);
     }
 
-    const dispatched = await replayOpsFor({ ...req, body: { ops: attributed }, user: actor }, String(restaurant._id));
+    // trustOpActor: true — requireWriteRole (print-agent-desktop/src/hub/api.js) already
+    // verified the session server-side before this op's staffId/staffRole were stamped,
+    // so this is not client-supplied JSON the way it would be on the direct staff
+    // replay route.
+    const dispatched = await replayOpsFor(
+      { ...req, body: { ops: attributed }, user: actor }, String(restaurant._id), attributed, { trustOpActor: true },
+    );
     res.json({ results: [...results, ...dispatched] });
   } catch (err) { next(err); }
 }

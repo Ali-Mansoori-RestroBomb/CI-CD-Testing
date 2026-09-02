@@ -42,7 +42,12 @@ export async function recoverFromLog(req, res, next) {
       ops.push(parsed);
     }
 
-    const results = await replayOpsFor(req, String(restaurantId), ops);
+    // trustOpActor: true — this route is owner-only (requireOwner, restaurant.routes.js)
+    // and replays the hub's own genuine op-log file, whose staffId/staffRole were
+    // stamped by the hub at write time from real sessions, the same as the drain this
+    // recovers for. There is no lower-privileged caller here for a doctored file to
+    // escalate through — the owner uploading it already holds the ceiling role.
+    const results = await replayOpsFor(req, String(restaurantId), ops, { trustOpActor: true });
     res.json({
       recovered: results.filter((r) => r.status === 'applied').length,
       alreadyPresent: results.filter((r) => r.status === 'duplicate').length,
