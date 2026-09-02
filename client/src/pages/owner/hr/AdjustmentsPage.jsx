@@ -22,11 +22,12 @@ import { IconCurrency } from '../../../components/icons/index.jsx';
 // first: the pending queue comes before the balances table on purpose — a
 // pending advance or incentive counts toward NOTHING (adjustmentBalance
 // .service.js's computeBalances only sums approved, non-voided rows), so an
-// unattended queue is a ledger that is quietly wrong. Balances are two
-// columns that are NEVER netted: advanceOutstanding is owed BY the person,
-// incentiveOwed is owed TO them — collapsing them into one signed figure is
-// how a balance stops being explainable, which is the moment it gets
-// disputed. The per-person ledger is the answer to that dispute: every row,
+// unattended queue is a ledger that is quietly wrong. Balances are three
+// figures that are NEVER netted: advanceOutstanding is owed BY the person,
+// incentiveOwed and overRecovered are owed TO them for two different reasons
+// — collapsing any of them into one signed figure is how a balance stops
+// being explainable, which is the moment it gets disputed. The per-person
+// ledger is the answer to that dispute: every row,
 // including rejected and voided ones, with their reason, because nothing
 // here is ever deleted.
 
@@ -64,6 +65,24 @@ function IconClose() {
     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
       <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
     </svg>
+  );
+}
+
+/**
+ * One labelled figure in the "Owed by the business" column.
+ *
+ * There are two reasons the business can owe someone and they are not the
+ * same debt: an unpaid incentive was promised, an over-repayment is their own
+ * money back after an advance was voided out from under its repayments. They
+ * are shown as separate labelled lines and never added together — a single
+ * unexplainable number is exactly what a disputed balance cannot survive.
+ */
+function OwedLine({ label, amount }) {
+  return (
+    <span className="block">
+      <span className="mr-1 text-[11px] uppercase tracking-wide text-gray-400">{label}</span>
+      <span className="text-gray-700">{formatMoney(amount)}</span>
+    </span>
   );
 }
 
@@ -647,7 +666,12 @@ export default function AdjustmentsPage() {
                           {b.advanceOutstanding > 0 ? formatMoney(b.advanceOutstanding) : '—'}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-gray-700">
-                          {b.incentiveOwed > 0 ? formatMoney(b.incentiveOwed) : '—'}
+                          {b.incentiveOwed > 0 || b.overRecovered > 0 ? (
+                            <div className="flex flex-col gap-0.5">
+                              {b.incentiveOwed > 0 && <OwedLine label="Incentive" amount={b.incentiveOwed} />}
+                              {b.overRecovered > 0 && <OwedLine label="Over-repaid" amount={b.overRecovered} />}
+                            </div>
+                          ) : '—'}
                         </td>
                       </tr>
                     ))}

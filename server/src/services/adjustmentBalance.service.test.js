@@ -29,7 +29,7 @@ describe('countsTowardBalance', () => {
 describe('computeBalances', () => {
   test('an advance is owed BY the person', () => {
     assert.deepEqual(computeBalances([row({ kind: 'advance', amount: 5000 })]),
-      { advanceOutstanding: 5000, incentiveOwed: 0 });
+      { advanceOutstanding: 5000, incentiveOwed: 0, overRecovered: 0 });
   });
 
   test('a repayment reduces what they owe', () => {
@@ -62,11 +62,11 @@ describe('computeBalances', () => {
       row({ kind: 'incentive', amount: 500, approval: { status: 'pending' } }),
       row({ kind: 'advance', amount: 900 }),
     ]);
-    assert.deepEqual(b, { advanceOutstanding: 900, incentiveOwed: 0 });
+    assert.deepEqual(b, { advanceOutstanding: 900, incentiveOwed: 0, overRecovered: 0 });
   });
 
-  test('an empty ledger is two zeroes, not undefined', () => {
-    assert.deepEqual(computeBalances([]), { advanceOutstanding: 0, incentiveOwed: 0 });
+  test('an empty ledger is three zeroes, not undefined', () => {
+    assert.deepEqual(computeBalances([]), { advanceOutstanding: 0, incentiveOwed: 0, overRecovered: 0 });
   });
 
   // Over-recovery is refused at the API, but the maths must not invent a
@@ -77,6 +77,52 @@ describe('computeBalances', () => {
       row({ kind: 'repayment', amount: 4000 }),
     ]);
     assert.equal(b.advanceOutstanding, 0);
+  });
+
+  // The clamp above keeps `advanceOutstanding` readable, but on its own it
+  // DELETES the excess: the person's repaid money stops appearing anywhere.
+  // `overRecovered` is that excess, kept as its own figure so nothing is lost.
+  describe('over-recovery', () => {
+    test('the excess repayment surfaces as overRecovered, not as a clamped zero', () => {
+      const b = computeBalances([
+        row({ kind: 'advance', amount: 1000 }),
+        row({ kind: 'repayment', amount: 4000 }),
+      ]);
+      assert.equal(b.advanceOutstanding, 0);
+      assert.equal(b.overRecovered, 3000, 'the business owes this back');
+    });
+
+    // The journey that loses money today: void an approved advance and its
+    // approved repayments survive it. Before overRecovered existed the person
+    // dropped out of the balances table entirely and nothing said the ₹2,000
+    // they had already paid back was now owed to them.
+    test('voiding an advance leaves its repayments standing as money owed back', () => {
+      const b = computeBalances([
+        row({ kind: 'advance', amount: 5000, voided: { isVoided: true } }),
+        row({ kind: 'repayment', amount: 2000 }),
+      ]);
+      assert.equal(b.advanceOutstanding, 0);
+      assert.equal(b.overRecovered, 2000);
+    });
+
+    test('is zero while the advance still covers the repayments', () => {
+      const b = computeBalances([
+        row({ kind: 'advance', amount: 5000 }),
+        row({ kind: 'repayment', amount: 2000 }),
+      ]);
+      assert.equal(b.advanceOutstanding, 3000);
+      assert.equal(b.overRecovered, 0);
+    });
+
+    test('never nets into the incentive the person is separately owed', () => {
+      const b = computeBalances([
+        row({ kind: 'advance', amount: 1000 }),
+        row({ kind: 'repayment', amount: 1500 }),
+        row({ kind: 'incentive', amount: 800 }),
+      ]);
+      assert.equal(b.overRecovered, 500);
+      assert.equal(b.incentiveOwed, 800, 'two different reasons to be owed, two figures');
+    });
   });
 
   test('throws on a non-finite amount, naming the row', () => {

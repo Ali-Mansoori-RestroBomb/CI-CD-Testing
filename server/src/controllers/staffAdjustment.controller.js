@@ -93,7 +93,10 @@ export async function listAdjustments(req, res, next) {
     for (const [key, personRows] of byStaff) {
       const b = computeBalances(personRows);
       // Only people who actually owe or are owed — not a page of zeroes.
-      if (b.advanceOutstanding > 0 || b.incentiveOwed > 0) {
+      // `overRecovered` belongs in that test: it is money the business owes
+      // back, so omitting it would file the person as settled while they are
+      // still out of pocket.
+      if (b.advanceOutstanding > 0 || b.incentiveOwed > 0 || b.overRecovered > 0) {
         balances.push({ staffId: key, name: nameById.get(key) || '', ...b });
       }
     }

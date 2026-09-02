@@ -12,11 +12,12 @@ export function countsTowardBalance(row) {
 
 /**
  * @param {Array<object>} rows plain StaffAdjustment objects for ONE person
- * @returns {{ advanceOutstanding: number, incentiveOwed: number }}
+ * @returns {{ advanceOutstanding: number, incentiveOwed: number, overRecovered: number }}
  *
- * Two figures, never netted. An advance is money owed BY the person, an
- * incentive money owed TO them; collapsing them into one signed number is how
- * a balance stops being explainable, which is the moment a dispute starts.
+ * Three figures, never netted. An advance is money owed BY the person; an
+ * incentive and an over-recovery are money owed TO them, for two different
+ * reasons. Collapsing any of them into one signed number is how a balance
+ * stops being explainable, which is the moment a dispute starts.
  */
 export function computeBalances(rows) {
   let advances = 0;
@@ -43,9 +44,15 @@ export function computeBalances(rows) {
   }
 
   return {
-    // Clamped: over-recovery is refused at the API, but the maths must never
-    // report a negative debt if a bad row somehow reaches it.
+    // Clamped for display: a negative debt is not a readable figure.
     advanceOutstanding: Math.max(0, advances - repayments),
     incentiveOwed: incentives,
+    // The other half of that clamp, kept rather than discarded. Over-recovery
+    // is refused where it can be — recordAdjustment and approveAdjustment both
+    // check — but VOIDING an approved advance leaves its approved repayments
+    // standing, and two approvals can still race. On its own the clamp reports
+    // both balances as zero and the person disappears from the table with
+    // their repaid money owed to them and nowhere shown. This is that money.
+    overRecovered: Math.max(0, repayments - advances),
   };
 }

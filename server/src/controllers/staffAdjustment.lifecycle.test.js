@@ -92,6 +92,72 @@ describe('approveAdjustment', () => {
   });
 });
 
+// The clamp inside computeBalances used to swallow an over-recovery whole:
+// both balances read zero, the person dropped out of the balances table into
+// the "settled" list, and money they had actually repaid stopped being owed
+// to them anywhere on the screen. These two pin the arithmetic end to end.
+describe('over-recovery', () => {
+  const balanceFor = async () => {
+    const res = mockRes();
+    await ctrl.listAdjustments(owner(null), res, next);
+    return res.body.balances.find((b) => String(b.staffId) === String(staffId)) || null;
+  };
+
+  test('voiding an advance leaves the repaid money owed back, not vanished', async () => {
+    const adv = mockRes();
+    await ctrl.recordAdjustment(
+      owner(null, { staffId, kind: 'advance', amount: 5000, paymentMode: 'cash' }), adv, next);
+    assert.equal(adv.statusCode, 200);
+    const repay = mockRes();
+    await ctrl.recordAdjustment(
+      owner(null, { staffId, kind: 'repayment', amount: 2000, paymentMode: 'cash' }), repay, next);
+    assert.equal(repay.statusCode, 200);
+    assert.equal((await balanceFor()).advanceOutstanding, 3000, 'the ledger before the void');
+
+    await ctrl.voidAdjustment(
+      owner(adv.body._id.toString(), { reason: 'never handed over' }), mockRes(), next);
+
+    const b = await balanceFor();
+    assert.ok(b, 'the person must still be listed — the business now owes them 2000');
+    assert.equal(b.advanceOutstanding, 0);
+    assert.equal(b.overRecovered, 2000);
+  });
+
+  // The re-read in approveAdjustment narrows the race window; it does not
+  // close it. So this asserts on the RESULTING STATE rather than on which
+  // call won: whatever lands, every rupee repaid must show up either as debt
+  // cleared or as money owed back.
+  test('two repayments approved concurrently cannot lose money', async () => {
+    await StaffAdjustment.create({
+      restaurantId: rid, staffId, kind: 'advance', amount: 1000, paymentMode: 'cash',
+      approval: { status: 'approved' },
+    });
+    const first = await pendingRow({ kind: 'repayment', amount: 800 });
+    const second = await pendingRow({ kind: 'repayment', amount: 800 });
+    const before = (await balanceFor()).advanceOutstanding;
+
+    await Promise.all([
+      ctrl.approveAdjustment(owner(first._id.toString()), mockRes(), next),
+      ctrl.approveAdjustment(owner(second._id.toString()), mockRes(), next),
+    ]);
+
+    const landed = await StaffAdjustment.find({
+      staffId, kind: 'repayment', 'approval.status': 'approved', 'voided.isVoided': false,
+    }).lean();
+    const repaid = landed.reduce((sum, r) => sum + r.amount, 0);
+
+    const entry = await balanceFor();
+    if (repaid > before) {
+      assert.ok(entry, 'an over-recovery must keep the person listed, not file them as settled');
+    }
+    const after = entry || { advanceOutstanding: 0, overRecovered: 0 };
+    assert.equal(
+      repaid, before - after.advanceOutstanding + after.overRecovered,
+      'every rupee repaid must be either debt cleared or money owed back'
+    );
+  });
+});
+
 describe('rejectAdjustment', () => {
   test('a pending row becomes rejected, with the reason kept', async () => {
     const doc = await pendingRow();

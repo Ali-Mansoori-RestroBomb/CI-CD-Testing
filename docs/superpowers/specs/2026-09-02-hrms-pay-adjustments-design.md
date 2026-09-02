@@ -82,20 +82,34 @@ direction, and eventually a `-500` advance appears and nobody knows what it mean
 a reason and an attribution. This is money owed between an employer and someone who works
 for them; a row that can vanish is exactly the wrong property.
 
-### Two balances, not one
+### Three balances, not one
 
 An advance is money the person **owes**. An incentive is money they **are owed**. These are
 different facts and the screen shows them separately; netting them into one signed number
 is how a balance becomes unreadable, and it is precisely the moment a dispute starts.
 
 ```
-advanceOutstanding = Σ approved advances − Σ approved repayments
+advanceOutstanding = max(0, Σ approved advances − Σ approved repayments)
 incentiveOwed      = Σ approved incentives where paidAt is null
+overRecovered      = max(0, Σ approved repayments − Σ approved advances)
 ```
 
-Both **ignore three kinds of row**: pending, rejected, and voided. Three independent
+All three **ignore three kinds of row**: pending, rejected, and voided. Three independent
 exclusions in one calculation is exactly where a bug hides, and this one is money someone
 is owed — so the function that computes it is pure and tested hardest (see *Testing*).
+
+**`overRecovered` is the other half of that clamp, and it is not optional.** Over-recovery
+is refused where it can be refused (recording and approving both check), but **voiding an
+approved advance leaves its approved repayments standing** — and void is deliberately not
+gated on the balance, because refusing to void an advance that never happened would be the
+wrong answer. With only the clamp, that person's two balances both read zero, they drop out
+of the balances table into the settled list, and the money they genuinely repaid is owed to
+them with nothing on any screen saying so. So the excess is carried as its own figure.
+
+It is **never netted into `incentiveOwed`**, even though both are money owed to the person:
+they are owed for different reasons, and a summed figure cannot be explained back to the
+person disputing it. The screen shows both, each labelled, in the one "owed by the
+business" column.
 
 **Only `approved` rows count.** A pending advance is a request, not a debt. It must not
 appear in a balance, and C3 must never recover against it.
@@ -153,8 +167,13 @@ all staff**, never a query per person.
 ### Correctness rules
 
 - **A repayment may not exceed the outstanding balance.** Refused with 400.
-- **Approval re-reads the balance** rather than trusting what the client last saw, so two
-  approvals racing cannot both land and drive a balance negative.
+- **Approval re-reads the balance** rather than trusting what the client last saw. That
+  **narrows the race window; it does not close it** — the read and the write are not one
+  atomic operation, so two approvals issued concurrently can still both land. The invariant
+  that actually holds is the one that matters: **no money is lost.** An over-recovery, from
+  a race or from a voided advance, surfaces as `overRecovered` instead of vanishing into
+  the clamp, so the sum of approved repayments always equals the debt cleared plus the
+  money owed back.
 - **A rejected or voided row is terminal.** No transition leads back out.
 - **`mark-paid` applies only to an approved incentive**, and only once.
 
@@ -170,7 +189,9 @@ thing that blocks: a manager's advance is not a debt until approved, so an unatt
 means the ledger is quietly wrong.
 
 **Then balances** — only people with something outstanding, not fifteen rows of zeros. Name,
-what they owe, what they are owed, when they last drew. A **Record** action opens a drawer:
+what they owe, what they are owed, when they last drew. The "owed by the business" column
+carries `incentiveOwed` and `overRecovered` as two labelled lines, never one sum. A
+**Record** action opens a drawer:
 pick a person, pick advance / repayment / incentive, amount, payment mode, note.
 
 **Click a person for their ledger** — every row, including rejected and voided ones, greyed
@@ -184,9 +205,9 @@ the other HR pages.
 
 ## Testing
 
-**The balance function is pure and gets tested hardest** — entries in, two numbers out, no
+**The balance function is pure and gets tested hardest** — entries in, three numbers out, no
 database. It must ignore pending, rejected and voided rows independently, and must keep
-advances and incentives separate.
+advances, incentives and over-recovery separate.
 
 Beyond that:
 
@@ -196,7 +217,11 @@ Beyond that:
 - Approve, reject, void and mark-paid each move the row and the balances correctly.
 - A rejected row cannot later be approved; a voided row cannot be un-voided.
 - A repayment exceeding the outstanding balance is refused, and nothing is written.
-- Two approvals racing do not both land.
+- Two approvals racing are asserted on their RESULTING STATE, not on which call won:
+  whatever lands, the sum of approved unvoided repayments equals
+  `advanceOutstanding` before − after + `overRecovered`. Money is never lost.
+- Voiding an approved advance with approved repayments against it leaves the person in the
+  balances table with a non-zero `overRecovered`, never filed as settled.
 - `mark-paid` refuses a pending incentive, and refuses a second time on the same row.
 - **Route gates pinned** as the HR ones are: approve, reject, void and mark-paid are
   owner-only, proven by asserting a manager is refused rather than assuming the middleware

@@ -92,6 +92,30 @@ describe('AdjustmentsPage', () => {
     expect(await screen.findByText(/no outstanding/i)).toBeInTheDocument();
   });
 
+  // Review finding: voiding an approved advance leaves its approved
+  // repayments standing, so the person is owed that money back. The server
+  // reports it as its own figure (`overRecovered`) rather than clamping it
+  // away; the screen has to say so, and has to keep it apart from an
+  // incentive — the two are owed for entirely different reasons and a single
+  // summed number is unexplainable the moment it is disputed.
+  test('money repaid beyond the advance is shown, and never summed with an incentive', async () => {
+    hrApi.listAdjustments.mockResolvedValue({
+      rows: [
+        { _id: 'C1', staffId: 'S1', kind: 'advance', amount: 5000, paymentMode: 'cash', occurredAt: '2026-09-01T00:00:00.000Z', approval: { status: 'approved' }, voided: { isVoided: true }, paidAt: null },
+        { _id: 'C2', staffId: 'S1', kind: 'repayment', amount: 2000, paymentMode: 'cash', occurredAt: '2026-09-02T00:00:00.000Z', approval: { status: 'approved' }, voided: { isVoided: false }, paidAt: null },
+      ],
+      balances: [{ staffId: 'S1', name: 'Ramesh', advanceOutstanding: 0, incentiveOwed: 1500, overRecovered: 2000 }],
+    });
+    renderPage();
+
+    await screen.findByText('Ramesh');
+    expect(screen.getByText(/over-repaid/i)).toBeInTheDocument();
+    expect(screen.getByText('₹2,000')).toBeInTheDocument();
+    expect(screen.getByText(/^incentive$/i)).toBeInTheDocument();
+    expect(screen.getByText('₹1,500')).toBeInTheDocument();
+    expect(screen.queryByText('₹3,500')).not.toBeInTheDocument();
+  });
+
   // Review finding: the server (staffAdjustment.controller.js:96) omits
   // anyone from `balances` whose advanceOutstanding and incentiveOwed are
   // both zero — including someone who fully repaid an advance. Without a
