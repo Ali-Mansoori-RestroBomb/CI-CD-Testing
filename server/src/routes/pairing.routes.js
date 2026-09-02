@@ -8,6 +8,7 @@ import {
 import { getAgentAssignments } from '../controllers/agentAssignments.controller.js';
 import { getBundleManifest, getBundleFile } from '../controllers/dashboardBundle.controller.js';
 import { getHubSnapshot } from '../controllers/hubSnapshot.controller.js';
+import { hubReplay } from '../controllers/hubReplay.controller.js';
 
 /**
  * Shared options for both claim endpoints' rate limiters. Each device kind gets its OWN
@@ -75,6 +76,16 @@ publicPairingRouter.get('/dashboard-bundle/file', dashboardFileRateLimit, getBun
  * gated on the agent token AND on that agent being the current hub.
  */
 publicPairingRouter.get('/hub-snapshot', dashboardManifestRateLimit, getHubSnapshot);
+/**
+ * A hub draining its op-log. Its own rate limiter, not the manifest's: a hub coming
+ * back from a long outage posts several large batches in a row, and sharing a bucket
+ * with the bundle manifest would lock it out of one while doing the other.
+ */
+const hubReplayRateLimit = rateLimit({
+  windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'too_many_requests' },
+});
+publicPairingRouter.post('/hub-replay', hubReplayRateLimit, express.json({ limit: '5mb' }), hubReplay);
 /**
  * Not owner-authenticated: the caller is the agent itself, holding the agentToken
  * it was issued at pairing. It carries no owner session and cannot reach

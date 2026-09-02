@@ -199,94 +199,112 @@ async function recordOutcome(restaurantId, clientOpId, fields) {
 }
 
 /**
+ * Idempotent op-log replay, shared by every caller of it.
+ *
+ * Dedupes by (restaurantId, clientOpId) via OfflineOpAudit and the Order
+ * offline.clientOpId unique index; dispatches each op to the existing controller.
+ * Safe to retry indefinitely.
+ *
+ * `req` only needs to carry what `dispatchOp`/`invokeController` read off it —
+ * `req.user` (the actor the dispatched controllers act as) and `req.app` (for the
+ * `io` handle). Callers differ in how they authenticate and what `req.user` they
+ * construct; everything past that point is this one function, not a copy of it —
+ * a second implementation of replay is the one change that could reintroduce
+ * duplicate orders, which is the failure this whole design exists to prevent.
+ */
+export async function replayOpsFor(req, restaurantId) {
+  const ops = Array.isArray(req.body?.ops) ? req.body.ops : [];
+  const results = [];
+  for (const op of ops) {
+    const clientOpId = op?.clientOpId;
+    if (!clientOpId || !op?.opType) {
+      results.push({ clientOpId: clientOpId || null, status: 'error', error: 'missing clientOpId/opType' });
+      continue;
+    }
+    /**
+     * Short-circuit only on an answer that can never change: an op already
+     * applied, and a rejection that can never succeed.
+     *
+     * Any prior row used to end the replay here, which meant the guard against
+     * a double-apply also blocked the FIRST apply. A `terminal: false` row says
+     * the opposite — this failed on infrastructure and CAN succeed — and we
+     * were ignoring our own classification. On 2026-08-23 a 33-minute database
+     * outage left six real punches with exactly that row: no order, and no way
+     * back through the API for as long as the row existed.
+     */
+    const prior = await OfflineOpAudit.findOne({ restaurantId, clientOpId }).lean();
+    if (prior?.status === 'applied') {
+      results.push({
+        clientOpId,
+        status: 'duplicate',
+        serverId: prior.resultRefId || null,
+        orderNumber: prior.resultOrderNumber || null,
+      });
+      continue;
+    }
+    if (prior?.terminal === true) {
+      results.push({ clientOpId, status: 'failed', error: prior.error || undefined, terminal: true });
+      continue;
+    }
+    try {
+      const out = await dispatchOp(req, restaurantId, op);
+      // upsert, not create: a retry of an earlier failure already has a row,
+      // and leaving it saying 'failed' would re-send the op on every reconnect.
+      await recordOutcome(restaurantId, clientOpId, {
+        opType: op.opType, status: 'applied',
+        resultRefId: out.refId, resultOrderNumber: out.orderNumber, clientTs: op.clientTs,
+        error: '', terminal: false,
+      });
+      results.push({ clientOpId, status: 'applied', serverId: out.refId, orderNumber: out.orderNumber });
+    } catch (err) {
+      // Partial-apply guard: if the order already exists by clientOpId, it's a duplicate.
+      const existing = await Order.findOne({ restaurantId, 'offline.clientOpId': clientOpId })
+        .select('_id orderNumber').lean();
+      if (existing) {
+        await OfflineOpAudit.updateOne(
+          { restaurantId, clientOpId },
+          { $setOnInsert: { opType: op.opType, status: 'applied', resultRefId: existing._id, resultOrderNumber: existing.orderNumber, clientTs: op.clientTs } },
+          { upsert: true },
+        ).catch(() => {});
+        results.push({ clientOpId, status: 'duplicate', serverId: existing._id, orderNumber: existing.orderNumber });
+      } else if (isAlreadySatisfied(op, err)) {
+        // The op asked for an end state that already holds. Closing a bill on
+        // a table with no open session is not a failure — it is the very thing
+        // the op wanted, done already (usually by the till while this device
+        // was offline). Reporting it as failed dead-letters the op and raises
+        // "N actions could not be saved" on the device, sending staff to
+        // support over work that was never lost. Live at Jalaram: five of six
+        // stuck actions were exactly this.
+        await recordOutcome(restaurantId, clientOpId, {
+          opType: op.opType, status: 'applied', clientTs: op.clientTs, error: '', terminal: false,
+        });
+        results.push({ clientOpId, status: 'duplicate' });
+      } else {
+        // Tell the client whether retrying is pointless. Without this every
+        // failure is retried for ever, and a queued op keeps overriding the
+        // spot map long after it can possibly apply.
+        const terminal = isTerminalOpError(err);
+        const message = String(err?.message || err);
+        await recordOutcome(restaurantId, clientOpId, {
+          opType: op.opType, status: 'failed',
+          error: message, terminal, tableId: op.tableId || null, clientTs: op.clientTs,
+        });
+        results.push({ clientOpId, status: 'failed', error: message, terminal });
+      }
+    }
+  }
+  return results;
+}
+
+/**
  * POST /restaurants/:rid/offline/replay  { ops: [...] }
- * Idempotent op-log replay. Dedupes by (restaurantId, clientOpId) via OfflineOpAudit
- * and the Order offline.clientOpId unique index; dispatches each op to the existing
- * controller. Safe to retry indefinitely.
+ * Thin wrapper: authenticates via the staff JWT (already resolved onto req.user by
+ * the route's middleware) and hands off to the shared replayOpsFor.
  */
 export async function replayOps(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
-    const ops = Array.isArray(req.body?.ops) ? req.body.ops : [];
-    const results = [];
-    for (const op of ops) {
-      const clientOpId = op?.clientOpId;
-      if (!clientOpId || !op?.opType) {
-        results.push({ clientOpId: clientOpId || null, status: 'error', error: 'missing clientOpId/opType' });
-        continue;
-      }
-      /**
-       * Short-circuit only on an answer that can never change: an op already
-       * applied, and a rejection that can never succeed.
-       *
-       * Any prior row used to end the replay here, which meant the guard against
-       * a double-apply also blocked the FIRST apply. A `terminal: false` row says
-       * the opposite — this failed on infrastructure and CAN succeed — and we
-       * were ignoring our own classification. On 2026-08-23 a 33-minute database
-       * outage left six real punches with exactly that row: no order, and no way
-       * back through the API for as long as the row existed.
-       */
-      const prior = await OfflineOpAudit.findOne({ restaurantId, clientOpId }).lean();
-      if (prior?.status === 'applied') {
-        results.push({
-          clientOpId,
-          status: 'duplicate',
-          serverId: prior.resultRefId || null,
-          orderNumber: prior.resultOrderNumber || null,
-        });
-        continue;
-      }
-      if (prior?.terminal === true) {
-        results.push({ clientOpId, status: 'failed', error: prior.error || undefined, terminal: true });
-        continue;
-      }
-      try {
-        const out = await dispatchOp(req, restaurantId, op);
-        // upsert, not create: a retry of an earlier failure already has a row,
-        // and leaving it saying 'failed' would re-send the op on every reconnect.
-        await recordOutcome(restaurantId, clientOpId, {
-          opType: op.opType, status: 'applied',
-          resultRefId: out.refId, resultOrderNumber: out.orderNumber, clientTs: op.clientTs,
-          error: '', terminal: false,
-        });
-        results.push({ clientOpId, status: 'applied', serverId: out.refId, orderNumber: out.orderNumber });
-      } catch (err) {
-        // Partial-apply guard: if the order already exists by clientOpId, it's a duplicate.
-        const existing = await Order.findOne({ restaurantId, 'offline.clientOpId': clientOpId })
-          .select('_id orderNumber').lean();
-        if (existing) {
-          await OfflineOpAudit.updateOne(
-            { restaurantId, clientOpId },
-            { $setOnInsert: { opType: op.opType, status: 'applied', resultRefId: existing._id, resultOrderNumber: existing.orderNumber, clientTs: op.clientTs } },
-            { upsert: true },
-          ).catch(() => {});
-          results.push({ clientOpId, status: 'duplicate', serverId: existing._id, orderNumber: existing.orderNumber });
-        } else if (isAlreadySatisfied(op, err)) {
-          // The op asked for an end state that already holds. Closing a bill on
-          // a table with no open session is not a failure — it is the very thing
-          // the op wanted, done already (usually by the till while this device
-          // was offline). Reporting it as failed dead-letters the op and raises
-          // "N actions could not be saved" on the device, sending staff to
-          // support over work that was never lost. Live at Jalaram: five of six
-          // stuck actions were exactly this.
-          await recordOutcome(restaurantId, clientOpId, {
-            opType: op.opType, status: 'applied', clientTs: op.clientTs, error: '', terminal: false,
-          });
-          results.push({ clientOpId, status: 'duplicate' });
-        } else {
-          // Tell the client whether retrying is pointless. Without this every
-          // failure is retried for ever, and a queued op keeps overriding the
-          // spot map long after it can possibly apply.
-          const terminal = isTerminalOpError(err);
-          const message = String(err?.message || err);
-          await recordOutcome(restaurantId, clientOpId, {
-            opType: op.opType, status: 'failed',
-            error: message, terminal, tableId: op.tableId || null, clientTs: op.clientTs,
-          });
-          results.push({ clientOpId, status: 'failed', error: message, terminal });
-        }
-      }
-    }
+    const results = await replayOpsFor(req, restaurantId);
     res.json({ results });
   } catch (err) { next(err); }
 }
