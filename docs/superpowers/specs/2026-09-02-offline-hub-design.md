@@ -101,9 +101,15 @@ Two findings that change the design, and one that pleasantly did not:
   (`crypto?.randomUUID?.() || fallback`, `!navigator.serviceWorker`). **No client changes needed** for
   secure-context APIs, which was not a given.
 
-Still untested, because it needs real hardware: Chrome on an Android tablet, iOS Safari, and what an
-**installed** PWA does when navigation leaves its scope. That last one decides how ugly the
-no-shell path looks, not whether the design works.
+**Confirmed on real hardware the same day:** the owner opened the spike URL on a shop tablet over the
+LAN and the dashboard loaded and rendered the login screen. (Login itself failed, correctly — the
+spike serves static files only, with no API behind it.) The address had to be typed because the
+automatic switch is client code that does not exist yet; that is slice 2, not a property of the
+design.
+
+Still untested: iOS Safari, and what an **installed** PWA does when navigation leaves its scope. That
+last one decides how ugly the no-shell path looks, not whether the design works — and slice 4 removes
+it from the captains' path entirely.
 
 ## 3. Decisions
 
@@ -315,7 +321,7 @@ browsers fall back to a visible browser-tab handoff, which works and merely look
 |---|---|
 | Hub not running when the outage starts | Devices fall back to Phase 1 device-only. Today's behaviour, not worse. |
 | Hub dies mid-outage | The page stops loading. The shell and the till detect it and go back on their own; a plain browser tablet needs one Back tap (§5), then runs Phase 1 device-only. Orders already acked by the hub are also still in each device's own outbox, so nothing is lost either way. |
-| The PC never comes back | The op-log is on disk, un-drained. Needs an explicit recovery path — export the log and replay it from another machine — or a shift's takings live only in a SQLite file nobody can reach. **This must ship with v1, not after.** |
+| The PC never comes back | The hub is the **sole** holder of those ops — IndexedDB is per-origin, so ops punched on the hub origin sit in the hub origin's store and the device cannot see them once it returns to the cloud origin. So the hub writes every op to a plain append-only JSON file beside the SQLite: recovery is copying one file off the disk, uploaded through the dashboard and run through the same replay path, with no database tooling needed. If the disk itself is gone, the KOTs and bills already printed are the paper fallback and the owner re-punches. **Ships with v1.** |
 | Two hubs on one LAN | Refused. A second agent that finds a hub already advertising must decline the role and say so in the tray and the dashboard. `instanceLock.js` already does this one level down, after five copies of the agent printed every slip five times at Jalaram on 2026-08-30; two op-logs would split a shop in half. |
 | The hub's IP moves (DHCP) | The origin changes, and that origin's localStorage is orphaned. The hub needs a DHCP reservation — which Jalaram's printers already need for the same reason. Treated as a first-class case: the hub reports its address on every `agent:hello`, so devices re-cache it while online. |
 | Two devices on one table | Serialised by log order. No locking, no merge algorithm. |
@@ -372,15 +378,33 @@ Note for whoever runs the suites: neither the client nor the server suite comple
 clean `main` today — the client dies around file ~309 of ~335, the server stalls at ~315 of 468. Scope
 any "tests pass" claim to the files actually run.
 
-## 16. Open questions
+## 16. Build order
 
-1. **Recovery when the PC dies.** §12 says it must ship in v1. The mechanism is undecided: an export
-   file the owner uploads through the dashboard is the simplest, but it needs an authenticated import
-   endpoint that accepts a signed op-log and runs it through the same replay path.
-2. **Snapshot refresh cadence.** Too rare and a menu price change is missed during an outage; too
+Each slice is independently useful, so stopping early still leaves the shop better off.
+
+1. **Agent reports its LAN IP + starts on boot.** Small, and it fixes a gap that exists *today* — the
+   agent does not restart after a power cut at all.
+2. **Hub serves the bundle** + `/__hub` + the client's runtime origin override + the automatic switch
+   with the fragment handoff. A tablet moves itself to the PC and shows the POS.
+3. **Op-log + `/hub/ops` + socket fan-out → the KDS sees offline orders.** The actual win. Everything
+   before this is scaffolding.
+4. **Android POS shell.** Moved up from last: with staff who should never see a URL bar or type an
+   address, the shell is what makes the switch invisible, and it removes the blind-navigation case
+   entirely. It is also what every competitor already ships as their captain app.
+5. **Printing through the hub** — any device reaches any printer.
+6. **Drain to `/offline/replay`, plus the append-only recovery file and its upload path.**
+7. **The offline E2E** Phase 1 still owes (task 17 of the grounded plan).
+
+## 17. Open questions
+
+1. **Snapshot refresh cadence.** Too rare and a menu price change is missed during an outage; too
    frequent and it is a needless load on an M0 Atlas cluster that has already dropped the platform
    once. A change-driven push over the existing agent socket is probably better than polling.
 3. **How long the op-log is retained** after a successful drain, and whether it is exposed anywhere
    in the dashboard for dispute resolution.
+3b. **A printed QR slip** as the last-resort way onto the hub — the shop already has a thermal
+   printer, and ESC/POS plus QR generation are both already in the repo, so it is cheap. Deferred:
+   the automatic switch and the shell should make it unnecessary. Revisit if the pilot shows staff
+   getting stuck.
 4. **Whether the KDS should prefer the hub even when the cloud is reachable.** Out of scope by the
    failover decision, but it is the first thing anyone will ask for once they see it work.
