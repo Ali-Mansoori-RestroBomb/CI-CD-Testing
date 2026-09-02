@@ -3,9 +3,10 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
-import { buildSnapshot, isDesignatedHub } from './hubSnapshot.controller.js';
+import { buildSnapshot, isDesignatedHub, getHubSnapshot } from './hubSnapshot.controller.js';
 
-let mongoServer, Restaurant, Staff, MenuItem, Table, restaurant;
+let mongoServer, Restaurant, Staff, MenuItem, Table;
+let restaurant, restaurantFlagOff, restaurantInactivePlan, restaurantOther;
 const HUB_TOKEN = 'tok-hub';
 const OTHER_TOKEN = 'tok-other';
 
@@ -31,54 +32,114 @@ describe('hubSnapshot — isDesignatedHub', () => {
   });
 });
 
-describe('hubSnapshot — buildSnapshot', () => {
-  before(async () => {
-    mongoServer = await MongoMemoryServer.create();
-    await mongoose.connect(mongoServer.getUri());
-    ({ default: Restaurant } = await import('../models/Restaurant.js'));
-    ({ default: Staff } = await import('../models/Staff.js'));
-    ({ default: MenuItem } = await import('../models/MenuItem.js'));
-    ({ default: Table } = await import('../models/Table.js'));
-    restaurant = await Restaurant.create({
-      name: 'Snapshot Test', slug: 'snap-' + Date.now(),
-      orderType: 'delivery',
-      owner: { name: 'O', email: 'o@x.com', phone: '0000000000', passwordHash: 'owner-hash' },
-      plan: { tier: 'growth', isActive: true },
-      flags: { offlineHub: true },
-      printAgents: [{ token: HUB_TOKEN, agentId: 'a-1', platform: 'windows', createdAt: new Date() }],
-      hub: { agentId: 'a-1', port: 7180 },
-    });
-    await Staff.create([
-      { restaurantId: restaurant._id, name: 'Cashier', email: 'c@x.com', passwordHash: 'cash-hash', role: 'cashier', isActive: true },
-      { restaurantId: restaurant._id, name: 'Gone', email: 'g@x.com', passwordHash: 'gone-hash', role: 'cashier', isActive: false },
-    ]);
-    await MenuItem.create({
-      restaurantId: restaurant._id,
-      category: 'Starters',
-      name: 'Paneer Tikka',
-      price: 240,
-      isAvailable: true,
-      availabilityMode: 'auto',
-      courseOrder: 1,
-      stationName: 'Grill',
-      imageUrl: 'https://cdn.example.com/paneer-tikka.jpg',
-      modifierGroups: [
-        { id: 'mg-1', name: 'Spice level', required: false, min: 0, max: 1, options: [{ id: 'opt-1', label: 'Extra spicy', priceAdjust: 0 }] },
-      ],
-    });
-    await Table.create({
-      restaurantId: restaurant._id,
-      tableNumber: 7,
-      label: 'T7',
-      floorOrWing: 'Ground',
-      isAc: true,
-      capacity: 4,
-      tableType: 'dine_in',
-    });
+/** Drives the exported route handler with a fake req/res — no need to stand up Express
+ *  for a token-lookup + two-gate handler; the point is covering the branches. */
+async function callGetHubSnapshot(token, { header = 'authorization' } = {}) {
+  const req = { headers: {} };
+  if (token) req.headers[header] = header === 'authorization' ? `Bearer ${token}` : token;
+  let statusCode = 200;
+  let body;
+  const res = {
+    status(code) { statusCode = code; return this; },
+    json(payload) { body = payload; return this; },
+  };
+  let nextErr;
+  await getHubSnapshot(req, res, (err) => { nextErr = err; });
+  return { status: statusCode, body, nextErr };
+}
+
+// One shared Mongo connection for both the buildSnapshot and the route-handler
+// describes below — a top-level before/after (rather than one per describe) so the
+// second describe isn't left disconnected by the first one's teardown.
+before(async () => {
+  mongoServer = await MongoMemoryServer.create();
+  await mongoose.connect(mongoServer.getUri());
+  ({ default: Restaurant } = await import('../models/Restaurant.js'));
+  ({ default: Staff } = await import('../models/Staff.js'));
+  ({ default: MenuItem } = await import('../models/MenuItem.js'));
+  ({ default: Table } = await import('../models/Table.js'));
+
+  restaurant = await Restaurant.create({
+    name: 'Snapshot Test', slug: 'snap-' + Date.now(),
+    orderType: 'delivery',
+    owner: { name: 'O', email: 'o@x.com', phone: '0000000000', passwordHash: 'owner-hash' },
+    plan: { tier: 'growth', isActive: true, notes: 'internal billing note', customMonthlyPrice: 999 },
+    flags: { offlineHub: true },
+    settings: {
+      gstRatePercent: 5,
+      timezone: 'Asia/Kolkata',
+      // Three real credentials that live inside `settings` — the CRITICAL fix is that
+      // none of these three may ever appear in the snapshot.
+      inventoryLock: { enabled: true, mode: 'pin', pinHash: '$2b$10$fakeInventoryPinHashXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX' },
+      kiosk: { enabled: true, exitPinHash: '$2b$10$fakeKioskExitPinHashXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX' },
+      marketing: { googleBusiness: { connected: true, refreshTokenEnc: 'enc:v1:fakeGoogleRefreshTokenCiphertext==' } },
+    },
+    // Two agents: HUB_TOKEN is designated ('a-1'); OTHER_TOKEN is paired but NOT
+    // designated ('a-2') — a print agent in the kitchen, not the hub.
+    printAgents: [
+      { token: HUB_TOKEN, agentId: 'a-1', platform: 'windows', createdAt: new Date() },
+      { token: OTHER_TOKEN, agentId: 'a-2', platform: 'windows', createdAt: new Date() },
+    ],
+    hub: { agentId: 'a-1', port: 7180 },
+  });
+  await Staff.create([
+    { restaurantId: restaurant._id, name: 'Cashier', email: 'c@x.com', passwordHash: 'cash-hash', role: 'cashier', isActive: true },
+    { restaurantId: restaurant._id, name: 'Gone', email: 'g@x.com', passwordHash: 'gone-hash', role: 'cashier', isActive: false },
+  ]);
+  await MenuItem.create({
+    restaurantId: restaurant._id,
+    category: 'Starters',
+    name: 'Paneer Tikka',
+    price: 240,
+    isAvailable: true,
+    availabilityMode: 'auto',
+    courseOrder: 1,
+    stationName: 'Grill',
+    imageUrl: 'https://cdn.example.com/paneer-tikka.jpg',
+    modifierGroups: [
+      { id: 'mg-1', name: 'Spice level', required: false, min: 0, max: 1, options: [{ id: 'opt-1', label: 'Extra spicy', priceAdjust: 0 }] },
+    ],
+  });
+  await Table.create({
+    restaurantId: restaurant._id,
+    tableNumber: 7,
+    label: 'T7',
+    floorOrWing: 'Ground',
+    isAc: true,
+    capacity: 4,
+    tableType: 'dine_in',
   });
 
-  after(async () => { await mongoose.disconnect(); await mongoServer?.stop(); });
+  // Fixtures for the route-handler branch coverage below.
+  restaurantFlagOff = await Restaurant.create({
+    name: 'Flag Off Shop', slug: 'snap-flagoff-' + Date.now(),
+    owner: { name: 'O2', email: 'o2@x.com', phone: '1111111111', passwordHash: 'owner-hash-2' },
+    plan: { tier: 'growth', isActive: true },
+    flags: { offlineHub: false }, // designated, but the flag is off
+    printAgents: [{ token: 'tok-flagoff', agentId: 'c-1', platform: 'windows', createdAt: new Date() }],
+    hub: { agentId: 'c-1', port: 7180 },
+  });
+  restaurantInactivePlan = await Restaurant.create({
+    name: 'Inactive Plan Shop', slug: 'snap-inactive-' + Date.now(),
+    owner: { name: 'O3', email: 'o3@x.com', phone: '2222222222', passwordHash: 'owner-hash-3' },
+    plan: { tier: 'growth', isActive: false },
+    flags: { offlineHub: true },
+    printAgents: [{ token: 'tok-inactive', agentId: 'd-1', platform: 'windows', createdAt: new Date() }],
+    hub: { agentId: 'd-1', port: 7180 },
+  });
+  restaurantOther = await Restaurant.create({
+    name: 'Other Restaurant', slug: 'snap-other-' + Date.now(),
+    owner: { name: 'O4', email: 'o4@x.com', phone: '3333333333', passwordHash: 'owner-hash-4' },
+    plan: { tier: 'growth', isActive: true },
+    flags: { offlineHub: true },
+    printAgents: [{ token: 'tok-other-shop', agentId: 'e-1', platform: 'windows', createdAt: new Date() }],
+    hub: { agentId: 'e-1', port: 7180 },
+  });
+});
 
+after(async () => { await mongoose.disconnect(); await mongoServer?.stop(); });
+
+describe('hubSnapshot — buildSnapshot', () => {
   test('carries the owner and active staff, with their hashes', async () => {
     const snap = await buildSnapshot(restaurant._id);
     const emails = snap.staff.map((s) => s.email).sort();
@@ -92,12 +153,39 @@ describe('hubSnapshot — buildSnapshot', () => {
     assert.ok(!snap.staff.some((s) => s.email === 'g@x.com'));
   });
 
-  test('never leaks the shop secrets that live on the same document', async () => {
+  test('never leaks credentials — a structural scan, not a name-by-name guess', async () => {
     const snap = await buildSnapshot(restaurant._id);
-    const serialised = JSON.stringify(snap);
-    for (const secret of ['tokenSecret', 'printAgents', 'paymentGateway', 'integrations']) {
-      assert.ok(!serialised.includes(secret), `snapshot must not carry ${secret}`);
-    }
+    // Round-the-trip through JSON, same as what actually ships over the wire.
+    const serialised = JSON.parse(JSON.stringify(snap));
+    const SENSITIVE_KEY_RE = /pin|hash|secret|token|credential|password|refresh/i;
+    const hits = [];
+    const walk = (value, path) => {
+      if (Array.isArray(value)) {
+        value.forEach((v, i) => walk(v, `${path}[${i}]`));
+      } else if (value && typeof value === 'object') {
+        for (const [key, val] of Object.entries(value)) {
+          const nextPath = path ? `${path}.${key}` : key;
+          // The one intentional exemption: the staff roster's own passwordHash,
+          // which is the entire point of this payload.
+          const isStaffPasswordHash = key === 'passwordHash' && path.startsWith('staff[');
+          if (SENSITIVE_KEY_RE.test(key) && !isStaffPasswordHash) hits.push(nextPath);
+          walk(val, nextPath);
+        }
+      }
+    };
+    walk(serialised, '');
+    assert.deepEqual(hits, [], `snapshot must carry no sensitive keys, found: ${hits.join(', ')}`);
+  });
+
+  test('carries operational settings the POS actually reads', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    assert.equal(snap.restaurant.settings.gstRatePercent, 5);
+    assert.equal(snap.restaurant.settings.timezone, 'Asia/Kolkata');
+  });
+
+  test('narrows plan to tier and isActive — no billing notes or overrides', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    assert.deepEqual(Object.keys(snap.restaurant.plan).sort(), ['isActive', 'tier']);
   });
 
   test('the version changes when the shop changes, so a stale hub is detectable', async () => {
@@ -105,6 +193,7 @@ describe('hubSnapshot — buildSnapshot', () => {
     await Restaurant.updateOne({ _id: restaurant._id }, { $set: { name: 'Renamed' } });
     const b = await buildSnapshot(restaurant._id);
     assert.notEqual(a.version, b.version);
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { name: 'Snapshot Test' } });
   });
 
   test('a menu item carries the fields the POS actually reads — not a select full of typos', async () => {
@@ -124,5 +213,45 @@ describe('hubSnapshot — buildSnapshot', () => {
     assert.ok(table, 'the seeded table must be present');
     assert.equal(table.tableNumber, 7);
     assert.equal(table.label, 'T7');
+  });
+});
+
+describe('hubSnapshot — getHubSnapshot (route handler)', () => {
+  test('the designated hub, flag on, active plan — 200 with the full snapshot', async () => {
+    const { status, body } = await callGetHubSnapshot(HUB_TOKEN);
+    assert.equal(status, 200);
+    assert.equal(body.restaurant.name, 'Snapshot Test');
+    assert.ok(Array.isArray(body.staff) && body.staff.length > 0);
+  });
+
+  test('a paired but undesignated agent — 403', async () => {
+    const { status, body } = await callGetHubSnapshot(OTHER_TOKEN);
+    assert.equal(status, 403);
+    assert.equal(body.error, 'this device is not the designated hub');
+  });
+
+  test('the flag being off — 403, even for the designated agent', async () => {
+    const { status, body } = await callGetHubSnapshot('tok-flagoff');
+    assert.equal(status, 403);
+    assert.equal(body.error, 'this device is not the designated hub');
+  });
+
+  test('an inactive plan — 403', async () => {
+    const { status, body } = await callGetHubSnapshot('tok-inactive');
+    assert.equal(status, 403);
+    assert.equal(body.error, 'plan is not active');
+  });
+
+  test('an agent belonging to a DIFFERENT restaurant gets its OWN snapshot, never this one\'s', async () => {
+    const { status, body } = await callGetHubSnapshot('tok-other-shop');
+    assert.equal(status, 200);
+    assert.equal(body.restaurant.name, 'Other Restaurant');
+    assert.notEqual(body.restaurant.name, restaurant.name);
+  });
+
+  test('an unknown token — 401', async () => {
+    const { status, body } = await callGetHubSnapshot('tok-does-not-exist');
+    assert.equal(status, 401);
+    assert.equal(body.error, 'unknown agent token');
   });
 });

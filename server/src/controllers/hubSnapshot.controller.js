@@ -24,27 +24,62 @@ export function isDesignatedHub(restaurant, agentToken) {
 }
 
 /**
+ * Branches of `settings` the POS actually reads, found by grepping the CLIENT for
+ * `settings.` usages on the operational punch/print/kitchen surfaces — not guessed:
+ * QsrPosPage.jsx, spotmap/{SpotMapPage,OrderScreen,SettleSheet,RunningOrderSheet,
+ * FullScreenPos}.jsx, TakeOrderPage.jsx (reads none), pages/kitchen/{KitchenDisplay,
+ * kitchenUtils}.* + utils/kitchenDisplay.js, services/escpos/{bill,kot}.js,
+ * utils/billPrinterReady.js. Every other branch of `settings` — including
+ * `inventoryLock.pinHash`, `kiosk.exitPinHash` and `marketing.googleBusiness.
+ * refreshTokenEnc` — is left out on purpose: an ambiguous or unread branch is
+ * omitted rather than guessed at, because 2B can add what it turns out to need but
+ * a leaked credential cannot be un-sent.
+ */
+const SETTINGS_ALLOW_LIST = [
+  'fastPos', 'deliveryEnabled', 'categoryOrder', 'gstRatePercent', 'categoryColors',
+  'discounts', 'charges', 'fastOrderMode', 'fastKeys', 'timezone', 'businessDayStart',
+  'operatingHours', 'whatsapp', 'kitchen', 'printerType', 'zonePricing',
+];
+
+/**
  * Everything the POS needs to READ, and nothing else.
  *
  * Deliberately assembled field by field rather than by stripping a full document: the
  * restaurant document also holds the Dyno token secret, payment-gateway credentials and
  * every print agent's token, and a deny-list would leak the next secret somebody adds.
+ * `settings` gets the same treatment one level down — it is never selected as a whole
+ * subtree (see SETTINGS_ALLOW_LIST above), because it also holds three real credentials:
+ * settings.inventoryLock.pinHash, settings.kiosk.exitPinHash and
+ * settings.marketing.googleBusiness.refreshTokenEnc.
  *
  * `owner` is pulled in the SAME query as the rest of the shop fields (rather than a
  * second `Restaurant.findById`) — same behaviour, one round trip.
  */
 export async function buildSnapshot(restaurantId) {
   const doc = await Restaurant.findById(restaurantId)
-    .select('name slug segment settings plan flags owner')
+    .select([
+      'name', 'slug', 'segment', 'flags', 'owner', 'plan.tier', 'plan.isActive',
+      ...SETTINGS_ALLOW_LIST.map((k) => `settings.${k}`),
+    ].join(' '))
     .lean();
   if (!doc) return null;
   // `owner` carries otpCode/otpExpiresAt/passwordHash alongside name/email/phone — kept
   // out of `restaurant` below (same shape the old two-query version produced) and used
   // only to build the owner's roster entry.
-  const { owner, ...r } = doc;
+  const { owner, settings: rawSettings, ...rest } = doc;
+
+  // Rebuilt field by field even though the select above already narrowed the DB
+  // projection — belt and suspenders: a future edit to the select array above
+  // cannot silently widen what ships just by adding a path here without also
+  // adding it below.
+  const settings = {};
+  for (const key of SETTINGS_ALLOW_LIST) {
+    if (rawSettings && rawSettings[key] !== undefined) settings[key] = rawSettings[key];
+  }
+  const r = { ...rest, settings };
 
   const [menuItems, tables, staff] = await Promise.all([
-    MenuItem.find({ restaurantId, isDeleted: { $ne: true } })
+    MenuItem.find({ restaurantId })
       .select('name category price priceVariants zonePrices isAvailable availabilityMode courseOrder stationName modifierGroups imageUrl')
       .lean(),
     Table.find({ restaurantId, isActive: { $ne: false } }).select('tableNumber label floorOrWing isAc capacity tableType').lean(),
@@ -57,7 +92,14 @@ export async function buildSnapshot(restaurantId) {
     .filter((s) => POS_ROLES.has(s.role) || s.role === 'custom')
     .map((s) => ({
       id: String(s._id), name: s.name, email: s.email, phone: s.phone,
-      role: s.role, permissions: s.permissions || undefined, passwordHash: s.passwordHash,
+      role: s.role, permissions: s.permissions || undefined,
+      // A custom-role member usually carries no `permissions` of their own — their
+      // access comes entirely from the linked CustomRole preset (#28). Without this
+      // id the hub has a password hash and nothing to enforce it against. 2A only
+      // serves reads, so that gap isn't exploitable yet; 2B (which adds writes) must
+      // gate on it.
+      customRoleId: s.customRoleId ? String(s.customRoleId) : undefined,
+      passwordHash: s.passwordHash,
     }));
 
   // The owner is not a Staff row but must be able to log in on the hub.
