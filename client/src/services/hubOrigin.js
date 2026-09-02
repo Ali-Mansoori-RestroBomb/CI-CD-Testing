@@ -23,6 +23,13 @@ function readMarker() {
 
 const hub = readMarker();
 
+// Arriving here at all proves the last jump worked, so re-arm switching for the next
+// outage. Imported lazily: hubSwitch does not depend on this module, and keeping the
+// edge one-way avoids a cycle if that ever changes.
+if (hub) {
+  import('./hubSwitch.js').then((m) => m.clearHubFailure()).catch(() => {});
+}
+
 export function isHubOrigin() { return !!hub; }
 export function hubInfo() { return hub; }
 

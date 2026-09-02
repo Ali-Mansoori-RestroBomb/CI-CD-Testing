@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import axios from '../api/axiosInstance.js';
+import { HUB_URL_KEY, switchToHub } from '../services/hubSwitch.js';
+import { isHubOrigin } from '../services/hubOrigin.js';
 
 // Phase 1: online | offline (relay mode arrives in Phase 2).
 // Hysteresis: slow to go offline (2 consecutive ping failures), quick to return
@@ -40,8 +42,24 @@ export const useConnectionStore = create((set, get) => ({
     if (get().online !== online) {
       set({ online });
       try { bc?.postMessage({ online }); } catch { /* ignore */ }
+      // Going offline on the cloud origin with a known hub: move there. Not on the
+      // hub itself — it is already the destination, and its own /health is the cloud's.
+      if (!online && !isHubOrigin() && !get().forcedOffline) {
+        let hubUrl = null;
+        try { hubUrl = localStorage.getItem(HUB_URL_KEY); } catch { /* ignore */ }
+        if (hubUrl) {
+          switchToHub({
+            hubUrl,
+            pathname: window.location.pathname,
+            cart: get().pendingCart,
+          });
+        }
+      }
     }
   },
+  /** Set by the POS screens so an in-flight cart survives the jump. */
+  pendingCart: null,
+  setPendingCart: (cart) => set({ pendingCart: cart }),
   /**
    * A sibling tab told us its state. Goes through setOnline rather than a raw
    * setState so the forced-offline guard still applies — otherwise a broadcast
