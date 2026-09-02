@@ -134,7 +134,30 @@ useConnectionStore.subscribe((state) => {
   prevOnline = state.online;
 });
 
+/**
+ * How often a device on a HUB origin retries its own outbox.
+ *
+ * Every other drain is driven by an offline→online transition. On a hub origin that
+ * transition never comes: the hub's `/api/v1/health` answers throughout the outage,
+ * so `online` is true from the moment the device lands there until it leaves. An op
+ * that fell back to the outbox — the two-second AP association drop that is Critical
+ * #1's whole scenario, or the 5s timeout on a wedged hub — would therefore sit in
+ * IndexedDB until someone reloaded the page or pressed "Sync now" in Settings. Having
+ * somewhere to drain to is not the same as ever going there.
+ *
+ * 15s: fast enough that a captain does not finish a table before the kitchen hears
+ * about the order, cheap enough to be nothing — `syncNow` returns immediately when
+ * the outbox is empty, which it is on all but the unluckiest punches.
+ */
+export const HUB_DRAIN_INTERVAL_MS = 15_000;
+
+/** Arm the hub-origin drain cadence. Returns the timer so a test can clear it. */
+export function startHubDrainCadence(intervalMs = HUB_DRAIN_INTERVAL_MS) {
+  return setInterval(() => { syncNow(); }, intervalMs);
+}
+
 if (typeof window !== 'undefined') {
   refreshUnsynced();
   if (useConnectionStore.getState().online) ensureDeviceLabel().then(syncNow);
+  if (isHubOrigin()) startHubDrainCadence();
 }

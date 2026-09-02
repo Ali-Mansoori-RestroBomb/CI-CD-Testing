@@ -54,7 +54,7 @@ vi.mock('../../store/authStore.js', () => ({
 vi.mock('../../api/axiosInstance.js', () => ({ default: { post: (...a) => axiosPostMock(...a) } }));
 
 import { queueWrite, allOps } from '../offlineOutbox.js';
-import { syncNow } from '../offlineSync.js';
+import { syncNow, startHubDrainCadence, HUB_DRAIN_INTERVAL_MS } from '../offlineSync.js';
 
 const punch = () => ({
   method: 'post',
@@ -185,6 +185,33 @@ describe('syncNow on a hub origin — Critical #1', () => {
     sent = [];
     await syncNow();
     expect(sent.filter((s) => String(s.url).includes('/hub/ops'))).toHaveLength(1);
+    expect(await allOps()).toEqual([]);
+  });
+
+  /**
+   * The drain has to actually RUN. Every other one is driven by an offline→online
+   * transition, and on a hub origin that never happens: the hub's own /health answers
+   * throughout the outage, so `online` is true from arrival to departure. Without a
+   * cadence, a stranded op would sit in IndexedDB until someone reloaded the page —
+   * having somewhere to drain to is not the same as ever going there.
+   */
+  it('a stranded op is retried on the hub cadence, with no online transition at all', async () => {
+    answers = [() => { throw new TypeError('Failed to fetch'); }];
+    await queueWrite(punch());
+    expect((await allOps()).length).toBe(1);
+
+    vi.useFakeTimers();
+    let timer;
+    try {
+      sent = [];
+      timer = startHubDrainCadence(HUB_DRAIN_INTERVAL_MS);
+      await vi.advanceTimersByTimeAsync(HUB_DRAIN_INTERVAL_MS);
+      // The store is not touched at all here — no online flip, no reload.
+      expect(sent.filter((s) => String(s.url).includes('/hub/ops'))).toHaveLength(1);
+    } finally {
+      clearInterval(timer);
+      vi.useRealTimers();
+    }
     expect(await allOps()).toEqual([]);
   });
 
