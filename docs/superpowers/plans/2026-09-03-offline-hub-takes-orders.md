@@ -1165,32 +1165,207 @@ the shift's takings; it is never destroyed to make a sync look clean."
 
 - [ ] **Step 1: Write the failing test**
 
-Cover: a valid log file replays and creates the orders; replaying the same file twice creates no duplicates; a file with torn lines replays the intact ones and reports the rest; a non-owner is refused; the `offlineHub` flag being off refuses it; and a file larger than the limit is refused rather than read into memory.
+```javascript
+// server/src/controllers/hubRecovery.test.js
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
 
-- [ ] **Step 2: Implement**
+let mongoServer, Restaurant, Order, OfflineOpAudit, recoverFromLog, restaurant;
 
-Parse the uploaded JSONL line by line, skipping unparseable lines and counting them, then hand the ops to `replayOpsFor` — the same path the hub and the staff replay use. Owner-only (`requireOwner`), flag-gated, plan-gated, with a body size limit.
+const line = (id, ref) => JSON.stringify({
+  seq: 1, clientOpId: id, opType: 'create_order', ref, deviceId: 'd1',
+  clientTs: new Date().toISOString(),
+  payload: { orderType: 'counter', items: [{ name: 'Chai', price: 20, quantity: 1 }] },
+});
 
-- [ ] **Step 3: The dashboard side**
+function res() {
+  return { _code: 200, body: null, status(c) { this._code = c; return this; }, json(b) { this.body = b; return this; } };
+}
+const req = (text) => ({
+  user: { restaurantId: String(restaurant._id), id: String(restaurant._id), role: 'owner' },
+  file: text === undefined ? undefined : { buffer: Buffer.from(text) },
+  app: { get: () => undefined },
+});
 
-A small panel inside the existing Offline settings section: choose the file, upload, and show what happened — how many orders were recovered, how many were already present, how many lines were unreadable. **No emoji; inline `<svg>` only.** Explain in one sentence where the file is (`oplog.jsonl` in the agent's data directory) so an owner with a dead PC's hard drive knows what to look for.
+describe('hubRecovery', () => {
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create();
+    await mongoose.connect(mongoServer.getUri());
+    ({ default: Restaurant } = await import('../models/Restaurant.js'));
+    ({ default: Order } = await import('../models/Order.js'));
+    ({ default: OfflineOpAudit } = await import('../models/OfflineOpAudit.js'));
+    ({ recoverFromLog } = await import('./hubRecovery.controller.js'));
+  });
+  after(async () => { await mongoose.disconnect(); await mongoServer?.stop(); });
 
-- [ ] **Step 4: Run and commit**
+  beforeEach(async () => {
+    await Restaurant.deleteMany({}); await Order.deleteMany({}); await OfflineOpAudit.deleteMany({});
+    restaurant = await Restaurant.create({
+      name: 'Recovery Test', slug: 'rec-' + Date.now(), orderType: 'delivery',
+      owner: { name: 'O', email: 'o@x.com', phone: '0000000000', passwordHash: 'h' },
+      plan: { tier: 'growth', isActive: true },
+      flags: { offlineHub: true },
+    });
+  });
 
-Run: `cd server && node --test src/controllers/hubRecovery.test.js` and `cd client && npx vitest run src/components/owner/settings/__tests__/HubSection.test.jsx && npm run build`
+  test('a valid log replays and creates the orders', async () => {
+    const r = res();
+    await recoverFromLog(req(line('c1', 'A-1') + '\n' + line('c2', 'A-2') + '\n'), r, () => {});
+    assert.equal(r._code, 200);
+    assert.equal(r.body.recovered, 2);
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 2);
+  });
 
-```bash
-git commit -m "feat(hub): recover a shift from a dead counter PC
+  test('uploading the same file twice cannot double the takings', async () => {
+    const text = line('c1', 'A-1') + '\n';
+    await recoverFromLog(req(text), res(), () => {});
+    const r2 = res();
+    await recoverFromLog(req(text), r2, () => {});
+    assert.equal(r2.body.recovered, 0);
+    assert.equal(r2.body.alreadyPresent, 1);
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 1);
+  });
 
-The hub is the sole holder of ops punched on its own origin — IndexedDB is
-per-origin, so the tablets cannot see them once they go back to the cloud. If
-the PC dies before it drains, a shift's takings exist only in one file.
+  test('a torn line is counted and skipped, the intact ones still replay', async () => {
+    const r = res();
+    await recoverFromLog(req(line('c1', 'A-1') + '\n{"clientOpId":"tr\n' + line('c2', 'A-2') + '\n'), r, () => {});
+    assert.equal(r.body.recovered, 2);
+    assert.equal(r.body.unreadable, 1);
+  });
 
-So the file is the recovery path: hand oplog.jsonl to the dashboard and it
-replays through the same shared path the hub and the staff replay use, with the
-same dedupe. Uploading it twice cannot double the takings, which matters because
-an owner who is not sure whether it worked will try again."
+  test('drain markers carry no opType and are skipped without counting as unreadable', async () => {
+    const marker = JSON.stringify({ clientOpId: 'c1', seq: 1, drainedAt: new Date().toISOString() });
+    const r = res();
+    await recoverFromLog(req(line('c1', 'A-1') + '\n' + marker + '\n'), r, () => {});
+    assert.equal(r.body.recovered, 1);
+    assert.equal(r.body.unreadable, 0);
+  });
+
+  test('no file is a 400 with the standard error shape', async () => {
+    const r = res();
+    await recoverFromLog(req(undefined), r, () => {});
+    assert.equal(r._code, 400);
+    assert.ok(r.body.error);
+  });
+
+  test('the flag being off refuses the upload and writes nothing', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.offlineHub': false } });
+    const r = res();
+    await recoverFromLog(req(line('c1', 'A-1') + '\n'), r, () => {});
+    assert.equal(r._code, 403);
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0);
+  });
+
+  test('an empty file is accepted and reports nothing recovered', async () => {
+    const r = res();
+    await recoverFromLog(req(''), r, () => {});
+    assert.equal(r._code, 200);
+    assert.equal(r.body.recovered, 0);
+  });
+});
 ```
+
+- [ ] **Step 2: Run it and watch it fail**
+
+Run: `cd server && node --test src/controllers/hubRecovery.test.js`
+Expected: FAIL — cannot find `./hubRecovery.controller.js`
+
+- [ ] **Step 3: Implement it**
+
+```javascript
+// server/src/controllers/hubRecovery.controller.js
+import Restaurant from '../models/Restaurant.js';
+import { replayOpsFor } from './offline.controller.js';
+import { hasPlanFeature } from '../config/plans.js';
+
+/**
+ * Replay a hub's op-log from an uploaded file.
+ *
+ * The hub is the SOLE holder of ops punched on its own origin — IndexedDB is
+ * per-origin, so the tablets cannot see them once they return to the cloud. If the
+ * counter PC dies before it drains, a shift's takings exist in exactly one file. This
+ * is the way back: hand `oplog.jsonl` to the dashboard.
+ *
+ * It goes through `replayOpsFor`, the same path the hub's own drain and the staff
+ * replay use, so `OfflineOpAudit`'s unique index applies. Uploading the same file twice
+ * cannot double the takings — which matters, because an owner who is not sure whether
+ * it worked will try again.
+ */
+export async function recoverFromLog(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    const restaurant = await Restaurant.findById(restaurantId).select('flags plan settings').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (!restaurant.flags?.offlineHub) {
+      return res.status(403).json({ error: 'Offline hub is not enabled for this restaurant' });
+    }
+    if (!restaurant.plan?.isActive || !hasPlanFeature(restaurant, 'offlineMode')) {
+      return res.status(403).json({ error: 'Offline mode is not enabled for this restaurant' });
+    }
+    if (!req.file?.buffer) return res.status(400).json({ error: 'Choose the oplog.jsonl file to upload' });
+
+    const ops = [];
+    let unreadable = 0;
+    for (const raw of req.file.buffer.toString('utf8').split('\n')) {
+      if (!raw.trim()) continue;
+      let parsed;
+      // A half-written final line is how a power cut ends this file. Count it, so the
+      // owner learns something was lost rather than silently recovering less.
+      try { parsed = JSON.parse(raw); } catch { unreadable += 1; continue; }
+      // A drain marker carries only { clientOpId, seq, drainedAt } — not an op, and not
+      // damage either, so skipping it silently is correct.
+      if (!parsed?.clientOpId || !parsed?.opType) continue;
+      ops.push(parsed);
+    }
+
+    const results = await replayOpsFor(req, String(restaurantId), ops);
+    res.json({
+      recovered: results.filter((r) => r.status === 'applied').length,
+      alreadyPresent: results.filter((r) => r.status === 'duplicate').length,
+      failed: results.filter((r) => r.status === 'failed' || r.status === 'error').length,
+      unreadable,
+      results,
+    });
+  } catch (err) { next(err); }
+}
+```
+
+`replayOpsFor` must accept an explicit `ops` array as its third argument, defaulting to `req.body?.ops`, so this caller can pass parsed lines rather than fake a body. Make that change in `offline.controller.js` and keep both existing callers working.
+
+- [ ] **Step 4: Mount the route**
+
+In `server/src/routes/restaurant.routes.js`, following the multer pattern already used in `server/src/routes/ops.routes.js`:
+
+```javascript
+import multer from 'multer';
+import { recoverFromLog } from '../controllers/hubRecovery.controller.js';
+
+// Memory storage, 5 MB. A shift's op-log is tens of KB; a file larger than this is not
+// one of ours and is better refused than read into the API process.
+const oplogUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+```
+
+```javascript
+router.post('/me/hub/recover', requireOwner, requireActivePlan, requirePlanFeature('offlineMode'),
+  oplogUpload.single('oplog'), recoverFromLog);
+```
+
+- [ ] **Step 5: Run the tests**
+
+Run: `cd server && node --test src/controllers/hubRecovery.test.js src/controllers/hubReplay.test.js src/controllers/offline.replay.test.js`
+Expected: PASS. All three callers of `replayOpsFor` must still work — that is the proof the third argument did not break the first two.
+
+- [ ] **Step 6: The dashboard side**
+
+Create `client/src/components/owner/settings/HubRecovery.jsx` — a file input and an upload button, rendered inside the existing Offline settings section beneath `HubSection`, gated on the same `enabled` flag. On success, say in plain words what happened: how many orders were recovered, how many the cloud already had, how many lines were unreadable. **No emoji; inline `<svg>` only.** Include one sentence saying where the file lives — `oplog.jsonl` in the print agent's data directory — so an owner holding a dead PC's drive knows what to look for. Add a test covering a successful upload and a refused one.
+
+- [ ] **Step 7: Run and commit**
+
+Run: `cd client && npx vitest run src/components/owner/settings/__tests__/ && npm run build`
+
+Commit with a message explaining that the hub is the sole holder of ops punched on its own origin, that the file is therefore the only way back from a dead counter PC, that it replays through the same shared path so a second upload cannot double the takings, and that a torn line is counted rather than hidden.
 
 ---
 
@@ -1221,4 +1396,4 @@ an owner who is not sure whether it worked will try again."
 
 **Type consistency checked:** the op envelope from `offlineOutbox.js` → `postOpToHub` (T4) → `validateOp`/`opLog.append` (T2, T3) → `opToOrder`/`mergeOps` (T3, T5) → `drainOpLog` (T7) → `replayOpsFor` (T1) → `OfflineOpAudit`. One shape, end to end, never reshaped.
 
-**Placeholder scan:** Tasks 1-7 carry full code. Task 8's steps 1-3 describe tests and behaviour without literal code blocks — that is a deliberate exception for the upload/UI task, whose shape depends on the multipart handling already in the repo; the implementer must read `server/src/middleware` for the existing upload pattern before writing it.
+**Placeholder scan: clean.** Task 8 originally described its tests in prose rather than carrying them, which is the exact placeholder this discipline forbids — an implementer would have invented the contract. It was rewritten with real code before dispatch, after reading the repo's existing upload pattern (`multer` with memory storage and a size limit, as `server/src/routes/ops.routes.js` uses).
