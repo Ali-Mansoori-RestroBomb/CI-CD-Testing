@@ -18,7 +18,7 @@ import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startUpsellReconcileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
+import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startUpsellReconcileCron, startVoiceDialogTick, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
 import { startNotificationCron } from './src/services/notificationCron.service.js';
 
 const PORT = process.env.PORT || 5000;
@@ -112,6 +112,7 @@ connectDB().then(() => {
     startManualAvailabilityExpiryCron();
     startOrphanRecipeCleanupCron();
     startNotificationCron(io);
+    startVoiceDialogTick();
     // Reconnect previously-linked WhatsApp numbers (staggered, non-blocking). Only the
     // primary worker owns the in-process Baileys sessions — same gating as the crons.
     // Dev opt-out: a local server sharing prod Mongo must NOT reconnect WhatsApp

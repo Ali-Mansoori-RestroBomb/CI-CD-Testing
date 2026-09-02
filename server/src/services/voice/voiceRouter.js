@@ -11,6 +11,8 @@
  *   { kind: 'unknown', text }       -> no match; ignore / re-prompt
  *   { kind: 'none' }                -> empty
  */
+import { parseAvailability } from './commandGrammar.js';
+import { parseOrderStatusQuery } from './orderStatusAnswer.js';
 import { matchCommand } from './commandGrammar.js';
 
 const WAKE_WORDS = ['sling', 'shling', 'sting', 'slink']; // wake word + common ASR near-misses
@@ -44,6 +46,16 @@ function normalize(transcript) {
 export function routeUtterance(transcript, { surface = 'kitchen' } = {}) {
   const text = normalize(transcript);
   if (!text) return { kind: 'none' };
+
+  // Spine pre-checks, ahead of the command loops so a narrower reading wins.
+  // "table 4 ka order kitna time" must not fall through to the generic order
+  // grammar, which would read it as order TAKING — one word apart, opposite
+  // meanings, and the wrong one opens a cart.
+  const availability = parseAvailability(text);
+  if (availability) return { kind: 'availability', status: availability.status };
+
+  const statusQuery = parseOrderStatusQuery(text);
+  if (statusQuery) return { kind: 'order_status', tableNumber: statusQuery.tableNumber };
 
   const wake = WAKE_WORDS.find((w) => text === w || text.startsWith(`${w} `) || text.includes(` ${w} `));
   if (wake) {

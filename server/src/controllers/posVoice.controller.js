@@ -1,4 +1,9 @@
 import { routeUtterance } from '../services/voice/voiceRouter.js';
+import { answerOrderStatus } from '../services/voice/orderStatusAnswer.js';
+import { LINES } from '../services/voice/lines.js';
+import { remainingSecFor } from '../services/voice/dialog/remaining.js';
+import Order from '../models/Order.js';
+import MenuItem from '../models/MenuItem.js';
 import { buildMenuIndex } from '../services/voice/menuIndex.js';
 import { intentToAction } from '../services/voice/intentToAction.js';
 
@@ -27,6 +32,14 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
 
       const { transcript } = await stt.transcribe(audio, { filename: 'utt.wav', contentType: 'audio/wav' });
       const route = routeUtterance(transcript, { surface: 'floor' });
+
+      // "Table 4 ka order kahan hai" — answered here rather than dispatched as an
+      // action, because it changes nothing. Saves the captain the walk to the pass,
+      // which is the single most repeated wasted trip in service.
+      if (route.kind === 'order_status') {
+        const spoken = await answerTableStatus(req.params.restaurantId, route.tableNumber);
+        return res.json({ transcript, kind: 'order_status', speak: spoken });
+      }
 
       let menu = null; let index = null; let catIndex = null;
       const ensureMenu = async () => {
@@ -184,4 +197,37 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
   }
 
   return { postUtterance, postCorrection };
+}
+
+
+/**
+ * Turn "which table" into a sentence Chotu can say.
+ *
+ * Reads the live order rather than a cached plan, because the captain is asking
+ * precisely because they do not trust what the screen said a minute ago.
+ */
+export async function answerTableStatus(restaurantId, tableNumber) {
+  const order = await Order.findOne({
+    restaurantId,
+    tableNumber,
+    status: { $in: ['received', 'preparing', 'ready'] },
+  }).sort({ createdAt: -1 }).select('items status tableNumber createdAt').lean();
+
+  if (!order) return 'Us table ka koi order nahi hai.';
+
+  const first = order.items?.[0];
+  const item = first?.menuItemId
+    ? await MenuItem.findById(first.menuItemId).select('prepTime').lean()
+    : null;
+  const queueAhead = await Order.countDocuments({
+    restaurantId, status: { $in: ['received', 'preparing'] }, _id: { $ne: order._id },
+  });
+  const elapsedSec = Math.floor((Date.now() - new Date(order.createdAt).getTime()) / 1000);
+  const total = remainingSecFor({ prepTimeMin: item?.prepTime ?? null, queueAhead });
+
+  const { lineId, params } = answerOrderStatus({
+    order: { items: order.items, status: order.status, tableNumber: order.tableNumber },
+    remainingSec: Math.max(0, total - elapsedSec),
+  });
+  return LINES[lineId].text(params);
 }

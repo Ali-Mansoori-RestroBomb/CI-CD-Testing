@@ -1339,3 +1339,27 @@ export function startSessionCleanupCron() {
   });
   console.log('[cron] Session cleanup cron started (3:00 AM IST / 21:30 UTC Sunday)');
 }
+
+
+/**
+ * Drives Chotu's open questions.
+ *
+ * Every 30 s rather than on a cron minute, because these are conversations: a
+ * chef who answers should not wait up to a minute for the next thing Chotu says,
+ * and a re-ask that lands 40 s late reads as Chotu being slow rather than patient.
+ *
+ * The runner itself is idempotent and bounded — it only touches questions whose
+ * nextAskAt has passed — so an overlapping tick cannot double-ask.
+ */
+export function startVoiceDialogTick() {
+  setInterval(async () => {
+    try {
+      const { getSpine } = await import('./voice/dialog/spine.instance.js');
+      const spine = getSpine();
+      if (!spine) return; // io not up yet
+      await spine.runner.tick();
+    } catch (err) {
+      console.error('[voice-dialog] tick failed:', err.message);
+    }
+  }, 30_000).unref?.();
+}
