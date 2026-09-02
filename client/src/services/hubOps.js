@@ -28,22 +28,30 @@ export class HubRefused extends Error {
 }
 
 /**
- * Hand one op to the hub.
+ * Hand one op to the hub, reporting WHY it did not land.
  *
  * Same envelope the cloud's replay consumes and the local outbox stores — only the
  * destination differs.
  *
- * Three outcomes:
- *   - success: the hub's `{ seq, ref, clientOpId }` (or whatever it answers) is
- *     returned.
- *   - refused (401/403): throws `HubRefused` — see that class for why this must
- *     never be treated the same as "failed to reach the hub".
- *   - anything else (unreachable, a non-401/403 non-2xx, a malformed response):
- *     returns `null`. The caller falls back to this device's own IndexedDB outbox,
- *     so a hub that dies mid-shift degrades to Phase 1 device-only mode rather than
- *     losing the punch.
+ * Outcomes:
+ *   - `{ ok: true, body }` — the hub's `{ seq, ref, clientOpId }` (or whatever it
+ *     answers).
+ *   - throws `HubRefused` (401/403) — see that class for why this must never be
+ *     treated the same as "failed to reach the hub".
+ *   - `{ ok: false, reachable: false }` — nothing answered (network error, or the
+ *     request timed out; see `postOpToHub` below).
+ *   - `{ ok: false, reachable: true, status }` — the hub answered and did not take
+ *     it: a 400 from `validateOp`, a 500 from a failed `opLog.append` (a full disk),
+ *     a 503 when the hub has no op-log, a body that is not JSON.
+ *
+ * The reachable/unreachable split is the whole reason this function exists next to
+ * `postOpToHub`. The outbox drain (offlineSync.js) counts an attempt against an op
+ * only when the HUB ITSELF answered and declined it — an op that keeps being
+ * declined must eventually dead-letter, or it blocks every op queued behind it for
+ * ever. A hub that merely blinked must cost the op nothing, or a few Wi-Fi drops
+ * across a shift would dead-letter a punch that was always perfectly good.
  */
-export async function postOpToHub(op) {
+export async function sendOpToHub(op) {
   let res;
   try {
     res = await fetch('/api/v1/hub/ops', {
@@ -53,7 +61,7 @@ export async function postOpToHub(op) {
       body: JSON.stringify(op),
     });
   } catch {
-    return null; // unreachable — a real transient failure, worth retrying
+    return { ok: false, reachable: false };
   }
 
   if (res.status === 401 || res.status === 403) {
@@ -62,11 +70,25 @@ export async function postOpToHub(op) {
     throw new HubRefused(res.status, body);
   }
 
-  if (!res.ok) return null;
+  if (!res.ok) return { ok: false, reachable: true, status: res.status };
 
   try {
-    return await res.json();
+    return { ok: true, body: await res.json() };
   } catch {
-    return null;
+    return { ok: false, reachable: true, status: res.status };
   }
+}
+
+/**
+ * `sendOpToHub` for the punch path, which only ever needs "did it land".
+ *
+ * Returns the hub's answer, or `null` for every non-refusal failure. The caller falls
+ * back to this device's own IndexedDB outbox, so a hub that dies mid-shift degrades
+ * to Phase 1 device-only mode rather than losing the punch — and `syncNow()` then
+ * drains that outbox back to the hub (Critical #1), so the fallback is a delay, not a
+ * dead end.
+ */
+export async function postOpToHub(op) {
+  const result = await sendOpToHub(op);
+  return result.ok ? result.body : null;
 }
