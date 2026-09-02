@@ -137,6 +137,33 @@ describe('agent:hello — snapshotVersion/snapshotAt reach printAgents[]', () =>
     const agent = await hello3({ agentId: 'a-1', snapshotVersion: 'v'.repeat(500) });
     assert.equal(agent.snapshotVersion.length, 64);
   });
+
+  /**
+   * IMPORTANT #6 — a demoted hub holding a shift's takings has to be able to SAY so.
+   * The agent reads its own `oplog.jsonl` on every hello (agent.js's
+   * `readOpLogHoldings`); this is where that number has to survive, because
+   * GET /restaurants/me/hub reads it back for the Settings panel and there is no
+   * other channel from a counter PC to an owner on the cloud.
+   */
+  test('stores what the device says it is holding, so Settings can report it', async () => {
+    const agent = await hello3({ agentId: 'a-1', version: '1.3.0', undrainedOps: 7, deadLetteredOps: 2 });
+    assert.equal(agent.undrainedOps, 7);
+    assert.equal(agent.deadLetteredOps, 2);
+  });
+
+  test('a device that has delivered everything reports zero, clearing an earlier count', async () => {
+    await hello3({ agentId: 'a-1', undrainedOps: 7, deadLetteredOps: 2 });
+    const agent = await hello3({ agentId: 'a-1', undrainedOps: 0, deadLetteredOps: 0 });
+    assert.equal(agent.undrainedOps, 0, 'a stale "holding 7" would send an owner chasing nothing');
+    assert.equal(agent.deadLetteredOps, 0);
+  });
+
+  test('a nonsense count is refused rather than stored — an agent-reported value gets no more trust than any other', async () => {
+    await hello3({ agentId: 'a-1', undrainedOps: 3 });
+    const agent = await hello3({ agentId: 'a-1', undrainedOps: -5, deadLetteredOps: 'lots' });
+    assert.equal(agent.undrainedOps, 0);
+    assert.equal(agent.deadLetteredOps, 0);
+  });
 });
 
 describe('agent:hello — hub:role obeys the offlineMode plan feature, not just flags.offlineHub', () => {

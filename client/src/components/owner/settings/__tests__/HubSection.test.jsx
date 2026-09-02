@@ -94,6 +94,43 @@ describe('HubSection', () => {
     expect(await screen.findByText(/has not copied the menu yet/i)).toBeInTheDocument();
   });
 
+  /**
+   * IMPORTANT #6 — a device holding a shift's takings has to say so where the owner
+   * will see it. The case that matters is the machine that is NO LONGER the hub:
+   * the role was moved, and its op-log never drained.
+   */
+  it('says which device is still holding orders that have not reached the cloud', async () => {
+    api.fetchHub.mockResolvedValue({
+      ...PAYLOAD,
+      agentId: 'a-2',
+      agents: [
+        { agentId: 'a-1', deviceLabel: 'Counter PC', lanAddresses: ['192.168.0.10'], connected: true, undrainedOps: 12, deadLetteredOps: 0 },
+        { agentId: 'a-2', deviceLabel: 'Back office', lanAddresses: ['192.168.0.11'], connected: true, undrainedOps: 0, deadLetteredOps: 0 },
+      ],
+    });
+    render(<HubSection />);
+    expect(await screen.findByText(/holding 12 orders/i)).toBeInTheDocument();
+  });
+
+  it('counts refused orders separately — those will never send on their own', async () => {
+    api.fetchHub.mockResolvedValue({
+      ...PAYLOAD,
+      agents: [{ agentId: 'a-1', deviceLabel: 'Counter PC', lanAddresses: ['192.168.0.10'], connected: true, undrainedOps: 0, deadLetteredOps: 3 }],
+    });
+    render(<HubSection />);
+    expect(await screen.findByText(/3 the cloud refused/i)).toBeInTheDocument();
+  });
+
+  it('says nothing at all when every device has delivered everything', async () => {
+    api.fetchHub.mockResolvedValue({
+      ...PAYLOAD,
+      agents: [{ agentId: 'a-1', deviceLabel: 'Counter PC', lanAddresses: ['192.168.0.10'], connected: true, undrainedOps: 0, deadLetteredOps: 0 }],
+    });
+    render(<HubSection />);
+    await screen.findByText('Counter PC');
+    expect(screen.queryByText(/holding/i)).not.toBeInTheDocument();
+  });
+
   it('still renders the device list when localStorage.setItem throws (private/incognito mode)', async () => {
     const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('SecurityError: setItem is not allowed');

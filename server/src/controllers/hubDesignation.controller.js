@@ -60,6 +60,14 @@ function shape(r) {
     deviceLabel: a.deviceLabel || null,
     lanAddresses: a.lanAddresses || [],
     connected: !!(a.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS),
+    // What this machine last said it was still holding in its own op-log
+    // (Important #6). Read for EVERY agent, not just the designated hub — the case
+    // this exists for is the machine that USED to be the hub, still sitting on a
+    // shift of undrained orders after the owner moved the role. Scoping this to
+    // `hub.agentId`, the way snapshotVersion below is scoped, would hide precisely
+    // the device an owner has to be told about.
+    undrainedOps: Number(a.undrainedOps) || 0,
+    deadLetteredOps: Number(a.deadLetteredOps) || 0,
   }));
   // The designated hub's own report of what it is holding, as of its last
   // agent:hello (order.socket.js). This is the ONLY channel by which an owner

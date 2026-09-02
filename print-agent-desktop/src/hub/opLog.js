@@ -55,6 +55,35 @@ function pickEnvelope(op) {
  * Retained after draining rather than truncated: a disputed shift is exactly when
  * someone needs to see what the tills actually recorded.
  */
+/**
+ * What a machine is holding, read straight off disk.
+ *
+ * Used by the agent's `agent:hello` (agent.js) — including on a machine that is no
+ * longer the hub, which is exactly when it matters: if the owner moves the role while
+ * undrained ops sit in `oplog.jsonl`, this is the only channel that can tell them the
+ * takings are still on the old counter PC (Important #6). It therefore reads the FILE
+ * rather than asking a running hub, because by then there may not be one.
+ *
+ * Reuses `createOpLog`'s own loader rather than re-parsing the format a second way —
+ * a second implementation of "which ops are still pending" is how the two would come
+ * to disagree. A read-only instance opens no descriptor.
+ *
+ * Never throws: this runs in a socket handler in a process that does every store's
+ * printing and has no `uncaughtException` handler above it.
+ *
+ * @returns {{ undrained: number, deadLettered: number }}
+ */
+export function readOpLogHoldings({ dir }) {
+  try {
+    const log = createOpLog({ dir });
+    const out = { undrained: log.pendingDrain().length, deadLettered: log.deadLetterCount() };
+    log.close();
+    return out;
+  } catch {
+    return { undrained: 0, deadLettered: 0 };
+  }
+}
+
 export function createOpLog({ dir }) {
   const file = path.join(dir, FILE);
   const deadLetterFile = path.join(dir, DEAD_LETTER_FILE);

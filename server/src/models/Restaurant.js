@@ -752,6 +752,21 @@ const RestaurantSchema = new Schema(
          */
         snapshotVersion: { type: String, maxlength: 64 },
         snapshotAt: { type: Date },
+        /**
+         * What this device is still holding in its own `oplog.jsonl`, as it last
+         * reported on `agent:hello` — `undrainedOps` is orders not yet delivered to
+         * the cloud, `deadLetteredOps` orders the cloud refused outright and that
+         * will never drain on their own (print-agent-desktop/src/hub/opLog.js).
+         *
+         * Reported by EVERY paired agent and read back for EVERY agent, unlike
+         * `snapshotVersion` whose read is scoped to the designated hub. That is
+         * deliberate: the case this exists for is a machine that USED to be the hub.
+         * If the owner moves the role while a shift's takings sit undrained, the old
+         * counter PC is the one thing nobody is looking at, and scoping the read to
+         * the current designation would hide exactly that.
+         */
+        undrainedOps: { type: Number, default: 0, min: 0 },
+        deadLetteredOps: { type: Number, default: 0, min: 0 },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],

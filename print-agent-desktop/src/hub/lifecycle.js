@@ -12,6 +12,10 @@ let generation = 0;      // bumped by every stopHub(), so a startHubServer() cal
                           // still in flight from a superseded startHub() can tell it
                           // lost the race and must close itself instead of taking
                           // over as the active hub.
+// What the running hub would need to drain: captured by startHub so standDown() can
+// deliver the shift's takings on a demotion that arrives from OUTSIDE this module
+// (agent.js's `hub:role`), where the caller has no handle on the op-log or the token.
+let activeContext = null;
 let syncInFlight = false; // true while a refresh (bundle AND snapshot) from THIS
                            // module is running — see refresh() below. One flag for
                            // both: they run back-to-back inside the same cycle, so a
@@ -39,6 +43,7 @@ export function isHubRunning() {
  */
 export function stopHub() {
   generation += 1;
+  activeContext = null;
   if (activeTimer) {
     clearInterval(activeTimer);
     activeTimer = null;
@@ -48,6 +53,66 @@ export function stopHub() {
     activeServer = null;
     server.close().catch(() => {});
   }
+}
+
+/**
+ * One last attempt to deliver the shift's takings, then say what is left.
+ *
+ * Shared by both stand-down paths: the `not-hub` 403 inside the refresh cycle, and
+ * `standDown()` below (agent.js's `hub:role` demotion, which is the one that actually
+ * fires in practice). Never rejects — a failed drain must not stop a machine standing
+ * down, and must never take the printing process with it.
+ *
+ * @returns {Promise<number>} how many ops are still undrained afterwards
+ */
+async function drainOnStandDown(server, ctx, reason) {
+  try {
+    const opLog = server?.opLog;
+    if (!opLog) return 0;
+    const pending = opLog.pendingDrain().length;
+    if (pending === 0) return 0;
+    if (!ctx?.agentToken) {
+      console.log(`[hub] ${reason}: holding ${pending} undrained ops and no token to deliver them with — they stay in oplog.jsonl`);
+      return pending;
+    }
+    await ctx.drainOpLogImpl({
+      opLog, serverUrl: ctx.serverUrl, agentToken: ctx.agentToken,
+      fetchImpl: ctx.fetchImpl, emit: server.emitSynced,
+    }).catch((e) => console.log(`[hub] ${reason} drain failed: ${e.message}`));
+    const left = opLog.pendingDrain().length;
+    if (left > 0) {
+      console.log(`[hub] ${reason}: holding ${left} undrained ops — they stay in oplog.jsonl and can be uploaded from Settings`);
+    }
+    return left;
+  } catch (e) {
+    console.log(`[hub] ${reason} drain failed: ${e.message}`);
+    return 0;
+  }
+}
+
+/**
+ * Deliver whatever this hub is still holding, then stop.
+ *
+ * The stand-down path for a role the owner MOVED — agent.js's `hub:role` with
+ * `enabled: false`, which fires within one heartbeat of the change. Before this it
+ * was a bare `stopHub()`: the refresh interval (and with it the only thing that ever
+ * drained) was cancelled while undrained ops sat in `oplog.jsonl`, and nothing
+ * counted or reported them. A shift's takings on a machine nobody was looking at,
+ * with `HubRecovery` the only way back and nothing pointing an owner at it.
+ *
+ * The drain is attempted, not assumed: the cloud's hub-replay endpoint checks
+ * `isDesignatedHub`, so if the re-designation has already landed there this will 403
+ * and deliver nothing. That is why it is one cheap attempt and then an honest report,
+ * rather than a retry loop. Whatever is left stays in `oplog.jsonl` — never deleted —
+ * and is counted on every subsequent `agent:hello`, which is how the owner is told
+ * that the old counter PC is still holding N orders.
+ *
+ * Never rejects: this runs from a socket handler in a process that does every store's
+ * printing and has no `uncaughtException` handler above it.
+ */
+export async function standDown() {
+  await drainOnStandDown(activeServer, activeContext, 'standing down');
+  stopHub();
 }
 
 /**
@@ -111,6 +176,9 @@ export function startHub({
         return { started: false, error: 'superseded' };
       }
       activeServer = server;
+      // Everything standDown() needs to deliver the log on a demotion that arrives
+      // from outside this module. Recorded here, cleared by stopHub().
+      activeContext = { serverUrl, agentToken, fetchImpl, drainOpLogImpl };
       console.log(`[main] Hub serving on 0.0.0.0:${server.port}`);
 
       // Non-reentrant: syncBundle()'s start-of-sync sweep deletes staging/ out from
@@ -151,20 +219,33 @@ export function startHub({
                 // Stop rather than retry: two hubs answering on one LAN is the
                 // failure this design exists to prevent.
                 console.log('[hub] no longer the designated hub — standing down');
-                // High #5: delete the roster on EVERY one of those reasons, not
-                // just an explicit re-designation. All three mean this machine's
-                // entitlement to hold the staff roster is gone, and a credential
-                // (bcrypt hashes for the whole shop) outliving its entitlement is a
-                // worse failure than a hub having to re-sync before the next
-                // outage. Without this, agent.js keeps reading the stale file every
-                // 30s and reporting it as if this were still the current hub, and
-                // — worse — if the role ever moves back before a fresh sync
-                // completes, the hub would serve logins out of that stale roster,
-                // including anyone deactivated since it was taken.
-                deleteSnapshotImpl(bundleDir);
                 roleLost = true;
-                onRoleLost?.();
-                return;
+                // Important #6: DRAIN FIRST, while this machine is still up and
+                // still holds the log. Before this the drain was skipped outright
+                // on the grounds that the cloud would 403 it anyway — true when
+                // the re-designation has already landed there, but it costs one
+                // request to find out, and the alternative was a shift's takings
+                // sitting on a machine nobody was looking at with nothing counting
+                // or reporting them. Whatever does not go stays in `oplog.jsonl`
+                // (never deleted) and is reported on every subsequent
+                // `agent:hello` — see agent.js's `undrainedOps`.
+                return drainOnStandDown(server, { serverUrl, agentToken, fetchImpl, drainOpLogImpl }, 'demotion')
+                  .then(() => {
+                    // High #5: delete the roster on EVERY one of those reasons, not
+                    // just an explicit re-designation. All three mean this machine's
+                    // entitlement to hold the staff roster is gone, and a credential
+                    // (bcrypt hashes for the whole shop) outliving its entitlement is a
+                    // worse failure than a hub having to re-sync before the next
+                    // outage. Without this, agent.js keeps reading the stale file every
+                    // 30s and reporting it as if this were still the current hub, and
+                    // — worse — if the role ever moves back before a fresh sync
+                    // completes, the hub would serve logins out of that stale roster,
+                    // including anyone deactivated since it was taken. AFTER the drain:
+                    // deleting it first would leave the drain running against a hub
+                    // that can no longer authorise anything.
+                    deleteSnapshotImpl(bundleDir);
+                    onRoleLost?.();
+                  });
               }
               if (snap?.error) console.log(`[main] Snapshot not refreshed: ${snap.error} (holding ${snap.version || 'nothing'})`);
               else if (snap?.skipped) console.log(`[main] Snapshot up to date at ${snap.version}`);

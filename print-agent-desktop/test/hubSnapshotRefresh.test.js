@@ -82,17 +82,25 @@ describe('hub lifecycle — snapshot refresh', () => {
     assert.equal(typeof seenArgs.emit, 'function', 'must be handed a way to announce the temp→real id mapping');
   });
 
-  test('losing the hub role skips the drain — the cloud would just 403 it anyway', async () => {
+  // REWRITTEN for Important #6. This used to assert the drain was SKIPPED on a lost
+  // role, on the grounds that the cloud would 403 it anyway. True whenever the
+  // re-designation has already landed there — but it costs one request to find out,
+  // and the alternative was a shift's takings stranded on a machine nobody was
+  // looking at, with nothing counting or reporting them. Drain first, then stand down.
+  test('losing the hub role tries the drain first rather than abandoning the log', async () => {
     let drainCalls = 0;
     await startHub({
       port: 0, bundleDir: dir, agentToken: 't', serverUrl: 'https://x',
       syncBundleImpl: async () => ({ version: 'b1', skipped: true }),
       syncSnapshotImpl: async () => ({ error: 'not-hub' }),
-      drainOpLogImpl: async () => { drainCalls += 1; return { drained: 0, failed: 0, skipped: false }; },
+      drainOpLogImpl: async () => { drainCalls += 1; return { drained: 0, failed: 0, deadLettered: 0, skipped: true }; },
       onRoleLost: () => {},
     });
     await new Promise((r) => setTimeout(r, 50));
-    assert.equal(drainCalls, 0, 'a demoted hub is no longer the designated hub — draining would just 403');
+    // Nothing is pending in this fixture's empty log, so there is nothing to deliver
+    // and no request is made — the drain is attempted only when there is something
+    // to attempt it with. hubDemotion.test.js drives the case where there IS.
+    assert.equal(drainCalls, 0, 'an empty log needs no request');
   });
 
   test('a drain failure does not stop the hub serving the page', async () => {

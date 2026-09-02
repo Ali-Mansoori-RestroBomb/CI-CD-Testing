@@ -261,6 +261,44 @@ describe("hubDesignation — getHub surfaces the designated hub's snapshot state
     assert.equal(res.body.snapshotVersion, null, "the designated agent itself has never synced — a-other's snapshot must not leak through");
   });
 
+  /**
+   * IMPORTANT #6 — the takings a machine is still holding must be visible.
+   *
+   * Unlike snapshotVersion, this is read off EVERY paired agent, not just the
+   * designated one. The whole point is the machine that USED to be the hub: the
+   * owner moved the role, `hub.agentId` now points somewhere else, and the old
+   * counter PC is sitting on a shift of undrained orders. Scoping this read to the
+   * designated hub would hide exactly the case it exists for.
+   */
+  test('every device reports what it is holding — including one that is no longer the hub', async () => {
+    const r = await Restaurant2.create({
+      name: 'Holding Hub', slug: 'holding-hub-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'holdinghub@test.com', phone: '0000000005', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      flags: { offlineHub: true },
+      hub: { agentId: 'a-new-hub', port: 7180 },
+      printAgents: [
+        // The DEMOTED machine: not the designated hub any more, still holding a shift.
+        {
+          token: 'tok-old', agentId: 'a-old-hub', deviceLabel: 'Counter PC', platform: 'windows',
+          createdAt: new Date(), lanAddresses: ['192.168.0.11'], undrainedOps: 12, deadLetteredOps: 1,
+        },
+        {
+          token: 'tok-new', agentId: 'a-new-hub', deviceLabel: 'Back office', platform: 'windows',
+          createdAt: new Date(), lanAddresses: ['192.168.0.12'],
+        },
+      ],
+    });
+    const res = await callGetHub(r._id);
+    const old = res.body.agents.find((a) => a.agentId === 'a-old-hub');
+    const current = res.body.agents.find((a) => a.agentId === 'a-new-hub');
+    assert.equal(old.undrainedOps, 12, 'the demoted machine is exactly the one an owner has to be told about');
+    assert.equal(old.deadLetteredOps, 1);
+    assert.equal(current.undrainedOps, 0, 'a device holding nothing reports 0, never undefined');
+    assert.equal(current.deadLetteredOps, 0);
+  });
+
   test('nothing observable when flags.offlineHub is off, even if a printAgents entry carries snapshot fields', async () => {
     const r = await Restaurant2.create({
       name: 'Flag Off', slug: 'flag-off-' + Date.now(),

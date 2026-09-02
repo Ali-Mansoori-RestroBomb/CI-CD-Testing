@@ -70,6 +70,8 @@ export default function HubSection() {
         {state.agents.map((a) => {
           const isHub = a.agentId === state.agentId;
           const usable = a.lanAddresses.length > 0;
+          const undrained = Number(a.undrainedOps) || 0;
+          const refused = Number(a.deadLetteredOps) || 0;
           return (
             <li key={a.agentId} className="flex items-center justify-between gap-4 p-3">
               <div className="min-w-0">
@@ -78,6 +80,24 @@ export default function HubSection() {
                   {usable ? a.lanAddresses.join(', ') : 'This device has not reported a network address yet'}
                   {a.connected ? ' · online' : ' · offline'}
                 </p>
+                {/*
+                  Shown for ANY device, hub or not. A machine the owner has already
+                  moved the role away from is precisely the one that can be sitting on
+                  a shift of orders the cloud never received — and it is the one
+                  nobody is looking at. Silence here was the whole of Important #6.
+                */}
+                {(undrained > 0 || refused > 0) && (
+                  <p className="mt-1 flex items-start gap-1.5 text-xs font-medium text-amber-700">
+                    <svg viewBox="0 0 20 20" fill="currentColor" className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                      <path fillRule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.63-1.516 2.63H3.72c-1.347 0-2.189-1.463-1.515-2.63L8.485 2.495ZM10 6a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 6Zm0 7a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" clipRule="evenodd" />
+                    </svg>
+                    <span>
+                      {undrained > 0 && `Still holding ${undrained} ${undrained === 1 ? 'order' : 'orders'} that have not reached the cloud. `}
+                      {refused > 0 && `${refused} the cloud refused and will not retry. `}
+                      Use “Recover a dead hub’s takings” below to send them up.
+                    </span>
+                  </p>
+                )}
               </div>
               {isHub ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700">

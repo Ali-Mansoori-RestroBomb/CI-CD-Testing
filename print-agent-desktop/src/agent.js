@@ -3,8 +3,9 @@ import { routeAndPrint } from './printerRouter.js';
 import { readConfigWithPrinters, writeConfig, getAppDir } from './config.js';
 import { getAgentId } from './agentId.js';
 import { getLanAddresses } from './lanAddress.js';
-import { startHub, stopHub, isHubRunning } from './hub/lifecycle.js';
+import { startHub, stopHub, standDown, isHubRunning } from './hub/lifecycle.js';
 import { readSnapshot, deleteSnapshot } from './hub/snapshotStore.js';
+import { readOpLogHoldings } from './hub/opLog.js';
 import { EventEmitter } from 'events';
 import { createRequire } from 'module';
 import path from 'node:path';
@@ -35,6 +36,13 @@ export function sendHello(s, agentId, deps = {}) {
   // checking Settings WHILE ONLINE sees a live answer, not just whatever was true
   // at the last reconnect — see hubDesignation.controller.js's shape().
   const snapshot = readSnapshot(bundleDir);
+  // What this machine is still holding, read off `oplog.jsonl` rather than off a
+  // running hub — deliberately, because the case that matters is a DEMOTED machine
+  // where there is no hub left to ask. If the owner moves the role while undrained
+  // ops sit in that file, this is the only channel that tells them the shift's
+  // takings are still on the old counter PC (Important #6). Reported by every agent,
+  // hub or not: a plain print agent simply has no such file and reports 0/0.
+  const holdings = readOpLogHoldings({ dir: bundleDir });
   s.emit('agent:hello', {
     agentId,
     version: pkg.version,
@@ -44,6 +52,8 @@ export function sendHello(s, agentId, deps = {}) {
     lanAddresses: getLanAddresses(),
     snapshotVersion: snapshot?.version || null,
     snapshotAt: snapshot?.generatedAt || null,
+    undrainedOps: holdings.undrained,
+    deadLetteredOps: holdings.deadLettered,
   });
 }
 
@@ -116,7 +126,13 @@ export function applyHubRole(payload, deps = {}) {
     const doReadConfig = deps.readConfig ?? readConfigWithPrinters;
     const doWriteConfig = deps.writeConfig ?? writeConfig;
     const start = deps.start ?? startHub;
-    const stop = deps.stop ?? stopHub;
+    // standDown, not stopHub: this is the demotion path that actually fires in
+    // practice (see the comment on the else branch below), and a bare stop cancelled
+    // the refresh interval — the only thing that ever drained — while undrained ops
+    // sat in oplog.jsonl. standDown attempts the delivery first and reports what is
+    // left. It is async and never rejects; nothing here waits on it, because a
+    // socket handler must not block on a network round trip.
+    const stop = deps.stop ?? standDown;
     const running = deps.isRunning ?? isHubRunning;
     const doDeleteSnapshot = deps.deleteSnapshot ?? deleteSnapshot;
 
@@ -142,7 +158,10 @@ export function applyHubRole(payload, deps = {}) {
         serverUrl: current.serverUrl,
       });
     } else {
-      stop();
+      // A promise from standDown is possible here; it never rejects, but a stray
+      // unhandled rejection in this process would be a crash the printing fleet
+      // cannot afford, so it is caught explicitly rather than left to chance.
+      Promise.resolve(stop()).catch((e) => console.error('[agent] stand-down failed:', e.message));
       // High #5, corrected by the second review pass: THIS is the demotion path
       // that actually fires in practice, not the snapshot endpoint's own 403.
       // The server re-emits hub:role on EVERY agent:hello — including the 30s

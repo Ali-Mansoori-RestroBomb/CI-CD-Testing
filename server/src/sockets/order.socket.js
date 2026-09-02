@@ -319,7 +319,8 @@ export function attachOrderSocket(io) {
 
       socket.on('agent:hello', async (payload) => {
         if (socket.data.role !== 'print_agent') return;
-        const { agentId, version, printerKeys, lanAddresses, snapshotVersion, snapshotAt } = payload || {};
+        const { agentId, version, printerKeys, lanAddresses, snapshotVersion, snapshotAt,
+          undrainedOps, deadLetteredOps } = payload || {};
         if (!agentId) return;
         const agentToken = socket.data.agentToken;
         // A timestamp must actually parse — an agent-reported value gets no more
@@ -330,6 +331,13 @@ export function attachOrderSocket(io) {
           const d = new Date(snapshotAt);
           if (!Number.isNaN(d.getTime())) parsedSnapshotAt = d;
         }
+        // Op-log holdings (Important #6). Same rule as every other agent-reported
+        // field: validate, don't just accept. Anything that is not a sane whole
+        // count becomes 0 rather than being stored — a negative or a string here
+        // would render as nonsense in Settings, and a stale value left behind
+        // because a bad one was refused would send an owner chasing takings that
+        // are not there.
+        const asCount = (v) => (Number.isInteger(v) && v >= 0 ? Math.min(v, 1_000_000) : 0);
         try {
           // Try to update the matching printAgents[] entry via positional operator.
           // Agent-reported keys seed the entry, but never overwrite an owner
@@ -359,6 +367,8 @@ export function attachOrderSocket(io) {
                 // version/timestamp from whenever it last held one.
                 'printAgents.$.snapshotVersion': snapshotVersion ? String(snapshotVersion).slice(0, 64) : null,
                 'printAgents.$.snapshotAt': parsedSnapshotAt,
+                'printAgents.$.undrainedOps': asCount(undrainedOps),
+                'printAgents.$.deadLetteredOps': asCount(deadLetteredOps),
               },
             }
           );
