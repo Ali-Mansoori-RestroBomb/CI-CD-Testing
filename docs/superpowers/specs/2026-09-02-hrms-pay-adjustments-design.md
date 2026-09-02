@@ -307,6 +307,27 @@ it would corrupt is Labour % — the figure project A exists to make honest.
 - Bank payment sheet.
 - Posting the payout to `Expense` under `Salary / Wages` so Labour % becomes real.
 
+## Known and deliberate
+
+`computeBalances` THROWS on a non-finite amount rather than skipping the row or
+coercing it to zero. Skipping is itself a silent wrong answer — it understates a
+debt, so someone is overpaid and nobody notices. The realistic source of a
+malformed row is not a person (the controller checks `Number.isFinite`, the
+schema enforces required + min 0.01) but a future writer inserting rows
+directly, and a loud failure at exactly that moment is what we want.
+
+The cost is worth stating plainly: the throw lands in `listAdjustments`, which
+loops over every person, so one corrupt row takes down the adjustments page for
+the whole restaurant — and that row then cannot be voided through the product,
+because the only screen that could do it is the one that just died. Recovery
+needs database access.
+
+The refinement, when someone is next in this code: keep the throw where money is
+DECIDED (the repayment guard in `recordAdjustment`, the re-check in
+`approveAdjustment`, and whatever C3 calls) and catch per-person in the list
+path, degrading one row to "balance unavailable" instead of the whole page.
+Loudness where it matters, without the collateral.
+
 ## Preconditions C3 must satisfy before it disburses
 
 Two things about C1 are true, deliberate, and dangerous if a pay run assumes
