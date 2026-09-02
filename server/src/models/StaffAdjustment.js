@@ -11,6 +11,13 @@ export const ADJUSTMENT_KINDS = ['advance', 'repayment', 'incentive'];
  *  they are paid — and `paymentMode` is required, so without this entry the
  *  pay run would have to record one of the other three as a falsehood. */
 export const PAYMENT_MODES = ['cash', 'upi', 'bank', 'payroll'];
+/** What a person is allowed to record by hand. Derived, so a mode added
+ *  above is recordable unless it is deliberately excluded here — the two
+ *  lists cannot drift apart. `payroll` is excluded because only the pay run
+ *  writes it, server-side: a hand-recorded one would be a fabricated wage
+ *  deduction sitting in a ledger whose whole job is to be explainable in a
+ *  dispute. The schema still accepts it, because C3 has to write it. */
+export const RECORDABLE_PAYMENT_MODES = PAYMENT_MODES.filter((m) => m !== 'payroll');
 
 /**
  * One row per movement, append-only, balance DERIVED.

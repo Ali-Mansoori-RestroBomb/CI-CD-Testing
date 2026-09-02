@@ -179,5 +179,18 @@ describe('AdjustmentsPage', () => {
     expect(screen.queryByText(/settled/i)).not.toBeInTheDocument();
     // The owner-only approval queue stays hidden — that part was correct.
     expect(screen.queryByText(/^pending approval$/i)).not.toBeInTheDocument();
+    // ...and the loudest text on the page no longer contradicts the chip below it.
+    expect(screen.queryByText(/the business owes nobody/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Nothing counted yet.')).toBeInTheDocument();
+  });
+
+  // The reassuring wording is still correct when it is actually true.
+  test('says the business owes nobody only when nothing is pending either', async () => {
+    setMockUser({ restaurantId: 'rest1', role: 'manager' });
+    hrApi.listAdjustments.mockResolvedValue({ rows: [], balances: [] });
+    renderPage();
+
+    expect(await screen.findByText(/the business owes nobody/i)).toBeInTheDocument();
+    expect(screen.queryByText('Nothing counted yet.')).not.toBeInTheDocument();
   });
 });

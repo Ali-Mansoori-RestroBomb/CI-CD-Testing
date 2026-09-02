@@ -80,6 +80,16 @@ describe('recordAdjustment', () => {
     assert.equal(res.statusCode, 400);
   });
 
+  // The schema accepts `payroll` because the pay run has to write it. Nobody
+  // should be able to type it in: a hand-entered one is a wage deduction that
+  // never happened, and an owner is exactly who could get away with it.
+  test('refuses a hand-recorded payroll mode, even from the owner', async () => {
+    const res = mockRes();
+    await ctrl.recordAdjustment(as('owner', validBody({ paymentMode: 'payroll' })), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.equal(await StaffAdjustment.countDocuments({}), 0);
+  });
+
   test('refuses a staffId from another restaurant', async () => {
     const other = await Restaurant.create({
       name: 'Other', owner: { name: 'X', email: `x${Date.now()}@x.com`, phone: '8', passwordHash: 'x' },

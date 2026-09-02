@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import Staff from '../models/Staff.js';
-import StaffAdjustment, { ADJUSTMENT_KINDS, PAYMENT_MODES } from '../models/StaffAdjustment.js';
+import StaffAdjustment, { ADJUSTMENT_KINDS, RECORDABLE_PAYMENT_MODES } from '../models/StaffAdjustment.js';
 import { computeBalances } from '../services/adjustmentBalance.service.js';
 
 function assertRestaurantMatch(req) {
@@ -40,8 +40,8 @@ export async function recordAdjustment(req, res, next) {
     if (!ADJUSTMENT_KINDS.includes(b.kind)) {
       return res.status(400).json({ error: `kind must be one of ${ADJUSTMENT_KINDS.join(', ')}` });
     }
-    if (!PAYMENT_MODES.includes(b.paymentMode)) {
-      return res.status(400).json({ error: `paymentMode must be one of ${PAYMENT_MODES.join(', ')}` });
+    if (!RECORDABLE_PAYMENT_MODES.includes(b.paymentMode)) {
+      return res.status(400).json({ error: `paymentMode must be one of ${RECORDABLE_PAYMENT_MODES.join(', ')}` });
     }
     if (!Number.isFinite(b.amount) || b.amount <= 0) {
       return res.status(400).json({ error: 'amount must be greater than 0' });

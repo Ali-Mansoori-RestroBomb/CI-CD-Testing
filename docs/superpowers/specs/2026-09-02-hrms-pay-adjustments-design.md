@@ -1,7 +1,7 @@
 # HRMS C1 — Pay Adjustments (Advances, Repayments, Incentives) — Design
 
 **Date:** 2026-09-02
-**Status:** Approved (design), not implemented
+**Status:** Implemented and reviewed. Ships dark behind `flags.hrms`.
 **Branch:** `hrms+payroll`
 **Project:** C1 of project C — **C1: recorded adjustments** → C2: rules engine → C3: the pay run
 
@@ -188,7 +188,7 @@ module with no config change, so `routeCoverage.test.js` passes unaltered.
 Route shape follows `expenses.routes.js` — `POST /:id/approve|reject|void` with
 `validateObjectId('id')`.
 
-`GET` returns rows plus a per-person balance summary computed in **one aggregation across
+`GET` returns rows plus a per-person balance summary computed in **one query across
 all staff**, never a query per person.
 
 ### Correctness rules
@@ -260,7 +260,7 @@ Beyond that:
 - **Route gates pinned** as the HR ones are: approve, reject, void and mark-paid are
   owner-only, proven by asserting a manager is refused rather than assuming the middleware
   holds.
-- Client: the queue renders for an owner and not a manager; both balances render; recording
+- Client: the queue renders for an owner and not a manager; all three balances render; recording
   sends the right payload.
 
 ## Migration
@@ -306,3 +306,31 @@ it would corrupt is Labour % — the figure project A exists to make honest.
 - Payslip document and delivery.
 - Bank payment sheet.
 - Posting the payout to `Expense` under `Salary / Wages` so Labour % becomes real.
+
+## Preconditions C3 must satisfy before it disburses
+
+Two things about C1 are true, deliberate, and dangerous if a pay run assumes
+otherwise. They are written here rather than left in a review report because C3
+will read this file and will not read that one.
+
+**1. Approving a repayment is not atomic.** The handler reads the balance, then
+writes. Two approvals of the same person's repayments issued concurrently both
+pass the read before either writes, so both land — this reproduces every time
+within a single Node process, not occasionally under load. The consequence is
+bounded, not silent: money is conserved, and repayments exceeding the advance
+surface as `overRecovered` rather than vanishing. But a pay run that recovers
+against `advanceOutstanding` while a human approves a repayment in the same
+moment can recover money already repaid. **Before C3 disburses, this write needs
+to be atomic** — a `findOneAndUpdate` guarded on the balance, or a transaction.
+
+**2. There is no way to settle an over-recovery.** `overRecovered` is money the
+business owes back to a person who repaid more than they ended up owing. Nothing
+in C1 records paying it back: the only available row that reduces it is a fresh
+`advance`, which files a refund as a new debt and leaves a permanently
+misleading entry in a ledger whose entire justification is being explainable in
+a dispute. C3 either adds a `refund` kind, or nets the amount into that period's
+pay and says so on the payslip. It must not reuse `advance`.
+
+**3. `recordedBy` comes from `req.user`.** C3's server-side writes will land with
+it empty unless the pay run passes a synthetic actor. An append-only ledger row
+with no author is a row nobody can defend later.

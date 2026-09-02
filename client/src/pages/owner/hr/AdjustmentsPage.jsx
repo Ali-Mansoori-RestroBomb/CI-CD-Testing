@@ -670,8 +670,20 @@ export default function AdjustmentsPage() {
           {balances.length === 0 ? (
             <EmptyState
               icon={<IconCurrency />}
-              title="No outstanding balances."
-              description="Nobody currently owes the business, and the business owes nobody."
+              {...(awaitingPeople.length > 0
+                ? {
+                    // Nothing is COUNTED yet, but something has been recorded, and a
+                    // manager cannot see the pending queue above to learn that. Saying
+                    // "the business owes nobody" to the person who just recorded an
+                    // advance would be a flat lie on a money screen.
+                    title: 'Nothing counted yet.',
+                    description:
+                      'Everything recorded so far is still waiting on the owner to approve it. Balances start counting once it is approved.',
+                  }
+                : {
+                    title: 'No outstanding balances.',
+                    description: 'Nobody currently owes the business, and the business owes nobody.',
+                  })}
             />
           ) : (
             <Card padding="none" className="overflow-hidden">
