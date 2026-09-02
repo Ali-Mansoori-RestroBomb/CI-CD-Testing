@@ -2,6 +2,7 @@
 import express from 'express';
 import { readSnapshot } from './snapshotStore.js';
 import { createLoginLimiter } from './loginLimiter.js';
+import { validateOp, WRITE_ROLES } from './ops.js';
 
 export const HUB_COOKIE = 'rb_hub_auth';
 
@@ -65,10 +66,22 @@ function readCookie(req, name) {
  * no changes: it asks for `/api/v1/restaurants/me` exactly as it always does and does
  * not know or care who answered.
  *
- * Everything here is served from the snapshot. Nothing is computed, and nothing is
- * written — writes arrive with the op-log in the next plan.
+ * Everything here is served from the snapshot. Nothing is computed here either — the
+ * op-log routes below store and forward exactly what the client already built.
+ *
+ * @param {object} opts
+ * @param {string} opts.snapshotDir
+ * @param {object} opts.auth
+ * @param {object} [opts.loginLimiter]
+ * @param {import('./opLog.js').OpLog} [opts.opLog] the shift's op-log (Task 2). Required
+ *   for `/hub/ops` to function; omitted callers get a 503 there instead of a throw, so a
+ *   hub that has not wired one up yet still serves everything else.
+ * @param {(entry: object) => void} [opts.emit] called once an op is durably appended,
+ *   AFTER the write — never before, so a screen can never learn about an order that
+ *   is not yet on disk. Defaults to a no-op so tests that don't care about fan-out
+ *   don't have to supply one.
  */
-export function createHubApi({ snapshotDir, auth, loginLimiter }) {
+export function createHubApi({ snapshotDir, auth, loginLimiter, opLog, emit = () => {} }) {
   const router = express.Router();
   router.use(express.json({ limit: '1mb' }));
 
@@ -108,6 +121,54 @@ export function createHubApi({ snapshotDir, auth, loginLimiter }) {
   };
 
   const snapshot = () => readSnapshot(snapshotDir);
+
+  /**
+   * Gate a WRITE route (`/hub/ops`, `/hub/print`) on the current snapshot, not the
+   * session's own copy of the user taken at login. Three things a 12-hour session
+   * sitting in a browser tab cannot know on its own:
+   *
+   * 1. Whether this device is still the hub. Losing the role deletes snapshot.json
+   *    outright (High #5 of the 2A review, snapshotStore.js's `deleteSnapshot`) —
+   *    without re-reading it here, a session minted before the demotion would go on
+   *    writing against a roster this machine is no longer entitled to hold.
+   * 2. Whether this staff member is still on the roster the shop trusts right now,
+   *    not the one that existed when they logged in.
+   * 3. Whether their role — read fresh from the roster, not from the stale session —
+   *    is actually one the cloud lets punch an order.
+   *
+   * Mirrors `requireOrdersTableMap` (server/src/middleware/auth.middleware.js) —
+   * owner/manager/supervisor/captain — because a hub write IS that operation: punching
+   * (or printing) an order. `cashier` can log in and READ the hub (the cloud's own
+   * snapshot builder's POS_ROLES admits it) but cannot write here, exactly as
+   * requireOrdersTableMap excludes it on the cloud. Reading and writing are different
+   * gates; being logged in only ever satisfied the first.
+   *
+   * A `custom` role is refused outright, never evaluated: the roster carries a
+   * `customRoleId` but the snapshot never carries the `CustomRole` preset it points at
+   * (hubSnapshot.controller.js leaves it out on purpose — 2A only served reads). There
+   * is nothing here to check that role's permissions against, and reading that absence
+   * as "allow" would be exactly the fail-open this gate exists to prevent.
+   */
+  const requireWriteRole = (req, res, next) => {
+    const snap = snapshot();
+    if (!snap) {
+      return res.status(401).json({ error: 'session no longer valid — this hub has no roster to authorise it' });
+    }
+    const current = (snap.staff || []).find((s) => s.id === req.hubUser?.id);
+    if (!current) {
+      return res.status(401).json({ error: 'session no longer valid — this staff member is no longer on the roster' });
+    }
+    if (current.role === 'custom') {
+      return res.status(403).json({
+        error: 'custom roles cannot write on the hub — the CustomRole permission preset is not in the snapshot, so the hub cannot tell what this role may do',
+      });
+    }
+    if (!WRITE_ROLES.has(current.role)) {
+      return res.status(403).json({ error: `role '${current.role}' cannot punch or print orders on the hub` });
+    }
+    req.hubUser = current;
+    next();
+  };
 
   router.post('/auth/login', async (req, res) => {
     // High/Medium #6: no reverse proxy sits in front of the hub on the LAN, so
@@ -184,6 +245,41 @@ export function createHubApi({ snapshotDir, auth, loginLimiter }) {
   router.get(`${RID}/tables/for-order`, ...withSnapshot((snap, _req, res) => res.json(snap.tables)));
 
   router.get(`${RID}/frequent-items`, ...withSnapshot((_snap, _req, res) => res.json([])));
+
+  /**
+   * A device punches (or settles, cancels, ...) an order through the hub.
+   *
+   * The hub computes NOTHING here — no prices, no totals, no tax. The client that
+   * built this op already applied every rule and put the finished result in
+   * `payload`; this route only durably records it and hands it back to `opLog` for
+   * a sequence number. A second implementation of billing on a counter PC is the
+   * cost this whole design exists to avoid.
+   *
+   * `staffId`/`staffRole` are stamped from the SESSION, never from the request body
+   * — a client must not be able to claim to be someone else. Without this the cloud
+   * has no way to know who actually punched a hub-origin order, and had to invent an
+   * owner actor for every single one (Task 1's original design, corrected here).
+   */
+  router.post('/hub/ops', requireSession, requireWriteRole, (req, res) => {
+    if (!opLog) return res.status(503).json({ error: 'The hub has no op-log yet' });
+    const problem = validateOp(req.body);
+    if (problem) return res.status(400).json({ error: problem });
+    const entry = opLog.append({
+      ...req.body,
+      staffId: req.hubUser.id,
+      staffRole: req.hubUser.role,
+    });
+    // Fan out AFTER the append, never before: a power cut between the two would
+    // otherwise leave a screen cooking something no till will ever bill for.
+    emit(entry);
+    res.json({ seq: entry.seq, ref: entry.ref, clientOpId: entry.clientOpId });
+  });
+
+  /** Catch-up: everything a device has not already seen. A read, so no write role required. */
+  router.get('/hub/ops', requireSession, (req, res) => {
+    if (!opLog) return res.status(503).json({ error: 'The hub has no op-log yet' });
+    res.json({ ops: opLog.since(req.query.since) });
+  });
 
   return router;
 }

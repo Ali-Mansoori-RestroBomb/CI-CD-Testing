@@ -1,12 +1,33 @@
 // print-agent-desktop/src/hub/server.js
 import express from 'express';
+import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Server as SocketIOServer } from 'socket.io';
 import { readLocalVersion } from '../bundleStore.js';
-import { createHubApi } from './api.js';
+import { createHubApi, HUB_COOKIE } from './api.js';
 import { createAuth } from './auth.js';
 import { createLoginLimiter } from './loginLimiter.js';
 import { readSnapshot } from './snapshotStore.js';
+import { createOpLog } from './opLog.js';
+import { opToOrder } from './ops.js';
+
+/**
+ * Parse one cookie out of a raw `Cookie:` header string. The socket handshake carries
+ * its headers on `socket.handshake.headers`, not on an Express `req`, so api.js's own
+ * `readCookie` (which expects the latter) cannot be reused as-is — this is the same
+ * first-wins scan over `name=value` pairs, applied to a plain string instead.
+ */
+function readCookieHeader(raw, name) {
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) {
+      try { return decodeURIComponent(v.join('=')); } catch { return null; }
+    }
+  }
+  return null;
+}
 
 /** One message for every "no complete bundle on disk" response, wherever it's sent from. */
 const NOT_READY_MSG = 'Hub not ready — the dashboard has not been downloaded yet.';
@@ -29,6 +50,58 @@ export async function startHubServer({
 }) {
   const app = express();
   const filesRoot = path.resolve(bundleDir, 'files');
+
+  // The shift's durable op-log (Task 2). One instance for the whole process: the
+  // HTTP routes below append to it and the socket fan-out reads the same in-memory
+  // state, and Task 7's drain (wired in lifecycle.js) is handed this exact instance
+  // too — never a second one pointed at the same file, which would only agree with
+  // the first after both happened to reload from disk.
+  const opLog = createOpLog({ dir: snapshotDir || bundleDir });
+
+  const hubAuth = auth || createAuth({ snapshotDir: snapshotDir || bundleDir });
+  const hubLoginLimiter = loginLimiter || createLoginLimiter();
+
+  // `http.createServer(app)` rather than `app.listen(...)`, so Socket.IO can attach
+  // to the SAME server the dashboard and API are served from — one port for a tablet
+  // to reach, same-origin, no separate socket URL for the client to be told about.
+  // Express's own request handling reads the app's routing table at request time, so
+  // everything still to be `app.use()`d below applies exactly as if this were still
+  // `app.listen`.
+  const server = http.createServer(app);
+  const io = new SocketIOServer(server, {
+    // Same-origin in every real deployment (the page IS this server), so a
+    // permissive CORS setting here costs nothing — the auth middleware below is
+    // the actual gate, not this.
+    cors: { origin: true, credentials: true },
+  });
+
+  // A socket is authenticated the SAME way an HTTP request is: the session cookie
+  // `requireSession` in api.js already checks. `socket.handshake.headers.cookie`
+  // carries whatever the client sent on the handshake request — a browser tab
+  // includes it automatically (same-origin, HttpOnly cookie), same as any fetch.
+  io.use((socket, next) => {
+    const token = readCookieHeader(socket.handshake.headers?.cookie, HUB_COOKIE);
+    const session = hubAuth.verify(token);
+    if (!session) return next(new Error('unauthorized'));
+    socket.data.hubUser = session.user;
+    next();
+  });
+
+  /**
+   * Fan out a durably-appended op to every connected screen. Called by the
+   * `/hub/ops` route in api.js AFTER `opLog.append()` succeeds — never before, or a
+   * power cut between the two would leave a screen cooking something no till will
+   * ever bill for.
+   *
+   * `create_order` announces a genuinely new order (`order:new`); every other op
+   * type this hub accepts (settle, cancel, bill_done, transfer_session) changes an
+   * order a screen already has (`order:updated`). The hub computes nothing to build
+   * the payload — `opToOrder` only wraps what the client already finished pricing.
+   */
+  const emit = (entry) => {
+    const event = entry.opType === 'create_order' ? 'order:new' : 'order:updated';
+    io.emit(event, opToOrder(entry));
+  };
 
   const describeHub = () => {
     const snap = readSnapshot(snapshotDir || bundleDir);
@@ -91,9 +164,9 @@ export async function startHubServer({
   app.use(express.static(filesRoot, { index: false, fallthrough: true }));
 
   // Real endpoints first; the 503 below is the answer for everything still unbuilt.
-  const hubAuth = auth || createAuth({ snapshotDir: snapshotDir || bundleDir });
-  const hubLoginLimiter = loginLimiter || createLoginLimiter();
-  app.use('/api/v1', createHubApi({ snapshotDir: snapshotDir || bundleDir, auth: hubAuth, loginLimiter: hubLoginLimiter }));
+  app.use('/api/v1', createHubApi({
+    snapshotDir: snapshotDir || bundleDir, auth: hubAuth, loginLimiter: hubLoginLimiter, opLog, emit,
+  }));
 
   // Any /api/v1/* path this hub does not implement gets an honest, machine-readable
   // 503 — never the SPA shell. Ahead of the SPA fallback below on purpose: that
@@ -139,9 +212,9 @@ export async function startHubServer({
     res.status(status).json({ error: 'Bad request' });
   });
 
-  const server = await new Promise((resolve, reject) => {
-    const s = app.listen(port, host, () => resolve(s));
-    s.on('error', reject);
+  await new Promise((resolve, reject) => {
+    server.listen(port, host, () => resolve());
+    server.on('error', reject);
   });
 
   // Nothing else ever calls auth.sweep() or loginLimiter.sweep() — without this, a
@@ -153,9 +226,16 @@ export async function startHubServer({
 
   return {
     port: server.address().port,
+    // Task 7's drain (wired in lifecycle.js) is handed this exact opLog instance
+    // rather than opening a second one against the same file — see the comment
+    // where it's created above.
+    opLog,
     close: () => new Promise((resolve) => {
       clearInterval(sweepTimer);
-      server.close(resolve);
+      // io.close() also closes the underlying http.Server it was attached to (it
+      // was handed one, not asked to create its own) — see socket.io's Server#close.
+      // Closing only `server` here would leave every connected socket dangling.
+      io.close(() => resolve());
     }),
   };
 }
