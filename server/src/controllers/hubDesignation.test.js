@@ -19,6 +19,16 @@ describe('hubDesignation — pickHubUrl', () => {
     assert.equal(pickHubUrl(a, { agentId: 'x', port: 7180 }), 'http://192.168.1.5:7180');
   });
 
+  test('a valid but non-private address (e.g. CGNAT/VPN) with no private address available yields no URL', () => {
+    // 100.64.0.1 is a strict, well-formed IPv4 address — it just is not in a range a
+    // shop tablet on the LAN can reach. The client's isSafeHubUrl (hubSwitch.js)
+    // accepts ONLY private ranges, so pickHubUrl must agree and refuse it too, rather
+    // than falling back to it as "better than nothing" — a URL the client silently
+    // refuses is worse than no URL, because it looks configured and does nothing.
+    const a = [{ agentId: 'x', lanAddresses: ['100.64.0.1'], connected: true }];
+    assert.equal(pickHubUrl(a, { agentId: 'x', port: 7180 }), null);
+  });
+
   test('no designation means no hub', () => {
     assert.equal(pickHubUrl(agents, null), null);
     assert.equal(pickHubUrl(agents, { agentId: null, port: 7180 }), null);

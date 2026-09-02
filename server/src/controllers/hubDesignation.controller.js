@@ -4,15 +4,22 @@ import { isStrictIpv4 } from '../utils/ipv4.js';
 const AGENT_STALE_MS = 90_000;
 
 /**
- * Private ranges first: a shop tablet can reach 192.168.x.x, not a VPN or carrier-NAT
+ * Private ranges only: a shop tablet can reach 192.168.x.x, not a VPN or carrier-NAT
  * address. Only ever called on addresses already filtered through `isStrictIpv4` —
  * these regexes are unanchored on the right on purpose (they only need to classify a
  * known-good dotted quad), never used to validate raw input.
+ *
+ * No fallback to `addresses[0]`: the client's `isSafeHubUrl` (client/src/services/
+ * hubSwitch.js) accepts ONLY private ranges, so handing back a non-private address
+ * (e.g. a CGNAT 100.64.x.x) here would produce a hubUrl the client silently refuses
+ * to navigate to — the worst failure mode, since the owner sees a hub configured and
+ * nothing happens during an outage. A shop whose counter PC has only a non-private
+ * address genuinely has no reachable hub, so null is the honest answer.
  */
 function preferPrivate(addresses) {
   const isPrivate = (a) => /^192\.168\./.test(a) || /^10\./.test(a)
     || /^172\.(1[6-9]|2\d|3[01])\./.test(a);
-  return addresses.find(isPrivate) || addresses[0] || null;
+  return addresses.find(isPrivate) || null;
 }
 
 /**

@@ -1,0 +1,94 @@
+import { useEffect, useState, useCallback } from 'react';
+import { fetchHub, saveHub } from '../../../api/hub.js';
+import { HUB_URL_KEY } from '../../../services/hubSwitch.js';
+
+/**
+ * Which machine is the shop's offline hub.
+ *
+ * Rendering this is also what CACHES the hub's address on every device that opens
+ * settings — but the same caching happens wherever hub status is fetched, because a
+ * device that only ever opens the POS still has to know where to jump. Discovery has
+ * to happen while the network is up; once it is down, an HTTPS page cannot ask.
+ */
+export default function HubSection() {
+  const [state, setState] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+
+  const apply = useCallback((data) => {
+    setState(data);
+    try {
+      if (data?.hubUrl) localStorage.setItem(HUB_URL_KEY, data.hubUrl);
+      else localStorage.removeItem(HUB_URL_KEY);
+    } catch { /* private mode — the switch simply will not fire */ }
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    fetchHub().then((d) => alive && apply(d)).catch((e) => alive && setError(e?.response?.data?.error || 'Could not load'));
+    return () => { alive = false; };
+  }, [apply]);
+
+  const designate = async (agentId) => {
+    setSaving(true); setError(null);
+    try { apply(await saveHub({ agentId, port: state?.port || 7180 })); }
+    catch (e) { setError(e?.response?.data?.error || 'Could not save'); }
+    finally { setSaving(false); }
+  };
+
+  if (error) return <p className="text-sm text-red-600">{error}</p>;
+  if (!state) return <p className="text-sm text-gray-500">Loading…</p>;
+
+  return (
+    <section className="space-y-4">
+      <header>
+        <h3 className="text-base font-semibold text-gray-900">Offline server</h3>
+        <p className="mt-1 text-sm text-gray-600">
+          One machine keeps the shop running when the internet drops. Tablets move to it on their
+          own — staff do not need to do anything.
+        </p>
+      </header>
+
+      <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200">
+        {state.agents.map((a) => {
+          const isHub = a.agentId === state.agentId;
+          const usable = a.lanAddresses.length > 0;
+          return (
+            <li key={a.agentId} className="flex items-center justify-between gap-4 p-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-gray-900">{a.deviceLabel || a.agentId}</p>
+                <p className="text-xs text-gray-500">
+                  {usable ? a.lanAddresses.join(', ') : 'This device has not reported a network address yet'}
+                  {a.connected ? ' · online' : ' · offline'}
+                </p>
+              </div>
+              {isHub ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700">
+                  <svg viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5" aria-hidden="true">
+                    <path fillRule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 1 1 1.4-1.4l3.3 3.3 6.8-6.8a1 1 0 0 1 1.4 0Z" clipRule="evenodd" />
+                  </svg>
+                  Hub
+                </span>
+              ) : usable ? (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => designate(a.agentId)}
+                  className="shrink-0 rounded-md border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Make this the hub
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+
+      {state.hubUrl && (
+        <p className="text-xs text-gray-500">
+          During an outage the till is at <code className="font-mono">{state.hubUrl}</code>.
+        </p>
+      )}
+    </section>
+  );
+}
